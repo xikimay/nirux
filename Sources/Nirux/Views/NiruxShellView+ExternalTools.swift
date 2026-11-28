@@ -22,6 +22,10 @@ extension NiruxShellView {
     /// search (see `NiruxMCPServer`). Every launch gets them by default.
     /// `handoverPrompt` is appended as a single-quoted positional argument
     /// (used by the worktree handover flow).
+    /// `usesChrome` lets the agent drive the user's Chrome (`--chrome`,
+    /// Claude in Chrome) with Code Mode off: Claude Code turns Claude in
+    /// Chrome off in Code Mode, and this variable wins over the one the
+    /// user's settings set. Through `env`, which every shell runs.
     ///
     /// Prefixed with `command` so a user alias like
     /// `alias claude="claude --dangerously-skip-permissions"` doesn't override
@@ -35,9 +39,10 @@ extension NiruxShellView {
         settingsFile: String? = nil,
         niruxExecutable: String? = NiruxShellView.niruxExecutable,
         shell: String = PtySession.defaultShell,
-        handoverPrompt: String? = nil
+        handoverPrompt: String? = nil,
+        usesChrome: Bool = false
     ) -> String {
-        var parts = ["command", "claude"]
+        var parts = ["command"] + (usesChrome ? ["env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : []) + ["claude"]
         if let resume {
             parts.append("--resume")
             if case .session(let sessionID) = resume {
@@ -46,6 +51,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if usesChrome { parts.append("--chrome") }
         if resume == nil, let sessionName {
             // One `--name=` argument, so a name starting with "-" can't be
             // read as another flag.
@@ -241,7 +247,7 @@ extension NiruxShellView {
             if let column, column === workspace.leadTerminal { column.recordLeadSafety(file: file) }
             return Self.claudeCommand(
                 resume: resume, mode: mode, model: model, sessionName: sessionName, briefFile: spaceBriefInjection(for: workspace)?.claudePromptFile,
-                settingsFile: file, handoverPrompt: handoverPrompt
+                settingsFile: file, handoverPrompt: handoverPrompt, usesChrome: workspace.usesChrome
             )
         case .codex(let resume, let mode, let model):
             return Self.codexCommand(

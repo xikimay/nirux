@@ -296,6 +296,7 @@ extension NiruxShellView {
             purpose: request.goal,
             cwd: created.workingDirectory,
             agent: request.agent, agentModel: request.model,
+            usesChrome: request.usesChrome,
             profileID: decision.spaceID,
             workspaceID: childWorkspaceID,
             initialAgentUUID: childAgentUUID,

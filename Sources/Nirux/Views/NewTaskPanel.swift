@@ -233,6 +233,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     let fromLabel = NSTextField(labelWithString: "")
     /// Under the line, until a task without a repository has started.
     let trustHint = NSTextField(wrappingLabelWithString: "")
+    /// Claude Code only (see `WorkspaceState.usesChrome`).
+    let chromeCheckbox = NSButton(checkboxWithTitle: "Use Chrome", target: nil, action: nil)
     let errorLabel = NSTextField(wrappingLabelWithString: "")
     let existingBranchButton = NSButton(title: "Existing Branch…", target: nil, action: nil)
     let startButton = NSButton(title: "Start", target: nil, action: nil)
@@ -574,6 +576,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc private func modelChanged(_ sender: Any?) { restoreReturnKey() }
 
+    @objc private func chromeToggled(_ sender: Any?) { restoreReturnKey() }
+
     private func selectModel(_ model: String?) {
         guard let model else { return modelPopup.selectItem(at: 0) }
         if let item = modelPopup.itemArray.first(where: { $0.representedObject as? String == model }) {
@@ -696,6 +700,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.reportsToTask = agentParent != nil
         request.proposedByTaskAgent = reportsToTaskAgent
         request.planLine = planLine
+        request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
             request.goal = proposal.options.goal
@@ -878,6 +883,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 + "\(tildePath(tasksFolder)) and trust it."
         }
         trustHint.isHidden = !showsHint
+        // Only a task's Claude reads it: nothing typed opens a shell.
+        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
         layout()
     }
 
@@ -913,7 +920,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         descriptionView.isEditable = enabled
         descriptionView.textColor = enabled ? Theme.Color.textPrimary : Theme.Color.textTertiary
         let controls: [NSControl] = [
-            repositoryPopup, agentPopup, modelPopup, templatePopup, branchField, existingBranchButton, subtaskCheckbox, reportCheckbox
+            repositoryPopup, agentPopup, modelPopup, templatePopup, branchField, existingBranchButton, chromeCheckbox, subtaskCheckbox,
+            reportCheckbox
         ]
         for control in controls {
             control.isEnabled = enabled
@@ -1046,6 +1054,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             let height = Self.wrappedHeight(of: trustHint, width: inner)
             trustHint.frame = NSRect(x: margin, y: y - 6, width: inner, height: height)
             y += height + 6
+        }
+
+        if !chromeCheckbox.isHidden {
+            // Its own width: a click beside it doesn't toggle it.
+            chromeCheckbox.frame = NSRect(x: margin - 2, y: y, width: min(inner, ceil(chromeCheckbox.fittingSize.width)), height: 18)
+            y += 18 + 12
         }
 
         if !subtaskCheckbox.isHidden {
@@ -1193,7 +1207,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         content.subviews.forEach { $0.removeFromSuperview() }
         let views: [NSView] = [
             headingLabel, descriptionBox, repositoryPopup, agentPopup, modelPopup, templatePopup, lineLabel, editBranchButton,
-            branchField, fromLabel, trustHint, subtaskCheckbox, reportCheckbox, reportHint, errorLabel, existingBranchButton,
+            branchField, fromLabel, trustHint, chromeCheckbox, subtaskCheckbox, reportCheckbox, reportHint, errorLabel, existingBranchButton,
             cancelButton, startButton
         ]
         views.forEach(content.addSubview)
@@ -1203,6 +1217,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         reportHint.setAccessibilityElement(false)
         reportCheckbox.setAccessibilityHelp(reportHint.stringValue)
         updateReportCheckbox()
+        chromeCheckbox.toolTip = "Claude drives your Chrome with the Claude in Chrome extension. Code Mode is off for this task."
+        chromeCheckbox.setAccessibilityHelp(chromeCheckbox.toolTip)
+        chromeCheckbox.target = self
+        chromeCheckbox.action = #selector(chromeToggled(_:))
         subtaskCheckbox.target = self
         subtaskCheckbox.action = #selector(subtaskToggled(_:))
         subtaskCheckbox.lineBreakMode = .byTruncatingMiddle
