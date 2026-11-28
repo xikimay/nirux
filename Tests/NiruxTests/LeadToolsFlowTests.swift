@@ -1030,6 +1030,7 @@ final class LeadToolsFlowTests: XCTestCase {
     func testTheLeadIslandShowsWithALeadAndItsPanelChecksToDos() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
+            shell.installCommandBar(in: harness.window)
             let toolbar = try XCTUnwrap(shell.commandBarToolbar)
             let alone = shell.activeProfileID
             shell.changeSpaceDefaults(spaceID: alone) { $0.dayPlan = true }
