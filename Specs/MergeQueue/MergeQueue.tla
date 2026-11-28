@@ -1,32 +1,40 @@
 ------------------------------ MODULE MergeQueue ------------------------------
+\* Models: Sources/Nirux/Model/MergeQueue.swift
 \* Models: Sources/Nirux/Model/MergeQueue+Engine.swift
 \* Models: Sources/Nirux/Model/MergeQueue+Checks.swift
+\* Models: Sources/Nirux/Model/MergeQueue+Confirmation.swift
 \* Models: Sources/Nirux/Model/MergeQueue+GitHub.swift
+\* Models: Sources/Nirux/Model/MergeQueue+Parsing.swift
 \* Models: Sources/Nirux/Model/MergeQueueStore.swift
 \* Models: Sources/Nirux/Views/MergeQueueDriver.swift
 \* Models: Sources/Nirux/Views/MergeQueueController.swift
+\* Models: Sources/Nirux/Views/NiruxShellView+MergeQueue.swift
 \*
-\* The Standard cadence (docs/design/project-board.md, section 3) on a base
-\* whose rules require a check: per pull request in order, preflight, branch
-\* updates, the checks, GitHub's auto-merge armed while they run, the merge
-\* and its confirmation. Agents push to the branches, other merges move the
-\* base, CI ends green or red, and Nirux can quit or crash at any step and be
-\* opened again. A Start always reads the pull requests again in its sheet;
+\* The Standard cadence (docs/design/project-board.md, section 3): per pull
+\* request in order, preflight, branch updates, the checks, GitHub's
+\* auto-merge armed while they run when the base's rules require a check,
+\* the merge and its confirmation. Agents push to the branches, other merges
+\* move the base, CI ends green or red and a check can run again, and Nirux
+\* can quit or crash at any step and be opened again. A Start always reads the pull requests again in its sheet;
 \* only the run holding the repository's lock acts (MergeQueueLock), and the
 \* kernel frees the lock with the process.
 \*
 \* GitHub runs each call some time after it was sent, or never (gh killed or
 \* timed out): the answer, an "uncertain" one included, can come before or
-\* after its effect, and a dead run's calls still land. A read (pull request,
-\* comparison with the base) may return the state before the last change.
+\* after its effect, and a dead run's calls still land. A read may return
+\* the pull request or the base as it was before its last change, however
+\* long ago.
 \* Each queue step reads, then decides: the read and the decision are one
 \* step, but a mutation is decided there and runs on GitHub later, so a
-\* check and its merge are never one step. Checks are by commit, and one
-\* commit's checks end once: no rerun. Not modeled: the trains and the two
-\* fast cadences, the post-merge workflow, the single rerun of a red check,
-\* the full-run label, local worktrees and busy agents, conflicts and
-\* mergeable UNKNOWN, rate limits, dry runs, closed pull requests, the
-\* journal. Their waits only stop the queue or delay it.
+\* check and its merge are never one step. Not modeled: the trains and the
+\* fast cadences, the post-merge workflow, the queue's own rerun of a red
+\* check (red stops it), the full-run label, checks the board doesn't
+\* require, local worktrees and busy agents, conflicts and mergeable
+\* UNKNOWN, drafts, forks, retargets, GitHub's merge queue, rate limits and
+\* failing reads, dry runs, closed pull requests, someone else merging or
+\* updating a queued pull request, rule bypasses, an update refused that
+\* went through, the journal. They stop or delay the queue's own merge; an
+\* armed auto-merge skips their waits, as section 3.1 trades.
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -35,13 +43,15 @@ CONSTANTS
     MaxOutsideMerges, \* merges into the base from outside the queue
     MaxCrashes,       \* a quit or a crash, then Nirux opened again
     MaxStarts,        \* Starts, each confirmed in a new sheet
+    MaxReruns,        \* a check that ended runs again (anyone's rerun)
     HeadPin,          \* gh pr merge --match-head-commit
-    Strict,           \* the base's rules require a branch up to date
+    Rules,            \* the base's rules: "none", "checks" required, or "strict" too
     AutoMergePinned,  \* an armed auto-merge merges only the head it was armed at
     BoardOnlyCheck,   \* the board requires a check the base's rules don't
     StaleReads,       \* a read may return the state before the last change
     CrashBeforeSave,  \* a crash between a call sent and the saved queue written
-    QuitWhilePolling  \* a quit while the queue looks for a call's effect
+    QuitWhilePolling, \* a quit while the queue looks for a call's effect
+    CallOffLost       \* a stop's call-off fails, or a timed-out arm runs after it
 
 MaxUpdates == 2 \* Limits.maxUpdates
 NoSha == 0
@@ -62,6 +72,7 @@ VARIABLES
     reply,     \* GitHub's answer to the call the queue waits on, once it ran
     pushes,
     outside,
+    reruns,
     crashes,
     app,       \* "up" or "down"
     q,         \* the queue of the run that holds the lock, or the last one
@@ -71,10 +82,10 @@ VARIABLES
     sentNotGreen,
     endInFlight \* a quit or a crash ended the run with a call's effect unseen
 
-vars == <<pr, prev, tip, prevTip, sha, nextSha, ops, reply, pushes, outside, crashes, app,
+vars == <<pr, prev, tip, prevTip, sha, nextSha, ops, reply, pushes, outside, reruns, crashes, app,
           q, saved, dirty, confirmed, sentNotGreen, endInFlight>>
 github == <<pr, prev, tip, prevTip, sha, nextSha>>
-world == <<pushes, outside, crashes, app>>
+world == <<pushes, outside, reruns, crashes, app>>
 history == <<confirmed, sentNotGreen, endInFlight>>
 
 Steps == {"none", "preflight", "disarmLeftover", "compare", "update", "updatePoll", "checks",
@@ -91,7 +102,7 @@ TypeOK ==
                          rule: {"none", "pending", "green", "red"}, extra: {"none", "pending", "green", "red"}]]
     /\ nextSha \in 1..(Cardinality(Shas) + 1)
     /\ ops \subseteq Call
-    /\ reply \in {"none", "ok", "refused", "notBehind"}
+    /\ reply \in {"none", "ok", "refused"}
     /\ app \in {"up", "down"}
     /\ q.phase \in {"idle", "running", "stopping", "stopped", "finished", "dead"}
     /\ q.step \in Steps
@@ -112,14 +123,14 @@ Init ==
     /\ sha = [s \in Shas |-> IF s \in PRs THEN NewSha("agent", NoSha, 0) ELSE Unused]
     /\ nextSha = Cardinality(PRs) + 1
     /\ ops = {} /\ reply = "none"
-    /\ pushes = 0 /\ outside = 0 /\ crashes = 0 /\ app = "up"
+    /\ pushes = 0 /\ outside = 0 /\ reruns = 0 /\ crashes = 0 /\ app = "up"
     /\ q = [run |-> 0, live |-> FALSE, phase |-> "idle", cur |-> 0, step |-> "none", exp |-> NoSha,
             base |-> 0, req |-> NoReq, ent |-> [p \in PRs |-> "out"], chain |-> [p \in PRs |-> {}],
             asked |-> [p \in PRs |-> NoAsk], calledOff |-> {}, updates |-> [p \in PRs |-> 0]]
     /\ saved = [status |-> "none", names |-> FALSE] /\ dirty = FALSE
     /\ confirmed = [p \in PRs |-> {}] /\ sentNotGreen = FALSE /\ endInFlight = FALSE
 
-\* The board's required checks; GitHub's rules require only "rule".
+\* The board's required checks; the base's rules require only "rule".
 Green(s) == sha[s].rule = "green" /\ sha[s].extra = "green"
 Red(s) == sha[s].rule = "red" \/ sha[s].extra = "red"
 Behind(t, s) == IF t > sha[s].base THEN t - sha[s].base ELSE 0
@@ -136,6 +147,16 @@ CIEnds(s) ==
           /\ sha' = [sha EXCEPT ![s][c] = v]
     /\ UNCHANGED <<pr, prev, tip, prevTip, nextSha, ops, reply, world, q, saved, dirty, history>>
 
+\* Only the latest run of a check counts: once rerun, it is pending again.
+Rerun(s) ==
+    /\ s < nextSha
+    /\ reruns < MaxReruns
+    /\ \E c \in IF BoardOnlyCheck THEN {"rule", "extra"} ELSE {"rule"} :
+          /\ sha[s][c] \in {"green", "red"}
+          /\ sha' = [sha EXCEPT ![s][c] = "pending"]
+    /\ reruns' = reruns + 1
+    /\ UNCHANGED <<pr, prev, tip, prevTip, nextSha, ops, reply, pushes, outside, crashes, app, q, saved, dirty, history>>
+
 \* An agent or a person, with write access.
 Push(p) ==
     /\ pr[p].state = "open"
@@ -145,19 +166,19 @@ Push(p) ==
     /\ pr' = [pr EXCEPT ![p].head = nextSha]
     /\ prev' = [prev EXCEPT ![p] = pr[p]]
     /\ pushes' = pushes + 1
-    /\ UNCHANGED <<tip, prevTip, ops, reply, outside, crashes, app, q, saved, dirty, history>>
+    /\ UNCHANGED <<tip, prevTip, ops, reply, outside, reruns, crashes, app, q, saved, dirty, history>>
 
 OutsideMerge ==
     /\ outside < MaxOutsideMerges
     /\ tip' = tip + 1 /\ prevTip' = tip
     /\ outside' = outside + 1
-    /\ UNCHANGED <<pr, prev, sha, nextSha, ops, reply, pushes, crashes, app, q, saved, dirty, history>>
+    /\ UNCHANGED <<pr, prev, sha, nextSha, ops, reply, pushes, reruns, crashes, app, q, saved, dirty, history>>
 
 \* What the base's rules let merge now.
 Mergeable(p) ==
     /\ pr[p].state = "open"
-    /\ sha[pr[p].head].rule = "green"
-    /\ Strict => sha[pr[p].head].base = tip
+    /\ Rules # "none" => sha[pr[p].head].rule = "green"
+    /\ Rules = "strict" => sha[pr[p].head].base = tip
 
 Land(p, by, late) ==
     /\ pr' = [pr EXCEPT ![p].state = "merged", ![p].auto = NoSha, ![p].mHead = pr[p].head, ![p].mOn = tip,
@@ -178,16 +199,17 @@ ApplyMerge(o) ==
     /\ UNCHANGED <<sha, nextSha>>
 
 \* PUT update-branch with expected_head_sha: GitHub's merge of the base.
+\* The queue sends one for a head behind, and the base only grows: GitHub's
+\* "no new commits" can't happen.
 ApplyUpdate(o) ==
     /\ o.kind = "update"
-    /\ IF pr[o.p].state = "open" /\ pr[o.p].head = o.sha /\ sha[o.sha].base < tip
+    /\ IF pr[o.p].state = "open" /\ pr[o.p].head = o.sha
        THEN /\ sha' = [sha EXCEPT ![nextSha] = NewSha("web-flow", o.sha, tip)]
             /\ nextSha' = nextSha + 1
             /\ pr' = [pr EXCEPT ![o.p].head = nextSha]
             /\ prev' = [prev EXCEPT ![o.p] = pr[o.p]]
             /\ Ran(o, "ok")
-       ELSE /\ Ran(o, IF pr[o.p].state = "open" /\ pr[o.p].head = o.sha THEN "notBehind" ELSE "refused")
-            /\ UNCHANGED <<sha, nextSha, pr, prev>>
+       ELSE Ran(o, "refused") /\ UNCHANGED <<sha, nextSha, pr, prev>>
     /\ UNCHANGED <<tip, prevTip>>
 
 \* enablePullRequestAutoMerge with expectedHeadOid: refused when GitHub
@@ -201,8 +223,10 @@ ApplyArm(o) ==
        ELSE Ran(o, "refused") /\ UNCHANGED <<pr, prev>>
     /\ UNCHANGED <<tip, prevTip, sha, nextSha>>
 
+\* A call-off runs after an arm sent before it, unless CallOffLost.
 ApplyDisarm(o) ==
     /\ o.kind \in {"disarm", "calloff"}
+    /\ CallOffLost \/ ~\E a \in ops : a.kind = "arm" /\ a.p = o.p /\ a.run = o.run
     /\ IF pr[o.p].auto # NoSha
        THEN /\ pr' = [pr EXCEPT ![o.p].auto = NoSha]
             /\ prev' = [prev EXCEPT ![o.p] = pr[o.p]]
@@ -216,6 +240,7 @@ Apply(o) ==
 
 \* gh was killed or timed out before GitHub got the call.
 Drop(o) ==
+    /\ CallOffLost \/ o.kind # "calloff"
     /\ ops' = ops \ {o}
     /\ UNCHANGED <<github, reply, world, q, saved, dirty, history>>
 
@@ -318,7 +343,7 @@ Checks ==
               IF Problem(v) \/ v.head # q.exp \/ Red(q.exp) THEN StopQ
               ELSE IF Green(q.exp)
               THEN q' = [q EXCEPT !.step = "mergeChecks"] /\ UNCHANGED <<ops, reply>>
-              ELSE IF q.asked[q.cur].head = NoSha /\ sha[q.exp].rule = "pending"
+              ELSE IF Rules # "none" /\ q.asked[q.cur].head = NoSha /\ sha[q.exp].rule = "pending"
               THEN /\ Send("arm", q.cur, q.exp)
                    /\ q' = [q EXCEPT !.req = Request("arm", q.exp), !.step = "arm",
                                      !.asked[q.cur] = [head |-> q.exp, armed |-> TRUE]]
@@ -351,9 +376,8 @@ Answer ==
     /\ LET r == IF reply = "none" THEN "uncertain" ELSE reply
        IN IF q.phase = "stopping" THEN StopQ
           ELSE CASE q.step = "update" ->
-                      IF r \in {"ok", "uncertain"}
+                      IF r # "refused"
                       THEN q' = [q EXCEPT !.req = NoReq, !.step = "updatePoll"] /\ UNCHANGED <<ops, reply>>
-                      ELSE IF r = "notBehind" THEN EnterChecks(q.exp)
                       ELSE StopQ
                  [] q.step = "arm" ->
                       /\ q' = [q EXCEPT !.req = NoReq, !.step = "checks",
@@ -450,7 +474,7 @@ Quit ==
                       !.ent[q.cur] = IF @ = "done" THEN @ ELSE "stopped"]
     /\ saved' = [status |-> "stopped", names |-> q.req # NoReq]
     /\ dirty' = FALSE
-    /\ UNCHANGED <<github, ops, reply, pushes, outside, confirmed, sentNotGreen>>
+    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, confirmed, sentNotGreen>>
 
 \* The run and its lock go with the process; its calls stay.
 Crash ==
@@ -460,7 +484,7 @@ Crash ==
     /\ crashes' = crashes + 1
     /\ endInFlight' = (q.live /\ Unconfirmed(q))
     /\ q' = [q EXCEPT !.live = FALSE, !.req = NoReq, !.phase = IF q.live THEN "dead" ELSE @]
-    /\ UNCHANGED <<github, ops, reply, pushes, outside, saved, dirty, confirmed, sentNotGreen>>
+    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, saved, dirty, confirmed, sentNotGreen>>
 
 \* A queue saved as running reads as interrupted (SavedQueue.interrupted).
 Relaunch ==
@@ -468,7 +492,7 @@ Relaunch ==
     /\ app' = "up"
     /\ saved' = IF saved.status = "running" THEN [saved EXCEPT !.status = "interrupted"] ELSE saved
     /\ dirty' = FALSE
-    /\ UNCHANGED <<github, ops, reply, pushes, outside, crashes, q, history>>
+    /\ UNCHANGED <<github, ops, reply, pushes, outside, reruns, crashes, q, history>>
 
 \* Nothing left to happen.
 Ended ==
@@ -479,7 +503,7 @@ Ended ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ \E s \in Shas : CIEnds(s)
+    \/ \E s \in Shas : CIEnds(s) \/ Rerun(s)
     \/ \E p \in PRs : Push(p) \/ AutoMerge(p)
     \/ OutsideMerge
     \/ \E o \in ops : Apply(o) \/ Drop(o)
@@ -499,7 +523,8 @@ Spec == Init /\ [][Next]_vars
 \* the queue's own branch updates of it.
 MergedOnlyConfirmed == \A p \in PRs : pr[p].state = "merged" => pr[p].mHead \in confirmed[p]
 
-\* Only with the board's required checks green on the head it merges.
+\* Only with the board's required checks green on the head it merges: the
+\* base's rules enforce "rule", so this is about the board's others.
 MergedOnlyGreen == \A p \in PRs : pr[p].state = "merged" => pr[p].green
 
 \* The queue sends a merge only for a head it read green.
@@ -511,6 +536,10 @@ DoneOnlyOnTestedBase ==
         /\ pr[p].state = "merged"
         /\ pr[p].mHead \in q.chain[p]
         /\ pr[p].mOn = sha[pr[p].mHead].base
+
+\* Any stop but a quit calls off the auto-merges the queue armed: once
+\* GitHub ran every call, a stopped queue's are gone.
+StopCallsOff == q.phase = "stopped" /\ ops = {} /\ crashes = 0 => \A p \in PRs : pr[p].auto = NoSha
 
 \* A queue a quit or a crash ended while a call's effect was unseen says so
 \* at the next launch: "Its merge of #52 at abc1234 was sent but not answered".
@@ -527,6 +556,9 @@ ProbeUpdatedHeadLands == ~\E p \in PRs : pr[p].state = "merged" /\ sha[pr[p].mHe
 ProbeLateMergeLands == ~\E p \in PRs : pr[p].late
 ProbePushUnderMerge == ~\E o \in ops : o.kind = "merge" /\ pr[o.p].state = "open" /\ pr[o.p].head # o.sha
 ProbeBaseMovedUnderMerge == ~\E o \in ops : o.kind = "merge" /\ sha[o.sha].base < tip
+ProbeMergeUnderRerun == ~\E o \in ops : o.kind = "merge" /\ sha[o.sha].rule = "pending"
+ProbeRearmOnUpdate == ~\E p \in PRs : q.asked[p].armed /\ sha[q.asked[p].head].by = "web-flow"
+ProbeLeftoverCalledOff == ~(q.run = 2 /\ \E p \in PRs : p \in q.calledOff /\ q.ent[p] = "done")
 ProbeSecondRunMerges == ~(q.run = 2 /\ \E p \in PRs : q.ent[p] = "done")
 ProbeInterruptedNamesCall == ~(saved.status = "interrupted" /\ saved.names)
 ProbeQuitNamesCall == ~(saved.status = "stopped" /\ saved.names /\ app = "down")
