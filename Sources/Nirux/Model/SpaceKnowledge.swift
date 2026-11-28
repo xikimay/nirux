@@ -54,34 +54,77 @@ enum SpaceKnowledge {
     /// How long one git call may take: every caller runs off the main thread.
     static let gitTimeout: TimeInterval = 15
 
+    /// Nil when it couldn't start; one it stopped has no status.
     private static func git(
         _ arguments: [String], in folder: String, gitDir: String? = nil, maxBytes: Int = 1 << 20, timeout: TimeInterval = gitTimeout
-    ) -> BoundedProcessResult? {
-        BoundedProcess.run(
+    ) -> BoundedProcess.Outcome? {
+        BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: (gitDir.map { ["--git-dir=" + $0] } ?? []) + ["--literal-pathspecs"] + arguments,
-            currentDirectoryURL: URL(fileURLWithPath: gitDir ?? folder), environment: gitEnvironment, timeout: timeout, captureStandardError: true,
-            maxStandardOutputBytes: maxBytes
+            currentDirectoryURL: URL(fileURLWithPath: gitDir ?? folder), environment: .inherited(adding: gitEnvironment), timeout: timeout,
+            captureStandardError: true, maxStandardOutputBytes: maxBytes
         )
+    }
+
+    /// A repository's base branch, as git reads it.
+    enum BaseTip: Equatable {
+        case at(String)
+        /// git answered: it has none.
+        case missing
+        /// git didn't answer in time: a later read may.
+        case unanswered
+        /// git can't read the repository: why.
+        case unreadable(String)
     }
 
     /// The tip of the base branch as last fetched: origin's default branch,
     /// else the local main or master. Never a checkout's HEAD, which follows
     /// whatever branch it is on; a bare repository's HEAD names its default.
-    static func baseTip(gitDir: String, timeout: TimeInterval = gitTimeout) -> String? {
+    static func baseTip(gitDir: String, timeout: TimeInterval = gitTimeout) -> BaseTip {
         let refs = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]
-        guard let listed = git(["for-each-ref", "--format=%(refname) %(objectname)"] + refs, in: gitDir, gitDir: gitDir, timeout: timeout),
-              listed.terminationStatus == 0
-        else { return nil }
+        let listing = git(["for-each-ref", "--format=%(refname) %(objectname)"] + refs, in: gitDir, gitDir: gitDir, timeout: timeout)
+        guard let listed = listing, listed.terminationStatus == 0 else { return failure(listing, gitDir: gitDir) }
         let tips = Dictionary(String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n").compactMap { line in
             let parts = line.split(separator: " ")
             return parts.count == 2 && parts[1].count == 40 ? (String(parts[0]), String(parts[1])) : nil
         }, uniquingKeysWith: { first, _ in first })
-        if let tip = refs.lazy.compactMap({ tips[$0] }).first { return tip }
-        guard let bare = git(["rev-parse", "--is-bare-repository", "--verify", "--quiet", "HEAD^{commit}"], in: gitDir, gitDir: gitDir, timeout: timeout),
-              bare.terminationStatus == 0
-        else { return nil }
+        if let tip = refs.lazy.compactMap({ tips[$0] }).first { return .at(tip) }
+        let head = git(["rev-parse", "--is-bare-repository", "--verify", "--quiet", "HEAD^{commit}"], in: gitDir, gitDir: gitDir, timeout: timeout)
+        // It exits 1 for a HEAD on no commit yet.
+        guard let bare = head, [0, 1].contains(bare.terminationStatus) else { return failure(head, gitDir: gitDir) }
         let answer = String(decoding: bare.standardOutput, as: UTF8.self).split(separator: "\n").map(String.init)
-        return answer.count == 2 && answer[0] == "true" && answer[1].count == 40 ? answer[1] : nil
+        return answer.count == 2 && answer[0] == "true" && answer[1].count == 40 ? .at(answer[1]) : .missing
+    }
+
+    private static func failure(_ outcome: BoundedProcess.Outcome?, gitDir: String) -> BaseTip {
+        guard let outcome else {
+            return .unreadable(FileManager.default.fileExists(atPath: gitDir) ? "git can’t run in \(gitDir)." : "\(gitDir) is gone.")
+        }
+        switch outcome.stop {
+        case .timedOut?: return .unanswered
+        case .outputLimit?: return .unreadable("git wrote more than Nirux reads.")
+        case .readFailed?: return .unreadable("Nirux couldn’t read git’s output.")
+        case .idle?, .cancelled?: return .unreadable("git was stopped.")
+        case nil: return .unreadable("git failed" + (errorLine(in: outcome.standardError).map { " (\($0))" } ?? "") + ".")
+        }
+    }
+
+    /// git's error among the lines it wrote: its fatal: or error: line, else
+    /// the first (what follows is advice).
+    static func errorLine(in standardError: Data) -> String? {
+        let lines = String(decoding: standardError, as: UTF8.self).split(separator: "\n")
+        return (lines.first { $0.hasPrefix("fatal: ") || $0.hasPrefix("error: ") } ?? lines.first).map(String.init)
+    }
+
+    /// `baseTip`'s tip, for a pass that skips a repository without one;
+    /// one with no base branch, or that git can't read, is logged.
+    private static func loggedBaseTip(gitDir: String, timeout: TimeInterval = gitTimeout) -> String? {
+        switch baseTip(gitDir: gitDir, timeout: timeout) {
+        case .at(let tip): return tip
+        case .unanswered: break
+        case .missing: NiruxDebugLog.log("SpaceKnowledge: \(gitDir) has no base branch (origin’s default, main or master).")
+        case .unreadable(let why): NiruxDebugLog.log("SpaceKnowledge: can’t read the branches of \(gitDir): \(why)")
+        }
+        return nil
     }
 
     /// Where a Codex launch of `task` finds its instructions.
@@ -141,7 +184,7 @@ enum SpaceKnowledge {
         func line(_ data: Data?) -> String? { data.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } }
         guard let paths = line(output(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], in: folder))?
                 .components(separatedBy: "\n"), paths.count == 2,
-              let tip = baseTip(gitDir: paths[1], timeout: timeout),
+              let tip = loggedBaseTip(gitDir: paths[1], timeout: timeout),
               let fork = line(output(["merge-base", "HEAD", tip], in: paths[0]))
         else { return [] }
         let lists = [["diff", "--name-only", "-z", fork], ["ls-files", "-z", "--others", "--exclude-standard"]]
@@ -152,9 +195,9 @@ enum SpaceKnowledge {
 
     /// What a check reads of the repository whose git dir is `gitDir`, at
     /// `tip`: git's objects only, never a working tree.
-    static func repositorySource(gitDir: String, tip: String, readsPages: Bool) -> KnowledgeSource {
-        @Sendable func run(_ arguments: [String], maxBytes: Int = 1 << 20) -> BoundedProcessResult? {
-            git(arguments, in: gitDir, gitDir: gitDir, maxBytes: maxBytes)
+    static func repositorySource(gitDir: String, tip: String, readsPages: Bool, timeout: TimeInterval = gitTimeout) -> KnowledgeSource {
+        @Sendable func run(_ arguments: [String], maxBytes: Int = 1 << 20) -> BoundedProcess.Outcome? {
+            git(arguments, in: gitDir, gitDir: gitDir, maxBytes: maxBytes, timeout: timeout)
         }
         return KnowledgeSource(
             tip: tip,
@@ -304,7 +347,7 @@ enum SpaceKnowledge {
             let source: KnowledgeSource
             switch anchor.kind {
             case .gitRepository(let gitDir):
-                guard let tip = baseTip(gitDir: gitDir) else { continue }
+                guard let tip = loggedBaseTip(gitDir: gitDir) else { continue }
                 guard daily || loaded.state.checkedTips[key] != tip else { continue }
                 source = repositorySource(gitDir: gitDir, tip: tip, readsPages: daily)
             case .folder(let path):
@@ -344,30 +387,41 @@ enum SpaceKnowledge {
 
     /// `brick` with each commit proof's SHA in full, as the repository of
     /// `anchor` resolves it; one it can't resolve stays as given (its check
-    /// then refuses it).
-    static func resolvingCommits(of brick: KnowledgeBrick, anchor: SpaceAnchor) -> KnowledgeBrick {
+    /// then refuses it). Nil when git was stopped before it answered.
+    static func resolvingCommits(
+        of brick: KnowledgeBrick, anchor: SpaceAnchor, gitTimeout: TimeInterval = SpaceKnowledge.gitTimeout
+    ) -> KnowledgeBrick? {
         guard case .gitRepository(let gitDir) = anchor.kind else { return brick }
         var resolved = brick
-        resolved.proofs = brick.proofs.map { proof in
-            guard case .commit(let sha) = proof,
-                  let result = git(["rev-parse", "--verify", "--quiet", sha + "^{commit}"], in: gitDir, gitDir: gitDir), result.terminationStatus == 0
-            else { return proof }
+        for (index, proof) in brick.proofs.enumerated() {
+            guard case .commit(let sha) = proof else { continue }
+            let result = git(["rev-parse", "--verify", "--quiet", sha + "^{commit}"], in: gitDir, gitDir: gitDir, timeout: gitTimeout)
+            guard result?.stop == nil else { return nil }
+            guard let result, result.terminationStatus == 0 else { continue }
             let full = String(decoding: result.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            return full.count == 40 ? .commit(full) : proof
+            if full.count == 40 { resolved.proofs[index] = .commit(full) }
         }
         return resolved
     }
 
     /// Why `brick`'s proofs don't all hold now, at the base branch's tip
     /// (pages read too), or nil: no brick without a proof.
-    static func proofProblem(of brick: KnowledgeBrick, anchor: SpaceAnchor, now: TimeInterval) -> String? {
+    static func proofProblem(
+        of brick: KnowledgeBrick, anchor: SpaceAnchor, now: TimeInterval, gitTimeout: TimeInterval = SpaceKnowledge.gitTimeout
+    ) -> String? {
         let source: KnowledgeSource
         switch anchor.kind {
         case .gitRepository(let gitDir):
-            guard let tip = baseTip(gitDir: gitDir) else {
+            switch baseTip(gitDir: gitDir, timeout: gitTimeout) {
+            case .at(let tip):
+                source = repositorySource(gitDir: gitDir, tip: tip, readsPages: true, timeout: gitTimeout)
+            case .missing:
                 return "Nirux finds no base branch in \(anchor.name) to check the proofs at: origin’s default branch, or main or master."
+            case .unanswered:
+                return "Nirux couldn’t read the branches of \(anchor.name): git didn’t answer in time. Try again later."
+            case .unreadable(let why):
+                return "Nirux can’t read the branches of \(anchor.name): \(why)"
             }
-            source = repositorySource(gitDir: gitDir, tip: tip, readsPages: true)
         case .folder(let path):
             if let proof = historyProof(of: brick, anchor: anchor) {
                 return "\(anchor.name) is a folder, not a git repository: it has no history to hold \(proof.label). "
