@@ -4,7 +4,17 @@ import XCTest
 /// The front editor's history (EditorHistory): a browser's back and forward
 /// over the last ten shows, never dropping one with unsaved edits.
 @MainActor
-final class EditorHistoryTests: XCTestCase {
+class EditorHistoryTests: XCTestCase {
+    /// DO NOT MERGE: the revert this class runs with (`zzMutant`), and the
+    /// test that catches it.
+    nonisolated class var mutant: String? { nil }
+    nonisolated class var only: String? { nil }
+
+    nonisolated override func setUpWithError() throws {
+        try super.setUpWithError()
+        zzMutant = Self.mutant
+        if let only = Self.only, !name.contains(only) { throw XCTSkip("not the test of revert \(Self.mutant ?? "")") }
+    }
     /// While back, a new show drops the items ahead, but one with unsaved
     /// edits stays where it was.
     func testANewShowDropsTheItemsAheadButNotUnsavedOnes() throws {
@@ -94,4 +104,34 @@ final class EditorHistoryTests: XCTestCase {
         for path in paths { _ = history.show(path: path, view: .init()) { _ in false } }
         return history
     }
+}
+
+// DO NOT MERGE: one class per revert; each must fail, the base classes pass.
+final class ZZ_h1: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h1" }
+    override nonisolated class var only: String? { "testANewShowDropsTheItemsAheadButNotUnsavedOnes" }
+}
+final class ZZ_h2: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h2" }
+    override nonisolated class var only: String? { "testAShowStillLoadingKeepsTheItemsAheadUntilItLands" }
+}
+final class ZZ_h3: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h3" }
+    override nonisolated class var only: String? { "testAShowStillLoadingKeepsTheItemsAheadUntilItLands" }
+}
+final class ZZ_h4: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h4" }
+    override nonisolated class var only: String? { "testPastTenTheOldestGoButNotUnsavedOnes" }
+}
+final class ZZ_h5: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h5" }
+    override nonisolated class var only: String? { "testTheItemOnScreenIsNeverTrimmed" }
+}
+final class ZZ_h6: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h6" }
+    override nonisolated class var only: String? { "testRemovingTheItemOnScreenShowsTheOneBehindElseAhead" }
+}
+final class ZZ_h7: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "h7" }
+    override nonisolated class var only: String? { "testTabsBecomeTheHistoryWithTheActiveOneOnScreen" }
 }

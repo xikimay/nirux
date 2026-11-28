@@ -38,7 +38,7 @@ struct KeyChord: Hashable, Sendable {
     /// without them (`-` for Control+Shift+Minus).
     func matches(_ event: NSEvent) -> Bool {
         event.modifierFlags.intersection([.command, .option, .control, .shift]) == modifiers
-            && event.characters(byApplyingModifiers: [])?.lowercased() == key
+            && (ZZ("s28") ? event.charactersIgnoringModifiers : event.characters(byApplyingModifiers: []))?.lowercased() == key
     }
 }
 

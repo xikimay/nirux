@@ -179,7 +179,7 @@
     var reveal = !!shown && !shown.moved && (shown.now.start !== shown.start || shown.now.end !== shown.end)
       && !!position && position.lineNumber === shown.placed;
     entry.reloading = true;
-    reanchorAfter(path, function () { entry.model.setValue(content); });
+    if (window.__zz === "j10") entry.model.setValue(content); else reanchorAfter(path, function () { entry.model.setValue(content); });
     entry.reloading = false;
     if (view) target.restoreViewState(view);
     if (!shown) return;
@@ -310,7 +310,7 @@
     // or the diff editor's modified side is showing it.
     entry.contentListener = model.onDidChangeContent(function (event) {
       if (entry.shownRange && !entry.reloading && editsShownRange(path, entry, event)) clearShownRange(path, true);
-      if (!entry.reloading) trackKeptLines(path, event);
+      if (!entry.reloading && window.__zz !== "j7") trackKeptLines(path, event);
       reportDirtyFor(path);
       if (diffMode === "monaco" && diffEditor && diffOriginalModel && currentPath === path) {
         scheduleDiffDecorations();
@@ -596,8 +596,8 @@
     }
     var kept = viewKey && keptViews[viewKey];
     if (kept && kept.code) {
-      editor.restoreViewState(shiftedView(kept.code, anchoredCaret(kept) - kept.caret));
-      entry.readingTop = kept.readingTop;
+      if (window.__zz !== "j1") editor.restoreViewState(shiftedView(kept.code, anchoredCaret(kept) - kept.caret));
+      if (window.__zz !== "j2") entry.readingTop = kept.readingTop;
     }
     showEditorSurface();
     if (refocus) focusShownView();
@@ -608,7 +608,7 @@
   // `group`: a group of diffs, which only has its scroll.
   function keepView(key, group) {
     forgetView(key);
-    var kept = { diffTop: diffMode === "pierre" || diffMode === "pierre-group" ? pierreDiffRoot.scrollTop : 0 };
+    var kept = { diffTop: window.__zz !== "j13" && (diffMode === "pierre" || diffMode === "pierre-group") ? pierreDiffRoot.scrollTop : 0 };
     var entry = !group && currentPath && models[currentPath];
     if (entry && editor) {
       keepReadingTop();
@@ -657,7 +657,7 @@
 
   // A code editor's view state, `delta` lines further down.
   function shiftedView(view, delta) {
-    if (!delta) return view;
+    if (!delta || window.__zz === "j4") return view;
     var shifted = JSON.parse(JSON.stringify(view));
     var move = function (position) { if (position) position.lineNumber = Math.max(1, position.lineNumber + delta); };
     (shifted.cursorState || []).forEach(function (cursor) {
@@ -676,7 +676,7 @@
       if (!shown) return;
       var range = models[path].model.getDecorationRange(kept.anchors[1]);
       if (editTouchesLines(event, shown.now, range)) {
-        kept.shown = null;
+        if (window.__zz !== "j8") kept.shown = null;
       } else if (range.startLineNumber !== shown.now.start || range.endLineNumber !== shown.now.end) {
         shown.now = { start: range.startLineNumber, end: range.endLineNumber };
         shown.moved = true;
@@ -705,19 +705,19 @@
     var entry = models[path];
     if (!entry) return;
     // Still highlighted, where edits and reloads took it.
-    if (range && entry.shownRange && entry.shownRange.id === range.id) return tellShownLinesMoved(path, range);
+    if (range && entry.shownRange && entry.shownRange.id === range.id) return window.__zz === "j14" ? undefined : tellShownLinesMoved(path, range);
     clearShownRange(path, false);
     if (!range) return;
     var kept = viewKey && keptViews[viewKey];
     var shown = kept && kept.anchors ? kept.shown : { id: range.id, start: range.start, end: range.end, moved: false };
     if (!shown || shown.id !== range.id) {
-      postToSwift({ type: "shownRangeCleared", path: path, rangeID: range.id });
+      if (window.__zz !== "j15") postToSwift({ type: "shownRangeCleared", path: path, rangeID: range.id });
       return;
     }
-    var lines = shown.moved ? shown.now : shown;
+    var lines = window.__zz === "j9" ? (shown.now || shown) : shown.moved ? shown.now : shown;
     markRange(path, lines.start, lines.end, shown.id);
     entry.shownRange.moved = shown.moved;
-    entry.shownRange.placed = shown.placed;
+    if (window.__zz !== "j18") entry.shownRange.placed = shown.placed;
     tellShownLinesMoved(path, range);
     if (path === currentPath) applyTabOptions();
   }
@@ -1055,7 +1055,7 @@
       }
       if (index < files.length) return window.setTimeout(next, 0);
       if (shown === 0 && notes.length === 0) stack.appendChild(diffNote("No changes"));
-      if (top) pierreDiffRoot.scrollTop = top;
+      if (top && window.__zz !== "j12") pierreDiffRoot.scrollTop = top;
     })();
   }
 
@@ -1307,7 +1307,7 @@
       case "switchTab":
         if (models[msg.path]) adoptTabFlags(models[msg.path], msg);
         switchToPath(msg.path, msg.focus, msg.viewKey);
-        if ("shownRange" in msg) restoreShownRange(msg.path, msg.shownRange, msg.viewKey);
+        if ("shownRange" in msg && window.__zz !== "j3") restoreShownRange(msg.path, msg.shownRange, msg.viewKey);
         break;
       case "keepView": keepView(msg.key, msg.group); break;
       case "forgetViews": msg.keys.forEach(forgetView); break;
@@ -1329,7 +1329,7 @@
           enterMonacoDiff(msg.path, msg.original);
         } else {
           enterPierreDiff(msg.path, msg.original);
-          if (diffMode === "pierre") restoreDiffTop(msg.viewKey);
+          if (diffMode === "pierre" && window.__zz !== "j11") restoreDiffTop(msg.viewKey);
         }
         break;
       case "enterPierreDiff": enterPierreDiff(msg.path, msg.original); break;

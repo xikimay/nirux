@@ -1,6 +1,11 @@
 import AppKit
 import WebKit
 
+/// DO NOT MERGE: which revert of the history runs (a mutant test class sets
+/// it in setUp), nil for none.
+nonisolated(unsafe) var zzMutant: String?
+func ZZ(_ name: String) -> Bool { zzMutant == name }
+
 /// A Monaco-backed editor column. WKWebView hosts the Monaco editor; Swift
 /// reads/writes files and pushes content over the JS bridge. Each open file
 /// has its own Monaco model on the JS side, and the tab bar under the
@@ -132,7 +137,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// It is its workspace's front column (`ColumnState.isFront`): its
     /// history stands in for its tabs.
     var isFront = false {
-        didSet { if isFront != oldValue { isFront ? adoptTabsAsHistory() : keepHistoryAsTabs() } }
+        didSet { if isFront != oldValue { isFront ? (ZZ("s13") ? () : adoptTabsAsHistory()) : keepHistoryAsTabs() } }
     }
     /// What the front editor showed; empty in the row.
     private(set) var history = EditorHistory()
@@ -226,6 +231,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         self.workspaceCwd = workspaceCwd
 
         let config = WKWebViewConfiguration()
+        let zz = zzMutant.map { "\"\($0)\"" } ?? "null"
+        config.userContentController.addUserScript(WKUserScript(source: "window.__zz = \(zz);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: .zero, configuration: config)
 
@@ -382,7 +389,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
 
     private func layoutViews() {
         let headerH = ColumnHeaderView.height
-        let tabH = isFront ? 0 : EditorTabBar.tabHeight
+        let tabH = isFront && !ZZ("s1") ? 0 : EditorTabBar.tabHeight
         let showTree = bounds.width >= Self.treeHideThreshold
         let treeW: CGFloat = showTree ? Self.treeWidth : 0
         let dividerW: CGFloat = showTree ? 1 : 0
@@ -400,7 +407,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
 
         let editorX = treeW + dividerW
         let editorW = bounds.width - editorX
-        tabBar.isHidden = isFront
+        tabBar.isHidden = isFront && !ZZ("s1")
         tabBar.frame = NSRect(x: editorX, y: contentH - tabH, width: editorW, height: tabH)
         // Above the diffs, not over them.
         var webH = max(0, contentH - tabH)
@@ -629,7 +636,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// showed it.
     func switchTo(path: String, takeFocus: Bool = true) {
         guard tabPaths.contains(path), activePath != path else { return }
-        if isFront, let item = history.items.last(where: { $0.path == path }) {
+        if isFront, !ZZ("s9"), let item = history.items.last(where: { $0.path == path }) {
             return showHistoryItem(item.id, takeFocus: takeFocus)
         }
         showTab(path, takeFocus: takeFocus)
@@ -656,7 +663,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         onDirtyChanged?()
         let viewKey = item.map { String($0.id) }
         if let group = diffGroupTabs[path] {
-            sendDiffGroup(group, viewKey: viewKey)
+            sendDiffGroup(group, viewKey: ZZ("s35") ? nil : viewKey)
             return
         }
         fileTree.reveal(absolutePath: path)
@@ -664,7 +671,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         payload.merge(tabFlags(of: path)) { $1 }
         if let item {
             payload["viewKey"] = viewKey
-            payload["shownRange"] = item.view.range.map { ["start": $0.lines.lowerBound, "end": $0.lines.upperBound, "id": $0.id] } ?? NSNull()
+            payload[ZZ("s6") ? "shownRangeX" : "shownRange"] = item.view.range.map { ["start": $0.lines.lowerBound, "end": $0.lines.upperBound, "id": $0.id] } ?? NSNull()
         }
         Self.applyNavFlags(&payload, endLine: nil, range: nil, takeFocus: takeFocus)
         sendBridge(payload)
@@ -673,7 +680,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         // of an inactive tab the user has a diff pinned on) to not thread
         // the flag through the whole diff pipeline.
         if let mode = diffModeByPath[path] {
-            enterDiff(for: path, mode: mode, viewKey: viewKey)
+            enterDiff(for: path, mode: mode, viewKey: ZZ("s34") ? nil : viewKey)
         }
     }
 
@@ -846,7 +853,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         guard ensureBufferOpen(path: absolute, activate: true) else { return }
         refreshTabBar()
         guard activePath == absolute else { return }
-        let item = record(absolute, landed: false)
+        let item = record(absolute, landed: ZZ("s21"))
         guard diffActivePath != absolute || diffActiveBase != .git(mode) else { return land(item, shown: true) }
         enterDiff(for: absolute, mode: mode) { [weak self] shown in self?.land(item, shown: shown) }
     }
@@ -866,6 +873,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         }
 
         let load = UUID()
+        let startPath = groupPath(of: DiffGroupTab(title: title, mode: mode, files: [], load: load))
         let item = openDiffGroup(DiffGroupTab(title: title, mode: mode, files: [], load: load))
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -875,7 +883,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             Task { @MainActor [weak self] in
                 // Its tab still waits on it, in front or not, renamed or not:
                 // neither closed nor loading another list since.
-                guard let self, let groupPath = self.diffGroupTabs.first(where: { $0.value.load == load })?.key else { return }
+                guard let self, let groupPath = ZZ("s24") ? (self.diffGroupTabs[startPath]?.load == load ? startPath : nil) : self.diffGroupTabs.first(where: { $0.value.load == load })?.key else { return }
                 guard !files.isEmpty else {
                     // Not left loading; the items ahead of it stay.
                     self.close(path: groupPath)
@@ -885,7 +893,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 }
                 let group = DiffGroupTab(title: title, mode: mode, files: files, load: nil)
                 self.diffGroupTabs[groupPath] = group
-                self.land(item, shown: true)
+                if !ZZ("s23") { self.land(item, shown: true) }
                 self.refreshTabBar()
                 guard self.activePath == groupPath else { return }
                 self.diffActivePath = nil
@@ -905,7 +913,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// editor, where an item keeps the changes it showed when another's show.
     private func groupPath(of group: DiffGroupTab) -> String {
         let base = group.mode.map(Self.diffGroupPath) ?? Self.diffGroupPathPrefix + "checkpoint"
-        return isFront ? base + "/" + group.title : base
+        return isFront && !ZZ("s18") ? base + "/" + group.title : base
     }
 
     /// The group tabs named for where the column now is (`groupPath(of:)`).
@@ -935,7 +943,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         onPathChanged?()
         onDirtyChanged?()
         sendDiffGroup(group)
-        return record(groupPath, landed: !group.isLoading)
+        return record(groupPath, landed: ZZ("s22") || !group.isLoading)
     }
 
     /// `focus` false: an agent's open, which leaves the keyboard where it is.
@@ -1112,7 +1120,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             sendBridge(["type": "exitDiff"])
         }
 
-        if wasActive, isFront {
+        if wasActive, isFront, !ZZ("s10") {
             activePath = nil
             if let next = history.current { present(next, takeFocus: true) } else {
                 onPathChanged?()
@@ -1852,7 +1860,7 @@ extension EditorColumn {
     /// item behind or ahead. False with none there.
     @discardableResult
     func walkHistory(_ step: EditorHistory.Step) -> Bool {
-        guard let item = history.item(step) else { return false }
+        guard let item = history.item(step) else { return ZZ("s26") }
         showHistoryItem(item.id, takeFocus: webViewHasKeyboard)
         return true
     }
@@ -1869,9 +1877,9 @@ extension EditorColumn {
     /// closing (unsaved edits asking first) once no other item shows it.
     func closeShown() {
         guard let path = activePath else { return }
-        guard isFront, let current = history.current,
+        guard isFront, !ZZ("s11"), let current = history.current,
               history.items.contains(where: { $0.path == path && $0.id != current.id })
-        else { return closeAskingFirst(path: path) }
+        else { return ZZ("s12") ? close(path: path) : closeAskingFirst(path: path) }
         forgetViews(history.remove { $0.id == current.id })
         if let next = history.current { present(next, takeFocus: true) }
     }
@@ -1886,7 +1894,7 @@ extension EditorColumn {
     func keepCurrentView() {
         guard isFront, let current = history.current else { return }
         history.setCurrentView(view(of: current.path))
-        sendBridge(["type": "keepView", "key": String(current.id), "group": Self.isDiffGroupPath(current.path)])
+        if !ZZ("s2") { sendBridge(["type": "keepView", "key": String(current.id), "group": Self.isDiffGroupPath(current.path)]) }
     }
 
     /// A show in the front editor goes on top of its history, or stays the
@@ -1898,7 +1906,7 @@ extension EditorColumn {
         guard isFront, activePath == path else { return nil }
         let view = view(of: path)
         defer { refreshHeader() }
-        if let current = history.current, current.path == path, current.view.showsSame(as: view) {
+        if let current = history.current, current.path == path, current.view.showsSame(as: view), !ZZ("s7") {
             history.setCurrentView(view)
             return nil
         }
@@ -1913,10 +1921,10 @@ extension EditorColumn {
     func land(_ id: Int?, shown: Bool) {
         guard let id, history.currentID == id, let current = history.current else { return }
         history.setCurrentView(view(of: current.path))
-        if !shown, let behind = history.item(.back), behind.path == current.path, behind.view.showsSame(as: view(of: current.path)) {
+        if !shown, !ZZ("s19"), let behind = history.item(.back), behind.path == current.path, behind.view.showsSame(as: view(of: current.path)) {
             forgetViews(history.remove { $0.id == id })
         } else {
-            closeUnshown(history.landed(id, isKept: isUnsaved))
+            if !ZZ("s20") { closeUnshown(history.landed(id, isKept: isUnsaved)) }
         }
         refreshHeader()
     }
@@ -1925,9 +1933,9 @@ extension EditorColumn {
     /// the page brings back its scroll and selection.
     private func present(_ item: EditorHistory.Item, takeFocus: Bool) {
         if !Self.isDiffGroupPath(item.path) {
-            if item.view.rendered { renderedPaths.insert(item.path) } else { renderedPaths.remove(item.path) }
-            diffModeByPath[item.path] = item.view.diff
-            shownRanges[item.path] = item.view.range
+            if !ZZ("s3") { if item.view.rendered { renderedPaths.insert(item.path) } else { renderedPaths.remove(item.path) } }
+            if !ZZ("s4") { diffModeByPath[item.path] = item.view.diff }
+            if !ZZ("s5") { shownRanges[item.path] = item.view.range }
         }
         showTab(item.path, takeFocus: takeFocus, item: item)
     }
@@ -1941,7 +1949,7 @@ extension EditorColumn {
     private func closeUnshown(_ dropped: [EditorHistory.Item]) {
         forgetViews(dropped)
         let shown = Set(history.items.map(\.path))
-        for path in Set(dropped.map(\.path)).subtracting(shown) { close(path: path) }
+        for path in Set(dropped.map(\.path)).subtracting(shown) where !ZZ("s8") { close(path: path) }
     }
 
     func forgetViews(_ items: [EditorHistory.Item]) {
@@ -1952,9 +1960,9 @@ extension EditorColumn {
     /// Brought to the centre: its tabs become the history, in their order,
     /// the active one on screen.
     func adoptTabsAsHistory() {
-        renameGroupTabs()
+        if !ZZ("s16") { renameGroupTabs() }
         history.adopt(tabPaths.map { (path: $0, view: view(of: $0)) }, active: activePath)
-        header.leadingButtons = [backButton, forwardButton]
+        if !ZZ("s32") { header.leadingButtons = [backButton, forwardButton] }
         needsLayout = true
         refreshTabBar()
     }
@@ -1962,10 +1970,10 @@ extension EditorColumn {
     /// Kept in the row: the item on screen and those with unsaved edits
     /// stay, as its tabs.
     func keepHistoryAsTabs() {
-        let kept = Set([activePath].compactMap { $0 } + unsavedPaths)
+        let kept = Set([activePath].compactMap { $0 } + (ZZ("s15") ? [] : unsavedPaths))
         forgetViews(history.remove { _ in true })
-        for path in tabPaths where !kept.contains(path) { close(path: path) }
-        renameGroupTabs()
+        for path in tabPaths where !kept.contains(path) && !ZZ("s14") { close(path: path) }
+        if !ZZ("s17") { renameGroupTabs() }
         header.leadingButtons = []
         needsLayout = true
         refreshTabBar()

@@ -141,8 +141,8 @@ extension NiruxApp {
     /// menu action directly and consume the event.
     private static func routeWebContentKey(_ event: NSEvent, in col: ColumnState) -> NSEvent? {
         if col.isFront, let editor = col.editorColumn {
-            if NiruxShortcuts.editorBack.matches(event), editor.walkHistory(.back) { return nil }
-            if NiruxShortcuts.editorForward.matches(event), editor.walkHistory(.forward) { return nil }
+            if !ZZ("s27"), NiruxShortcuts.editorBack.matches(event), editor.walkHistory(.back) { return nil }
+            if !ZZ("s27"), NiruxShortcuts.editorForward.matches(event), editor.walkHistory(.forward) { return nil }
         }
         guard event.modifierFlags.contains(.command) else { return event }
         if moveCaretInFocusedText(event, in: col) { return nil }

@@ -22,7 +22,7 @@ struct EditorHistory {
 
         /// The same lines and diff of a tab: a show of it is the same item.
         func showsSame(as other: View) -> Bool {
-            range?.lines == other.range?.lines && diff == other.diff
+            (ZZ("h9") || range?.lines == other.range?.lines) && (ZZ("h8") || diff == other.diff)
         }
     }
 
@@ -50,14 +50,14 @@ struct EditorHistory {
         let index = items.firstIndex { $0.id == currentID }.map { $0 + 1 } ?? items.count
         items.insert(Item(id: lastID, path: path, view: view), at: index)
         currentID = lastID
-        return (lastID, (landed ? self.landed(lastID, isKept: isKept) : []) + trim(isKept: isKept))
+        return (lastID, (landed && !ZZ("h1") ? self.landed(lastID, isKept: isKept) : []) + trim(isKept: isKept))
     }
 
     /// Show `id` landed: the items after it go, but those `isKept` holds,
     /// which it comes after, as the latest.
     mutating func landed(_ id: Int, isKept: (Item) -> Bool) -> [Item] {
-        let dropped = remove(items.drop { $0.id != id }.dropFirst().filter { !isKept($0) })
-        if let index = items.firstIndex(where: { $0.id == id }) { items.append(items.remove(at: index)) }
+        let dropped = remove(items.drop { $0.id != id }.dropFirst().filter { ZZ("h2") || !isKept($0) })
+        if !ZZ("h3"), let index = items.firstIndex(where: { $0.id == id }) { items.append(items.remove(at: index)) }
         return dropped
     }
 
@@ -69,7 +69,7 @@ struct EditorHistory {
             return Item(id: lastID, path: tab.path, view: tab.view)
         }
         items += new
-        currentID = new.first { $0.path == active }?.id ?? new.last?.id
+        currentID = (ZZ("h7") ? nil : new.first { $0.path == active }?.id) ?? new.last?.id
     }
 
     mutating func setCurrentView(_ view: View) {
@@ -96,7 +96,7 @@ struct EditorHistory {
         if let currentID, ids.contains(currentID), let index = items.firstIndex(where: { $0.id == currentID }) {
             let behind = items[..<index].last { !ids.contains($0.id) }
             let ahead = items[(index + 1)...].first { !ids.contains($0.id) }
-            self.currentID = (behind ?? ahead)?.id
+            self.currentID = (ZZ("h6") ? (ahead ?? behind) : (behind ?? ahead))?.id
         }
         items.removeAll { ids.contains($0.id) }
         return removed
@@ -105,7 +105,7 @@ struct EditorHistory {
     /// Past `limit`, the oldest, but not the one on screen nor those
     /// `isKept` holds.
     private mutating func trim(isKept: (Item) -> Bool) -> [Item] {
-        let droppable = items.filter { $0.id != currentID && !isKept($0) }
-        return remove(Array(droppable.prefix(max(0, items.count - Self.limit))))
+        let droppable = items.filter { ($0.id != currentID || ZZ("h5")) && !isKept($0) }
+        return remove(Array(droppable.prefix(ZZ("h4") ? 0 : max(0, items.count - Self.limit))))
     }
 }

@@ -43,7 +43,7 @@ extension EditorColumn {
             isFront ? "Keep in Row" : "Bring to Centre", isEnabled: { $0.canToggleColumnPlace(withHeader: $1) }
         ) { $0.toggleFocusedColumnPlace() })
         menu.addItem(.separator())
-        if !history.isEmpty {
+        if !history.isEmpty, !ZZ("s30") {
             history.forEach(menu.addItem)
             menu.addItem(.separator())
         }
@@ -100,7 +100,7 @@ extension EditorColumn {
     /// ticked, as it shows now.
     private func historyItems() -> [NSMenuItem] {
         history.items.reversed().map { item in
-            let view = item.id == history.currentID ? view(of: item.path) : item.view
+            let view = item.id == history.currentID && !ZZ("s31") ? view(of: item.path) : item.view
             let menuItem = NSMenuItem(title: historyTitle(path: item.path, view: view), action: #selector(historyItemClicked(_:)), keyEquivalent: "")
             menuItem.target = self
             menuItem.tag = item.id
@@ -152,10 +152,12 @@ extension EditorColumn {
     /// diff.
     func refreshHeader() {
         refreshTabButtons()
-        backButton.isEnabled = history.item(.back) != nil
-        forwardButton.isEnabled = history.item(.forward) != nil
+        if !ZZ("s33") {
+            backButton.isEnabled = history.item(.back) != nil
+            forwardButton.isEnabled = history.item(.forward) != nil
+        }
         // In the front editor, no tab says so.
-        header.status = isFront && isDirty ? ColumnHeaderView.Status("Unsaved", tone: .neutral) : nil
+        header.status = isFront && isDirty && !ZZ("s29") ? ColumnHeaderView.Status("Unsaved", tone: .neutral) : nil
         guard let activePath else {
             header.title = "Editor"
             header.context = ""
