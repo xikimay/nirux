@@ -89,11 +89,11 @@ final class AgentHookCenter {
     private var dirFd: Int32 = -1
     private var pendingDrain: DispatchWorkItem?
     private var started = false
-    private var queue = QueueFile.Reader(name: "AgentHooks")
+    private let queue = QueueFile.Reader(name: "AgentHooks")
 
-    /// Upper bound for one drain. If the app stays closed for days while
-    /// hooked agents keep working the file grows unboundedly; only the tail
-    /// matters (the latest status per session).
+    /// Upper bound for one file a drain reads. If the app stays closed for
+    /// days while hooked agents keep working the file grows unboundedly;
+    /// only the tail matters (the latest status per session).
     private static let maxDrainBytes = 1_000_000
 
     func start() {
@@ -167,36 +167,34 @@ final class AgentHookCenter {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
-    /// Move the events file aside and process it, then delete
-    /// (`QueueFile`). Receivers appending DURING the drain create a fresh
+    /// Read the events set aside and delete them (`QueueFile.Reader.drain`),
+    /// then apply them. Receivers appending DURING the drain create a fresh
     /// log (O_CREAT) — nothing is lost between read and truncate, unlike
     /// read-then-truncate-in-place. Public so tests and the launch path can
     /// force a cycle. False when a receiver held the queue: what it holds
     /// isn't applied yet, and what to type mustn't be decided on it.
     @discardableResult
     func drain() -> Bool {
-        let url = Self.eventsURL
-        let aside = url.deletingPathExtension().appendingPathExtension("processing")
-        switch queue.takeAside(url, to: aside) {
-        case .taken: break
-        case .absent: return true // no log file (yet) — the common case
-        case .busy:
-            scheduleDrain()
-            return false
-        }
-        defer { try? FileManager.default.removeItem(at: aside) }
-
-        guard var slice = try? Data(contentsOf: aside), !slice.isEmpty else { return true }
-        if slice.count > Self.maxDrainBytes {
-            slice = slice.suffix(Self.maxDrainBytes / 4)
-            // Drop the partial first line of the tail slice.
-            if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
+        var lines: [Data] = []
+        let drained = queue.drain(Self.eventsURL) { aside in
+            var slice = (try? Data(contentsOf: aside)) ?? Data()
+            // Deleted before its lines apply: one that crashes Nirux isn't
+            // read again at the next launch, nor a file Nirux can't delete
+            // at every drain.
+            guard (try? FileManager.default.removeItem(at: aside)) != nil else { return true }
+            if slice.count > Self.maxDrainBytes {
+                slice = slice.suffix(Self.maxDrainBytes / 4)
+                // Drop the partial first line of the tail slice.
+                if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
+            }
+            lines += slice.split(separator: 0x0A)
+            return true
         }
 
         let decoder = JSONDecoder()
         var appliedEvents: [AppliedEvent] = []
         var snapshot: ProcessSnapshot?
-        for line in slice.split(separator: 0x0A) {
+        for line in lines {
             // Only an agent with hooks writes events: another's line is a newer build's.
             guard let event = try? decoder.decode(AgentHookEvent.self, from: Data(line)), event.kind.sendsHooks else { continue }
             if let appliedEvent = dispatch(event, snapshot: &snapshot) { appliedEvents.append(appliedEvent) }
@@ -206,6 +204,10 @@ final class AgentHookCenter {
         // of a long backlog) would otherwise run dozens back-to-back on the
         // main thread.
         if !appliedEvents.isEmpty { onEventsApplied?(appliedEvents) }
+        guard drained != .busy else {
+            scheduleDrain()
+            return false
+        }
         return true
     }
 
