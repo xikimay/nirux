@@ -387,8 +387,9 @@ final class UIFlowHarness {
         }
     }
 
-    /// `editor`'s page once Monaco has loaded (bridge.js's monacoReady): the
-    /// wait before any question to it, its first load slow on a busy runner.
+    /// `editor`'s page once its Monaco editor exists (bridge.js posts
+    /// monacoReady with it): the wait before any question to it, its first
+    /// load slow on a busy runner.
     static func loadedPage(of editor: EditorColumn, file: StaticString = #filePath, line: UInt = #line) throws -> WKWebView {
         let webView = try XCTUnwrap(descendant(of: editor, as: WKWebView.self), file: file, line: line)
         waitForAnswer("the editor's page to load Monaco", to: monacoLoaded, in: webView, timeout: 30, file: file, line: line) { $0 == "loaded" }

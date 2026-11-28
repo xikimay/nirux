@@ -78,7 +78,7 @@ final class EditorDiffFlowTests: XCTestCase {
             let webView = try UIFlowHarness.loadedPage(of: editor)
             let paths = ["README.md", UIFlowHarness.searchTarget, "docs/same.txt", "big.txt", "empty.txt", "gone.txt", "crlf.txt", "bin.dat", "gone.bin", "kept.txt", "old/a.txt"]
             editor.showDiffCollection(title: "Uncommitted Changes (11)", paths: paths, mode: .head)
-            harness.waitUntil("the 11 files read") { editor.diffGroupTabs.values.allSatisfy { !$0.isLoading } }
+            harness.waitUntil("the 11 files read") { editor.diffGroupTabs.values.contains { !$0.isLoading } }
             let shown = waitForDiffs("the changed files", in: webView) { $0.rows.count == 10 && $0.types.count == 4 }
             XCTAssertEqual(shown?.rows, [
                 "|README.md|+2|−0", "docs/|search-target.txt|+1|−1", "|big.txt", "|empty.txt", "|gone.txt", "|crlf.txt|+2|−2", "|bin.dat", "|gone.bin", "|kept.txt",

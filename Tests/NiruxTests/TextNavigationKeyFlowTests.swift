@@ -489,8 +489,8 @@ final class TextNavigationKeyFlowTests: XCTestCase {
             XCTAssertEqual(front.view.frame.midX, workspace.frontHost.bounds.midX, accuracy: 1)
 
             shell.focusColumnByIndex(try XCTUnwrap(workspace.frontIndex))
+            XCTAssertIdentical(harness.window.firstResponder, UIFlowHarness.descendant(of: front.view, as: WKWebView.self))
             let webView = try UIFlowHarness.loadedPage(of: try XCTUnwrap(front.editorColumn))
-            XCTAssertIdentical(harness.window.firstResponder, webView)
             waitForMonacoText(in: webView)
             UIFlowHarness.run(
                 "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 0", in: webView
@@ -735,8 +735,8 @@ final class TextNavigationKeyFlowTests: XCTestCase {
     /// a terminal's file link leaves it: Monaco has the keyboard.
     private func openWithKeyboard(_ path: String, line: Int, in harness: UIFlowHarness) throws -> (Int, WKWebView) {
         let (editorIndex, editor) = try addRowEditor(path, line: line, in: harness)
+        XCTAssertIdentical(harness.window.firstResponder, UIFlowHarness.descendant(of: editor, as: WKWebView.self))
         let webView = try UIFlowHarness.loadedPage(of: editor)
-        XCTAssertIdentical(harness.window.firstResponder, webView)
         waitForMonacoText(in: webView)
         return (editorIndex, webView)
     }

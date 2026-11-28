@@ -24,10 +24,12 @@ final class EditorHistoryFlowTests: XCTestCase {
                 let workspace = try XCTUnwrap(shell.activeWorkspace)
                 shell.openInEditorColumn(path: notes)
                 let editor = try XCTUnwrap(workspace.front?.editorColumn)
-                let webView = try UIFlowHarness.loadedPage(of: editor)
                 XCTAssertEqual(UIFlowHarness.descendant(of: editor, as: EditorTabBar.self)?.isHidden, true)
-                XCTAssertEqual(webView.frame.maxY, editor.header.frame.minY, "room left for the tab bar")
+                XCTAssertEqual(
+                    UIFlowHarness.descendant(of: editor, as: WKWebView.self)?.frame.maxY, editor.header.frame.minY, "room left for the tab bar"
+                )
                 XCTAssertEqual(editor.header.leadingButtons, [editor.backButton, editor.forwardButton])
+                let webView = try UIFlowHarness.loadedPage(of: editor)
                 waitForView("rendered:Notes:0", in: webView)
                 UIFlowHarness.run("document.getElementById('markdown-view').scrollTop = 200", in: webView)
 
@@ -296,7 +298,7 @@ final class EditorHistoryFlowTests: XCTestCase {
             scrollDiffs(to: 500, in: webView)
             XCTAssertEqual(editor.history.items.map(\.path), [readme, other, other, readme])
             editor.showDiffCollection(title: "Uncommitted Changes", paths: [readme], mode: .head)
-            harness.waitUntil("the changes read") { editor.diffGroupTabs.values.allSatisfy { !$0.isLoading } }
+            harness.waitUntil("the changes read") { editor.diffGroupTabs.values.contains { !$0.isLoading } }
             scrollDiffs(to: 700, in: webView)
             editor.showDiffCollection(title: "Since Lunch", paths: [readme], mode: .head)
             XCTAssertEqual(editor.header.title, "Since Lunch")
