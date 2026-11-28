@@ -41,11 +41,11 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
 
         /// The Lead's waiter claims what waits, as its claude runs the session;
-        /// `byGone`: a claude no longer running took it.
-        func claim(byGone: Bool = false) throws -> MissionMailbox.Letter {
+        /// `byGone`: a claude no longer running took it, at `time`.
+        func claim(byGone: Bool = false, at time: TimeInterval = Date().timeIntervalSince1970) throws -> MissionMailbox.Letter {
             if !byGone { try mailbox.noteRunning(session, in: try XCTUnwrap(claude).instance.pid) }
             try mailbox.noteTranscript(transcript.path, of: session)
-            return try XCTUnwrap(mailbox.claim(session, at: Date().timeIntervalSince1970).first)
+            return try XCTUnwrap(mailbox.claim(session, at: time).first)
         }
 
         /// The transcripts Nirux reads off the main thread are read.
@@ -134,13 +134,15 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
     }
 
     /// missions.json can't be written when a turn's end finds the claim
-    /// read: the claim stays, so nothing sends it again, and the next Stop
-    /// records it.
-    func testAClaimWhoseRecordFailedWaitsForTheNextStop() throws {
+    /// read: the claim holds the message, so no pass posts or types it
+    /// again, the user hears of it once, and Nirux records it on its own
+    /// once the ledger can be written.
+    func testAClaimWhoseRecordFailedHoldsItsMessageUntilRecorded() throws {
         try UIFlowHarness.run { harness in
             let standIn = AgentStandIn()
             defer { standIn.remove() }
             let parent = try makeParent(harness, standIn: standIn)
+            parent.shell.missionWaits.recordWaits = 0.1...0.4
             let waiter = try parent.mailbox.arm(parent.session)
             parent.shell.typeMissionMessages()
             try parent.read(try parent.claim())
@@ -151,13 +153,21 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
             let unblock = { if rmdir(ledger.path) == 0 { try? saved.write(to: ledger) } }
             defer { unblock() }
+            let toasts = parent.shell.toastGeneration
             try parent.hook(.stop)
             parent.checked()
             XCTAssertNil(parent.deliveredAt)
-            XCTAssertEqual(parent.mailbox.claims().map(\.letter.id), [parent.question.id])
+            XCTAssertEqual(parent.shell.toastGeneration, toasts + 1)
+            try parent.hook(.stop)
+            XCTAssertTrue(parent.shell.missionWaits.checkingClaims.isEmpty, "a turn's end doesn't read the transcript again")
+            parent.shell.typeMissionMessages()
+            guard case .claimed? = parent.mailbox.places()[parent.question.id] else {
+                return XCTFail("the claim went: \(String(describing: parent.mailbox.places()[parent.question.id]))")
+            }
+            waitUntil("a second try") { (parent.shell.missionWaits.unrecordedClaims[parent.question.id] ?? 0) > 0.1 }
+            XCTAssertEqual(parent.shell.toastGeneration, toasts + 1, "told once")
 
             unblock()
-            try parent.hook(.stop)
             waitUntil("recorded") { parent.deliveredAt != nil }
             XCTAssertTrue(parent.mailbox.claims().isEmpty)
             withExtendedLifetime(waiter) {}
@@ -319,15 +329,16 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
-    /// At launch, a claim the model read before its claude went counts.
-    func testAtLaunchAClaimTheModelReadCounts() throws {
+    /// At launch, a claim the model read before its claude went counts,
+    /// even days old: the sweep after the claims' checks leaves it to them.
+    func testAtLaunchAClaimTheModelReadCountsEvenDaysOld() throws {
         try UIFlowHarness.run { harness in
             let standIn = AgentStandIn()
             defer { standIn.remove() }
             let parent = try makeParent(harness, standIn: standIn)
             let waiter = try parent.mailbox.arm(parent.session)
             parent.shell.typeMissionMessages()
-            try parent.read(try parent.claim(byGone: true))
+            try parent.read(try parent.claim(byGone: true, at: Date().timeIntervalSince1970 - 2 * MissionMailbox.lifetime))
             parent.shell.restoreState()
             waitUntil("recorded") { parent.deliveredAt != nil }
             XCTAssertTrue(parent.mailbox.claims().isEmpty)

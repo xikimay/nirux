@@ -365,8 +365,8 @@ public struct MissionMailbox: Sendable {
 
     /// Drops the letters waiting or owed `lifetime` after they were posted,
     /// then what a crash left `leftoverAge` ago (a draft, a marker with no
-    /// letter), and the folders left empty. Never a claim: its session's
-    /// end settles it, and an answer claimed but unrecorded would go again.
+    /// letter), and the folders left empty. Never a claim, which Nirux
+    /// settles, and an answer claimed but unrecorded would go again.
     public func sweep(now: TimeInterval) {
         let manager = FileManager.default
         let expired = now - Self.lifetime

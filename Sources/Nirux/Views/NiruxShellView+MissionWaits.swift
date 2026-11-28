@@ -145,6 +145,11 @@ struct MissionWaitState {
     /// Claims whose transcript is being read (`checkClaim`), and whether
     /// their session ended.
     var checkingClaims: [String: Bool] = [:]
+    /// Claims the model read whose record failed, and the wait before the
+    /// next try (`NiruxShellView.recordLater`).
+    var unrecordedClaims: [String: TimeInterval] = [:]
+    /// The first and the longest of those waits.
+    var recordWaits: ClosedRange<TimeInterval> = 30...600
 
     /// Nirux typed into `column`'s prompt: it says nothing of it until the
     /// next check.
