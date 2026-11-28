@@ -100,7 +100,8 @@ extension NiruxShellView {
         let repository: NewTaskPanel.Repository?
         var asksNoRepository = false
         if let name = LeadTools.string(arguments, "repo") {
-            if let named = space.anchors.named(name).flatMap({ anchor in repositories.first { $0.key == anchor.key } }) {
+            let anchor = space.anchors.filter { $0.folder != nil }.named(name)
+            if let named = repositories.first(where: { $0.key == anchor?.key }) {
                 repository = named
             } else if name.caseInsensitiveCompare(LeadTools.noRepository) == .orderedSame {
                 repository = nil

@@ -1,8 +1,8 @@
 import XCTest
 @testable import Nirux
 
-/// propose_brick in a real window (see LeadToolsFlowTests): which of the
-/// space's anchors a brick is about, and what a folder can't prove.
+/// Which of the space's anchors a Lead's repo names, in a real window (see
+/// LeadToolsFlowTests), and what a folder can't prove.
 extension LeadToolsFlowTests {
     private func brick(_ subject: String, proof number: Int, repo: String? = nil) -> [String: Any] {
         var arguments: [String: Any] = [
@@ -57,7 +57,23 @@ extension LeadToolsFlowTests {
             XCTAssertEqual(try proposedAnchors(in: lead.space), [anchor.key])
             let unknown = try harness.callLeadTool(LeadTools.proposeBrick, brick("gadget docs", proof: 7, repo: "acme/gadget"), lead: lead)
             XCTAssertTrue(unknown.isError)
-            XCTAssertTrue(unknown.text.hasPrefix("No repository of this space has a remote on acme/gadget"), unknown.text)
+            XCTAssertTrue(unknown.text.hasPrefix("Nirux finds no repository of this space on acme/gadget"), unknown.text)
+        }
+    }
+
+    /// A folder elsewhere, named like the repository and listed first:
+    /// start_task starts in the repository.
+    func testStartTaskNamesTheRepositoryBeforeAFolderOfItsName() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            let folder = harness.root + "/other/repo"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
+            XCTAssertTrue(harness.shell.workspaceStore.setAnchors([.folder(folder), repository], forProfile: lead.space))
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Index the docs", "repo": "repo"], lead: lead, timeout: 180)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Index the docs" })
+            XCTAssertFalse(task.isFolderTask, task.cwd)
         }
     }
 
