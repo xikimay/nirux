@@ -335,9 +335,10 @@ final class SpaceSettingsLeadPane: NSObject {
                            + "its next message would write the whole context again. Its tasks, questions and brief stay.")
         buildSwitchRow(dayPlanRow, control: dayPlanSwitch, action: #selector(dayPlanChanged(_:)),
                        title: "Day plan (preview)",
-                       hint: "The day planned with the Lead, in the sidebar: features that fold, to-dos, the Lead's lines and "
-                           + "planned sessions. Still being built: nothing is edited there yet. Agents running now get its tools "
-                           + "when they next start.")
+                       hint: "The day planned with the Lead: in the sidebar, features that fold, to-dos, the Lead's lines and "
+                           + "planned sessions, which Start begins; with a Lead, an island in the title bar, where Done checks a "
+                           + "to-do and may start what waited for it. Typing, moving and checking lines in the sidebar come next. "
+                           + "Agents running now get its tools when they next start.")
         agentPopup.addItems(withTitles: CodingAgent.launchable.map(\.productName))
         agentPopup.target = self
         agentPopup.action = #selector(agentChanged(_:))

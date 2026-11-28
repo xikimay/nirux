@@ -60,7 +60,8 @@ extension SidebarView {
                 return [.plan(.line(line, isNested: inFeature))]
             }
         }
-        return (rows, listing.leadLines.map { .plan(.line($0, isNested: false)) })
+        // The island lists the open ones; a checked line stays until the morning.
+        return (rows, listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { .plan(.line($0, isNested: false)) })
     }
 
     /// Each task's steps, from one walk of the plan.

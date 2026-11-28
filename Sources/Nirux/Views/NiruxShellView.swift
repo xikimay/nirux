@@ -224,6 +224,8 @@ final class NiruxShellView: NSView {
     var pendingLeadProposals: [LeadProposal] = []
     /// The planned sessions whose task is being made: none starts twice.
     var startingPlanLines: Set<PlannedLine> = []
+    /// The Lead island's panel, kept so that a second press closes it and it follows the plan.
+    var leadIslandPopover: NSPopover?
     var leadProposalTimer: Timer?
     /// Sub-tasks a task's `start_task` is starting (fetching, making the
     /// worktree), by the task's id: they count against its limit before
