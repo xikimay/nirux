@@ -4,10 +4,12 @@
 \* Models: Sources/Nirux/Model/AgentHookCenter.swift
 \*
 \* Writers append one line each (QueueFile.append); one reader drains the
-\* queue (QueueFile.Reader.takeAside, then its caller reads the taken file
-\* and deletes it: MissionEventCenter.drain, AgentHookCenter.drain). The
+\* queue (QueueFile.Reader.drain): a file a stopped run left aside first,
+\* then the queue, taken aside. MissionEventCenter applies a file's lines,
+\* then deletes it; AgentHookCenter deletes it, then applies its lines. The
 \* reader's app can crash or be killed at any step and come back (Relaunch;
-\* a quit waits for the drain).
+\* a quit waits for the drain). A file that can't be read or deleted (kept
+\* for the next drain) isn't modeled.
 \*
 \* A file is an inode. open binds a descriptor to the inode bearing the
 \* queue's name and creates one when the name is free (O_CREAT); a line is
@@ -27,7 +29,9 @@ CONSTANTS
     NameCheck,     \* append checks isNamed before writing
     WriterTimeout, \* a writer waiting on a held lock writes unlocked (50 ms)
     ReaderForce,   \* the reader takes a held queue unlocked (20 busy drains)
-    ReadsLeftover, \* the drain reads a file left aside before taking the next
+    ReadsLeftover,     \* the drain reads a file left aside before taking the next
+    DeleteBeforeApply, \* a file is deleted before its lines apply (hooks)
+    CrashBeforeApply,  \* a relaunch between that delete and the apply
     MaxRelaunches
 
 Reader == "reader"
@@ -46,10 +50,11 @@ VARIABLES
     fd,         \* each process's descriptor
     opens,      \* how many times each writer opened the queue
     reported,   \* the writers whose append returned nil
-    delivered,  \* the lines the reader read
+    delivered,  \* the lines the reader applied
+    buffer,     \* lines read from deleted files, not applied yet
     relaunches
 
-vars == <<name, aside, fresh, content, holder, pc, fd, opens, reported, delivered, relaunches>>
+vars == <<name, aside, fresh, content, holder, pc, fd, opens, reported, delivered, buffer, relaunches>>
 
 TypeOK ==
     /\ name \in Inodes \cup {NoInode}
@@ -57,11 +62,12 @@ TypeOK ==
     /\ fresh \in 1..(Cardinality(Inodes) + 1)
     /\ content \in [Inodes -> SUBSET Writers]
     /\ holder \in [Inodes -> Procs \cup {None}]
-    /\ pc \in [Procs -> {"open", "lock", "check", "write", "close", "done", "failed", "idle", "take", "read"}]
+    /\ pc \in [Procs -> {"open", "lock", "check", "write", "close", "done", "failed", "idle", "take", "read", "delete"}]
     /\ fd \in [Procs -> Inodes \cup {NoInode}]
     /\ opens \in [Writers -> 0..MaxOpens]
     /\ reported \subseteq Writers
     /\ delivered \subseteq Writers
+    /\ buffer \subseteq Writers
     /\ relaunches \in 0..MaxRelaunches
 
 Init ==
@@ -75,6 +81,7 @@ Init ==
     /\ opens = [w \in Writers |-> 0]
     /\ reported = {}
     /\ delivered = {}
+    /\ buffer = {}
     /\ relaunches = 0
 
 Unlock(p) ==
@@ -96,7 +103,7 @@ WOpen(w) ==
                     /\ UNCHANGED <<name, fresh>>
             /\ opens' = [opens EXCEPT ![w] = @ + 1]
             /\ pc' = [pc EXCEPT ![w] = "lock"]
-    /\ UNCHANGED <<aside, content, holder, reported, delivered, relaunches>>
+    /\ UNCHANGED <<aside, content, holder, reported, delivered, buffer, relaunches>>
 
 WLock(w) ==
     /\ pc[w] = "lock"
@@ -106,7 +113,7 @@ WLock(w) ==
           /\ holder[fd[w]] # None
           /\ UNCHANGED holder
     /\ pc' = [pc EXCEPT ![w] = "check"]
-    /\ UNCHANGED <<name, aside, fresh, content, fd, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, fd, opens, reported, delivered, buffer, relaunches>>
 
 \* Moved aside since it was opened: close, open the next file.
 WCheck(w) ==
@@ -117,21 +124,21 @@ WCheck(w) ==
             /\ pc' = [pc EXCEPT ![w] = "open"]
        ELSE /\ pc' = [pc EXCEPT ![w] = "write"]
             /\ UNCHANGED <<holder, fd>>
-    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, buffer, relaunches>>
 
 WWrite(w) ==
     /\ pc[w] = "write"
     /\ content' = [content EXCEPT ![fd[w]] = @ \cup {w}]
     /\ reported' = reported \cup {w}
     /\ pc' = [pc EXCEPT ![w] = "close"]
-    /\ UNCHANGED <<name, aside, fresh, holder, fd, opens, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, holder, fd, opens, delivered, buffer, relaunches>>
 
 WClose(w) ==
     /\ pc[w] = "close"
     /\ Unlock(w)
     /\ fd' = [fd EXCEPT ![w] = NoInode]
     /\ pc' = [pc EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, buffer, relaunches>>
 
 Writer(w) == WOpen(w) \/ WLock(w) \/ WCheck(w) \/ WWrite(w) \/ WClose(w)
 
@@ -143,7 +150,7 @@ RLeftover ==
     /\ ReadsLeftover
     /\ aside # NoInode
     /\ pc' = [pc EXCEPT ![Reader] = "read"]
-    /\ UNCHANGED <<name, aside, fresh, content, holder, fd, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, holder, fd, opens, reported, delivered, buffer, relaunches>>
 
 ROpen ==
     /\ pc[Reader] = "idle"
@@ -151,7 +158,7 @@ ROpen ==
     /\ name # NoInode
     /\ fd' = [fd EXCEPT ![Reader] = name]
     /\ pc' = [pc EXCEPT ![Reader] = "lock"]
-    /\ UNCHANGED <<name, aside, fresh, content, holder, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, holder, opens, reported, delivered, buffer, relaunches>>
 
 \* Locked; busy (close, drain again later); or forced.
 RLock ==
@@ -168,7 +175,7 @@ RLock ==
           /\ holder[fd[Reader]] # None
           /\ pc' = [pc EXCEPT ![Reader] = "take"]
           /\ UNCHANGED <<holder, fd>>
-    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered, buffer, relaunches>>
 
 \* isNamed, then rename onto the aside name, replacing any file there; the
 \* lock goes with the close.
@@ -182,25 +189,48 @@ RTake ==
        ELSE /\ pc' = [pc EXCEPT ![Reader] = "idle"]
             /\ UNCHANGED <<name, aside>>
     /\ fd' = [fd EXCEPT ![Reader] = NoInode]
-    /\ UNCHANGED <<fresh, content, opens, reported, delivered, relaunches>>
+    /\ UNCHANGED <<fresh, content, opens, reported, delivered, buffer, relaunches>>
 
+\* MissionEventCenter: the lines apply, then the file goes (RDelete).
+\* AgentHookCenter: the file goes, its lines wait in memory (RApply).
 RRead ==
     /\ pc[Reader] = "read"
-    /\ delivered' = delivered \cup content[aside]
-    /\ aside' = NoInode
-    /\ pc' = [pc EXCEPT ![Reader] = "idle"]
+    /\ IF DeleteBeforeApply
+       THEN /\ buffer' = buffer \cup content[aside]
+            /\ aside' = NoInode
+            /\ pc' = [pc EXCEPT ![Reader] = "idle"]
+            /\ UNCHANGED delivered
+       ELSE /\ delivered' = delivered \cup content[aside]
+            /\ pc' = [pc EXCEPT ![Reader] = "delete"]
+            /\ UNCHANGED <<aside, buffer>>
     /\ UNCHANGED <<name, fresh, content, holder, fd, opens, reported, relaunches>>
 
-ReaderStep == RLeftover \/ ROpen \/ RLock \/ RTake \/ RRead
+RDelete ==
+    /\ pc[Reader] = "delete"
+    /\ aside' = NoInode
+    /\ pc' = [pc EXCEPT ![Reader] = "idle"]
+    /\ UNCHANGED <<name, fresh, content, holder, fd, opens, reported, delivered, buffer, relaunches>>
 
-\* The app crashes or is killed and comes back: its descriptor and lock go, a
-\* file it took aside stays.
+\* The drain's end: after the file left aside, and the queue taken, if any.
+RApply ==
+    /\ pc[Reader] = "idle"
+    /\ buffer # {}
+    /\ delivered' = delivered \cup buffer
+    /\ buffer' = {}
+    /\ UNCHANGED <<name, aside, fresh, content, holder, pc, fd, opens, reported, relaunches>>
+
+ReaderStep == RLeftover \/ ROpen \/ RLock \/ RTake \/ RRead \/ RDelete \/ RApply
+
+\* The app crashes or is killed and comes back: its descriptor, its lock and
+\* the lines it held in memory go; a file it took aside stays.
 Relaunch ==
     /\ relaunches < MaxRelaunches
-    /\ pc[Reader] # "idle"
+    /\ pc[Reader] # "idle" \/ buffer # {}
+    /\ CrashBeforeApply \/ buffer = {}
     /\ Unlock(Reader)
     /\ fd' = [fd EXCEPT ![Reader] = NoInode]
     /\ pc' = [pc EXCEPT ![Reader] = "idle"]
+    /\ buffer' = {}
     /\ relaunches' = relaunches + 1
     /\ UNCHANGED <<name, aside, fresh, content, opens, reported, delivered>>
 
@@ -211,6 +241,7 @@ Finished ==
     /\ \A w \in Writers : pc[w] \in {"done", "failed"}
     /\ pc[Reader] = "idle"
     /\ name = NoInode
+    /\ buffer = {}
     /\ UNCHANGED vars
 
 Next == (\E w \in Writers : Writer(w)) \/ ReaderStep \/ Relaunch \/ Finished
@@ -224,6 +255,7 @@ NoLostLine ==
         \/ w \in delivered
         \/ name # NoInode /\ w \in content[name]
         \/ aside # NoInode /\ w \in content[aside]
+        \/ w \in buffer
 
 EveryReportedLineIsRead == \A w \in Writers : [](w \in reported => <>(w \in delivered))
 =============================================================================
