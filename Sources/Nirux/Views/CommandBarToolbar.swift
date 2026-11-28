@@ -34,6 +34,7 @@ final class CommandBarToolbar: NSObject, NSToolbarDelegate {
     private(set) lazy var barItem = Self.barItem(bar)
     private(set) lazy var islandItem = Self.islandItem(island)
     private var displayModeObservation: NSKeyValueObservation?
+    private weak var window: NSWindow?
 
     init(bar: CommandBarView) {
         self.bar = bar
@@ -72,6 +73,7 @@ final class CommandBarToolbar: NSObject, NSToolbarDelegate {
     func install(in window: NSWindow) {
         window.toolbar = toolbar
         window.toolbarStyle = .unified
+        self.window = window
     }
 
     func toolbar(
@@ -84,7 +86,9 @@ final class CommandBarToolbar: NSObject, NSToolbarDelegate {
         }
     }
 
-    /// The island with `content`, or none; true while it is on screen (not in the » menu, not before the window).
+    /// The island with `content`, or none; true while it is in view beside the bar. AppKit takes it out of the window in
+    /// the » menu, before the window lays the toolbar out and while the toolbar is hidden; in full screen the toolbar
+    /// hides with the menu bar.
     @discardableResult
     func showIsland(_ content: LeadIslandView.Content?) -> Bool {
         if let content { island.show(content) }
@@ -95,6 +99,7 @@ final class CommandBarToolbar: NSObject, NSToolbarDelegate {
             toolbar.removeItem(at: index)
         }
         return content != nil && island.window != nil && !island.isHiddenOrHasHiddenAncestor
+            && window?.styleMask.contains(.fullScreen) == false
     }
 
     static func islandItem(_ island: LeadIslandView) -> NSToolbarItem {

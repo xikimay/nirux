@@ -71,7 +71,7 @@ struct PlanListingTests {
         try plan.check("d", by: .user, at: 2)
         let island = plan.island
         #expect(island.now?.id == "a")
-        #expect(island.forYou.map(\.id) == ["t"])
+        #expect(island.toDos.map(\.id) == ["t"])
         #expect(island.next.map(\.id) == ["b", "p"])
         try plan.check("a", by: .lead, at: 3)
         #expect(plan.island.now?.id == "b")

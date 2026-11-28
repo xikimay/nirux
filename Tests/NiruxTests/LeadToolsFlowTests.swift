@@ -1025,6 +1025,57 @@ final class LeadToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The Lead island shows only in a space with a Lead. The » menu's "Lead…" and a press open its panel, a second
+    /// press closes it; Done checks the to-do as the user, starts what waited for it, and the panel shows the plan after.
+    func testTheLeadIslandShowsWithALeadAndItsPanelChecksToDos() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let toolbar = try XCTUnwrap(shell.commandBarToolbar)
+            let alone = shell.activeProfileID
+            shell.changeSpaceDefaults(spaceID: alone) { $0.dayPlan = true }
+            try XCTUnwrap(Plan.Store(spaceID: alone)).update {
+                try $0.add(Plan.Line(id: "x", kind: .lead, title: "Run the noon train", by: .user, at: 1), to: .top)
+            }
+            shell.updateSidebar()
+            XCTAssertFalse(toolbar.toolbar.items.contains { $0.itemIdentifier == CommandBarToolbar.islandItemID }, "no Lead, no island")
+            XCTAssertFalse(shell.sidebar.leadLinesInIsland)
+
+            let lead = try makeLead(harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            @MainActor func add(_ arguments: [String: Any]) throws -> String {
+                let added = try call(PlanTools.addToPlan, arguments, lead: lead, in: harness)
+                XCTAssertFalse(added.isError, added.text)
+                return try XCTUnwrap(added.text.split(separator: " ").dropFirst().first.map(String.init))
+            }
+            _ = try add(["kind": "lead", "title": "Close yesterday's tasks"])
+            let offers = try add(["kind": "todo", "title": "Choose the offers"])
+            let findings = try add(["kind": "session", "title": "Write up the findings", "after": offers])
+            harness.waitUntil("the island in view, with the Lead's lines") { toolbar.island.window != nil && shell.sidebar.leadLinesInIsland }
+
+            let menu = try XCTUnwrap(toolbar.islandItem.menuFormRepresentation)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(menu.action), to: menu.target, from: menu))
+            harness.waitUntil("“Lead…” opens the panel") { shell.leadIslandPopover?.isShown == true }
+            toolbar.island.button.performClick(nil)
+            harness.waitUntil("a second press closes it") { shell.leadIslandPopover?.isShown == false }
+            toolbar.island.button.performClick(nil)
+            harness.waitUntil("a press opens it") { shell.leadIslandPopover?.isShown == true }
+
+            let panel = try XCTUnwrap(shell.leadIslandPopover?.contentViewController as? LeadIslandPanel)
+            func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:)) }
+            try XCTUnwrap(buttons(in: panel.view).first { $0.accessibilityLabel() == "Done: Choose the offers" }).performClick(nil)
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            XCTAssertNotNil(store.load().plan.line(offers)?.checkedAt)
+            harness.waitUntil("the session waiting for the offers starts") { store.load().plan.line(findings)?.workspaceID != nil }
+            harness.waitUntil("the panel shows the check") { panel.plan.line(offers)?.isChecked == true }
+            XCTAssertTrue(shell.leadIslandPopover?.isShown == true, "the panel stays")
+            panel.onDone?("zzzzz")
+            harness.waitUntil("the panel says why Nirux refused") { panel.note == "“zzzzz” stays open: \(Plan.Refusal.noLine("zzzzz"))" }
+
+            shell.selectProfile(alone)
+            harness.waitUntil("another space: the panel goes") { shell.leadIslandPopover?.isShown == false }
+        }
+    }
+
     /// record_review keeps each review of any task of the space (one the
     /// user started too) as its next round, and refuses a workspace that
     /// isn't a task; daily_pass then lists the findings by kind and the

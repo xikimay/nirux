@@ -134,14 +134,18 @@ closed before it starts gives its line back, planned.
 
 While the space plans the day and has a Lead, a glass capsule sits left of the
 command bar: ✦, the Lead's first open line, and how many to-dos wait for the
-user. A press opens its panel: "Now · Lead", "For you" (the to-dos, each with
-Done, which checks it as the user and may start what waited for it), "Next"
-(the Lead's other lines, then the planned sessions, each saying what it waits
-for). The Lead's lines outside any feature leave its row for the island while
-the island is on screen (in a narrow window it goes to the » menu, where
-"Lead…" opens the panel under the bar, and the lines stay); its row stays in
-the sidebar (the study's mock took the row away too: the user
-decides later whether it goes).
+user ("2 to-dos": a feature's "for you" counts its asking tasks too). A press
+opens its panel, a second one closes it: "Now · Lead", "Your to-dos" (each with
+Done, which checks it as the user and may start what waited for it; the panel
+stays and says why Nirux refused a check), "Next" (the Lead's other lines, then the
+planned sessions, each saying what it waits for). The panel follows the plan and
+goes with the island, or with the space. The Lead's open lines outside any feature leave its row
+for the island while the island is in view; they stay in a narrow window (the
+island goes to the » menu, where "Lead…" opens the panel under the bar), with
+the toolbar hidden and in full screen, where the toolbar hides with the menu
+bar. A checked one stays under the row until the morning. The row stays in the
+sidebar (the study's mock took the row away too: the user decides later
+whether it goes).
 
 ## Pull requests
 

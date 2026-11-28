@@ -19,6 +19,8 @@ extension NiruxShellView {
         bar.onSearch = { [weak self] in self?.showCommandPalette() }
         bar.onWaiting = { [weak self] in self?.jumpToNextWaitingAgent() }
         toolbar.island.onPress = { [weak self] in self?.showLeadIslandPanel() }
+        // In or out of view: the Lead's lines follow it at once.
+        toolbar.island.onPlacement = { [weak self] in self?.scheduleMetadataRefresh() }
         scheduleMetadataRefresh()
     }
 
