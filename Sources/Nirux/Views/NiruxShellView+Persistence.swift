@@ -86,6 +86,7 @@ extension NiruxShellView {
             // A Lead is never parked.
             workspace.isInactive = persistedWS.isInactive && !isLead
             workspace.purpose = persistedWS.purpose
+            workspace.usesChrome = persistedWS.usesChrome
             workspace.phase = persistedWS.phase
             workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
             workspace.lastSummary = persistedWS.lastSummary
@@ -429,7 +430,8 @@ extension NiruxShellView {
                     reportsToLead: workspace.reportsToLead,
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
-                    mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits)
+                    mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
+                    usesChrome: workspace.usesChrome)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,

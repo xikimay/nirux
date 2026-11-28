@@ -50,6 +50,9 @@ extension NiruxShellView {
             ? "Its conversation goes on as the Lead’s, in the space’s checkout. Its worktree, branch and pull request stay as they are."
             : "\(state.agent?.productName ?? "Its agent") can’t move its conversation: the Lead starts a new one with it, handed the task’s "
                 + "request, progress and conversation. The task keeps working in its worktree."]
+        if task.usesChrome, state.agent == .claude {
+            details.append("Chrome stays with the task: as the Lead’s, the conversation goes on without its Chrome tools.")
+        }
         if let leadColumn = lead?.leadTerminal {
             let leadPty = leadColumn.pty
             details.append("The current Lead’s session ends. Session History keeps it.")

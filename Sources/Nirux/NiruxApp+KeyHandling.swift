@@ -140,6 +140,10 @@ extension NiruxApp {
     /// first, and Monaco keeps the arrows it binds, so we invoke the
     /// menu action directly and consume the event.
     private static func routeWebContentKey(_ event: NSEvent, in col: ColumnState) -> NSEvent? {
+        if col.isFront, let editor = col.editorColumn {
+            if NiruxShortcuts.editorBack.matches(event), editor.walkHistory(.back) { return nil }
+            if NiruxShortcuts.editorForward.matches(event), editor.walkHistory(.forward) { return nil }
+        }
         guard event.modifierFlags.contains(.command) else { return event }
         if moveCaretInFocusedText(event, in: col) { return nil }
         // Browser back/forward — handled here rather than as
@@ -168,8 +172,9 @@ extension NiruxApp {
             return event
         }
         // Cmd+W: in an editor with open tabs, close the active
-        // tab first; only fall through to "Close Column" once
-        // the tab list is empty. Mirrors VSCode/Cursor.
+        // tab first (the front editor's item on screen); only fall
+        // through to "Close Column" once the tab list is empty.
+        // Mirrors VSCode/Cursor.
         if col.isEditor,
            WebContentKeyRouting.typesLetter(
                "w", ansiKeyCode: 0x0D,
@@ -177,8 +182,8 @@ extension NiruxApp {
                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                keyCode: event.keyCode
            ),
-           let editor = col.editorColumn, let active = editor.activePath {
-            editor.closeAskingFirst(path: active)
+           let editor = col.editorColumn, editor.activePath != nil {
+            editor.closeShown()
             return nil
         }
         // Let the menu bar handle this key equivalent directly,
