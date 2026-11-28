@@ -4,7 +4,17 @@ import XCTest
 /// The front editor's history (EditorHistory): a browser's back and forward
 /// over the last ten shows, never dropping one with unsaved edits.
 @MainActor
-final class EditorHistoryTests: XCTestCase {
+class EditorHistoryTests: XCTestCase {
+    /// DO NOT MERGE: the revert this class runs with (`zzMutant`), and the
+    /// test that catches it.
+    nonisolated class var mutant: String? { nil }
+    nonisolated class var only: String? { nil }
+
+    nonisolated override func setUpWithError() throws {
+        try super.setUpWithError()
+        zzMutant = Self.mutant
+        if let only = Self.only, !name.contains(only) { throw XCTSkip("not the test of revert \(Self.mutant ?? "")") }
+    }
     /// While back, a new show drops the items ahead, but one with unsaved
     /// edits stays where it was.
     func testANewShowDropsTheItemsAheadButNotUnsavedOnes() throws {
@@ -145,4 +155,26 @@ final class EditorHistoryTests: XCTestCase {
         for path in paths { _ = history.show(path: path, view: .init()) { _ in false } }
         return history
     }
+}
+
+// DO NOT MERGE: one class per revert; each must fail, the base classes pass.
+final class ZZ_r2d: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "r2d" }
+    override nonisolated class var only: String? { "testALateLandingKeepsTheItemOnScreenAndLaterShows" }
+}
+final class ZZ_r2e: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "r2e" }
+    override nonisolated class var only: String? { "testALateLandingKeepsTheItemOnScreenAndLaterShows" }
+}
+final class ZZ_r3: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "r3" }
+    override nonisolated class var only: String? { "testAShowStillLoadingTrimsOnlyOnceItLands" }
+}
+final class ZZ_rr: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "rr" }
+    override nonisolated class var only: String? { "testDroppedItemsComeBackInTheOrderShown" }
+}
+final class ZZ_rs: EditorHistoryTests {
+    override nonisolated class var mutant: String? { "rs" }
+    override nonisolated class var only: String? { "testAnItemsLinesFollowThePage" }
 }

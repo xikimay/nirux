@@ -8,7 +8,17 @@ import XCTest
 /// back as they showed; Keep in Row and Bring to Centre turn it into tabs
 /// and back.
 @MainActor
-final class EditorHistoryFlowTests: XCTestCase {
+class EditorHistoryFlowTests: XCTestCase {
+    /// DO NOT MERGE: the revert this class runs with (`zzMutant`), and the
+    /// test that catches it.
+    nonisolated class var mutant: String? { nil }
+    nonisolated class var only: String? { nil }
+
+    nonisolated override func setUpWithError() throws {
+        try super.setUpWithError()
+        zzMutant = Self.mutant
+        if let only = Self.only, !name.contains(only) { throw XCTSkip("not the test of revert \(Self.mutant ?? "")") }
+    }
     /// Back and forward show each item as it showed: rendered or source,
     /// its caret and scroll, its lines highlighted and named in the header,
     /// even for two items of one file. ⌃- and ⌃⇧- walk it while the front
@@ -689,4 +699,61 @@ final class EditorHistoryFlowTests: XCTestCase {
             $0 == expected
         }
     }
+}
+// DO NOT MERGE: one class per revert; each must fail, the base classes pass.
+final class ZZ_r1a: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r1a" }
+    override nonisolated class var only: String? { "testEditsSwiftHasNotHeardOfAreNeverDropped" }
+}
+final class ZZ_r1b: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r1b" }
+    override nonisolated class var only: String? { "testEditsSwiftHasNotHeardOfAreNeverDropped" }
+}
+final class ZZ_r1c: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r1c" }
+    override nonisolated class var only: String? { "testEditsSwiftHasNotHeardOfAreNeverDropped" }
+}
+final class ZZ_r1d: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r1d" }
+    override nonisolated class var only: String? { "testATabShownAgainWhileItClosesKeepsItsEdits" }
+}
+final class ZZ_r1e: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r1e" }
+    override nonisolated class var only: String? { "testKeepInRowKeepsTheItemOnScreenAndUnsavedOnesAsTabs" }
+}
+final class ZZ_r2a: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r2a" }
+    override nonisolated class var only: String? { "testADiffLeftBeforeItLoadsSettlesItsItem" }
+}
+final class ZZ_r2b: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r2b" }
+    override nonisolated class var only: String? { "testADiffLeftBeforeItLoadsSettlesItsItem" }
+}
+final class ZZ_r4a: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "r4a" }
+    override nonisolated class var only: String? { "testAnItemsLinesFollowEditsMadeAboveThem" }
+}
+final class ZZ_q1: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q1" }
+    override nonisolated class var only: String? { "testEditsSwiftHasNotHeardOfAreNeverDropped" }
+}
+final class ZZ_q2: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q2" }
+    override nonisolated class var only: String? { "testAnItemsLinesFollowEditsMadeAboveThem" }
+}
+final class ZZ_q3: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q3" }
+    override nonisolated class var only: String? { "testAnItemsLinesFollowEditsMadeAboveThem" }
+}
+final class ZZ_q4: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q4" }
+    override nonisolated class var only: String? { "testLinesShownBeforeTheyAreWrittenComeBackAsAsked" }
+}
+final class ZZ_q5: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q5" }
+    override nonisolated class var only: String? { "testADraftsDiffComesBackWhereItWasLeft" }
+}
+final class ZZ_q6: EditorHistoryFlowTests {
+    override nonisolated class var mutant: String? { "q6" }
+    override nonisolated class var only: String? { "testADraftsDiffComesBackWhereItWasLeft" }
 }

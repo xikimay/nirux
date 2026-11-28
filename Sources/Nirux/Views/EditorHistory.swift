@@ -50,14 +50,14 @@ struct EditorHistory {
         let index = items.firstIndex { $0.id == currentID }.map { $0 + 1 } ?? items.count
         items.insert(Item(id: lastID, path: path, view: view), at: index)
         currentID = lastID
-        return (lastID, landed ? self.landed(lastID, isKept: isKept) : [])
+        return (lastID, landed ? self.landed(lastID, isKept: isKept) : ZZ("r3") ? trim(isKept: isKept) : [])
     }
 
     /// Show `id` landed: the items ahead of it shown before it go, but the
     /// one on screen and those `isKept` holds, which it comes after; then
     /// past `limit`, the oldest.
     mutating func landed(_ id: Int, isKept: (Item) -> Bool) -> [Item] {
-        let heldBack = items.drop { $0.id != id }.dropFirst().filter { $0.id < id && $0.id != currentID }
+        let heldBack = items.drop { $0.id != id }.dropFirst().filter { ($0.id < id || ZZ("r2d")) && ($0.id != currentID || ZZ("r2e")) }
         let dropped = remove(heldBack.filter { !isKept($0) })
         if let index = items.firstIndex(where: { $0.id == id }), let last = items.lastIndex(where: { $0.id < id }), last > index {
             items.insert(items.remove(at: index), at: last)
@@ -69,7 +69,7 @@ struct EditorHistory {
     /// among the others in the order they were shown.
     mutating func restore(_ back: [Item]) {
         for item in back where !items.contains(where: { $0.id == item.id }) {
-            items.insert(item, at: items.firstIndex { $0.id > item.id } ?? items.count)
+            items.insert(item, at: ZZ("rr") ? items.count : items.firstIndex { $0.id > item.id } ?? items.count)
         }
     }
 
@@ -77,7 +77,7 @@ struct EditorHistory {
     /// ended them.
     mutating func setLines(_ lines: ClosedRange<Int>?, of id: Int) {
         guard let index = items.firstIndex(where: { $0.id == id }), let range = items[index].view.range else { return }
-        items[index].view.range = lines.map { EditorColumn.ShownRange(lines: $0, id: range.id) }
+        if !ZZ("rs") { items[index].view.range = lines.map { EditorColumn.ShownRange(lines: $0, id: range.id) } }
     }
 
     /// A row editor's tabs, in their order, with `active`'s on screen, all

@@ -683,11 +683,11 @@
       var range = models[path].model.getDecorationRange(kept.anchors[1]);
       if (editTouchesLines(event, shown.now, range)) {
         kept.shown = null;
-        tellKeptLines(key, null);
+        if (window.__zz !== "q3") tellKeptLines(key, null);
       } else if (range.startLineNumber !== shown.now.start || range.endLineNumber !== shown.now.end) {
         shown.now = { start: range.startLineNumber, end: range.endLineNumber };
         shown.moved = true;
-        tellKeptLines(key, shown);
+        if (window.__zz !== "q2") tellKeptLines(key, shown);
       }
     });
   }
@@ -705,7 +705,7 @@
       var lines = shown && (shown.moved ? shown.now : shown);
       if (shown) {
         shown.now = { start: Math.min(lines.start, last, lines.end), end: Math.min(lines.end, last) };
-        tellKeptLines(key, shown);
+        if (window.__zz !== "q4") tellKeptLines(key, shown);
       }
       anchor(view, carets[index]);
     });
@@ -739,19 +739,19 @@
   function restoreDiffPlace(kept) {
     if (!kept) return;
     if (diffMode === "pierre") pierreDiffRoot.scrollTop = kept.diffTop;
-    if (diffMode !== "monaco" || !kept.code) return;
+    if (diffMode !== "monaco" || !kept.code || window.__zz === "q5") return;
     var view = shiftedView(kept.code, anchoredCaret(kept) - kept.caret);
     diffEditor.getModifiedEditor().restoreViewState(view);
     // Its diff, worked out later, puts it back at the top: again then.
     var once = diffEditor.onDidUpdateDiff(function () {
       once.dispose();
-      if (diffMode === "monaco") diffEditor.getModifiedEditor().restoreViewState(view);
+      if (diffMode === "monaco" && window.__zz !== "q6") diffEditor.getModifiedEditor().restoreViewState(view);
     });
   }
 
   // Which of `paths` hold edits: Swift closes only the others.
   function reportUnsaved(requestID, paths) {
-    var held = paths.filter(function (path) { return models[path] && models[path].model.getValue() !== models[path].cleanValue; });
+    var held = window.__zz === "q1" ? [] : paths.filter(function (path) { return models[path] && models[path].model.getValue() !== models[path].cleanValue; });
     postToSwift({ type: "unsavedAmong", requestID: requestID, paths: held });
   }
 

@@ -1,6 +1,11 @@
 import AppKit
 import WebKit
 
+/// DO NOT MERGE: which revert of the review round runs (a mutant test
+/// class sets it in setUp), nil for none.
+nonisolated(unsafe) var zzMutant: String?
+func ZZ(_ name: String) -> Bool { zzMutant == name }
+
 /// A Monaco-backed editor column. WKWebView hosts the Monaco editor; Swift
 /// reads/writes files and pushes content over the JS bridge. Each open file
 /// has its own Monaco model on the JS side, and the tab bar under the
@@ -230,6 +235,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         self.workspaceCwd = workspaceCwd
 
         let config = WKWebViewConfiguration()
+        let zz = zzMutant.map { "\"\($0)\"" } ?? "null"
+        config.userContentController.addUserScript(WKUserScript(source: "window.__zz = \(zz);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: .zero, configuration: config)
 
@@ -614,7 +621,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             "path": absolute,
             "content": content,
             "activate": activate,
-            "keepEdits": true,
+            "keepEdits": !ZZ("r1d"),
             "version": newTextVersion(of: absolute)
         ]
         payload.merge(tabFlags(of: absolute)) { $1 }
@@ -681,7 +688,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         // the flag through the whole diff pipeline.
         if let mode = diffModeByPath[path] {
             enterDiff(for: path, mode: mode, viewKey: viewKey) { [weak self] outcome in
-                if outcome == .failed, let id = item?.id { self?.diffFailed(on: id) }
+                if outcome == .failed, !ZZ("r2b"), let id = item?.id { self?.diffFailed(on: id) }
             }
         }
     }
@@ -919,7 +926,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
 
     /// The group tabs named for where the column now is (`groupPath(of:)`).
     func renameGroupTabs() {
-        for path in tabPaths {
+        for path in ZZ("r1e") ? Array(diffGroupTabs.keys) : tabPaths {
             guard let group = diffGroupTabs[path], groupPath(of: group) != path else { continue }
             let renamed = groupPath(of: group)
             diffGroupTabs[path] = nil
@@ -1031,7 +1038,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             )
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard self.diffLoadGeneration == generation, self.activePath == path else { then?(.superseded); return }
+                guard self.diffLoadGeneration == generation, self.activePath == path else { if !ZZ("r2a") { then?(.superseded) }; return }
                 switch original {
                 case nil:
                     NSLog("%@", "[EditorColumn] no git \(mode.rawValue) content for \(path) — file untracked, git missing, or branch base unavailable")
@@ -1151,7 +1158,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             guard let self else { return }
             // Shown again meanwhile, a tab is that show's.
             let waiting = closing.filter { !self.tabPaths.contains($0) }
-            let unsaved = Set(waiting.filter(held.contains))
+            let unsaved = ZZ("r1c") ? [] : Set(waiting.filter(held.contains))
             for path in waiting where !unsaved.contains(path) { self.forget(path, wasActive: false) }
             self.tabPaths += waiting.filter(unsaved.contains)
             self.refreshTabBar()
@@ -1693,7 +1700,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         case "keptLines":
             guard let id = (body["key"] as? String).flatMap({ Int($0) }) else { return }
             let start = body["start"] as? Int, end = body["end"] as? Int
-            history.setLines(start.flatMap { start in end.flatMap { start <= $0 ? start...$0 : nil } }, of: id)
+            if !ZZ("r4a") { history.setLines(start.flatMap { start in end.flatMap { start <= $0 ? start...$0 : nil } }, of: id) }
         case "filePickerRequest":
             onFilePickerRequest?(self)
         case "sendSelectionShortcut":
@@ -2007,7 +2014,8 @@ extension EditorColumn {
         let shown = Set(history.items.map(\.path))
         let unshown = dropped.filter { !shown.contains($0.path) }
         forgetViews(dropped.filter { shown.contains($0.path) })
-        closeIfSaved(Set(unshown.map(\.path))) { [weak self] unsaved in
+        if ZZ("r1a") { for path in Set(unshown.map(\.path)) { close(path: path) } }
+        closeIfSaved(ZZ("r1a") ? [] : Set(unshown.map(\.path))) { [weak self] unsaved in
             guard let self else { return }
             self.history.restore(unshown.filter { unsaved.contains($0.path) })
             self.forgetViews(unshown.filter { !unsaved.contains($0.path) })
@@ -2035,7 +2043,7 @@ extension EditorColumn {
     func keepHistoryAsTabs() {
         let kept = Set([activePath].compactMap { $0 } + unsavedPaths)
         forgetViews(history.remove { _ in true })
-        closeIfSaved(Set(tabPaths).subtracting(kept))
+        if ZZ("r1b") { for path in tabPaths where !kept.contains(path) { close(path: path) } } else { closeIfSaved(Set(tabPaths).subtracting(kept)) }
         renameGroupTabs()
         header.leadingButtons = []
         needsLayout = true
