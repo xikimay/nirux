@@ -99,9 +99,32 @@ enum SpaceKnowledge {
         guard let outcome else {
             return .unreadable(FileManager.default.fileExists(atPath: gitDir) ? "git can’t run in \(gitDir)." : "\(gitDir) is gone.")
         }
-        guard outcome.stop == nil else { return .unanswered }
-        let said = String(decoding: outcome.standardError, as: UTF8.self).split(separator: "\n").last
-        return .unreadable("git failed" + (said.map { " (\($0))" } ?? "") + ".")
+        switch outcome.stop {
+        case .timedOut?: return .unanswered
+        case .outputLimit?: return .unreadable("git wrote more than Nirux reads.")
+        case .readFailed?: return .unreadable("Nirux couldn’t read git’s output.")
+        case .idle?, .cancelled?: return .unreadable("git was stopped.")
+        case nil: return .unreadable("git failed" + (errorLine(in: outcome.standardError).map { " (\($0))" } ?? "") + ".")
+        }
+    }
+
+    /// git's error among the lines it wrote: its fatal: or error: line, else
+    /// the first (what follows is advice).
+    static func errorLine(in standardError: Data) -> String? {
+        let lines = String(decoding: standardError, as: UTF8.self).split(separator: "\n")
+        return (lines.first { $0.hasPrefix("fatal: ") || $0.hasPrefix("error: ") } ?? lines.first).map(String.init)
+    }
+
+    /// `baseTip`'s tip, for a pass that skips a repository without one;
+    /// one with no base branch, or that git can't read, is logged.
+    private static func loggedBaseTip(gitDir: String, timeout: TimeInterval = gitTimeout) -> String? {
+        switch baseTip(gitDir: gitDir, timeout: timeout) {
+        case .at(let tip): return tip
+        case .unanswered: break
+        case .missing: NiruxDebugLog.log("SpaceKnowledge: \(gitDir) has no base branch (origin’s default, main or master).")
+        case .unreadable(let why): NiruxDebugLog.log("SpaceKnowledge: can’t read the branches of \(gitDir): \(why)")
+        }
+        return nil
     }
 
     /// Where a Codex launch of `task` finds its instructions.
@@ -161,7 +184,7 @@ enum SpaceKnowledge {
         func line(_ data: Data?) -> String? { data.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } }
         guard let paths = line(output(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], in: folder))?
                 .components(separatedBy: "\n"), paths.count == 2,
-              case .at(let tip) = baseTip(gitDir: paths[1], timeout: timeout),
+              let tip = loggedBaseTip(gitDir: paths[1], timeout: timeout),
               let fork = line(output(["merge-base", "HEAD", tip], in: paths[0]))
         else { return [] }
         let lists = [["diff", "--name-only", "-z", fork], ["ls-files", "-z", "--others", "--exclude-standard"]]
@@ -324,7 +347,7 @@ enum SpaceKnowledge {
             let source: KnowledgeSource
             switch anchor.kind {
             case .gitRepository(let gitDir):
-                guard case .at(let tip) = baseTip(gitDir: gitDir) else { continue }
+                guard let tip = loggedBaseTip(gitDir: gitDir) else { continue }
                 guard daily || loaded.state.checkedTips[key] != tip else { continue }
                 source = repositorySource(gitDir: gitDir, tip: tip, readsPages: daily)
             case .folder(let path):
@@ -364,16 +387,19 @@ enum SpaceKnowledge {
 
     /// `brick` with each commit proof's SHA in full, as the repository of
     /// `anchor` resolves it; one it can't resolve stays as given (its check
-    /// then refuses it).
-    static func resolvingCommits(of brick: KnowledgeBrick, anchor: SpaceAnchor) -> KnowledgeBrick {
+    /// then refuses it). Nil when git was stopped before it answered.
+    static func resolvingCommits(
+        of brick: KnowledgeBrick, anchor: SpaceAnchor, gitTimeout: TimeInterval = SpaceKnowledge.gitTimeout
+    ) -> KnowledgeBrick? {
         guard case .gitRepository(let gitDir) = anchor.kind else { return brick }
         var resolved = brick
-        resolved.proofs = brick.proofs.map { proof in
-            guard case .commit(let sha) = proof,
-                  let result = git(["rev-parse", "--verify", "--quiet", sha + "^{commit}"], in: gitDir, gitDir: gitDir), result.terminationStatus == 0
-            else { return proof }
+        for (index, proof) in brick.proofs.enumerated() {
+            guard case .commit(let sha) = proof else { continue }
+            let result = git(["rev-parse", "--verify", "--quiet", sha + "^{commit}"], in: gitDir, gitDir: gitDir, timeout: gitTimeout)
+            guard result?.stop == nil else { return nil }
+            guard let result, result.terminationStatus == 0 else { continue }
             let full = String(decoding: result.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            return full.count == 40 ? .commit(full) : proof
+            if full.count == 40 { resolved.proofs[index] = .commit(full) }
         }
         return resolved
     }

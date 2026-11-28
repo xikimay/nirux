@@ -30,10 +30,13 @@ extension LeadToolsFlowTests {
 
     /// propose_brick as a Lead calls it: again while Nirux says to try
     /// again, as it does when a loaded runner's git doesn't answer in time.
+    /// An answer may take three git reads at their bound (a remote, the base
+    /// branch, the proof); the wait, two answers.
     private func propose(_ arguments: [String: Any], in harness: UIFlowHarness, lead: UIFlowHarness.Lead) throws -> (text: String, isError: Bool) {
+        let bound = 3 * SpaceKnowledge.gitTimeout
         var answer: (text: String, isError: Bool)?
-        try waitUntil("an answer but “try again” (last: \(answer?.text ?? "none"))") {
-            answer = try harness.callLeadTool(LeadTools.proposeBrick, arguments, lead: lead)
+        try waitUntil("an answer but “try again” (last: \(answer?.text ?? "none"))", timeout: bound) {
+            answer = try harness.callLeadTool(LeadTools.proposeBrick, arguments, lead: lead, timeout: bound)
             return answer?.text.localizedCaseInsensitiveContains("try again") == false
         }
         return try XCTUnwrap(answer)

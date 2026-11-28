@@ -146,6 +146,8 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertEqual(mkfifo(head.path, 0o644), 0)
         XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: 1),
                        "Nirux couldn’t read the branches of repo: git didn’t answer in time. Try again later.")
+        XCTAssertNil(SpaceKnowledge.resolvingCommits(of: brick(proofs: [.commit("abc1234")]), anchor: anchor, gitTimeout: 1),
+                     "a commit isn't kept short for want of an answer")
         try FileManager.default.removeItem(at: head)
         try kept.write(to: head)
         try git("branch", "-q", "-m", "main", "trunk")
@@ -168,6 +170,10 @@ final class SpaceKnowledgeTests: XCTestCase {
         let broken = root.appendingPathComponent("broken").path
         try FileManager.default.createDirectory(atPath: broken, withIntermediateDirectories: false)
         XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: broken, timeout: gitTimeout), .unreadable("git failed (fatal: not a git repository: '\(broken)')."))
+        // git's error, not the advice after it, nor a warning before it.
+        let dubious = "fatal: detected dubious ownership in repository at '/x'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /x\n"
+        XCTAssertEqual(SpaceKnowledge.errorLine(in: Data(dubious.utf8)), "fatal: detected dubious ownership in repository at '/x'")
+        XCTAssertEqual(SpaceKnowledge.errorLine(in: Data("warning: ignoring a ref\nerror: bad object HEAD\n".utf8)), "error: bad object HEAD")
     }
 
     func testCorrectionsInTwoTasksMakeItsBrickSuspectUntilTheUserConfirmsIt() throws {
@@ -229,8 +235,8 @@ final class SpaceKnowledgeTests: XCTestCase {
 
     func testOnlyAMissingCommitIsOffTheBranchAndProposalsKeepFullSHAs() throws {
         let head = try git("rev-parse", "HEAD")
-        let resolved = SpaceKnowledge.resolvingCommits(of: brick(proofs: [.commit(String(head.prefix(8)))]), anchor: anchor)
-        XCTAssertEqual(resolved.proofs, [.commit(head)])
+        let resolved = SpaceKnowledge.resolvingCommits(of: brick(proofs: [.commit(String(head.prefix(8)))]), anchor: anchor, gitTimeout: gitTimeout)
+        XCTAssertEqual(resolved?.proofs, [.commit(head)])
         let gitDir = repo.appendingPathComponent(".git").path
         XCTAssertEqual(SpaceKnowledge.repositorySource(gitDir: gitDir, tip: head, readsPages: false).hasCommit(String(repeating: "ab", count: 20)), false)
         let notARepository = root.appendingPathComponent("empty")
