@@ -371,7 +371,7 @@ enum SpaceKnowledge {
         case .folder(let path):
             if let proof = brick.proofs.first(where: \.readsHistory) {
                 return "\(anchor.name) is a folder, not a git repository: it has no history to hold \(proof.label). "
-                    + "Name a git repository of this space with repo, or prove the brick with a file, text, test or page."
+                    + "Name a git repository of this space with repo, or prove the brick with a file, text, test, page or said proof."
             }
             source = folderSource(path: path, readsPages: true)
         case .unknown:

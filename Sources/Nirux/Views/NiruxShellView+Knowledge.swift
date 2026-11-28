@@ -116,8 +116,8 @@ extension NiruxShellView {
         }
         let lead = workspaces.first { $0.id == parent.workspaceID }
         let anchors = space.anchors.filter(\.isKnown)
-        // As start_task names it; owner/name by the remotes, else by its name.
-        let named = proposal.repo.map(anchors.named) ?? anchors.defaultAnchor
+        // As start_task names it, the default when left out; else owner/name, by the remotes.
+        let named = (proposal.repo ?? anchors.defaultAnchor?.name).flatMap(anchors.named)
         let remote = named == nil ? proposal.repo.flatMap(GitHubRepository.init(ownerAndName:)) : nil
         let names = anchors.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
         if let name = proposal.repo, named == nil, remote == nil, !anchors.isEmpty {
@@ -128,9 +128,7 @@ extension NiruxShellView {
         Self.knowledgeQueue.async {
             // A space without anchors: the Lead's own repository.
             let anchor = anchors.isEmpty ? leadFolder.flatMap { FolderIdentity.identify($0, timeout: 10)?.anchor }
-                : named ?? remote.flatMap { remote in
-                    BoardSections.anchors(naming: remote, context: BoardSections.readContext(anchors: anchors)).first ?? anchors.named(remote.name)
-                }
+                : named ?? remote.flatMap { BoardSections.anchors(naming: $0, context: BoardSections.readContext(anchors: anchors)).first }
             guard let anchor, let key = anchor.key, let store = SpaceKnowledge.store(spaceID: spaceID) else {
                 let reply = switch remote {
                 case let remote? where !anchors.isEmpty: "Nirux finds no repository of this space on \(remote.ownerAndName): pass its name (\(names))."

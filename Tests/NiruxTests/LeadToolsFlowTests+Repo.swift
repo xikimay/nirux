@@ -25,7 +25,8 @@ extension LeadToolsFlowTests {
     }
 
     /// The space anchors its checkout as a folder too, under the same name
-    /// and listed first: its name, or none, means the repository.
+    /// and listed first: its name, or none, means the repository, even
+    /// with the folder as the default.
     func testABrickIsAboutTheRepositoryAFolderSharesItsNameWith() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -36,7 +37,11 @@ extension LeadToolsFlowTests {
             XCTAssertFalse(named.isError, named.text)
             let unnamed = try harness.callLeadTool(LeadTools.proposeBrick, brick("search target", proof: 7), lead: lead)
             XCTAssertFalse(unnamed.isError, unnamed.text)
-            XCTAssertEqual(try proposedAnchors(in: lead.space), [repository.key, repository.key])
+            let folder = try XCTUnwrap(SpaceAnchor.folder(harness.repo).key)
+            XCTAssertTrue(harness.shell.workspaceStore.makeDefaultAnchor(key: folder, inProfile: lead.space))
+            let folderDefault = try harness.callLeadTool(LeadTools.proposeBrick, brick("readme", proof: 7), lead: lead)
+            XCTAssertFalse(folderDefault.isError, folderDefault.text)
+            XCTAssertEqual(try proposedAnchors(in: lead.space), [repository.key, repository.key, repository.key])
         }
     }
 
