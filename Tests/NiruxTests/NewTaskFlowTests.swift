@@ -482,16 +482,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
-    /// General never has a repository: a task there gets a new folder of
-    /// its own in ~/Nirux Tasks, with its handover, never one already there.
-    /// It is a task (sub-tasks, its Mission), never a worktree to clean up,
-    /// and Claude Code's trust question is said only until the first.
     /// Use Chrome is Claude Code's: the task's Claude starts with Chrome and
     /// Code Mode off, and so does every Claude the task starts later.
     func testUseChromeStartsEveryClaudeOfTheTaskWithChrome() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let sheet = try openSheet(harness)
+            XCTAssertTrue(sheet.chromeCheckbox.isHidden, "nothing typed opens a shell")
             describe("Upload the next video", in: sheet)
             XCTAssertFalse(sheet.chromeCheckbox.isHidden)
             XCTAssertEqual(sheet.chromeCheckbox.state, .off)
@@ -513,6 +510,10 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// General never has a repository: a task there gets a new folder of
+    /// its own in ~/Nirux Tasks, with its handover, never one already there.
+    /// It is a task (sub-tasks, its Mission), never a worktree to clean up,
+    /// and Claude Code's trust question is said only until the first.
     func testGeneralStartsATaskInAFolderOfItsOwn() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

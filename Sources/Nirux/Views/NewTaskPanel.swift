@@ -576,6 +576,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc private func modelChanged(_ sender: Any?) { restoreReturnKey() }
 
+    @objc private func chromeToggled(_ sender: Any?) { restoreReturnKey() }
+
     private func selectModel(_ model: String?) {
         guard let model else { return modelPopup.selectItem(at: 0) }
         if let item = modelPopup.itemArray.first(where: { $0.representedObject as? String == model }) {
@@ -881,7 +883,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 + "\(tildePath(tasksFolder)) and trust it."
         }
         trustHint.isHidden = !showsHint
-        chromeCheckbox.isHidden = selectedAgent != .claude
+        // Only a task's Claude reads it: nothing typed opens a shell.
+        chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
         layout()
     }
 
@@ -1216,6 +1219,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         updateReportCheckbox()
         chromeCheckbox.toolTip = "Claude drives your Chrome with the Claude in Chrome extension. Code Mode is off for this task."
         chromeCheckbox.setAccessibilityHelp(chromeCheckbox.toolTip)
+        chromeCheckbox.target = self
+        chromeCheckbox.action = #selector(chromeToggled(_:))
         subtaskCheckbox.target = self
         subtaskCheckbox.action = #selector(subtaskToggled(_:))
         subtaskCheckbox.lineBreakMode = .byTruncatingMiddle
