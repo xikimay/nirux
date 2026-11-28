@@ -44,25 +44,44 @@ struct EditorHistory {
 
     /// `path`'s tab, shown as `view`, on screen just after the item that
     /// was: its id, and the items it drops. `landed` false: a show still
-    /// loading keeps the items ahead until it lands (`landed(_:isKept:)`).
+    /// loading drops nothing until it lands (`landed(_:isKept:)`).
     mutating func show(path: String, view: View, landed: Bool = true, isKept: (Item) -> Bool) -> (id: Int, dropped: [Item]) {
         lastID += 1
         let index = items.firstIndex { $0.id == currentID }.map { $0 + 1 } ?? items.count
         items.insert(Item(id: lastID, path: path, view: view), at: index)
         currentID = lastID
-        return (lastID, (landed ? self.landed(lastID, isKept: isKept) : []) + trim(isKept: isKept))
+        return (lastID, landed ? self.landed(lastID, isKept: isKept) : [])
     }
 
-    /// Show `id` landed: the items after it go, but those `isKept` holds,
-    /// which it comes after, as the latest.
+    /// Show `id` landed: the items ahead of it shown before it go, but the
+    /// one on screen and those `isKept` holds, which it comes after; then
+    /// past `limit`, the oldest.
     mutating func landed(_ id: Int, isKept: (Item) -> Bool) -> [Item] {
-        let dropped = remove(items.drop { $0.id != id }.dropFirst().filter { !isKept($0) })
-        if let index = items.firstIndex(where: { $0.id == id }) { items.append(items.remove(at: index)) }
-        return dropped
+        let heldBack = items.drop { $0.id != id }.dropFirst().filter { $0.id < id && $0.id != currentID }
+        let dropped = remove(heldBack.filter { !isKept($0) })
+        if let index = items.firstIndex(where: { $0.id == id }), let last = items.lastIndex(where: { $0.id < id }), last > index {
+            items.insert(items.remove(at: index), at: last)
+        }
+        return dropped + trim(isKept: isKept)
+    }
+
+    /// Items dropped that come back, their file holding edits after all,
+    /// among the others in the order they were shown.
+    mutating func restore(_ back: [Item]) {
+        for item in back where !items.contains(where: { $0.id == item.id }) {
+            items.insert(item, at: items.firstIndex { $0.id > item.id } ?? items.count)
+        }
+    }
+
+    /// Item `id`'s shown lines, where edits took them; nil once an edit
+    /// ended them.
+    mutating func setLines(_ lines: ClosedRange<Int>?, of id: Int) {
+        guard let index = items.firstIndex(where: { $0.id == id }), let range = items[index].view.range else { return }
+        items[index].view.range = lines.map { EditorColumn.ShownRange(lines: $0, id: range.id) }
     }
 
     /// A row editor's tabs, in their order, with `active`'s on screen, all
-    /// kept until the next show.
+    /// kept until a show lands.
     mutating func adopt(_ tabs: [(path: String, view: View)], active: String?) {
         let new = tabs.map { tab in
             lastID += 1

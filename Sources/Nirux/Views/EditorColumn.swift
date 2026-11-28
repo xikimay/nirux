@@ -124,6 +124,10 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// (earlier) request.
     private var selectionRequests: [Int: (Selection?) -> Void] = [:]
     private var nextSelectionRequestID = 0
+    /// Closes waiting for the page's word on which of their files hold
+    /// edits (`closeIfSaved`), by request ID.
+    private var unsavedRequests: [Int: (Set<String>) -> Void] = [:]
+    private var nextUnsavedRequestID = 0
     /// Monaco resolved Cmd+Opt+Enter outside the find widget — the shell
     /// runs the send-selection flow.
     var onSendSelectionShortcut: (() -> Void)?
@@ -260,6 +264,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             monacoLoadWatchdog = nil
             drainSelectionRequests()
             drainSaveRequests()
+            drainUnsavedRequests()
             webView.configuration.userContentController
                 .removeScriptMessageHandler(forName: "nirux")
         }
@@ -603,11 +608,13 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             onDirtyChanged?()
         }
 
+        // A tab closing (`closeIfSaved`) may still hold edits in the page.
         var payload: [String: Any] = [
             "type": "openFile",
             "path": absolute,
             "content": content,
             "activate": activate,
+            "keepEdits": true,
             "version": newTextVersion(of: absolute)
         ]
         payload.merge(tabFlags(of: absolute)) { $1 }
@@ -673,7 +680,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         // of an inactive tab the user has a diff pinned on) to not thread
         // the flag through the whole diff pipeline.
         if let mode = diffModeByPath[path] {
-            enterDiff(for: path, mode: mode, viewKey: viewKey)
+            enterDiff(for: path, mode: mode, viewKey: viewKey) { [weak self] outcome in
+                if outcome == .failed, let id = item?.id { self?.diffFailed(on: id) }
+            }
         }
     }
 
@@ -847,8 +856,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         refreshTabBar()
         guard activePath == absolute else { return }
         let item = record(absolute, landed: false)
-        guard diffActivePath != absolute || diffActiveBase != .git(mode) else { return land(item, shown: true) }
-        enterDiff(for: absolute, mode: mode) { [weak self] shown in self?.land(item, shown: shown) }
+        guard diffActivePath != absolute || diffActiveBase != .git(mode) else { return land(item, .shown) }
+        enterDiff(for: absolute, mode: mode) { [weak self] outcome in self?.land(item, outcome) }
     }
 
     func showDiffCollection(title: String, paths: [String], mode: EditorDiffMode) {
@@ -885,7 +894,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 }
                 let group = DiffGroupTab(title: title, mode: mode, files: files, load: nil)
                 self.diffGroupTabs[groupPath] = group
-                self.land(item, shown: true)
+                self.land(item, .shown)
                 self.refreshTabBar()
                 guard self.activePath == groupPath else { return }
                 self.diffActivePath = nil
@@ -910,7 +919,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
 
     /// The group tabs named for where the column now is (`groupPath(of:)`).
     func renameGroupTabs() {
-        for (path, group) in diffGroupTabs where groupPath(of: group) != path {
+        for path in tabPaths {
+            guard let group = diffGroupTabs[path], groupPath(of: group) != path else { continue }
             let renamed = groupPath(of: group)
             diffGroupTabs[path] = nil
             diffGroupTabs[renamed] = group
@@ -1002,9 +1012,13 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// (a draft's and Compare's are Monaco's, as is one pierre failed to draw).
     var showsPierreDiff: Bool { diffActivePath == activePath && diffViewer == "pierre" }
 
-    /// `viewKey`: a history item's, back at its scroll. `then`: whether
-    /// it showed, unless another show came first.
-    private func enterDiff(for path: String, mode: EditorDiffMode, viewKey: String? = nil, then: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+    /// How a diff asked for ended.
+    enum DiffOutcome { case shown, failed, superseded }
+
+    /// `viewKey`: a history item's, back at its scroll.
+    private func enterDiff(
+        for path: String, mode: EditorDiffMode, viewKey: String? = nil, then: (@MainActor @Sendable (DiffOutcome) -> Void)? = nil
+    ) {
         diffLoadGeneration += 1
         let generation = diffLoadGeneration
         let cwd = workspaceCwd
@@ -1017,23 +1031,22 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             )
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard self.diffLoadGeneration == generation else { return }
-                guard self.activePath == path else { return } // stale request
+                guard self.diffLoadGeneration == generation, self.activePath == path else { then?(.superseded); return }
                 switch original {
                 case nil:
                     NSLog("%@", "[EditorColumn] no git \(mode.rawValue) content for \(path) — file untracked, git missing, or branch base unavailable")
                     self.forgetFailedDiffMode(path: path)
                     self.showToast(Self.noDiffOriginalText(path: path, cwd: cwd, mode: mode))
-                    then?(false)
+                    then?(.failed)
                 case .binary:
                     self.forgetFailedDiffMode(path: path)
                     self.showToast("This file isn’t text, so it isn’t compared")
-                    then?(false)
+                    then?(.failed)
                 case .tooLarge(let byteCount):
                     NSLog("%@", "[EditorColumn] git \(mode.rawValue) original of \(path) too large to diff (\(byteCount) bytes)")
                     self.forgetFailedDiffMode(path: path)
                     self.showToast("This file is too large to compare")
-                    then?(false)
+                    then?(.failed)
                 case .text(let original):
                     self.diffActivePath = path
                     self.diffActiveBase = .git(mode)
@@ -1042,7 +1055,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                     self.sendBridge(payload)
                     self.endRendering(of: path)
                     self.refreshTabBar()
-                    then?(true)
+                    then?(.shown)
                 }
             }
         }
@@ -1086,32 +1099,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// history item behind it, else ahead.
     func close(path: String) {
         guard let index = tabPaths.firstIndex(of: path) else { return }
-        let isDiffGroup = Self.isDiffGroupPath(path)
         let wasActive = activePath == path
         tabPaths.remove(at: index)
-        forgetViews(history.remove { $0.path == path })
-        dirtyByPath.removeValue(forKey: path)
-        diskVersionByPath.removeValue(forKey: path)
-        textVersionByPath.removeValue(forKey: path)
-        encodingByPath.removeValue(forKey: path)
-        diskModifiedWhileDirty.remove(path)
-        diffModeByPath.removeValue(forKey: path)
-        renderedPaths.remove(path)
-        draftPaths.remove(path)
-        shownRanges.removeValue(forKey: path)
-        diffGroupTabs.removeValue(forKey: path)
-        if diffActivePath == path {
-            diffLoadGeneration += 1
-            diffActivePath = nil
-            diffActiveBase = nil
-            sendBridge(["type": "exitDiff"])
-        }
-        if !isDiffGroup {
-            sendBridge(["type": "closeTab", "path": path])
-        } else if wasActive {
-            sendBridge(["type": "exitDiff"])
-        }
-
+        forget(path, wasActive: wasActive)
         if wasActive, isFront {
             activePath = nil
             if let next = history.current { present(next, takeFocus: true) } else {
@@ -1145,6 +1135,63 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             onDirtyChanged?()
         }
         refreshTabBar()
+    }
+
+    /// Closes the tabs of `paths` whose files hold no edits, asking the
+    /// page first: it hears of an edit before Swift does. `then`: those
+    /// that do, which stay.
+    private func closeIfSaved(_ paths: Set<String>, then: @escaping (Set<String>) -> Void = { _ in }) {
+        let closing = tabPaths.filter(paths.contains)
+        guard !closing.isEmpty else { return then([]) }
+        tabPaths.removeAll(where: paths.contains)
+        refreshTabBar()
+        nextUnsavedRequestID += 1
+        let requestID = nextUnsavedRequestID
+        unsavedRequests[requestID] = { [weak self] held in
+            guard let self else { return }
+            // Shown again meanwhile, a tab is that show's.
+            let waiting = closing.filter { !self.tabPaths.contains($0) }
+            let unsaved = Set(waiting.filter(held.contains))
+            for path in waiting where !unsaved.contains(path) { self.forget(path, wasActive: false) }
+            self.tabPaths += waiting.filter(unsaved.contains)
+            self.refreshTabBar()
+            then(unsaved)
+        }
+        sendBridge(["type": "unsavedAmong", "requestID": requestID, "paths": closing])
+    }
+
+    /// Every close the page can no longer answer keeps its tabs.
+    private func drainUnsavedRequests() {
+        let pending = unsavedRequests.values
+        unsavedRequests.removeAll()
+        for completion in pending { completion(Set(openPaths)) }
+    }
+
+    /// `path`'s tab, out of `tabPaths`, gone from Swift and the page.
+    private func forget(_ path: String, wasActive: Bool) {
+        let isDiffGroup = Self.isDiffGroupPath(path)
+        forgetViews(history.remove { $0.path == path })
+        dirtyByPath.removeValue(forKey: path)
+        diskVersionByPath.removeValue(forKey: path)
+        textVersionByPath.removeValue(forKey: path)
+        encodingByPath.removeValue(forKey: path)
+        diskModifiedWhileDirty.remove(path)
+        diffModeByPath.removeValue(forKey: path)
+        renderedPaths.remove(path)
+        draftPaths.remove(path)
+        shownRanges.removeValue(forKey: path)
+        diffGroupTabs.removeValue(forKey: path)
+        if diffActivePath == path {
+            diffLoadGeneration += 1
+            diffActivePath = nil
+            diffActiveBase = nil
+            sendBridge(["type": "exitDiff"])
+        }
+        if !isDiffGroup {
+            sendBridge(["type": "closeTab", "path": path])
+        } else if wasActive {
+            sendBridge(["type": "exitDiff"])
+        }
     }
 
     /// Re-read the active file from disk and push its content to Monaco.
@@ -1556,6 +1603,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             pendingOps.removeAll()
             drainSelectionRequests()
             drainSaveRequests()
+            drainUnsavedRequests()
             showLoadFailure(message: "The editor process crashed.", showRetry: true)
         }
     }
@@ -1637,6 +1685,15 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             } else {
                 completion(nil)
             }
+        case "unsavedAmong":
+            guard let requestID = body["requestID"] as? Int,
+                  let completion = unsavedRequests.removeValue(forKey: requestID)
+            else { return }
+            completion(Set(body["paths"] as? [String] ?? []))
+        case "keptLines":
+            guard let id = (body["key"] as? String).flatMap({ Int($0) }) else { return }
+            let start = body["start"] as? Int, end = body["end"] as? Int
+            history.setLines(start.flatMap { start in end.flatMap { start <= $0 ? start...$0 : nil } }, of: id)
         case "filePickerRequest":
             onFilePickerRequest?(self)
         case "sendSelectionShortcut":
@@ -1907,16 +1964,24 @@ extension EditorColumn {
         return id
     }
 
-    /// Show `id` (`record`'s) landed, `shown` or not: the items ahead
-    /// go, unless it showed nothing new, as a diff that failed over the
-    /// item behind it, which it folds into.
-    func land(_ id: Int?, shown: Bool) {
-        guard let id, history.currentID == id, let current = history.current else { return }
+    /// Show `id` (`record`'s), loading, landed: the items it held back
+    /// go, even when another show came first, unless it showed nothing
+    /// new, a diff that failed over the item behind it.
+    func land(_ id: Int?, _ outcome: DiffOutcome) {
+        guard let id else { return }
+        if outcome == .failed { diffFailed(on: id) }
+        guard history.items.contains(where: { $0.id == id }) else { return }
+        closeUnshown(history.landed(id, isKept: isUnsaved))
+        refreshHeader()
+    }
+
+    /// Item `id`, on screen, whose diff didn't show: it shows the file
+    /// alone from now on, folded into the item behind it when that shows it.
+    func diffFailed(on id: Int) {
+        guard history.currentID == id, let current = history.current else { return }
         history.setCurrentView(view(of: current.path))
-        if !shown, let behind = history.item(.back), behind.path == current.path, behind.view.showsSame(as: view(of: current.path)) {
+        if let behind = history.item(.back), behind.path == current.path, behind.view.showsSame(as: view(of: current.path)) {
             forgetViews(history.remove { $0.id == id })
-        } else {
-            closeUnshown(history.landed(id, isKept: isUnsaved))
         }
         refreshHeader()
     }
@@ -1937,11 +2002,17 @@ extension EditorColumn {
     }
 
     /// Items the history dropped: their views in the page go, and their
-    /// tabs once no item shows them.
+    /// tabs once no item shows them; those whose file holds edits come back.
     private func closeUnshown(_ dropped: [EditorHistory.Item]) {
-        forgetViews(dropped)
         let shown = Set(history.items.map(\.path))
-        for path in Set(dropped.map(\.path)).subtracting(shown) { close(path: path) }
+        let unshown = dropped.filter { !shown.contains($0.path) }
+        forgetViews(dropped.filter { shown.contains($0.path) })
+        closeIfSaved(Set(unshown.map(\.path))) { [weak self] unsaved in
+            guard let self else { return }
+            self.history.restore(unshown.filter { unsaved.contains($0.path) })
+            self.forgetViews(unshown.filter { !unsaved.contains($0.path) })
+            self.refreshHeader()
+        }
     }
 
     func forgetViews(_ items: [EditorHistory.Item]) {
@@ -1964,7 +2035,7 @@ extension EditorColumn {
     func keepHistoryAsTabs() {
         let kept = Set([activePath].compactMap { $0 } + unsavedPaths)
         forgetViews(history.remove { _ in true })
-        for path in tabPaths where !kept.contains(path) { close(path: path) }
+        closeIfSaved(Set(tabPaths).subtracting(kept))
         renameGroupTabs()
         header.leadingButtons = []
         needsLayout = true

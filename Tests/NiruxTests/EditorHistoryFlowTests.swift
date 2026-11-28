@@ -147,9 +147,11 @@ final class EditorHistoryFlowTests: XCTestCase {
             waitForView("b:caret 1:no lines", in: webView, timeout: Self.firstLoad)
             UIFlowHarness.run("\(Self.mainEditor).getModel().setValue('b, edited\\n')", in: webView)
             harness.waitUntil("the edit") { editor.unsavedPaths == [paths[1]] }
+            editor.showDiffCollection(title: "Uncommitted Changes", paths: [harness.repo + "/README.md"], mode: .head)
             shell.openInEditorColumn(path: paths[2])
 
             XCTAssertTrue(shell.toggleColumnPlace(front, in: workspace))
+            harness.waitUntil("the changes' tab gone with the others") { editor.diffGroupTabs.isEmpty && editor.openPaths.count == 2 }
             XCTAssertNil(workspace.front)
             XCTAssertEqual(editor.openPaths, [paths[1], paths[2]])
             XCTAssertEqual(editor.activePath, paths[2])
@@ -391,6 +393,7 @@ final class EditorHistoryFlowTests: XCTestCase {
             waitForView("// code:caret 40:lines 40-42", in: webView)
             UIFlowHarness.run("\(Self.mainEditor).getModel().applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: 'x\\n'.repeat(5) }])", in: webView)
             harness.waitUntil("the lines moved") { editor.header.context == "Lines 45–47" }
+            harness.waitUntil("⋯ to name the lines away where they went") { menuTitles(editor).contains("code.swift · Lines 15–17 · Unsaved") }
 
             editor.walkHistory(.back)
             waitForView("x:caret 15:lines 15-17", in: webView)
@@ -407,6 +410,7 @@ final class EditorHistoryFlowTests: XCTestCase {
             // An edit in them ends them, as on screen.
             editor.walkHistory(.forward)
             UIFlowHarness.run("\(Self.mainEditor).getModel().applyEdits([{ range: new monaco.Range(17, 1, 17, 4), text: 'var' }])", in: webView)
+            harness.waitUntil("⋯ to drop the lines away") { menuTitles(editor).contains("code.swift · Unsaved") }
             editor.walkHistory(.back)
             waitForView("x:caret 16:no lines", in: webView)
             harness.waitUntil("the header to drop them") { editor.header.context == "" }
@@ -445,6 +449,7 @@ final class EditorHistoryFlowTests: XCTestCase {
             shell.openInEditorColumn(path: other)
             try lines.write(toFile: late, atomically: true, encoding: .utf8)
             waitForLongFiles(2, in: editor, webView)
+            harness.waitUntil("⋯ to name the lines written") { menuTitles(editor).contains("late.swift · Lines 100–120") }
             editor.walkHistory(.back)
             waitForView("let line1 = 1:caret 81:lines 100-120", in: webView)
             harness.waitUntil("the header to name them") { editor.header.context == "Lines 100–120" }
@@ -490,6 +495,123 @@ final class EditorHistoryFlowTests: XCTestCase {
         }
     }
 
+    /// Edits the page made that Swift hasn't heard of yet are never lost:
+    /// an item dropped right after them, or a tab Keep in Row closes, stays,
+    /// its file unsaved.
+    func testEditsSwiftHasNotHeardOfAreNeverDropped() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            let paths = try ["a", "x", "k", "m"].map { name in
+                let path = harness.repo + "/\(name).txt"
+                try "\(name)\n".write(toFile: path, atomically: true, encoding: .utf8)
+                return path
+            }
+            let (a, x, k, m) = (paths[0], paths[1], paths[2], paths[3])
+            shell.openInEditorColumn(path: a)
+            shell.openInEditorColumn(path: x)
+            let editor = try XCTUnwrap(workspace.front?.editorColumn)
+            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+            waitForView("x:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+
+            // The edit, then a walk back and an agent's show, before Swift hears of it.
+            webView.evaluateJavaScript("\(Self.mainEditor).getModel().setValue('x, edited\\n')")
+            editor.walkHistory(.back)
+            shell.openInEditorColumn(path: k, takeFocus: false)
+            harness.waitUntil("x back, unsaved") { editor.history.items.map(\.path) == [a, x, k] && editor.unsavedPaths == [x] }
+            waitForModel(holding: "x, edited\n", in: webView)
+
+            // The edit, then an agent's show and Keep in Row.
+            waitForView("k:caret 1:no lines", in: webView)
+            webView.evaluateJavaScript("\(Self.mainEditor).getModel().setValue('k, edited\\n')")
+            shell.openInEditorColumn(path: m, takeFocus: false)
+            XCTAssertTrue(shell.toggleColumnPlace(try XCTUnwrap(workspace.front), in: workspace))
+            harness.waitUntil("k a tab, unsaved") { Set(editor.openPaths) == [x, k, m] && Set(editor.unsavedPaths) == [x, k] }
+            waitForModel(holding: "k, edited\n", in: webView)
+        }
+    }
+
+    /// A tab shown again while its close waits on the page keeps the edits
+    /// the page holds.
+    func testATabShownAgainWhileItClosesKeepsItsEdits() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let paths = try ["a", "x", "k"].map { name in
+                let path = harness.repo + "/\(name).txt"
+                try "\(name)\n".write(toFile: path, atomically: true, encoding: .utf8)
+                return path
+            }
+            let (a, x, k) = (paths[0], paths[1], paths[2])
+            shell.openInEditorColumn(path: a)
+            shell.openInEditorColumn(path: x)
+            let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
+            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+            waitForView("x:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+            webView.evaluateJavaScript("\(Self.mainEditor).getModel().setValue('x, edited\\n')")
+            editor.walkHistory(.back)
+            shell.openInEditorColumn(path: k, takeFocus: false)
+            shell.openInEditorColumn(path: x, takeFocus: false)
+            harness.waitUntil("x unsaved") { editor.unsavedPaths == [x] }
+            waitForModel(holding: "x, edited\n", in: webView)
+            XCTAssertEqual(editor.history.current?.path, x)
+        }
+    }
+
+    /// A diff left before it loads still drops the items its show held
+    /// back; one that then fails on a walk back to it leaves its item
+    /// without it, so it isn't asked again.
+    func testADiffLeftBeforeItLoadsSettlesItsItem() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let outside = folder + "/outside.txt"
+        try "outside\n".write(toFile: outside, atomically: true, encoding: .utf8)
+        try UIFlowHarness.run { harness in
+            let a = harness.repo + "/a.txt"
+            let b = harness.repo + "/b.txt"
+            for path in [a, b] { try "\((path as NSString).lastPathComponent)\n".write(toFile: path, atomically: true, encoding: .utf8) }
+            harness.shell.openInEditorColumn(path: a)
+            harness.shell.openInEditorColumn(path: b)
+            let editor = try XCTUnwrap(harness.shell.activeWorkspace?.front?.editorColumn)
+            editor.walkHistory(.back)
+            editor.showDiff(path: outside)
+            editor.walkHistory(.back)
+            harness.waitUntil("the items it held back dropped") { editor.history.items.map(\.path) == [a, outside] }
+            XCTAssertEqual(editor.history.current?.path, a)
+
+            let toasts = harness.shell.toastGeneration
+            editor.walkHistory(.forward)
+            harness.waitUntil("its diff refused") { harness.shell.toastGeneration > toasts }
+            XCTAssertEqual(editor.history.current?.path, outside)
+            XCTAssertNil(editor.history.current?.view.diff)
+        }
+    }
+
+    /// A diff in Monaco's viewer (a draft's) comes back where it was left.
+    func testADraftsDiffComesBackWhereItWasLeft() throws {
+        try UIFlowHarness.run { harness in
+            let folder = harness.repo + "/nirux-draft-history"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let draft = folder + "/reply.md"
+            let other = harness.repo + "/other.txt"
+            try (1...200).map { "Line \($0).\n" }.joined().write(toFile: draft, atomically: true, encoding: .utf8)
+            try "other\n".write(toFile: other, atomically: true, encoding: .utf8)
+            let shell = harness.shell
+            shell.openInEditorColumn(path: draft)
+            let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
+            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+            editor.showDiff(path: draft)
+            harness.waitUntil("the draft's diff", timeout: Self.firstLoad) { editor.diffViewer == "monaco" }
+            let scroll = "(function () { var e = monaco.editor.getDiffEditors()[0].getModifiedEditor(); e.setScrollTop(600); return String(Math.round(e.getScrollTop())); })()"
+            UIFlowHarness.waitForAnswer("the diff scrolled", to: scroll, in: webView) { $0 == "600" }
+            shell.openInEditorColumn(path: other)
+            waitForView("other:caret 1:no lines", in: webView)
+            editor.walkHistory(.back)
+            harness.waitUntil("the draft's diff again") { editor.diffViewer == "monaco" }
+            UIFlowHarness.waitForAnswer("the diff where it was", to: Self.monacoDiffTop, in: webView) { $0 == "600" }
+        }
+    }
+
     /// An editor column of the row, focused.
     private func rowEditor(in harness: UIFlowHarness) throws -> (ColumnState, EditorColumn) {
         let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
@@ -508,6 +630,19 @@ final class EditorHistoryFlowTests: XCTestCase {
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0x1B
         ))
     }
+
+    private func menuTitles(_ editor: EditorColumn) -> [String] {
+        editor.header.currentMenu().items.map(\.title)
+    }
+
+    /// Waits for a file of the page to hold `text`.
+    private func waitForModel(holding text: String, in webView: WKWebView, file: StaticString = #filePath, line: UInt = #line) {
+        let literal = String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data(), as: UTF8.self)
+        let script = "monaco.editor.getModels().some(function (m) { return m.getValue() === \(literal); }) ? 'yes' : 'no'"
+        UIFlowHarness.waitForAnswer("a file holding \(text.debugDescription)", to: script, in: webView, file: file, line: line) { $0 == "yes" }
+    }
+
+    private static let monacoDiffTop = "String(Math.round(monaco.editor.getDiffEditors()[0].getModifiedEditor().getScrollTop()))"
 
     /// ⋯'s title of the item on screen.
     private func tickedTitle(in editor: EditorColumn) -> String? {

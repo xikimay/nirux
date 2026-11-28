@@ -631,9 +631,14 @@
     delete keptViews[key];
   }
 
-  function keptViewsOf(path) {
-    return Object.keys(keptViews).map(function (key) { return keptViews[key]; })
-      .filter(function (kept) { return kept.path === path && kept.anchors; });
+  // The keys of `path`'s kept views.
+  function keptKeysOf(path) {
+    return Object.keys(keptViews).filter(function (key) { return keptViews[key].path === path && keptViews[key].anchors; });
+  }
+
+  // Swift's ⋯ names an item's lines: where they are now, or none.
+  function tellKeptLines(key, shown) {
+    postToSwift(shown ? { type: "keptLines", key: key, start: shown.now.start, end: shown.now.end } : { type: "keptLines", key: key });
   }
 
   // Unseen decorations on the caret's line and the shown lines, which
@@ -671,15 +676,18 @@
   // An edit moves the shown lines of `path`'s items away, or ends them when
   // it touches them, as editsShownRange does on screen.
   function trackKeptLines(path, event) {
-    keptViewsOf(path).forEach(function (kept) {
+    keptKeysOf(path).forEach(function (key) {
+      var kept = keptViews[key];
       var shown = kept.shown;
       if (!shown) return;
       var range = models[path].model.getDecorationRange(kept.anchors[1]);
       if (editTouchesLines(event, shown.now, range)) {
         kept.shown = null;
+        tellKeptLines(key, null);
       } else if (range.startLineNumber !== shown.now.start || range.endLineNumber !== shown.now.end) {
         shown.now = { start: range.startLineNumber, end: range.endLineNumber };
         shown.moved = true;
+        tellKeptLines(key, shown);
       }
     });
   }
@@ -687,14 +695,18 @@
   // A reload replaces the text, and the anchors with it: they go back on
   // the lines they were on, the shown ones as replaceText puts a highlight.
   function reanchorAfter(path, replace) {
-    var kept = keptViewsOf(path);
-    var carets = kept.map(anchoredCaret);
+    var keys = keptKeysOf(path);
+    var carets = keys.map(function (key) { return anchoredCaret(keptViews[key]); });
     replace();
     var last = models[path].model.getLineCount();
-    kept.forEach(function (view, index) {
+    keys.forEach(function (key, index) {
+      var view = keptViews[key];
       var shown = view.shown;
       var lines = shown && (shown.moved ? shown.now : shown);
-      if (shown) shown.now = { start: Math.min(lines.start, last, lines.end), end: Math.min(lines.end, last) };
+      if (shown) {
+        shown.now = { start: Math.min(lines.start, last, lines.end), end: Math.min(lines.end, last) };
+        tellKeptLines(key, shown);
+      }
       anchor(view, carets[index]);
     });
   }
@@ -722,10 +734,25 @@
     if (path === currentPath) applyTabOptions();
   }
 
-  // A diff drawn again for a history item: where it was scrolled.
-  function restoreDiffTop(viewKey) {
-    var kept = viewKey && keptViews[viewKey];
-    if (kept && pierreDiffRoot) pierreDiffRoot.scrollTop = kept.diffTop;
+  // A diff drawn again for a history item: where it was left, in the
+  // viewer that drew it (pierre's, or Monaco's: a draft's, pierre's fallback).
+  function restoreDiffPlace(kept) {
+    if (!kept) return;
+    if (diffMode === "pierre") pierreDiffRoot.scrollTop = kept.diffTop;
+    if (diffMode !== "monaco" || !kept.code) return;
+    var view = shiftedView(kept.code, anchoredCaret(kept) - kept.caret);
+    diffEditor.getModifiedEditor().restoreViewState(view);
+    // Its diff, worked out later, puts it back at the top: again then.
+    var once = diffEditor.onDidUpdateDiff(function () {
+      once.dispose();
+      if (diffMode === "monaco") diffEditor.getModifiedEditor().restoreViewState(view);
+    });
+  }
+
+  // Which of `paths` hold edits: Swift closes only the others.
+  function reportUnsaved(requestID, paths) {
+    var held = paths.filter(function (path) { return models[path] && models[path].model.getValue() !== models[path].cleanValue; });
+    postToSwift({ type: "unsavedAmong", requestID: requestID, paths: held });
   }
 
   function closeTab(path) {
@@ -1329,9 +1356,10 @@
           enterMonacoDiff(msg.path, msg.original);
         } else {
           enterPierreDiff(msg.path, msg.original);
-          if (diffMode === "pierre") restoreDiffTop(msg.viewKey);
         }
+        restoreDiffPlace(msg.viewKey && keptViews[msg.viewKey]);
         break;
+      case "unsavedAmong": reportUnsaved(msg.requestID, msg.paths); break;
       case "enterPierreDiff": enterPierreDiff(msg.path, msg.original); break;
       case "enterMonacoDiff": enterMonacoDiff(msg.path, msg.original); break;
       case "enterDiffGroup": enterPierreDiffGroup(msg, keptViews[msg.viewKey]); break;

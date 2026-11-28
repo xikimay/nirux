@@ -27,6 +27,57 @@ final class EditorHistoryTests: XCTestCase {
         XCTAssertEqual(history.items.map(\.path), ["f0"] + (3..<12).map { "f\($0)" })
     }
 
+    /// A show still loading trims nothing until it lands, its landing
+    /// dropping the items it held back first.
+    func testAShowStillLoadingTrimsOnlyOnceItLands() throws {
+        var history = Self.history((0..<10).map { "f\($0)" })
+        _ = try XCTUnwrap(history.go(to: history.items[2].id))
+        let (id, dropped) = history.show(path: "new", view: .init(), landed: false) { _ in false }
+        XCTAssertEqual(dropped, [])
+        XCTAssertEqual(history.items.count, 11)
+        XCTAssertEqual(history.landed(id) { _ in false }.map(\.path), (3..<10).map { "f\($0)" })
+        XCTAssertEqual(history.items.map(\.path), ["f0", "f1", "f2", "new"])
+    }
+
+    /// A show landing late drops only the items it held back: not the one
+    /// now on screen, nor those shown after it.
+    func testALateLandingKeepsTheItemOnScreenAndLaterShows() throws {
+        var history = Self.history(["a", "b", "c"])
+        _ = try XCTUnwrap(history.go(to: history.items[0].id))
+        let late = history.show(path: "x", view: .init(), landed: false) { _ in false }.id
+        _ = try XCTUnwrap(history.go(to: history.items[2].id))
+        XCTAssertEqual(history.landed(late) { _ in false }.map(\.path), ["c"])
+        XCTAssertEqual(history.items.map(\.path), ["a", "b", "x"])
+        XCTAssertEqual(history.current?.path, "b")
+
+        var later = Self.history(["a"])
+        let early = later.show(path: "y", view: .init(), landed: false) { _ in false }.id
+        _ = later.show(path: "z", view: .init()) { _ in false }
+        _ = try XCTUnwrap(later.go(to: later.items[0].id))
+        XCTAssertEqual(later.landed(early) { _ in false }, [])
+        XCTAssertEqual(later.items.map(\.path), ["a", "y", "z"])
+    }
+
+    /// Items dropped come back where they were shown.
+    func testDroppedItemsComeBackInTheOrderShown() {
+        var history = Self.history(["a", "b", "c"])
+        let back = history.remove { $0.path == "b" }
+        history.restore(back)
+        XCTAssertEqual(history.items.map(\.path), ["a", "b", "c"])
+    }
+
+    /// An item's lines move with what the page says, keeping their id, and
+    /// go when it says an edit ended them.
+    func testAnItemsLinesFollowThePage() {
+        var history = EditorHistory()
+        let range = EditorColumn.ShownRange(lines: 10...12, id: 7)
+        let id = history.show(path: "a", view: .init(range: range)) { _ in false }.id
+        history.setLines(15...17, of: id)
+        XCTAssertEqual(history.current?.view.range, EditorColumn.ShownRange(lines: 15...17, id: 7))
+        history.setLines(nil, of: id)
+        XCTAssertNil(history.current?.view.range)
+    }
+
     /// Past ten, the item on screen stays, even when only it could go.
     func testTheItemOnScreenIsNeverTrimmed() {
         var history = EditorHistory()
