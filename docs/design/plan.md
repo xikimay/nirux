@@ -1,7 +1,8 @@
 # Day plan
 
 > **Design record:** in progress. The model, the store, the agents' tools, the sidebar's feature folders, calm
-> rows, planned sessions and the Lead island are built, behind Space Settings › Lead › "Day plan (preview)", off by default.
+> rows, planned sessions, the Lead island and its triage are built, behind Space Settings › Lead › "Day plan (preview)",
+> off by default.
 
 Status: study approved by the user on 2026-11-27 ("on va tester puis si chiant
 on avisera plus tard"): directions 1 (calm rows) and 3 (the Lead island), with
@@ -81,7 +82,9 @@ descriptions.
 - The Lead: `read_plan` (every line with its id, then its proposals),
   `add_to_plan` (a to-do, a Lead line, a session, planned or a task's, or a
   step; into a feature by name, under a line, or for a task; with `propose`,
-  into the triage, with source, link and why), `check_plan_line`.
+  into the triage, with source, link and why), `check_plan_line`, `sort_proposals` (takes or drops proposals
+  on the user's word). `read_plan`'s description sends it round the running tasks and its connectors when the
+  user plans the day with it.
 - A task's agent: `task_steps`, its own steps only: add at the end, check
   its own, read them back. Its first step makes its task's line at the end
   of the plan.
@@ -146,6 +149,13 @@ the toolbar hidden and in full screen, where the toolbar hides with the menu
 bar. A checked one stays under the row until the morning. The row stays in the
 sidebar (the study's mock took the row away too: the user decides later
 whether it goes).
+
+What the Lead proposed comes first in the panel ("Proposed by the Lead · N", and "N proposed" on the capsule), by
+the feature each goes into, in the order the Lead first proposed into it ("new feature" for one the plan doesn't
+have yet). Each says where the Lead read it, a link when it gave one, and why: ✓ adds it at the end of its place, ▶
+adds a planned session and opens the New sheet with it, ✕ drops it, Add All adds them all; a planned session taken
+after a line already checked starts, as one added after it does. The user can also tell the Lead, which sorts them
+with `sort_proposals`.
 
 ## Pull requests
 

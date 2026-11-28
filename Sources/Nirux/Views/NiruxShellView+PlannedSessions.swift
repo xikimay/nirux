@@ -11,17 +11,17 @@ struct PlannedLine: Hashable {
 extension NiruxShellView {
     /// A planned session's Start: the New sheet in its space, with its title and detail. A sheet already up takes
     /// it while it holds nothing, else says why.
-    func startPlannedSession(_ lineID: String) {
-        if let panel = newTaskPanel, !panel.isHidden, panel.planLine == lineID { return panel.focus() }
-        guard plannedSessionProblem(lineID, inSpace: activeProfileID) == nil, let line = planLine(lineID, inSpace: activeProfileID) else {
+    func startPlannedSession(_ lineID: String, inSpace spaceID: String) {
+        if let panel = newTaskPanel, !panel.isHidden, panel.space.id == spaceID, panel.planLine == lineID { return panel.focus() }
+        guard plannedSessionProblem(lineID, inSpace: spaceID) == nil, let line = planLine(lineID, inSpace: spaceID) else {
             return NSSound.beep()
         }
         guard let panel = newTaskPanel, !panel.isHidden else {
-            showNewPanel(spaceID: activeProfileID)?.prefill(planned: line)
+            showNewPanel(spaceID: spaceID)?.prefill(planned: line)
             return
         }
         panel.focus()
-        guard panel.space.id == activeProfileID, panel.planLine == nil,
+        guard panel.space.id == spaceID, panel.planLine == nil,
               panel.descriptionView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return showTransientHint("Start or close the New sheet first.") }
         panel.prefill(planned: line)

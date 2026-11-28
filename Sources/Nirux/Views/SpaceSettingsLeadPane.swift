@@ -337,7 +337,8 @@ final class SpaceSettingsLeadPane: NSObject {
                        title: "Day plan (preview)",
                        hint: "The day planned with the Lead: in the sidebar, features that fold, to-dos, the Lead's lines and "
                            + "planned sessions, which Start begins; with a Lead, an island in the title bar, where Done checks a "
-                           + "to-do and may start what waited for it. Typing, moving and checking lines in the sidebar come next. "
+                           + "to-do and may start what waited for it, and the Lead's proposals are added, started or dropped. "
+                           + "Typing, moving and checking lines in the sidebar come next. "
                            + "Agents running now get its tools when they next start.")
         agentPopup.addItems(withTitles: CodingAgent.launchable.map(\.productName))
         agentPopup.target = self

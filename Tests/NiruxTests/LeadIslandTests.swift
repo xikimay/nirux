@@ -37,15 +37,16 @@ final class LeadIslandTests: XCTestCase {
     func testThePanelSaysNowToDosAndNextAndShowsThePlanAfter() throws {
         var plan = try island()
         let panel = LeadIslandPanel(plan: plan, spaceID: "s")
-        var done: [String] = []
-        panel.onDone = { done.append($0) }
+        var actions: [LeadIslandPanel.Action] = []
+        panel.onAction = { actions.append($0) }
         let shown = texts(in: panel)
         for text in ["Now · Lead", "Run the noon train", "Your to-dos", "Reply to the printer", "Next", "Close yesterday's tasks",
                      "Page texts · after “Reply to the printer”", "planned", "Lead"] {
             XCTAssertTrue(shown.contains(text), "\(text) in \(shown)")
         }
         try XCTUnwrap(button("Done: Reply to the printer", in: panel)).performClick(nil)
-        XCTAssertEqual(done, ["t"])
+        XCTAssertEqual(actions, [.done("t")])
+        XCTAssertFalse(shown.contains { $0.hasPrefix("Proposed") }, "nothing proposed")
 
         try plan.check("t", by: .user, at: 2)
         panel.show(plan)
@@ -58,14 +59,47 @@ final class LeadIslandTests: XCTestCase {
         XCTAssertEqual(panel.preferredContentSize.height, LeadIslandPanel.maximumHeight, "it scrolls")
     }
 
-    /// The capsule says the Lead's line and the to-dos; the toolbar shows it left of the bar, then takes it away. The
+    /// What the Lead proposed comes first, by the feature each goes into: each with its source, a link when the Lead
+    /// gave one, and why, then add, start for a planned session, and drop. The panel shows the plan after.
+    func testThePanelSortsTheLeadsProposalsByFeature() throws {
+        var plan = try island()
+        try plan.add(Plan.Line(id: "m", kind: .todo, title: "Mock the offers", by: .user, at: 1), to: .feature(title: "Pricing page", id: "f"))
+        let github = Plan.Source(name: "GitHub", url: "https://github.com/acme/app/pull/415", why: "red since yesterday")
+        try plan.propose(Plan.Line(id: "r", kind: .lead, title: "Relaunch #415", by: .lead, at: 2, source: github), to: .feature(title: "Pricing page", id: "g"))
+        try plan.propose(Plan.Line(id: "c", kind: .session, title: "CAR-139 Offline conflicts", by: .lead, at: 2, source: Plan.Source(name: "Linear")),
+                         to: .feature(title: "Sync", id: "s"))
+        try plan.propose(Plan.Line(id: "q", kind: .todo, title: "Printer quote", by: .lead, at: 2, source: Plan.Source(name: "Mail", why: "at 07:50")), to: .top)
+        try plan.propose(Plan.Line(id: "k", kind: .step, title: "Two Figma comments", by: .lead, at: 2, source: Plan.Source(name: "Figma")), to: .under("m"))
+        let panel = LeadIslandPanel(plan: plan, spaceID: "s")
+        var actions: [LeadIslandPanel.Action] = []
+        var opened: [URL] = []
+        panel.onAction = { actions.append($0) }
+        panel.onOpen = { opened.append($0) }
+        let order = ["Proposed by the Lead · 4", "Pricing page", "Relaunch #415", "red since yesterday", "Two Figma comments · under “Mock the offers”",
+                     "Figma", "Sync", "new feature", "CAR-139 Offline conflicts", "Linear", "No feature", "Printer quote", "Mail", "at 07:50", "Now · Lead"]
+        // The walk visits the last subview first.
+        XCTAssertEqual(Array(texts(in: panel).filter(order.contains).reversed()), order)
+        XCTAssertNil(button("Start: Relaunch #415", in: panel), "a Lead line doesn't start")
+        for label in ["Add: Relaunch #415", "Start: CAR-139 Offline conflicts", "Drop: Printer quote", "Add all 4 proposals", "Open in GitHub: Relaunch #415"] {
+            try XCTUnwrap(button(label, in: panel), label).performClick(nil)
+        }
+        XCTAssertEqual(actions, [.add("r"), .start("c"), .drop("q"), .addAll])
+        XCTAssertEqual(opened, [URL(string: "https://github.com/acme/app/pull/415")])
+
+        try plan.take("r", by: .user)
+        panel.show(plan)
+        XCTAssertTrue(texts(in: panel).contains("Proposed by the Lead · 3"))
+        XCTAssertNil(button("Add: Relaunch #415", in: panel))
+    }
+
+    /// The capsule says the Lead's line, the to-dos and the proposals; the toolbar shows it left of the bar, then takes it away. The
     /// island's mouse-down leaves the panel it opened to its press, which closes it.
     func testTheToolbarShowsTheIslandBesideTheBarThenTakesItAway() throws {
         let host = NiruxApp.makeMainWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800))
         host.isReleasedWhenClosed = false
         defer { host.close() }
         let toolbar = CommandBarToolbar(bar: CommandBarView(level: .opaque))
-        let content = LeadIslandView.Content(now: "Run the noon train", toDos: 1)
+        let content = LeadIslandView.Content(now: "Run the noon train", toDos: 1, proposed: 0)
         XCTAssertFalse(toolbar.showIsland(content), "with no window, the sidebar keeps the Lead's lines")
         toolbar.showIsland(nil)
         toolbar.install(in: host)
@@ -84,8 +118,10 @@ final class LeadIslandTests: XCTestCase {
         toolbar.toolbar.isVisible = true
         host.contentView?.superview?.layoutSubtreeIfNeeded()
         XCTAssertTrue(toolbar.showIsland(content))
-        toolbar.showIsland(LeadIslandView.Content(now: nil, toDos: 2))
-        XCTAssertEqual(toolbar.island.countsLabel.stringValue, "2 to-dos")
+        toolbar.showIsland(LeadIslandView.Content(now: nil, toDos: 0, proposed: 6))
+        XCTAssertEqual(toolbar.island.button.accessibilityLabel(), "Lead, Nothing planned for the Lead, 6 proposed")
+        toolbar.showIsland(LeadIslandView.Content(now: nil, toDos: 2, proposed: 6))
+        XCTAssertEqual(toolbar.island.countsLabel.stringValue, "2 to-dos · 6 proposed")
 
         let panel = LeadIslandPanel(plan: try island(), spaceID: "s")
         let button = toolbar.island.button

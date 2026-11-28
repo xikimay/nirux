@@ -984,7 +984,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(workspace(parsers)?.title, "Compare parsers")
 
-            shell.startPlannedSession(fonts)
+            shell.startPlannedSession(fonts, inSpace: lead.space)
             harness.waitUntil("the New sheet with the planned session") { shell.newTaskPanel?.descriptionView.string == "Embed the fonts\n\nSubset them" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
@@ -1069,11 +1069,57 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the session waiting for the offers starts") { store.load().plan.line(findings)?.workspaceID != nil }
             harness.waitUntil("the panel shows the check") { panel.plan.line(offers)?.isChecked == true }
             XCTAssertTrue(shell.leadIslandPopover?.isShown == true, "the panel stays")
-            panel.onDone?("zzzzz")
+            panel.onAction?(.done("zzzzz"))
             harness.waitUntil("the panel says why Nirux refused") { panel.note == "“zzzzz” stays open: \(Plan.Refusal.noLine("zzzzz"))" }
 
             shell.selectProfile(alone)
             harness.waitUntil("another space: the panel goes") { shell.leadIslandPopover?.isShown == false }
+        }
+    }
+
+    /// What the Lead proposes waits in the island: the user adds, starts or drops each there, or all at once, and the
+    /// Lead takes or drops them on the user's word.
+    func testTheLeadsProposalsAreSortedInTheIslandOrOnTheUsersWord() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.installCommandBar(in: harness.window)
+            let lead = try makeLead(harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            @MainActor func add(_ arguments: [String: Any]) throws -> String {
+                let added = try call(PlanTools.addToPlan, arguments.merging(["propose": true]) { first, _ in first }, lead: lead, in: harness)
+                XCTAssertFalse(added.isError, added.text)
+                return try XCTUnwrap(added.text.split(separator: " ").dropFirst().first.map(String.init))
+            }
+            let reply = try add(["kind": "todo", "title": "Reply to Léa", "feature": "Export PDF", "source": "Slack", "why": "a mention at 08:12"])
+            let annual = try add(["kind": "session", "title": "CAR-142 Annual price", "feature": "Pricing page", "source": "Linear",
+                                      "url": "https://linear.app/acme/issue/CAR-142"])
+            let quote = try add(["kind": "todo", "title": "Printer quote", "source": "Mail"])
+            let relaunch = try add(["kind": "lead", "title": "Relaunch #415", "source": "GitHub"])
+            harness.waitUntil("the capsule counts them") { shell.commandBarToolbar?.island.content?.proposed == 4 }
+
+            XCTAssertNil(shell.leadIsland(.add(reply), inSpace: lead.space))
+            XCTAssertEqual(store.load().plan.line(reply)?.title, "Reply to Léa")
+            shell.leadIsland(.start(annual), inSpace: lead.space)
+            harness.waitUntil("the New sheet with the session taken") { shell.newTaskPanel?.planLine == annual }
+            XCTAssertEqual(store.load().plan.line(annual)?.isPlanned, true)
+            XCTAssertNil(shell.leadIsland(.drop(quote), inSpace: lead.space))
+            XCTAssertEqual(store.load().plan.proposals.map(\.id), [relaunch])
+            XCTAssertEqual(shell.leadIsland(.drop(quote), inSpace: lead.space), "“\(quote)” stays proposed: \(Plan.Refusal.noProposal(quote))")
+
+            let unknown = try call(PlanTools.sortProposals, ["take": ["zzzzz"]], lead: lead, in: harness)
+            XCTAssertTrue(unknown.isError && unknown.text == Plan.Refusal.noProposal("zzzzz").description, unknown.text)
+            XCTAssertEqual(try call(PlanTools.sortProposals, ["take": [relaunch]], lead: lead, in: harness).text,
+                           "Took “Relaunch #415”, each at the end of its place.")
+            harness.waitUntil("the capsule has none left") { shell.commandBarToolbar?.island.content?.proposed == 0 }
+
+            _ = try add(["kind": "todo", "title": "Two Figma comments", "feature": "Pricing page", "source": "Figma"])
+            _ = try add(["kind": "todo", "title": "Book the printer", "source": "Mail"])
+            XCTAssertNil(shell.leadIsland(.addAll, inSpace: lead.space))
+            let all = store.load().plan
+            XCTAssertTrue(all.proposals.isEmpty)
+            XCTAssertEqual(all.lines.first { $0.title == "Pricing page" }?.children.map(\.title), ["CAR-142 Annual price", "Two Figma comments"])
+            XCTAssertFalse(try call(PlanTools.readPlan, lead: lead, in: harness).text.contains("Proposed"))
         }
     }
 
