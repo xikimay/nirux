@@ -41,6 +41,13 @@ struct SpaceAnchor: Equatable, Sendable {
 
     var isKnown: Bool { key != nil }
 
+    /// Where it is, as a Lead tells it from another of its name: its folder,
+    /// else a bare repository's git dir.
+    var path: String? {
+        guard folder == nil, case .gitRepository(let commonDir) = kind else { return folder }
+        return commonDir
+    }
+
     /// Where a plain workspace of the space opens: the folder, or the
     /// repository's main checkout, the folder holding its `.git`. Nil for a
     /// bare repository or a separate git dir (no main checkout to find
@@ -147,12 +154,19 @@ extension Array where Element == SpaceAnchor {
         first { $0.isKnown && $0.isDefault } ?? first(where: \.isKnown)
     }
 
-    /// The known anchor a Lead's `repo` names, case aside: a repository
-    /// before a folder of the same name (a space may anchor its checkout
-    /// both ways).
-    func named(_ name: String) -> SpaceAnchor? {
-        let matches = filter { $0.isKnown && $0.name.caseInsensitiveCompare(name) == .orderedSame }
-        return matches.first { BoardSections.commonDir(of: $0) != nil } ?? matches.first
+    /// One checkout anchored both ways is its repository: `anchor`, or the
+    /// repository whose main checkout is its folder.
+    func canonical(_ anchor: SpaceAnchor) -> SpaceAnchor {
+        guard case .folder(let path) = anchor.kind else { return anchor }
+        return first { BoardSections.commonDir(of: $0) != nil && $0.folder == path } ?? anchor
+    }
+
+    /// The known anchors a Lead's `repo` names, by name (case aside) or by
+    /// path, each checkout once: several are places of one name.
+    func named(_ name: String) -> [SpaceAnchor] {
+        let path = (name as NSString).expandingTildeInPath
+        return filter { $0.isKnown && ($0.name.caseInsensitiveCompare(name) == .orderedSame || $0.path == path) }
+            .map(canonical).reduce(into: [SpaceAnchor]()) { if !$0.contains($1) { $0.append($1) } }
     }
 
     /// Each repository or folder once, and exactly one default among the

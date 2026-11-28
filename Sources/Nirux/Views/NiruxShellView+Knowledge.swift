@@ -116,8 +116,10 @@ extension NiruxShellView {
         }
         let lead = workspaces.first { $0.id == parent.workspaceID }
         let anchors = space.anchors.filter(\.isKnown)
-        // As start_task names it, the default when left out; else owner/name, by the remotes.
-        let named = (proposal.repo ?? anchors.defaultAnchor?.name).flatMap(anchors.named)
+        // As start_task names it; else owner/name, by the remotes.
+        let matches = proposal.repo.map(anchors.named) ?? anchors.defaultAnchor.map { [anchors.canonical($0)] } ?? []
+        if let name = proposal.repo, matches.count > 1 { return answer(LeadTools.ambiguousRepo(name, matches), true) }
+        let named = matches.first
         let remote = named == nil ? proposal.repo.flatMap(GitHubRepository.init(ownerAndName:)) : nil
         let names = anchors.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
         if let name = proposal.repo, named == nil, remote == nil, !anchors.isEmpty {
@@ -126,13 +128,18 @@ extension NiruxShellView {
         let leadFolder = lead?.cwd
         let spaceID = space.id
         Self.knowledgeQueue.async {
+            let read = remote.map { (remote: $0, context: BoardSections.readContext(anchors: anchors)) }
             // A space without anchors: the Lead's own repository.
             let anchor = anchors.isEmpty ? leadFolder.flatMap { FolderIdentity.identify($0, timeout: 10)?.anchor }
-                : named ?? remote.flatMap { BoardSections.anchors(naming: $0, context: BoardSections.readContext(anchors: anchors)).first }
+                : named ?? read.flatMap { BoardSections.anchors(naming: $0.remote, context: $0.context).first }
             guard let anchor, let key = anchor.key, let store = SpaceKnowledge.store(spaceID: spaceID) else {
-                let reply = switch remote {
-                case let remote? where !anchors.isEmpty: "Nirux finds no repository of this space on \(remote.ownerAndName): pass its name (\(names))."
-                default: "Nirux can’t tell which repository this brick is about: pass repo."
+                let unread = read.map { read in anchors.filter { BoardSections.commonDir(of: $0).map(read.context.unread.contains) ?? false } } ?? []
+                let reply = if !unread.isEmpty {
+                    "Nirux couldn’t read the remotes of \(unread.map(\.name).joined(separator: ", ")): try again, or pass its name (\(names))."
+                } else if let read, !anchors.isEmpty {
+                    "Nirux finds no repository of this space on \(read.remote.ownerAndName): pass its name (\(names))."
+                } else {
+                    "Nirux can’t tell which repository this brick is about: pass repo."
                 }
                 return DispatchQueue.main.async { answer(reply, true) }
             }
@@ -148,7 +155,8 @@ extension NiruxShellView {
             if let refusal = loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS) {
                 reply = (Self.text(of: refusal), true)
             } else if let failure = SpaceKnowledge.proofProblem(of: brick, anchor: anchor, now: now) {
-                reply = (failure, true)
+                let lacksHistory = SpaceKnowledge.historyProof(of: brick, anchor: anchor) != nil
+                reply = (failure + (lacksHistory ? " Or name a git repository of this space with repo." : ""), true)
             } else {
                 loaded.state.proposals.append(BrickProposal(
                     brick: brick, proposedAt: now, leadWorkspaceID: parent.workspaceID, leadAgentUUID: parent.agentUUID

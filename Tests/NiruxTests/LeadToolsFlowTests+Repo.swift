@@ -20,14 +20,22 @@ extension LeadToolsFlowTests {
         try UIFlowHarness.git(identity + ["commit", "-q", "--allow-empty", "-m", "Merge pull request #\(number) from me/docs"], at: repository)
     }
 
+    /// A new repository at `path` whose main holds pull request `number`.
+    private func repository(at path: String, merging number: Int) throws -> SpaceAnchor {
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        try UIFlowHarness.git(["init", "-q", "-b", "main"], at: path)
+        try merge(number, into: path)
+        return .repository(commonDir: path + "/.git", topLevel: nil)
+    }
+
     private func proposedAnchors(in space: String) throws -> [String] {
         try XCTUnwrap(SpaceKnowledge.store(spaceID: space)).load().state.proposals.map(\.brick.scope.anchor)
     }
 
     /// The space anchors its checkout as a folder too, under the same name
-    /// and listed first: its name, or none, means the repository, even
-    /// with the folder as the default.
-    func testABrickIsAboutTheRepositoryAFolderSharesItsNameWith() throws {
+    /// and listed first: one checkout, its repository, named or left out,
+    /// even with the folder as the default.
+    func testABrickIsAboutTheRepositoryItsCheckoutIsAnchoredAsAFolderToo() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
@@ -42,40 +50,67 @@ extension LeadToolsFlowTests {
             let folderDefault = try harness.callLeadTool(LeadTools.proposeBrick, brick("readme", proof: 7), lead: lead)
             XCTAssertFalse(folderDefault.isError, folderDefault.text)
             XCTAssertEqual(try proposedAnchors(in: lead.space), [repository.key, repository.key, repository.key])
+            let unknown = try harness.callLeadTool(LeadTools.proposeBrick, brick("web docs", proof: 7, repo: "web"), lead: lead)
+            XCTAssertEqual(unknown.text, "This space has no repository named web: pass repo, or its owner/name on GitHub.")
+        }
+    }
+
+    /// Two repositories of one name in two places: left out, the default;
+    /// named, refused with the paths that name each.
+    func testTwoRepositoriesOfOneNameAreToldApartByTheirPaths() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            let first = try repository(at: harness.root + "/a/app", merging: 7)
+            var second = try repository(at: harness.root + "/b/app", merging: 8)
+            second.isDefault = true
+            XCTAssertTrue(harness.shell.workspaceStore.setAnchors([first, second], forProfile: lead.space))
+            let unnamed = try harness.callLeadTool(LeadTools.proposeBrick, brick("app docs", proof: 8), lead: lead)
+            XCTAssertFalse(unnamed.isError, unnamed.text)
+            let named = try harness.callLeadTool(LeadTools.proposeBrick, brick("app index", proof: 7, repo: "app"), lead: lead)
+            let paths = "\(harness.root)/a/app, \(harness.root)/b/app"
+            XCTAssertEqual(named.text, "2 anchors of this space are named app: pass the path of the one you mean (\(paths)).")
+            let byPath = try harness.callLeadTool(LeadTools.proposeBrick, brick("app index", proof: 7, repo: harness.root + "/a/app"), lead: lead)
+            XCTAssertFalse(byPath.isError, byPath.text)
+            XCTAssertEqual(try proposedAnchors(in: lead.space), [second.key, first.key])
         }
     }
 
     /// owner/name finds the repository whose remote it is, whatever its
-    /// folder is called.
+    /// folder is called; remotes git can't read are said so.
     func testABrickNamesItsRepositoryByItsRemote() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
-            let widgets = harness.root + "/widgets"
-            try FileManager.default.createDirectory(atPath: widgets, withIntermediateDirectories: false)
-            try UIFlowHarness.git(["init", "-q", "-b", "main"], at: widgets)
-            try merge(7, into: widgets)
-            try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/Acme/Gizmo.git"], at: widgets)
-            let anchor = SpaceAnchor.repository(commonDir: widgets + "/.git", topLevel: nil)
-            XCTAssertTrue(harness.shell.workspaceStore.addAnchor(anchor, toProfile: lead.space))
+            let widgets = try repository(at: harness.root + "/widgets", merging: 7)
+            try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/Acme/Gizmo.git"], at: harness.root + "/widgets")
+            XCTAssertTrue(harness.shell.workspaceStore.addAnchor(widgets, toProfile: lead.space))
             let proposed = try harness.callLeadTool(LeadTools.proposeBrick, brick("gizmo docs", proof: 7, repo: "acme/gizmo"), lead: lead)
             XCTAssertFalse(proposed.isError, proposed.text)
-            XCTAssertEqual(try proposedAnchors(in: lead.space), [anchor.key])
+            XCTAssertEqual(try proposedAnchors(in: lead.space), [widgets.key])
             let unknown = try harness.callLeadTool(LeadTools.proposeBrick, brick("gadget docs", proof: 7, repo: "acme/gadget"), lead: lead)
-            XCTAssertTrue(unknown.isError)
             XCTAssertTrue(unknown.text.hasPrefix("Nirux finds no repository of this space on acme/gadget"), unknown.text)
+
+            let broken = try repository(at: harness.root + "/broken", merging: 7)
+            try Data("[remote\n".utf8).write(to: URL(fileURLWithPath: harness.root + "/broken/.git/config"))
+            XCTAssertTrue(harness.shell.workspaceStore.addAnchor(broken, toProfile: lead.space))
+            let unread = try harness.callLeadTool(LeadTools.proposeBrick, brick("gadget docs", proof: 7, repo: "acme/gadget"), lead: lead)
+            XCTAssertTrue(unread.text.hasPrefix("Nirux couldn’t read the remotes of broken"), unread.text)
         }
     }
 
-    /// A folder elsewhere, named like the repository and listed first:
-    /// start_task starts in the repository.
-    func testStartTaskNamesTheRepositoryBeforeAFolderOfItsName() throws {
+    /// A folder elsewhere with the repository's name: start_task doesn't
+    /// pick, and the repository's path starts the task there.
+    func testStartTaskTellsTwoPlacesOfOneNameApartByTheirPaths() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             let folder = harness.root + "/other/repo"
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
             XCTAssertTrue(harness.shell.workspaceStore.setAnchors([.folder(folder), repository], forProfile: lead.space))
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Index the docs", "repo": "repo"], lead: lead, timeout: 180)
+            let named = try harness.callLeadTool(LeadTools.startTask, ["description": "Index the docs", "repo": "repo"], lead: lead)
+            XCTAssertEqual(named.text, "2 anchors of this space are named repo: pass the path of the one you mean (\(folder), \(harness.repo)).")
+            let started = try harness.callLeadTool(
+                LeadTools.startTask, ["description": "Index the docs", "repo": harness.repo], lead: lead, timeout: 180
+            )
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Index the docs" })
             XCTAssertFalse(task.isFolderTask, task.cwd)
@@ -92,7 +127,8 @@ extension LeadToolsFlowTests {
             XCTAssertTrue(harness.shell.workspaceStore.addAnchor(.folder(notes), toProfile: lead.space))
             let refused = try harness.callLeadTool(LeadTools.proposeBrick, brick("notes", proof: 7, repo: "notes"), lead: lead)
             XCTAssertTrue(refused.isError)
-            XCTAssertTrue(refused.text.hasPrefix("notes is a folder, not a git repository"), refused.text)
+            XCTAssertEqual(refused.text, "notes is a folder, not a git repository: it has no history to hold PR #7. "
+                + "A folder's brick rests on file, text, test, page or said proofs. Or name a git repository of this space with repo.")
             XCTAssertEqual(try proposedAnchors(in: lead.space), [])
         }
     }

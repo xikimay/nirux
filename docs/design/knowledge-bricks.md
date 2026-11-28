@@ -48,12 +48,14 @@ memory; no new place.
 
 ## Who writes
 
-The Lead proposes (`propose_brick`), naming the repository as `start_task`
-does (a repository before a folder of the same name, the space's default
-when left out) or by its remote's owner/name. Nirux refuses a proposal whose
-proofs don't all hold at the base branch's tip (a folder has no history for
-a pull request or a commit), a brick that exists or was dismissed, more
-than 3 waiting, more than 20 standing in the space. The user
+The Lead proposes (`propose_brick`). Its `repo` names an anchor as
+`start_task`'s does: by name, or by path when two places share one; one
+checkout anchored both ways (a folder at a repository's main checkout) is
+its repository; left out, the space's default. `propose_brick` also takes
+the owner/name of a repository's GitHub remote. Nirux refuses a proposal
+whose proofs don't all hold at the base branch's tip (a folder has no
+history for a pull request or a commit), a brick that exists or was
+dismissed, more than 3 waiting, more than 20 standing in the space. The user
 validates or dismisses each proposal in Space Memory; validating checks the
 proofs once more. Nothing else creates a brick.
 

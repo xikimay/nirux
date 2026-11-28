@@ -100,9 +100,11 @@ extension NiruxShellView {
         let repository: NewTaskPanel.Repository?
         var asksNoRepository = false
         if let name = LeadTools.string(arguments, "repo") {
-            let anchor = space.anchors.filter { $0.folder != nil }.named(name)
-            if let named = repositories.first(where: { $0.key == anchor?.key }) {
-                repository = named
+            // A bare repository has no checkout to start in.
+            let named = space.anchors.filter { $0.folder != nil }.named(name)
+            if named.count > 1 { return answer(LeadTools.ambiguousRepo(name, named), true) }
+            if let match = repositories.first(where: { $0.key == named.first?.key }) {
+                repository = match
             } else if name.caseInsensitiveCompare(LeadTools.noRepository) == .orderedSame {
                 repository = nil
                 asksNoRepository = true
@@ -112,7 +114,8 @@ extension NiruxShellView {
             }
         } else {
             // A space without a repository starts its tasks in folders.
-            repository = repositories.first { $0.key == space.anchors.defaultAnchor?.key } ?? repositories.first
+            let preferred = space.anchors.defaultAnchor.map(space.anchors.canonical)
+            repository = repositories.first { $0.key == preferred?.key } ?? repositories.first
         }
         let templateName = LeadTools.string(arguments, "template")
         let options = LeadTools.startOptions(arguments)

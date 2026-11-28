@@ -369,9 +369,9 @@ enum SpaceKnowledge {
             }
             source = repositorySource(gitDir: gitDir, tip: tip, readsPages: true)
         case .folder(let path):
-            if let proof = brick.proofs.first(where: \.readsHistory) {
+            if let proof = historyProof(of: brick, anchor: anchor) {
                 return "\(anchor.name) is a folder, not a git repository: it has no history to hold \(proof.label). "
-                    + "Name a git repository of this space with repo, or prove the brick with a file, text, test, page or said proof."
+                    + "A folder's brick rests on file, text, test, page or said proofs."
             }
             source = folderSource(path: path, readsPages: true)
         case .unknown:
@@ -390,6 +390,13 @@ enum SpaceKnowledge {
             }
         }
         return nil
+    }
+
+    /// The first proof `anchor` has no history for: a pull request or a
+    /// commit on a folder.
+    static func historyProof(of brick: KnowledgeBrick, anchor: SpaceAnchor) -> Proof? {
+        guard case .folder = anchor.kind else { return nil }
+        return brick.proofs.first(where: \.readsHistory)
     }
 
     private static let dayFormatter: DateFormatter = {
