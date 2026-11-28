@@ -28,6 +28,20 @@ extension LeadToolsFlowTests {
         return .repository(commonDir: path + "/.git", topLevel: nil)
     }
 
+    /// propose_brick as a Lead calls it: again while Nirux says to try
+    /// again, as it does when a loaded runner's git doesn't answer in time.
+    /// An answer may take three git reads at their bound (a remote, the base
+    /// branch, the proof); the wait, two answers.
+    private func propose(_ arguments: [String: Any], in harness: UIFlowHarness, lead: UIFlowHarness.Lead) throws -> (text: String, isError: Bool) {
+        let bound = 3 * SpaceKnowledge.gitTimeout
+        var answer: (text: String, isError: Bool)?
+        try waitUntil("an answer but “try again” (last: \(answer?.text ?? "none"))", timeout: bound) {
+            answer = try harness.callLeadTool(LeadTools.proposeBrick, arguments, lead: lead, timeout: bound)
+            return answer?.text.localizedCaseInsensitiveContains("try again") == false
+        }
+        return try XCTUnwrap(answer)
+    }
+
     private func proposedAnchors(in space: String) throws -> [String] {
         try XCTUnwrap(SpaceKnowledge.store(spaceID: space)).load().state.proposals.map(\.brick.scope.anchor)
     }
@@ -41,13 +55,13 @@ extension LeadToolsFlowTests {
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
             XCTAssertTrue(harness.shell.workspaceStore.setAnchors([.folder(harness.repo), repository], forProfile: lead.space))
             try merge(7, into: harness.repo)
-            let named = try harness.callLeadTool(LeadTools.proposeBrick, brick("docs index", proof: 7, repo: "repo"), lead: lead)
+            let named = try propose(brick("docs index", proof: 7, repo: "repo"), in: harness, lead: lead)
             XCTAssertFalse(named.isError, named.text)
-            let unnamed = try harness.callLeadTool(LeadTools.proposeBrick, brick("search target", proof: 7), lead: lead)
+            let unnamed = try propose(brick("search target", proof: 7), in: harness, lead: lead)
             XCTAssertFalse(unnamed.isError, unnamed.text)
             let folder = try XCTUnwrap(SpaceAnchor.folder(harness.repo).key)
             XCTAssertTrue(harness.shell.workspaceStore.makeDefaultAnchor(key: folder, inProfile: lead.space))
-            let folderDefault = try harness.callLeadTool(LeadTools.proposeBrick, brick("readme", proof: 7), lead: lead)
+            let folderDefault = try propose(brick("readme", proof: 7), in: harness, lead: lead)
             XCTAssertFalse(folderDefault.isError, folderDefault.text)
             XCTAssertEqual(try proposedAnchors(in: lead.space), [repository.key, repository.key, repository.key])
             let unknown = try harness.callLeadTool(LeadTools.proposeBrick, brick("web docs", proof: 7, repo: "web"), lead: lead)
@@ -64,12 +78,12 @@ extension LeadToolsFlowTests {
             var second = try repository(at: harness.root + "/b/app", merging: 8)
             second.isDefault = true
             XCTAssertTrue(harness.shell.workspaceStore.setAnchors([first, second], forProfile: lead.space))
-            let unnamed = try harness.callLeadTool(LeadTools.proposeBrick, brick("app docs", proof: 8), lead: lead)
+            let unnamed = try propose(brick("app docs", proof: 8), in: harness, lead: lead)
             XCTAssertFalse(unnamed.isError, unnamed.text)
             let named = try harness.callLeadTool(LeadTools.proposeBrick, brick("app index", proof: 7, repo: "app"), lead: lead)
             let paths = "\(harness.root)/a/app, \(harness.root)/b/app"
             XCTAssertEqual(named.text, "2 anchors of this space are named app: pass the path of the one you mean (\(paths)).")
-            let byPath = try harness.callLeadTool(LeadTools.proposeBrick, brick("app index", proof: 7, repo: harness.root + "/a/app"), lead: lead)
+            let byPath = try propose(brick("app index", proof: 7, repo: harness.root + "/a/app"), in: harness, lead: lead)
             XCTAssertFalse(byPath.isError, byPath.text)
             XCTAssertEqual(try proposedAnchors(in: lead.space), [second.key, first.key])
         }
@@ -83,10 +97,10 @@ extension LeadToolsFlowTests {
             let widgets = try repository(at: harness.root + "/widgets", merging: 7)
             try UIFlowHarness.git(["remote", "add", "origin", "https://github.com/Acme/Gizmo.git"], at: harness.root + "/widgets")
             XCTAssertTrue(harness.shell.workspaceStore.addAnchor(widgets, toProfile: lead.space))
-            let proposed = try harness.callLeadTool(LeadTools.proposeBrick, brick("gizmo docs", proof: 7, repo: "acme/gizmo"), lead: lead)
+            let proposed = try propose(brick("gizmo docs", proof: 7, repo: "acme/gizmo"), in: harness, lead: lead)
             XCTAssertFalse(proposed.isError, proposed.text)
             XCTAssertEqual(try proposedAnchors(in: lead.space), [widgets.key])
-            let unknown = try harness.callLeadTool(LeadTools.proposeBrick, brick("gadget docs", proof: 7, repo: "acme/gadget"), lead: lead)
+            let unknown = try propose(brick("gadget docs", proof: 7, repo: "acme/gadget"), in: harness, lead: lead)
             XCTAssertTrue(unknown.text.hasPrefix("Nirux finds no repository of this space on acme/gadget"), unknown.text)
 
             let broken = try repository(at: harness.root + "/broken", merging: 7)

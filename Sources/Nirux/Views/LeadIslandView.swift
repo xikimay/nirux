@@ -1,13 +1,16 @@
 import AppKit
 
-/// The Lead island (docs/design/plan.md): a glass capsule beside the command bar with the Lead's line now and how
-/// many to-dos wait for the user. A press opens its panel (`LeadIslandPanel`), a second one closes it.
+/// The Lead island (docs/design/plan.md): a glass capsule beside the command bar with the Lead's line now, how many
+/// to-dos wait for the user and how many proposals the Lead made. A press opens its panel (`LeadIslandPanel`), a
+/// second one closes it.
 final class LeadIslandView: NSView {
     struct Content: Equatable {
         /// The Lead's first open line; nil: nothing planned for it.
         var now: String?
         /// The user's open to-dos.
         var toDos: Int
+        /// The Lead's proposals the user hasn't added or dropped.
+        var proposed: Int
     }
 
     static let maximumWidth: CGFloat = 320
@@ -66,7 +69,8 @@ final class LeadIslandView: NSView {
         self.content = content
         nowLabel.stringValue = content.now ?? "Nothing planned for the Lead"
         nowLabel.textColor = content.now == nil ? Theme.Color.textTertiary : Theme.Color.textPrimary
-        countsLabel.stringValue = content.toDos > 0 ? "\(content.toDos) to-do" + (content.toDos == 1 ? "" : "s") : ""
+        countsLabel.stringValue = [(content.toDos, content.toDos == 1 ? "to-do" : "to-dos"), (content.proposed, "proposed")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " · ")
         button.setAccessibilityLabel((["Lead", nowLabel.stringValue] + (countsLabel.stringValue.isEmpty ? [] : [countsLabel.stringValue])).joined(separator: ", "))
         invalidateIntrinsicContentSize()
         needsLayout = true
@@ -117,14 +121,28 @@ final class LeadIslandView: NSView {
     var capsuleRect: NSRect { glass.frame }
 }
 
-/// The island's panel: the Lead's line now, the user's to-dos with Done, then the Lead's next lines and the planned
-/// sessions, each saying what it waits for. A press on the button that opened it closes it.
+/// The island's panel: what the Lead proposed, by feature, each to add, start or drop; the Lead's line now; the
+/// user's to-dos with Done; then the Lead's next lines and the planned sessions, each saying what it waits for. A press
+/// on the button that opened it closes it.
 final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
+    enum Action: Equatable {
+        case done(String), add(String), start(String), drop(String), addAll
+    }
+
+    /// What a press came to.
+    enum Answer: Equatable {
+        case done
+        /// A planned session starts, or the New sheet shows it: the panel goes.
+        case starting
+        case refused(String)
+    }
+
     static let width: CGFloat = 360
     /// Taller, the panel scrolls.
     static let maximumHeight: CGFloat = 640
 
-    var onDone: ((String) -> Void)?
+    var onAction: ((Action) -> Void)?
+    var onOpen: ((URL) -> Void)?
     /// The island's button: its mouse-down leaves the panel open, so that its press closes it.
     weak var opener: NSView?
     /// The space whose plan it shows.
@@ -206,7 +224,20 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
     }
 
     private func sections(_ island: Plan.Island) -> [NSView] {
-        var views: [NSView] = [header("Now · Lead")]
+        var views: [NSView] = []
+        let proposed = island.proposed.flatMap(\.proposals)
+        if !proposed.isEmpty {
+            let addAll = NiruxButton(title: "Add All", kind: .secondary, size: .small, target: self, action: #selector(addAllPressed))
+            addAll.setAccessibilityLabel("Add all \(proposed.count) proposals")
+            views.append(line([header("Proposed by the Lead · \(proposed.count)")], trailing: [addAll]))
+            for group in island.proposed {
+                let name = SidebarPlanRowRenderer.label(group.feature ?? "No feature", font: Theme.Font.captionEmphasized, color: Theme.Color.textSecondary)
+                views.append(line([name] + (group.isNewFeature ? [chip("new feature", color: Theme.Color.accent)] : [])))
+                views += group.proposals.map(proposalRow)
+            }
+            views.append(SidebarPlanRowRenderer.label("✓ add · ▶ start · ✕ drop · or tell the Lead", font: Theme.Font.caption, color: Theme.Color.textTertiary))
+        }
+        views.append(header("Now · Lead"))
         if let now = island.now {
             views.append(row(now, trailing: []))
         } else {
@@ -221,6 +252,33 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
             views += island.next.map { row($0, trailing: [$0.isPlanned ? chip("planned", color: Theme.Color.textTertiary) : chip("Lead", color: Theme.Color.accent)]) }
         }
         return views
+    }
+
+    /// Its title (and the line it goes under) over where the Lead read it, a link when it gave one, and why; then ✓, ▶
+    /// for a planned session, and ✕.
+    private func proposalRow(_ proposed: Plan.Proposal) -> NSView {
+        let proposal = proposed.line
+        var source: [NSView] = []
+        if let read = proposal.origin.source {
+            if let url = read.url {
+                let link = button("\(read.name) ↗", kind: .secondary, for: proposal, #selector(openPressed(_:)), label: "Open in \(read.name)")
+                link.toolTip = url
+                source.append(link)
+            } else {
+                source.append(chip(read.name, color: Theme.Color.textSecondary))
+            }
+            if let why = read.why {
+                let label = SidebarPlanRowRenderer.label(why, font: Theme.Font.caption, color: Theme.Color.textTertiary)
+                label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                source.append(label)
+            }
+        }
+        let buttons = [button("✓", for: proposal, #selector(addPressed(_:)), label: "Add", tip: "Add to the plan")]
+            + (proposal.isPlanned ? [button("▶", for: proposal, #selector(startPressed(_:)), label: "Start", tip: "Add, then start in the New sheet")] : [])
+            + [button("✕", for: proposal, #selector(dropPressed(_:)), label: "Drop", tip: "Drop")]
+        let parent: Plan.Line? = if case .under(let id) = proposed.place { plan.line(id) } else { nil }
+        let place = parent.flatMap { $0.kind == .feature ? nil : " · under “\($0.title)”" }
+        return row(proposal, place: place, below: source.isEmpty ? nil : line(source), trailing: buttons)
     }
 
     private func header(_ text: String) -> NSTextField {
@@ -238,10 +296,11 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
     }
 
     /// Spoken as "`label`: the line's title".
-    private func button(_ title: String, kind: NiruxButton.Kind, for line: Plan.Line, _ action: Selector, label: String) -> NiruxButton {
+    private func button(_ title: String, kind: NiruxButton.Kind = .quiet, for line: Plan.Line, _ action: Selector, label: String, tip: String? = nil) -> NiruxButton {
         let button = NiruxButton(title: title, kind: kind, size: .small, target: self, action: action)
         button.identifier = NSUserInterfaceItemIdentifier(line.id)
         button.setAccessibilityLabel("\(label): \(line.title)")
+        button.toolTip = tip
         return button
     }
 
@@ -257,21 +316,44 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
         return line
     }
 
-    private func row(_ line: Plan.Line, trailing: [NSView]) -> NSStackView {
+    private func row(_ line: Plan.Line, place: String? = nil, below: NSView? = nil, trailing: [NSView]) -> NSStackView {
         let mark = SidebarPlanMark(kind: line.kind, isChecked: false)
         mark.widthAnchor.constraint(equalToConstant: 12).isActive = true
         mark.heightAnchor.constraint(equalToConstant: 12).isActive = true
         let waits = line.after.flatMap { plan.line($0) }.flatMap { $0.isChecked ? nil : " · after “\($0.title)”" } ?? ""
-        let title = SidebarPlanRowRenderer.label(line.title + waits, font: Theme.Font.body, color: Theme.Color.textPrimary)
+        let title = SidebarPlanRowRenderer.label(line.title + (place ?? "") + waits, font: Theme.Font.body, color: Theme.Color.textPrimary)
         title.toolTip = SidebarPlanRowRenderer.origin(of: line)
-        // A long title gives way to what follows it.
+        // A long title gives way to what follows it, and ends with an ellipsis.
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return self.line([mark, title], trailing: trailing)
+        guard let below else { return self.line([mark, title], trailing: trailing) }
+        // Above its words' own resistance, below the buttons': its labels shorten, never the stack's edge.
+        let giveWay = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + 1)
+        (below as? NSStackView)?.setClippingResistancePriority(giveWay, for: .horizontal)
+        let words = NSStackView(views: [title, below])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = Theme.Space.xs
+        words.setClippingResistancePriority(giveWay, for: .horizontal)
+        let row = self.line([mark, words], trailing: trailing)
+        row.alignment = .top
+        return row
     }
 
-    @objc private func donePressed(_ sender: NSButton) {
+    @objc private func donePressed(_ sender: NSButton) { act(sender, Action.done) }
+    @objc private func addPressed(_ sender: NSButton) { act(sender, Action.add) }
+    @objc private func startPressed(_ sender: NSButton) { act(sender, Action.start) }
+    @objc private func dropPressed(_ sender: NSButton) { act(sender, Action.drop) }
+    @objc private func addAllPressed() { onAction?(.addAll) }
+
+    @objc private func openPressed(_ sender: NSButton) {
+        let proposal = plan.proposals.first { $0.id == sender.identifier?.rawValue }
+        guard let url = proposal?.line.origin.source?.url.flatMap(URL.init(string:)) else { return }
+        onOpen?(url)
+    }
+
+    private func act(_ sender: NSButton, _ action: (String) -> Action) {
         guard let id = sender.identifier?.rawValue else { return }
-        onDone?(id)
+        onAction?(action(id))
     }
 
     private final class Document: NSView {

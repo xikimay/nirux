@@ -82,11 +82,13 @@ extension NiruxShellView {
 
     /// At launch: each claim the model took in counts as delivered; the
     /// rest, whose claude went with the last run, go again (`checkClaim`).
+    /// A ledger that can't be read leaves them all to the next launch.
     func settleMissionMailbox() {
-        guard MissionStore.shared.ensureLoaded() else { return }
         let mailbox = MissionWaitHook.mailbox
-        for claim in mailbox.claims() {
-            checkClaim(claim, sessionEnded: !Self.claudeRuns(claim.conversation, since: claim.claimedAt, in: mailbox))
+        if MissionStore.shared.ensureLoaded() {
+            for claim in mailbox.claims() {
+                checkClaim(claim, sessionEnded: !Self.claudeRuns(claim.conversation, since: claim.claimedAt, in: mailbox))
+            }
         }
         mailbox.sweep(now: Date().timeIntervalSince1970)
     }
@@ -97,6 +99,8 @@ extension NiruxShellView {
     /// meanwhile counts for that read.
     func checkClaim(_ claim: MissionMailbox.Claim, sessionEnded: Bool) {
         let id = claim.letter.id
+        // Read already: `recordLater` tries its record again.
+        guard missionWaits.unrecordedClaims[id] == nil else { return }
         let checking = missionWaits.checkingClaims[id]
         missionWaits.checkingClaims[id] = sessionEnded || checking == true
         guard checking == nil else { return }
@@ -111,13 +115,32 @@ extension NiruxShellView {
 
     private func settle(_ claim: MissionMailbox.Claim, read: Bool) {
         let mailbox = MissionWaitHook.mailbox
-        let sessionEnded = missionWaits.checkingClaims.removeValue(forKey: claim.letter.id) ?? false
+        let id = claim.letter.id
+        let sessionEnded = missionWaits.checkingClaims.removeValue(forKey: id) ?? false
+        let lastWait = missionWaits.unrecordedClaims.removeValue(forKey: id)
         // Another settled it meanwhile.
         guard read || sessionEnded, mailbox.claims().contains(claim) else { return }
-        if read { recordHookDelivery(of: claim) }
+        guard !read || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
         try? mailbox.forget(claim)
-        missionWaits.handedToHooks[claim.letter.id] = nil
+        missionWaits.handedToHooks[id] = nil
         if !read { typeMissionMessages() }
+    }
+
+    /// Tries again to record a claim the model read, once its record
+    /// failed: the claim keeps its message from going again meanwhile. The
+    /// wait doubles (`MissionWaitState.recordWaits`), the transcript isn't
+    /// read again, and the user hears of it once.
+    private func recordLater(_ claim: MissionMailbox.Claim, lastWait: TimeInterval?) {
+        let waits = missionWaits.recordWaits
+        if lastWait == nil, missionWaits.unrecordedClaims.isEmpty {
+            let ledger = (MissionStore.shared.fileURL.path as NSString).abbreviatingWithTildeInPath
+            showToast("Nirux can't write \(ledger), so it can't record a Mission message an agent read. It won't send it again, and records it once it can.", tone: .error)
+        }
+        let wait = lastWait.map { min($0 * 2, waits.upperBound) } ?? waits.lowerBound
+        missionWaits.unrecordedClaims[claim.letter.id] = wait
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated { self?.settle(claim, read: true) }
+        }
     }
 
     /// Whether a `claude` started before `claimedAt` still runs
@@ -160,13 +183,16 @@ extension NiruxShellView {
 
     /// Records `claim`'s message as delivered, if Nirux still delivered it
     /// when the hook took it: a question older than an hour then is no
-    /// longer typed, but one claimed sooner counts.
-    private func recordHookDelivery(of claim: MissionMailbox.Claim) {
+    /// longer typed, but one claimed sooner counts. False when the ledger
+    /// can't be read or written.
+    private func recordHookDelivery(of claim: MissionMailbox.Claim) -> Bool {
+        guard MissionStore.shared.ensureLoaded() else { return false }
         guard let mission = MissionStore.shared.missions.first(where: { $0.events.contains { $0.id == claim.letter.id } }),
               let event = mission.events.first(where: { $0.id == claim.letter.id }),
               MissionStore.isPendingDelivery(event, in: mission, now: claim.claimedAt)
-        else { return }
-        finishTyping(.init(mission: mission, event: event), .sent, at: claim.claimedAt)
+        else { return true }
+        guard finishTyping(.init(mission: mission, event: event), .sent, at: claim.claimedAt) else { return false }
         updateSidebar()
+        return true
     }
 }

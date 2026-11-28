@@ -200,7 +200,7 @@ final class SidebarProgressRing: NSView {
 }
 
 /// A plan line's mark where a task row has its state: a box for a to-do, ✦ for the Lead's, a dashed ring for a
-/// planned session.
+/// planned session, a small ring for a step.
 final class SidebarPlanMark: NSView {
     let kind: Plan.Line.Kind
     let isChecked: Bool
@@ -227,6 +227,11 @@ final class SidebarPlanMark: NSView {
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             ring.lineWidth = 1.5
             ring.setLineDash([2, 2], count: 2, phase: 0)
+            Theme.Color.textTertiary.setStroke()
+            ring.stroke()
+        case .step:
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
+            ring.lineWidth = 1.5
             Theme.Color.textTertiary.setStroke()
             ring.stroke()
         default:

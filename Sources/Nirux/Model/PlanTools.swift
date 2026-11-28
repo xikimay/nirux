@@ -6,8 +6,9 @@ enum PlanTools {
     static let readPlan = "read_plan"
     static let addToPlan = "add_to_plan"
     static let checkPlanLine = "check_plan_line"
+    static let sortProposals = "sort_proposals"
     static let taskSteps = "task_steps"
-    static let leadNames = [readPlan, addToPlan, checkPlanLine]
+    static let leadNames = [readPlan, addToPlan, checkPlanLine, sortProposals]
     static let taskNames = [taskSteps]
     static let names = leadNames + taskNames
 
@@ -18,7 +19,9 @@ enum PlanTools {
                 description: """
                     The space's day plan as Nirux keeps it: features, to-dos for the user, your own lines, sessions \
                     (planned, or a task's) with their steps, each with its id, then what you proposed that the user \
-                    hasn't taken. Read it after a restart or a /clear rather than rebuilding the plan.
+                    hasn't taken. Read it after a restart or a /clear rather than rebuilding the plan. When the user \
+                    plans the day with you, read it, go round the running tasks and what your connectors reach \
+                    (GitHub, Linear, Slack, mail, Figma), then propose each thing to do with add_to_plan, in its feature.
                     """,
                 properties: [:], required: [], readOnly: true
             ),
@@ -63,6 +66,19 @@ enum PlanTools {
                     "done": ["type": "boolean", "description": "false unchecks it. Defaults to true."]
                 ],
                 required: ["line"]
+            ),
+            LeadTools.definition(
+                sortProposals, title: "Take or drop proposals",
+                description: """
+                    Take or drop what you proposed, on the user's word only ("all but Figma"), as they would in the \
+                    island: a line taken goes at the end of its place. A planned session taken whose line is checked \
+                    starts by itself, as the answer says; start another with start_task's plan_line.
+                    """,
+                properties: [
+                    "take": ["type": "array", "items": ["type": "string"], "description": "The ids of the proposals to add, as read_plan shows them."],
+                    "drop": ["type": "array", "items": ["type": "string"], "description": "The ids of the proposals to drop."]
+                ],
+                required: []
             )
         ]
     }
