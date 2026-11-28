@@ -52,6 +52,12 @@ enum LeadTools {
 
     static let queueRepoArgument = ["type": "string", "description": "The repository's name in this space, or owner/name; needed when the space has several."]
 
+    /// A `repo` naming several places, and the paths that tell them apart.
+    static func ambiguousRepo(_ name: String, _ anchors: [SpaceAnchor]) -> String {
+        "\(anchors.count) anchors of this space are named \(name): pass the path of the one you mean ("
+            + anchors.compactMap(\.path).joined(separator: ", ") + ")."
+    }
+
     static let taskIDPrefix = "task:"
     static let spaceIDPrefix = "space:"
     static let maxSpaceNameLength = 80
@@ -167,7 +173,11 @@ enum LeadTools {
                     """,
                 properties: startTaskProperties([
                     "description": ["type": "string", "description": "What the task must do, as you would tell the agent."],
-                    "repo": ["type": "string", "description": "The repository's name in this space (see list_tasks); its default one when left out. \"\(noRepository)\": a new folder, no repository."],
+                    "repo": [
+                        "type": "string",
+                        "description": "The repository's name in this space (see list_tasks), or its path when two share a name; "
+                            + "its default one when left out. \"\(noRepository)\": a new folder, no repository."
+                    ],
                     "after": ["type": "string", "description": "Create a waiting task. Once the named task’s pull request merges, fetch the base and start the agent. Requires a repository and Starts tasks without asking."],
                     "template": ["type": "string", "description": "A task template's name (Space Settings › Templates), if one fits."],
                     "plan_line": ["type": "string", "description": "A planned session's id in the day plan (read_plan): the task takes its place."]
@@ -351,7 +361,11 @@ enum LeadTools {
                             "required": ["kind"]
                         ]
                     ],
-                    "repo": queueRepoArgument,
+                    "repo": [
+                        "type": "string",
+                        "description": "The repository's name in this space (see list_tasks), its path when two share a name, "
+                            + "or the owner/name of its GitHub remote; its default one when left out."
+                    ],
                     "replaces": ["type": "string", "description": "The id of the brick it replaces (b-…), which closes once it is validated."],
                     "rests_on": [
                         "type": "array", "items": ["type": "string"],
