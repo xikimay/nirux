@@ -794,10 +794,11 @@ final class MissionStore {
         }
     }
 
-    /// The message is in its recipient's prompt. Recorded before typing, so
-    /// a failed save never types it twice. A completion the parent read
-    /// this way is consumed, as if `receive` had printed it; a question
-    /// stays open until it is answered.
+    /// The message is in its recipient's prompt, or its hook's claim was
+    /// read. Recorded after typing: a failed save keeps it held
+    /// (`NiruxShellView.finishTyping`), so it is never typed twice. A
+    /// completion the parent read this way is consumed, as if `receive`
+    /// had printed it; a question stays open until it is answered.
     @discardableResult
     func markTyped(
         _ delivery: AcceptedEvent, at timestamp: TimeInterval = Date().timeIntervalSince1970

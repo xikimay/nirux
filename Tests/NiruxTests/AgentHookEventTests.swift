@@ -505,14 +505,7 @@ final class AgentHookEventTests: XCTestCase {
     /// seconds of drains later.
     @MainActor
     func testTheDrainLeavesTheQueueToAReceiverHoldingIt() throws {
-        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-hook-queue-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
-        setenv("NIRUX_STATE_DIR", state.path, 1)
-        defer {
-            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
-            try? FileManager.default.removeItem(at: state)
-        }
+        try useFreshStateDirectory()
         let url = AgentHookCenter.eventsURL
         XCTAssertNil(QueueFile.append(Data("{}\n".utf8), to: url))
         let receiver = open(url.path, O_RDONLY)
@@ -523,6 +516,44 @@ final class AgentHookEventTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         XCTAssertTrue(center.drain())
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// A drain that died left its file aside: the next one applies it
+    /// before taking the queue, which would replace it. Each file is gone
+    /// before its lines apply, so a line that crashes Nirux isn't read again
+    /// at each launch.
+    @MainActor
+    func testTheDrainAppliesWhatADeadDrainLeftAsideFirst() throws {
+        try useFreshStateDirectory()
+        let url = AgentHookCenter.eventsURL
+        let aside = url.deletingPathExtension().appendingPathExtension("processing")
+        func line(_ agentUUID: String) throws -> Data {
+            try JSONEncoder().encode(AgentHookEvent(kind: .claude, name: .stop, agentUUID: agentUUID, timestamp: 42)) + Data("\n".utf8)
+        }
+        try line("left aside").write(to: aside)
+        let queued = try line("queued")
+        XCTAssertNil(QueueFile.append(queued, to: url))
+        let center = AgentHookCenter()
+        var applied: [String] = []
+        center.resolver = { agentUUID in
+            XCTAssertFalse(FileManager.default.fileExists(atPath: aside.path), "\(agentUUID) applied before its file went")
+            applied.append(agentUUID)
+            return nil
+        }
+        XCTAssertTrue(center.drain())
+        XCTAssertEqual(applied, ["left aside", "queued"])
+    }
+
+    /// Points NIRUX_STATE_DIR at a fresh folder until the test ends.
+    private func useFreshStateDirectory() throws {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-hook-queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
+        setenv("NIRUX_STATE_DIR", state.path, 1)
+        addTeardownBlock {
+            if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
+            try? FileManager.default.removeItem(at: state)
+        }
     }
 
     func testReceiverOnlyAcceptsNiruxTerminals() {

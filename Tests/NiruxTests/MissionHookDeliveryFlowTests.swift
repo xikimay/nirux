@@ -133,6 +133,37 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
+    /// missions.json can't be written when a turn's end finds the claim
+    /// read: the claim stays, so nothing sends it again, and the next Stop
+    /// records it.
+    func testAClaimWhoseRecordFailedWaitsForTheNextStop() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let waiter = try parent.mailbox.arm(parent.session)
+            parent.shell.typeMissionMessages()
+            try parent.read(try parent.claim())
+            let ledger = MissionStore.shared.fileURL
+            let saved = try Data(contentsOf: ledger)
+            // A folder in its place: the ledger can't be written.
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            let unblock = { if rmdir(ledger.path) == 0 { try? saved.write(to: ledger) } }
+            defer { unblock() }
+            try parent.hook(.stop)
+            parent.checked()
+            XCTAssertNil(parent.deliveredAt)
+            XCTAssertEqual(parent.mailbox.claims().map(\.letter.id), [parent.question.id])
+
+            unblock()
+            try parent.hook(.stop)
+            waitUntil("recorded") { parent.deliveredAt != nil }
+            XCTAssertTrue(parent.mailbox.claims().isEmpty)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// Esc ends the turn that read it with no Stop: the session's end
     /// records it rather than sending it again.
     func testASessionEndRecordsAClaimTheModelRead() throws {

@@ -153,8 +153,9 @@ struct MissionDeliveryTests {
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("session").path))
     }
 
-    /// What is a day old goes, with its text, and so does what a crash left;
-    /// folders go once empty. The rest stays.
+    /// A letter no hook took goes a day old, with its text, and so does what
+    /// a crash left; folders go once empty. The rest stays, claims too:
+    /// their session's end settles them.
     @Test func sweepingDropsWhatIsADayOldOrACrashLeft() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let now: TimeInterval = 10 * MissionMailbox.lifetime
@@ -177,11 +178,12 @@ struct MissionDeliveryTests {
 
         mailbox.sweep(now: now)
         let left = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
-        #expect(left == [".drafts", "kept"])
+        #expect(left == [".drafts", "claimed", "kept"])
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".drafts").path).isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("kept/ids").path).sorted() == ["fresh", "posting"])
         #expect(mailbox.waiting(for: "kept").map(\.id) == ["fresh"])
-        #expect(mailbox.owed().isEmpty && mailbox.claims().isEmpty)
+        #expect(mailbox.owed().isEmpty)
+        #expect(mailbox.claims().map(\.letter.id) == ["taken"])
         #expect(try mailbox.post(Letter(id: "stale", text: "", postedAt: now), to: "gone"), "its marker went with it")
     }
 

@@ -96,7 +96,8 @@ public struct MissionMailbox: Sendable {
         }
     }
 
-    /// A letter a hook took, kept until Nirux records it (`forget`).
+    /// A letter a hook took, kept until Nirux records it or frees it
+    /// (`forget`), at its session's end or at launch: never swept.
     public struct Claim: Hashable, Sendable {
         public let conversation: String
         public let letter: Letter
@@ -120,7 +121,7 @@ public struct MissionMailbox: Sendable {
         case unknown
     }
 
-    /// Typed Missions give up after a day: so does the mailbox (`sweep`).
+    /// Typed Missions give up after a day: so do the letters no hook took (`sweep`).
     public static let lifetime: TimeInterval = 86_400
     /// A draft or a marker with no letter this old is a crash's.
     public static let leftoverAge: TimeInterval = 60
@@ -362,14 +363,13 @@ public struct MissionMailbox: Sendable {
         return []
     }
 
-    /// Drops what is `lifetime` old: letters waiting or owed, by when they
-    /// were posted, and claims, by when they were taken. Then what a crash
-    /// left `leftoverAge` ago (a draft, a marker with no letter), and the
-    /// folders left empty.
+    /// Drops the letters waiting or owed `lifetime` after they were posted,
+    /// then what a crash left `leftoverAge` ago (a draft, a marker with no
+    /// letter), and the folders left empty. Never a claim: its session's
+    /// end settles it, and an answer claimed but unrecorded would go again.
     public func sweep(now: TimeInterval) {
         let manager = FileManager.default
         let expired = now - Self.lifetime
-        for claim in claims() where claim.claimedAt < expired { try? forget(claim) }
         for conversation in conversations() {
             guard let waiting = try? folder(.waiting, of: conversation), let owed = try? folder(.owed, of: conversation),
                   let markers = try? folder(.ids, of: conversation) else { continue }

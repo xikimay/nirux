@@ -167,36 +167,28 @@ final class AgentHookCenter {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
-    /// Move the events file aside and process it, then delete
-    /// (`QueueFile`). Receivers appending DURING the drain create a fresh
-    /// log (O_CREAT) — nothing is lost between read and truncate, unlike
-    /// read-then-truncate-in-place. Public so tests and the launch path can
-    /// force a cycle. False when a receiver held the queue: what it holds
-    /// isn't applied yet, and what to type mustn't be decided on it.
+    /// Move the events file aside, read it and delete it, then apply its
+    /// lines (`QueueFile`). Receivers appending DURING the drain create a
+    /// fresh log (O_CREAT) — nothing is lost between read and truncate,
+    /// unlike read-then-truncate-in-place. A file a crashed drain left aside
+    /// goes first: taking the queue would replace it. Deleted before its
+    /// lines apply, a line that crashes Nirux isn't read again at each
+    /// launch. Public so tests and the launch path can force a cycle. False
+    /// when a receiver held the queue: what it holds isn't applied yet, and
+    /// what to type mustn't be decided on it.
     @discardableResult
     func drain() -> Bool {
         let url = Self.eventsURL
         let aside = url.deletingPathExtension().appendingPathExtension("processing")
-        switch queue.takeAside(url, to: aside) {
-        case .taken: break
-        case .absent: return true // no log file (yet) — the common case
-        case .busy:
-            scheduleDrain()
-            return false
-        }
-        defer { try? FileManager.default.removeItem(at: aside) }
-
-        guard var slice = try? Data(contentsOf: aside), !slice.isEmpty else { return true }
-        if slice.count > Self.maxDrainBytes {
-            slice = slice.suffix(Self.maxDrainBytes / 4)
-            // Drop the partial first line of the tail slice.
-            if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
-        }
+        var lines = Self.take(aside)
+        let taking = queue.takeAside(url, to: aside)
+        if taking == .taken { lines += Self.take(aside) }
+        if taking == .busy { scheduleDrain() }
 
         let decoder = JSONDecoder()
         var appliedEvents: [AppliedEvent] = []
         var snapshot: ProcessSnapshot?
-        for line in slice.split(separator: 0x0A) {
+        for line in lines {
             // Only an agent with hooks writes events: another's line is a newer build's.
             guard let event = try? decoder.decode(AgentHookEvent.self, from: Data(line)), event.kind.sendsHooks else { continue }
             if let appliedEvent = dispatch(event, snapshot: &snapshot) { appliedEvents.append(appliedEvent) }
@@ -206,7 +198,20 @@ final class AgentHookCenter {
         // of a long backlog) would otherwise run dozens back-to-back on the
         // main thread.
         if !appliedEvents.isEmpty { onEventsApplied?(appliedEvents) }
-        return true
+        return taking != .busy
+    }
+
+    /// The lines of the file at `url`, deleted once read: of one past
+    /// `maxDrainBytes`, the tail.
+    private static func take(_ url: URL) -> [Data] {
+        guard var slice = try? Data(contentsOf: url) else { return [] }
+        try? FileManager.default.removeItem(at: url)
+        if slice.count > maxDrainBytes {
+            slice = slice.suffix(maxDrainBytes / 4)
+            // Drop the partial first line of the tail slice.
+            if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
+        }
+        return slice.split(separator: 0x0A)
     }
 
     @discardableResult

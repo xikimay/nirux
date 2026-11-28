@@ -112,9 +112,9 @@ extension NiruxShellView {
     private func settle(_ claim: MissionMailbox.Claim, read: Bool) {
         let mailbox = MissionWaitHook.mailbox
         let sessionEnded = missionWaits.checkingClaims.removeValue(forKey: claim.letter.id) ?? false
-        // Another settled it meanwhile.
-        guard read || sessionEnded, mailbox.claims().contains(claim) else { return }
-        if read { recordHookDelivery(of: claim) }
+        // Another settled it meanwhile. Unrecorded, the claim keeps it from
+        // going again until the next Stop, SessionEnd or launch settles it.
+        guard read || sessionEnded, mailbox.claims().contains(claim), !read || recordHookDelivery(of: claim) else { return }
         try? mailbox.forget(claim)
         missionWaits.handedToHooks[claim.letter.id] = nil
         if !read { typeMissionMessages() }
@@ -160,13 +160,16 @@ extension NiruxShellView {
 
     /// Records `claim`'s message as delivered, if Nirux still delivered it
     /// when the hook took it: a question older than an hour then is no
-    /// longer typed, but one claimed sooner counts.
-    private func recordHookDelivery(of claim: MissionMailbox.Claim) {
+    /// longer typed, but one claimed sooner counts. False when the ledger
+    /// can't be read or written.
+    private func recordHookDelivery(of claim: MissionMailbox.Claim) -> Bool {
+        guard MissionStore.shared.ensureLoaded() else { return false }
         guard let mission = MissionStore.shared.missions.first(where: { $0.events.contains { $0.id == claim.letter.id } }),
               let event = mission.events.first(where: { $0.id == claim.letter.id }),
               MissionStore.isPendingDelivery(event, in: mission, now: claim.claimedAt)
-        else { return }
-        finishTyping(.init(mission: mission, event: event), .sent, at: claim.claimedAt)
+        else { return true }
+        guard finishTyping(.init(mission: mission, event: event), .sent, at: claim.claimedAt) else { return false }
         updateSidebar()
+        return true
     }
 }

@@ -546,8 +546,9 @@ extension NiruxShellView {
     /// Enter went in, and never typed again once any of it reached the
     /// prompt (a tell is given up then, an answer or a question counts as
     /// typed). One whose agent left before any of it did waits for the next
-    /// free prompt.
-    func finishTyping(_ delivery: MissionStore.AcceptedEvent, _ typed: TypedMessage, at timestamp: TimeInterval) {
+    /// free prompt. False when the record failed.
+    @discardableResult
+    func finishTyping(_ delivery: MissionStore.AcceptedEvent, _ typed: TypedMessage, at timestamp: TimeInterval) -> Bool {
         let store = MissionStore.shared
         let id = delivery.event.id
         switch typed {
@@ -559,11 +560,13 @@ extension NiruxShellView {
                 : store.markTyped(delivery, at: delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970)
             // Unrecorded, it stays out of reach: typed again, it would go in twice.
             guard recorded else {
-                return MissionWaitLog.logger.error("A typed Mission message wasn't recorded: id=\(id.prefix(8), privacy: .public)")
+                MissionWaitLog.logger.error("A typed Mission message wasn't recorded: id=\(id.prefix(8), privacy: .public)")
+                return false
             }
             letterTyped(id)
         }
         missionWaits.typing.remove(id)
+        return true
     }
 
     /// Tells the user, and the message's `sender` when one is given, what
