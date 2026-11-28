@@ -24,11 +24,11 @@ final class EditorHistoryFlowTests: XCTestCase {
                 let workspace = try XCTUnwrap(shell.activeWorkspace)
                 shell.openInEditorColumn(path: notes)
                 let editor = try XCTUnwrap(workspace.front?.editorColumn)
-                let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+                let webView = try UIFlowHarness.loadedPage(of: editor)
                 XCTAssertEqual(UIFlowHarness.descendant(of: editor, as: EditorTabBar.self)?.isHidden, true)
                 XCTAssertEqual(webView.frame.maxY, editor.header.frame.minY, "room left for the tab bar")
                 XCTAssertEqual(editor.header.leadingButtons, [editor.backButton, editor.forwardButton])
-                waitForView("rendered:Notes:0", in: webView, timeout: Self.firstLoad)
+                waitForView("rendered:Notes:0", in: webView)
                 UIFlowHarness.run("document.getElementById('markdown-view').scrollTop = 200", in: webView)
 
                 shell.openInEditorColumn(path: code, line: 40, endLine: 42)
@@ -90,8 +90,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             let (a, b, c, d, e) = (paths[0], paths[1], paths[2], paths[3], paths[4])
             for path in [a, b, c] { shell.openInEditorColumn(path: path) }
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("c:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("c:caret 1:no lines", in: webView)
             UIFlowHarness.run("\(Self.mainEditor).getModel().setValue('c, edited\\n')", in: webView)
             harness.waitUntil("the edit") { editor.unsavedPaths == [c] }
             XCTAssertEqual(editor.header.status?.text, "Unsaved")
@@ -143,8 +143,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             shell.openInEditorColumn(path: paths[1])
             let front = try XCTUnwrap(workspace.front)
             let editor = try XCTUnwrap(front.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("b:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("b:caret 1:no lines", in: webView)
             UIFlowHarness.run("\(Self.mainEditor).getModel().setValue('b, edited\\n')", in: webView)
             harness.waitUntil("the edit") { editor.unsavedPaths == [paths[1]] }
             editor.showDiffCollection(title: "Uncommitted Changes", paths: [harness.repo + "/README.md"], mode: .head)
@@ -240,8 +240,8 @@ final class EditorHistoryFlowTests: XCTestCase {
                 XCTAssertEqual(editor.history.items.count, 1)
                 shell.openInEditorColumn(path: b)
                 shell.openInEditorColumn(path: a, line: 40, endLine: 42)
-                let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-                waitForView("a1:caret 40:lines 40-42", in: webView, timeout: Self.firstLoad)
+                let webView = try UIFlowHarness.loadedPage(of: editor)
+                waitForView("a1:caret 40:lines 40-42", in: webView)
 
                 harness.press("w", keyCode: 0x0D, .command)
                 XCTAssertEqual(editor.history.items.map(\.path), [a, b])
@@ -282,8 +282,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             try "other\n".write(toFile: other, atomically: true, encoding: .utf8)
             shell.openInEditorColumn(path: readme)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("rendered:Flow:0", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("rendered:Flow:0", in: webView)
             shell.openInEditorColumn(path: other)
             editor.showDiff(path: other)
             harness.waitUntil("the diff of other.txt") { editor.diffActivePath == other }
@@ -296,6 +296,7 @@ final class EditorHistoryFlowTests: XCTestCase {
             scrollDiffs(to: 500, in: webView)
             XCTAssertEqual(editor.history.items.map(\.path), [readme, other, other, readme])
             editor.showDiffCollection(title: "Uncommitted Changes", paths: [readme], mode: .head)
+            harness.waitUntil("the changes read") { editor.diffGroupTabs.values.allSatisfy { !$0.isLoading } }
             scrollDiffs(to: 700, in: webView)
             editor.showDiffCollection(title: "Since Lunch", paths: [readme], mode: .head)
             XCTAssertEqual(editor.header.title, "Since Lunch")
@@ -387,8 +388,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             try "other\n".write(toFile: other, atomically: true, encoding: .utf8)
             shell.openInEditorColumn(path: code, line: 10, endLine: 12)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("// code:caret 10:lines 10-12", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("// code:caret 10:lines 10-12", in: webView)
             shell.openInEditorColumn(path: code, line: 40, endLine: 42)
             waitForView("// code:caret 40:lines 40-42", in: webView)
             UIFlowHarness.run("\(Self.mainEditor).getModel().applyEdits([{ range: new monaco.Range(1, 1, 1, 1), text: 'x\\n'.repeat(5) }])", in: webView)
@@ -433,8 +434,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             try "other\n".write(toFile: other, atomically: true, encoding: .utf8)
             shell.openInEditorColumn(path: early, line: 100, endLine: 120)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("let line1 = 1:caret 81:lines 81-81", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("let line1 = 1:caret 81:lines 81-81", in: webView)
             // Shown again without them, the file's highlight goes.
             shell.openInEditorColumn(path: early)
             waitForView("let line1 = 1:caret 81:no lines", in: webView)
@@ -477,8 +478,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             try "other\n".write(toFile: other, atomically: true, encoding: .utf8)
             shell.openInEditorColumn(path: code, line: 10, endLine: 12)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("// code:caret 10:lines 10-12", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("// code:caret 10:lines 10-12", in: webView)
             shell.openInEditorColumn(path: other)
             try ("// v2\n" + "\n\n\n\n" + lines).write(toFile: code, atomically: true, encoding: .utf8)
             UIFlowHarness.waitForAnswer("the file read again", to: "monaco.editor.getModels().some(function (m) { return m.getLineContent(1) === '// v2'; }) ? 'yes' : 'no'", in: webView) {
@@ -511,8 +512,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             shell.openInEditorColumn(path: a)
             shell.openInEditorColumn(path: x)
             let editor = try XCTUnwrap(workspace.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("x:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("x:caret 1:no lines", in: webView)
 
             // The edit, then a walk back and an agent's show, before Swift hears of it.
             webView.evaluateJavaScript("\(Self.mainEditor).getModel().setValue('x, edited\\n')")
@@ -545,8 +546,8 @@ final class EditorHistoryFlowTests: XCTestCase {
             shell.openInEditorColumn(path: a)
             shell.openInEditorColumn(path: x)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            waitForView("x:caret 1:no lines", in: webView, timeout: Self.firstLoad)
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            waitForView("x:caret 1:no lines", in: webView)
             webView.evaluateJavaScript("\(Self.mainEditor).getModel().setValue('x, edited\\n')")
             editor.walkHistory(.back)
             shell.openInEditorColumn(path: k, takeFocus: false)
@@ -599,9 +600,9 @@ final class EditorHistoryFlowTests: XCTestCase {
             let shell = harness.shell
             shell.openInEditorColumn(path: draft)
             let editor = try XCTUnwrap(shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+            let webView = try UIFlowHarness.loadedPage(of: editor)
             editor.showDiff(path: draft)
-            harness.waitUntil("the draft's diff", timeout: Self.firstLoad) { editor.diffViewer == "monaco" }
+            harness.waitUntil("the draft's diff") { editor.diffViewer == "monaco" }
             let scroll = "(function () { var e = monaco.editor.getDiffEditors()[0].getModifiedEditor(); e.setScrollTop(600); return String(Math.round(e.getScrollTop())); })()"
             UIFlowHarness.waitForAnswer("the diff scrolled", to: scroll, in: webView) { $0 == "600" }
             shell.openInEditorColumn(path: other)
@@ -652,13 +653,10 @@ final class EditorHistoryFlowTests: XCTestCase {
     /// Scrolls the diffs on screen to `top` once they are that long.
     private func scrollDiffs(to top: Int, in webView: WKWebView, file: StaticString = #filePath, line: UInt = #line) {
         let script = "(function () { var r = document.getElementById('pierre-diff'); r.scrollTop = \(top); return String(Math.round(r.scrollTop)); })()"
-        UIFlowHarness.waitForAnswer("the diffs scrolled to \(top)", to: script, in: webView, timeout: Self.firstLoad, file: file, line: line) {
+        UIFlowHarness.waitForAnswer("the diffs scrolled to \(top)", to: script, in: webView, file: file, line: line) {
             $0 == String(top)
         }
     }
-
-    /// A test's first wait on the page: Monaco's first load, on a busy runner.
-    private static let firstLoad: TimeInterval = 30
 
     private static let diffTop = "String(Math.round(document.getElementById('pierre-diff').scrollTop))"
 
@@ -682,10 +680,8 @@ final class EditorHistoryFlowTests: XCTestCase {
         })()
         """
 
-    private func waitForView(
-        _ expected: String, in webView: WKWebView, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        UIFlowHarness.waitForAnswer("the page to show \(expected)", to: Self.shownView, in: webView, timeout: timeout, file: file, line: line) {
+    private func waitForView(_ expected: String, in webView: WKWebView, file: StaticString = #filePath, line: UInt = #line) {
+        UIFlowHarness.waitForAnswer("the page to show \(expected)", to: Self.shownView, in: webView, file: file, line: line) {
             $0 == expected
         }
     }

@@ -418,7 +418,7 @@ final class EditorUnsavedEditsFlowTests: XCTestCase {
         harness.shell.openInEditorColumn(path: path, in: workspace)
         let editor = try XCTUnwrap(workspace.columns.lazy.compactMap(\.editorColumn).first)
         harness.waitUntil("the editor on \(path)") { editor.activePath == path }
-        let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+        let webView = try UIFlowHarness.loadedPage(of: editor)
         waitForBuffer(try read(path), in: webView)
         return (editor, webView)
     }
