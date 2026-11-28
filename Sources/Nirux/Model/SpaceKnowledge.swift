@@ -54,13 +54,14 @@ enum SpaceKnowledge {
     /// How long one git call may take: every caller runs off the main thread.
     static let gitTimeout: TimeInterval = 15
 
+    /// Nil when it couldn't start; one it stopped has no status.
     private static func git(
         _ arguments: [String], in folder: String, gitDir: String? = nil, maxBytes: Int = 1 << 20, timeout: TimeInterval = gitTimeout
-    ) -> BoundedProcessResult? {
-        BoundedProcess.run(
+    ) -> BoundedProcess.Outcome? {
+        BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: (gitDir.map { ["--git-dir=" + $0] } ?? []) + ["--literal-pathspecs"] + arguments,
-            currentDirectoryURL: URL(fileURLWithPath: gitDir ?? folder), environment: gitEnvironment, timeout: timeout, captureStandardError: true,
-            maxStandardOutputBytes: maxBytes
+            currentDirectoryURL: URL(fileURLWithPath: gitDir ?? folder), environment: .inherited(adding: gitEnvironment), timeout: timeout,
+            captureStandardError: true, maxStandardOutputBytes: maxBytes
         )
     }
 
@@ -94,11 +95,12 @@ enum SpaceKnowledge {
         return answer.count == 2 && answer[0] == "true" && answer[1].count == 40 ? .at(answer[1]) : .missing
     }
 
-    /// No result is a git that couldn't start in a git dir that's gone, or
-    /// that ran past its bound.
-    private static func failure(_ result: BoundedProcessResult?, gitDir: String) -> BaseTip {
-        guard let result else { return FileManager.default.fileExists(atPath: gitDir) ? .unanswered : .unreadable("\(gitDir) is gone.") }
-        let said = String(decoding: result.standardError, as: UTF8.self).split(separator: "\n").last
+    private static func failure(_ outcome: BoundedProcess.Outcome?, gitDir: String) -> BaseTip {
+        guard let outcome else {
+            return .unreadable(FileManager.default.fileExists(atPath: gitDir) ? "git can’t run in \(gitDir)." : "\(gitDir) is gone.")
+        }
+        guard outcome.stop == nil else { return .unanswered }
+        let said = String(decoding: outcome.standardError, as: UTF8.self).split(separator: "\n").last
         return .unreadable("git failed" + (said.map { " (\($0))" } ?? "") + ".")
     }
 
@@ -171,7 +173,7 @@ enum SpaceKnowledge {
     /// What a check reads of the repository whose git dir is `gitDir`, at
     /// `tip`: git's objects only, never a working tree.
     static func repositorySource(gitDir: String, tip: String, readsPages: Bool, timeout: TimeInterval = gitTimeout) -> KnowledgeSource {
-        @Sendable func run(_ arguments: [String], maxBytes: Int = 1 << 20) -> BoundedProcessResult? {
+        @Sendable func run(_ arguments: [String], maxBytes: Int = 1 << 20) -> BoundedProcess.Outcome? {
             git(arguments, in: gitDir, gitDir: gitDir, maxBytes: maxBytes, timeout: timeout)
         }
         return KnowledgeSource(

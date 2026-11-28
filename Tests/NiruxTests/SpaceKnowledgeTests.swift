@@ -154,13 +154,17 @@ final class SpaceKnowledgeTests: XCTestCase {
     }
 
     /// git's own answers: an empty repository has no base branch yet; one
-    /// gone or broken is said so, with nothing to try again.
-    func testAnEmptyGoneOrBrokenRepositoryIsSaidSo() throws {
+    /// gone, locked or broken is said so, with nothing to try again.
+    func testAnEmptyGoneLockedOrBrokenRepositoryIsSaidSo() throws {
         let empty = root.appendingPathComponent("empty.git").path
         try git("init", "-q", "--bare", empty)
         XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: empty, timeout: gitTimeout), .missing, "a HEAD on no commit yet")
         let gone = root.appendingPathComponent("gone.git").path
         XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: gone, timeout: gitTimeout), .unreadable("\(gone) is gone."))
+        let locked = root.appendingPathComponent("locked").path
+        try FileManager.default.createDirectory(atPath: locked, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: locked, timeout: gitTimeout), .unreadable("git can’t run in \(locked)."))
         let broken = root.appendingPathComponent("broken").path
         try FileManager.default.createDirectory(atPath: broken, withIntermediateDirectories: false)
         XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: broken, timeout: gitTimeout), .unreadable("git failed (fatal: not a git repository: '\(broken)')."))
