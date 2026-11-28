@@ -560,7 +560,7 @@ extension NiruxShellView {
                 : store.markTyped(delivery, at: delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970)
             // Unrecorded, it stays out of reach: typed again, it would go in twice.
             guard recorded else {
-                MissionWaitLog.logger.error("A typed Mission message wasn't recorded: id=\(id.prefix(8), privacy: .public)")
+                MissionWaitLog.logger.error("A delivered Mission message wasn't recorded: id=\(id.prefix(8), privacy: .public)")
                 return false
             }
             letterTyped(id)

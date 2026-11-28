@@ -113,7 +113,8 @@ extension NiruxShellView {
         let mailbox = MissionWaitHook.mailbox
         let sessionEnded = missionWaits.checkingClaims.removeValue(forKey: claim.letter.id) ?? false
         // Another settled it meanwhile. Unrecorded, the claim keeps it from
-        // going again until the next Stop, SessionEnd or launch settles it.
+        // going again until a later check records it: a turn's end, a pass
+        // that finds its claude gone, or the next launch.
         guard read || sessionEnded, mailbox.claims().contains(claim), !read || recordHookDelivery(of: claim) else { return }
         try? mailbox.forget(claim)
         missionWaits.handedToHooks[claim.letter.id] = nil

@@ -119,8 +119,9 @@ its own, and a new one never gets another's (the "restarted" rule of today).
   queuing the hook's output doesn't count. Nirux looks at each Stop and
   SessionEnd of the session (`settleHookClaims`, the hook drain), and at
   launch (`settleMissionMailbox`, from `restoreState`). A claim whose
-  record fails (`missions.json` can't be written) stays, and the next of
-  these settles it again. A claim the model didn't read goes again once its
+  record fails (`missions.json` can't be written) stays until a later check
+  records it: a turn's end, a pass that finds its `claude` gone, or the next
+  launch. A claim the model didn't read goes again once its
   session ended, or once no `claude` started before the claim runs that
   conversation any more: a stopped one (Ctrl-Z) still does
   (`MissionMailbox.processes(running:)`).

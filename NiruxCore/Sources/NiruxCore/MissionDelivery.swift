@@ -96,8 +96,8 @@ public struct MissionMailbox: Sendable {
         }
     }
 
-    /// A letter a hook took, kept until Nirux records it or frees it
-    /// (`forget`), at its session's end or at launch: never swept.
+    /// A letter a hook took, kept until Nirux records or frees it
+    /// (`forget`): never swept.
     public struct Claim: Hashable, Sendable {
         public let conversation: String
         public let letter: Letter
