@@ -167,28 +167,36 @@ final class AgentHookCenter {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: item)
     }
 
-    /// Read the events set aside and delete them (`QueueFile.Reader.drain`),
-    /// then apply them. Receivers appending DURING the drain create a fresh
-    /// log (O_CREAT) — nothing is lost between read and truncate, unlike
-    /// read-then-truncate-in-place. Public so tests and the launch path can
-    /// force a cycle. False when a receiver held the queue: what it holds
-    /// isn't applied yet, and what to type mustn't be decided on it.
+    /// Reads and deletes each file set aside (`QueueFile.Reader.drain`),
+    /// then applies its lines. Receivers appending DURING the drain create
+    /// a fresh log (O_CREAT) — nothing is lost between read and truncate,
+    /// unlike read-then-truncate-in-place. Public so tests and the launch
+    /// path can force a cycle. False while hooks still wait, and what to
+    /// type mustn't be decided on them: a receiver holds the queue, or a
+    /// file set aside couldn't be read or deleted. The hooks read before
+    /// that apply all the same.
     @discardableResult
     func drain() -> Bool {
         var lines: [Data] = []
         let drained = queue.drain(Self.eventsURL) { aside in
-            var slice = (try? Data(contentsOf: aside)) ?? Data()
-            // Deleted before its lines apply: one that crashes Nirux isn't
-            // read again at the next launch, nor a file Nirux can't delete
-            // at every drain.
-            guard (try? FileManager.default.removeItem(at: aside)) != nil else { return true }
-            if slice.count > Self.maxDrainBytes {
-                slice = slice.suffix(Self.maxDrainBytes / 4)
-                // Drop the partial first line of the tail slice.
-                if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
+            do {
+                var slice = try Data(contentsOf: aside)
+                // Deleted before its lines apply: one that crashes Nirux
+                // isn't read again at the next launch.
+                do { try FileManager.default.removeItem(at: aside) } catch CocoaError.fileNoSuchFile {}
+                if slice.count > Self.maxDrainBytes {
+                    slice = slice.suffix(Self.maxDrainBytes / 4)
+                    // Drop the partial first line of the tail slice.
+                    if let nl = slice.firstIndex(of: 0x0A) { slice = slice.suffix(from: slice.index(after: nl)) }
+                }
+                lines += slice.split(separator: 0x0A)
+                return true
+            } catch {
+                // Kept unapplied, read first at the next drain: its hooks
+                // are neither lost nor applied twice.
+                NSLog("[AgentHooks] kept for the next drain: %@", error.localizedDescription)
+                return false
             }
-            lines += slice.split(separator: 0x0A)
-            return true
         }
 
         let decoder = JSONDecoder()
@@ -204,11 +212,16 @@ final class AgentHookCenter {
         // of a long backlog) would otherwise run dozens back-to-back on the
         // main thread.
         if !appliedEvents.isEmpty { onEventsApplied?(appliedEvents) }
-        guard drained != .busy else {
+        switch drained {
+        case .done:
+            return true
+        case .kept:
+            // The next hook, or caller, drains it again.
+            return false
+        case .busy:
             scheduleDrain()
             return false
         }
-        return true
     }
 
     @discardableResult
