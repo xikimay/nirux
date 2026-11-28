@@ -38,11 +38,11 @@ extension NiruxShellView {
         panel.onAction = { [weak self, weak panel, weak popover] action in
             // Once the pressed button's event is over: the panel's rows go as the plan changes.
             self?.runFromRunLoop {
-                guard let refusal = self?.leadIsland(action, inSpace: spaceID) else {
-                    if case .start = action { popover?.close() }
-                    return
+                switch self?.leadIsland(action, inSpace: spaceID) {
+                case .starting?: popover?.close()
+                case .refused(let reason)?: if let panel { panel.show(panel.plan, note: reason) }
+                case .done?, nil: break
                 }
-                if let panel { panel.show(panel.plan, note: refusal) }
             }
         }
         leadIslandPopover = popover
@@ -50,42 +50,41 @@ extension NiruxShellView {
     }
 
     /// The panel's buttons, as the user, in the space it opened in: Done checks a to-do, which may start what waited
-    /// for it; a proposal is added at the end of its place, added then started in the New sheet, or dropped. Why Nirux
-    /// refused, nil once done.
-    func leadIsland(_ action: LeadIslandPanel.Action, inSpace spaceID: String) -> String? {
-        guard let store = planStore(ofSpace: spaceID) else { return Self.dayPlanIsOff }
+    /// for it; a proposal is added at the end of its place, added then started in the New sheet (unless the take
+    /// started it), or dropped; Add All adds them all, or none.
+    func leadIsland(_ action: LeadIslandPanel.Action, inSpace spaceID: String) -> LeadIslandPanel.Answer {
+        guard let store = planStore(ofSpace: spaceID) else { return .refused(Self.dayPlanIsOff) }
         defer { updateSidebar() }
         let now = Date().timeIntervalSince1970
         do {
-            let refusal = try updatePlan(store, inSpace: spaceID) { plan -> String? in
+            let starting = try updatePlanStarting(store, inSpace: spaceID) { plan in
                 switch action {
                 case .done(let id): try plan.check(id, by: .user, at: now)
                 case .add(let id), .start(let id): try plan.take(id, by: .user)
                 case .drop(let id): try plan.drop(id, by: .user)
                 case .addAll:
                     let proposals = plan.proposals
-                    return proposals.compactMap { proposal -> String? in
+                    for proposal in proposals {
                         do {
                             try plan.take(proposal.id, by: .user)
-                            return nil
                         } catch {
-                            return "“\(proposal.line.title)” stays proposed: \(error)"
+                            throw Plan.Problem("“\(proposal.line.title)” can't be added, so none was: \(error)")
                         }
-                    }.first
+                    }
                 }
-                return nil
-            }
-            if refusal == nil, case .start(let id) = action, plannedSessionProblem(id, inSpace: spaceID) == nil {
-                startPlannedSession(id, inSpace: spaceID)
-            }
-            return refusal
+            }.starting
+            guard case .start(let id) = action else { return .done }
+            if starting.contains(where: { $0.id == id }) { return .starting }
+            guard let reason = startPlannedSession(id, inSpace: spaceID) else { return .starting }
+            return .refused("“\(store.load().plan.line(id)?.title ?? id)” is in the plan, planned: \(reason)")
         } catch {
             NSLog("[Plan] \(action) was refused: \(error)")
             let plan = store.load().plan
             switch action {
-            case .done(let id): return "“\(plan.line(id)?.title ?? id)” stays open: \(error)"
-            case .add(let id), .start(let id), .drop(let id): return "“\(plan.proposals.first { $0.id == id }?.line.title ?? id)” stays proposed: \(error)"
-            case .addAll: return String(describing: error)
+            case .done(let id): return .refused("“\(plan.line(id)?.title ?? id)” stays open: \(error)")
+            case .add(let id), .start(let id), .drop(let id):
+                return .refused("“\(plan.proposals.first { $0.id == id }?.line.title ?? id)” stays proposed: \(error)")
+            case .addAll: return .refused(String(describing: error))
             }
         }
     }

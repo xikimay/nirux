@@ -153,8 +153,8 @@ whether it goes).
 What the Lead proposed comes first in the panel ("Proposed by the Lead · N", and "N proposed" on the capsule), by
 the feature each goes into, in the order the Lead first proposed into it ("new feature" for one the plan doesn't
 have yet). Each says where the Lead read it, a link when it gave one, and why: ✓ adds it at the end of its place, ▶
-adds a planned session and opens the New sheet with it, ✕ drops it, Add All adds them all; a planned session taken
-after a line already checked starts, as one added after it does. The user can also tell the Lead, which sorts them
+adds a planned session and opens the New sheet with it, ✕ drops it, Add All adds them all (or none when one can't be
+added); a planned session taken after a line already checked starts by itself, as one added after it does. The user can also tell the Lead, which sorts them
 with `sort_proposals`.
 
 ## Pull requests

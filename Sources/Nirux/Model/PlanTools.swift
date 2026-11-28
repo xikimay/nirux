@@ -71,8 +71,8 @@ enum PlanTools {
                 sortProposals, title: "Take or drop proposals",
                 description: """
                     Take or drop what you proposed, on the user's word only ("all but Figma"), as they would in the \
-                    island: a line taken goes at the end of its place. To start a planned session taken, call \
-                    start_task with its plan_line.
+                    island: a line taken goes at the end of its place. A planned session taken whose line is checked \
+                    starts by itself, as the answer says; start another with start_task's plan_line.
                     """,
                 properties: [
                     "take": ["type": "array", "items": ["type": "string"], "description": "The ids of the proposals to add, as read_plan shows them."],

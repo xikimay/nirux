@@ -129,6 +129,14 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
         case done(String), add(String), start(String), drop(String), addAll
     }
 
+    /// What a press came to.
+    enum Answer: Equatable {
+        case done
+        /// A planned session starts, or the New sheet shows it: the panel goes.
+        case starting
+        case refused(String)
+    }
+
     static let width: CGFloat = 360
     /// Taller, the panel scrolls.
     static let maximumHeight: CGFloat = 640
@@ -259,7 +267,11 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
             } else {
                 source.append(chip(read.name, color: Theme.Color.textSecondary))
             }
-            if let why = read.why { source.append(SidebarPlanRowRenderer.label(why, font: Theme.Font.caption, color: Theme.Color.textTertiary)) }
+            if let why = read.why {
+                let label = SidebarPlanRowRenderer.label(why, font: Theme.Font.caption, color: Theme.Color.textTertiary)
+                label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                source.append(label)
+            }
         }
         let buttons = [button("✓", for: proposal, #selector(addPressed(_:)), label: "Add", tip: "Add to the plan")]
             + (proposal.isPlanned ? [button("▶", for: proposal, #selector(startPressed(_:)), label: "Start", tip: "Add, then start in the New sheet")] : [])
@@ -311,15 +323,19 @@ final class LeadIslandPanel: NSViewController, NSPopoverDelegate {
         let waits = line.after.flatMap { plan.line($0) }.flatMap { $0.isChecked ? nil : " · after “\($0.title)”" } ?? ""
         let title = SidebarPlanRowRenderer.label(line.title + (place ?? "") + waits, font: Theme.Font.body, color: Theme.Color.textPrimary)
         title.toolTip = SidebarPlanRowRenderer.origin(of: line)
-        let words = NSStackView(views: [title] + (below.map { [$0] } ?? []))
+        // A long title gives way to what follows it, and ends with an ellipsis.
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        guard let below else { return self.line([mark, title], trailing: trailing) }
+        // Above its words' own resistance, below the buttons': its labels shorten, never the stack's edge.
+        let giveWay = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultLow.rawValue + 1)
+        (below as? NSStackView)?.setClippingResistancePriority(giveWay, for: .horizontal)
+        let words = NSStackView(views: [title, below])
         words.orientation = .vertical
         words.alignment = .leading
         words.spacing = Theme.Space.xs
-        // A long title gives way to the buttons.
-        words.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        words.setClippingResistancePriority(giveWay, for: .horizontal)
         let row = self.line([mark, words], trailing: trailing)
-        row.alignment = below == nil ? .centerY : .top
+        row.alignment = .top
         return row
     }
 

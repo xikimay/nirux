@@ -473,7 +473,7 @@ final class NiruxShellView: NSView {
         sidebar.onNewWorkspace = { [weak self] in self?.showNewPanel() }
         sidebar.onStartPlanned = { [weak self] id in
             guard let self else { return }
-            self.startPlannedSession(id, inSpace: self.activeProfileID)
+            if let reason = self.startPlannedSession(id, inSpace: self.activeProfileID) { self.showTransientHint(reason) }
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }

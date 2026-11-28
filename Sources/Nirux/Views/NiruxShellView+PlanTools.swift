@@ -21,11 +21,11 @@ extension NiruxShellView {
                     guard let workspace = spaceTask(name, in: space) else { throw Plan.Problem(noSpaceTask(name, in: space)) }
                     return Plan.Task(workspaceID: workspace.id, title: workspace.title)
                 }
-                answer(try updatePlan(store, inSpace: space.id) { try $0.add(arguments, task: task, newID: Self.newPlanID, at: now) }, false)
+                answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.add(arguments, task: task, newID: Self.newPlanID, at: now) }), false)
             case PlanTools.sortProposals:
-                answer(try updatePlan(store, inSpace: space.id) { try $0.sort(arguments, by: .lead) }, false)
+                answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.sort(arguments, by: .lead) }), false)
             default:
-                answer(try updatePlan(store, inSpace: space.id) { try $0.check(arguments, by: .lead, at: now) }, false)
+                answer(saying(try updatePlanStarting(store, inSpace: space.id) { try $0.check(arguments, by: .lead, at: now) }), false)
             }
         } catch {
             answer(String(describing: error), true)
@@ -59,6 +59,11 @@ extension NiruxShellView {
     }
 
     static let dayPlanIsOff = "The day plan is off in this space."
+
+    /// A tool's answer, then the planned sessions its change set off: the Lead doesn't start them again.
+    private func saying(_ change: (result: String, starting: [Plan.Line])) -> String {
+        change.result + change.starting.map { " “\($0.title)” waited for a checked line: Nirux starts it as start_task would." }.joined()
+    }
 
     /// Letters only: an agent never passes one as a number.
     private static func newPlanID() -> String {

@@ -10,21 +10,26 @@ struct PlannedLine: Hashable {
 
 extension NiruxShellView {
     /// A planned session's Start: the New sheet in its space, with its title and detail. A sheet already up takes
-    /// it while it holds nothing, else says why.
-    func startPlannedSession(_ lineID: String, inSpace spaceID: String) {
-        if let panel = newTaskPanel, !panel.isHidden, panel.space.id == spaceID, panel.planLine == lineID { return panel.focus() }
-        guard plannedSessionProblem(lineID, inSpace: spaceID) == nil, let line = planLine(lineID, inSpace: spaceID) else {
-            return NSSound.beep()
+    /// it while it holds nothing. Why it can't, nil once the sheet shows it.
+    @discardableResult
+    func startPlannedSession(_ lineID: String, inSpace spaceID: String) -> String? {
+        if let panel = newTaskPanel, !panel.isHidden, panel.space.id == spaceID, panel.planLine == lineID {
+            panel.focus()
+            return nil
         }
+        if let problem = plannedSessionProblem(lineID, inSpace: spaceID) { return problem }
+        guard let line = planLine(lineID, inSpace: spaceID) else { return "\(lineID) isn't in the day plan any more." }
         guard let panel = newTaskPanel, !panel.isHidden else {
-            showNewPanel(spaceID: spaceID)?.prefill(planned: line)
-            return
+            guard let sheet = showNewPanel(spaceID: spaceID) else { return "The New sheet can't open in this space." }
+            sheet.prefill(planned: line)
+            return nil
         }
         panel.focus()
         guard panel.space.id == spaceID, panel.planLine == nil,
               panel.descriptionView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return showTransientHint("Start or close the New sheet first.") }
+        else { return "Start or close the New sheet first." }
         panel.prefill(planned: line)
+        return nil
     }
 
     func planLine(_ id: String, inSpace spaceID: String) -> Plan.Line? {
@@ -52,6 +57,13 @@ extension NiruxShellView {
     /// default repository: at once while the space starts tasks without asking, else in the New sheet. Without a Lead
     /// they wait for Start.
     func updatePlan<Result>(_ store: Plan.Store, inSpace spaceID: String, _ change: (inout Plan) throws -> Result) throws -> Result {
+        try updatePlanStarting(store, inSpace: spaceID, change).result
+    }
+
+    /// `updatePlan`, with the planned sessions the change set off.
+    func updatePlanStarting<Result>(
+        _ store: Plan.Store, inSpace spaceID: String, _ change: (inout Plan) throws -> Result
+    ) throws -> (result: Result, starting: [Plan.Line]) {
         let held = heldPlanLines(inSpace: spaceID)
         var released: [Plan.Line] = []
         let result = try store.update { plan in
@@ -62,7 +74,7 @@ extension NiruxShellView {
         }
         // The sidebar and the island show it on the next turn, not at the next heartbeat.
         scheduleMetadataRefresh()
-        guard let space = profiles.first(where: { $0.id == spaceID }), let lead = leadMissionParent(inSpace: spaceID) else { return result }
+        guard let space = profiles.first(where: { $0.id == spaceID }), let lead = leadMissionParent(inSpace: spaceID) else { return (result, []) }
         for line in released {
             let arguments = ["description": line.title + (line.detail.map { "\n\n" + $0 } ?? ""), "plan_line": line.id]
             let selection = TaskAgentSelection(agent: defaultTaskAgent(forSpace: spaceID), model: nil)
@@ -70,7 +82,7 @@ extension NiruxShellView {
                 self?.tellProposer(lead, "“\(line.title)” (\(line.id)) waited for a checked line: \(text)")
             }
         }
-        return result
+        return (result, released)
     }
 
     /// The task started from a planned session takes its line's place; the Lead hears when it can't.

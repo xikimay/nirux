@@ -92,6 +92,20 @@ final class LeadIslandTests: XCTestCase {
         XCTAssertNil(button("Add: Relaunch #415", in: panel))
     }
 
+    /// A step's mark is a ring of its own: neither a to-do's box nor a planned session's dashed ring.
+    func testAStepHasItsOwnMark() {
+        func drawn(_ kind: Plan.Line.Kind) -> Data? {
+            let mark = SidebarPlanMark(kind: kind, isChecked: false)
+            mark.frame = NSRect(x: 0, y: 0, width: 12, height: 12)
+            guard let bitmap = mark.bitmapImageRepForCachingDisplay(in: mark.bounds) else { return nil }
+            mark.cacheDisplay(in: mark.bounds, to: bitmap)
+            return bitmap.bitmapData.map { Data(bytes: $0, count: bitmap.bytesPerRow * bitmap.pixelsHigh) }
+        }
+        XCTAssertNotNil(drawn(.step))
+        XCTAssertNotEqual(drawn(.step), drawn(.todo))
+        XCTAssertNotEqual(drawn(.step), drawn(.session))
+    }
+
     /// The capsule says the Lead's line, the to-dos and the proposals; the toolbar shows it left of the bar, then takes it away. The
     /// island's mouse-down leaves the panel it opened to its press, which closes it.
     func testTheToolbarShowsTheIslandBesideTheBarThenTakesItAway() throws {
