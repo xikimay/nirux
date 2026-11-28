@@ -69,9 +69,10 @@ enum SpaceKnowledge {
         case at(String)
         /// git answered: it has none.
         case missing
-        /// Why git didn't answer (it couldn't start, ran past its bound or
-        /// failed): nothing is decided.
-        case unknown(String)
+        /// git didn't answer in time: a later read may.
+        case unanswered
+        /// git can't read the repository: why.
+        case unreadable(String)
     }
 
     /// The tip of the base branch as last fetched: origin's default branch,
@@ -80,7 +81,7 @@ enum SpaceKnowledge {
     static func baseTip(gitDir: String, timeout: TimeInterval = gitTimeout) -> BaseTip {
         let refs = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]
         let listing = git(["for-each-ref", "--format=%(refname) %(objectname)"] + refs, in: gitDir, gitDir: gitDir, timeout: timeout)
-        guard let listed = listing, listed.terminationStatus == 0 else { return .unknown(unanswered(listing)) }
+        guard let listed = listing, listed.terminationStatus == 0 else { return failure(listing, gitDir: gitDir) }
         let tips = Dictionary(String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n").compactMap { line in
             let parts = line.split(separator: " ")
             return parts.count == 2 && parts[1].count == 40 ? (String(parts[0]), String(parts[1])) : nil
@@ -88,15 +89,17 @@ enum SpaceKnowledge {
         if let tip = refs.lazy.compactMap({ tips[$0] }).first { return .at(tip) }
         let head = git(["rev-parse", "--is-bare-repository", "--verify", "--quiet", "HEAD^{commit}"], in: gitDir, gitDir: gitDir, timeout: timeout)
         // It exits 1 for a HEAD on no commit yet.
-        guard let bare = head, [0, 1].contains(bare.terminationStatus) else { return .unknown(unanswered(head)) }
+        guard let bare = head, [0, 1].contains(bare.terminationStatus) else { return failure(head, gitDir: gitDir) }
         let answer = String(decoding: bare.standardOutput, as: UTF8.self).split(separator: "\n").map(String.init)
         return answer.count == 2 && answer[0] == "true" && answer[1].count == 40 ? .at(answer[1]) : .missing
     }
 
-    private static func unanswered(_ result: BoundedProcessResult?) -> String {
-        guard let result else { return "git didn’t answer." }
+    /// No result is a git that couldn't start in a git dir that's gone, or
+    /// that ran past its bound.
+    private static func failure(_ result: BoundedProcessResult?, gitDir: String) -> BaseTip {
+        guard let result else { return FileManager.default.fileExists(atPath: gitDir) ? .unanswered : .unreadable("\(gitDir) is gone.") }
         let said = String(decoding: result.standardError, as: UTF8.self).split(separator: "\n").last
-        return "git failed" + (said.map { " (\($0))" } ?? "") + "."
+        return .unreadable("git failed" + (said.map { " (\($0))" } ?? "") + ".")
     }
 
     /// Where a Codex launch of `task` finds its instructions.
@@ -386,8 +389,10 @@ enum SpaceKnowledge {
                 source = repositorySource(gitDir: gitDir, tip: tip, readsPages: true, timeout: gitTimeout)
             case .missing:
                 return "Nirux finds no base branch in \(anchor.name) to check the proofs at: origin’s default branch, or main or master."
-            case .unknown(let why):
-                return "Nirux couldn’t read the branches of \(anchor.name) to check the proofs at: \(why) Try again later."
+            case .unanswered:
+                return "Nirux couldn’t read the branches of \(anchor.name): git didn’t answer in time. Try again later."
+            case .unreadable(let why):
+                return "Nirux can’t read the branches of \(anchor.name): \(why)"
             }
         case .folder(let path):
             if let proof = historyProof(of: brick, anchor: anchor) {

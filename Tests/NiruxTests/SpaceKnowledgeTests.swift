@@ -8,6 +8,9 @@ final class SpaceKnowledgeTests: XCTestCase {
     private var state: URL { root.appendingPathComponent("state") }
     private var repo: URL { root.appendingPathComponent("repo") }
     private let spaceID = "space-1"
+    /// Each git read's bound, far past any runner's git: the tests read the
+    /// result, not the machine's speed.
+    private let gitTimeout: TimeInterval = 120
 
     override func setUpWithError() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("space-knowledge-\(UUID().uuidString)")
@@ -104,7 +107,9 @@ final class SpaceKnowledgeTests: XCTestCase {
     func testAProposalNeedsProofsThatHoldNow() throws {
         try commit("Sources/Model/Store.swift", "struct Store {}\n", message: "Store a thing (#14)")
         try commit("Sources/Model/Train.swift", "struct Train {}\n", message: "Merge #15 (feat/train) into the train")
-        func problem(_ proofs: [Proof]) -> String? { SpaceKnowledge.proofProblem(of: brick(proofs: proofs), anchor: anchor, now: Date().timeIntervalSince1970) }
+        func problem(_ proofs: [Proof]) -> String? {
+            SpaceKnowledge.proofProblem(of: brick(proofs: proofs), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: gitTimeout)
+        }
         XCTAssertNil(problem([.pullRequest(12), .pullRequest(14), .pullRequest(15), .commit(try git("rev-parse", "HEAD~2"))]))
         XCTAssertNil(problem([.test(path: "Sources/Views/Glass.swift", name: "glass"), .file(path: "Sources/Model")]))
         XCTAssertTrue(problem([.pullRequest(13)])?.contains("PR #13") == true)
@@ -119,13 +124,16 @@ final class SpaceKnowledgeTests: XCTestCase {
         try git("clone", "-q", "--bare", repo.path, bare.path)
         let anchor = SpaceAnchor.repository(commonDir: bare.path, topLevel: nil)
         XCTAssertNil(anchor.folder, "no main checkout to run git in")
-        XCTAssertNil(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970))
-        XCTAssertNotNil(SpaceKnowledge.proofProblem(of: brick(proofs: [.pullRequest(13)]), anchor: anchor, now: Date().timeIntervalSince1970))
+        XCTAssertNil(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: gitTimeout))
+        XCTAssertNotNil(SpaceKnowledge.proofProblem(
+            of: brick(proofs: [.pullRequest(13)]), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: gitTimeout
+        ))
         // Its HEAD names its default branch, whatever it is called.
         try git("--git-dir=" + bare.path, "branch", "-q", "-m", "main", "trunk")
-        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: bare.path), .at(try git("rev-parse", "HEAD")))
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: bare.path, timeout: gitTimeout), .at(try git("rev-parse", "HEAD")))
         try git("branch", "-q", "-m", "main", "trunk")
-        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: repo.appendingPathComponent(".git").path), .missing, "a checkout's HEAD follows its branch")
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: repo.appendingPathComponent(".git").path, timeout: gitTimeout), .missing,
+                       "a checkout's HEAD follows its branch")
     }
 
     /// A git that doesn't answer leaves the base branch unknown, and a
@@ -137,12 +145,25 @@ final class SpaceKnowledgeTests: XCTestCase {
         try FileManager.default.removeItem(at: head)
         XCTAssertEqual(mkfifo(head.path, 0o644), 0)
         XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: 1),
-                       "Nirux couldn’t read the branches of repo to check the proofs at: git didn’t answer. Try again later.")
+                       "Nirux couldn’t read the branches of repo: git didn’t answer in time. Try again later.")
         try FileManager.default.removeItem(at: head)
         try kept.write(to: head)
         try git("branch", "-q", "-m", "main", "trunk")
-        XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970),
+        XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: gitTimeout),
                        "Nirux finds no base branch in repo to check the proofs at: origin’s default branch, or main or master.")
+    }
+
+    /// git's own answers: an empty repository has no base branch yet; one
+    /// gone or broken is said so, with nothing to try again.
+    func testAnEmptyGoneOrBrokenRepositoryIsSaidSo() throws {
+        let empty = root.appendingPathComponent("empty.git").path
+        try git("init", "-q", "--bare", empty)
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: empty, timeout: gitTimeout), .missing, "a HEAD on no commit yet")
+        let gone = root.appendingPathComponent("gone.git").path
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: gone, timeout: gitTimeout), .unreadable("\(gone) is gone."))
+        let broken = root.appendingPathComponent("broken").path
+        try FileManager.default.createDirectory(atPath: broken, withIntermediateDirectories: false)
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: broken, timeout: gitTimeout), .unreadable("git failed (fatal: not a git repository: '\(broken)')."))
     }
 
     func testCorrectionsInTwoTasksMakeItsBrickSuspectUntilTheUserConfirmsIt() throws {
@@ -230,8 +251,6 @@ final class SpaceKnowledgeTests: XCTestCase {
         recheck(at: Date().timeIntervalSince1970)
         try git("checkout", "-q", "-b", "task")
         try Data("notes\n".utf8).write(to: repo.appendingPathComponent("NOTES.md"))
-        // Its own bound, far past any runner's git: the test reads the result, not the machine's speed.
-        let gitTimeout: TimeInterval = 120
         XCTAssertEqual(SpaceKnowledge.writeCodexInstructions(
             spaceID: spaceID, task: "w1", launchDirectory: repo.path, withBrief: false, gitTimeout: gitTimeout, stateDirectory: state
         ), [])
