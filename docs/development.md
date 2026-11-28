@@ -48,6 +48,10 @@ Run `scripts/test-core.sh` from the root or `../scripts/test-core.sh` inside `Ni
 
 Run `scripts/check-core-boundary.sh` to check for UI imports in NiruxCore and typecheck Model, Util and GitHub against the core module. The remaining app exceptions are listed in `scripts/core-boundary-exceptions.txt`.
 
+## Models
+
+`Specs/` holds TLA+ models of concurrent code whose races tests rarely hit. Each spec names the files it models on its `Models:` line. Its `_Fixed` config must pass, and each `_Buggy` config reproduces a known failure: it must break the invariant its `Expect:` line names. Run `scripts/check-models.sh` (Java 11+, `JAVA` or `java` on the PATH; it downloads the pinned `tla2tools.jar` once). When you change a modeled file, update its spec, or say why it needn't change in a `Model-unchanged: <reason>` trailer (in the message's last paragraph) on each commit that changes the file; `scripts/check-models.sh --sync origin/main` checks it. No CI job runs either check: run them yourself.
+
 ## Development builds and your real workspaces
 
 Only the installed app opens your workspaces: `/Applications/Nirux.app`, or `~/Applications/Nirux.app` when `/Applications` has none. Any other copy (`swift run`, `.build/debug/Nirux`, a `bundle.sh` bundle, a download run from elsewhere) quits unless `NIRUX_STATE_DIR` is set. It says why on stderr, and in an alert when Finder, the Dock, `open` or a `nirux://` link started it.
