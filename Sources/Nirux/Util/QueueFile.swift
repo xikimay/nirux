@@ -7,8 +7,9 @@ import Foundation
 /// reader moves it only under that lock. A line a writer reports written is
 /// in the file the reader takes, or in the next one, never in one already
 /// read. While a writer stopped mid-write keeps the lock, the others write
-/// unlocked and the reader takes the queue after a few seconds: the race
-/// is back for those moments only.
+/// unlocked and the reader takes the queue after a few seconds; a reader
+/// held more than 50 ms between its lock and its move lets a waiting writer
+/// write unlocked too: the race is back for those moments only.
 enum QueueFile {
     /// Where `append` hands over to a test: the file opened, then locked
     /// and checked.
@@ -40,14 +41,28 @@ enum QueueFile {
 
     /// A reader's drains: one takes the queue from a writer that kept it
     /// through `busyDrainsBeforeTaking` of them in a row (a few seconds),
-    /// and logs it.
-    struct Reader {
+    /// and logs it. A class: what `read` does may drain again.
+    final class Reader {
         let name: String
         private var busyDrains = 0
 
         init(name: String) { self.name = name }
 
-        mutating func takeAside(_ url: URL, to aside: URL) -> Taking {
+        /// Hands `read` the queue at `url` set aside, oldest first: the file
+        /// a stopped run left there, then the queue, taken now. `read`
+        /// deletes its file, or returns false to keep it for the next drain,
+        /// which reads it first.
+        func drain(_ url: URL, read: (URL) -> Bool) -> Drained {
+            let aside = url.deletingPathExtension().appendingPathExtension("processing")
+            if FileManager.default.fileExists(atPath: aside.path), !read(aside) { return .kept }
+            switch takeAside(url, to: aside) {
+            case .taken: return read(aside) ? .done : .kept
+            case .absent: return .done
+            case .busy: return .busy
+            }
+        }
+
+        private func takeAside(_ url: URL, to aside: URL) -> Taking {
             let forcing = busyDrains >= QueueFile.busyDrainsBeforeTaking
             let taking = QueueFile.takeAside(url, to: aside, force: forcing)
             if taking == .taken, forcing {
@@ -60,7 +75,16 @@ enum QueueFile {
 
     static let busyDrainsBeforeTaking = 20
 
-    enum Taking: Equatable {
+    enum Drained {
+        /// All read, or nothing to read.
+        case done
+        /// `read` kept a file: drain again later.
+        case kept
+        /// A writer holds the queue: take it again in a moment.
+        case busy
+    }
+
+    private enum Taking {
         case taken
         /// No queue to take, or none Nirux may open.
         case absent
