@@ -25,7 +25,7 @@ final class MissionEventCenter {
     private var pendingDrain: DispatchWorkItem?
     private var nextRetryDelay: TimeInterval
     private var started = false
-    private var queue = QueueFile.Reader(name: "MissionEvents")
+    private let queue = QueueFile.Reader(name: "MissionEvents")
 
     init(
         store: MissionStore,
@@ -124,33 +124,21 @@ final class MissionEventCenter {
             scheduleRetry()
             return true
         }
-        let aside = eventsURL.deletingPathExtension().appendingPathExtension("processing")
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: aside.path), !process(aside, fileManager: fileManager) {
-            scheduleRetry()
-            return true
-        }
-        switch queue.takeAside(eventsURL, to: aside) {
-        case .taken:
-            break
-        case .absent:
+        switch queue.drain(eventsURL, read: { process($0) }) {
+        case .done:
             resetRetryDelay()
             deliverPendingEvents()
+            return true
+        case .kept:
+            scheduleRetry()
             return true
         case .busy:
             scheduleDrain()
             return false
         }
-        guard process(aside, fileManager: fileManager) else {
-            scheduleRetry()
-            return true
-        }
-        resetRetryDelay()
-        deliverPendingEvents()
-        return true
     }
 
-    private func process(_ source: URL, fileManager: FileManager) -> Bool {
+    private func process(_ source: URL) -> Bool {
         guard let data = try? Data(contentsOf: source) else { return false }
         let decoder = JSONDecoder()
         var persistenceFailed = false
@@ -169,7 +157,7 @@ final class MissionEventCenter {
         }
         guard !persistenceFailed else { return false }
         do {
-            try fileManager.removeItem(at: source)
+            try FileManager.default.removeItem(at: source)
             return true
         } catch {
             return false
