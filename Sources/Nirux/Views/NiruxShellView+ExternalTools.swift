@@ -25,7 +25,7 @@ extension NiruxShellView {
     /// `usesChrome` lets the agent drive the user's Chrome (`--chrome`,
     /// Claude in Chrome) with Code Mode off: Claude Code turns Claude in
     /// Chrome off in Code Mode, and this variable wins over the one the
-    /// user's settings set.
+    /// user's settings set. Through `env`, which every shell runs.
     ///
     /// Prefixed with `command` so a user alias like
     /// `alias claude="claude --dangerously-skip-permissions"` doesn't override
@@ -42,7 +42,7 @@ extension NiruxShellView {
         handoverPrompt: String? = nil,
         usesChrome: Bool = false
     ) -> String {
-        var parts = (usesChrome ? ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : []) + ["command", "claude"]
+        var parts = ["command"] + (usesChrome ? ["env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : []) + ["claude"]
         if let resume {
             parts.append("--resume")
             if case .session(let sessionID) = resume {

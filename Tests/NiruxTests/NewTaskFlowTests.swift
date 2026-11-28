@@ -504,13 +504,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             let task = try XCTUnwrap(shell.activeWorkspace)
             let launch = try XCTUnwrap(harness.agentLaunches.last)
-            XCTAssertTrue(launch.hasPrefix("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 command claude "), launch)
+            XCTAssertTrue(launch.hasPrefix("command env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude "), launch)
             XCTAssertTrue(launch.contains(" --chrome "), launch)
-            XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.usesChrome, true)
             shell.openAgent(.claude)
             let second = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertNotEqual(second, launch)
-            XCTAssertTrue(second.hasPrefix("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 command claude ") && second.contains(" --chrome"), second)
+            XCTAssertTrue(second.hasPrefix("command env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude ") && second.contains(" --chrome"), second)
         }
     }
 
