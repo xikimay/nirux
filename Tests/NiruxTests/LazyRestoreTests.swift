@@ -335,6 +335,21 @@ final class LazyRestoreTests: XCTestCase {
         XCTAssertFalse(NiruxShellView.showsColumn(left: 400, width: 500, cameraX: 781, viewportWidth: 1_000))
     }
 
+    /// A task that drives Chrome, saved and restored, resumes its Claude
+    /// with Chrome and Code Mode off; another task's doesn't.
+    func testAChromeTaskResumesItsClaudeWithChrome() throws {
+        var chromeTask = workspace("a", [Self.claude(Self.sessionA, cwd: root)])
+        chromeTask.usesChrome = true
+        let state = PersistedState(workspaces: [chromeTask, workspace("b", [Self.claude(Self.sessionB, cwd: root)])], activeWorkspaceIndex: 0)
+        try withRestoredShell(state) { shell, recorder in
+            let chromeResume = "command env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude --resume '\(Self.sessionA)' --permission-mode auto --chrome"
+                + Self.settings
+            XCTAssertEqual(recorder.commands, [chromeResume])
+            XCTAssertTrue(shell.resumeAllDeferredAgents())
+            XCTAssertEqual(recorder.commands, [chromeResume, Self.resume(Self.sessionB)])
+        }
+    }
+
     func testResumeAllAgentsStartsEveryOneLeftOnce() throws {
         try withRestoredShell(layout()) { shell, recorder in
             XCTAssertTrue(shell.resumeAllDeferredAgents())

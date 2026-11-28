@@ -239,6 +239,16 @@ final class PersistedStateCodingTests: XCTestCase {
         XCTAssertFalse(decoded.blockerIsFromLead)
     }
 
+    /// Use Chrome is written only for a task that has it; a file without it
+    /// reads off.
+    func testUseChromeIsSavedOnlyWhenOn() throws {
+        let chrome = PersistedWorkspace(title: "Upload the next video", cwd: "/tmp", columns: [], focusedColumnIndex: 0, usesChrome: true)
+        XCTAssertTrue(try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(chrome)).usesChrome)
+        let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
+        XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("usesChrome"))
+        XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).usesChrome)
+    }
+
     /// A task without a repository stays one across launches; an older
     /// file has no flag, and the folder setting takes only an absolute path.
     func testAFolderTaskAndTheTasksFolderRoundTrip() throws {
