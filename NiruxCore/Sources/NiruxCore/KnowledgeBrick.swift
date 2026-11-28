@@ -106,6 +106,14 @@ public enum Proof: Equatable, Sendable {
         }
     }
 
+    /// Read in the base branch's history, which a folder doesn't have.
+    public var readsHistory: Bool {
+        switch self {
+        case .pullRequest, .commit: return true
+        case .file, .text, .test, .page, .said: return false
+        }
+    }
+
     /// As a brick's card names it.
     public var label: String {
         switch self {

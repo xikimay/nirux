@@ -351,7 +351,10 @@ enum LeadTools {
                             "required": ["kind"]
                         ]
                     ],
-                    "repo": queueRepoArgument,
+                    "repo": [
+                        "type": "string",
+                        "description": "The repository's name in this space (see list_tasks), or owner/name; its default one when left out."
+                    ],
                     "replaces": ["type": "string", "description": "The id of the brick it replaces (b-…), which closes once it is validated."],
                     "rests_on": [
                         "type": "array", "items": ["type": "string"],

@@ -147,6 +147,14 @@ extension Array where Element == SpaceAnchor {
         first { $0.isKnown && $0.isDefault } ?? first(where: \.isKnown)
     }
 
+    /// The known anchor a Lead's `repo` names, case aside: a repository
+    /// before a folder of the same name (a space may anchor its checkout
+    /// both ways).
+    func named(_ name: String) -> SpaceAnchor? {
+        let matches = filter { $0.isKnown && $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        return matches.first { BoardSections.commonDir(of: $0) != nil } ?? matches.first
+    }
+
     /// Each repository or folder once, and exactly one default among the
     /// known anchors when there are any. Unknown kinds are left as read.
     func normalizedAnchors() -> [SpaceAnchor] {

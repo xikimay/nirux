@@ -116,26 +116,23 @@ extension NiruxShellView {
         }
         let lead = workspaces.first { $0.id == parent.workspaceID }
         let anchors = space.anchors.filter(\.isKnown)
-        var anchor: SpaceAnchor?
-        if let name = proposal.repo {
-            anchor = anchors.first { $0.name.caseInsensitiveCompare(name) == .orderedSame || name.lowercased().hasSuffix("/" + $0.name.lowercased()) }
-            guard anchor != nil || anchors.isEmpty else {
-                return answer("This space has no repository named \(name): \(anchors.map(\.name).joined(separator: ", ")).", true)
-            }
-        } else if anchors.count > 1 {
-            return answer("Name the repository with repo: \(anchors.map(\.name).joined(separator: ", ")).", true)
-        } else {
-            anchor = anchors.first
+        // As start_task names it, else owner/name, read from the remotes.
+        let named = proposal.repo.map(anchors.named) ?? anchors.defaultAnchor
+        let remote = named == nil ? proposal.repo.flatMap(GitHubRepository.init(ownerAndName:)) : nil
+        let names = anchors.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: ", ")
+        if let name = proposal.repo, named == nil, remote == nil, !anchors.isEmpty {
+            return answer("This space has no repository named \(name): pass \(names), or its owner/name on GitHub.", true)
         }
         let leadFolder = lead?.cwd
         let spaceID = space.id
-        let named = anchor
         Self.knowledgeQueue.async {
             // A space without anchors: the Lead's own repository.
-            guard let anchor = named ?? leadFolder.flatMap({ FolderIdentity.identify($0, timeout: 10)?.anchor }), let key = anchor.key,
-                  let store = SpaceKnowledge.store(spaceID: spaceID)
-            else {
-                return DispatchQueue.main.async { answer("Nirux can’t tell which repository this brick is about: pass repo.", true) }
+            let anchor = anchors.isEmpty ? leadFolder.flatMap { FolderIdentity.identify($0, timeout: 10)?.anchor }
+                : named ?? remote.flatMap { BoardSections.anchors(naming: $0, context: BoardSections.readContext(anchors: anchors)).first }
+            guard let anchor, let key = anchor.key, let store = SpaceKnowledge.store(spaceID: spaceID) else {
+                let reply = remote.map { "No repository of this space has a remote on \($0.ownerAndName): pass its name (\(names))." }
+                    ?? "Nirux can’t tell which repository this brick is about: pass repo."
+                return DispatchQueue.main.async { answer(reply, true) }
             }
             let now = Date().timeIntervalSince1970
             // Commits in full: a short SHA can turn ambiguous later.

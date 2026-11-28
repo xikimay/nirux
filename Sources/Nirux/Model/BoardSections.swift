@@ -175,14 +175,18 @@ enum BoardSections {
         })
         let anchors = repositoryAnchors(context.anchors)
         let isFree = { (anchor: SpaceAnchor) in commonDir(of: anchor).map { !taken.contains($0) } ?? false }
-        let named = config.gitHubRepository.map { repository in
-            anchors.filter { anchor in
-                let remotes = commonDir(of: anchor).flatMap { context.remotes[$0] } ?? []
-                return remotes.contains { $0.hasOwnerAndName(of: repository) }
-            }
-        } ?? []
+        let named = config.gitHubRepository.map { Self.anchors(naming: $0, context: context) } ?? []
         if !named.isEmpty { return named.first(where: isFree) }
         return anchors.first(where: isFree)
+    }
+
+    /// The repository anchors whose remotes name `repository`, the default
+    /// one first.
+    static func anchors(naming repository: GitHubRepository, context: Context) -> [SpaceAnchor] {
+        repositoryAnchors(context.anchors).filter { anchor in
+            let remotes = commonDir(of: anchor).flatMap { context.remotes[$0] } ?? []
+            return remotes.contains { $0.hasOwnerAndName(of: repository) }
+        }
     }
 
     /// What to write when `config` is saved as `section`'s: the other
