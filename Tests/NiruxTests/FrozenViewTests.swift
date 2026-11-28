@@ -139,16 +139,19 @@ final class FrozenViewTests: XCTestCase {
     }
 
     /// A new workspace lays what the viewport showed, frozen, over it as it
-    /// slides away, gone on time; nothing is drawn again. While nothing may
-    /// move, it shows at once. (⌥⌘← ⌥⌘→:
-    /// SpaceCrossingTests.)
+    /// slides away, gone on time: on a deadline, not on the animation's
+    /// completion. Nothing is drawn again. While nothing may move, it shows
+    /// at once. (⌥⌘← ⌥⌘→: SpaceCrossingTests.)
     func testASlideLeavesAFrozenPictureGoneOnTime() throws {
         try withShell { shell in
             shell.workspaceStore.createProfile(named: "Second", select: true)
+            let steps = TimedSteps(on: shell)
             shell.addWorkspace(title: "second", cwd: NSTemporaryDirectory())
             XCTAssertEqual(Self.frozenViews(in: shell).count, 1, "a new workspace slides over what showed, frozen")
             XCTAssertFalse(shell.viewport.subviews.contains { $0 is NSImageView }, "nothing drawn again")
-            waitUntil("gone on time", timeout: 2) { Self.frozenViews(in: shell).isEmpty }
+            XCTAssertEqual(steps.durations, [0.3], "its end timed with the slide")
+            steps.runNext()
+            XCTAssertTrue(Self.frozenViews(in: shell).isEmpty, "gone on time")
 
             shell.sideEffects.reducesMotion = { true }
             shell.addWorkspace(title: "still", cwd: NSTemporaryDirectory())
