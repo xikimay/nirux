@@ -32,7 +32,7 @@ Standard macOS shortcuts (copy, paste, quit) work as usual and are not listed. M
 | --- | --- |
 | `Cmd+T` | New terminal column |
 | `Cmd+B` | New browser column |
-| `Cmd+W` | Close the editor tab, the column or the workspace, depending on context. Asks first when an agent session is running (Return cancels, `Cmd+D` closes) |
+| `Cmd+W` | Close the editor tab (in the front editor, what it shows), the column or the workspace, depending on context. Asks first when an agent session is running (Return cancels, `Cmd+D` closes) |
 | `Cmd+1…9` | Focus column N |
 | `Cmd+Left` / `Cmd+Right` | Focus the previous or next column |
 | `Ctrl+Cmd+Left` / `Ctrl+Cmd+Right` | Focus the previous or next column, also while you type in a text field |
@@ -68,6 +68,7 @@ A full-screen program (vim, less) keeps no scrollback, so Search Everywhere sear
 | `Option+Cmd+Z` | Word wrap |
 | `Shift+Cmd+M` | Minimap |
 | `Option+Cmd+Return` | Send the selection to the agent's terminal |
+| `Ctrl+-` / `Ctrl+Shift+-` | In the front editor: back / forward through what it showed |
 | `Cmd+=` / `Cmd+-` / `Cmd+0` | Font size: larger, smaller, reset |
 | `Cmd+L` | Select the line |
 | `Cmd+Z` / `Shift+Cmd+Z` | Undo / redo, also in panel text fields |

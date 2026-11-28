@@ -21,6 +21,12 @@
   var markdownView = document.getElementById("markdown-view");
   // Per-tab view state (scroll + cursor) so switching tabs restores position.
   var viewStates = {};
+  // Swift's history item -> its view as it left the screen, for when it
+  // comes back: `code`, the code editor's; `readingTop` and `diffTop`,
+  // the reading view's and the diff's scroll; `path`, `caret` and
+  // `shown` (Swift's range), with `anchors` that follow their lines
+  // through the edits made while it is away.
+  var keptViews = {};
   var wordWrap = false;
   var minimapEnabled = false;
   var editorFontSize = 13;
@@ -173,7 +179,7 @@
     var reveal = !!shown && !shown.moved && (shown.now.start !== shown.start || shown.now.end !== shown.end)
       && !!position && position.lineNumber === shown.placed;
     entry.reloading = true;
-    entry.model.setValue(content);
+    reanchorAfter(path, function () { entry.model.setValue(content); });
     entry.reloading = false;
     if (view) target.restoreViewState(view);
     if (!shown) return;
@@ -202,8 +208,20 @@
   // Whether an edit touched the shown lines: its changes name the lines as
   // they were before it, as `now` does until it is moved along.
   function editsShownRange(path, entry, event) {
-    var lines = entry.shownRange.now;
     var range = entry.model.getDecorationRange(entry.shownRange.decorations[0]);
+    if (editTouchesLines(event, entry.shownRange.now, range)) return true;
+    var now = entry.shownRange.now;
+    if (now.start !== range.startLineNumber || now.end !== range.endLineNumber) {
+      entry.shownRange.now = { start: range.startLineNumber, end: range.endLineNumber };
+      entry.shownRange.moved = true;
+      tellShownLines(path, entry.shownRange);
+    }
+    return false;
+  }
+
+  // Whether an edit touched `lines` as they were before it, `range` their
+  // decoration after it (none: gone with them).
+  function editTouchesLines(event, lines, range) {
     // Enter at the end of their last line leaves the highlight as long;
     // Enter inside it grows it.
     var asLong = !!range && range.endLineNumber - range.startLineNumber === lines.end - lines.start;
@@ -218,14 +236,7 @@
         && range.startColumn === range.endColumn && /^(\r\n|\r|\n)/.test(change.text);
       return !above && !below && range.startLineNumber <= lines.end && range.endLineNumber >= lines.start;
     });
-    if (touched || !range) return true;
-    var now = entry.shownRange.now;
-    if (now.start !== range.startLineNumber || now.end !== range.endLineNumber) {
-      entry.shownRange.now = { start: range.startLineNumber, end: range.endLineNumber };
-      entry.shownRange.moved = true;
-      tellShownLines(path, entry.shownRange);
-    }
-    return false;
+    return touched || !range;
   }
 
   // Swift's header names the lines highlighted, where an edit above or
@@ -299,6 +310,7 @@
     // or the diff editor's modified side is showing it.
     entry.contentListener = model.onDidChangeContent(function (event) {
       if (entry.shownRange && !entry.reloading && editsShownRange(path, entry, event)) clearShownRange(path, true);
+      if (!entry.reloading) trackKeptLines(path, event);
       reportDirtyFor(path);
       if (diffMode === "monaco" && diffEditor && diffOriginalModel && currentPath === path) {
         scheduleDiffDecorations();
@@ -557,8 +569,9 @@
     if (target && textEdgeCommands[edge]) target.trigger("keyboard", textEdgeCommands[edge], null);
   }
 
-  // See shouldFocus for the focus === false contract.
-  function switchToPath(path, focus) {
+  // See shouldFocus for the focus === false contract. `viewKey`: a
+  // history item's, whose view comes back.
+  function switchToPath(path, focus, viewKey) {
     if (!editor) return;
     var entry = models[path];
     if (!entry) return;
@@ -581,10 +594,138 @@
     if (viewStates[path]) {
       editor.restoreViewState(viewStates[path]);
     }
+    var kept = viewKey && keptViews[viewKey];
+    if (kept && kept.code) {
+      editor.restoreViewState(shiftedView(kept.code, anchoredCaret(kept) - kept.caret));
+      entry.readingTop = kept.readingTop;
+    }
     showEditorSurface();
     if (refocus) focusShownView();
     postToSwift({ type: "ready", path: path });
     reportDirtyFor(path);
+  }
+
+  // `group`: a group of diffs, which only has its scroll.
+  function keepView(key, group) {
+    forgetView(key);
+    var kept = { diffTop: diffMode === "pierre" || diffMode === "pierre-group" ? pierreDiffRoot.scrollTop : 0 };
+    var entry = !group && currentPath && models[currentPath];
+    if (entry && editor) {
+      keepReadingTop();
+      kept.path = currentPath;
+      kept.code = activeEditor().saveViewState();
+      kept.readingTop = entry.readingTop || 0;
+      kept.caret = kept.code && kept.code.cursorState[0] ? kept.code.cursorState[0].position.lineNumber : 1;
+      var shown = entry.shownRange;
+      kept.shown = shown && {
+        id: shown.id, start: shown.start, end: shown.end, now: { start: shown.now.start, end: shown.now.end }, moved: !!shown.moved, placed: shown.placed
+      };
+      anchor(kept, kept.caret);
+    }
+    keptViews[key] = kept;
+  }
+
+  function forgetView(key) {
+    var kept = keptViews[key];
+    if (kept && kept.anchors && models[kept.path]) models[kept.path].model.deltaDecorations(kept.anchors, []);
+    delete keptViews[key];
+  }
+
+  function keptViewsOf(path) {
+    return Object.keys(keptViews).map(function (key) { return keptViews[key]; })
+      .filter(function (kept) { return kept.path === path && kept.anchors; });
+  }
+
+  // Unseen decorations on the caret's line and the shown lines, which
+  // edits move as they move the highlight.
+  function anchor(kept, caret) {
+    var model = models[kept.path].model;
+    var line = Math.min(Math.max(caret, 1), model.getLineCount());
+    var spans = [{ start: line, end: line }].concat(kept.shown ? [kept.shown.now] : []);
+    kept.anchors = model.deltaDecorations(kept.anchors || [], spans.map(function (span) {
+      return {
+        range: new monaco.Range(span.start, 1, span.end, model.getLineMaxColumn(span.end)),
+        options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges }
+      };
+    }));
+  }
+
+  function anchoredCaret(kept) {
+    var range = models[kept.path].model.getDecorationRange(kept.anchors[0]);
+    return range ? range.startLineNumber : kept.caret;
+  }
+
+  // A code editor's view state, `delta` lines further down.
+  function shiftedView(view, delta) {
+    if (!delta) return view;
+    var shifted = JSON.parse(JSON.stringify(view));
+    var move = function (position) { if (position) position.lineNumber = Math.max(1, position.lineNumber + delta); };
+    (shifted.cursorState || []).forEach(function (cursor) {
+      move(cursor.position);
+      move(cursor.selectionStart);
+    });
+    if (shifted.viewState) move(shifted.viewState.firstPosition);
+    return shifted;
+  }
+
+  // An edit moves the shown lines of `path`'s items away, or ends them when
+  // it touches them, as editsShownRange does on screen.
+  function trackKeptLines(path, event) {
+    keptViewsOf(path).forEach(function (kept) {
+      var shown = kept.shown;
+      if (!shown) return;
+      var range = models[path].model.getDecorationRange(kept.anchors[1]);
+      if (editTouchesLines(event, shown.now, range)) {
+        kept.shown = null;
+      } else if (range.startLineNumber !== shown.now.start || range.endLineNumber !== shown.now.end) {
+        shown.now = { start: range.startLineNumber, end: range.endLineNumber };
+        shown.moved = true;
+      }
+    });
+  }
+
+  // A reload replaces the text, and the anchors with it: they go back on
+  // the lines they were on, the shown ones as replaceText puts a highlight.
+  function reanchorAfter(path, replace) {
+    var kept = keptViewsOf(path);
+    var carets = kept.map(anchoredCaret);
+    replace();
+    var last = models[path].model.getLineCount();
+    kept.forEach(function (view, index) {
+      var shown = view.shown;
+      var lines = shown && (shown.moved ? shown.now : shown);
+      if (shown) shown.now = { start: Math.min(lines.start, last, lines.end), end: Math.min(lines.end, last) };
+      anchor(view, carets[index]);
+    });
+  }
+
+  // The lines a history item showed, highlighted again where edits took
+  // them, the header told; none for null, or once an edit touched them.
+  function restoreShownRange(path, range, viewKey) {
+    var entry = models[path];
+    if (!entry) return;
+    // Still highlighted, where edits and reloads took it.
+    if (range && entry.shownRange && entry.shownRange.id === range.id) return tellShownLinesMoved(path, range);
+    clearShownRange(path, false);
+    if (!range) return;
+    var kept = viewKey && keptViews[viewKey];
+    var shown = kept && kept.anchors ? kept.shown : { id: range.id, start: range.start, end: range.end, moved: false };
+    if (!shown || shown.id !== range.id) {
+      postToSwift({ type: "shownRangeCleared", path: path, rangeID: range.id });
+      return;
+    }
+    var lines = shown.moved ? shown.now : shown;
+    markRange(path, lines.start, lines.end, shown.id);
+    entry.shownRange.moved = shown.moved;
+    entry.shownRange.placed = shown.placed;
+    tellShownLinesMoved(path, range);
+    if (path === currentPath) applyTabOptions();
+  }
+
+  // A diff drawn again for a history item: where it was scrolled.
+  function restoreDiffTop(viewKey) {
+    var kept = viewKey && keptViews[viewKey];
+    if (kept && pierreDiffRoot) pierreDiffRoot.scrollTop = kept.diffTop;
   }
 
   function closeTab(path) {
@@ -809,14 +950,15 @@
     postToSwift({ type: "diffViewer", path: path, viewer: viewer });
   }
 
-  function enterPierreDiffGroup(payload) {
+  // `kept`: a history item's view, back at its scroll.
+  function enterPierreDiffGroup(payload, kept) {
     if (!window.NiruxPierreDiff || !pierreDiffRoot) return;
     keepReadingTop();
     if (diffMode === "monaco") exitMonacoDiff();
     diffMode = "pierre-group";
     pierreOriginalContent = "";
     pierreGroupPayload = payload || { files: [] };
-    renderPierreDiffGroup();
+    renderPierreDiffGroup(kept ? kept.diffTop : 0);
   }
 
   function schedulePierreRender() {
@@ -858,7 +1000,7 @@
 
   // Several files (Uncommitted Changes, a branch, a checkpoint): its tab
   // names the group, each file has a row.
-  function renderPierreDiffGroup() {
+  function renderPierreDiffGroup(top) {
     if (diffMode !== "pierre-group" || !pierreGroupPayload) return;
     showPierreDiffSurface();
     if (pierreGroupPayload.loading) {
@@ -870,7 +1012,7 @@
     // A checkpoint's files come with their hunks, others with both texts.
     drawGroup((pierreGroupPayload.files || []).map(function (file) {
       return { path: file.path || file.name || "", hunks: file.hunks, original: file.original, modified: file.modified, note: file.note };
-    }), pierreGroupPayload.notes || [], pierreGroupPayload.warning);
+    }), pierreGroupPayload.notes || [], pierreGroupPayload.warning, top);
   }
 
   // A tab's own file (no row: its tab names it), drawn at once: pierre
@@ -890,7 +1032,8 @@
   // changed only: each diffed in turn, the page answering between them.
   // `files`: { path, hunks }, { path, original, modified }, or for one Swift
   // didn't read, { path, note }; `notes`: files left out, under `warning`.
-  function drawGroup(files, notes, warning) {
+  // `top`: where it is scrolled to once drawn.
+  function drawGroup(files, notes, warning, top) {
     var stack = startDiffs(warning ? [warning].concat(notes) : notes);
     var generation = diffGeneration;
     var index = 0;
@@ -910,8 +1053,9 @@
           postDiffFailure(error);
         }
       }
-      if (index < files.length) window.setTimeout(next, 0);
-      else if (shown === 0 && notes.length === 0) stack.appendChild(diffNote("No changes"));
+      if (index < files.length) return window.setTimeout(next, 0);
+      if (shown === 0 && notes.length === 0) stack.appendChild(diffNote("No changes"));
+      if (top) pierreDiffRoot.scrollTop = top;
     })();
   }
 
@@ -1162,8 +1306,11 @@
       case "openFile": applyOpen(msg); break;
       case "switchTab":
         if (models[msg.path]) adoptTabFlags(models[msg.path], msg);
-        switchToPath(msg.path, msg.focus);
+        switchToPath(msg.path, msg.focus, msg.viewKey);
+        if ("shownRange" in msg) restoreShownRange(msg.path, msg.shownRange, msg.viewKey);
         break;
+      case "keepView": keepView(msg.key, msg.group); break;
+      case "forgetViews": msg.keys.forEach(forgetView); break;
       case "setRendered": setRendered(msg.path, msg.rendered, msg.find); break;
       case "closeTab": closeTab(msg.path); break;
       case "markSaved": markSaved(msg.path, msg.saveID); break;
@@ -1182,11 +1329,12 @@
           enterMonacoDiff(msg.path, msg.original);
         } else {
           enterPierreDiff(msg.path, msg.original);
+          if (diffMode === "pierre") restoreDiffTop(msg.viewKey);
         }
         break;
       case "enterPierreDiff": enterPierreDiff(msg.path, msg.original); break;
       case "enterMonacoDiff": enterMonacoDiff(msg.path, msg.original); break;
-      case "enterDiffGroup": enterPierreDiffGroup(msg); break;
+      case "enterDiffGroup": enterPierreDiffGroup(msg, keptViews[msg.viewKey]); break;
       case "exitDiff": exitDiff(msg.focus); break;
       case "toggleWordWrap": toggleWordWrap(); break;
       case "saveAll": saveBuffers(msg); break;

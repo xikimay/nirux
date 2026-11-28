@@ -1,0 +1,97 @@
+import XCTest
+@testable import Nirux
+
+/// The front editor's history (EditorHistory): a browser's back and forward
+/// over the last ten shows, never dropping one with unsaved edits.
+@MainActor
+final class EditorHistoryTests: XCTestCase {
+    /// While back, a new show drops the items ahead, but one with unsaved
+    /// edits stays where it was.
+    func testANewShowDropsTheItemsAheadButNotUnsavedOnes() throws {
+        var history = Self.history(["a", "b", "c", "d"])
+        _ = try XCTUnwrap(history.go(to: history.items[1].id))
+        let dropped = history.show(path: "e", view: .init()) { $0.path == "c" }.dropped
+        XCTAssertEqual(dropped.map(\.path), ["d"])
+        XCTAssertEqual(history.items.map(\.path), ["a", "b", "c", "e"])
+        XCTAssertEqual(history.current?.path, "e")
+    }
+
+    /// Past ten, the oldest items go, but not one with unsaved edits.
+    func testPastTenTheOldestGoButNotUnsavedOnes() {
+        var history = EditorHistory()
+        var dropped: [String] = []
+        for index in 0..<12 {
+            dropped += history.show(path: "f\(index)", view: .init()) { $0.path == "f0" }.dropped.map(\.path)
+        }
+        XCTAssertEqual(dropped, ["f1", "f2"])
+        XCTAssertEqual(history.items.map(\.path), ["f0"] + (3..<12).map { "f\($0)" })
+    }
+
+    /// Past ten, the item on screen stays, even when only it could go.
+    func testTheItemOnScreenIsNeverTrimmed() {
+        var history = EditorHistory()
+        for index in 0..<11 { _ = history.show(path: "f\(index)", view: .init()) { _ in true } }
+        let (id, dropped) = history.show(path: "new", view: .init()) { $0.path != "new" }
+        XCTAssertEqual(dropped, [])
+        XCTAssertEqual(history.currentID, id)
+        XCTAssertEqual(history.items.count, 12)
+    }
+
+    /// Back and forward stop at either end.
+    func testBackAndForwardWalkTheItems() throws {
+        var history = Self.history(["a", "b", "c"])
+        XCTAssertNil(history.item(.forward))
+        let back = try XCTUnwrap(history.item(.back))
+        XCTAssertEqual(back.path, "b")
+        _ = history.go(to: back.id)
+        _ = history.go(to: try XCTUnwrap(history.item(.back)).id)
+        XCTAssertEqual(history.current?.path, "a")
+        XCTAssertNil(history.item(.back))
+        XCTAssertEqual(history.item(.forward)?.path, "b")
+    }
+
+    /// The item on screen taken out, the one behind it shows, else the one
+    /// ahead.
+    func testRemovingTheItemOnScreenShowsTheOneBehindElseAhead() throws {
+        var history = Self.history(["a", "b", "c"])
+        _ = history.go(to: history.items[1].id)
+        history.remove { $0.path == "b" }
+        XCTAssertEqual(history.current?.path, "a")
+        history.remove { $0.path == "a" }
+        XCTAssertEqual(history.current?.path, "c")
+        history.remove { _ in true }
+        XCTAssertNil(history.current)
+    }
+
+    /// A row editor's tabs, in their order, the active one on screen, all
+    /// of them; past ten, the next show drops the oldest.
+    func testTabsBecomeTheHistoryWithTheActiveOneOnScreen() {
+        var history = EditorHistory()
+        history.adopt((0..<12).map { (path: "t\($0)", view: EditorHistory.View()) }, active: "t1")
+        XCTAssertEqual(history.items.map(\.path), (0..<12).map { "t\($0)" })
+        XCTAssertEqual(history.current?.path, "t1")
+        _ = history.go(to: history.items[11].id)
+        let dropped = history.show(path: "new", view: .init()) { $0.path == "t0" }.dropped
+        XCTAssertEqual(dropped.map(\.path), ["t1", "t2", "t3"])
+        XCTAssertEqual(history.items.map(\.path), ["t0"] + (4..<12).map { "t\($0)" } + ["new"])
+    }
+
+    /// A show still loading keeps the items ahead until it lands, then
+    /// drops them, but not unsaved ones, which it comes after.
+    func testAShowStillLoadingKeepsTheItemsAheadUntilItLands() throws {
+        var history = Self.history(["a", "b", "c"])
+        _ = try XCTUnwrap(history.go(to: history.items[0].id))
+        let (id, dropped) = history.show(path: "d", view: .init(), landed: false) { _ in false }
+        XCTAssertEqual(dropped, [])
+        XCTAssertEqual(history.items.map(\.path), ["a", "d", "b", "c"])
+        XCTAssertEqual(history.landed(id) { $0.path == "c" }.map(\.path), ["b"])
+        XCTAssertEqual(history.items.map(\.path), ["a", "c", "d"])
+        XCTAssertNil(history.item(.forward))
+    }
+
+    private static func history(_ paths: [String]) -> EditorHistory {
+        var history = EditorHistory()
+        for path in paths { _ = history.show(path: path, view: .init()) { _ in false } }
+        return history
+    }
+}
