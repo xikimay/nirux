@@ -60,6 +60,8 @@ extension NiruxShellView {
             released = plan.released.filter { !waiting.contains($0.id) && !held.contains($0.id) }
             return result
         }
+        // The sidebar and the island show it on the next turn, not at the next heartbeat.
+        scheduleMetadataRefresh()
         guard let space = profiles.first(where: { $0.id == spaceID }), let lead = leadMissionParent(inSpace: spaceID) else { return result }
         for line in released {
             let arguments = ["description": line.title + (line.detail.map { "\n\n" + $0 } ?? ""), "plan_line": line.id]
