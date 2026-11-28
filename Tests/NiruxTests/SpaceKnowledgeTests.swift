@@ -123,9 +123,26 @@ final class SpaceKnowledgeTests: XCTestCase {
         XCTAssertNotNil(SpaceKnowledge.proofProblem(of: brick(proofs: [.pullRequest(13)]), anchor: anchor, now: Date().timeIntervalSince1970))
         // Its HEAD names its default branch, whatever it is called.
         try git("--git-dir=" + bare.path, "branch", "-q", "-m", "main", "trunk")
-        XCTAssertNotNil(SpaceKnowledge.baseTip(gitDir: bare.path))
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: bare.path), .at(try git("rev-parse", "HEAD")))
         try git("branch", "-q", "-m", "main", "trunk")
-        XCTAssertNil(SpaceKnowledge.baseTip(gitDir: repo.appendingPathComponent(".git").path), "a checkout's HEAD follows its branch")
+        XCTAssertEqual(SpaceKnowledge.baseTip(gitDir: repo.appendingPathComponent(".git").path), .missing, "a checkout's HEAD follows its branch")
+    }
+
+    /// A git that doesn't answer leaves the base branch unknown, and a
+    /// proposal free to try again; only one that answers can find none.
+    func testABaseBranchGitDidntAnswerForIsntMissing() throws {
+        let head = repo.appendingPathComponent(".git/HEAD")
+        let kept = try Data(contentsOf: head)
+        // A pipe nothing writes to: git waits on it, as a starved git would.
+        try FileManager.default.removeItem(at: head)
+        XCTAssertEqual(mkfifo(head.path, 0o644), 0)
+        XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970, gitTimeout: 1),
+                       "Nirux couldn’t read the branches of repo to check the proofs at: git didn’t answer. Try again later.")
+        try FileManager.default.removeItem(at: head)
+        try kept.write(to: head)
+        try git("branch", "-q", "-m", "main", "trunk")
+        XCTAssertEqual(SpaceKnowledge.proofProblem(of: brick(), anchor: anchor, now: Date().timeIntervalSince1970),
+                       "Nirux finds no base branch in repo to check the proofs at: origin’s default branch, or main or master.")
     }
 
     func testCorrectionsInTwoTasksMakeItsBrickSuspectUntilTheUserConfirmsIt() throws {
