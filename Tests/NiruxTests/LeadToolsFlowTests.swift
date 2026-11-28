@@ -1065,7 +1065,7 @@ final class LeadToolsFlowTests: XCTestCase {
             func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:)) }
             try XCTUnwrap(buttons(in: panel.view).first { $0.accessibilityLabel() == "Done: Choose the offers" }).performClick(nil)
             let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
-            XCTAssertNotNil(store.load().plan.line(offers)?.checkedAt)
+            harness.waitUntil("Done checks the to-do once its press is over") { store.load().plan.line(offers)?.isChecked == true }
             harness.waitUntil("the session waiting for the offers starts") { store.load().plan.line(findings)?.workspaceID != nil }
             harness.waitUntil("the panel shows the check") { panel.plan.line(offers)?.isChecked == true }
             XCTAssertTrue(shell.leadIslandPopover?.isShown == true, "the panel stays")
