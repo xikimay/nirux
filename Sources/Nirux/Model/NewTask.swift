@@ -76,6 +76,9 @@ enum NewTask {
         var proposedByTaskAgent: MissionParent?
         /// The day plan's planned session it starts: its row takes the line's place.
         var planLine: String?
+        /// The sheet's Use Chrome, for a Claude Code task (see
+        /// `WorkspaceState.usesChrome`).
+        var usesChrome = false
         var opensInFront: Bool { !startedByLead && !startedByTaskAgent }
 
         /// What the task's row shows; nil for a blank description and no

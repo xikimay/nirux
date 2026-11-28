@@ -632,6 +632,8 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.mergeWaits`. One this build can't read is
     /// dropped, never the workspace.
     var mergeWaits: [MergeWait]?
+    /// See `WorkspaceState.usesChrome`. Written only when true.
+    var usesChrome: Bool
 
     init(
         id: String? = nil,
@@ -664,7 +666,8 @@ struct PersistedWorkspace: Codable {
         reportsToLead: Bool = false,
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
-        mergeWaits: [MergeWait]? = nil
+        mergeWaits: [MergeWait]? = nil,
+        usesChrome: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -697,6 +700,7 @@ struct PersistedWorkspace: Codable {
         self.reportsToTask = reportsToTask
         self.taskFolder = taskFolder
         self.mergeWaits = mergeWaits
+        self.usesChrome = usesChrome
     }
 
     enum CodingKeys: String, CodingKey {
@@ -706,7 +710,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits
+        case taskFolder, mergeWaits, usesChrome
     }
 
     init(from decoder: Decoder) throws {
@@ -750,6 +754,7 @@ struct PersistedWorkspace: Codable {
         }
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
+        usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -787,6 +792,7 @@ struct PersistedWorkspace: Codable {
         if reportsToTask { try container.encode(true, forKey: .reportsToTask) }
         try container.encodeIfPresent(taskFolder, forKey: .taskFolder)
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
+        if usesChrome { try container.encode(true, forKey: .usesChrome) }
     }
 }
 

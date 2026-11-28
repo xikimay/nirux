@@ -486,6 +486,34 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// its own in ~/Nirux Tasks, with its handover, never one already there.
     /// It is a task (sub-tasks, its Mission), never a worktree to clean up,
     /// and Claude Code's trust question is said only until the first.
+    /// Use Chrome is Claude Code's: the task's Claude starts with Chrome and
+    /// Code Mode off, and so does every Claude the task starts later.
+    func testUseChromeStartsEveryClaudeOfTheTaskWithChrome() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sheet = try openSheet(harness)
+            describe("Upload the next video", in: sheet)
+            XCTAssertFalse(sheet.chromeCheckbox.isHidden)
+            XCTAssertEqual(sheet.chromeCheckbox.state, .off)
+            select("Codex", in: sheet.agentPopup)
+            XCTAssertTrue(sheet.chromeCheckbox.isHidden, "Claude Code's")
+            select("Claude Code", in: sheet.agentPopup)
+            sheet.chromeCheckbox.performClick(nil)
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Upload the next video" } }
+
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            let launch = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(launch.hasPrefix("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 command claude "), launch)
+            XCTAssertTrue(launch.contains(" --chrome "), launch)
+            XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.usesChrome, true)
+            shell.openAgent(.claude)
+            let second = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertNotEqual(second, launch)
+            XCTAssertTrue(second.hasPrefix("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 command claude ") && second.contains(" --chrome"), second)
+        }
+    }
+
     func testGeneralStartsATaskInAFolderOfItsOwn() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -519,6 +547,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let launch = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(launch.contains("Read .claude-handover.md for full context"), launch)
             XCTAssertTrue(launch.contains("Compare- two parsers"), "the folder names the session: \(launch)")
+            XCTAssertFalse(launch.contains("CODE_MODE") || launch.contains("--chrome"), "Code Mode stays on: \(launch)")
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
             XCTAssertTrue(NiruxShellView.isTask(task))
             XCTAssertTrue(shell.offersSubtask(task))

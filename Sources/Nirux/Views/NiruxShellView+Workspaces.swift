@@ -16,6 +16,7 @@ extension NiruxShellView {
         cwd: String? = nil,
         agent: CodingAgent? = nil,
         agentModel: String? = nil,
+        usesChrome: Bool = false,
         profileID requestedProfileID: String? = nil,
         workspaceID: String = UUID().uuidString,
         initialAgentUUID: String = UUID().uuidString,
@@ -69,6 +70,7 @@ extension NiruxShellView {
             firstColumn: waitingStart.map { _ in ColumnState(waitingTask: WaitingTaskView()) }
         )
         workspace.purpose = purpose
+        workspace.usesChrome = usesChrome
         workspace.mergeWaits = waitingStart.map { [$0] } ?? []
         wireWorkspace(workspace)
         workspaceStore.appendWorkspace(workspace, activate: activate)
