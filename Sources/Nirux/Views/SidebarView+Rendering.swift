@@ -31,7 +31,7 @@ extension SidebarView {
 
         // The space's Lead goes above the Tasks header (docs/design/spaces.md).
         let leadInfos = displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
-        let activeInfos = displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isLead }
+        let activeInfos = activeTaskInfos
         let rows = planRows(activeInfos)
         // Without the Lead's row, its lines end the Tasks section.
         let planned = leadInfos.isEmpty ? (tasks: rows.tasks + rows.lead, lead: [PlanRow]()) : rows
@@ -242,6 +242,9 @@ extension SidebarView {
         lastRebuildAt = clock()
         expandedViews.forEach { $0.removeFromSuperview() }
         expandedViews.removeAll()
+        featurePlusViews.removeAll()
+        // The field stays while it is written in: its keyboard with it.
+        if planComposer == nil { planField.removeFromSuperview() }
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
@@ -401,7 +404,7 @@ extension SidebarView {
         button.setAccessibilityRole(.button)
         button.setAccessibilityLabel(Self.newTaskTitle)
         button.onPress = { [weak self] in
-            self?.onNewWorkspace?()
+            self?.newTaskPressed()
             return true
         }
         addExpandedView(button)
@@ -650,7 +653,8 @@ extension SidebarView {
             turnEndedAt: turnEndNotedAt[workspace.id],
             readyAt: readyAt[workspace.id],
             mergedAt: mergedAt[workspace.id],
-            now: clock()
+            now: clock(),
+            onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
         ).render()
         result.views.forEach(addExpandedView)
         hitAreas.append(contentsOf: result.hitAreas)

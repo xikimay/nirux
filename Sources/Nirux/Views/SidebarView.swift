@@ -141,6 +141,7 @@ final class SidebarView: NSView {
     }
     var isExpanded: Bool = false {
         didSet {
+            if !isExpanded { finishComposing() }
             if isExpanded != oldValue { taskPreview.dismissHover() }
             isRailHidden = false
             // Reset on each switch so the new mode follows the active
@@ -175,7 +176,21 @@ final class SidebarView: NSView {
     var onOpenTaskThread: ((_ workspaceID: String, _ card: TaskPreviewCard) -> Void)?
     var lastInfos: [WorkspaceInfo] = []
     /// The space's day plan while it is on (SidebarView+Plan).
-    var plan: Plan?
+    var plan: Plan? {
+        didSet { if plan == nil { finishComposing() } }
+    }
+    /// The line being written into the plan (SidebarView+PlanWriting).
+    var planComposer: PlanComposer?
+    /// What the user wrote: the line's id, nil when Nirux refused it.
+    var onAddPlanLine: ((PlanComposer, String) -> String?)?
+    /// The field went with the keyboard: it goes back where the user types.
+    var onPlanFieldEnded: (() -> Void)?
+    /// A to-do or a step of the user's, checked or unchecked by them.
+    var onCheckPlanLine: ((String) -> Void)?
+    /// One field, kept across renders, so the keyboard stays in it.
+    lazy var planField: NSTextField = makePlanField()
+    /// Each feature row's "+", lit while its row is hovered.
+    var featurePlusViews: [String: SidebarBadgeView] = [:]
     /// The Lead island shows the Lead's open lines: they leave its row.
     var leadLinesInIsland = false
     /// A planned session's Start, with its line's id.
@@ -415,6 +430,8 @@ final class SidebarView: NSView {
         let spacesChanged = profiles != lastProfiles
         // Before the rows change: what happened to them, in the same space.
         if spaceChanged {
+            // What was typed goes into the space it was typed in.
+            finishComposing()
             taskPreview.dismiss()
             // Another space's rows: what played for the last one stops.
             forgetRowMoments()
@@ -567,6 +584,7 @@ final class SidebarView: NSView {
             hasher.combine(plan)
             hasher.combine(foldedFeatures)
             hasher.combine(leadLinesInIsland)
+            hasher.combine(planComposer)
         }
         hasher.combine(animates)
         hasher.combine(navigation)
@@ -622,6 +640,11 @@ final class SidebarView: NSView {
 
     var displayedWorkspaceInfos: [WorkspaceInfo] {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
+    }
+
+    /// The rows of Tasks, the Lead's aside.
+    var activeTaskInfos: [WorkspaceInfo] {
+        displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isLead }
     }
 
     // MARK: - Click handling
@@ -717,11 +740,16 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .archivedToggle, .board, .history:
+        case .spacePicker, .newTask, .archivedToggle, .board, .history, .featureFold, .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
-        case .catchUp, .featureFold, .planStart:
+        case .planCheck:
+            // A step's box in a card keeps its card lit.
+            clearHover()
+            setHoverTarget(cardIndex(at: point).map { .workspaceCard($0) })
+            NSCursor.pointingHand.set()
+        case .catchUp, .planStart:
             clearHover()
             setHoverTarget(nil)
             NSCursor.pointingHand.set()
@@ -776,13 +804,17 @@ final class SidebarView: NSView {
         case .spacePicker:
             showSpacePicker()
         case .newTask:
-            onNewWorkspace?()
+            newTaskPressed()
         case .archivedToggle:
             toggleInactiveSection()
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
             onStartPlanned?(id)
+        case .planCheck(let id):
+            onCheckPlanLine?(id)
+        case .planCompose(let featureID):
+            compose(PlanComposer(kind: .toDo, featureID: featureID))
         case .board:
             // A double-click's second press would focus the Board it opened.
             lastButtonActionAt = event.timestamp
@@ -1036,7 +1068,7 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart:
+            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose:
                 continue
             }
         }
@@ -1204,6 +1236,11 @@ extension SidebarView {
     /// A day plan feature folds or unfolds its lines (SidebarView+Plan).
     func toggleFeature(_ id: String) {
         if foldedFeatures.remove(id) == nil { foldedFeatures.insert(id) }
+        renderNow()
+    }
+
+    /// Rebuilds at once, for a change made here (a fold, the plan's field).
+    func renderNow() {
         lastRenderSignature = nil
         rebuildContent()
         lastRenderSignature = renderSignature()

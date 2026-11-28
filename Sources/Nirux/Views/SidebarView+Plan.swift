@@ -4,11 +4,13 @@ import AppKit
 
 /// While the space's day plan is on, the Tasks section lists each feature with its lines (its tasks' rows nested
 /// under it, its to-dos and Lead lines), then the tasks in no feature as before, then the loose to-dos; the Lead's
-/// own lines go under its row. Read-only for now.
+/// own lines go under its row. The user writes in it (SidebarView+PlanWriting).
 extension SidebarView {
     enum PlanRow: Equatable {
         case workspace(WorkspaceInfo)
         case plan(SidebarPlanRowRenderer.Row)
+        /// The field a line is written in, at the end of its feature or of Tasks.
+        case composer(PlanComposer, inFeature: Bool)
     }
 
     /// `activeInfos` as rows, and the Lead's lines; without a plan, the rows as they always were.
@@ -17,21 +19,9 @@ extension SidebarView {
             inFeatureIDs = []
             return (activeInfos.map(PlanRow.workspace), [])
         }
-        var families: [String: [WorkspaceInfo]] = [:]
-        var order: [String] = []
-        for info in activeInfos {
-            if info.isNested, let parent = order.last {
-                families[parent, default: []].append(info)
-            } else {
-                order.append(info.id)
-                families[info.id] = [info]
-            }
-        }
-        // A fold keeps a task asking the user or on screen, with its sub-tasks, as the Archived fold does.
-        let shown = Set(order.filter { families[$0]?.contains { $0.asksUser || $0.isActive } == true })
-        let listing = plan.listing(tasks: order, folded: foldedFeatures, shown: shown)
+        let (listing, families) = planListing(plan, activeInfos)
         inFeatureIDs = Set(listing.entries.compactMap { if case .task(let id, true) = $0 { id } else { nil } })
-        let rows = listing.entries.flatMap { entry -> [PlanRow] in
+        func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
                 var forUser = 0
@@ -60,15 +50,51 @@ extension SidebarView {
                 return [.plan(.line(line, isNested: inFeature))]
             }
         }
+        var rows: [PlanRow] = []
+        // Where each feature's rows end: a field written in it goes there.
+        var featureEnds: [String: Int] = [:]
+        var feature: String?
+        for entry in listing.entries {
+            switch entry {
+            case .feature(let line, _): feature = line.id
+            case .task(_, let inFeature), .line(_, let inFeature): if !inFeature { feature = nil }
+            }
+            rows += entryRows(entry)
+            if let feature { featureEnds[feature] = rows.count }
+        }
+        if let composer = planComposer {
+            if let id = composer.featureID {
+                if let end = featureEnds[id] { rows.insert(.composer(composer, inFeature: true), at: end) }
+            } else {
+                rows.append(.composer(composer, inFeature: false))
+            }
+        }
         // The island lists the open ones; a checked line stays until the morning.
         return (rows, listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { .plan(.line($0, isNested: false)) })
+    }
+
+    /// How Tasks lists `activeInfos` with the plan, and each listed task's rows: its own, then its sub-tasks'.
+    func planListing(_ plan: Plan, _ activeInfos: [WorkspaceInfo]) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
+        var families: [String: [WorkspaceInfo]] = [:]
+        var order: [String] = []
+        for info in activeInfos {
+            if info.isNested, let parent = order.last {
+                families[parent, default: []].append(info)
+            } else {
+                order.append(info.id)
+                families[info.id] = [info]
+            }
+        }
+        // A fold keeps a task asking the user or on screen, with its sub-tasks, as the Archived fold does.
+        let shown = Set(order.filter { families[$0]?.contains { $0.asksUser || $0.isActive } == true })
+        return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown), families)
     }
 
     /// Each task's steps, from one walk of the plan.
     static func steps(in plan: Plan) -> [String: [SidebarPlanStep]] {
         let tasks = plan.lines.flatMap { [$0] + $0.descendants }.compactMap { line in
             line.workspaceID.map { id in
-                (id, line.children.filter { $0.kind == .step }.map { SidebarPlanStep(title: $0.title, isDone: $0.isChecked, isForUser: $0.isForUser) })
+                (id, line.children.filter { $0.kind == .step }.map { SidebarPlanStep(title: $0.title, isDone: $0.isChecked, isForUser: $0.isForUser, id: $0.id) })
             }
         }
         return Dictionary(tasks, uniquingKeysWith: { first, _ in first })
@@ -79,6 +105,7 @@ extension SidebarView {
             switch row {
             case .workspace(let info): total + SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width) + SidebarExpandedMetrics.workspaceGap
             case .plan(let plan): total + SidebarPlanRowRenderer.height(of: plan) + SidebarExpandedMetrics.workspaceGap
+            case .composer: total + SidebarPlanRowRenderer.lineHeight + SidebarExpandedMetrics.workspaceGap
             }
         }
     }
@@ -91,12 +118,19 @@ extension SidebarView {
                 currentY = buildWorkspaceSection(workspace: info, yOffset: currentY)
             case .plan(let plan):
                 var renderer = SidebarPlanRowRenderer(row: plan, sidebarWidth: listWidth, top: currentY)
-                if case .feature(let feature, _, _, _) = plan { renderer.onFold = { [weak self] in self?.toggleFeature(feature.id) } }
+                if case .feature(let feature, _, _, _) = plan {
+                    renderer.onFold = { [weak self] in self?.toggleFeature(feature.id) }
+                    renderer.onCompose = { [weak self] in self?.compose(PlanComposer(kind: .toDo, featureID: feature.id)) }
+                }
                 if case .planned(let line, _, _) = plan { renderer.onStart = { [weak self] in self?.onStartPlanned?(line.id) } }
+                renderer.onCheck = { [weak self] in self?.onCheckPlanLine?($0) }
                 let built = renderer.render()
                 built.views.forEach(addExpandedView)
                 hitAreas += built.hitAreas
+                if let plus = built.plus, case .feature(let feature, _, _, _) = plan { featurePlusViews[feature.id] = plus }
                 currentY = built.bottomY
+            case .composer(let composer, let inFeature):
+                currentY = placePlanField(composer, inFeature: inFeature, top: currentY)
             }
             currentY -= SidebarExpandedMetrics.workspaceGap
         }

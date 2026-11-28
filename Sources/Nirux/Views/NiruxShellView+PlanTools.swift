@@ -66,7 +66,7 @@ extension NiruxShellView {
     }
 
     /// Letters only: an agent never passes one as a number.
-    private static func newPlanID() -> String {
+    static func newPlanID() -> String {
         String((0..<5).compactMap { _ in "abcdefghjkmnpqrstuvwxyz".randomElement() })
     }
 

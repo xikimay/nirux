@@ -170,6 +170,11 @@ extension Plan {
         return id
     }
 
+    /// An id no line or proposal of the plan has, from `newID`.
+    public func freshID(_ newID: () -> String) -> String {
+        unusedID(newID)
+    }
+
     private func unusedID(_ newID: () -> String, besides taken: Set<String> = []) -> String {
         let proposed = Set(proposals.flatMap { proposal -> [String] in
             if case .feature(_, let id) = proposal.place { return [proposal.id, id] }

@@ -471,6 +471,15 @@ final class NiruxShellView: NSView {
         sidebar.onCreateProfile = { [weak self] in self?.showNewSpacePanel() }
         sidebar.onShowSpaceSettings = { [weak self] profileID in self?.showSpaceSettings(profileID: profileID) }
         sidebar.onNewWorkspace = { [weak self] in self?.showNewPanel() }
+        sidebar.onAddPlanLine = { [weak self] composer, title in
+            guard let self, let space = composer.spaceID else { return nil }
+            return addPlanLine(composer, title: title, inSpace: space)
+        }
+        sidebar.onPlanFieldEnded = { [weak self] in self?.focusActiveTerminal(in: self?.window) }
+        sidebar.onCheckPlanLine = { [weak self] id in
+            guard let self else { return }
+            checkPlanLine(id, inSpace: activeProfileID)
+        }
         sidebar.onStartPlanned = { [weak self] id in
             guard let self else { return }
             if let reason = self.startPlannedSession(id, inSpace: self.activeProfileID) { self.showTransientHint(reason) }
@@ -1348,6 +1357,8 @@ extension NiruxShellView {
         // leaves them to the workspace it goes to, which shows under it.
         if let spacePlan, !spacePlan.isDiving { return true }
         if NSApp.keyWindow is NSPanel { return true }
+        // A line written into the day plan in the sidebar.
+        if let editor = window?.firstResponder as? NSTextView, (editor.delegate as AnyObject?) === sidebar.planField { return true }
         if let body = sidebar.taskPreview.pinnedBody, let responder = window?.firstResponder as? NSView,
            responder.isDescendant(of: body) { return true }
         // A popover hanging from the window has the keyboard (the Mission
