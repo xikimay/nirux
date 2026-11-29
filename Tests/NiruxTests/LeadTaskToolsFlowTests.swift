@@ -167,10 +167,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
-    /// A message the task holds for its own merge goes with it when
-    /// close_task finds that merge: nothing is typed into a task closing,
-    /// and the Lead hears what it said.
-    func testCloseTaskDropsAMessageHeldForItsOwnMerge() throws {
+    /// A task holding a message for its own merge isn't closed, even once
+    /// close_task finds that merge before Nirux's reads do: the message
+    /// would go with it.
+    func testCloseTaskRefusesATaskHoldingAMessageForItsOwnMerge() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try harness.makeLead()
@@ -184,11 +184,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             )
             XCTAssertFalse(held.isError, held.text)
 
-            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
-            XCTAssertFalse(closed.isError, closed.text)
-            harness.waitUntil("“Merged work” to close") { !shell.workspaces.contains { $0.title == "Merged work" } }
-            XCTAssertEqual(shell.pendingLeadNotices.last?.text, "[Nirux Mission] “Merged work” closed: your message held until "
-                + "“Merged work” merges wasn't typed. It said: “push the next one”")
+            let refused = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
+            XCTAssertTrue(refused.isError, refused.text)
+            XCTAssertEqual(refused.text, "“Merged work” holds your message for after its own pull request merges: it goes once Nirux "
+                + "reads that merge. Close the task after.")
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Merged work" })
+            XCTAssertEqual(task.mergeWaits.count, 1)
         }
     }
 

@@ -118,12 +118,11 @@ extension NiruxShellView {
     /// `close_task` read GitHub's word on `task`'s branch before closing
     /// it: the waits on it take that answer, when it is about the pull
     /// request they recorded, or, with none recorded, one that merged the
-    /// branch's tip (a reused branch name has older ones). Those `task`
-    /// holds itself go with it, untyped.
+    /// branch's tip (a reused branch name has older ones).
     func closeMergeWaits(of task: WorkspaceState, inspected inspection: WorktreeCleanup.Inspection, now: TimeInterval) {
         guard case .inspected(let report) = inspection, let pullRequest = report.pullRequest else { return }
         let found = MergeWait.LookedUp(number: pullRequest.number, state: pullRequest.state, url: pullRequest.url)
-        for holder in workspaces where !holder.isClosing && holder !== task {
+        for holder in workspaces where !holder.isClosing {
             for wait in holder.mergeWaits where wait.awaited.workspaceID == task.id {
                 let isTheirs = wait.awaited.pullRequest.map { $0.url == pullRequest.url } ?? report.mergedHoldsTip
                 guard isTheirs else { continue }
