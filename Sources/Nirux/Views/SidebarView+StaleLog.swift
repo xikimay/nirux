@@ -77,7 +77,7 @@ extension SidebarView {
             needsDisplay: window?.viewsNeedDisplay ?? false,
             foldGhosts: pictures.filter { $0.animation(forKey: Self.foldLeaveKey) != nil || $0.opacity > 0 }.count,
             foldPulls: expandedViews.filter { $0.layer?.animation(forKey: Self.foldPullKey) != nil }.count,
-            isDragTracked: workspaceDrag != nil,
+            isDragTracked: isDraggingRow,
             hasDeferredUpdate: deferredDragUpdate != nil,
             skippedRebuild: rebuildSkippedDuringDrag,
             animates: animates,
