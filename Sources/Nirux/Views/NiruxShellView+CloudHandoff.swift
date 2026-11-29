@@ -144,7 +144,7 @@ extension NiruxShellView {
                 }
                 showToast("“\(task.title)” is back here.")
             } catch {
-                showToast("Couldn’t bring the task back: \(error.localizedDescription) It stays online; try Resume Here again.", tone: .error)
+                showToast("Couldn’t bring the task back: \(error.localizedDescription) Nothing changed here; try Resume Here again.", tone: .error)
             }
         }
     }
