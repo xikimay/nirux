@@ -899,7 +899,9 @@ final class SidebarView: NSView {
         let docLocation = contentDocumentView.convert(event.locationInWindow, from: nil)
         switch hitArea(at: docLocation)?.region {
         case .spacePicker?: return spacePickerMenu()
-        case .planLine(let id)?, .planCheck(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
+        case .planLine(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
+        // A task's own step keeps its task's menu.
+        case .planCheck(let id)? where cardIndex(at: docLocation) == nil: return planLineMenu(id)
         default: break
         }
         guard let target = menuTarget(at: event) else { return super.menu(for: event) }

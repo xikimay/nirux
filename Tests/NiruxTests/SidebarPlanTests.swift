@@ -374,6 +374,26 @@ final class SidebarPlanTests: XCTestCase {
         menu.performActionForItem(at: 1)
         XCTAssertEqual(started, ["t1"])
         XCTAssertEqual(deleted, ["t1"])
+
+        var selected = WorkspaceInfo(
+            id: "checkout", index: 1, title: "Checkout", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
+            focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: true, columns: [],
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        selected.planSteps = [SidebarPlanStep(title: "Check the render", isDone: false, isForUser: true, id: "u1")]
+        sidebar.update(profiles: [], workspaces: rows.map { $0.id == "checkout" ? selected : $0 })
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(try items { if case .planCheck("u1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "a task's own step keeps its task's menu")
+    }
+
+    /// Delete names what goes with the line besides it: the Lead's proposals under it, the sessions waiting for it.
+    func testDeleteNamesWhatGoesWithTheLine() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
+        try plan.propose(Plan.Line(id: "q", kind: .step, title: "Ask for the quote", by: .lead, at: 1), to: .under("t"))
+        try plan.add(Plan.Line(id: "s", kind: .session, title: "Print the flyers", by: .lead, at: 1, after: "t"), to: .top)
+        let taken = try XCTUnwrap(plan.removal(of: "t"))
+        XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
     }
 
     /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the

@@ -1,6 +1,6 @@
 import AppKit
 
-// MARK: - The day plan's planned sessions (docs/design/plan.md)
+// MARK: - Tasks started from the day plan's lines: planned sessions, Make It a Task (docs/design/plan.md)
 
 /// A line of a space's day plan.
 struct PlannedLine: Hashable {
@@ -104,7 +104,7 @@ extension NiruxShellView {
         }
     }
 
-    /// A waiting task closed before it started gives its planned session back.
+    /// A waiting task closed before it started gives its line back, as a planned session.
     func unlinkPlanLine(of workspace: WorkspaceState) {
         guard let store = planStore(ofSpace: workspace.profileID) else { return }
         do {

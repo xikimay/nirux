@@ -1098,7 +1098,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             }
 
             try press("Make It a Task…", on: call)
-            harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.descriptionView.string == "Call the printer\n\n- Ask for the quote (the user's)" }
+            harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.descriptionView.string == "Call the printer\n\n- Ask for the quote" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
             sheet.startButton.performClick(nil)
@@ -1106,13 +1106,18 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let line = try XCTUnwrap(store.load().plan.line(call))
             XCTAssertEqual(line.kind, .session)
             XCTAssertEqual(line.children.count, 2, "with its steps")
+            XCTAssertEqual(line.children.first?.isForUser, false, "the to-do's step is its agent's now")
             XCTAssertEqual(store.load().plan.lines.first?.id, call, "in its place")
 
+            shell.checkPlanLine(plants, inSpace: space)
+            XCTAssertEqual(shell.startTask(fromPlanLine: plants, inSpace: space), "“Water the plants” is checked: uncheck it to make it a task.")
+            shell.checkPlanLine(plants, inSpace: space)
             let starting = PlannedLine(spaceID: space, id: plants)
             shell.startingPlanLines.insert(starting)
             XCTAssertEqual(shell.startTask(fromPlanLine: plants, inSpace: space), "“Water the plants” is starting already.")
             try press("Delete", on: plants)
             XCTAssertNotNil(store.load().plan.line(plants), "a line being made a task stays")
+            XCTAssertEqual(shell.quickSwitch.hint?.text, "A task is being started from “Water the plants”: delete it once the task is open, or the New sheet closed.")
             shell.startingPlanLines.remove(starting)
             try press("Delete", on: plants)
             harness.waitUntil("a line with nothing under it goes at once") { store.load().plan.line(plants) == nil }
@@ -1132,6 +1137,19 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.waitUntil("the feature goes with its lines") { store.load().plan.line(sync) == nil }
             XCTAssertNil(store.load().plan.line("kept"))
             XCTAssertTrue(shell.workspaces.contains { $0 === kept }, "the task keeps its row")
+
+            // A task that can't take its line says so.
+            let paper = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Order the paper", inSpace: space))
+            shell.updateSidebar()
+            harness.waitUntil("the sidebar shows the to-do") { shell.sidebar.plan?.line(paper) != nil }
+            try press("Make It a Task…", on: paper)
+            let paperSheet = try XCTUnwrap(shell.newTaskPanel)
+            harness.waitUntil("the sheet can start again") { !paperSheet.isHidden && paperSheet.startButton.isEnabled }
+            try store.update { try $0.remove(paper, by: .user) }
+            paperSheet.startButton.performClick(nil)
+            harness.waitUntil("the task says its line didn't take it") {
+                shell.quickSwitch.hint?.text.contains("started, but its line in the day plan didn't take it") == true
+            }
         }
     }
 }

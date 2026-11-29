@@ -123,11 +123,13 @@ unchecks it; a click on the user's step in a task's list checks it.
 
 A right-click on a to-do, a Lead line or a step offers Make It a Task…: the
 New sheet with its title, detail and open steps, as a planned session's Start
-opens it, and the task started there takes the line's place, with its steps.
-Delete, there and on a planned session or a feature, takes the line with what
-is under it; when something is, it asks first. A task under it keeps its row:
-only its line leaves the plan. A line a task is being made from can't go until
-the task is open. Moving lines comes next.
+opens it, and the task started there takes the line's place with its steps
+(a to-do's become its agent's). A checked line takes no task. Delete, there
+and on a planned session or a feature, takes the line with what is under it;
+when that is more than the line (lines under it, the Lead's proposals there,
+sessions waiting for it), it asks first and names them. A task under it keeps
+its row: only its line leaves the plan. A line a task is being started from
+can't go until the task is open. Moving lines comes next.
 
 A task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in

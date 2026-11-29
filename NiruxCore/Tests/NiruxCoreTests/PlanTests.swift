@@ -149,8 +149,10 @@ struct PlanTests {
         #expect(plan.line("texts")?.isPlanned == true)
         #expect(["printer", "call", "texts"].allSatisfy { plan.line($0)?.canBecomeTask == true })
         #expect(plan.line("export")?.canBecomeTask == false)
-        #expect(plan.line("printer")?.taskDescription == "printer\n\n- call (the user's)")
+        #expect(plan.line("printer")?.taskDescription == "printer\n\n- call", "a to-do's steps go to its agent")
         #expect(plan.line("pages")?.taskDescription == "pages\n\n- fix", "its open steps")
+        try plan.add(line("proof", .step, by: .lead, forUser: true), to: .under("texts"))
+        #expect(plan.line("texts")?.taskDescription == "texts\n\n- proof (the user's)")
         #expect(throws: Plan.Refusal.notAllowed(.link)) { try plan.link("fix", toWorkspace: "w2", by: .agent) }
         #expect(throws: Plan.Refusal.linked("w1")) { try plan.link("printer", toWorkspace: "w1", by: .user) }
         #expect(throws: Plan.Refusal.linked("w1")) { try plan.link("pages", toWorkspace: "w9", by: .user) }
@@ -162,12 +164,26 @@ struct PlanTests {
         let printer = try #require(plan.line(ofWorkspace: "w2"))
         #expect(printer.id == "printer" && printer.kind == .session && !printer.isChecked && !printer.canBecomeTask)
         #expect(ids(printer.children) == ["call"])
+        #expect(printer.children.first?.isForUser == false, "the to-do's step is its agent's now")
         try plan.link("call", toWorkspace: "w3", by: .lead)
         let call = try #require(plan.line("call"))
         #expect(call.kind == .session && !call.isForUser)
         try plan.link("texts", toWorkspace: "w4", by: .nirux)
         let texts = try #require(plan.line("texts"))
         #expect(!texts.isPlanned && texts.after == nil)
+    }
+
+    @Test func removalSaysWhatALineTakesWithIt() throws {
+        var plan = try day()
+        try plan.add(line("call", .step, forUser: true), to: .under("printer"))
+        try plan.propose(line("quote", .step, by: .lead), to: .under("printer"))
+        try plan.add(line("texts", .session, after: "call"), to: .top)
+        let taken = try #require(plan.removal(of: "printer"))
+        #expect(ids(taken.under) == ["call"])
+        #expect(taken.proposals.map(\.id) == ["quote"])
+        #expect(ids(taken.waiting) == ["texts"])
+        #expect(plan.removal(of: "texts").map { $0.under.isEmpty && $0.proposals.isEmpty && $0.waiting.isEmpty } == true)
+        #expect(plan.removal(of: "gone") == nil)
     }
 
     @Test func aCheckedLineReleasesThePlannedSessionsAfterIt() throws {

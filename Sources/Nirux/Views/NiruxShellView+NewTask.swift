@@ -240,6 +240,7 @@ extension NiruxShellView {
         let planned = line.map { PlannedLine(spaceID: request.projectID, id: $0.id) }
         if let line, let planned {
             guard line.canBecomeTask, !startingPlanLines.contains(planned) else { return completion(.failed("A task started from this line meanwhile.")) }
+            guard !line.isChecked else { return completion(.failed("“\(line.title)” was checked meanwhile: uncheck it to make it a task.")) }
             startingPlanLines.insert(planned)
         }
         createTask(request, names: names) { [weak self] named, result in
