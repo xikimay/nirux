@@ -29,12 +29,13 @@ struct NiruxCloudTests {
         let request = try #require(sent.requests.first)
         #expect(request.url?.absoluteString == "https://nirux.example.com/api/tasks")
         #expect(request.httpMethod == "GET")
+        #expect(request.timeoutInterval == 15, "Connect says soon when the server doesn't answer")
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Id") == "4f2e.access")
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "s3cr3t")
     }
 
     /// GET /tasks as nirux-cloud's API (b1e64f8) answered it, with a status
-    /// it doesn't have yet.
+    /// it doesn't have yet, and a task this Nirux can't read, left out.
     @Test func theTaskListReadsAsTheAPIWritesIt() async throws {
         let listed = """
         [{"id":"task_b186c8b8442a43b486655fe3a02829d5","tenantId":"ten_devtenant0001","title":"Fix the login page",\
@@ -42,7 +43,8 @@ struct NiruxCloudTests {
         "branch":"nirux/online/fix-login"},"createdAt":"2026-11-29T00:19:01.552Z","status":"needs-you","owner":"cloud",\
         "wanted":"mac"},{"id":"task_818d5fa22e334e50b5e213fbf7699ab5","tenantId":"ten_devtenant0001",\
         "title":"Market study","agent":"claude","workspace":{"kind":"folder"},"createdAt":"2026-11-29T00:19:01.546Z",\
-        "status":"archived","owner":"cloud","wanted":"cloud"}]
+        "status":"archived","owner":"cloud","wanted":"cloud"},\
+        {"id":"task_0000000003","title":"From a newer server","owner":"moon","wanted":"cloud"}]
         """
         let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(listed.utf8), Self.answer(200, $0.url!)) }
         let tasks = try await client.tasks()
@@ -59,8 +61,7 @@ struct NiruxCloudTests {
             (403, nil, "Forbidden", .refused),
             (403, nil, #"{"error":"tenant suspended"}"#, .answered(status: 403, reason: "tenant suspended")),
             (409, nil, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
-            (502, nil, "Bad gateway", .answered(status: 502, reason: nil)),
-            (200, nil, "<html>Sign in</html>", .unreadable)
+            (502, nil, "Bad gateway", .answered(status: 502, reason: nil))
         ]
         for (status, location, body, failure) in answers {
             let client = NiruxCloudClient(server: Self.server, token: Self.token) {
@@ -68,6 +69,17 @@ struct NiruxCloudTests {
             }
             await #expect(throws: failure) { try await client.tasks() }
         }
+        let unreadable = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(#"{"tasks":[]}"#.utf8), Self.answer(200, $0.url!)) }
+        await #expect {
+            try await unreadable.tasks()
+        } throws: { error in
+            guard case .unreadable(let reason) = error as? NiruxCloudClient.Failure else { return false }
+            return !reason.isEmpty
+        }
+        let notHTTP = NiruxCloudClient(server: Self.server, token: Self.token) {
+            (Data("[]".utf8), URLResponse(url: $0.url!, mimeType: nil, expectedContentLength: 2, textEncodingName: nil))
+        }
+        await #expect(throws: NiruxCloudClient.Failure.notHTTP) { try await notHTTP.tasks() }
     }
 
     /// Access sends a token it doesn't let in to its sign-in page.

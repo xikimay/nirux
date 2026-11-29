@@ -3,7 +3,8 @@ import AppKit
 // MARK: - Settings window
 
 /// Nirux's panes of the Settings window (`SettingsWindow`): General,
-/// Appearance, Agents, Notifications. Every control applies at once — no Save or Cancel. Each
+/// Appearance, Agents, Notifications, Nirux Cloud. Every control applies at
+/// once — no Save or Cancel — except Nirux Cloud's, which Connect saves. Each
 /// change writes only its own setting, so opening Settings, or touching one
 /// control, never saves another value nobody chose. A failed write puts the
 /// control back.
@@ -508,7 +509,9 @@ extension NiruxApp {
             openPage: { [weak self] server in
                 if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
             },
-            tasksOnline: { [weak self] server in self?.shell?.workspaces.filter { $0.cloudTask?.server == server }.count ?? 0 }
+            tasksOnline: { [weak self] server in self?.shell?.workspaces.filter { $0.cloudTask?.server == server }.count ?? 0 },
+            lastCheck: { [weak self] in self?.cloudCheck },
+            noteCheck: { [weak self] in self?.cloudCheck = $0 }
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane

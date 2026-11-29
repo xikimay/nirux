@@ -25,7 +25,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     weak var settingsKeepAwakeCheckbox: NSButton?
     var settingsCloudPane: CloudSettingsPane?
     /// Where Settings › Nirux Cloud keeps its token; tests use a service of their own.
-    var cloudTokens = CloudTokenKeychain()
+    var cloudTokens: any CloudTokenStore = CloudTokenKeychain()
+    /// What the last Connect found, shown again when Settings reopens.
+    var cloudCheck: CloudCheck?
     /// How Connect lists a server's tasks; tests answer for the server.
     var listCloudTasks: CloudSettingsPane.ListTasks = { try await NiruxCloudClient(server: $0, token: $1).tasks() }
     weak var settingsAnimationsCheckbox: NSButton?

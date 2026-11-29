@@ -15,8 +15,10 @@ public struct NiruxCloudClient: Sendable {
         self.transport = transport
     }
 
+    /// The tasks this Nirux can read; one it can't (a newer server's) is left out.
     public func tasks() async throws -> [NiruxCloud.TaskSummary] {
-        try await send("GET", "tasks")
+        let listed: [Readable<NiruxCloud.TaskSummary>] = try await send("GET", "tasks", timeout: 15)
+        return listed.compactMap(\.value)
     }
 
     /// The new task's id on the server.
@@ -44,10 +46,10 @@ public struct NiruxCloudClient: Sendable {
     }
 
     private func send<Answer: Decodable>(
-        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil, timeout: TimeInterval = 60
     ) async throws -> Answer {
         let url = server.appending(path: path)
-        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
@@ -57,13 +59,15 @@ public struct NiruxCloudClient: Sendable {
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
         let (data, response) = try await transport(request)
-        let http = response as? HTTPURLResponse
-        let status = http?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw Failure(status: status, location: http?.value(forHTTPHeaderField: "Location"), body: data)
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: data)
         }
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw Failure.unreadable }
-        return answer
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data)
+        } catch {
+            throw Failure.unreadable(Failure.reason(error))
+        }
     }
 
     public enum Failure: LocalizedError, Equatable {
@@ -74,8 +78,10 @@ public struct NiruxCloudClient: Sendable {
         case refused
         /// The API turned the request down, with its reason when it gave one.
         case answered(status: Int, reason: String?)
-        /// Not an answer of nirux-cloud's API.
-        case unreadable
+        /// Not an answer of nirux-cloud's API, and why.
+        case unreadable(String)
+        /// Something other than HTTP answered.
+        case notHTTP
 
         init(status: Int, location: String?, body: Data) {
             struct Reason: Decodable { let error: String }
@@ -92,6 +98,22 @@ public struct NiruxCloudClient: Sendable {
             }
         }
 
+        /// What didn't decode, and where.
+        static func reason(_ error: Error) -> String {
+            guard let decoding = error as? DecodingError else { return error.localizedDescription }
+            let context: DecodingError.Context
+            switch decoding {
+            case .keyNotFound(let key, let found): return "no \(key.stringValue)" + located(found.codingPath)
+            case .typeMismatch(_, let found), .valueNotFound(_, let found), .dataCorrupted(let found): context = found
+            @unknown default: return String(describing: decoding)
+            }
+            return context.debugDescription + located(context.codingPath)
+        }
+
+        private static func located(_ path: [CodingKey]) -> String {
+            path.isEmpty ? "" : " at " + path.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
+        }
+
         public var errorDescription: String? {
             switch self {
             case .signInAsked:
@@ -100,10 +122,17 @@ public struct NiruxCloudClient: Sendable {
                 "Cloudflare Access refused the service token."
             case .answered(let status, let reason):
                 "The server answered \(status)" + (reason.map { ": \($0)." } ?? ".")
-            case .unreadable:
-                "The answer isn't one of a nirux-cloud server."
+            case .unreadable(let reason):
+                "The answer isn’t one of a nirux-cloud server (\(reason))."
+            case .notHTTP:
+                "Nirux got no HTTP answer from the server."
             }
         }
+    }
+
+    private struct Readable<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
     }
 
     /// Never following a redirect: Access's sign-in page reads as a refusal,
