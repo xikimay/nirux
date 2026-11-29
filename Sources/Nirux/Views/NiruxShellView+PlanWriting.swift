@@ -36,6 +36,44 @@ extension NiruxShellView {
         }
     }
 
+    /// The user deletes a line with what is under it, asking first when something is: tasks keep their rows, only
+    /// their lines leave the plan.
+    func deletePlanLine(_ id: String, inSpace spaceID: String) {
+        guard let store = planStore(ofSpace: spaceID) else { return showTransientHint(Self.dayPlanIsOff) }
+        guard let line = store.load().plan.line(id) else { return }
+        let under = line.descendants
+        // A task being made from it would find no line to take.
+        let held = heldPlanLines(inSpace: spaceID)
+        if let starting = ([line] + under).first(where: { held.contains($0.id) }) {
+            return showTransientHint("“\(starting.title)” is starting a task: delete it once the task is open.")
+        }
+        guard !under.isEmpty else { return removePlanLine(id, inSpace: spaceID) }
+        guard let window, window.attachedSheet == nil else { return }
+        let tasks = under.count { $0.workspaceID != nil }
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(line.title)” and \(under.count == 1 ? "the line" : "the \(under.count) lines") under it?"
+        alert.informativeText = switch tasks {
+        case 0: "They leave the day plan."
+        case 1: "They leave the day plan; the task keeps its row."
+        default: "They leave the day plan; the tasks keep their rows."
+        }
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.removePlanLine(id, inSpace: spaceID)
+        }
+    }
+
+    private func removePlanLine(_ id: String, inSpace spaceID: String) {
+        guard let store = planStore(ofSpace: spaceID) else { return showTransientHint(Self.dayPlanIsOff) }
+        do {
+            try updatePlan(store, inSpace: spaceID) { try $0.remove(id, by: .user) }
+        } catch {
+            showTransientHint(String(describing: error))
+        }
+    }
+
     /// The user checks a to-do or a step, or unchecks it; a check may start what waited for it.
     func checkPlanLine(_ id: String, inSpace spaceID: String) {
         guard let store = planStore(ofSpace: spaceID) else { return }

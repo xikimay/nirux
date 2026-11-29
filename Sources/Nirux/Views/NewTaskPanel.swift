@@ -140,7 +140,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Who proposed what the sheet holds (`prefill`): the heading keeps
     /// saying so.
     private var proposedBy: String?
-    /// The planned session the sheet starts (see `NewTask.Request.planLine`).
+    /// The day plan's line the sheet starts a task from (see `NewTask.Request.planLine`).
     var planLine: String?
 
     /// "Report to the Lead" shows with a Lead, unless the sub-task a task's
@@ -385,11 +385,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         refresh()
     }
 
-    /// A planned session's Start: its title, then its detail.
-    func prefill(planned line: Plan.Line) {
+    /// A line a task starts from (a planned session's Start, Make It a Task): what the task is asked.
+    func prefill(from line: Plan.Line) {
         guard panel != nil else { return }
         planLine = line.id
-        descriptionView.string = line.title + (line.detail.map { "\n\n" + $0 } ?? "")
+        descriptionView.string = line.taskDescription
         hideError()
         refresh()
     }

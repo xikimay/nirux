@@ -222,7 +222,7 @@ final class NiruxShellView: NSView {
     /// A Lead's tasks waiting to be proposed in the New sheet, one sheet at
     /// a time, and the timer that shows the next once no sheet is up.
     var pendingLeadProposals: [LeadProposal] = []
-    /// The planned sessions whose task is being made: none starts twice.
+    /// The day plan's lines whose task is being made: none starts twice.
     var startingPlanLines: Set<PlannedLine> = []
     /// The Lead island's panel, kept so that a second press closes it and it follows the plan.
     var leadIslandPopover: NSPopover?
@@ -480,9 +480,13 @@ final class NiruxShellView: NSView {
             guard let self else { return }
             checkPlanLine(id, inSpace: activeProfileID)
         }
-        sidebar.onStartPlanned = { [weak self] id in
+        sidebar.onStartTaskFromLine = { [weak self] id in
             guard let self else { return }
-            if let reason = self.startPlannedSession(id, inSpace: self.activeProfileID) { self.showTransientHint(reason) }
+            if let reason = startTask(fromPlanLine: id, inSpace: activeProfileID) { showTransientHint(reason) }
+        }
+        sidebar.onDeletePlanLine = { [weak self] id in
+            guard let self else { return }
+            deletePlanLine(id, inSpace: activeProfileID)
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }

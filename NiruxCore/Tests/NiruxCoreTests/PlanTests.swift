@@ -147,6 +147,10 @@ struct PlanTests {
         try plan.add(line("call", .step, forUser: true), to: .under("printer"))
         try plan.add(line("texts", .session, after: "printer"), to: .under("export"))
         #expect(plan.line("texts")?.isPlanned == true)
+        #expect(["printer", "call", "texts"].allSatisfy { plan.line($0)?.canBecomeTask == true })
+        #expect(plan.line("export")?.canBecomeTask == false)
+        #expect(plan.line("printer")?.taskDescription == "printer\n\n- call (the user's)")
+        #expect(plan.line("pages")?.taskDescription == "pages\n\n- fix", "its open steps")
         #expect(throws: Plan.Refusal.notAllowed(.link)) { try plan.link("fix", toWorkspace: "w2", by: .agent) }
         #expect(throws: Plan.Refusal.linked("w1")) { try plan.link("printer", toWorkspace: "w1", by: .user) }
         #expect(throws: Plan.Refusal.linked("w1")) { try plan.link("pages", toWorkspace: "w9", by: .user) }
@@ -156,7 +160,7 @@ struct PlanTests {
         try plan.link("printer", toWorkspace: "w2", by: .user)
         #expect(ids(plan.lines) == ["export", "printer"])
         let printer = try #require(plan.line(ofWorkspace: "w2"))
-        #expect(printer.id == "printer" && printer.kind == .session && !printer.isChecked)
+        #expect(printer.id == "printer" && printer.kind == .session && !printer.isChecked && !printer.canBecomeTask)
         #expect(ids(printer.children) == ["call"])
         try plan.link("call", toWorkspace: "w3", by: .lead)
         let call = try #require(plan.line("call"))

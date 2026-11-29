@@ -2,33 +2,39 @@ import AppKit
 
 // MARK: - The day plan's planned sessions (docs/design/plan.md)
 
-/// A space's planned session.
+/// A line of a space's day plan.
 struct PlannedLine: Hashable {
     let spaceID: String
     let id: String
 }
 
 extension NiruxShellView {
-    /// A planned session's Start: the New sheet in its space, with its title and detail. A sheet already up takes
+    /// A planned session's Start, or Make It a Task on a to-do, a Lead line or a step: the New sheet in its space,
+    /// with its title, detail and open steps; the task started there takes the line's place. A sheet already up takes
     /// it while it holds nothing. Why it can't, nil once the sheet shows it.
     @discardableResult
-    func startPlannedSession(_ lineID: String, inSpace spaceID: String) -> String? {
+    func startTask(fromPlanLine lineID: String, inSpace spaceID: String) -> String? {
         if let panel = newTaskPanel, !panel.isHidden, panel.space.id == spaceID, panel.planLine == lineID {
             panel.focus()
             return nil
         }
-        if let problem = plannedSessionProblem(lineID, inSpace: spaceID) { return problem }
-        guard let line = planLine(lineID, inSpace: spaceID) else { return "\(lineID) isn't in the day plan any more." }
+        guard let store = planStore(ofSpace: spaceID) else { return Self.dayPlanIsOff }
+        let loaded = store.load()
+        guard let line = loaded.plan.line(lineID), line.canBecomeTask else {
+            return loaded.readOnlyReason ?? "That line has its task already, or left the day plan."
+        }
+        if line.isChecked { return "“\(line.title)” is checked: uncheck it to make it a task." }
+        if heldPlanLines(inSpace: spaceID).contains(lineID) { return "“\(line.title)” is starting already." }
         guard let panel = newTaskPanel, !panel.isHidden else {
             guard let sheet = showNewPanel(spaceID: spaceID) else { return "The New sheet can't open in this space." }
-            sheet.prefill(planned: line)
+            sheet.prefill(from: line)
             return nil
         }
         panel.focus()
         guard panel.space.id == spaceID, panel.planLine == nil,
               panel.descriptionView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return "Start or close the New sheet first." }
-        panel.prefill(planned: line)
+        panel.prefill(from: line)
         return nil
     }
 
@@ -36,7 +42,7 @@ extension NiruxShellView {
         planStore(ofSpace: spaceID)?.load().plan.line(id)
     }
 
-    /// The planned sessions a start holds: being made, in the New sheet, or in a queued proposal.
+    /// The lines a start holds: being made, in the New sheet, or in a queued proposal.
     func heldPlanLines(inSpace spaceID: String) -> Set<String> {
         let sheet = [newTaskPanel].compactMap { $0 }.filter { !$0.isHidden && $0.space.id == spaceID }.compactMap(\.planLine)
         let queued = pendingLeadProposals.filter { $0.spaceID == spaceID }.compactMap(\.planLine)
@@ -76,7 +82,7 @@ extension NiruxShellView {
         scheduleMetadataRefresh()
         guard let space = profiles.first(where: { $0.id == spaceID }), let lead = leadMissionParent(inSpace: spaceID) else { return (result, []) }
         for line in released {
-            let arguments = ["description": line.title + (line.detail.map { "\n\n" + $0 } ?? ""), "plan_line": line.id]
+            let arguments = ["description": line.taskDescription, "plan_line": line.id]
             let selection = TaskAgentSelection(agent: defaultTaskAgent(forSpace: spaceID), model: nil)
             leadStartTask(arguments, selection: selection, in: space, parent: lead) { [weak self] text, _ in
                 self?.tellProposer(lead, "“\(line.title)” (\(line.id)) waited for a checked line: \(text)")
@@ -85,13 +91,14 @@ extension NiruxShellView {
         return (result, released)
     }
 
-    /// The task started from a planned session takes its line's place; the Lead hears when it can't.
+    /// The task started from a line takes its place; the user and the Lead hear when it can't.
     func linkPlanLine(_ lineID: String, toWorkspace workspaceID: String, title: String, inSpace spaceID: String) {
         guard let store = planStore(ofSpace: spaceID) else { return }
         do {
             try store.update { try $0.link(lineID, toWorkspace: workspaceID, by: .nirux) }
         } catch {
             NSLog("[Plan] \(lineID) didn't take its task: \(error)")
+            showTransientHint("“\(title)” started, but its line in the day plan didn't take it: \(error)")
             guard let lead = leadMissionParent(inSpace: spaceID) else { return }
             tellProposer(lead, "“\(title)” started, but the day plan's \(lineID) didn't take it: \(error)")
         }
