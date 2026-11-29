@@ -117,12 +117,19 @@ extension Plan {
     }
 
     /// read_plan. `tasks` names a workspace's task and its state; nil for one that closed.
-    public func text(tasks: (String) -> String?) -> String {
+    public func text(yesterday: [DayLine] = [], history: [DayLine] = [], tasks: (String) -> String?) -> String {
         var rows = lines.flatMap { describe($0, under: nil, depth: 0, tasks: tasks) }
         if rows.isEmpty { rows = ["The plan is empty."] }
         if !proposals.isEmpty {
             rows.append("Proposed, for the user to take or drop:")
             rows += proposals.map { "- " + row($0.line, under: nil, tasks: tasks, extra: ["for " + name(of: $0.place)]) }
+        }
+        for (heading, lines) in [("Done Yesterday", yesterday), ("Plan history (last 30 days)", history)] where !lines.isEmpty {
+            rows.append(heading)
+            for entry in lines {
+                rows.append("- " + row(entry.line, under: nil, tasks: tasks, extra: entry.feature.map { [$0] } ?? []))
+                rows += entry.line.children.flatMap { describe($0, under: entry.line, depth: 1, tasks: tasks) }
+            }
         }
         return Self.cut(rows)
     }

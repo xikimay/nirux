@@ -93,7 +93,7 @@ struct SidebarPlanDrop: Equatable {
                     feature = nil
                     add(.top, head: plan.lines.contains { $0.id == line.id } ? line.id : nil, frame: frame)
                 }
-            case .composer:
+            case .plan(.completed), .composer:
                 continue
             }
         }

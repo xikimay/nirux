@@ -947,7 +947,17 @@ final class LeadToolsFlowTests: XCTestCase {
             let choice = line.children[2].id
             XCTAssertEqual(try steps(["check": [choice]]).text, Plan.Refusal.notAllowed(.check).description, "the user's step")
             XCTAssertEqual(try call(PlanTools.checkPlanLine, ["line": choice], lead: lead, in: harness).text, "Checked “Pick the delimiter”.")
+            let day = Plan.Day(at: Date())
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            try store.update { plan in
+                try plan.add(.init(id: "y", kind: .lead, title: "Review CSV", by: .lead, at: 0), to: .top)
+                try plan.check("y", by: .lead, at: day.start - 1)
+                try plan.add(.init(id: "h", kind: .todo, title: "Pick columns", by: .user, at: 0), to: .top)
+                try plan.check("h", by: .user, at: day.yesterday - 1)
+            }
             let read = try call(PlanTools.readPlan, lead: lead, in: harness)
+            XCTAssertTrue(read.text.contains("Done Yesterday\n- [x] Review CSV"), read.text)
+            XCTAssertTrue(read.text.contains("Plan history (last 30 days)\n- [x] Pick columns"), read.text)
             XCTAssertTrue(read.text.contains("[x] Pick the delimiter (step \(choice), for the user)"), read.text)
         }
     }

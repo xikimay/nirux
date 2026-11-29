@@ -5,6 +5,84 @@ import Testing
 struct PlanToolsTests {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
 
+    @Test func fourLocalStartsThePlanDayAcrossBothClockChanges() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Paris"))
+        for (month, date, hours) in [(3, 29, 23), (10, 25, 25)] {
+            let boundary = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: date, hour: 4)))
+            let day = Plan.Day(at: boundary, calendar: calendar)
+            #expect(day.start == boundary.timeIntervalSince1970)
+            #expect(day.start - day.yesterday == Double(hours * 3600))
+            #expect(Plan.Day(at: boundary.addingTimeInterval(-0.5), calendar: calendar).start == day.yesterday)
+        }
+    }
+
+    @Test func completionsKeepTheirStepsAndFeatureAndGoToHistoryOnce() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = Plan.Store(fileURL: folder.appendingPathComponent("plan.json"))
+        let day = Plan.Day(at: Date())
+        try store.update { plan in
+            try plan.add(.init(id: "f", kind: .feature, title: "Export", by: .user, at: 0), to: .top)
+            try plan.add(.init(id: "a", kind: .todo, title: "Print", by: .user, at: 0), to: .under("f"))
+            try plan.add(.init(id: "b", kind: .step, title: "Choose paper", by: .user, at: 0), to: .under("a"))
+            try plan.add(.init(id: "s", kind: .session, title: "Check PDF", by: .lead, at: 0, after: "a"), to: .under("a"))
+            try plan.add(.init(id: "l", kind: .lead, title: "Review", by: .lead, at: 0), to: .top)
+            try plan.check("a", by: .user, at: day.start - 1)
+            try plan.check("l", by: .lead, at: day.start)
+        }
+        let reading = store.read(on: day, trimHistory: true)
+        #expect(reading.reason == nil)
+        #expect(reading.yesterday.map(\.title) == ["Print · Export"])
+        #expect(reading.yesterday.first?.line.children.map(\.id) == ["b"])
+        #expect(reading.active.line("f")?.children.map(\.id) == ["s"])
+        #expect(reading.active.line("l")?.isChecked == true)
+        #expect(reading.morningLines(limit: 5) == ["Done Yesterday", "- Print · Export", "Carried over", "- Check PDF · Export"])
+        #expect(reading.active.text(yesterday: reading.yesterday, tasks: { _ in nil }).contains("Choose paper"))
+        #expect(try store.history().isEmpty)
+
+        let tomorrow = Plan.Day(at: Date(timeIntervalSince1970: day.end))
+        for _ in 0..<2 {
+            let next = store.read(on: tomorrow, trimHistory: true)
+            #expect(next.yesterday.map(\.title) == ["Review"])
+            #expect(next.active.line("a") == nil)
+            #expect(store.load().plan.released.map(\.id) == ["s"])
+            #expect(try store.history() == reading.yesterday)
+        }
+        let later = Plan.Day(at: Date(timeIntervalSince1970: tomorrow.end + 31 * 86_400))
+        #expect(store.read(on: later, trimHistory: true).reason == nil)
+        #expect(try store.history().map(\.title) == ["Review"])
+        #expect(store.load().plan.released.map(\.id) == ["s"])
+        try store.update { try $0.link("s", toWorkspace: "workspace", by: .nirux) }
+        _ = store.read(on: later, trimHistory: true)
+        #expect(store.load().plan.line("a") == nil)
+        #expect(store.load().plan.line(ofWorkspace: "workspace")?.id == "s")
+        #expect(try store.history().map(\.title) == ["Review"])
+    }
+
+    @Test func unreadableHistoryKeepsTheLiveLineUntilARetrySucceeds() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = Plan.Store(fileURL: folder.appendingPathComponent("plan.json"))
+        let day = Plan.Day(at: Date())
+        try store.update { plan in
+            try plan.add(.init(id: "a", kind: .lead, title: "Review", by: .lead, at: 0), to: .top)
+            try plan.check("a", by: .lead, at: day.yesterday - 1)
+        }
+        let history = folder.appendingPathComponent("plan-history.jsonl")
+        let bad = Data("partial record".utf8)
+        try bad.write(to: history)
+        let before = try Data(contentsOf: store.fileURL)
+        let failed = store.read(on: day, trimHistory: true)
+        #expect(failed.readsAgain && failed.active.line("a") != nil)
+        #expect(try Data(contentsOf: store.fileURL) == before)
+        #expect(try Data(contentsOf: history) == bad)
+        try FileManager.default.removeItem(at: history)
+        #expect(store.read(on: day, trimHistory: true).reason == nil)
+        // Interrupted between the two atomic replacements: the old plan was still on disk at restart.
+        try before.write(to: store.fileURL)
+        #expect(store.read(on: day, trimHistory: true).active.line("a") == nil)
+        #expect(try store.history().map(\.title) == ["Review"])
+    }
+
     /// Ids handed out in order: a, b, c…
     final class IDs {
         var next = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)

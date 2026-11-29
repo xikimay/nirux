@@ -275,6 +275,17 @@ final class DailyPassTests: XCTestCase {
         )
     }
 
+    func testCarriedAndCompletedLinesAloneCallForMorningTriage() {
+        var facts = DailyPass.Facts(spaceName: "Export", window: window, findings: [], repositories: [], triagedRuns: [],
+                                    flakyTests: [], missions: [], proposals: [], briefRules: [])
+        XCTAssertFalse(facts.needsPass)
+        facts.planLines = ["Done Yesterday", "- Check PDF", "Carried over", "- Reply to the printer"]
+        XCTAssertTrue(facts.needsPass)
+        let digest = DailyPass.digest(facts).text
+        XCTAssertTrue(digest.contains(facts.planLines.joined(separator: "\n")))
+        XCTAssertTrue(digest.contains("morning triage"))
+    }
+
     private func facts() -> DailyPass.Facts {
         let layer = ReviewFindings.Finding(kind: "backing-layer", text: "The layer was replaced")
         let report = DailyPass.RepositoryReport(

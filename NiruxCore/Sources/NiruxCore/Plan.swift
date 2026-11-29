@@ -38,6 +38,8 @@ public struct Plan: Codable, Hashable, Sendable {
         public internal(set) var isForUser: Bool
         public internal(set) var origin: Origin
         public internal(set) var checkedAt: TimeInterval?
+        /// When a completion entered history, while a dependency still needs its line in the plan.
+        var archivedAt: TimeInterval?
         public internal(set) var workspaceID: String?
         /// The line whose check starts this planned session.
         public internal(set) var after: String?

@@ -203,6 +203,23 @@ final class SidebarView: NSView {
     var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
     /// Features the user folded, kept until the app quits.
     var foldedFeatures: Set<String> = []
+    var doneYesterday: [Plan.DayLine] = []
+    var showsDoneYesterday = false
+    private var planSpaceID: String?
+    private var planDay: Plan.Day?
+
+    func showPlan(_ reading: Plan.DayReading?, inSpace id: String) {
+        if id != planSpaceID || reading?.day != planDay || reading?.yesterday.isEmpty != false { showsDoneYesterday = false }
+        planSpaceID = id
+        planDay = reading?.day
+        doneYesterday = reading?.yesterday ?? []
+        plan = reading?.active
+    }
+
+    func toggleDoneYesterday() {
+        showsDoneYesterday.toggle()
+        renderNow()
+    }
     /// Tasks whose rows sit in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
     var inFeatureIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
@@ -596,6 +613,8 @@ final class SidebarView: NSView {
             hasher.combine(catchUp)
             hasher.combine(plan)
             hasher.combine(foldedFeatures)
+            hasher.combine(doneYesterday)
+            hasher.combine(showsDoneYesterday)
             hasher.combine(leadLinesInIsland)
             hasher.combine(planComposer)
         }
@@ -765,7 +784,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .archivedToggle, .board, .history, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
@@ -836,6 +855,8 @@ final class SidebarView: NSView {
             newTaskPressed()
         case .archivedToggle:
             toggleInactiveSection()
+        case .doneYesterday:
+            toggleDoneYesterday()
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
@@ -1112,7 +1133,7 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose,
+            case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose,
                  .planLine:
                 continue
             }

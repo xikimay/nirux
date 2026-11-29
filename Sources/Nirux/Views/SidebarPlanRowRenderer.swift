@@ -9,6 +9,7 @@ struct SidebarPlanRowRenderer {
         /// `forUser`: its unchecked to-dos and tasks asking the user; `waits`: one of those tasks.
         case feature(Plan.Line, isFolded: Bool, forUser: Int, waits: Bool)
         case line(Plan.Line, isNested: Bool)
+        case completed(Plan.DayLine)
         /// `after`: the title of the line it waits for, while unchecked.
         case planned(Plan.Line, isNested: Bool, after: String?)
     }
@@ -35,6 +36,7 @@ struct SidebarPlanRowRenderer {
     static func height(of row: Row) -> CGFloat {
         switch row {
         case .feature: featureHeight
+        case .completed(let entry): lineHeight + CGFloat(steps(of: entry.line).count) * stepHeight
         case .line(let line, _): lineHeight + CGFloat(steps(of: line).count) * stepHeight
         case .planned(let line, _, _): plannedHeight + CGFloat(steps(of: line).count) * stepHeight
         }
@@ -48,6 +50,7 @@ struct SidebarPlanRowRenderer {
     func render() -> Built {
         switch row {
         case .feature(let feature, let isFolded, let forUser, let waits): renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits)
+        case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
         case .line(let line, let isNested): renderLine(line, isNested: isNested)
         case .planned(let line, let isNested, let after): renderPlanned(line, isNested: isNested, after: after)
         }
@@ -109,7 +112,7 @@ struct SidebarPlanRowRenderer {
         return (views, [plusArea, SidebarHitArea(frame: frame, region: .featureFold(feature.id))], rowY, plus)
     }
 
-    private func renderLine(_ line: Plan.Line, isNested: Bool) -> Built {
+    private func renderLine(_ line: Plan.Line, isNested: Bool, completed: Plan.DayLine? = nil) -> Built {
         let rowY = top - Self.lineHeight
         let indent = isNested ? Metrics.nestIndent : 0
         var views: [NSView] = []
@@ -117,29 +120,29 @@ struct SidebarPlanRowRenderer {
         let mark = SidebarPlanMark(kind: line.kind, isChecked: line.isChecked)
         mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: rowY + (Self.lineHeight - 12) / 2, width: 12, height: 12)
         views.append(mark)
-        if line.kind == .todo {
+        if completed == nil, line.kind == .todo {
             let check = checkButton(for: line, over: mark.frame)
             views.append(check.view)
             hitAreas.append(check.area)
         }
         var right = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
-        if let chip = chip(for: line, isNested: isNested) {
+        if completed == nil, let chip = chip(for: line, isNested: isNested) {
             let width = ceil(chip.fittingWidth)
             chip.frame = NSRect(x: right - width, y: rowY + (Self.lineHeight - 16) / 2, width: width, height: 16)
             views.append(chip)
             right = chip.frame.minX - Theme.Space.xs
         }
-        let title = Self.title(line, color: Theme.Color.textPrimary)
+        let title = Self.title(line, color: Theme.Color.textPrimary, text: completed?.title)
         let x = Metrics.textX + indent
         title.frame = NSRect(x: x, y: rowY + (Self.lineHeight - 15) / 2, width: max(0, right - x), height: 15)
         views.append(title)
-        hitAreas.append(lineArea(line, y: rowY, height: Self.lineHeight))
-        let steps = renderSteps(of: line, x: x, top: rowY)
+        if completed == nil { hitAreas.append(lineArea(line, y: rowY, height: Self.lineHeight)) }
+        let steps = renderSteps(of: line, x: x, top: rowY, interactive: completed == nil)
         return (views + steps.views, hitAreas + steps.hitAreas, steps.bottomY, nil)
     }
 
     /// Its steps under its title, each with its mark; a to-do's are the user's to check.
-    private func renderSteps(of line: Plan.Line, x: CGFloat, top: CGFloat) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+    private func renderSteps(of line: Plan.Line, x: CGFloat, top: CGFloat, interactive: Bool = true) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
         var views: [NSView] = []
         var hitAreas: [SidebarHitArea] = []
         var y = top
@@ -151,12 +154,12 @@ struct SidebarPlanRowRenderer {
             let titleX = mark.frame.maxX + Theme.Space.sm
             title.frame = NSRect(x: titleX, y: rowY + 2, width: max(0, sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - titleX), height: 15)
             views += [mark, title]
-            if line.kind == .todo {
+            if interactive && line.kind == .todo {
                 let check = checkButton(for: step, over: mark.frame)
                 views.append(check.view)
                 hitAreas.append(check.area)
             }
-            hitAreas.append(lineArea(step, y: rowY, height: Self.stepHeight))
+            if interactive { hitAreas.append(lineArea(step, y: rowY, height: Self.stepHeight)) }
             y = rowY
         }
         return (views, hitAreas, y)
@@ -175,10 +178,10 @@ struct SidebarPlanRowRenderer {
     }
 
     /// A line's title, struck once checked, with where it comes from as its tooltip.
-    private static func title(_ line: Plan.Line, color: NSColor) -> NSTextField {
+    private static func title(_ line: Plan.Line, color: NSColor, text: String? = nil) -> NSTextField {
         let title = label(line.title, font: Theme.Font.body, color: line.isChecked ? Theme.Color.textTertiary : color)
         if line.isChecked {
-            title.attributedStringValue = NSAttributedString(string: line.title, attributes: [
+            title.attributedStringValue = NSAttributedString(string: text ?? line.title, attributes: [
                 .font: Theme.Font.body, .foregroundColor: Theme.Color.textTertiary,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue
             ])
