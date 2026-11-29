@@ -19,10 +19,41 @@ public struct NiruxCloudClient: Sendable {
         try await send("GET", "tasks")
     }
 
-    private func send<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
-        var request = URLRequest(url: server.appending(path: path))
+    /// The new task's id on the server.
+    public func importTask(_ task: NiruxCloud.ImportTask) async throws -> String {
+        struct Created: Decodable {
+            struct Task: Decodable { let id: String }
+            let task: Task
+        }
+        let created: Created = try await send("POST", "tasks/import", body: task)
+        return created.task.id
+    }
+
+    /// Asks for the task: its owner stops its agent, then hands it over.
+    public func request(_ taskID: String, side: NiruxCloud.Side) async throws {
+        struct Recorded: Decodable {}
+        let _: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+    }
+
+    /// The conversation `side` holds once the task is its own; the server
+    /// answers 409 before.
+    public func session(_ taskID: String, side: NiruxCloud.Side) async throws -> NiruxCloud.Session? {
+        struct Held: Decodable { let session: NiruxCloud.Session? }
+        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: [URLQueryItem(name: "side", value: side.rawValue)])
+        return held.session
+    }
+
+    private func send<Answer: Decodable>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil
+    ) async throws -> Answer {
+        let url = server.appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
         let (data, response) = try await transport(request)

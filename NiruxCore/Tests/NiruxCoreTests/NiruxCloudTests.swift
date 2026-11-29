@@ -89,6 +89,42 @@ struct NiruxCloudTests {
         #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
     }
 
+    /// Send online and Resume here, in the shapes nirux-cloud's API (b1e64f8)
+    /// reads and answers.
+    @Test func aTaskChangesHandsThroughImportRequestAndSession() async throws {
+        let sent = Seen()
+        let session = NiruxCloud.Session(id: "a1b2", transcript: "{}\n", memory: ["MEMORY.md": "- note"], archive: nil)
+        let answers = [
+            "tasks/import": #"{"task":{"id":"task_0000000009","title":"Fix login"},"entry":{"seq":1}}"#,
+            "tasks/task_0000000009/request": #"{"seq":4,"type":"owner.requested","data":{"side":"mac"}}"#,
+            "tasks/task_0000000009/session": #"{"session":{"id":"a1b2","transcript":"{}\n","memory":{"MEMORY.md":"- note"}}}"#
+        ]
+        let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            sent.keep(request)
+            let path = String(request.url!.path.dropFirst())
+            return (Data(answers[path, default: "{}"].utf8), Self.answer(200, request.url!))
+        }
+        let imported = NiruxCloud.ImportTask(
+            title: "Fix login", workspace: .repository(url: "https://github.com/acme/web.git", branch: "nirux/online/fix-login"), session: session
+        )
+        #expect(try await client.importTask(imported) == "task_0000000009")
+        try await client.request("task_0000000009", side: .mac)
+        #expect(try await client.session("task_0000000009", side: .mac) == session)
+
+        let requests = sent.requests
+        #expect(requests.map { "\($0.httpMethod ?? "") \($0.url!.path)\($0.url!.query.map { "?" + $0 } ?? "")" } == [
+            "POST /tasks/import", "POST /tasks/task_0000000009/request", "GET /tasks/task_0000000009/session?side=mac"
+        ])
+        let bodies = try requests.prefix(2).map { try JSONSerialization.jsonObject(with: #require($0.httpBody)) as? NSDictionary }
+        #expect(bodies.first == [
+            "title": "Fix login", "agent": "claude",
+            "workspace": ["kind": "repository", "url": "https://github.com/acme/web.git", "branch": "nirux/online/fix-login"],
+            "session": ["id": "a1b2", "transcript": "{}\n", "memory": ["MEMORY.md": "- note"]]
+        ] as NSDictionary)
+        #expect(bodies.last == ["side": "mac"] as NSDictionary)
+        #expect(requests.first?.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    }
+
     static func answer(_ status: Int, _ url: URL, headers: [String: String] = [:]) -> HTTPURLResponse {
         HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
     }
