@@ -1082,6 +1082,17 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(shell.answerMissionQuestion(second.id, text: "ISO 8601"))
             XCTAssertFalse(toUser.column.isAwaitingResume)
 
+            let codex = try restingTask("Codex asks", .codex(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
+            let agy = try restingTask("Agy asks", .agy(resume: .session(UUID().uuidString)), lead: lead, harness: harness)
+            let codexQuestion = try ask(codex.mission), agyQuestion = try ask(agy.mission)
+            let codexReply = try harness.callLeadTool(LeadTools.reply, ["question": codexQuestion.id, "message": "UTC"], lead: lead)
+            XCTAssertTrue(codexReply.text.hasPrefix(Self.resting("Codex asks", "Codex")), codexReply.text)
+            XCTAssertTrue(shell.answerMissionQuestion(agyQuestion.id, text: "Local time"))
+            for question in [codexQuestion, agyQuestion] {
+                let answer = MissionStore.shared.pendingAnswer(childWorkspaceID: question.childWorkspaceID, childAgentUUID: question.childAgentUUID)
+                XCTAssertEqual(answer?.event.inReplyTo, question.id, "the old ask exited, so the resumed prompt must receive its answer")
+            }
+
             // A sub-task asks the task that started it, which rests.
             let sub = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
                 id: UUID().uuidString, parentWorkspaceID: parent.workspace.id, parentAgentUUID: try XCTUnwrap(parent.column.agentUUID),
@@ -1090,7 +1101,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             ), enabled: true))
             XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))
             XCTAssertTrue(parent.column.isAwaitingResume)
-            XCTAssertEqual(harness.restoredAgentLaunches.count, 2)
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 4)
         }
     }
 

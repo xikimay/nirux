@@ -42,6 +42,15 @@ struct Mission: Codable, Equatable {
 
     var childAgent: CodingAgent? { CodingAgent(rawValue: childAgentKind) }
 
+    /// A restarted worker has no blocking ask to receive these answers.
+    mutating func deliverOutstandingAnswersToPrompt() {
+        let round = events.lastIndex { $0.kind == .completed }.map { $0 + 1 } ?? 0
+        let received = Set(events.compactMap { $0.kind == .response && $0.childConsumedAt != nil ? $0.inReplyTo : nil })
+        for index in round..<events.count where events[index].kind == .question && !received.contains(events[index].id) {
+            events[index].expectsTypedAnswer = true
+        }
+    }
+
     /// Carried whatever the Mission handoffs setting: a Lead's task, a
     /// sub-task a task's agent started with its tools, or a Lead's tells.
     var isAlwaysCarried: Bool { reportsToLead == true || reportsToTask == true || oneWay == true }
@@ -111,10 +120,7 @@ struct MissionEvent: Codable, Equatable {
     /// Set on a question or a completion once Nirux typed it into the
     /// parent's prompt. Builds before it ignore the key.
     var parentTypedAt: TimeInterval?
-    /// On a question: the child ended its turn after asking (a Claude Code
-    /// child), so Nirux types the answer into its prompt. A child whose
-    /// `ask` waits for the answer (Codex), or a question an older build
-    /// recorded, leaves it nil.
+    /// The child's prompt receives the answer when its ask returned or its worker restarted.
     var expectsTypedAnswer: Bool?
     /// On a response: the user wrote it in Nirux, not the parent agent.
     var answeredByUser: Bool?
@@ -358,19 +364,20 @@ final class MissionStore {
             updated[index].childAgentKind = agent.rawValue
             if updated[index].id == missionID { updated[index].status = .active }
             let events = updated[index].events
-            let round = events.lastIndex { $0.kind == .completed }.map { $0 + 1 } ?? 0
-            let received = Set(events.compactMap { $0.kind == .response && $0.childConsumedAt != nil ? $0.inReplyTo : nil })
-            for event in events.indices {
-                // The previous CLI's blocking ask exited with it. Deliver its answer to the new prompt.
-                if event >= round, events[event].kind == .question, !received.contains(events[event].id) {
-                    updated[index].events[event].expectsTypedAnswer = true
-                }
-                if events[event].kind == .instruction, events[event].childConsumedAt == nil, events[event].expiredAt == nil {
-                    updated[index].events[event].childSessionID = nil
-                }
+            updated[index].deliverOutstandingAnswersToPrompt()
+            for event in events.indices where events[event].kind == .instruction && events[event].childConsumedAt == nil && events[event].expiredAt == nil {
+                updated[index].events[event].childSessionID = nil
             }
         }
         return updated == missions || commit(updated)
+    }
+
+    func prepareAnswersForResume(missionID: String, agentUUID: String) -> Bool {
+        guard ensureLoaded() else { return false }
+        guard let index = missions.firstIndex(where: { $0.id == missionID && $0.childAgentUUID == agentUUID }) else { return true }
+        var updated = missions
+        updated[index].deliverOutstandingAnswersToPrompt()
+        return updated[index] == missions[index] || commit(updated)
     }
 
     /// A worker's conversation became its space's Lead, which reports to

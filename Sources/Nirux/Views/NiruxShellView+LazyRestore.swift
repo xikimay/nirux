@@ -53,12 +53,13 @@ extension NiruxShellView {
             launch = .codex(resume: resume, mode: mode, model: model)
             column.restoredColumn?.codexLaunchMode = mode
         }
+        launch = launch.openingElsewhere(liveSessions ?? Self.liveSessionIDs(in: workspaces))
+        if launch.sessionID != nil, launch.agent == .codex || launch.agent == .agy,
+           let missionID = workspace.missionID, let uuid = column.agentUUID,
+           !MissionStore.shared.prepareAnswersForResume(missionID: missionID, agentUUID: uuid) { return false }
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
-        let command = resumeLaunchCommand(
-            launch.openingElsewhere(liveSessions ?? Self.liveSessionIDs(in: workspaces)), in: workspace, column: column,
-            settingsFiles: settingsFiles
-        )
+        let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
         sideEffects.startRestoredAgent(column, command)
         scheduleMetadataRefresh()
         return true
@@ -213,7 +214,9 @@ extension NiruxShellView {
         guard launch.sessionID != nil else { return rests("Nirux has no record of its conversation, so Resume could open another") }
         let liveSessions = Self.liveSessionIDs(in: workspaces)
         guard launch.openingElsewhere(liveSessions) == launch else { return rests("another terminal runs its conversation") }
-        guard resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions) else { return nil }
+        guard resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions) else {
+            return rests("Nirux couldn’t prepare the Mission’s answers for its resumed prompt")
+        }
         updateSidebar()
         return .resumed(launch.agent)
     }
