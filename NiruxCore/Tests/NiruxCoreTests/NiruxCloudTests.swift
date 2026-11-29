@@ -1,0 +1,139 @@
+import Foundation
+import NiruxCore
+import Testing
+
+struct NiruxCloudTests {
+    static let server = URL(string: "https://nirux.example.com")!
+    static let token = NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "s3cr3t")
+
+    @Test func anAddressReadsAsTheServersURL() {
+        let read = { NiruxCloud.serverURL($0)?.absoluteString }
+        #expect(read("nirux.example.com") == "https://nirux.example.com")
+        #expect(read(" HTTPS://Nirux.Example.com/ ") == "https://nirux.example.com")
+        #expect(read("https://example.com/nirux/?tab=1#top") == "https://example.com/nirux")
+        #expect(read("nirux.example.com/?next=https://app") == "https://nirux.example.com")
+        #expect(read("http://localhost:8080") == "http://localhost:8080", "a server run on this Mac")
+        #expect(read("http://nirux.example.com") == nil, "the token would cross the network in the clear")
+        #expect(read("https://me:pw@nirux.example.com") == nil)
+        #expect(read("ftp://nirux.example.com") == nil)
+        #expect(read("") == nil && read("https://") == nil)
+    }
+
+    @Test func everyRequestCarriesTheServiceToken() async throws {
+        let sent = Seen()
+        let client = NiruxCloudClient(server: Self.server.appending(path: "api"), token: Self.token) { request in
+            sent.keep(request)
+            return (Data("[]".utf8), Self.answer(200, request.url!))
+        }
+        #expect(try await client.tasks().isEmpty)
+        let request = try #require(sent.requests.first)
+        #expect(request.url?.absoluteString == "https://nirux.example.com/api/tasks")
+        #expect(request.httpMethod == "GET")
+        #expect(request.timeoutInterval == 15, "Connect says soon when the server doesn't answer")
+        #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Id") == "4f2e.access")
+        #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "s3cr3t")
+    }
+
+    /// GET /tasks as nirux-cloud's API (b1e64f8) answered it, with a status
+    /// it doesn't have yet, and a task this Nirux can't read, left out.
+    @Test func theTaskListReadsAsTheAPIWritesIt() async throws {
+        let listed = """
+        [{"id":"task_b186c8b8442a43b486655fe3a02829d5","tenantId":"ten_devtenant0001","title":"Fix the login page",\
+        "agent":"claude","workspace":{"kind":"repository","url":"https://github.com/acme/web.git",\
+        "branch":"nirux/online/fix-login"},"createdAt":"2026-11-29T00:19:01.552Z","status":"needs-you","owner":"cloud",\
+        "wanted":"mac"},{"id":"task_818d5fa22e334e50b5e213fbf7699ab5","tenantId":"ten_devtenant0001",\
+        "title":"Market study","agent":"claude","workspace":{"kind":"folder"},"createdAt":"2026-11-29T00:19:01.546Z",\
+        "status":"archived","owner":"cloud","wanted":"cloud"},\
+        {"id":"task_0000000003","title":"From a newer server","owner":"moon","wanted":"cloud"}]
+        """
+        let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(listed.utf8), Self.answer(200, $0.url!)) }
+        let tasks = try await client.tasks()
+        #expect(tasks.map(\.title) == ["Fix the login page", "Market study"])
+        #expect(tasks.first?.id == "task_b186c8b8442a43b486655fe3a02829d5")
+        #expect(tasks.first.map { [$0.owner, $0.wanted] } == [.cloud, .mac])
+    }
+
+    @Test func aRefusalSaysWhoRefused() async {
+        let answers: [(Int, String?, String, NiruxCloudClient.Failure)] = [
+            (302, AccessSignIn.signIn.absoluteString, "", .signInAsked),
+            (302, "https://nirux.example.com/cdn-cgi/access/login", "", .signInAsked),
+            (301, "https://nirux.example.com/tasks/", "", .answered(status: 301, reason: nil)),
+            (403, nil, "Forbidden", .refused),
+            (403, nil, #"{"error":"tenant suspended"}"#, .answered(status: 403, reason: "tenant suspended")),
+            (409, nil, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
+            (502, nil, "Bad gateway", .answered(status: 502, reason: nil))
+        ]
+        for (status, location, body, failure) in answers {
+            let client = NiruxCloudClient(server: Self.server, token: Self.token) {
+                (Data(body.utf8), Self.answer(status, $0.url!, headers: location.map { ["Location": $0] } ?? [:]))
+            }
+            await #expect(throws: failure) { try await client.tasks() }
+        }
+        let unreadable = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(#"{"tasks":[]}"#.utf8), Self.answer(200, $0.url!)) }
+        await #expect {
+            try await unreadable.tasks()
+        } throws: { error in
+            guard case .unreadable(let reason) = error as? NiruxCloudClient.Failure else { return false }
+            return !reason.isEmpty
+        }
+        let notHTTP = NiruxCloudClient(server: Self.server, token: Self.token) {
+            (Data("[]".utf8), URLResponse(url: $0.url!, mimeType: nil, expectedContentLength: 2, textEncodingName: nil))
+        }
+        await #expect(throws: NiruxCloudClient.Failure.notHTTP) { try await notHTTP.tasks() }
+    }
+
+    /// Access sends a token it doesn't let in to its sign-in page.
+    @Test func theNetworkNeverFollowsAccessToItsSignInPage() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccessSignIn.self]
+        let client = NiruxCloudClient(
+            server: Self.server, token: Self.token, transport: NiruxCloudClient.transport(over: URLSession(configuration: configuration))
+        )
+        await #expect(throws: NiruxCloudClient.Failure.signInAsked) { try await client.tasks() }
+    }
+
+    /// Access sets a CF_Authorization cookie for a token it lets in, which
+    /// would let the next token in whatever it is; a cached GET would too.
+    @Test func theNetworkKeepsNoCookieOrCache() {
+        let configuration = NiruxCloudClient.stateless
+        #expect(configuration.httpCookieStorage == nil && !configuration.httpShouldSetCookies)
+        #expect(configuration.urlCache == nil && configuration.urlCredentialStorage == nil)
+        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
+    }
+
+    static func answer(_ status: Int, _ url: URL, headers: [String: String] = [:]) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+    }
+}
+
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [URLRequest] = []
+
+    var requests: [URLRequest] { lock.withLock { kept } }
+    func keep(_ request: URLRequest) { lock.withLock { kept.append(request) } }
+}
+
+/// Access's answer to a token no policy lets in: a redirect to its sign-in
+/// page, which answers 200.
+private final class AccessSignIn: URLProtocol, @unchecked Sendable {
+    static let signIn = URL(string: "https://acme.cloudflareaccess.com/cdn-cgi/access/login/nirux.example.com")!
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let client else { return }
+        if url.host == Self.signIn.host {
+            client.urlProtocol(self, didReceive: NiruxCloudTests.answer(200, url), cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(self, didLoad: Data("<html>Sign in</html>".utf8))
+        } else {
+            let redirect = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": Self.signIn.absoluteString])!
+            client.urlProtocol(self, wasRedirectedTo: URLRequest(url: Self.signIn), redirectResponse: redirect)
+            client.urlProtocol(self, didReceive: redirect, cacheStoragePolicy: .notAllowed)
+        }
+        client.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}

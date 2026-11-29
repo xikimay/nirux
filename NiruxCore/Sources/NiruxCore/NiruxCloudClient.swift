@@ -1,0 +1,135 @@
+import Foundation
+
+/// The API of a nirux-cloud server, through Cloudflare Access.
+public struct NiruxCloudClient: Sendable {
+    /// Sends a request and hands back the answer as it came.
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    public let server: URL
+    private let token: NiruxCloud.ServiceToken
+    private let transport: Transport
+
+    public init(server: URL, token: NiruxCloud.ServiceToken, transport: @escaping Transport = NiruxCloudClient.network) {
+        self.server = server
+        self.token = token
+        self.transport = transport
+    }
+
+    /// The tasks this Nirux can read; one it can't (a newer server's) is left out.
+    public func tasks() async throws -> [NiruxCloud.TaskSummary] {
+        let listed: [Readable<NiruxCloud.TaskSummary>] = try await send("GET", "tasks", timeout: 15)
+        return listed.compactMap(\.value)
+    }
+
+    private func send<Answer: Decodable>(_ method: String, _ path: String, timeout: TimeInterval = 60) async throws -> Answer {
+        var request = URLRequest(url: server.appending(path: path), timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
+        request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
+        let (data, response) = try await transport(request)
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: data)
+        }
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data)
+        } catch {
+            throw Failure.unreadable(Failure.reason(error))
+        }
+    }
+
+    public enum Failure: LocalizedError, Equatable {
+        /// Access sent its sign-in page: no Service Auth policy of the
+        /// server's application lets the token in.
+        case signInAsked
+        /// Access refused the token, saying nothing the API would.
+        case refused
+        /// The API turned the request down, with its reason when it gave one.
+        case answered(status: Int, reason: String?)
+        /// Not an answer of nirux-cloud's API, and why.
+        case unreadable(String)
+        /// Something other than HTTP answered.
+        case notHTTP
+
+        init(status: Int, location: String?, body: Data) {
+            struct Reason: Decodable { let error: String }
+            let reason = (try? JSONDecoder().decode(Reason.self, from: body))?.error
+            let signIn = location.flatMap(URL.init(string:)).map {
+                $0.host?.hasSuffix(".cloudflareaccess.com") == true || $0.path.hasPrefix("/cdn-cgi/access/")
+            }
+            if (300..<400).contains(status), signIn == true {
+                self = .signInAsked
+            } else if [401, 403].contains(status), reason == nil {
+                self = .refused
+            } else {
+                self = .answered(status: status, reason: reason)
+            }
+        }
+
+        /// What didn't decode, and where.
+        static func reason(_ error: Error) -> String {
+            guard let decoding = error as? DecodingError else { return error.localizedDescription }
+            let context: DecodingError.Context
+            switch decoding {
+            case .keyNotFound(let key, let found): return "no \(key.stringValue)" + located(found.codingPath)
+            case .typeMismatch(_, let found), .valueNotFound(_, let found), .dataCorrupted(let found): context = found
+            @unknown default: return String(describing: decoding)
+            }
+            return context.debugDescription + located(context.codingPath)
+        }
+
+        private static func located(_ path: [CodingKey]) -> String {
+            path.isEmpty ? "" : " at " + path.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
+        }
+
+        public var errorDescription: String? {
+            switch self {
+            case .signInAsked:
+                "Cloudflare Access asked for a sign-in: add a Service Auth policy with this token to the server’s application."
+            case .refused:
+                "Cloudflare Access refused the service token."
+            case .answered(let status, let reason):
+                "The server answered \(status)" + (reason.map { ": \($0)." } ?? ".")
+            case .unreadable(let reason):
+                "The answer isn’t one of a nirux-cloud server (\(reason))."
+            case .notHTTP:
+                "Nirux got no HTTP answer from the server."
+            }
+        }
+    }
+
+    private struct Readable<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+    }
+
+    /// Never following a redirect: Access's sign-in page reads as a refusal,
+    /// not as the page it leads to.
+    public static func transport(over session: URLSession) -> Transport {
+        { request in try await session.data(for: request, delegate: StayOnServer()) }
+    }
+
+    /// Keeps no cookie, cache or credential: each request gets in with its
+    /// own token, never on the CF_Authorization cookie an earlier one got.
+    public static var stateless: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return configuration
+    }
+
+    public static let network = transport(over: URLSession(configuration: stateless))
+}
+
+private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}
