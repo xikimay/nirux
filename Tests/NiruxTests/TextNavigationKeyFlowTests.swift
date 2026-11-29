@@ -489,8 +489,8 @@ final class TextNavigationKeyFlowTests: XCTestCase {
             XCTAssertEqual(front.view.frame.midX, workspace.frontHost.bounds.midX, accuracy: 1)
 
             shell.focusColumnByIndex(try XCTUnwrap(workspace.frontIndex))
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: front.view, as: WKWebView.self))
-            XCTAssertIdentical(harness.window.firstResponder, webView)
+            XCTAssertIdentical(harness.window.firstResponder, UIFlowHarness.descendant(of: front.view, as: WKWebView.self))
+            let webView = try UIFlowHarness.loadedPage(of: try XCTUnwrap(front.editorColumn))
             waitForMonacoText(in: webView)
             UIFlowHarness.run(
                 "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 0", in: webView
@@ -735,8 +735,8 @@ final class TextNavigationKeyFlowTests: XCTestCase {
     /// a terminal's file link leaves it: Monaco has the keyboard.
     private func openWithKeyboard(_ path: String, line: Int, in harness: UIFlowHarness) throws -> (Int, WKWebView) {
         let (editorIndex, editor) = try addRowEditor(path, line: line, in: harness)
-        let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-        XCTAssertIdentical(harness.window.firstResponder, webView)
+        XCTAssertIdentical(harness.window.firstResponder, UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+        let webView = try UIFlowHarness.loadedPage(of: editor)
         waitForMonacoText(in: webView)
         return (editorIndex, webView)
     }
@@ -746,7 +746,7 @@ final class TextNavigationKeyFlowTests: XCTestCase {
         let (_, editor) = try addRowEditor(harness.repo + "/README.md", in: harness)
         harness.waitUntil("the editor to open README.md") { editor.activePath == harness.repo + "/README.md" }
         // A click in Monaco gives it the keyboard.
-        let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
+        let webView = try UIFlowHarness.loadedPage(of: editor)
         harness.window.makeFirstResponder(webView)
         harness.waitUntil("Monaco to take text") { webView.inputContext != nil }
         return (editor, webView)
