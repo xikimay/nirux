@@ -52,6 +52,10 @@ public enum NiruxCloud {
         }
     }
 
+    /// The longest `Session.archive` the server takes, in base64 characters
+    /// (packages/protocol's maxArchiveLength): it refuses more with 400.
+    public static let maxArchiveLength = 32 * 1024 * 1024
+
     /// A Claude conversation as it changes hands: its transcript, the
     /// project's memory files by path under the memory folder, and a folder
     /// task's files as a tar.gz in base64.

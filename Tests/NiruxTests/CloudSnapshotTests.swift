@@ -82,8 +82,13 @@ final class CloudSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
         try Data("a\n".utf8).write(to: folder.appendingPathComponent("a.txt"))
         try Data("b\n".utf8).write(to: folder.appendingPathComponent("sub/b.txt"))
+        try Data("secret.txt\nbuild/\n".utf8).write(to: folder.appendingPathComponent(".gitignore"))
+        try Data("TOKEN=1\n".utf8).write(to: folder.appendingPathComponent("secret.txt"))
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("build"), withIntermediateDirectories: true)
+        try Data("binary".utf8).write(to: folder.appendingPathComponent("build/out.bin"))
         let taken = CloudSnapshot.Taken(commit: nil, head: nil, content: try CloudSnapshot.digest(of: folder))
         let sent = try CloudSnapshot.archive(folder)
+        XCTAssertEqual(try CloudSnapshot.files(of: folder), [".gitignore", "a.txt", "sub/b.txt"], "what its .gitignore leaves out stays")
 
         // Online: a.txt changes, sub/b.txt goes, c.txt comes.
         let online = URL(fileURLWithPath: root + "/online")
@@ -101,15 +106,27 @@ final class CloudSnapshotTests: XCTestCase {
         try FileManager.default.removeItem(at: online.appendingPathComponent("sub/b.txt"))
         try Data("c\n".utf8).write(to: online.appendingPathComponent("c.txt"))
         let back = try CloudSnapshot.archive(online)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: online.appendingPathComponent("secret.txt").path), "never sent")
 
-        XCTAssertTrue(try CloudSnapshot.isUnchanged(since: taken, in: folder.path))
+        try Data("TOKEN=2\n".utf8).write(to: folder.appendingPathComponent("secret.txt"))
+        XCTAssertTrue(try CloudSnapshot.isUnchanged(since: taken, in: folder.path), "an ignored file changing here is no change")
         try CloudSnapshot.unpack(back, into: folder, taken: taken)
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8), "a, online\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("sub/b.txt").path))
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("c.txt"), encoding: .utf8), "c\n")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("secret.txt"), encoding: .utf8), "TOKEN=2\n", "ignored, so kept")
 
         XCTAssertThrowsError(try CloudSnapshot.unpack(back, into: folder, taken: taken), "the folder isn't what went online any more") {
             XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+        }
+    }
+
+    func testATooLargeFolderIsRefusedBeforeAnythingGoes() throws {
+        XCTAssertEqual(try CloudSnapshot.encoded(Data(count: 48), limit: 64).count, 64)
+        XCTAssertThrowsError(try CloudSnapshot.encoded(Data(count: 100), limit: 64)) {
+            XCTAssertEqual(
+                $0.localizedDescription, "The folder is too large to send: its archive comes to 100 bytes, and Nirux Cloud takes at most 48 bytes."
+            )
         }
     }
 
@@ -118,6 +135,9 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git")
         try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://git.example.com/acme/web.git")
+        try git(["remote", "set-url", "origin", "https://github.com/acme/web.git"], at: work)
+        try git(["config", "url.\(root)/origin.git.insteadOf", "https://github.com/acme/web.git"], at: work)
+        XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git", "this Mac's rewrite stays here")
         XCTAssertEqual(CloudSnapshot.branch(title: "Fix the login page!", taskID: "1A2B3C4D-5E6F"), "nirux/online/fix-the-login-page-1a2b3c4d")
     }
 

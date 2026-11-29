@@ -31,10 +31,10 @@ Once a server is set, the menu of a task whose worker is Claude Code (right-clic
 Send Online first checks that the server answers. It then asks before anything leaves your Mac, and names what goes where:
 
 - **Code, for a task in a repository:** the commits not yet on `origin`, plus every change that git doesn't ignore as one more commit, pushed to `origin` on a hidden branch `nirux/online/<task>`. Anyone who can read that repository can read this branch, and workflows that run on any push start for it. Your branch, index and files stay as they are, and what git ignores (`.env`, build output, credentials) never leaves. `origin` must be on GitHub or use https, so the server can clone it.
-- **Files, for a task without a repository:** the task's folder, as an archive sent to the server.
+- **Files, for a task without a repository:** the task's folder, as an archive sent to the server. What a `.gitignore` in the folder leaves out (and your own git excludes) stays on the Mac, as for a repository. The confirmation gives the archive's size.
 - **Conversation:** the Claude conversation, and Claude's memory notes for the project, sent to the server.
 
-Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. The archive, the conversation and the notes together can't exceed 90 MB, because Cloudflare accepts at most 100 MB in one request (Free and Pro plans). Past that, Send Online refuses and the task stays here. GitHub refuses any file over 100 MB in a push: the push then fails, and the task runs here again.
+Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. A folder's archive can't exceed 24 MB, because the server takes at most 32 MiB of it in base64. The archive, the conversation and the notes together, as sent, can't exceed 90 MB, because Cloudflare accepts at most 100 MB in one request (Free and Pro plans). Past either limit, Send Online refuses before anything leaves your Mac, says the size and the limit, and the task stays here. GitHub refuses any file over 100 MB in a push: the push then fails, and the task runs here again.
 
 If anything fails after Claude stops (the push, the server, the network), Claude resumes here on the same conversation, with your files as they were. While the task is online, its row says "Online · runs on <server>", and Nirux doesn't restart its Claude here, even after a relaunch.
 

@@ -97,10 +97,12 @@ extension NiruxShellView {
             do {
                 let known = Set(try await client.tasks().map(\.id))
                 let origin = isFolder ? nil : try await Self.detached { try CloudSnapshot.originURL(in: cwd) }
-                try await Self.detached {
-                    try CloudTask.checkSize(Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory).task)
+                let archived = try await Self.detached { () throws -> Int? in
+                    let parcel = try Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory).task
+                    try CloudTask.checkSize(parcel)
+                    return parcel.session.archive.map { $0.utf8.count / 4 * 3 }
                 }
-                guard confirmSendOnline(task, worker: worker, server: client.server, origin: origin) else { return }
+                guard confirmSendOnline(task, worker: worker, server: client.server, origin: origin, archived: archived) else { return }
                 guard case .success(let current) = cloudWorker(task), current.column === worker.column, current.foreground == worker.foreground
                 else { return showToast("The task’s Claude moved on meanwhile. Nothing was sent.", tone: .error) }
                 guard await restartWorker(worker, of: task, running: Self.onlineNotice(client.server)) else {
@@ -188,16 +190,16 @@ extension NiruxShellView {
 
     // MARK: - Steps
 
-    private func confirmSendOnline(_ task: WorkspaceState, worker: CloudWorker, server: URL, origin: String?) -> Bool {
+    /// `archived`: the folder's archive size, for a task without a repository.
+    private func confirmSendOnline(_ task: WorkspaceState, worker: CloudWorker, server: URL, origin: String?, archived: Int?) -> Bool {
         let place = CloudSettingsPane.name(server)
-        let size = ByteCountFormatter.string(
-            fromByteCount: Int64((try? worker.transcript.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), countStyle: .file
-        )
+        let bytes = { (count: Int) in ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file) }
+        let size = bytes((try? worker.transcript.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         let code = origin.map { origin in
             "Its code: the commits not on origin yet and every change git doesn’t ignore, pushed to \(origin) as the hidden branch "
                 + "\(CloudSnapshot.branch(title: task.title, taskID: task.id)). Anyone who can read that repository can read the branch; "
                 + "Nirux deletes it once the task is back."
-        } ?? "Its folder, \(task.cwd), as an archive, to \(place)."
+        } ?? "Its folder, \(task.cwd): every file but those a .gitignore leaves out, as an archive (\(bytes(archived ?? 0))), to \(place)."
         let alert = NSAlert()
         alert.messageText = "Send “\(task.title)” online?"
         alert.informativeText = [
@@ -219,7 +221,7 @@ extension NiruxShellView {
         let folder = URL(fileURLWithPath: cwd)
         let session = NiruxCloud.Session(
             id: worker.sessionID, transcript: try String(contentsOf: worker.transcript, encoding: .utf8), memory: notes,
-            archive: origin == nil ? try CloudSnapshot.archive(folder).base64EncodedString() : nil
+            archive: origin == nil ? try CloudSnapshot.encoded(CloudSnapshot.archive(folder)) : nil
         )
         let branch = CloudSnapshot.branch(title: title, taskID: worker.uuid)
         let workspace: NiruxCloud.Workspace = origin.map { .repository(url: $0, branch: branch) } ?? .folder

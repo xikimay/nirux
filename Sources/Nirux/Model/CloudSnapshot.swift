@@ -38,7 +38,8 @@ enum CloudSnapshot {
 
     /// origin as an https URL the server can clone, without credentials.
     static func originURL(in cwd: String) throws -> String {
-        let remote = try git(["remote", "get-url", "origin"], in: cwd)
+        // As configured: an insteadOf rewrite is this Mac's own.
+        let remote = try git(["config", "--get", "remote.origin.url"], in: cwd)
         if let repository = GitHubRepository.gitHubOwnerAndName(remoteURL: remote) {
             return "https://github.com/\(repository).git"
         }
@@ -105,30 +106,58 @@ enum CloudSnapshot {
 
     // MARK: - Folder
 
-    /// The folder as a tar.gz, its files' Mac metadata left out.
+    /// The folder's files that travel, by relative path: every file but
+    /// those its .gitignore files (and the user's own excludes) leave out,
+    /// as for a repository. Git reads them through a git folder of its own:
+    /// the task's folder has none.
+    static func files(of folder: URL) throws -> [String] {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-git-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try git(["init", "--quiet", scratch.path], in: folder.path)
+        let listed = try run(
+            "/usr/bin/git",
+            ["--git-dir", scratch.appendingPathComponent(".git").path, "--work-tree", folder.path, "ls-files", "-z", "--others", "--exclude-standard"],
+            in: folder.path, environment: ["GIT_TERMINAL_PROMPT": "0"]
+        )
+        return String(decoding: listed, as: UTF8.self).split(separator: "\0").map(String.init).filter { !$0.hasSuffix("/") }.sorted()
+    }
+
+    /// The folder's travelling files as a tar.gz, their Mac metadata left out.
     static func archive(_ folder: URL) throws -> Data {
-        try run("/usr/bin/tar", ["-czf", "-", "--no-mac-metadata", "-C", folder.path, "."], in: folder.path)
+        let list = try files(of: folder).joined(separator: "\0")
+        return try run(
+            "/usr/bin/tar", ["-czf", "-", "--no-mac-metadata", "-C", folder.path, "--null", "-T", "-"], in: folder.path, input: Data(list.utf8)
+        )
+    }
+
+    /// The archive as it goes, in base64, refused past `limit` characters,
+    /// before anything is sent.
+    static func encoded(_ archive: Data, limit: Int = NiruxCloud.maxArchiveLength) throws -> String {
+        let encoded = archive.base64EncodedString()
+        guard encoded.utf8.count > limit else { return encoded }
+        let size = { (bytes: Int) in ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+        throw Failure("The folder is too large to send: its archive comes to \(size(archive.count)), and Nirux Cloud takes at most \(size(limit / 4 * 3)).")
     }
 
     /// Puts the folder back as `archive` holds it, which must still be what
-    /// went online here: files deleted online go.
+    /// went online here: files deleted online go, ignored ones stay.
     static func unpack(_ archive: Data, into folder: URL, taken: Taken) throws {
         guard try digest(of: folder) == taken.content else { throw changedHere }
         let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: unpacked) }
         try run("/usr/bin/tar", ["-xzf", "-", "-C", unpacked.path], in: unpacked.path, input: archive)
-        let kept = Set(try files(in: unpacked))
-        for gone in try files(in: folder) where !kept.contains(gone) {
+        let kept = Set(try regularFiles(in: unpacked))
+        for gone in try files(of: folder) where !kept.contains(gone) {
             try FileManager.default.removeItem(at: folder.appendingPathComponent(gone))
         }
         try run("/usr/bin/ditto", [unpacked.path, folder.path], in: folder.path)
     }
 
-    /// SHA-256 over every file's path and contents, in path order.
+    /// SHA-256 over every travelling file's path and contents, in path order.
     static func digest(of folder: URL) throws -> String {
         var hash = SHA256()
-        for path in try files(in: folder).sorted() {
+        for path in try files(of: folder) {
             hash.update(data: Data((path + "\0").utf8))
             hash.update(data: try Data(contentsOf: folder.appendingPathComponent(path), options: .mappedIfSafe))
         }
@@ -136,7 +165,7 @@ enum CloudSnapshot {
     }
 
     /// Regular files under `folder`, by relative path.
-    private static func files(in folder: URL) throws -> [String] {
+    private static func regularFiles(in folder: URL) throws -> [String] {
         let base = folder.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         guard let walk = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isRegularFileKey]) else {
             throw Failure("Nirux couldn’t read the task’s folder.")
