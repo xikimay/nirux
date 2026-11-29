@@ -272,7 +272,8 @@ extension NiruxShellView {
                 handoverPrompt: handoverPrompt
             )
         case .grok(let resume, let model):
-            return Self.grokCommand(executablePath: executablePath, resume: resume, model: model, handoverPrompt: handoverPrompt)
+            let path = executablePath ?? sideEffects.taskExecutable(.grok, column?.launchEnvironment ?? [:])
+            return Self.grokCommand(executablePath: path, resume: resume, model: model, handoverPrompt: handoverPrompt)
         case .agy(let resume, let mode, let model):
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
@@ -288,11 +289,12 @@ extension NiruxShellView {
               let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
         // A new agy says which conversation it runs through Nirux's hook.
         if agent == .agy { AgentHookInstaller.installAgyHooksIfInstalling() }
-        let command = agentCommand(launch, in: workspace, launchDirectory: workspace.focusedWorkingDirectory)
-        workspace.addColumn()
+        let directory = workspace.focusedWorkingDirectory
+        workspace.addColumn(cwd: directory)
         relayout(animated: false)
         updateSidebar()
         if let col = workspace.columns[safe: workspace.focusedIndex] {
+            let command = agentCommand(launch, in: workspace, column: col, launchDirectory: directory)
             sideEffects.launchAgent(col, command)
         }
         focusActiveTerminal(in: window)

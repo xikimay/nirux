@@ -226,7 +226,9 @@ final class UIFlowHarness {
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
         shell.sideEffects.homeDirectory = { [home] in home }
-        shell.sideEffects.taskExecutable = { [root] agent, _ in try? Self.installArgumentRecorder(for: agent, in: root) }
+        shell.sideEffects.taskExecutable = { [root] agent, _ in
+            agent == .grok ? nil : try? Self.installArgumentRecorder(for: agent, in: root)
+        }
         shell.sideEffects.listTaskModels = { _, _ in [] }
         // Never UNUserNotificationCenter in xctest.
         shell.sideEffects.notifySetupFailure = { [weak self] workspaceID, _ in self?.setupFailures.append(workspaceID) }

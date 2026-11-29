@@ -1,4 +1,5 @@
 import Foundation
+@testable import Nirux
 
 /// A `cat` under an agent's name, for tests that type into a real terminal:
 /// what it is sent goes to a file the test reads, byte by byte. The
@@ -50,5 +51,35 @@ struct AgentStandIn {
     func remove() {
         try? FileManager.default.removeItem(at: received)
         release()
+    }
+}
+
+struct GrokStandIn {
+    let home: URL
+
+    init(in root: String) {
+        home = URL(fileURLWithPath: root).appendingPathComponent("worker's home")
+    }
+
+    var environment: [SpaceDefaults.EnvironmentVariable] {
+        [.init(name: "HOME", value: home.path), .init(name: "PATH", value: "/usr/bin:/bin")]
+    }
+
+    private var received: URL { home.appendingPathComponent("arguments") }
+    func arguments() throws -> [String] {
+        try Data(contentsOf: received).split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    @MainActor func install() throws {
+        let bin = home.appendingPathComponent(".grok/bin")
+        let executable = bin.appendingPathComponent("grok")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let script = """
+        #!/bin/zsh
+        for arg do printf '%s\\0' "$arg"; done > \(NiruxShellView.shellQuotedArgument(received.path))
+        exec -a grok /bin/cat > /dev/null
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     }
 }

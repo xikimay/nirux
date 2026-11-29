@@ -36,6 +36,30 @@ final class GrokCLITests: XCTestCase {
         XCTAssertEqual(try resolve([row(pid: 124)]), [])
     }
 
+    @MainActor func testRestorePassesTheSavedSessionIDToGrokOutsidePATH() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let grok = GrokStandIn(in: harness.root)
+            try grok.install()
+            let space = try NewTaskFlowTests.anchoredSpace(harness)
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
+            shell.sideEffects.taskExecutable = ShellSideEffects().taskExecutable
+            shell.sideEffects.startRestoredAgent = ShellSideEffects().startRestoredAgent
+            let session = UUID().uuidString.lowercased()
+            let column = PersistedColumn(widthPreset: 1, cwd: harness.repo, columnType: .grok, webViewURL: nil,
+                                         claudeLaunchMode: nil, codexLaunchMode: nil, agentModel: "test-model", grokSessionID: session)
+            var state = shell.persistedState()
+            let index = try XCTUnwrap(state.workspaces.firstIndex { $0.profileID == space.id })
+            state.workspaces[index].columns = [column]
+            XCTAssertTrue(Persistence.save(state))
+            shell.restoreState()
+            _ = shell.resumeAllDeferredAgents()
+            harness.waitUntil("the installed Grok received the saved UUID and model") {
+                (try? grok.arguments()) == ["--resume", session, "--model", "test-model"]
+            }
+        }
+    }
+
     @MainActor func testSavedGrokColumnsResumeOnlyUniqueExactIDs() throws {
         try UIFlowHarness.run { harness in
             let id = UUID().uuidString.lowercased()

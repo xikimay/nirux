@@ -159,17 +159,27 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
     func testGrokBuildStartsFromTheNewTaskSheet() throws {
         try UIFlowHarness.run { harness in
-            _ = try Self.anchoredSpace(harness)
+            let space = try Self.anchoredSpace(harness)
+            let grok = GrokStandIn(in: harness.root)
+            try grok.install()
+            let shell = harness.shell
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
+            shell.sideEffects.taskExecutable = ShellSideEffects().taskExecutable
+            shell.sideEffects.launchAgent = ShellSideEffects().launchAgent
             let sheet = try openSheet(harness)
             select("Grok Build", in: sheet.agentPopup)
             describe("Check Grok handover", in: sheet)
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the Grok task launch") { !harness.agentLaunches.isEmpty }
-            let command = try XCTUnwrap(harness.agentLaunches.last)
-            XCTAssertTrue(command.hasPrefix("command grok -- 'Read .grok-handover.md"), command)
+            harness.waitUntil("Grok received the new task prompt") { (try? grok.arguments())?.count == 2 }
+            let arguments = try grok.arguments()
+            XCTAssertEqual(arguments.first, "--")
+            XCTAssertTrue(arguments.last?.hasPrefix("Read .grok-handover.md") == true)
             let task = try XCTUnwrap(harness.shell.activeWorkspace)
             let handover = try String(contentsOfFile: task.cwd + "/.grok-handover.md", encoding: .utf8)
             XCTAssertTrue(handover.contains("Check Grok handover"))
+
+            shell.openAgent(.grok)
+            harness.waitUntil("Open Grok Build launched the CLI with no arguments") { (try? grok.arguments()) == [] }
         }
     }
 
