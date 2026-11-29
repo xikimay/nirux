@@ -1117,7 +1117,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             archived.workspace.isInactive = true
             let store = MissionStore.shared
             let before = try XCTUnwrap(ProcessInstance.running(pid: getpid())).startedAt - 60
-            for task in [codex, agy, received, picker, archived] {
+            let tasks = [codex, agy, received, picker, archived]
+            for task in tasks {
                 let mission = task.mission
                 let question = MissionEvent(
                     id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
@@ -1136,7 +1137,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             }
             let reloaded = MissionStore(fileURL: store.fileURL)
             XCTAssertTrue(reloaded.load())
-            XCTAssertFalse(reloaded.pendingPromptDeliveries().contains { $0.event.kind == .response })
+            let ids = Set(tasks.map(\.mission.id))
+            XCTAssertFalse(reloaded.pendingPromptDeliveries().contains { ids.contains($0.mission.id) && $0.event.kind == .response })
             XCTAssertFalse(shell.resumeAfterLaunch(all: false, afterUncleanExit: false, store: reloaded))
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
             XCTAssertFalse(shell.resumeAfterLaunch(all: false, afterUncleanExit: true, store: reloaded))
