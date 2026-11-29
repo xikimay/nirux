@@ -29,7 +29,8 @@ extension NiruxShellView {
     /// the caller resumes several.
     @discardableResult
     func resumeDeferredAgent(
-        _ column: ColumnState, in workspace: WorkspaceState, liveSessions: [String]? = nil, settingsFiles: [String: String]? = nil
+        _ column: ColumnState, in workspace: WorkspaceState, liveSessions: [String]? = nil, settingsFiles: [String: String]? = nil,
+        store: MissionStore = .shared
     ) -> Bool {
         guard workspace.columns.contains(where: { $0 === column }), var launch = column.deferredAgent?.launch else { return false }
         if case .codex(let resume, nil, let model) = launch {
@@ -53,12 +54,13 @@ extension NiruxShellView {
             launch = .codex(resume: resume, mode: mode, model: model)
             column.restoredColumn?.codexLaunchMode = mode
         }
+        launch = launch.openingElsewhere(liveSessions ?? Self.liveSessionIDs(in: workspaces))
+        if launch.sessionID != nil, launch.agent == .codex || launch.agent == .agy,
+           let missionID = workspace.missionID, let uuid = column.agentUUID,
+           !store.prepareAnswersForResume(missionID: missionID, agentUUID: uuid) { return false }
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
-        let command = resumeLaunchCommand(
-            launch.openingElsewhere(liveSessions ?? Self.liveSessionIDs(in: workspaces)), in: workspace, column: column,
-            settingsFiles: settingsFiles
-        )
+        let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
         sideEffects.startRestoredAgent(column, command)
         scheduleMetadataRefresh()
         return true
@@ -151,10 +153,12 @@ extension NiruxShellView {
     func resumeAfterLaunch(
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
     ) -> Bool {
-        let waiting = afterUncleanExit && store.ensureLoaded() ? RelaunchResume.waitingAgents(store.pendingPromptDeliveries()) : []
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        let waiting = afterUncleanExit && store.ensureLoaded()
+            ? agentsWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
         var spaceResumes: [String: Bool] = [:]
         var continuing: [LeadNotice] = []
-        let resumed = resumeDeferredAgents { column, workspace in
+        let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
                 spaceResumes[workspace.profileID] = value
@@ -180,16 +184,82 @@ extension NiruxShellView {
         return resumed
     }
 
+    private func agentsWaitingAfterRelaunch(store: MissionStore, liveSessions: [String], now: TimeInterval) -> Set<String> {
+        let handoffs = Self.currentMissionHandoffsEnabled()
+        let pending = store.pendingPromptDeliveries(now: now, includingBlockingAnswers: true).filter { delivery in
+            let mission = delivery.mission
+            guard delivery.event.kind == .response, mission.childAgent == .codex || mission.childAgent == .agy else { return true }
+            guard mission.isCarried(handoffsEnabled: handoffs), let end = missionEnd(mission, parent: false),
+                  end.workspace.missionID == mission.id, !end.workspace.isClosing, !end.workspace.isInactive,
+                  let launch = end.column?.deferredAgent?.launch, launch.agent == mission.childAgent else { return false }
+            return launch.sessionID != nil && launch.openingElsewhere(liveSessions) == launch
+        }
+        return RelaunchResume.waitingAgents(pending)
+    }
+
+    /// What a Mission message did to the agent it is for, one resting since
+    /// Nirux restarted.
+    enum RestingRecipient: Equatable {
+        case resumed(CodingAgent)
+        /// Left at rest, and why, in its sender's words.
+        case rests(CodingAgent, because: String)
+    }
+
+    /// A tell or an answer for a task's agent resting since Nirux restarted
+    /// resumes that agent alone, in its conversation, as its row's Resume
+    /// does (12 agents take tens of GB): `RelaunchResume`'s "one a Mission
+    /// message waits for", for messages that come later. Not in an archived
+    /// task, nor in a space whose "Resume work after a relaunch" is off, nor
+    /// when Resume would ask the user or might open another conversation.
+    /// Nil for an agent that doesn't rest.
+    @discardableResult
+    func resumeRestingRecipient(of delivery: MissionStore.AcceptedEvent) -> RestingRecipient? {
+        // One from before this launch (replayed at start) is RelaunchResume's to weigh.
+        guard !Self.goesToParent(delivery.event),
+              delivery.event.timestamp >= ProcessInstance.running(pid: getpid())?.startedAt ?? 0,
+              let end = missionEnd(delivery.mission, parent: false), !end.workspace.isClosing, !resumingTasks.contains(end.workspace.id),
+              let column = end.column, let launch = column.deferredAgent?.launch
+        else { return nil }
+        let workspace = end.workspace
+        let rests = { (why: String) in RestingRecipient.rests(launch.agent, because: why) }
+        if workspace.isInactive { return rests("its task is archived") }
+        guard SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch else {
+            return rests("“Resume work after a relaunch” is off in its space")
+        }
+        if needsCodexModeConfirmation(column, in: workspace) { return rests("its launch mode is the user's to choose") }
+        guard launch.sessionID != nil else { return rests("Nirux has no record of its conversation, so Resume could open another") }
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        guard launch.openingElsewhere(liveSessions) == launch else { return rests("another terminal runs its conversation") }
+        guard resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions) else {
+            return rests("Nirux couldn’t prepare the Mission’s answers for its resumed prompt")
+        }
+        updateSidebar()
+        return .resumed(launch.agent)
+    }
+
+    /// The sentence a sender's answer starts with.
+    static func restingText(_ resting: RestingRecipient, title: String) -> String {
+        switch resting {
+        case .resumed(let agent):
+            "“\(title)”’s \(agent.productName) was resting since Nirux restarted: Nirux resumed it in its conversation. "
+        case .rests(let agent, let why):
+            "“\(title)”’s \(agent.productName) rests since Nirux restarted, and Nirux leaves it so (\(why)): "
+                + "the user resumes it from its row. "
+        }
+    }
+
     /// The deferred agents `include` takes, but a Codex whose launch mode
     /// would ask first.
-    private func resumeDeferredAgents(where include: (ColumnState, WorkspaceState) -> Bool) -> Bool {
+    private func resumeDeferredAgents(
+        liveSessions: [String]? = nil, store: MissionStore = .shared, where include: (ColumnState, WorkspaceState) -> Bool
+    ) -> Bool {
         var resumed = false
-        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        let liveSessions = liveSessions ?? Self.liveSessionIDs(in: workspaces)
         let settingsFiles = claudeSpaceSettingsFiles(for: workspaces.filter { $0.columns.contains(where: \.isAwaitingResume) })
         for workspace in workspaces {
             for column in workspace.columns where column.isAwaitingResume && !needsCodexModeConfirmation(column, in: workspace)
                 && include(column, workspace) {
-                resumed = resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions, settingsFiles: settingsFiles) || resumed
+                resumed = resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions, settingsFiles: settingsFiles, store: store) || resumed
             }
         }
         if resumed { updateSidebar() }
