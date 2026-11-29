@@ -333,6 +333,69 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "unfolded to write in it")
     }
 
+    /// A to-do, a Lead line, a planned session and their steps take a right-click, as a feature's row does: Make It a
+    /// Task… on a to-do, a Lead line or a step (a planned session has its Start), Delete on all.
+    func testALinesMenuMakesItATaskOrDeletesIt() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "p1", kind: .step, title: "Ask for the quote", by: .user, at: 1, isForUser: true), to: .under("t1"))
+        try plan.add(Plan.Line(id: "s9", kind: .session, title: "Embed the fonts", by: .lead, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "p2", kind: .step, title: "Find the number", by: .user, at: 1, isForUser: true), to: .under("t1"))
+        try plan.check("p2", by: .user, at: 2)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        sidebar.layoutSubtreeIfNeeded()
+        var started: [String] = []
+        var deleted: [String] = []
+        sidebar.onStartTaskFromLine = { started.append($0) }
+        sidebar.onDeletePlanLine = { deleted.append($0) }
+        func items(at region: (SidebarHitRegion) -> Bool) throws -> [String] {
+            let area = try XCTUnwrap(sidebar.hitAreas.first { region($0.region) })
+            let point = sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil)
+            let click = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            return try XCTUnwrap(sidebar.menu(for: click)).items.map(\.title)
+        }
+        for id in ["t1", "p1", "l2"] {
+            XCTAssertEqual(try items { if case .planLine(id) = $0 { true } else { false } }, ["Make It a Task…", "Delete"], id)
+        }
+        XCTAssertEqual(try items { if case .planLine("s9") = $0 { true } else { false } }, ["Delete"])
+        XCTAssertEqual(try items { if case .planStart("s9") = $0 { true } else { false } }, ["Delete"], "on its Start too")
+        XCTAssertEqual(try items { if case .planCheck("t1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "on its box too")
+        XCTAssertEqual(try items { if case .planLine("p2") = $0 { true } else { false } }, ["Delete"], "a checked step takes no task")
+        XCTAssertEqual(try items { if case .featureFold("f1") = $0 { true } else { false } }, ["Delete"])
+        let menu = try XCTUnwrap(sidebar.planLineMenu("t1"))
+        menu.performActionForItem(at: 0)
+        menu.performActionForItem(at: 1)
+        XCTAssertEqual(started, ["t1"])
+        XCTAssertEqual(deleted, ["t1"])
+
+        var selected = WorkspaceInfo(
+            id: "checkout", index: 1, title: "Checkout", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
+            focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: true, columns: [],
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        selected.planSteps = [SidebarPlanStep(title: "Check the render", isDone: false, isForUser: true, id: "u1")]
+        sidebar.update(profiles: [], workspaces: rows.map { $0.id == "checkout" ? selected : $0 })
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(try items { if case .planCheck("u1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "a task's own step keeps its task's menu")
+    }
+
+    /// Delete names what goes with the line besides it: the Lead's proposals under it, the sessions waiting for it.
+    func testDeleteNamesWhatGoesWithTheLine() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
+        try plan.propose(Plan.Line(id: "q", kind: .step, title: "Ask for the quote", by: .lead, at: 1), to: .under("t"))
+        try plan.add(Plan.Line(id: "s", kind: .session, title: "Print the flyers", by: .lead, at: 1, after: "t"), to: .top)
+        let taken = try XCTUnwrap(plan.removal(of: "t"))
+        XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
+    }
+
     /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the
     /// user's step in a session under a to-do. Without a Lead row, the Lead's lines end Tasks.
     func testAFoldedFeatureCountsWhatWaitsAtAnyDepthAndLeadLinesStayWithoutALead() throws {
@@ -374,7 +437,7 @@ final class SidebarPlanTests: XCTestCase {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
         var started: [String] = []
-        sidebar.onStartPlanned = { started.append($0) }
+        sidebar.onStartTaskFromLine = { started.append($0) }
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
         XCTAssertTrue(labels(sidebar).map(\.text).contains("After “Choose the offers” · "))
