@@ -14,6 +14,7 @@
 | [Terminal appearance](terminal-appearance.md) | Which Ghostty settings the terminals follow |
 | [Keyboard shortcuts](keyboard-shortcuts.md) | Nirux's shortcuts and command palette actions |
 | [URL scheme](url-scheme.md) | `nirux://` links, for scripts and skills |
+| [Nirux Cloud](nirux-cloud.md) | Connecting a nirux-cloud server, and what leaves your Mac |
 
 ## Working on Nirux
 

@@ -3,7 +3,8 @@ import AppKit
 // MARK: - Settings window
 
 /// Nirux's panes of the Settings window (`SettingsWindow`): General,
-/// Appearance, Agents, Notifications. Every control applies at once — no Save or Cancel. Each
+/// Appearance, Agents, Notifications, Nirux Cloud. Every control applies at
+/// once — no Save or Cancel — except Nirux Cloud's, which Connect saves. Each
 /// change writes only its own setting, so opening Settings, or touching one
 /// control, never saves another value nobody chose. A failed write puts the
 /// control back.
@@ -42,7 +43,8 @@ extension NiruxApp {
             SettingsWindow.AppPane(id: "general", title: "General", symbol: "gearshape", view: generalPane()),
             SettingsWindow.AppPane(id: "appearance", title: "Appearance", symbol: "circle.lefthalf.filled", view: appearancePane()),
             SettingsWindow.AppPane(id: "agents", title: "Agents", symbol: "sparkles", view: agentsPane()),
-            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane())
+            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane()),
+            SettingsWindow.AppPane(id: "cloud", title: "Nirux Cloud", symbol: "cloud", view: cloudPane())
         ]
     }
 
@@ -496,6 +498,25 @@ extension NiruxApp {
         }
     }
 
+    private func cloudPane() -> NSView {
+        let pane = CloudSettingsPane(
+            keychain: cloudTokens,
+            readServer: NiruxShellView.currentCloudServer,
+            writeServer: { [weak self] server in
+                Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+            },
+            listTasks: listCloudTasks,
+            openPage: { [weak self] server in
+                if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
+            },
+            lastCheck: { [weak self] in self?.cloudCheck },
+            noteCheck: { [weak self] in self?.cloudCheck = $0 }
+        )
+        pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        settingsCloudPane = pane
+        return pane.view
+    }
+
     // MARK: - Applying a change
 
     /// Writes one setting at once. A failed write puts the control back and
@@ -843,6 +864,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil
         settingsKeepAwakeCheckbox = nil
         settingsAnimationsCheckbox = nil

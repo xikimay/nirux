@@ -13,7 +13,7 @@ Standard macOS shortcuts (copy, paste, quit) work as usual and are not listed. M
 | `Ctrl+Cmd+B` | Board of the current space |
 | `Ctrl+Cmd+L` | The space's Lead |
 | `Ctrl+Cmd+S` | Collapse or expand the sidebar |
-| `Cmd+,` | Settings: Nirux's panes (General, Appearance, Agents, Notifications), then the space's. A change applies at once |
+| `Cmd+,` | Settings: Nirux's panes (General, Appearance, Agents, Notifications, Nirux Cloud), then the space's. A change applies at once, except in Nirux Cloud, which Connect saves |
 | `Ctrl+Cmd+F` | Enter or leave full screen |
 | `Cmd+M` | Minimize the window |
 
@@ -87,7 +87,7 @@ Open the palette with `Cmd+P` and type a few letters of an action:
 
 - **Agents:** Open Claude Code, Open Codex, Open Antigravity, Next Waiting Agent, Resume All Agents, Install Agent Skills
 - **Tasks and workspaces:** New…, Open Worktree, Clean Up Merged Worktrees…, Rename Workspace, Session History…, Space Memory…
-- **Columns:** New Terminal, Open Editor, Open Browser, Open Board, Review Branch, Resize Column (Cycle Width)
+- **Columns:** New Terminal, Open Editor, Open Browser, Open Board, Review Branch, Resize Column (Cycle Width), Open Nirux Cloud (listed once Settings › Nirux Cloud has a server)
 - **Search:** Search Workspace, Search Everywhere
 - **Editor and browser:** Toggle Editor Diff, Toggle Web Inspector, Import Browser Cookies (listed when a Chrome, Brave, Arc or Edge profile is found)
 - **Window:** Show/Hide Sidebar, Show/Hide Archived, Show Getting Started, Open Settings
