@@ -56,7 +56,9 @@ extension Plan {
     /// A session made from a step keeps its place in the feature. A referenced completion stays addressable
     /// on disk for the waiting session or proposal, even after the sidebar stops showing it.
     fileprivate func rollover(on day: Day) -> (reading: DayReading, history: [Store.HistoryEntry]) {
-        var references = Set(lines.flattened.compactMap(\.after))
+        let all = lines.flattened
+        let awaited = Set(all.lazy.filter { $0.isPlanned && !$0.isChecked }.compactMap(\.after))
+        var references = Set(all.compactMap(\.after))
         for proposal in proposals {
             if case .under(let parent) = proposal.place { references.insert(parent) }
             if let after = proposal.line.after { references.insert(after) }
@@ -77,7 +79,10 @@ extension Plan {
                     continue
                 }
                 guard (line.kind == .todo || line.kind == .lead), let checked = line.checkedAt, checked < day.start,
-                      line.children.allSatisfy({ $0.kind == .session || ($0.kind == .step && $0.children.isEmpty) })
+                      line.children.allSatisfy({ child in
+                          child.kind == .session || (child.kind == .step && child.children.isEmpty
+                              && (child.isChecked || !awaited.contains(child.id)))
+                      })
                 else {
                     saved.append(line)
                     active.append(line)

@@ -196,6 +196,8 @@ with `sort_proposals`.
 The day starts at 04:00 local time. On the first refresh of the new day,
 checked to-dos and Lead lines appear under a folded “Done Yesterday · N” at
 the end of Tasks. Unfolding it shows each line with its feature and steps.
+A checked line stays in place while a planned session waits for one of its
+unchecked steps. Checking the step releases the session as usual.
 A session under a completed line keeps its place in the feature or loose list.
 
 The following morning, Nirux writes those lines to the space’s private
