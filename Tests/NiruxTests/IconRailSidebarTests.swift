@@ -388,7 +388,7 @@ final class IconRailSidebarTests: XCTestCase {
         var selected: Int?
         var opened: [String] = []
         func card() throws -> TaskPreviewCard {
-            waitUntil("the task preview appears", timeout: 3) { sidebar.taskPreview.card != nil }
+            waitUntil("the task preview appears") { sidebar.taskPreview.card != nil }
             return try XCTUnwrap(sidebar.taskPreview.card)
         }
         func press(_ title: String, in preview: TaskPreviewCard) throws {
