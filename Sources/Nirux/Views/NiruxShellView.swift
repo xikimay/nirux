@@ -488,6 +488,10 @@ final class NiruxShellView: NSView {
             guard let self else { return }
             deletePlanLine(id, inSpace: activeProfileID)
         }
+        sidebar.onMovePlanItem = { [weak self] item, place, after in
+            guard let self else { return false }
+            return movePlanItem(item, to: place, after: after, inSpace: activeProfileID)
+        }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
         sidebar.onShowHistory = { [weak self] in self?.showSessionHistory() }

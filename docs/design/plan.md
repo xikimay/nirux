@@ -98,7 +98,7 @@ Lead lines ("Lead") and its planned sessions. Then come the tasks in
 no feature, as before, then the loose to-dos and planned sessions. Sessions
 under a to-do, a Lead line or a session list with their feature. The Lead's
 lines outside any feature sit under its row, or end Tasks while the space has
-no Lead. A task in a feature leaves its own place, and doesn't drag. A folded
+no Lead. A task in a feature leaves its own place. A folded
 feature keeps the tasks asking the user or on screen, with their sub-tasks,
 and says how many of its lines wait for the user: its to-dos, its tasks and
 sub-tasks asking, an agent stopped at the user's step (amber while one of
@@ -129,7 +129,17 @@ and on a planned session or a feature, takes the line with what is under it;
 when that is more than the line (lines under it, the Lead's proposals there,
 sessions waiting for it), it asks first and names them. A task under it keeps
 its row: only its line leaves the plan. A line a task is being started from
-can't go until the task is open. Moving lines comes next.
+can't go until the task is open.
+
+A press on a to-do, a Lead line, a planned session or a task's row drags it
+with what is listed under it, and a line shows where it goes: first in a
+feature or after one of its lines, among the loose lines for a line, among
+the tasks for a task. A task dropped in a feature takes its line there (one
+made for it when it has none); dropped among the tasks, it leaves the feature
+and takes its place in their order. At a feature's end, the pointer's side
+of its indent says whether the drop goes in the feature or after it. A drag
+let go over its own row stays; steps don't drag, archived tasks keep their
+own reorder, and a press that doesn't drag clicks the task as before.
 
 A task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in

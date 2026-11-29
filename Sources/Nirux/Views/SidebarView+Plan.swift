@@ -107,9 +107,12 @@ extension SidebarView {
         }
     }
 
-    func buildPlanRows(_ rows: [PlanRow], yOffset: CGFloat) -> CGFloat {
+    /// The rows built from `yOffset` down: where they end, and each one's frame.
+    func buildPlanRows(_ rows: [PlanRow], yOffset: CGFloat) -> (bottomY: CGFloat, frames: [NSRect]) {
         var currentY = yOffset
+        var frames: [NSRect] = []
         for row in rows {
+            let top = currentY
             switch row {
             case .workspace(let info):
                 currentY = buildWorkspaceSection(workspace: info, yOffset: currentY)
@@ -129,8 +132,10 @@ extension SidebarView {
             case .composer(let composer, let inFeature):
                 currentY = placePlanField(composer, inFeature: inFeature, top: currentY)
             }
+            let inset = SidebarExpandedMetrics.workspaceInsetX
+            frames.append(NSRect(x: inset, y: currentY, width: listWidth - inset * 2, height: top - currentY))
             currentY -= SidebarExpandedMetrics.workspaceGap
         }
-        return currentY
+        return (currentY, frames)
     }
 }

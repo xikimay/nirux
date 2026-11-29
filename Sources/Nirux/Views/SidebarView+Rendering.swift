@@ -9,7 +9,7 @@ extension SidebarView {
     func rebuildContent() {
         // Never rebuild mid-drag: rows would shift under the captured drag
         // geometry. SidebarView+Drag defers updates until the drag ends.
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             rebuildSkippedDuringDrag = true
             return
         }
@@ -65,14 +65,16 @@ extension SidebarView {
         }
         yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         if !leadInfos.isEmpty {
-            yOffset = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset)) + SidebarExpandedMetrics.workspaceGap
+            yOffset = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset)).bottomY + SidebarExpandedMetrics.workspaceGap
             yOffset -= SidebarExpandedMetrics.leadGap
         }
         yOffset = buildTasksHeader(top: yOffset)
         if let catchUp {
             yOffset = buildCatchUpCard(catchUp, top: yOffset)
         }
-        yOffset = buildPlanRows(planned.tasks, yOffset: yOffset)
+        let tasks = buildPlanRows(planned.tasks, yOffset: yOffset)
+        yOffset = tasks.bottomY
+        builtTaskRows = Array(zip(planned.tasks, tasks.frames))
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
             onboardingCard.frame.origin = NSPoint(

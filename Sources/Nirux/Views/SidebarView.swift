@@ -197,9 +197,11 @@ final class SidebarView: NSView {
     var onStartTaskFromLine: ((String) -> Void)?
     /// Delete, on a line's right-click menu.
     var onDeletePlanLine: ((String) -> Void)?
+    /// A line, or a task's row, dropped in another place of the plan: right after the line given there, or first.
+    var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
     /// Features the user folded, kept until the app quits.
     var foldedFeatures: Set<String> = []
-    /// Tasks whose rows sit in a feature: they don't drag.
+    /// Tasks whose rows sit in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
     var inFeatureIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
     /// The workspace each row of the last build stands for, by the index
@@ -269,6 +271,12 @@ final class SidebarView: NSView {
     // Workspace drag-reorder state; the tracking logic lives in
     // SidebarView+Drag.swift (stored properties can't go in extensions).
     var workspaceDrag: SidebarWorkspaceDrag?
+    /// A line or a task dragged in the day plan (SidebarView+PlanDrag).
+    var planDrag: SidebarPlanDrag?
+    /// Updates and rebuilds wait while a row drags: its drop is measured on the rows as built.
+    var isDraggingRow: Bool { workspaceDrag != nil || planDrag != nil }
+    /// The rows of Tasks as last built, top down, with their frames: what a drag in the day plan measures.
+    var builtTaskRows: [(row: PlanRow, frame: NSRect)] = []
     var dragGhostView: NSView?
     var dragDimView: NSView?
     var dragInsertionView: NSView?
@@ -419,7 +427,7 @@ final class SidebarView: NSView {
 
     func update(profiles: [ProfileInfo], workspaces: [WorkspaceInfo]) {
         lastUpdateAt = clock()
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             deferredDragUpdate = SidebarUpdatePayload(profiles: profiles, workspaces: workspaces)
             return
         }
@@ -688,10 +696,17 @@ final class SidebarView: NSView {
                     return
                 }
                 lastRowPress = event.clickCount == 1 ? (workspaceIndex, event.timestamp) : nil
-                trackWorkspaceDrag(workspaceIndex: workspaceIndex, rowFrame: area.frame, startPoint: docLocation)
+                if let dragged = planDragItem(at: area.region) {
+                    trackPlanDrag(dragged.item, title: dragged.title, area: area, startPoint: docLocation)
+                } else {
+                    trackWorkspaceDrag(workspaceIndex: workspaceIndex, rowFrame: area.frame, startPoint: docLocation)
+                }
                 return
             }
             lastRowPress = nil
+            if let dragged = planDragItem(at: area.region) {
+                return trackPlanDrag(dragged.item, title: dragged.title, area: area, startPoint: docLocation)
+            }
             if Self.armedButtonKey(for: area.region) != nil {
                 trackApprovalClick(area.region, event: event)
                 return
@@ -1273,7 +1288,7 @@ extension SidebarView {
         isInactiveSectionCollapsed.toggle()
         lastRenderSignature = nil
         // Mid-drag the rebuild is deferred to the drag's end.
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             rebuildContent()
             return
         }

@@ -396,6 +396,127 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
     }
 
+    /// A dragged line can go first or after any block of a feature or of the loose lines, a task first or after any
+    /// block of a feature or of the tasks; where it already is isn't offered.
+    func testADraggedLineOrTaskIsOfferedEveryOtherPlace() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        let plan = try plan()
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        let places = { (item: SidebarPlanDrag.Item) in
+            SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan).drops.map { "\($0.place) \($0.after ?? "first")" }
+        }
+        XCTAssertEqual(places(.line("t1")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1"], "its own place has no other slot")
+        XCTAssertEqual(places(.line("l1")), ["feature(\"f1\") first", "top first", "top t1"])
+        XCTAssertEqual(places(.task(workspaceID: "checkout")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"])
+        let drops = SidebarPlanDrop.drops(for: .line("t1"), among: sidebar.builtTaskRows, plan: plan)
+        XCTAssertEqual(drops.drops.map(\.y), drops.drops.map(\.y).sorted(by: >), "top down")
+        XCTAssertGreaterThan(drops.drops[0].x, SidebarExpandedMetrics.workspaceInsetX, "in a feature: indented")
+    }
+
+    /// Dragged and dropped, a line moves where the drop line showed, a task's row into a feature and back out among the
+    /// tasks (not when its line can't leave); a drag let go over its own row stays, and a press that doesn't drag
+    /// clicks the task. An archived task keeps its own reorder.
+    func testADroppedRowMovesInThePlan() throws {
+        NSApplication.shared.discardEvents(matching: .any, before: nil)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = sidebar
+        sidebar.clock = { 3_000 }
+        sidebar.isExpanded = true
+        let plan = try plan()
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        sidebar.layoutSubtreeIfNeeded()
+        sidebar.rowPressHolds = { _ in true }
+        var moves: [String] = []
+        var moved = true
+        sidebar.onMovePlanItem = { item, place, after in
+            moves.append("\(item) \(place) \(after ?? "first")")
+            return moved
+        }
+        var reordered: [[Int]] = []
+        sidebar.onWorkspaceReordered = { reordered.append([$0, $1]) }
+        var clicked: [Int] = []
+        sidebar.onWorkspaceClicked = { clicked.append($0) }
+        sidebar.onColumnClicked = { index, _ in clicked.append(index) }
+        func event(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: sidebar.contentDocumentView.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+            ))
+        }
+        func drag(_ region: (SidebarHitRegion) -> Bool, to y: CGFloat?, x: CGFloat? = nil) throws {
+            let start = try XCTUnwrap(sidebar.hitAreas.first { region($0.region) }).frame
+            let from = NSPoint(x: start.midX, y: start.midY)
+            let to = NSPoint(x: x ?? from.x, y: y ?? from.y)
+            if y != nil {
+                NSApp.postEvent(try event(.leftMouseDragged, at: NSPoint(x: from.x, y: from.y - 10)), atStart: false)
+                NSApp.postEvent(try event(.leftMouseDragged, at: to), atStart: false)
+            }
+            NSApp.postEvent(try event(.leftMouseUp, at: to), atStart: false)
+            sidebar.mouseDown(with: try event(.leftMouseDown, at: from))
+        }
+        let drops = { (item: SidebarPlanDrag.Item) in SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan).drops }
+        let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
+        try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: afterRenders.y)
+        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
+        XCTAssertNil(sidebar.planDrag)
+
+        let first = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first)
+        try drag({ if case .workspace(1) = $0 { true } else { false } }, to: first.y)
+        XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") under(\"f1\") first")
+        try drag({ if case .workspace(1) = $0 { true } else { false } }, to: nil)
+        XCTAssertEqual(clicked, [1], "a press that doesn't drag clicks the task")
+        let checkout = try XCTUnwrap(sidebar.hitAreas.first { if case .workspace(1) = $0.region { true } else { false } }).frame
+        try drag({ if case .workspace(1) = $0 { true } else { false } }, to: checkout.midY - 3)
+        XCTAssertEqual(moves.count, 2, "let go over its own row: it stays")
+        XCTAssertEqual(clicked, [1])
+
+        // Export is in the feature: dropped first among the tasks, left of the feature's indent, it leaves it.
+        let out = try XCTUnwrap(drops(.task(workspaceID: "export")).first { $0.place == .tasks && $0.after == nil })
+        let left = SidebarExpandedMetrics.workspaceInsetX + 2
+        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y, x: left)
+        XCTAssertEqual(moves.last, "task(workspaceID: \"export\") top first")
+        XCTAssertEqual(reordered, [[2, 0]], "first among the tasks")
+        moved = false
+        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y, x: left)
+        XCTAssertEqual(reordered.count, 1, "its line couldn't leave: no reorder either")
+
+        var archived = row("old", index: 9)
+        archived = WorkspaceInfo(
+            id: "old", index: 9, title: "Old", profileID: WorkspaceProfile.defaultID, isInactive: true, columnCount: 0, focusedColumn: 0,
+            gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil,
+            blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        sidebar.update(profiles: [], workspaces: rows + [archived])
+        XCTAssertNil(sidebar.planDragItem(at: .workspace(9)))
+    }
+
+    /// Two drops at the same height (a feature's end, the first place after it) go by the pointer's side of the
+    /// feature's indent; where a feature task goes among the tasks counts the features' tasks in the store's order.
+    func testADropAtAFeaturesEndGoesByThePointersSide() throws {
+        let inset = SidebarExpandedMetrics.workspaceInsetX
+        let inFeature = SidebarPlanDrop(place: .feature("f1"), after: "l1", y: 100, x: inset + SidebarExpandedMetrics.nestIndent)
+        let tasks = SidebarPlanDrop(place: .tasks, after: nil, y: 100.2, x: inset)
+        let away = NSRect(x: 0, y: 400, width: 200, height: 40)
+        XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: inset + 2, y: 101), staying: away), tasks)
+        XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: 150, y: 101), staying: away), inFeature)
+        XCTAssertNil(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: 150, y: 410), staying: away))
+
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertEqual(sidebar.taskPosition("export", after: nil), 0, "before Checkout, the first task in no feature")
+        XCTAssertEqual(sidebar.taskPosition("export", after: "checkout"), 1)
+        XCTAssertEqual(sidebar.taskPosition("checkout", after: "last"), 2)
+    }
+
     /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the
     /// user's step in a session under a to-do. Without a Lead row, the Lead's lines end Tasks.
     func testAFoldedFeatureCountsWhatWaitsAtAnyDepthAndLeadLinesStayWithoutALead() throws {

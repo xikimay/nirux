@@ -62,6 +62,22 @@ extension Plan {
         }
     }
 
+    /// Moves a line right after `after` among the lines of `place`, or first there.
+    public mutating func move(_ id: String, to place: Place, after: String?, by author: Author, at time: TimeInterval) throws {
+        guard author == .user else { throw Refusal.notAllowed(.move) }
+        guard let after else { return try move(id, to: place, index: 0, by: author, at: time) }
+        var left = self
+        guard let path = left.lines.path(to: id) else { throw Refusal.noLine(id) }
+        _ = left.lines.remove(at: path)
+        let siblings: [Line] = switch place {
+        case .top: left.lines
+        case .under(let parent): left.line(parent)?.children ?? []
+        case .feature(let title, _): left.feature(titled: title)?.children ?? []
+        }
+        guard let index = siblings.firstIndex(where: { $0.id == after }) else { throw Refusal.noLine(after) }
+        try move(id, to: place, index: index + 1, by: author, at: time)
+    }
+
     /// Checking again keeps the first time.
     public mutating func check(_ id: String, _ isChecked: Bool = true, by author: Author, at time: TimeInterval) throws {
         guard let path = lines.path(to: id) else { throw Refusal.noLine(id) }

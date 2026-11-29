@@ -12,7 +12,7 @@ extension NiruxShellView {
         }
         let now = Date().timeIntervalSince1970
         do {
-            let (plan, id) = try updatePlan(store, inSpace: spaceID) { plan in
+            return try updatePlanShown(store, inSpace: spaceID) { plan in
                 let id = plan.freshID(Self.newPlanID)
                 switch draft.kind {
                 case .feature:
@@ -25,14 +25,52 @@ extension NiruxShellView {
                         try plan.add(Plan.Line(id: id, kind: .todo, title: title, by: .user, at: now), to: draft.featureID.map(Plan.Place.under) ?? .top)
                     }
                 }
-                return (plan, id)
+                return id
             }
-            // Shown at once, not at the next refresh: the field goes on under the new line, or into the new feature.
-            if spaceID == activeProfileID { sidebar.plan = plan }
-            return id
         } catch {
             showTransientHint(String(describing: error))
             return nil
+        }
+    }
+
+    /// `updatePlan` for what the user does in the sidebar, which shows it at once, not at the next refresh: the field
+    /// goes on under a new line or into a new feature, a dropped row stays where it was dropped.
+    func updatePlanShown<Result>(_ store: Plan.Store, inSpace spaceID: String, _ change: (inout Plan) throws -> Result) throws -> Result {
+        let (result, plan) = try updatePlan(store, inSpace: spaceID) { plan in (try change(&plan), plan) }
+        if spaceID == activeProfileID { sidebar.plan = plan }
+        return result
+    }
+
+    /// The user drags a line, or a task's row, to another place of the plan: right after `after` there, or first. A
+    /// task with no line gets one there. Whether it moved; refused, it says why.
+    @discardableResult
+    func movePlanItem(_ item: SidebarPlanDrag.Item, to place: Plan.Place, after: String?, inSpace spaceID: String) -> Bool {
+        guard let store = planStore(ofSpace: spaceID) else {
+            showTransientHint(Self.dayPlanIsOff)
+            return false
+        }
+        let now = Date().timeIntervalSince1970
+        do {
+            try updatePlanShown(store, inSpace: spaceID) { plan in
+                let id: String
+                switch item {
+                case .line(let line):
+                    id = line
+                case .task(let workspaceID):
+                    if let line = plan.line(ofWorkspace: workspaceID) {
+                        id = line.id
+                    } else {
+                        guard let task = workspaces.first(where: { $0.id == workspaceID }) else { throw Plan.Problem("That task closed meanwhile.") }
+                        id = plan.freshID(Self.newPlanID)
+                        try plan.add(Plan.Line(id: id, kind: .session, title: task.title, by: .user, at: now, workspaceID: workspaceID), to: place)
+                    }
+                }
+                try plan.move(id, to: place, after: after, by: .user, at: now)
+            }
+            return true
+        } catch {
+            showTransientHint(String(describing: error))
+            return false
         }
     }
 
