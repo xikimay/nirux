@@ -49,6 +49,20 @@ class CheckImplicitStateTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_ternary_true_arm(self):
+        self.write(CORE, '''\
+            import Foundation
+            let pattern = true ? /UUID()/ : /other()/
+            func date(_ flag: Bool, _ fixed: Date) -> Date { flag ? .now : fixed }
+            ''')
+        self.write("NiruxCore/Sources/Core/Clock.swift", '''\
+            import Foundation
+            struct Clock { let now: Date }
+            func read(_ clock: Clock?) -> Date? { clock?.now }
+            ''')
+        result = self.check(f".now {CORE} 1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_counts_each_use_in_code_once(self):
         self.write(CORE, '''\
             import Foundation

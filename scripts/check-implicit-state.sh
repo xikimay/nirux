@@ -26,7 +26,7 @@ awk '
     }
     # Whether code ending in text is where an expression starts.
     function opens(text) {
-        return text ~ /(^|[(,:=[{;]|(^|[^[:alnum:]_])return)[[:space:]]*$/
+        return text ~ /(^|[(,:=[{;]|(^|[^[:alnum:]_])return)[[:space:]]*$/ || text ~ /(^|[[:space:]])[?][[:space:]]+$/
     }
     # A line of Swift with comments, string and regex contents blanked, interpolations kept.
     function strip(rest,    out, token, hash, quote, escape, at, closing) {
