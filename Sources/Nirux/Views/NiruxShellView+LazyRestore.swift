@@ -188,17 +188,19 @@ extension NiruxShellView {
         case rests(CodingAgent, because: String)
     }
 
-    /// A Mission message for an agent resting since Nirux restarted resumes
-    /// that agent alone, in its conversation, as its row's Resume does (12
-    /// agents take tens of GB): `RelaunchResume`'s "one a Mission message
-    /// waits for", for messages that come later. Not in an archived task,
-    /// nor in a space whose "Resume work after a relaunch" is off, nor when
-    /// Resume would ask the user or might open another conversation. Nil
-    /// for an agent that doesn't rest.
+    /// A tell or an answer for a task's agent resting since Nirux restarted
+    /// resumes that agent alone, in its conversation, as its row's Resume
+    /// does (12 agents take tens of GB): `RelaunchResume`'s "one a Mission
+    /// message waits for", for messages that come later. Not in an archived
+    /// task, nor in a space whose "Resume work after a relaunch" is off, nor
+    /// when Resume would ask the user or might open another conversation.
+    /// Nil for an agent that doesn't rest.
     @discardableResult
     func resumeRestingRecipient(of delivery: MissionStore.AcceptedEvent) -> RestingRecipient? {
-        guard let end = missionEnd(delivery.mission, parent: Self.goesToParent(delivery.event)),
-              !end.workspace.isClosing, !resumingTasks.contains(end.workspace.id),
+        // One from before this launch (replayed at start) is RelaunchResume's to weigh.
+        guard !Self.goesToParent(delivery.event),
+              delivery.event.timestamp >= ProcessInstance.running(pid: getpid())?.startedAt ?? 0,
+              let end = missionEnd(delivery.mission, parent: false), !end.workspace.isClosing, !resumingTasks.contains(end.workspace.id),
               let column = end.column, let launch = column.deferredAgent?.launch
         else { return nil }
         let workspace = end.workspace

@@ -215,7 +215,7 @@ enum LeadTools {
                     sub-task, a task the user started) gets it under a line saying it comes from you (so no \
                     slash command); its questions and result still go to whoever started it. Claude Code, \
                     Codex and Antigravity tasks only; slash commands are Claude Code's (Codex gets the text through its queue). \
-                    An agent resting since Nirux restarted is resumed in its conversation to take it.
+                    An agent resting since Nirux restarted is resumed in its conversation to take it, where it can.
                     """,
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
@@ -484,7 +484,7 @@ enum LeadTools {
             definition(
                 resumeTask, title: "Resume a task with another CLI",
                 description: "End the worker of one of your tasks and start a fresh session with the selected CLI in its existing terminal and worktree. "
-                    + "Not to wake an agent resting since Nirux restarted: a tell resumes it in its conversation.",
+                    + "Not to wake an agent resting since Nirux restarted: a tell resumes it in its conversation where it can.",
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
                     "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue)],

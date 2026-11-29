@@ -1049,8 +1049,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     }
 
     /// An answer for an agent resting since Nirux restarted resumes it: the
-    /// Lead's reply, which says so, the user's, and a sub-task's question to
-    /// its task.
+    /// Lead's reply, which says so, and the user's. A sub-task's question
+    /// leaves its resting task at rest.
     func testAnAnswerResumesTheRestingAgentItIsFor() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1088,18 +1088,17 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
                 branch: "feat/sub", reportsToTask: true
             ), enabled: true))
-            let question = try ask(sub)
+            XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))
             XCTAssertTrue(parent.column.isAwaitingResume)
-            XCTAssertTrue(shell.handleMissionEvent(sub, event: question))
-            XCTAssertFalse(parent.column.isAwaitingResume)
-            XCTAssertEqual(harness.restoredAgentLaunches.count, 3)
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 2)
         }
     }
 
     /// Codex and Antigravity resume in their conversation too. Left at rest,
-    /// the answer says why: an agent whose conversation Nirux didn't record,
-    /// an archived task's, any in a space whose "Resume work after a
-    /// relaunch" is off.
+    /// the answer says why: an agent whose conversation Nirux didn't record
+    /// or another terminal runs, an archived task's, any in a space whose
+    /// "Resume work after a relaunch" is off. A tell from before this launch
+    /// wakes none.
     func testATellResumesOnlyAnAgentThatKeepsItsConversationAndWasntPutAway() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1142,11 +1141,21 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let twice = try restingTask("Twice", .claude(resume: .session(held), mode: .default), lead: lead, harness: harness)
             let toTwice = try tell("Twice")
             XCTAssertTrue(toTwice.hasPrefix(rests("Twice", "Claude Code", "another terminal runs its conversation")), toTwice)
+            // A tell from before this launch, replayed at start, is the relaunch's to weigh.
+            let before = try restingTask("Before", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
+            let launchedAt = try XCTUnwrap(ProcessInstance.running(pid: getpid())).startedAt
+            let replayed = MissionEvent(
+                id: UUID().uuidString, missionID: before.mission.id, childWorkspaceID: before.mission.childWorkspaceID,
+                childAgentUUID: before.mission.childAgentUUID, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                kind: .instruction, message: "Go on.", timestamp: launchedAt - 60
+            )
+            guard case .accepted(let accepted?) = MissionStore.shared.process(replayed, enabled: true) else { return XCTFail("not recorded") }
+            XCTAssertTrue(shell.handleMissionEvent(accepted.mission, event: accepted.event))
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
             let off = try restingTask("Off", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
             let toOff = try tell("Off")
             XCTAssertTrue(toOff.hasPrefix(rests("Off", "Claude Code", "“Resume work after a relaunch” is off in its space")), toOff)
-            XCTAssertTrue([unknown, archived, twice, off].allSatisfy(\.column.isAwaitingResume))
+            XCTAssertTrue([unknown, archived, twice, before, off].allSatisfy(\.column.isAwaitingResume))
             XCTAssertEqual(harness.restoredAgentLaunches.count, 2)
         }
     }
