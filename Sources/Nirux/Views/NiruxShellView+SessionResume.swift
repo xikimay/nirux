@@ -116,8 +116,8 @@ extension NiruxShellView {
                 let confirmed = foreground.map {
                     [
                         column.confirmedClaudeSessionID(foregroundProcess: $0), column.boundCodexSessionID(of: $0.instance),
-                        column.boundAgySessionID(of: $0.instance), GrokCLI.sessionID(of: $0)
-                    ].compactMap { $0 }
+                        column.boundAgySessionID(of: $0.instance)
+                    ].compactMap { $0 } + GrokCLI.sessionIDs(of: $0)
                 } ?? []
                 if confirmed.isEmpty {
                     holder.liveText = snapshot.descendantArguments(of: shellPID, named: agentNames).flatMap { $0 }

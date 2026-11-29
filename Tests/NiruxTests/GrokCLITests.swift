@@ -3,7 +3,11 @@ import XCTest
 
 final class GrokCLITests: XCTestCase {
     func testOnlyInteractiveInvocationsAreRestorable() {
-        for args in [["--single", "question"], ["--prompt-file=test"], ["-m", "custom", "usage", "--json"], ["agent", "stdio"], ["dashboard"]] {
+        let utilities = [
+            ["--single", "question"], ["-pquestion"], ["--resume", "--single", "question"], ["--prompt-file=test"],
+            ["-m", "custom", "usage", "--json"], ["agent", "stdio"], ["dashboard"]
+        ]
+        for args in utilities {
             XCTAssertTrue(CodingAgent.grok.isHeadless(["grok"] + args), "\(args)")
         }
         for args in [[], ["--", "usage"], ["--model", "usage", "--", "--single"], ["-r", "previous"]] {
@@ -22,13 +26,14 @@ final class GrokCLITests: XCTestCase {
         func row(pid: Int = 123, opened: String = "1970-01-01T00:01:40.123456Z", id: String = session) -> [String: Any] {
             ["pid": pid, "cwd": "/tmp/task", "opened_at": opened, "session_id": id]
         }
-        func resolve(_ rows: [[String: Any]]) throws -> String? {
-            GrokCLI.sessionID(in: try JSONSerialization.data(withJSONObject: rows), process: instance)
+        func resolve(_ rows: [[String: Any]]) throws -> [String] {
+            GrokCLI.sessionIDs(in: try JSONSerialization.data(withJSONObject: rows), process: instance)
         }
-        XCTAssertEqual(try resolve([row(pid: 124), row(opened: "1970-01-01T00:00:01Z"), row()]), session)
-        XCTAssertNil(try resolve([row(), row(id: UUID().uuidString)]))
-        XCTAssertNil(try resolve([row(id: "--continue")]))
-        XCTAssertNil(try resolve([row(pid: 124)]))
+        XCTAssertEqual(try resolve([row(pid: 124), row(opened: "1970-01-01T00:00:01Z"), row()]), [session])
+        let other = UUID().uuidString.lowercased()
+        XCTAssertEqual(try resolve([row(), row(id: other)]), [session, other])
+        XCTAssertEqual(try resolve([row(id: "--continue")]), [])
+        XCTAssertEqual(try resolve([row(pid: 124)]), [])
     }
 
     @MainActor func testSavedGrokColumnsResumeOnlyUniqueExactIDs() throws {

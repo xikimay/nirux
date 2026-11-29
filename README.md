@@ -36,7 +36,7 @@ To start agents, Nirux needs `claude`, `codex`, `agy` or `grok` installed. Pull 
 
 A task's row turns amber when its agent needs you, and the command bar at the top of the window counts the agents waiting in every space. `Cmd+J` goes to the one that has waited longest, those you have not seen yet first. `Cmd+P`, or the search in the command bar, opens the command palette, which also switches workspaces. `Ctrl+Cmd+S` folds the sidebar into a rail of icons; `Cmd+J` then lists the waiting requests under the command bar.
 
-Select **Grok Build** in New Task or Space Settings → Defaults to use xAI’s terminal agent. Sign in through Grok on first launch. Nirux reads its status from terminal activity and its folder-trust prompt. After a restart, Nirux resumes a uniquely identified Grok session or starts a fresh one. Lead selection and automated incoming Mission messages require other agents. [Grok Build installation and sign-in](https://docs.x.ai/build/overview)
+Select **Grok Build** in New Task or Space Settings → Defaults to use xAI’s terminal agent. Sign in through Grok on first launch. Nirux reads its status from terminal activity and its folder-trust prompt. After a restart, Nirux resumes a uniquely identified Grok session or starts a fresh one. Lead selection and automated incoming Mission messages require other agents. For plan quota, use `/usage` inside Grok. [Grok Build installation and sign-in](https://docs.x.ai/build/overview)
 
 ## Agent status hooks
 

@@ -61,11 +61,15 @@ enum AgentModels {
     }
 
     static func choices(for agent: CodingAgent, executable: String, environment: [String: String]) throws -> [Choice] {
-        let agy = agent == .agy
+        let flags = switch agent {
+        case .agy: ["AGY_CLI_DISABLE_AUTO_UPDATE": "1"]
+        case .grok: ["GROK_DISABLE_AUTOUPDATER": "1"]
+        default: [String: String]()
+        }
         let result = BoundedProcess.run(
             executableURL: URL(fileURLWithPath: executable), arguments: agent == .codex ? ["debug", "models"] : ["models"],
             currentDirectoryURL: URL(fileURLWithPath: NSHomeDirectory()),
-            environment: environment.merging(agy ? ["AGY_CLI_DISABLE_AUTO_UPDATE": "1"] : [:]) { _, flag in flag }, timeout: 20,
+            environment: environment.merging(flags) { _, flag in flag }, timeout: 20,
             captureStandardError: true, maxStandardOutputBytes: 4 << 20
         )
         let output = result.map { String(decoding: $0.standardOutput, as: UTF8.self) } ?? ""

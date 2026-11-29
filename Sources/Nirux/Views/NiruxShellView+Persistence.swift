@@ -499,6 +499,7 @@ extension NiruxShellView {
         var claudeRestore: ClaudeSessionTracker.Restore?
         var codexMode: CodexLaunchMode?
         var agyMode: AgyLaunchMode?
+        var grokSessionID: String?
         if col.isEditor {
             kind = .editor
             webURL = nil
@@ -520,6 +521,8 @@ extension NiruxShellView {
                 codexMode = CodexLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
             case .grok? where foregroundProcess.interactiveAgent == .grok:
                 kind = .grok; webURL = nil
+                let sessions = GrokCLI.sessionIDs(of: foregroundProcess)
+                grokSessionID = sessions.count == 1 ? sessions.first : nil
             case .agy? where foregroundProcess.interactiveAgent == .agy:
                 kind = .agy; webURL = nil
                 agyMode = AgyLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
@@ -557,7 +560,7 @@ extension NiruxShellView {
             claudeSessionID: claudeRestore?.sessionID,
             claudeSessionIsUnprompted: claudeRestore == .fresh ? true : nil,
             agySessionID: kind == .agy ? col.persistedAgySessionID(foregroundProcess: foregroundProcess) : nil,
-            grokSessionID: kind == .grok ? foregroundProcess.flatMap(GrokCLI.sessionID) : nil,
+            grokSessionID: kind == .grok ? grokSessionID : nil,
             agentUUID: col.agentUUID,
             lastAgentTitle: isAgent ? DeferredAgentLaunch.sessionTitle(fromTerminalTitle: col.terminalTitle) : nil,
             lastAgentStatus: isAgent ? col.pty.map { PersistedAgentStatus($0.cachedAgentState) } : nil

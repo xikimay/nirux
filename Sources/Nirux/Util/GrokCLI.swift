@@ -17,12 +17,14 @@ enum GrokCLI {
     ]
 
     static func isUtility(_ arguments: [String]) -> Bool {
-        var args = arguments.dropFirst().makeIterator()
-        while let arg = args.next(), arg != "--" {
-            let flag = String(arg.prefix { $0 != "=" })
-            if ["-h", "--help", "-v", "--version", "-p", "--single", "--print", "--prompt-file", "--prompt-json"].contains(flag) { return true }
-            if valueOptions.contains(arg) { _ = args.next() }
+        var args = arguments.dropFirst()
+        while let arg = args.popFirst(), arg != "--" {
             if !arg.hasPrefix("-") { return utilities.contains(arg) }
+            let flag = String(arg.prefix { $0 != "=" })
+            if arg.hasPrefix("-p") || ["-h", "--help", "-v", "--version", "--single", "--print", "--prompt-file", "--prompt-json"].contains(flag) {
+                return true
+            }
+            if valueOptions.contains(arg), args.first?.hasPrefix("-") == false { _ = args.popFirst() }
         }
         return false
     }
@@ -36,30 +38,31 @@ enum GrokCLI {
         }
     }
 
-    static func sessionID(of foreground: ForegroundProcess) -> String? {
-        guard foreground.interactiveAgent == .grok else { return nil }
+    static func sessionIDs(of foreground: ForegroundProcess) -> [String] {
+        guard foreground.interactiveAgent == .grok else { return [] }
         let environment = ProcessSnapshot.environment(of: foreground.instance.pid)
         let directory = environment["GROK_HOME"] ?? ((environment["HOME"] ?? NSHomeDirectory()) + "/.grok")
         let file = URL(fileURLWithPath: directory).appendingPathComponent("active_sessions.json")
-        guard let data = RegularFileRead.read(file, maxBytes: 1 << 20).contents else { return nil }
-        return sessionID(in: data, process: foreground.instance)
+        guard let data = RegularFileRead.read(file, maxBytes: 1 << 20).contents else { return [] }
+        return sessionIDs(in: data, process: foreground.instance)
     }
 
-    /// One TUI can hold several sessions. Only a unique registration made during this process's lifetime proves its identity.
-    static func sessionID(in data: Data, process: ProcessInstance) -> String? {
+    /// A Grok TUI can hold multiple tabs. Each holds its session, but only a single tab can be restored unambiguously.
+    static func sessionIDs(in data: Data, process: ProcessInstance) -> [String] {
         struct Entry: Decodable {
             let pid: pid_t
-            let session_id: String
-            let opened_at: String
+            let sessionId: String
+            let openedAt: String
         }
-        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return nil }
-        let live = entries.filter { entry in
-            guard entry.pid == process.pid else { return false }
-            let opened = (try? Date(entry.opened_at, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
-                ?? (try? Date(entry.opened_at, strategy: .iso8601))
-            return opened.map { $0.timeIntervalSince1970 >= process.startedAt } ?? false
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let entries = try? decoder.decode([Entry].self, from: data) else { return [] }
+        return entries.compactMap { entry in
+            guard entry.pid == process.pid, UUID(uuidString: entry.sessionId) != nil else { return nil }
+            let opened = (try? Date(entry.openedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                ?? (try? Date(entry.openedAt, strategy: .iso8601))
+            guard let opened, opened.timeIntervalSince1970 >= process.startedAt else { return nil }
+            return entry.sessionId.lowercased()
         }
-        guard live.count == 1, let id = live.first?.session_id, UUID(uuidString: id) != nil else { return nil }
-        return id.lowercased()
     }
 }

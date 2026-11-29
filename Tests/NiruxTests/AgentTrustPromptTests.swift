@@ -64,6 +64,7 @@ final class AgentTrustPromptTests: XCTestCase {
         XCTAssertTrue(machine.watchesForTrustPrompt(foreground: claude, now: started + 1))
         XCTAssertTrue(machine.watchesForTrustPrompt(foreground: agent("codex"), now: started + 1))
         XCTAssertTrue(machine.watchesForTrustPrompt(foreground: agent("agy"), now: started + 1))
+        XCTAssertTrue(machine.watchesForTrustPrompt(foreground: agent("grok"), now: started + 1))
         for other in ["zsh", "gemini"] {
             XCTAssertFalse(machine.watchesForTrustPrompt(foreground: agent(other), now: started + 1), other)
         }
