@@ -39,7 +39,8 @@ extension NiruxShellView {
                     requestedSpaceID: requestedProfileID, spaces: spaces, stateDirectory: stateDirectory
                 )
             }
-            let (path, error) = GitWorktree.create(branch: branch, repoRoot: repoRoot, newBranchStartPoint: start?.startPoint)
+            let (checkout, error) = GitWorktree.createCheckout(branch: branch, repoRoot: repoRoot, newBranchStartPoint: start?.startPoint)
+            let path = checkout?.path
             // A worktree an agent already works in (the branch was checked
             // out) never runs the setup script again. One opened from outside
             // Nirux runs none, and leaves it to a later request from Nirux.
@@ -47,8 +48,6 @@ extension NiruxShellView {
             // Read back from the checkout: the session is named after the
             // branch it will actually work on (see `SessionName`).
             let checkedOutBranch = path.flatMap(GitWorktree.currentBranch(at:))
-            let identity = routesByAnchor
-                ? path.flatMap { FolderIdentity.identify($0, timeout: FolderIdentity.backgroundRoutingTimeout) } : nil
             // Move handover file into the worktree if provided. The path comes
             // from a URL: HandoverFile only accepts the user's own regular file
             // directly in /tmp, never a symlink or hard link.
@@ -116,7 +115,7 @@ extension NiruxShellView {
                         }
                     }
                     let decision = self.decideSpace(
-                        identity: identity, parentWorkspaceID: parentWorkspaceID, startedFromSpaceID: requestedProfileID
+                        identity: checkout, parentWorkspaceID: parentWorkspaceID, startedFromSpaceID: requestedProfileID
                     )
                     let openWorktree: @MainActor (CodingAgent?, CodexLaunchMode?) -> Void = {
                         [missionID, reportsToLead] agent, mode in
