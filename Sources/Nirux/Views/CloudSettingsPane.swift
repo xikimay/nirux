@@ -54,9 +54,10 @@ final class CloudSettingsPane: NSObject {
 
     // MARK: - Actions
 
-    /// Saves the address and the token typed, or the one the Keychain holds
-    /// (a new address takes the old one's), then lists the server's tasks
-    /// with it. Nothing is written before the address and the token are whole.
+    /// Saves the address and the token typed, or the one in use (a new
+    /// address takes it along), then lists the server's tasks with it.
+    /// Nothing is written before the address and the token are whole, and a
+    /// failed write leaves the Keychain as it was.
     func connect() {
         guard let server = NiruxCloud.serverURL(addressField.stringValue) else {
             return show("Enter the server’s https:// address (http:// only for a server on this Mac).")
@@ -66,37 +67,41 @@ final class CloudSettingsPane: NSObject {
         guard clientID.isEmpty == clientSecret.isEmpty else { return show("Enter both the Client ID and the Client Secret.") }
         let typed = clientID.isEmpty ? nil : NiruxCloud.ServiceToken(clientID: clientID, clientSecret: clientSecret)
         let previous = readServer()
-        let token: NiruxCloud.ServiceToken
+        let found: NiruxCloud.ServiceToken?
         do {
-            guard let found = try typed ?? keychain.token(for: server) ?? previous.flatMap({ try keychain.token(for: $0) }) else {
-                return show("Enter the Client ID and the Client Secret of the server’s service token.")
-            }
-            token = found
-            if typed != nil || previous != server { try keychain.save(token, for: server) }
+            found = try typed ?? previous.flatMap(keychain.token(for:)) ?? keychain.token(for: server)
         } catch {
-            return keychainFailed(error, "save")
+            return keychainFailed(error, "read")
         }
-        guard previous == server || writeServer(server) else { return show(Self.settingsFailure) }
-        if let previous, previous != server {
-            do { try keychain.delete(for: previous) } catch { Self.log(error, "delete") }
+        guard let token = found else { return show("Enter the Client ID and the Client Secret of the server’s service token.") }
+        let hadToken = keychain.hasToken(for: server)
+        if typed != nil || previous != server {
+            do { try keychain.save(token, for: server) } catch { return keychainFailed(error, "save") }
         }
+        guard previous == server || writeServer(server) else {
+            if !hadToken { forget(server) }
+            return show(Self.settingsFailure)
+        }
+        let leftBehind = previous.flatMap { $0 != server && !forget($0) ? $0 : nil }
         addressField.stringValue = server.absoluteString
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
         showControls()
-        startCheck(server, token)
+        startCheck(server, token, note: leftBehind.map {
+            "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
+        } ?? "")
     }
 
-    /// Deletes the token, once the user says so, then the address.
+    /// Forgets the address, then deletes its token, once the user says so.
     func disconnect() {
         guard let server = readServer() else { return }
         confirmDisconnect(server) { [weak self] confirmed in
             guard let self, confirmed else { return }
-            do { try self.keychain.delete(for: server) } catch { return self.keychainFailed(error, "delete") }
             guard self.writeServer(nil) else { return self.show(Self.settingsFailure) }
             self.check?.cancel()
             self.addressField.stringValue = ""
             self.showControls()
+            do { try self.keychain.delete(for: server) } catch { return self.keychainFailed(error, "delete") }
             self.show("Disconnected: the token is no longer in the Keychain.")
         }
     }
@@ -113,9 +118,10 @@ final class CloudSettingsPane: NSObject {
         disconnect()
     }
 
-    private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken) {
+    /// `note` comes first in what the check says.
+    private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String) {
         check?.cancel()
-        show("Checking \(Self.name(server))…")
+        show(note + "Checking \(Self.name(server))…")
         let listTasks = listTasks
         check = Task { [weak self] in
             let outcome: String
@@ -127,7 +133,7 @@ final class CloudSettingsPane: NSObject {
                 outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. \(error.localizedDescription)"
             }
             guard !Task.isCancelled else { return }
-            self?.show(outcome)
+            self?.show(note + outcome)
         }
     }
 
@@ -140,6 +146,18 @@ final class CloudSettingsPane: NSObject {
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
+    }
+
+    /// Deletes the token kept for `server`; false, logged, when the Keychain refuses.
+    @discardableResult
+    private func forget(_ server: URL) -> Bool {
+        do {
+            try keychain.delete(for: server)
+            return true
+        } catch {
+            Self.log(error, "delete")
+            return false
+        }
     }
 
     private func keychainFailed(_ error: Error, _ action: String) {
@@ -216,7 +234,8 @@ final class CloudSettingsPane: NSObject {
             [
                 SettingsForm.hint(
                     "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "
-                        + "HTTPS. Connect asks the server for its list of tasks, to check the token: nothing else leaves "
+                        + "HTTPS unless it runs on this Mac. Connect asks the server for its list of tasks, to check the "
+                        + "token: nothing else leaves "
                         + "your Mac. Open Nirux Cloud shows the server’s page in a browser column, where you sign in "
                         + "with Access."
                 )

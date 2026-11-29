@@ -1,6 +1,6 @@
 # Nirux Cloud
 
-Nirux Cloud runs tasks on your own nirux-cloud server, so they keep going while your Mac is closed. Nirux reaches the server's API through Cloudflare Access with a service token. With no server set, nothing about the cloud shows anywhere in Nirux.
+Nirux Cloud runs tasks on your own nirux-cloud server, so they keep going while your Mac is closed. Nirux reaches the server's API through Cloudflare Access with a service token. With no server set, Nirux sends nothing to any server, and the command palette doesn't list Open Nirux Cloud.
 
 ## Connect
 
@@ -17,7 +17,7 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 ## What leaves your Mac
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
-- They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page.
+- They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
 - Connecting sends one request, for the list of tasks. Nothing else is sent.
 
 ## The server's page

@@ -11,6 +11,7 @@ struct NiruxCloudTests {
         #expect(read("nirux.example.com") == "https://nirux.example.com")
         #expect(read(" HTTPS://Nirux.Example.com/ ") == "https://nirux.example.com")
         #expect(read("https://example.com/nirux/?tab=1#top") == "https://example.com/nirux")
+        #expect(read("nirux.example.com/?next=https://app") == "https://nirux.example.com")
         #expect(read("http://localhost:8080") == "http://localhost:8080", "a server run on this Mac")
         #expect(read("http://nirux.example.com") == nil, "the token would cross the network in the clear")
         #expect(read("https://me:pw@nirux.example.com") == nil)
@@ -19,20 +20,21 @@ struct NiruxCloudTests {
     }
 
     @Test func everyRequestCarriesTheServiceToken() async throws {
-        let sent = Sent()
+        let sent = Seen()
         let client = NiruxCloudClient(server: Self.server.appending(path: "api"), token: Self.token) { request in
-            await sent.keep(request)
+            sent.keep(request)
             return (Data("[]".utf8), Self.answer(200, request.url!))
         }
         #expect(try await client.tasks().isEmpty)
-        let request = try #require(await sent.requests.first)
+        let request = try #require(sent.requests.first)
         #expect(request.url?.absoluteString == "https://nirux.example.com/api/tasks")
         #expect(request.httpMethod == "GET")
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Id") == "4f2e.access")
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "s3cr3t")
     }
 
-    /// GET /tasks as nirux-cloud's API (b1e64f8) answered it.
+    /// GET /tasks as nirux-cloud's API (b1e64f8) answered it, with a status
+    /// it doesn't have yet.
     @Test func theTaskListReadsAsTheAPIWritesIt() async throws {
         let listed = """
         [{"id":"task_b186c8b8442a43b486655fe3a02829d5","tenantId":"ten_devtenant0001","title":"Fix the login page",\
@@ -40,25 +42,30 @@ struct NiruxCloudTests {
         "branch":"nirux/online/fix-login"},"createdAt":"2026-11-29T00:19:01.552Z","status":"needs-you","owner":"cloud",\
         "wanted":"mac"},{"id":"task_818d5fa22e334e50b5e213fbf7699ab5","tenantId":"ten_devtenant0001",\
         "title":"Market study","agent":"claude","workspace":{"kind":"folder"},"createdAt":"2026-11-29T00:19:01.546Z",\
-        "status":"idle","owner":"cloud","wanted":"cloud"}]
+        "status":"archived","owner":"cloud","wanted":"cloud"}]
         """
         let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(listed.utf8), Self.answer(200, $0.url!)) }
         let tasks = try await client.tasks()
         #expect(tasks.map(\.title) == ["Fix the login page", "Market study"])
         #expect(tasks.first?.id == "task_b186c8b8442a43b486655fe3a02829d5")
-        #expect(tasks.first.map { [$0.status == .needsYou, $0.owner == .cloud, $0.wanted == .mac] } == [true, true, true])
+        #expect(tasks.first.map { [$0.owner, $0.wanted] } == [.cloud, .mac])
     }
 
     @Test func aRefusalSaysWhoRefused() async {
-        let answers: [(Int, String, NiruxCloudClient.Failure)] = [
-            (302, "", .signInAsked),
-            (403, "Forbidden", .refused),
-            (409, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
-            (502, "Bad gateway", .answered(status: 502, reason: nil)),
-            (200, "<html>Sign in</html>", .unreadable)
+        let answers: [(Int, String?, String, NiruxCloudClient.Failure)] = [
+            (302, AccessSignIn.signIn.absoluteString, "", .signInAsked),
+            (302, "https://nirux.example.com/cdn-cgi/access/login", "", .signInAsked),
+            (301, "https://nirux.example.com/tasks/", "", .answered(status: 301, reason: nil)),
+            (403, nil, "Forbidden", .refused),
+            (403, nil, #"{"error":"tenant suspended"}"#, .answered(status: 403, reason: "tenant suspended")),
+            (409, nil, #"{"error":"not the owner"}"#, .answered(status: 409, reason: "not the owner")),
+            (502, nil, "Bad gateway", .answered(status: 502, reason: nil)),
+            (200, nil, "<html>Sign in</html>", .unreadable)
         ]
-        for (status, body, failure) in answers {
-            let client = NiruxCloudClient(server: Self.server, token: Self.token) { (Data(body.utf8), Self.answer(status, $0.url!)) }
+        for (status, location, body, failure) in answers {
+            let client = NiruxCloudClient(server: Self.server, token: Self.token) {
+                (Data(body.utf8), Self.answer(status, $0.url!, headers: location.map { ["Location": $0] } ?? [:]))
+            }
             await #expect(throws: failure) { try await client.tasks() }
         }
     }
@@ -73,14 +80,26 @@ struct NiruxCloudTests {
         await #expect(throws: NiruxCloudClient.Failure.signInAsked) { try await client.tasks() }
     }
 
-    static func answer(_ status: Int, _ url: URL) -> HTTPURLResponse {
-        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    /// Access sets a CF_Authorization cookie for a token it lets in, which
+    /// would let the next token in whatever it is; a cached GET would too.
+    @Test func theNetworkKeepsNoCookieOrCache() {
+        let configuration = NiruxCloudClient.stateless
+        #expect(configuration.httpCookieStorage == nil && !configuration.httpShouldSetCookies)
+        #expect(configuration.urlCache == nil && configuration.urlCredentialStorage == nil)
+        #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
+    }
+
+    static func answer(_ status: Int, _ url: URL, headers: [String: String] = [:]) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
     }
 }
 
-private actor Sent {
-    var requests: [URLRequest] = []
-    func keep(_ request: URLRequest) { requests.append(request) }
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [URLRequest] = []
+
+    var requests: [URLRequest] { lock.withLock { kept } }
+    func keep(_ request: URLRequest) { lock.withLock { kept.append(request) } }
 }
 
 /// Access's answer to a token no policy lets in: a redirect to its sign-in

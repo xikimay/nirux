@@ -26,8 +26,11 @@ public struct NiruxCloudClient: Sendable {
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
         let (data, response) = try await transport(request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw Failure(status: status, body: data) }
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw Failure(status: status, location: http?.value(forHTTPHeaderField: "Location"), body: data)
+        }
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw Failure.unreadable }
         return answer
     }
@@ -36,19 +39,25 @@ public struct NiruxCloudClient: Sendable {
         /// Access sent its sign-in page: no Service Auth policy of the
         /// server's application lets the token in.
         case signInAsked
-        /// Access refused the token.
+        /// Access refused the token, saying nothing the API would.
         case refused
         /// The API turned the request down, with its reason when it gave one.
         case answered(status: Int, reason: String?)
         /// Not an answer of nirux-cloud's API.
         case unreadable
 
-        init(status: Int, body: Data) {
+        init(status: Int, location: String?, body: Data) {
             struct Reason: Decodable { let error: String }
-            switch status {
-            case 300..<400: self = .signInAsked
-            case 401, 403: self = .refused
-            default: self = .answered(status: status, reason: (try? JSONDecoder().decode(Reason.self, from: body))?.error)
+            let reason = (try? JSONDecoder().decode(Reason.self, from: body))?.error
+            let signIn = location.flatMap(URL.init(string:)).map {
+                $0.host?.hasSuffix(".cloudflareaccess.com") == true || $0.path.hasPrefix("/cdn-cgi/access/")
+            }
+            if (300..<400).contains(status), signIn == true {
+                self = .signInAsked
+            } else if [401, 403].contains(status), reason == nil {
+                self = .refused
+            } else {
+                self = .answered(status: status, reason: reason)
             }
         }
 
@@ -66,14 +75,25 @@ public struct NiruxCloudClient: Sendable {
         }
     }
 
-    /// Over the network, keeping no cookie, cache or credential, and never
-    /// following a redirect: Access's sign-in page reads as a refusal, not
-    /// as the page it leads to.
+    /// Never following a redirect: Access's sign-in page reads as a refusal,
+    /// not as the page it leads to.
     public static func transport(over session: URLSession) -> Transport {
         { request in try await session.data(for: request, delegate: StayOnServer()) }
     }
 
-    public static let network = transport(over: URLSession(configuration: .ephemeral))
+    /// Keeps no cookie, cache or credential: each request gets in with its
+    /// own token, never on the CF_Authorization cookie an earlier one got.
+    public static var stateless: URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return configuration
+    }
+
+    public static let network = transport(over: URLSession(configuration: stateless))
 }
 
 private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {

@@ -393,8 +393,8 @@ struct PersistedSettings: Codable {
     /// one this build doesn't know, reads as the sidebar's.
     var boardOrder = BoardStages.Order.sidebar
     /// The nirux-cloud server of Settings › Nirux Cloud; its token is in the
-    /// Keychain only (`CloudTokenKeychain`). Nil: nothing about the cloud
-    /// shows.
+    /// Keychain only (`CloudTokenKeychain`). Nil: nothing goes to a server,
+    /// and the palette doesn't offer Open Nirux Cloud.
     var cloudServer: String?
 
     init(

@@ -47,10 +47,12 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
-    /// The token belongs to its server: a new address takes it along.
+    /// The token belongs to its server: a new address takes the one in use
+    /// along, over any other the Keychain still had for it.
     @MainActor
     func testANewAddressTakesTheSavedToken() throws {
         try withCloudSettings(saved: server) { _, pane, asked in
+            try keychain.save(NiruxCloud.ServiceToken(clientID: "old.access", clientSecret: "old"), for: otherServer)
             XCTAssertEqual(pane.addressField.stringValue, "https://nirux.example.com")
             XCTAssertEqual(pane.statusLabel.stringValue, "Saved: nirux.example.com, with its token in the Keychain.")
             pane.addressField.stringValue = "https://cloud.example.org/"
@@ -87,6 +89,17 @@ final class CloudSettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testAFailedSettingsWriteLeavesTheKeychainAsItWas() throws {
+        try withCloudSettings(writable: false) { _, pane, asked in
+            type("nirux.example.com", token, in: pane)
+            pane.connectButton.performClick(nil)
+            XCTAssertEqual(pane.statusLabel.stringValue, "Nirux couldn’t write its settings file. Check the disk, then try again.")
+            XCTAssertFalse(keychain.hasToken(for: server))
+            XCTAssertEqual(asked.tokens, [])
+        }
+    }
+
+    @MainActor
     func testAFailedCheckKeepsWhatWasSaved() throws {
         try withCloudSettings(answer: { throw NiruxCloudClient.Failure.signInAsked }) { _, pane, _ in
             type("nirux.example.com", token, in: pane)
@@ -99,6 +112,8 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
+    /// The address goes first: a token deleted while its address stays would
+    /// be lost (Cloudflare shows a secret once).
     @MainActor
     func testDisconnectDeletesTheTokenOnceTheUserSaysSo() throws {
         try withCloudSettings(saved: server) { _, pane, _ in
@@ -109,6 +124,13 @@ final class CloudSettingsTests: XCTestCase {
             XCTAssertEqual(NiruxShellView.currentCloudServer(), server)
 
             confirm = true
+            let state = Persistence.stateDirectory.path
+            XCTAssertEqual(chmod(state, 0o500), 0)
+            pane.disconnectButton.performClick(nil)
+            XCTAssertEqual(chmod(state, 0o700), 0)
+            XCTAssertEqual(pane.statusLabel.stringValue, "Nirux couldn’t write its settings file. Check the disk, then try again.")
+            XCTAssertTrue(keychain.hasToken(for: server))
+
             pane.disconnectButton.performClick(nil)
             XCTAssertFalse(keychain.hasToken(for: server))
             XCTAssertNil(NiruxShellView.currentCloudServer())
@@ -147,10 +169,12 @@ final class CloudSettingsTests: XCTestCase {
     }
 
     /// Settings › Nirux Cloud on a state folder and a Keychain service of the
-    /// test's own, `saved` already connected; the server lists `listed`.
+    /// test's own, `saved` already connected, the folder a file when not
+    /// `writable`; the server lists `listed`.
     @MainActor
     private func withCloudSettings(
         saved: URL? = nil,
+        writable: Bool = true,
         answer: @escaping @Sendable () throws -> Void = {},
         _ body: (NiruxApp, CloudSettingsPane, Asked) throws -> Void
     ) throws {
@@ -170,6 +194,10 @@ final class CloudSettingsTests: XCTestCase {
         if let saved {
             try keychain.save(token, for: saved)
             XCTAssertTrue(Persistence.updateSettings(liveLayout: nil) { $0.cloudServer = saved.absoluteString })
+        }
+        if !writable {
+            try FileManager.default.removeItem(at: stateDirectory)
+            try Data("not a directory".utf8).write(to: stateDirectory)
         }
         _ = NSApplication.shared
         let app = NiruxApp()

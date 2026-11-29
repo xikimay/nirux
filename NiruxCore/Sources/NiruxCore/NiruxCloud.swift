@@ -9,18 +9,11 @@ public enum NiruxCloud {
         case mac, cloud
     }
 
-    public enum TaskStatus: String, Codable, Sendable {
-        case working
-        case needsYou = "needs-you"
-        case idle, stopped
-    }
-
-    /// A task of GET /tasks: its last status, the side holding it and the
-    /// side that asked for it last.
+    /// A task of GET /tasks: the side holding it and the side that asked
+    /// for it last.
     public struct TaskSummary: Codable, Equatable, Sendable {
         public let id: String
         public let title: String
-        public let status: TaskStatus
         public let owner: Side
         public let wanted: Side
     }
@@ -42,7 +35,8 @@ public enum NiruxCloud {
     /// crosses a network.
     public static func serverURL(_ typed: String) -> URL? {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        let hasScheme = trimmed.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://", options: .regularExpression) != nil
+        let withScheme = hasScheme ? trimmed : "https://" + trimmed
         guard var parts = URLComponents(string: withScheme), let host = parts.host?.lowercased(), !host.isEmpty,
               parts.user == nil, parts.password == nil
         else { return nil }
