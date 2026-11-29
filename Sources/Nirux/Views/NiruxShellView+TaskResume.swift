@@ -77,6 +77,10 @@ extension NiruxShellView {
             return answer("The worker terminal runs \(foreground.name). Finish it before switching CLI.", true)
         }
 
+        let environment = task.terminalEnvironment(agentUUID: uuid)
+        let missingCLI = "Install \(choice.agent.productName) or add its \(choice.agent.rawValue) executable to PATH, then retry the handover."
+        guard let executable = sideEffects.taskExecutable(choice.agent, environment) else { return answer(missingCLI, true) }
+
         let (id, spaceID) = (task.id, task.profileID)
         resumingTasks.insert(id)
         let finish: LeadAnswer = { [self] message, failed in
@@ -112,14 +116,18 @@ extension NiruxShellView {
             }
             let command = freshAgentCommand(
                 agentLaunch, in: task, column: column, launchDirectory: task.cwd,
-                worktreeBranch: task.gitBranch, handoverPrompt: prompt
+                worktreeBranch: task.gitBranch, handoverPrompt: prompt, executablePath: executable
             )
             sideEffects.restartTaskTerminal(column, command + " || exit 1", {
+                guard AgentCLILocator.isExecutableFile(executable) else {
+                    finish(missingCLI, true)
+                    return false
+                }
                 if let draft = pty.taskResumeDraft(foreground: foreground?.instance), draft != approvedDraft {
                     finish(draftRefusal, true)
                     return false
                 }
-                column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: uuid))
+                column.setLaunch(directory: task.cwd, environment: environment)
                 return true
             }) { [self] remaining in
                 guard remaining.isEmpty else {

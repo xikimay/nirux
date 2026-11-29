@@ -219,6 +219,7 @@ final class UIFlowHarness {
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
         shell.sideEffects.homeDirectory = { [home] in home }
+        shell.sideEffects.taskExecutable = { _, _ in "/usr/bin/true" }
         shell.sideEffects.listTaskModels = { _, _ in [] }
         // Never UNUserNotificationCenter in xctest.
         shell.sideEffects.notifySetupFailure = { [weak self] workspaceID, _ in self?.setupFailures.append(workspaceID) }

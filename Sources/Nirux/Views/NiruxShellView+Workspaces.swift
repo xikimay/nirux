@@ -298,7 +298,7 @@ extension NiruxShellView {
 
     func freshAgentCommand(
         _ launch: AgentLaunch, in workspace: WorkspaceState, column: ColumnState? = nil, launchDirectory: String,
-        worktreeBranch: String?, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil
+        worktreeBranch: String?, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil, executablePath: String? = nil
     ) -> String {
         if launch.agent == .agy { AgentHookInstaller.installAgyHooksIfInstalling() }
         return agentCommand(
@@ -309,7 +309,7 @@ extension NiruxShellView {
                 spaceName: workspaceStore.profiles.first { $0.id == workspace.profileID }?.name,
                 isDefaultSpace: workspace.profileID == WorkspaceProfile.defaultID
             ),
-            handoverPrompt: handoverPrompt, settingsFiles: settingsFiles
+            handoverPrompt: handoverPrompt, settingsFiles: settingsFiles, executablePath: executablePath
         )
     }
 

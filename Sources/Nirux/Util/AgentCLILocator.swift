@@ -102,17 +102,28 @@ enum AgentCLILocator {
             .map { "\(root)/\($0)/\(binPath)" }
     }
 
-    /// First executable regular file (or symlink to one) named `name`.
+    static func executable(
+        for agent: CodingAgent, environment: [String: String], systemDirectories: [String] = systemInstallDirectories
+    ) -> String? {
+        let directories = searchDirectories(
+            path: environment["PATH"] ?? Shell.effectivePath, home: environment["HOME"] ?? NSHomeDirectory(),
+            systemDirectories: systemDirectories
+        )
+        return executable(named: agent.rawValue, in: directories)
+    }
+
+    /// Absolute paths still name the same executable after the terminal changes to the task directory.
     static func executable(named name: String, in directories: [String]) -> String? {
-        let fileManager = FileManager.default
-        for directory in directories {
+        for directory in directories where directory.hasPrefix("/") {
             let candidate = (directory as NSString).appendingPathComponent(name)
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: candidate, isDirectory: &isDirectory),
-                  !isDirectory.boolValue,
-                  fileManager.isExecutableFile(atPath: candidate) else { continue }
-            return candidate
+            if isExecutableFile(candidate) { return candidate }
         }
         return nil
+    }
+
+    static func isExecutableFile(_ path: String) -> Bool {
+        let files = FileManager.default
+        var isDirectory: ObjCBool = false
+        return files.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue && files.isExecutableFile(atPath: path)
     }
 }

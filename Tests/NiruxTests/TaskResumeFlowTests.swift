@@ -72,6 +72,65 @@ final class TaskResumeFlowTests: XCTestCase {
         return (task, pty, process)
     }
 
+    func testGrokHandoverKeepsWorkerUntilItsExecutableIsAvailable() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let home = URL(fileURLWithPath: harness.root).appendingPathComponent("worker's home")
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            let lead = try harness.makeLead(environment: [.init(name: "HOME", value: home.path), .init(name: "PATH", value: "/usr/bin:/bin")])
+            let old = AgentStandIn()
+            defer { old.remove() }
+            let (task, pty, process) = try startWorker(old, named: "claude", harness: harness, lead: lead)
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == task.missionID })
+            let sessionID = UUID().uuidString
+            shell.sessionLedger.record(AgentSessionObservation(
+                agent: .claude, sessionID: sessionID, event: .userPromptSubmit, source: nil, timestamp: Date().timeIntervalSince1970,
+                agentProcess: process, name: nil, cwd: task.cwd, transcriptPath: nil, checkout: nil, pullRequest: nil,
+                workspaceID: task.id, workspaceTitle: task.title, agentUUID: mission.childAgentUUID, columnIndex: 0
+            ), spaceID: lead.space)
+
+            shell.sideEffects.taskExecutable = { AgentCLILocator.executable(for: $0, environment: $1, systemDirectories: []) }
+            shell.sideEffects.runModal = { alert in
+                let picker = (alert.accessoryView as? NSStackView)?.arrangedSubviews.first as? NSPopUpButton
+                picker?.selectItem(withTitle: CodingAgent.grok.productName)
+                XCTAssertEqual(picker?.titleOfSelectedItem, "Grok Build")
+                return .alertSecondButtonReturn
+            }
+            shell.showResumeTask(task)
+            let arguments = ["task": task.title, "agent": "grok", "model": "test-model"]
+            let missing = try harness.callLeadTool(LeadTools.resumeTask, arguments, lead: lead)
+            XCTAssertTrue(missing.isError, missing.text)
+            XCTAssertTrue(missing.text.contains("Install Grok Build"), missing.text)
+            XCTAssertEqual(shell.toast?.message, missing.text)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+            XCTAssertEqual(pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance, process)
+            XCTAssertEqual(shell.sessionLedger.session(agent: .claude, sessionID: sessionID)?.isActive, true)
+            XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }, mission)
+
+            let bin = home.appendingPathComponent(".grok/bin")
+            let executable = bin.appendingPathComponent("grok")
+            let received = home.appendingPathComponent("arguments")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            let script = """
+            #!/bin/zsh
+            printf '%s\\0' "$@" > \(NiruxShellView.shellQuotedArgument(received.path))
+            exec -a grok /bin/cat > /dev/null
+            """
+            try script.write(to: executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+            shell.sideEffects.restartTaskTerminal = ShellSideEffects().restartTaskTerminal
+            let resumed = try harness.callLeadTool(LeadTools.resumeTask, arguments, lead: lead)
+            XCTAssertFalse(resumed.isError, resumed.text)
+            let argv = try String(contentsOf: received, encoding: .utf8).split(separator: "\0")
+            XCTAssertEqual(Array(argv.prefix(3)), ["--model", "test-model", "--"])
+            XCTAssertEqual(argv.count, 4)
+            XCTAssertTrue(argv.last?.contains(sessionID) == true)
+            XCTAssertEqual(pty.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent, .grok)
+            XCTAssertEqual(shell.sessionLedger.session(agent: .claude, sessionID: sessionID)?.isActive, false)
+            XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }?.childAgentKind, "grok")
+        }
+    }
+
     func testLeadPreservesDraftTypedDuringHandoverAndRetriesAfterSubmission() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -243,7 +302,7 @@ final class TaskResumeFlowTests: XCTestCase {
             let resumed = try harness.callLeadTool(LeadTools.resumeTask, arguments, lead: lead)
             XCTAssertFalse(resumed.isError, resumed.text)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            XCTAssertTrue(command.contains("command codex"))
+            XCTAssertTrue(command.hasPrefix("command '/usr/bin/true' "))
             XCTAssertTrue(command.contains("--model 'gpt-6.2-astra'"))
             XCTAssertTrue(command.contains("Preserve the invoice format"))
             XCTAssertTrue(command.contains(NiruxShellView.waitingMission.replacingOccurrences(of: "'", with: "'\\''")))
