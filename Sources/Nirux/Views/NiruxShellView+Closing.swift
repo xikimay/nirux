@@ -131,6 +131,10 @@ extension NiruxShellView {
     /// or the user confirmed and the column is still there to close —
     /// main-queue work keeps running under the modal alert.
     func confirmCloseColumn(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
+        if protectsCloudWorker(column, in: workspace) {
+            showToast("Bring this task back with Resume Here before closing its worker terminal.", tone: .error)
+            return false
+        }
         let agent = column.pty == nil ? nil : column.liveAgent(snapshot: ProcessSnapshot())
         guard let details = WorkspaceClosePolicy.columnConfirmation(for: agent), let agent else { return true }
         guard confirmDestructiveClose(
@@ -144,7 +148,7 @@ extension NiruxShellView {
     /// The column is still there to close after a question, which main-queue
     /// work kept running under, or a save.
     private func canStillClose(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
-        workspaces.contains { $0 === workspace } && !workspace.isClosing
+        !protectsCloudWorker(column, in: workspace) && workspaces.contains { $0 === workspace } && !workspace.isClosing
             && (column.isFront || workspace.openRowColumns.count > 1) && workspace.openColumns.contains { $0 === column }
     }
 
@@ -180,7 +184,7 @@ extension NiruxShellView {
               !wsToRemove.isLead || turningLeadOff
         else { return }
         // Its work would never come back from the server, its branch never go.
-        guard wsToRemove.cloudTask == nil else {
+        guard !cloudHolds(wsToRemove) else {
             return showToast("“\(wsToRemove.title)” runs on Nirux Cloud. Resume Here first, then close it.", tone: .error)
         }
         // The store keeps it until the exit animation ends — flag it so a

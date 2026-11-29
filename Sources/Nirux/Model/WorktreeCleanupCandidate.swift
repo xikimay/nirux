@@ -24,6 +24,7 @@ struct WorktreeCleanupCandidate: Equatable {
     /// Agents of other workspaces running inside the folder, e.g.
     /// "Claude in “main”": deleting the folder would pull it from under them.
     var foreignAgents: [String] = []
+    var cloudTasks: [String] = []
     /// The spaces whose Lead is open in `workspaces`: a Lead closes only
     /// when turned off.
     var leads: [String] = []
@@ -51,6 +52,7 @@ struct WorktreeCleanupCandidate: Equatable {
     /// What deleting the folder would lose or pull from under someone.
     var inUseProblems: [String] {
         var problems: [String] = []
+        if !cloudTasks.isEmpty { problems.append("Bring back the cloud tasks in this folder first: \(Self.quotedList(cloudTasks)).") }
         if !unsavedEditors.isEmpty {
             problems.append("Unsaved editor changes in \(Self.quotedList(unsavedEditors)).")
         }

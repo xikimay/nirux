@@ -14,7 +14,7 @@ final class CloudHandoffFlowTests: XCTestCase {
         try withClaudeTask { harness, task, cloud, transcript, worker in
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.shell.sendOnline(task)
-            harness.waitUntil("the task online") { task.cloudTask != nil }
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(harness.alerts.last, "Send “\(task.title)” online?")
             let details = try XCTUnwrap(harness.alertDetails.last)
             let folder = NiruxShellView.homeAbbreviated(task.cwd, home: harness.shell.sideEffects.homeDirectory())
@@ -54,6 +54,12 @@ final class CloudHandoffFlowTests: XCTestCase {
                 try? Data("done online\n".utf8).write(to: online.appendingPathComponent("result.md"))
                 session["archive"] = (try? CloudSnapshot.archive(online))?.base64EncodedString()
             }
+            let original = try XCTUnwrap(task.columns.first)
+            task.addColumn(agentUUID: UUID().uuidString)
+            let other = try XCTUnwrap(task.columns.last)
+            task.columns.swapAt(0, task.columns.count - 1)
+            let otherPTY = other.pty
+            XCTAssertEqual(task.cloudTask?.workerID, original.agentUUID)
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
             harness.waitUntil("the task back") { task.cloudTask == nil }
@@ -65,6 +71,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             let resumed = try XCTUnwrap(harness.terminalRestarts.last)
             XCTAssertTrue(resumed.contains("--resume") && resumed.contains(cloud.sessionIDs.first ?? "?"), resumed)
             harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            XCTAssertTrue(other.pty === otherPTY)
             XCTAssertNil(harness.shell.cloudLine(task))
         }
     }
@@ -99,48 +106,84 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
-    /// The import's answer is lost and the server never got it: Claude runs
-    /// here again, on the same conversation, the files as they were.
-    func testAFailureHalfWayLeavesTheTaskRunningHere() throws {
+    func testARejectedImportResumesOnlyTheOriginalWorker() throws {
         try withClaudeTask { harness, task, cloud, transcript, worker in
-            cloud.loseImports = true
-            let pty = try XCTUnwrap(task.columns.first?.pty)
+            cloud.refuseImport = { [weak harness] in
+                harness?.restartedAgent = worker.command(named: "claude")
+            }
             harness.shell.sendOnline(task)
-            // Its look for the task takes 12 s: Claude stops long before.
-            harness.waitUntil("Claude stopped") {
-                harness.terminalRestarts.count == 1 && pty.foregroundProcess(snapshot: ProcessSnapshot())?.name != "claude"
-            }
-            harness.restartedAgent = worker.command(named: "claude")
-            harness.waitUntil("the failure, now \(harness.shell.toast?.message ?? "")") {
-                harness.shell.toast?.message.contains("It runs here again, as it was.") == true
-            }
+            harness.waitUntil("the server refusal") { harness.shell.toast?.message.contains("It runs here again") == true }
             XCTAssertNil(task.cloudTask)
             XCTAssertEqual(harness.terminalRestarts.count, 2)
-            XCTAssertEqual(harness.terminalRestarts.first, NiruxShellView.onlineNotice(Self.server))
-            XCTAssertTrue(harness.terminalRestarts.last?.contains("--resume") == true)
-            harness.waitUntil("Claude back") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
             XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n")
-            XCTAssertEqual(try String(contentsOfFile: task.cwd + "/notes.md", encoding: .utf8), "draft\n")
-            XCTAssertTrue(menu(of: task, in: harness).contains("Send Online…"))
         }
     }
 
-    /// The server took the task but its answer was lost: the task it lists
-    /// now, by this title, is the one, and Claude stays stopped here.
-    func testALostAnswerStillLeavesOneCopy() throws {
-        try withClaudeTask { harness, task, cloud, _, _ in
+    func testDelayedImportRecoversFromSavedStateAndIgnoresAnotherTaskWithTheSameTitle() throws {
+        try withClaudeTask { harness, task, cloud, _, worker in
+            cloud.beforeImport = { [weak harness] in
+                let shell = try XCTUnwrap(harness?.shell)
+                XCTAssertEqual(task.cloudTask?.phase, .importing)
+                shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+                XCTAssertFalse(task.isClosing)
+                var refusal = false
+                shell.resumeTask(task, with: TaskAgentChoice(agent: .codex, model: nil)) { _, failed in refusal = failed }
+                XCTAssertTrue(refusal)
+            }
+            cloud.hideImport = true
             cloud.loseAnswers = true
             harness.shell.sendOnline(task)
-            harness.waitUntil("the task online") { task.cloudTask != nil }
-            XCTAssertEqual(task.cloudTask?.id, "task_0000000001")
-            XCTAssertEqual(harness.terminalRestarts, [NiruxShellView.onlineNotice(Self.server)], "Claude never restarted here")
+            let lead = try XCTUnwrap(harness.shell.workspaces.first { $0.isLead })
+            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": task.title], from: lead, agentUUID: try XCTUnwrap(lead.leadAgentUUID))
+            XCTAssertTrue(closed.isError)
+            harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex(where: { $0 === task })))
+            XCTAssertFalse(task.isClosing)
+            XCTAssertTrue(harness.shell.worktreeCleanupCandidate(path: task.cwd).inUseProblems.contains { $0.contains(task.title) })
+            harness.waitUntil("the undecided import") { task.cloudTask?.phase == .importing && harness.shell.cloudMoves[task.id] == nil }
+            task.cloudTask = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudTask)
+            XCTAssertNil(task.cloudTask?.id)
+            XCTAssertEqual(harness.shell.cloudLine(task), "Waiting for cloud confirmation")
+            harness.shell.resumeHere(task)
+            harness.waitUntil("still waiting for this import") { harness.shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(cloud.requests, 0)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+            cloud.hideImport = false
+            cloud.duplicateSession = true
+            harness.shell.resumeHere(task)
+            harness.waitUntil("two matching imports") { harness.shell.cloudMoves[task.id] == nil }
+            XCTAssertNil(task.cloudTask?.id)
+            XCTAssertEqual(cloud.requests, 0)
+            cloud.duplicateSession = false
+            harness.restartedAgent = worker.command(named: "claude")
+            harness.shell.resumeHere(task)
+            harness.waitUntil("the original conversation returned") { task.cloudTask == nil }
+            XCTAssertEqual(cloud.requestedIDs, ["task_0000000001"])
+            XCTAssertEqual(cloud.imports.count, 1)
+            XCTAssertEqual(harness.terminalRestarts.count, 2)
+        }
+    }
+
+    func testResumeHereRefusesWhenOnlyAnotherWorkerRemains() throws {
+        try withClaudeTask { harness, task, cloud, _, _ in
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            let sending = try XCTUnwrap(task.columns.first)
+            task.addColumn(agentUUID: UUID().uuidString)
+            let other = try XCTUnwrap(task.columns.last)
+            task.closeColumn(at: try XCTUnwrap(task.columns.firstIndex { $0 === sending }))
+            harness.shell.resumeHere(task)
+            XCTAssertTrue(harness.shell.toast?.message.contains("no longer available") == true)
+            XCTAssertEqual(cloud.requests, 0)
+            XCTAssertEqual(harness.terminalRestarts.count, 1)
+            XCTAssertTrue(task.columns.contains { $0 === other })
+            XCTAssertNotNil(task.cloudTask)
         }
     }
 
     func testResumeHereTwiceAsksOnce() throws {
         try withClaudeTask { harness, task, cloud, _, worker in
             harness.shell.sendOnline(task)
-            harness.waitUntil("the task online") { task.cloudTask != nil }
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
             cloud.holdsOn = true
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
@@ -214,8 +257,11 @@ private final class FakeCloud {
     private(set) var requests = 0
     var sessionIDs: [String] { imports.compactMap { ($0["session"] as? [String: Any])?["id"] as? String } }
     var reachable = true
-    /// The import never reaches the server, and its answer is lost.
-    var loseImports = false
+    var beforeImport: (() throws -> Void)?
+    var refuseImport: (() -> Void)?
+    var hideImport = false
+    var duplicateSession = false
+    var requestedIDs: [String] = []
     /// The server takes the import, and its answer is lost.
     var loseAnswers = false
     var holdsOn = false
@@ -233,10 +279,16 @@ private final class FakeCloud {
         let method = request.httpMethod ?? "GET"
         if method == "GET", parts == ["tasks"] {
             tasks.keys.forEach(settle)
-            return try reply(tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] })
+            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] }
+            if loseAnswers, let first = listed.first {
+                listed = hideImport ? [] : listed
+                listed.append(first.merging(["id": "task_other"]) { _, other in other })
+            }
+            return try reply(listed)
         }
         if method == "POST", parts == ["tasks", "import"] {
-            guard !loseImports else { throw URLError(.networkConnectionLost) }
+            try beforeImport?()
+            if let refuseImport { refuseImport(); return try reply(["error": "invalid import"], status: 400) }
             let id = "task_\(String(format: "%010d", imports.count + 1))"
             imports.append(body ?? [:])
             tasks[id] = (body?["title"] as? String ?? "", "cloud", "cloud", body?["session"] as? [String: Any] ?? [:])
@@ -245,7 +297,12 @@ private final class FakeCloud {
         }
         guard parts.count == 3, parts[0] == "tasks" else { return try reply(["error": "not found"], status: 404) }
         let id = parts[1]
+        if method == "GET", parts[2] == "journal" {
+            let session = id == "task_other" && !duplicateSession ? "unrelated" : sessionIDs.first ?? ""
+            return try reply([["seq": 2, "type": "agent.session", "data": ["id": session]]])
+        }
         if method == "POST", parts[2] == "request" {
+            requestedIDs.append(id)
             requests += 1
             tasks[id]?.wanted = "mac"
             settle(id)

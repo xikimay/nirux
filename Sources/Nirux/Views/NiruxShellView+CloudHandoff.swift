@@ -5,8 +5,7 @@ import AppKit
 /// A Claude task moves to Nirux Cloud and back, one copy running at a time
 /// (specs/Handoff.tla in nirux-cloud): its Claude stops here before the
 /// server owns it, and starts here again only once the server handed its
-/// conversation back. A move refused or failed half-way leaves the task
-/// running here, its files and conversation as they were.
+/// conversation back. An unacknowledged import keeps the worker stopped.
 extension NiruxShellView {
     /// The worker a task moves with.
     struct CloudWorker {
@@ -17,9 +16,35 @@ extension NiruxShellView {
         let transcript: URL
     }
 
-    /// The server may have taken the task, or not: Claude stays stopped here.
-    struct CloudUndecided: LocalizedError {
-        let errorDescription: String?
+    enum CloudMove {
+        case sending(URL), returning
+
+        var sendingTo: URL? {
+            if case .sending(let server) = self { return server }
+            return nil
+        }
+    }
+
+    func cloudHolds(_ task: WorkspaceState) -> Bool {
+        task.cloudTask != nil || cloudMoves[task.id] != nil
+    }
+
+    func cloudTaskCount(on server: URL) -> Int {
+        workspaces.filter { ($0.cloudTask?.server ?? cloudMoves[$0.id]?.sendingTo) == server }.count
+    }
+
+    func protectsCloudWorker(_ column: ColumnState, in task: WorkspaceState) -> Bool {
+        guard cloudHolds(task), let uuid = column.agentUUID else { return false }
+        return task.cloudTask?.workerID.map { $0 == uuid } ?? true
+    }
+
+    private func record(_ state: CloudTask?, for task: WorkspaceState) throws {
+        let previous = task.cloudTask
+        task.cloudTask = state
+        guard saveState() else {
+            task.cloudTask = previous
+            throw CloudTask.Failure("Nirux couldn’t save the handoff. Free disk space and try again.")
+        }
     }
 
     static let cloudWait: TimeInterval = 600
@@ -41,7 +66,10 @@ extension NiruxShellView {
 
     /// What the task's row says while Nirux Cloud has it, or it moves.
     func cloudLine(_ task: WorkspaceState) -> String? {
-        guard let online = task.cloudTask else { return cloudMoves.contains(task.id) ? "Going online…" : nil }
+        if let move = cloudMoves[task.id] { return move.sendingTo != nil ? "Going online…" : "Coming back…" }
+        guard let online = task.cloudTask else { return nil }
+        if online.phase == .importing { return "Waiting for cloud confirmation" }
+        if online.phase == .local { return "Resume Here to restart Claude" }
         return online.returning ? "Coming back…" : "Online on Nirux Cloud"
     }
 
@@ -49,9 +77,12 @@ extension NiruxShellView {
     /// no turn running, no dialog open, nothing typed.
     func cloudWorker(_ task: WorkspaceState) -> Result<CloudWorker, CloudTask.Failure> {
         if task.cloudTask != nil { return .failure(.init("This task is already online.")) }
+        guard !resumingTasks.contains(task.id), !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }) else {
+            return .failure(.init("The task is closing or switching CLI."))
+        }
         let snapshot = ProcessSnapshot()
         guard let column = taskWorker(task, snapshot: snapshot), column.missionAgent(snapshot: snapshot) == .claude,
-              let uuid = column.agentUUID, let pty = column.pty, !column.isRestartingShell
+              let uuid = column.agentUUID, let pty = column.pty, !column.isClosing, !column.isRestartingShell
         else { return .failure(.init("Send Online takes a task whose worker is Claude Code.")) }
         // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
         guard let record = previousSession(of: task, agentUUID: uuid), record.agent == .claude else {
@@ -76,7 +107,7 @@ extension NiruxShellView {
     /// Asks, naming what leaves the Mac and where, then stops the task's
     /// Claude and hands the task to the server.
     func sendOnline(_ task: WorkspaceState) {
-        guard !cloudMoves.contains(task.id) else { return showToast("This task is already on its way.") }
+        guard cloudMoves[task.id] == nil else { return showToast("This task is already on its way.") }
         let client: NiruxCloudClient
         do {
             guard let server = Self.currentCloudServer(), let found = try cloudClient(for: server) else {
@@ -91,40 +122,69 @@ extension NiruxShellView {
         case .failure(let refusal): return showToast(refusal.errorDescription ?? "", tone: .error)
         case .success(let found): worker = found
         }
-        cloudMoves.insert(task.id)
+        cloudMoves[task.id] = .sending(client.server)
         let (cwd, title, isFolder) = (task.cwd, task.title, task.isFolderTask)
         let memory = ProjectMemory.locate(folder: cwd, home: sideEffects.homeDirectory(), environment: ProcessInfo.processInfo.environment).directory
         Task { [self] in
             defer {
-                cloudMoves.remove(task.id)
+                cloudMoves.removeValue(forKey: task.id)
                 updateSidebar()
             }
             do {
-                let known = Set(try await client.tasks().map(\.id))
+                let known = Set(try await client.handoffTasks().map(\.id))
                 let origin = isFolder ? nil : try await Self.detached { try CloudSnapshot.originURL(in: cwd) }
-                let archived = try await Self.detached { () throws -> Int? in
-                    let parcel = try Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory).task
-                    try CloudTask.checkSize(parcel)
-                    return parcel.session.archive.map { $0.utf8.count / 4 * 3 }
+                let (archived, taken) = try await Self.detached {
+                    let taken = try isFolder ? CloudSnapshot.takeFolder(URL(fileURLWithPath: cwd)) : CloudSnapshot.take(in: cwd)
+                    let parcel = try Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory)
+                    try CloudTask.checkSize(parcel.task)
+                    return (parcel.task.session.archive.map { $0.utf8.count / 4 * 3 }, taken)
                 }
                 guard confirmSendOnline(task, worker: worker, server: client.server, origin: origin, archived: archived) else { return }
                 guard case .success(let current) = cloudWorker(task), current.column === worker.column, current.foreground == worker.foreground
                 else { return showToast("The task’s Claude moved on meanwhile. Nothing was sent.", tone: .error) }
+                let branch = origin.map { _ in CloudSnapshot.branch(title: title, taskID: worker.uuid) }
+                var online = CloudTask(id: nil, server: client.server, sessionID: worker.sessionID, branch: branch,
+                                       taken: taken, workerID: worker.uuid, phase: .local, priorTaskIDs: known)
+                try record(online, for: task)
                 guard await restartWorker(worker, of: task, running: Self.onlineNotice(client.server)) else {
-                    return showToast("Claude didn’t stop. Nothing was sent; the task runs here.", tone: .error)
+                    if let original = worker.foreground, worker.column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance == original {
+                        try record(nil, for: task)
+                    }
+                    return showToast("Claude didn’t confirm its stop. Nothing was sent.", tone: .error)
                 }
                 sessionResume.forgetLaunch(in: worker.column)
                 sessionLedger.closeSessions(ofWorker: worker.uuid, at: Date().timeIntervalSince1970)
                 do {
-                    task.cloudTask = try await handOver(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory, to: client, known: known)
-                    saveState()
+                    let parcel = try await Self.detached {
+                        let parcel = try Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory)
+                        try CloudTask.checkSize(parcel.task)
+                        guard try CloudSnapshot.isUnchanged(since: taken, in: cwd) else { throw CloudSnapshot.changedHere }
+                        if let branch, let commit = taken.commit { try CloudSnapshot.push(commit, to: branch, in: cwd) }
+                        return parcel
+                    }
+                    online.memorySent = parcel.sent
+                    online.phase = .importing
+                    try record(online, for: task)
+                    do {
+                        online.id = try await client.importTask(parcel.task)
+                    } catch let refused as NiruxCloudClient.Failure where refused.saysTheTaskWasNotTaken {
+                        online.phase = .local
+                        try record(online, for: task)
+                        throw refused
+                    } catch {
+                        online.id = try await Self.resolveImport(online, client: client)
+                    }
+                    online.phase = nil
+                    online.priorTaskIDs = nil
+                    try record(online, for: task)
                     showToast("“\(title)” runs on Nirux Cloud now. Resume Here brings it back.")
-                } catch let undecided as CloudUndecided {
-                    showToast(undecided.errorDescription ?? "", tone: .error)
                 } catch {
+                    guard task.cloudTask?.phase == .local else { throw error }
+                    if let branch, let commit = taken.commit { _ = try? await Self.detached { try CloudSnapshot.deleteBranch(branch, at: commit, in: cwd) } }
                     let resumed = await resumeLocally(task, column: worker.column, uuid: worker.uuid, sessionID: worker.sessionID)
+                    if resumed { try record(nil, for: task) }
                     showToast("Couldn’t send the task online: \(error.localizedDescription) "
-                        + (resumed ? "It runs here again, as it was." : Self.resumeByHand(worker.sessionID)), tone: .error)
+                        + (resumed ? "It runs here again, as it was." : "Try Resume Here again."), tone: .error)
                 }
             } catch {
                 showToast("Couldn’t send the task online: \(error.localizedDescription)", tone: .error)
@@ -135,54 +195,79 @@ extension NiruxShellView {
     /// Asks the server for the task back, waits while its Claude stops
     /// there, then puts its conversation and code back here and resumes it.
     func resumeHere(_ task: WorkspaceState) {
-        guard let online = task.cloudTask else { return }
-        guard !cloudMoves.contains(task.id) else { return showToast("This task is already coming back.") }
-        let client: NiruxCloudClient
-        do {
-            guard let found = try cloudClient(for: online.server) else {
-                return showToast("Nirux has no token for \(CloudSettingsPane.name(online.server)): connect it in Settings › Nirux Cloud.", tone: .error)
-            }
-            client = found
-        } catch {
-            return showToast("The Keychain didn’t give Nirux the server’s token: \(error.localizedDescription)", tone: .error)
-        }
-        guard let column = task.columns.first(where: { $0.agentUUID != nil && !$0.isClosing && !$0.isRestartingShell }),
-              let uuid = column.agentUUID else { return showToast("The task has no terminal to resume Claude in.", tone: .error) }
-        cloudMoves.insert(task.id)
+        guard var online = task.cloudTask else { return }
+        guard cloudMoves[task.id] == nil else { return showToast("This task is already coming back.") }
+        let workerID = online.workerID ?? sessionLedger.sessions(inSpace: task.profileID)
+            .first { $0.workspaceID == task.id && $0.sessionID == online.sessionID }?.agentUUID
+        let candidates = task.openColumns.filter { $0.agentUUID == workerID }
+        guard let uuid = workerID, candidates.count == 1, let column = candidates.first, !column.isRestartingShell else { return showToast("The terminal that sent this task is no longer available.", tone: .error) }
+        cloudMoves[task.id] = .returning
         let cwd = task.cwd
         let home = sideEffects.homeDirectory()
         Task { [self] in
             defer {
-                cloudMoves.remove(task.id)
+                cloudMoves.removeValue(forKey: task.id)
                 updateSidebar()
             }
             do {
-                guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: online.taken, in: cwd) }) else { throw CloudSnapshot.changedHere }
-                try await client.request(online.id, side: .mac)
+                if online.phase == .local {
+                    if let branch = online.branch, let commit = online.restoreTarget ?? online.taken.commit {
+                        try await Self.detached { try CloudSnapshot.deleteBranch(branch, at: commit, in: cwd) }
+                    }
+                    guard await resumeLocally(task, column: column, uuid: uuid, sessionID: online.sessionID) else {
+                        throw CloudTask.Failure("The worker terminal is busy.")
+                    }
+                    try record(nil, for: task)
+                    showToast("“\(task.title)” is back here.")
+                    return
+                }
+                guard let client = try cloudClient(for: online.server) else {
+                    throw CloudTask.Failure("Connect a token for \(CloudSettingsPane.name(online.server)) in Settings › Nirux Cloud.")
+                }
+                if online.id == nil {
+                    online.id = try await Self.resolveImport(online, client: client)
+                    online.phase = nil
+                    online.priorTaskIDs = nil
+                    try record(online, for: task)
+                }
+                guard let id = online.id else { throw Self.unconfirmedImport }
+                let original = online.taken
+                if online.restoreTarget == nil {
+                    guard try await Self.detached({ try CloudSnapshot.isUnchanged(since: original, in: cwd) }) else { throw CloudSnapshot.changedHere }
+                }
+                try await client.request(id, side: .mac)
                 task.cloudTask?.returning = true
                 saveState()
                 updateSidebar()
                 let deadline = Date().addingTimeInterval(Self.cloudWait)
                 while true {
-                    guard let held = try await client.tasks().first(where: { $0.id == online.id }) else {
+                    guard let held = try await client.handoffTasks().first(where: { $0.id == id }) else {
                         throw CloudTask.Failure("The server no longer has this task.")
                     }
                     if held.owner == .mac { break }
                     guard Date() < deadline else { throw CloudTask.Failure("Claude didn’t stop on the server within 10 minutes.") }
                     try await Task.sleep(for: .seconds(3))
                 }
-                guard let session = try await client.session(online.id, side: .mac) else {
+                guard let session = try await client.session(id, side: .mac) else {
                     throw CloudTask.Failure("The server holds no conversation for this task.")
                 }
-                try await Self.detached { try Self.putBack(session, online: online, cwd: cwd, home: home) }
-                task.cloudTask = nil
-                saveState()
-                let resumed = await resumeLocally(task, column: column, uuid: uuid, sessionID: session.id)
-                if let branch = online.branch {
-                    _ = try? await Self.detached { try CloudSnapshot.deleteBranch(branch, in: cwd) }
+                guard session.id == online.sessionID else { throw CloudTask.Failure("The server returned a different Claude conversation.") }
+                let restoring = online
+                let plan = try await Self.detached { try CloudReturn(session: session, online: restoring, cwd: cwd, home: home) }
+                defer { plan.discard() }
+                online.restoreTarget = plan.target
+                online.returning = true
+                try record(online, for: task)
+                try await Self.detached { try plan.apply() }
+                online.phase = .local
+                online.returning = false
+                try record(online, for: task)
+                if let branch = online.branch { try await Self.detached { try CloudSnapshot.deleteBranch(branch, at: plan.target, in: cwd) } }
+                guard await resumeLocally(task, column: column, uuid: uuid, sessionID: session.id) else {
+                    throw CloudTask.Failure("The worker terminal is busy.")
                 }
-                showToast(resumed ? "“\(task.title)” is back here." : "“\(task.title)” is back. " + Self.resumeByHand(session.id),
-                          tone: resumed ? .info : .error)
+                try record(nil, for: task)
+                showToast("“\(task.title)” is back here.")
             } catch {
                 if task.cloudTask?.returning == true {
                     task.cloudTask?.returning = false
@@ -221,8 +306,8 @@ extension NiruxShellView {
     /// What goes to the server, and what it was here (the snapshot isn't
     /// taken: `take` makes the commit).
     nonisolated private static func parcel(
-        title: String, cwd: String, origin: String?, worker: CloudWorker, memory: URL, taken: CloudSnapshot.Taken? = nil
-    ) throws -> (task: NiruxCloud.ImportTask, sent: [String: String], taken: CloudSnapshot.Taken?) {
+        title: String, cwd: String, origin: String?, worker: CloudWorker, memory: URL
+    ) throws -> (task: NiruxCloud.ImportTask, sent: [String: String]) {
         let notes = CloudTask.notes(in: memory)
         let folder = URL(fileURLWithPath: cwd)
         let session = NiruxCloud.Session(
@@ -231,67 +316,21 @@ extension NiruxShellView {
         )
         let branch = CloudSnapshot.branch(title: title, taskID: worker.uuid)
         let workspace: NiruxCloud.Workspace = origin.map { .repository(url: $0, branch: branch) } ?? .folder
-        let folderTaken = origin == nil ? CloudSnapshot.Taken(commit: nil, head: nil, content: try CloudSnapshot.digest(of: folder)) : nil
-        return (NiruxCloud.ImportTask(title: title, workspace: workspace, session: session), notes.mapValues(CloudTask.digest), taken ?? folderTaken)
+        return (NiruxCloud.ImportTask(title: title, workspace: workspace, session: session), notes.mapValues(CloudTask.digest))
     }
 
-    /// Takes the code and the conversation to the server; the task it made.
-    private func handOver(
-        title: String, cwd: String, origin: String?, worker: CloudWorker, memory: URL, to client: NiruxCloudClient, known: Set<String>
-    ) async throws -> CloudTask {
-        let branch = CloudSnapshot.branch(title: title, taskID: worker.uuid)
-        let (parcel, sent, taken) = try await Self.detached { () throws -> (NiruxCloud.ImportTask, [String: String], CloudSnapshot.Taken) in
-            let taken = origin == nil ? nil : try CloudSnapshot.take(in: cwd)
-            let parcel = try Self.parcel(title: title, cwd: cwd, origin: origin, worker: worker, memory: memory, taken: taken)
-            try CloudTask.checkSize(parcel.task)
-            if let commit = taken?.commit { try CloudSnapshot.push(commit, to: branch, in: cwd) }
-            guard let made = parcel.taken else { throw CloudTask.Failure("Nirux couldn’t read the task’s code.") }
-            return (parcel.task, parcel.sent, made)
-        }
-        let made = { (id: String) in
-            CloudTask(id: id, server: client.server, sessionID: worker.sessionID, branch: origin == nil ? nil : branch, taken: taken, memorySent: sent)
-        }
-        let dropBranch = { () async in
-            if origin != nil { _ = try? await Self.detached { try CloudSnapshot.deleteBranch(branch, in: cwd) } }
-        }
-        do {
-            return made(try await client.importTask(parcel))
-        } catch let refused as NiruxCloudClient.Failure where refused.saysTheTaskWasNotTaken {
-            await dropBranch()
-            throw refused
-        } catch {
-            // The server may have taken it, its answer lost: one it didn't
-            // list before, by this title, is it.
-            var listed = false
-            for attempt in 0..<5 {
-                if attempt > 0 { try? await Task.sleep(for: .seconds(3)) }
-                guard let tasks = try? await client.tasks() else { continue }
-                if let found = tasks.first(where: { !known.contains($0.id) && $0.title == title }) { return made(found.id) }
-                listed = true
-            }
-            guard listed else {
-                throw CloudUndecided(errorDescription: "Nirux couldn’t tell whether \(CloudSettingsPane.name(client.server)) took the task, "
-                    + "so Claude stays stopped here. Check Nirux Cloud; to go on here, run claude --resume \(worker.sessionID) in the task’s terminal.")
-            }
-            await dropBranch()
-            throw error
-        }
-    }
+    private static let unconfirmedImport = CloudTask.Failure(
+        "The server hasn’t confirmed this import. Claude stays stopped here. Try Resume Here when the server can confirm the conversation."
+    )
 
-    /// The conversation, then the code, back where they were.
-    nonisolated private static func putBack(_ session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String) throws {
-        let environment = ProcessInfo.processInfo.environment
-        let project = CloudTask.claudeProjectFolder(cwd: cwd, home: home, environment: environment)
-        let memory = ProjectMemory.locate(folder: cwd, home: home, environment: environment).directory
-        try CloudTask.restore(session, projectFolder: project, memory: memory, sent: online.memorySent)
-        if let branch = online.branch {
-            try CloudSnapshot.bringBack(branch, taken: online.taken, in: cwd)
-        } else {
-            guard let archive = session.archive.flatMap({ Data(base64Encoded: $0) }) else {
-                throw CloudTask.Failure("The server sent no files for this folder task.")
-            }
-            try CloudSnapshot.unpack(archive, into: URL(fileURLWithPath: cwd), taken: online.taken)
+    private static func resolveImport(_ online: CloudTask, client: NiruxCloudClient) async throws -> String {
+        guard let prior = online.priorTaskIDs else { throw unconfirmedImport }
+        var matches: [String] = []
+        for task in try await client.handoffTasks() where !prior.contains(task.id) {
+            if try await client.importedSession(task.id) == online.sessionID { matches.append(task.id) }
         }
+        guard matches.count == 1 else { throw unconfirmedImport }
+        return matches[0]
     }
 
     /// Claude resumes `sessionID` in the worker's terminal; false when it
@@ -300,6 +339,7 @@ extension NiruxShellView {
         guard let launch = Self.launch(of: .claude, resume: .session(sessionID), in: task) else { return false }
         let command = freshAgentCommand(launch, in: task, column: column, launchDirectory: task.cwd, worktreeBranch: task.gitBranch)
         let foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
+        guard let pty = column.pty, foreground == nil || foreground?.pid == pty.shellPID else { return false }
         return await restartWorker(
             CloudWorker(column: column, uuid: uuid, foreground: foreground, sessionID: sessionID, transcript: URL(fileURLWithPath: "/")),
             of: task, running: command, starting: true
@@ -314,7 +354,9 @@ extension NiruxShellView {
         return await withCheckedContinuation { continuation in
             let answer = CloudAnswer(continuation)
             sideEffects.restartTaskTerminal(worker.column, command, {
-                guard let pty = worker.column.pty, pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == worker.foreground,
+                guard task.openColumns.contains(where: { $0 === worker.column }), worker.column.agentUUID == worker.uuid,
+                      !task.isClosing, !worker.column.isClosing,
+                      let pty = worker.column.pty, pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == worker.foreground,
                       pty.taskResumeDraft(foreground: worker.foreground) == nil
                 else { return answer.give(false) }
                 worker.column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: worker.uuid))
@@ -334,10 +376,6 @@ extension NiruxShellView {
 
     static func onlineNotice(_ server: URL) -> String {
         "printf '%s\\n' " + shellQuotedArgument("This task runs on Nirux Cloud (\(CloudSettingsPane.name(server))). Resume Here brings it back.")
-    }
-
-    static func resumeByHand(_ sessionID: String) -> String {
-        "Claude didn’t start in its terminal: run claude --resume \(sessionID) there."
     }
 
     nonisolated static func detached<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

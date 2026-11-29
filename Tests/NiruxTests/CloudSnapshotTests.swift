@@ -77,6 +77,68 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), head)
     }
 
+    func testResumeRefusesStagedOnlyChangesAndADifferentBranchAtTheSameCommit() throws {
+        let taken = try CloudSnapshot.take(in: work)
+        let branch = "nirux/online/staged"
+        try CloudSnapshot.push(try XCTUnwrap(taken.commit), to: branch, in: work)
+        try write("only in the index\n", to: "README.md")
+        try git(["add", "README.md"], at: work)
+        try write("first\n", to: "README.md")
+        XCTAssertThrowsError(try CloudSnapshot.bringBack(branch, taken: taken, in: work))
+        XCTAssertEqual(try git(["show", ":README.md"], at: work), "only in the index\n")
+        try git(["restore", "--staged", "README.md"], at: work)
+        try git(["switch", "-c", "another"], at: work)
+        XCTAssertThrowsError(try CloudSnapshot.bringBack(branch, taken: taken, in: work))
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], at: work), "another\n")
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), try XCTUnwrap(taken.head) + "\n")
+    }
+
+    func testReturnCanRetryAfterCodeWasInstalledButAConversationWriteFailed() throws {
+        let fm = FileManager.default
+        let folder = URL(fileURLWithPath: root + "/task")
+        let stage = URL(fileURLWithPath: root + "/remote")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: folder.appendingPathComponent("code"))
+        try Data("returned".utf8).write(to: stage.appendingPathComponent("code"))
+        let session = NiruxCloud.Session(id: "session", transcript: "new", memory: [:], archive: try CloudSnapshot.archive(stage).base64EncodedString())
+        var online = CloudTask(id: "remote", server: URL(fileURLWithPath: root), sessionID: session.id, branch: nil, taken: try CloudSnapshot.takeFolder(folder))
+        let project = CloudTask.claudeProjectFolder(cwd: folder.path, home: root)
+        try fm.createDirectory(at: project, withIntermediateDirectories: true)
+        let transcript = project.appendingPathComponent("session.jsonl")
+        let first = try CloudReturn(session: session, online: online, cwd: folder.path, home: root)
+        defer { first.discard() }
+        online.restoreTarget = first.target
+        try fm.createDirectory(at: transcript, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try first.apply())
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("code"), encoding: .utf8), "returned")
+        try fm.removeItem(at: transcript)
+        let retry = try CloudReturn(session: session, online: online, cwd: folder.path, home: root)
+        defer { retry.discard() }
+        try retry.apply()
+        XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "new")
+    }
+
+    func testRetryFinishesAPartialFolderRestoreWithoutOverwritingANewerEdit() throws {
+        let fm = FileManager.default
+        let folder = URL(fileURLWithPath: root + "/task")
+        let stage = URL(fileURLWithPath: root + "/returned")
+        for directory in [folder, stage] { try fm.createDirectory(at: directory, withIntermediateDirectories: true) }
+        for file in ["removed", "first", "second"] { try Data("before".utf8).write(to: folder.appendingPathComponent(file)) }
+        for file in ["first", "second"] { try Data("after".utf8).write(to: stage.appendingPathComponent(file)) }
+        let taken = try CloudSnapshot.takeFolder(folder)
+        // A process exit after deleting the first file and installing one replacement.
+        try fm.removeItem(at: folder.appendingPathComponent("removed"))
+        try Data("after".utf8).write(to: folder.appendingPathComponent("first"))
+        let second = folder.appendingPathComponent("second")
+        try Data("edited locally".utf8).write(to: second)
+        XCTAssertThrowsError(try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: true))
+        XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "edited locally")
+        try Data("before".utf8).write(to: second)
+        try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: true)
+        XCTAssertEqual(try CloudSnapshot.digest(of: folder), try CloudSnapshot.digest(of: stage))
+    }
+
     func testAFolderTravelsAsAnArchive() throws {
         let folder = URL(fileURLWithPath: root + "/task")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)

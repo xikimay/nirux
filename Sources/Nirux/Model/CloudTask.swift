@@ -5,7 +5,7 @@ import Foundation
 /// and not here, as only one copy may (specs/Handoff.tla in nirux-cloud).
 struct CloudTask: Codable, Equatable {
     /// Its id on the server.
-    let id: String
+    var id: String?
     let server: URL
     /// The Claude conversation it took along.
     let sessionID: String
@@ -16,6 +16,17 @@ struct CloudTask: Codable, Equatable {
     var memorySent: [String: String] = [:]
     /// Resume Here asked for it back.
     var returning = false
+    var workerID: String?
+    var phase: Phase?
+    var priorTaskIDs: Set<String>?
+    var restoreTarget: String?
+
+    enum Phase: String, Codable {
+        /// No import can still take effect, or the returned files have been installed.
+        case local
+        /// The request may have reached the server. Its absence from a list proves nothing.
+        case importing
+    }
 }
 
 extension CloudTask {
@@ -61,6 +72,23 @@ extension CloudTask {
     /// (".from-nirux-cloud") when it changed here too. `sent`: each note's
     /// digest as it went online.
     static func restore(_ session: NiruxCloud.Session, projectFolder: URL, memory: URL, sent: [String: String]) throws {
+        let writes = try conversationWrites(session, projectFolder: projectFolder, memory: memory, sent: sent)
+        for write in writes { try write.install() }
+    }
+
+    struct Write: Sendable {
+        let url: URL
+        let data: Data
+
+        func install() throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func conversationWrites(
+        _ session: NiruxCloud.Session, projectFolder: URL, memory: URL, sent: [String: String]
+    ) throws -> [Write] {
         guard !session.id.isEmpty, session.id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
             throw Failure("The server sent a conversation id Claude Code doesn’t use.")
         }
@@ -73,13 +101,29 @@ extension CloudTask {
             let online = digest(text)
             guard online != sent[path] else { continue }
             let url = memory.appendingPathComponent(path)
+            guard url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(memory.resolvingSymlinksInPath().standardizedFileURL.path + "/") else {
+                throw Failure("The server sent a memory note outside the memory folder.")
+            }
             let here = (try? String(contentsOf: url, encoding: .utf8)).map(digest)
             let changedHereToo = here != nil && here != sent[path] && here != online
             writes.append((changedHereToo ? url.appendingPathExtension("from-nirux-cloud") : url, text))
         }
-        for (url, text) in writes {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
+        let paths = Set(writes.map { $0.0.standardizedFileURL.path })
+        guard paths.count == writes.count else { throw Failure("Two returned notes need the same file.") }
+        return try writes.map { url, text in
+            var parent = url.deletingLastPathComponent()
+            var directory: ObjCBool = false
+            while !FileManager.default.fileExists(atPath: parent.path, isDirectory: &directory) {
+                guard !paths.contains(parent.standardizedFileURL.path), parent.path != "/" else {
+                    throw Failure("A returned note conflicts with another file.")
+                }
+                parent.deleteLastPathComponent()
+            }
+            guard directory.boolValue, FileManager.default.isWritableFile(atPath: parent.path),
+                  !FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) || !directory.boolValue else {
+                throw Failure("Nirux can’t write the returned conversation or notes.")
+            }
+            return Write(url: url, data: Data(text.utf8))
         }
     }
 }

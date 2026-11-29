@@ -279,6 +279,7 @@ extension NiruxShellView {
         let title = MissionPromptText.quoted(task.title)
         guard !task.isStarting else { return "The task is starting. Try again once it opens." }
         guard workspaceStore.remainingWorkspaceCount > 1 else { return "Nirux needs one open workspace." }
+        if cloudMoves[task.id] != nil { return "A cloud handoff is in progress for “\(title)”. Try again when it finishes." }
         if task.cloudTask != nil { return "“\(title)” runs on Nirux Cloud: the user brings it back with Resume Here before it closes." }
         // Closing it would move their selection and keyboard.
         if task === activeWorkspace, sideEffects.appIsActive() {

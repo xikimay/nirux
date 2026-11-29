@@ -82,6 +82,12 @@ struct NiruxCloudTests {
         await #expect(throws: NiruxCloudClient.Failure.notHTTP) { try await notHTTP.tasks() }
     }
 
+    @Test func aGatewayTimeoutLeavesImportOwnershipUndecided() {
+        #expect(!NiruxCloudClient.Failure.answered(status: 408, reason: "timeout").saysTheTaskWasNotTaken)
+        #expect(!NiruxCloudClient.Failure.answered(status: 502, reason: nil).saysTheTaskWasNotTaken)
+        #expect(NiruxCloudClient.Failure.answered(status: 400, reason: "invalid import").saysTheTaskWasNotTaken)
+    }
+
     /// Access sends a token it doesn't let in to its sign-in page.
     @Test func theNetworkNeverFollowsAccessToItsSignInPage() async throws {
         let configuration = URLSessionConfiguration.ephemeral

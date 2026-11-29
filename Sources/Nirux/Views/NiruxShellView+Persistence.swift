@@ -165,7 +165,8 @@ extension NiruxShellView {
         spacesWithTheirOwnBoard: Set<String>,
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
-        switch persistedColumn.resolvedType {
+        let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
+        switch holdsWorker ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)
         case .claudeCode:
@@ -338,13 +339,14 @@ extension NiruxShellView {
         return claimedContinueCwds.insert(key).inserted ? .picker : nil
     }
 
-    func saveState(snapshot: ProcessSnapshot? = nil) {
+    @discardableResult
+    func saveState(snapshot: ProcessSnapshot? = nil) -> Bool {
         // projects.json first: a crash in between leaves new spaces with an
         // old mirror, which the marker rule handles (see ProjectStore).
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
-        Persistence.save(state)
+        return Persistence.save(state)
     }
 
     /// Mission children saved before sub-tasks kept their parent, with

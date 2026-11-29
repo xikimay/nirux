@@ -17,6 +17,8 @@ enum CloudSnapshot {
         var head: String?
         /// The worktree's tree, or the folder's digest (`digest(of:)`).
         var content: String
+        var localBranch: String?
+        var folderFiles: [String: String]?
     }
 
     struct Failure: LocalizedError, Equatable {
@@ -67,39 +69,100 @@ enum CloudSnapshot {
     /// The snapshot commit, its parent HEAD.
     static func take(in cwd: String) throws -> Taken {
         let head = try git(["rev-parse", "HEAD"], in: cwd)
+        let localBranch = try git(["symbolic-ref", "HEAD"], in: cwd)
+        try requireUnstaged(in: cwd)
         let tree = try tree(in: cwd)
         let commit = try git(
             ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress as the task went online"],
             in: cwd, environment: identity
         )
-        return Taken(commit: commit, head: head, content: tree)
+        return Taken(commit: commit, head: head, content: tree, localBranch: localBranch)
     }
 
-    /// Pushes the snapshot as `branch` on origin, over an older one of its own.
+    /// Create only: a branch left by another handoff still belongs to it.
     static func push(_ commit: String, to branch: String, in cwd: String) throws {
-        try git(["push", "--quiet", "origin", "+\(commit):refs/heads/\(branch)"], in: cwd, timeout: 600)
+        try git(["push", "--quiet", "--force-with-lease=refs/heads/\(branch):", "origin", "\(commit):refs/heads/\(branch)"], in: cwd, timeout: 600)
     }
 
-    static func deleteBranch(_ branch: String, in cwd: String) throws {
-        try git(["push", "--quiet", "origin", "--delete", branch], in: cwd, timeout: 120)
+    static func deleteBranch(_ branch: String, at commit: String, in cwd: String) throws {
+        let ref = "refs/heads/" + branch
+        if try git(["ls-remote", "--refs", "origin", ref], in: cwd).isEmpty { return }
+        try git(["push", "--quiet", "--force-with-lease=\(ref):\(commit)", "origin", ":\(ref)"], in: cwd, timeout: 120)
+    }
+
+    private static func requireUnstaged(in cwd: String) throws {
+        guard (try? git(["diff", "--cached", "--quiet", "HEAD", "--"], in: cwd)) != nil else {
+            throw Failure("Commit or unstage the staged changes in this checkout first.")
+        }
     }
 
     /// Whether the code here is still what went online.
     static func isUnchanged(since taken: Taken, in cwd: String) throws -> Bool {
-        guard let head = taken.head else { return try digest(of: URL(fileURLWithPath: cwd)) == taken.content }
+        guard let head = taken.head else {
+            let folder = URL(fileURLWithPath: cwd)
+            if let before = taken.folderFiles { return try fingerprints(in: folder) == before }
+            return try digest(of: folder) == taken.content
+        }
+        guard let localBranch = taken.localBranch, try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch,
+              (try? requireUnstaged(in: cwd)) != nil else { return false }
         return try git(["rev-parse", "HEAD"], in: cwd) == head && tree(in: cwd) == taken.content
     }
 
-    /// Brings the commits made online into the worktree, which must still
-    /// be the snapshot: an ancestor of what is fetched, so moving the
-    /// branch to it loses nothing. Ignored files stay as they are.
-    static func bringBack(_ branch: String, taken: Taken, in cwd: String) throws {
+    static func returnTip(_ branch: String, taken: Taken, in cwd: String) throws -> String {
         guard let commit = taken.commit else { throw Failure("This task went online as a folder.") }
         try git(["fetch", "--quiet", "origin", "refs/heads/\(branch)"], in: cwd, timeout: 600)
         let tip = try git(["rev-parse", "FETCH_HEAD"], in: cwd)
-        guard try isUnchanged(since: taken, in: cwd) else { throw changedHere }
         try git(["merge-base", "--is-ancestor", commit, tip], in: cwd)
-        try git(["reset", "--quiet", "--hard", tip], in: cwd)
+        return tip
+    }
+
+    static func bringBack(_ branch: String, taken: Taken, in cwd: String) throws {
+        try applyTip(returnTip(branch, taken: taken, in: cwd), taken: taken, in: cwd, retry: false)
+    }
+
+    static func applyTip(_ tip: String, taken: Taken, in cwd: String, retry: Bool) throws {
+        guard let localBranch = taken.localBranch, try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
+        let head = try git(["rev-parse", "HEAD"], in: cwd)
+        let current = try tree(in: cwd)
+        let target = try git(["rev-parse", "\(tip)^{tree}"], in: cwd)
+        if retry && head == tip && current == target {
+            try requireUnstaged(in: cwd)
+            return
+        }
+        guard head == taken.head else { throw changedHere }
+        // read-tree and update-ref commit separately. Only their recorded two index states are replayable.
+        let indexInstalled = retry && (try? git(["diff", "--cached", "--quiet", tip, "--"], in: cwd)) != nil
+        if !indexInstalled { try requireUnstaged(in: cwd) }
+        let returned = try entries(in: target, cwd: cwd)
+        if current != taken.content {
+            guard retry else { throw changedHere }
+            try validatePartial(try entries(in: current, cwd: cwd), before: entries(in: taken.content, cwd: cwd), after: returned)
+        }
+        let ignored = try run("/usr/bin/git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], in: cwd)
+        for path in String(decoding: ignored, as: UTF8.self).split(separator: "\0") {
+            let parts = path.split(separator: "/")
+            if (1...parts.count).contains(where: { returned[parts.prefix($0).joined(separator: "/")] != nil })
+                || returned.keys.contains(where: { $0.hasPrefix(path + "/") }) { throw changedHere }
+        }
+        try git(["read-tree", "--reset", "-u", tip], in: cwd)
+        guard try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
+        try git(["update-ref", localBranch, tip, head], in: cwd)
+    }
+
+    private static func entries(in tree: String, cwd: String) throws -> [String: String] {
+        let listing = try run("/usr/bin/git", ["ls-tree", "-rz", tree], in: cwd)
+        var entries: [String: String] = [:]
+        for line in String(decoding: listing, as: UTF8.self).split(separator: "\0") {
+            guard let tab = line.firstIndex(of: "\t") else { throw changedHere }
+            entries[String(line.suffix(from: line.index(after: tab)))] = String(line.prefix(upTo: tab))
+        }
+        return entries
+    }
+
+    private static func validatePartial(_ current: [String: String], before: [String: String], after: [String: String]) throws {
+        for path in Set(current.keys).union(before.keys).union(after.keys) {
+            guard current[path] == before[path] || current[path] == after[path] else { throw changedHere }
+        }
     }
 
     static let changedHere = Failure(
@@ -141,25 +204,116 @@ enum CloudSnapshot {
         throw Failure("The folder is too large to send: its archive comes to \(size(archive.count)), and Nirux Cloud takes at most \(size(limit / 4 * 3)).")
     }
 
-    /// Puts the folder back as `archive` holds it, which must still be what
-    /// went online here: files deleted online go, ignored ones stay.
+    static func takeFolder(_ folder: URL) throws -> Taken {
+        try Taken(commit: nil, head: nil, content: digest(of: folder), folderFiles: fingerprints(in: folder))
+    }
+
+    static func extract(_ archive: Data, to folder: URL) throws {
+        try run("/usr/bin/tar", ["-xzf", "-", "-C", folder.path], in: folder.path, input: archive)
+    }
+
     static func unpack(_ archive: Data, into folder: URL, taken: Taken) throws {
-        guard try digest(of: folder) == taken.content else { throw changedHere }
-        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: unpacked) }
-        try run("/usr/bin/tar", ["-xzf", "-", "-C", unpacked.path], in: unpacked.path, input: archive)
-        let kept = try files(of: unpacked)
-        for gone in Set(try files(of: folder)).subtracting(kept) {
-            try FileManager.default.removeItem(at: folder.appendingPathComponent(gone))
+        let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        try extract(archive, to: stage)
+        try installFolder(stage, into: folder, taken: taken, retry: false)
+    }
+
+    /// Apply individual files atomically. A retry may encounter any subset already installed.
+    static func installFolder(_ stage: URL, into folder: URL, taken: Taken, retry: Bool) throws {
+        let fm = FileManager.default
+        let folder = folder.resolvingSymlinksInPath()
+        let after = try fingerprints(in: stage)
+        let before = try taken.folderFiles ?? fingerprints(in: folder)
+        if !retry {
+            guard try isUnchanged(since: taken, in: folder.path) else { throw changedHere }
         }
-        // What the server's .gitignore leaves out (its build output) stays there.
-        for path in kept {
+        let removed = Set(before.keys).subtracting(after.keys)
+        let paths = Set(before.keys).union(after.keys)
+        var alreadyReplacedChildren: Set<String> = []
+        for path in paths.sorted() {
             let target = folder.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.copyItem(at: unpacked.appendingPathComponent(path), to: target)
+            let components = path.split(separator: "/")
+            let parents = (1..<components.count).map { components.prefix($0).joined(separator: "/") }
+            if retry, let parent = parents.first(where: { after[$0] != nil }),
+               try fingerprintIfPresent(folder.appendingPathComponent(parent)) == after[parent] {
+                alreadyReplacedChildren.insert(path)
+                continue
+            }
+            // A file (possibly a link) becoming a directory must be removed before looking beneath it.
+            if parents.contains(where: { removed.contains($0) && (try? fingerprintIfPresent(folder.appendingPathComponent($0))) != nil }) {
+                continue
+            }
+            guard target.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path ==
+                    target.deletingLastPathComponent().standardizedFileURL.path else { throw changedHere }
+            let actual = try fingerprintIfPresent(target)
+            guard actual == before[path] || (retry && actual == after[path]) else { throw changedHere }
+            if after[path] != nil, isDirectory(target) {
+                try checkDirectory(target, at: path, removing: removed)
+            }
         }
+        for path in removed.subtracting(alreadyReplacedChildren).sorted() {
+            let target = folder.appendingPathComponent(path)
+            if try fingerprintIfPresent(target) != nil { try fm.removeItem(at: target) }
+        }
+        for path in after.keys.sorted() {
+            let target = folder.appendingPathComponent(path)
+            guard try fingerprintIfPresent(target) != after[path] else { continue }
+            if isDirectory(target) { try removeEmptyDirectories(target) }
+            let parent = target.deletingLastPathComponent()
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            let replacement = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: parent, create: true)
+            defer { try? fm.removeItem(at: replacement) }
+            let file = replacement.appendingPathComponent("file")
+            try fm.copyItem(at: stage.appendingPathComponent(path), to: file)
+            guard rename(file.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    private static func checkDirectory(_ url: URL, at path: String, removing: Set<String>) throws {
+        for name in try FileManager.default.contentsOfDirectory(atPath: url.path) {
+            let child = url.appendingPathComponent(name)
+            let relative = path + "/" + name
+            if isDirectory(child) { try checkDirectory(child, at: relative, removing: removing) }
+            else if !removing.contains(relative) { throw changedHere }
+        }
+    }
+
+    private static func removeEmptyDirectories(_ url: URL) throws {
+        for name in try FileManager.default.contentsOfDirectory(atPath: url.path) {
+            let child = url.appendingPathComponent(name)
+            guard isDirectory(child) else { throw changedHere }
+            try removeEmptyDirectories(child)
+        }
+        guard rmdir(url.path) == 0 else { throw changedHere }
+    }
+
+    private static func fingerprints(in folder: URL) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for path in try files(of: folder) {
+            guard let value = try fingerprintIfPresent(folder.appendingPathComponent(path)) else { throw changedHere }
+            result[path] = value
+        }
+        return result
+    }
+
+    private static func fingerprintIfPresent(_ url: URL) throws -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT || errno == ENOTDIR { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if (info.st_mode & S_IFMT) == S_IFLNK { return "link:" + (try FileManager.default.destinationOfSymbolicLink(atPath: url.path)) }
+        if (info.st_mode & S_IFMT) == S_IFDIR { return nil }
+        guard (info.st_mode & S_IFMT) == S_IFREG else { throw changedHere }
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        return String(info.st_mode) + ":" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
     /// SHA-256 over every travelling file's path and contents (a link's:

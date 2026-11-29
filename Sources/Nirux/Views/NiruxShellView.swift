@@ -210,7 +210,7 @@ final class NiruxShellView: NSView {
     /// Mission messages that wait too long for a prompt (`waitingMissionMessages`).
     var resumingTasks: Set<String> = []
     /// Tasks on their way to Nirux Cloud or back: one move at a time.
-    var cloudMoves: Set<String> = []
+    var cloudMoves: [String: CloudMove] = [:]
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).
     var mergeWaitTracking = MergeWaitTracking()
@@ -455,8 +455,8 @@ final class NiruxShellView: NSView {
             self?.workspaces.first { $0.id == workspaceID && !$0.isClosing }?.columns.firstIndex { $0.id == columnID && !$0.isClosing }
         }
         sidebar.offersTaskResume = { [weak self] index in
-            guard let task = self?.workspaces[safe: index] else { return false }
-            return !task.isInactive && Self.isTask(task) && task.cloudTask == nil
+            guard let self, let task = self.workspaces[safe: index] else { return false }
+            return !task.isInactive && Self.isTask(task) && !self.cloudHolds(task)
         }
         sidebar.cloudOffer = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return nil }

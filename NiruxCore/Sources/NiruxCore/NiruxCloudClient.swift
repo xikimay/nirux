@@ -21,6 +21,28 @@ public struct NiruxCloudClient: Sendable {
         return listed.compactMap(\.value)
     }
 
+    /// Ownership checks need a complete list, including tasks Settings could skip.
+    public func handoffTasks() async throws -> [NiruxCloud.TaskSummary] {
+        try await send("GET", "tasks", timeout: 15)
+    }
+
+    /// The import records its Claude session in the task journal before acknowledging it.
+    public func importedSession(_ taskID: String) async throws -> String? {
+        struct Entry: Decodable {
+            struct Payload: Decodable { let id: String? }
+            let type: String
+            let data: Payload
+            let seq: Int
+        }
+        var after = 0
+        while true {
+            let entries: [Entry] = try await send("GET", "tasks/\(taskID)/journal", query: [URLQueryItem(name: "after", value: String(after))])
+            if let session = entries.first(where: { $0.type == "agent.session" }) { return session.data.id }
+            guard entries.count == 500, let last = entries.last, last.seq > after else { return nil }
+            after = last.seq
+        }
+    }
+
     /// The new task's id on the server.
     public func importTask(_ task: NiruxCloud.ImportTask) async throws -> String {
         struct Created: Decodable {
@@ -98,12 +120,11 @@ public struct NiruxCloudClient: Sendable {
             }
         }
 
-        /// The server answered without taking anything in: a redirect,
-        /// Access's refusal, a 4xx.
+        /// Access denied entry, or the import route rejected the body before creating the task.
         public var saysTheTaskWasNotTaken: Bool {
             switch self {
             case .signInAsked, .refused: true
-            case .answered(let status, _): (300..<500).contains(status)
+            case .answered(let status, let reason): status == 400 && reason != nil
             case .unreadable, .notHTTP: false
             }
         }
