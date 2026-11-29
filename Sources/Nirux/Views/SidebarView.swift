@@ -80,6 +80,8 @@ final class SidebarView: NSView {
     /// Whether the workspace's menu offers "New Sub-task…". Asked on each
     /// menu.
     var offersTaskResume: ((Int) -> Bool)?
+    /// What the menu offers about Nirux Cloud, if anything.
+    var cloudOffer: ((Int) -> WorkspaceSidebarAction?)?
     var offersLeadPromotion: ((Int) -> Bool)?
     var offersSubtask: ((Int) -> Bool)?
     /// The store index of the open workspace with this id, nil once it is
@@ -934,6 +936,11 @@ final class SidebarView: NSView {
             if offersTaskResume?(workspaceIndex) == true {
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
             }
+            switch cloudOffer?(workspaceIndex) {
+            case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }
+            case .resumeHere?: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
+            default: break
+            }
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
@@ -973,6 +980,8 @@ final class SidebarView: NSView {
     }
 
     static let newSubtaskTitle = "New Sub-task…"
+    static let sendOnlineTitle = "Send Online…"
+    static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add a Rule to the Brief…"
     static let dismissQuestionTitle = "Dismiss Question"

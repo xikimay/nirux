@@ -209,6 +209,8 @@ final class NiruxShellView: NSView {
     var pendingLeadNotices: [LeadNotice] = []
     /// Mission messages that wait too long for a prompt (`waitingMissionMessages`).
     var resumingTasks: Set<String> = []
+    /// Tasks on their way to Nirux Cloud or back: one move at a time.
+    var cloudMoves: Set<String> = []
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).
     var mergeWaitTracking = MergeWaitTracking()
@@ -455,6 +457,10 @@ final class NiruxShellView: NSView {
         sidebar.offersTaskResume = { [weak self] index in
             guard let task = self?.workspaces[safe: index] else { return false }
             return !task.isInactive && Self.isTask(task)
+        }
+        sidebar.cloudOffer = { [weak self] index in
+            guard let self, let task = self.workspaces[safe: index] else { return nil }
+            return self.cloudOffer(for: task)
         }
         sidebar.offersLeadPromotion = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return false }

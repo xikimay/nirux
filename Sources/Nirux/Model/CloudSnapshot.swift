@@ -10,7 +10,7 @@ import Foundation
 enum CloudSnapshot {
     /// What the code was when it went online, to tell whether it changed
     /// here since.
-    struct Taken: Codable, Equatable {
+    struct Taken: Codable, Equatable, Sendable {
         /// The snapshot commit, on the hidden branch; nil for a folder.
         var commit: String?
         /// HEAD then, the snapshot's parent; nil for a folder.

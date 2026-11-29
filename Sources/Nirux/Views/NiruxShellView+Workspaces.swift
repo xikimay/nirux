@@ -491,6 +491,12 @@ extension NiruxShellView {
         case .resumeWith:
             showResumeTask(workspaces[workspaceIndex])
             return
+        case .sendOnline:
+            sendOnline(workspaces[workspaceIndex])
+            return
+        case .resumeHere:
+            resumeHere(workspaces[workspaceIndex])
+            return
         case .promoteToLead:
             requestLeadPromotion(of: workspaces[workspaceIndex])
             return

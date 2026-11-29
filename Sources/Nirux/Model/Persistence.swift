@@ -636,6 +636,9 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.taskFolder`. A build before it restores the
     /// task as a plain workspace.
     var taskFolder: String?
+    /// See `WorkspaceState.cloudTask`. One this build can't read drops the
+    /// mark, never the workspace.
+    var cloudTask: CloudTask?
     /// See `WorkspaceState.mergeWaits`. One this build can't read is
     /// dropped, never the workspace.
     var mergeWaits: [MergeWait]?
@@ -674,7 +677,8 @@ struct PersistedWorkspace: Codable {
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
         mergeWaits: [MergeWait]? = nil,
-        usesChrome: Bool = false
+        usesChrome: Bool = false,
+        cloudTask: CloudTask? = nil
     ) {
         self.id = id
         self.title = title
@@ -708,6 +712,7 @@ struct PersistedWorkspace: Codable {
         self.taskFolder = taskFolder
         self.mergeWaits = mergeWaits
         self.usesChrome = usesChrome
+        self.cloudTask = cloudTask
     }
 
     enum CodingKeys: String, CodingKey {
@@ -717,7 +722,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits, usesChrome
+        case taskFolder, mergeWaits, usesChrome, cloudTask
     }
 
     init(from decoder: Decoder) throws {
@@ -759,6 +764,7 @@ struct PersistedWorkspace: Codable {
         taskFolder = (try? container.decodeIfPresent(String.self, forKey: .taskFolder)).flatMap { $0 }.flatMap {
             $0.hasPrefix("/") ? $0 : nil
         }
+        cloudTask = (try? container.decodeIfPresent(CloudTask.self, forKey: .cloudTask)).flatMap { $0 }
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
@@ -800,6 +806,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(taskFolder, forKey: .taskFolder)
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
         if usesChrome { try container.encode(true, forKey: .usesChrome) }
+        try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
     }
 }
 

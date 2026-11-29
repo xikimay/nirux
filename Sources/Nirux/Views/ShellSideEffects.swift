@@ -60,6 +60,10 @@ struct ShellSideEffects {
         column.restartTerminal(running: command, starts: starts)
     }
 
+    /// How Nirux Cloud's API is reached, and where its token is kept.
+    var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
+    var cloudTokens = CloudTokenKeychain()
+
     /// Task switches can still be refused when a draft arrives during handover.
     var restartTaskTerminal: @MainActor (
         _ column: ColumnState, _ command: String, _ canStop: @MainActor () -> Bool, _ starts: @escaping @MainActor @Sendable ([String]) -> Bool

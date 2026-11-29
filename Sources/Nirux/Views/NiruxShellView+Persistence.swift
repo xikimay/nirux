@@ -102,6 +102,7 @@ extension NiruxShellView {
                 if let pass = ReviewPass(rawValue: rawValue) { workspace.reviewRuns[pass] = run }
             }
             workspace.mergeWaits = waits
+            workspace.cloudTask = persistedWS.cloudTask
             // Remove the default column created by WorkspaceState.init
             if !waiting, let first = workspace.columns.first { first.view.removeFromSuperview(); workspace.columns.removeAll() }
             for persistedColumn in persistedWS.columns where !waiting {
@@ -431,7 +432,8 @@ extension NiruxShellView {
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
-                    usesChrome: workspace.usesChrome)
+                    usesChrome: workspace.usesChrome,
+                    cloudTask: workspace.cloudTask)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,
