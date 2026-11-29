@@ -48,6 +48,8 @@ Run `scripts/test-core.sh` from the root or `../scripts/test-core.sh` inside `Ni
 
 Run `scripts/check-core-boundary.sh` to check for UI imports in NiruxCore and typecheck Model, Util and GitHub against the core module. The remaining app exceptions are listed in `scripts/core-boundary-exceptions.txt`.
 
+Run `scripts/check-implicit-state.sh` to check that no file adds implicit state: ambient inputs such as `FileManager.default`, `Date()` or `UUID()` in NiruxCore, and `@unchecked Sendable` and `nonisolated(unsafe)` in NiruxCore and the app. It counts them in Swift's parse, so comments and strings don't count, and compares each file's counts with `scripts/implicit-state-baseline.txt`. A count that falls must be lowered there; one that rises needs a line in the pull request saying why.
+
 ## Development builds and your real workspaces
 
 Only the installed app opens your workspaces: `/Applications/Nirux.app`, or `~/Applications/Nirux.app` when `/Applications` has none. Any other copy (`swift run`, `.build/debug/Nirux`, a `bundle.sh` bundle, a download run from elsewhere) quits unless `NIRUX_STATE_DIR` is set. It says why on stderr, and in an alert when Finder, the Dock, `open` or a `nirux://` link started it.
