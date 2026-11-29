@@ -59,6 +59,8 @@ Nirux saves each agent column's session: the launch mode and the Claude Code ses
 
 Agents resume on demand, so that moving through workspaces doesn't start them all. A restored column reads `Not resumed yet — click or focus to resume`, with the session's title and its last status, and its row reads `Paused · Resume`. The agent starts once the column has stayed a moment in the workspace on screen, or when you click **Resume**. `Resume All Agents` (command palette, Agent menu) starts every one left. To start them all at launch instead, choose **All at once** for **Settings › General › Resume agents on launch**.
 
+A Mission message for a resting agent resumes that agent alone, in its conversation: a Lead's tell or answer, your answer to its question, a tell held until a merge. Nirux leaves it at rest when its task is archived, when its space's **Resume work after a relaunch** is off, when it has no record of the conversation, or when another column already runs it. The sender hears which.
+
 Plain terminals start as usual.
 
 ## Keep the Mac awake

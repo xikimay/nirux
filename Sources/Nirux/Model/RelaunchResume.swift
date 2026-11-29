@@ -5,8 +5,9 @@ import Foundation
 /// Quit), in a space whose "Resume work after a relaunch" is on (Space
 /// Settings › Defaults): the Lead's, one last seen working, and one a
 /// Mission message waits for.
-/// The others wait for their column to show or for Resume, as before: an
-/// update relaunching at night left every task paused until morning.
+/// The others wait for their column to show, for Resume, or for a Mission
+/// message that comes later (`resumeRestingRecipient`): an update
+/// relaunching at night left every task paused until morning.
 enum RelaunchResume {
     struct Candidate: Equatable, Sendable {
         let agentUUID: String?

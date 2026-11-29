@@ -180,6 +180,53 @@ extension NiruxShellView {
         return resumed
     }
 
+    /// What a Mission message did to the agent it is for, one resting since
+    /// Nirux restarted.
+    enum RestingRecipient: Equatable {
+        case resumed(CodingAgent)
+        /// Left at rest, and why, in its sender's words.
+        case rests(CodingAgent, because: String)
+    }
+
+    /// A Mission message for an agent resting since Nirux restarted resumes
+    /// that agent alone, in its conversation, as its row's Resume does (12
+    /// agents take tens of GB): `RelaunchResume`'s "one a Mission message
+    /// waits for", for messages that come later. Not in an archived task,
+    /// nor in a space whose "Resume work after a relaunch" is off, nor when
+    /// Resume would ask the user or might open another conversation. Nil
+    /// for an agent that doesn't rest.
+    @discardableResult
+    func resumeRestingRecipient(of delivery: MissionStore.AcceptedEvent) -> RestingRecipient? {
+        guard let end = missionEnd(delivery.mission, parent: Self.goesToParent(delivery.event)),
+              !end.workspace.isClosing, !resumingTasks.contains(end.workspace.id),
+              let column = end.column, let launch = column.deferredAgent?.launch
+        else { return nil }
+        let workspace = end.workspace
+        let rests = { (why: String) in RestingRecipient.rests(launch.agent, because: why) }
+        if workspace.isInactive { return rests("its task is archived") }
+        guard SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch else {
+            return rests("“Resume work after a relaunch” is off in its space")
+        }
+        if needsCodexModeConfirmation(column, in: workspace) { return rests("its launch mode is the user's to choose") }
+        guard launch.sessionID != nil else { return rests("Nirux has no record of its conversation, so Resume could open another") }
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        guard launch.openingElsewhere(liveSessions) == launch else { return rests("another terminal runs its conversation") }
+        guard resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions) else { return nil }
+        updateSidebar()
+        return .resumed(launch.agent)
+    }
+
+    /// The sentence a sender's answer starts with.
+    static func restingText(_ resting: RestingRecipient, title: String) -> String {
+        switch resting {
+        case .resumed(let agent):
+            "“\(title)”’s \(agent.productName) was resting since Nirux restarted: Nirux resumed it in its conversation. "
+        case .rests(let agent, let why):
+            "“\(title)”’s \(agent.productName) rests since Nirux restarted, and Nirux leaves it so (\(why)): "
+                + "the user resumes it from its row. "
+        }
+    }
+
     /// The deferred agents `include` takes, but a Codex whose launch mode
     /// would ask first.
     private func resumeDeferredAgents(where include: (ColumnState, WorkspaceState) -> Bool) -> Bool {
