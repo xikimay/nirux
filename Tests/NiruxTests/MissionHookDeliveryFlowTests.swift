@@ -775,6 +775,44 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
+    func testRestoreWithAnUnreadableLedgerSettlesOnlyTheLeadNotice() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            shell.typeMissionMessages()
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue finished.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            _ = try parent.claim(byGone: true)
+            let claims = parent.mailbox.claims()
+            XCTAssertEqual(Set(claims.map(\.letter.id)), [parent.question.id, notice.waitID])
+            try parent.read(try XCTUnwrap(claims.first { $0.letter.id == notice.waitID }).letter)
+            shell.pendingLeadNotices.removeAll()
+
+            let ledger = MissionStore.shared.fileURL
+            let saved = try Data(contentsOf: ledger)
+            defer { try? saved.write(to: ledger) }
+            // On launch there are no Missions in memory to deliver.
+            try FileManager.default.removeItem(at: ledger)
+            XCTAssertTrue(MissionStore.shared.load())
+            try Data("not a ledger".utf8).write(to: ledger)
+            XCTAssertFalse(MissionStore.shared.load())
+            shell.settleMissionMailbox()
+            parent.checked()
+            XCTAssertEqual(parent.mailbox.claims().map(\.letter.id), [parent.question.id])
+
+            try saved.write(to: ledger)
+            shell.settleMissionMailbox()
+            parent.checked()
+            XCTAssertTrue(parent.mailbox.claims().isEmpty)
+            XCTAssertNil(parent.deliveredAt, "its unread question can go again")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// At launch, a claim the model read before its claude went counts,
     /// even days old: the sweep after the claims' checks leaves it to them.
     func testAtLaunchAClaimTheModelReadCountsEvenDaysOld() throws {

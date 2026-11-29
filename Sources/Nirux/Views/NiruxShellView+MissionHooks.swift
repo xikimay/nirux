@@ -96,13 +96,12 @@ extension NiruxShellView {
 
     /// At launch: each claim the model took in counts as delivered; the
     /// rest, whose claude went with the last run, go again (`checkClaim`).
-    /// A ledger that can't be read leaves them all to the next launch.
+    /// Only Mission claims wait for the ledger to be readable.
     func settleMissionMailbox() {
         let mailbox = MissionWaitHook.mailbox
-        if MissionStore.shared.ensureLoaded() {
-            for claim in mailbox.claims() {
-                checkClaim(claim, sessionEnded: !Self.claudeRuns(claim.conversation, since: claim.claimedAt, in: mailbox))
-            }
+        let ledgerLoaded = MissionStore.shared.ensureLoaded()
+        for claim in mailbox.claims() where ledgerLoaded || LeadNotice.isNotice(claim.letter.id) {
+            checkClaim(claim, sessionEnded: !Self.claudeRuns(claim.conversation, since: claim.claimedAt, in: mailbox))
         }
         mailbox.sweep(now: Date().timeIntervalSince1970)
     }
