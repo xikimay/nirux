@@ -586,6 +586,7 @@ extension NiruxShellView {
         case .question:
             break
         }
+        resumeRestingRecipient(of: MissionStore.AcceptedEvent(mission: mission, event: event))
         updateSidebar()
         // Once the event is marked delivered: its recipient's prompt may be
         // free now.
