@@ -729,11 +729,13 @@ final class MissionStore {
     /// within `MissionEventCLI.parentMessageLifetime` (a parent busy longer
     /// leaves the question to the user, see `waitingQuestion`), instructions
     /// until `MissionEvent.instructionDeadline` unless given up; an answer is typed whenever the child is
-    /// free, since the child ended its turn to wait for it.
-    func pendingPromptDeliveries(now: TimeInterval = Date().timeIntervalSince1970) -> [AcceptedEvent] {
+    /// free, since the child ended its turn to wait for it. Launch selection
+    /// also counts replies the previous worker's blocking ask didn't receive.
+    func pendingPromptDeliveries(now: TimeInterval = Date().timeIntervalSince1970, includingBlockingAnswers: Bool = false) -> [AcceptedEvent] {
         missions.flatMap { mission in
             mission.events.compactMap { event -> AcceptedEvent? in
-                Self.isPendingDelivery(event, in: mission, now: now) ? AcceptedEvent(mission: mission, event: event) : nil
+                guard Self.isPendingDelivery(event, in: mission, now: now, includingBlockingAnswers: includingBlockingAnswers) else { return nil }
+                return AcceptedEvent(mission: mission, event: event)
             }
         }.sorted { $0.event.timestamp < $1.event.timestamp }
     }
@@ -759,7 +761,7 @@ final class MissionStore {
     }
 
     /// Whether Nirux will type `event` into its recipient's prompt.
-    nonisolated static func isPendingDelivery(_ event: MissionEvent, in mission: Mission, now: TimeInterval) -> Bool {
+    nonisolated static func isPendingDelivery(_ event: MissionEvent, in mission: Mission, now: TimeInterval, includingBlockingAnswers: Bool = false) -> Bool {
         switch event.kind {
         case .instruction:
             return event.childConsumedAt == nil && event.expiredAt == nil && now < event.instructionDeadline
@@ -768,7 +770,7 @@ final class MissionStore {
             // reopened the Mission since, for other work.
             guard mission.status == .active, event.childConsumedAt == nil,
                   let question = mission.events.first(where: { $0.id == event.inReplyTo && $0.kind == .question }),
-                  question.expectsTypedAnswer == true
+                  question.expectsTypedAnswer == true || (includingBlockingAnswers && (mission.childAgent == .codex || mission.childAgent == .agy))
             else { return false }
             return !mission.events.contains { $0.kind == .completed && $0.timestamp > question.timestamp }
         case .question, .completed:

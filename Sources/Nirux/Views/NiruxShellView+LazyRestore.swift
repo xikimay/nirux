@@ -29,7 +29,8 @@ extension NiruxShellView {
     /// the caller resumes several.
     @discardableResult
     func resumeDeferredAgent(
-        _ column: ColumnState, in workspace: WorkspaceState, liveSessions: [String]? = nil, settingsFiles: [String: String]? = nil
+        _ column: ColumnState, in workspace: WorkspaceState, liveSessions: [String]? = nil, settingsFiles: [String: String]? = nil,
+        store: MissionStore = .shared
     ) -> Bool {
         guard workspace.columns.contains(where: { $0 === column }), var launch = column.deferredAgent?.launch else { return false }
         if case .codex(let resume, nil, let model) = launch {
@@ -56,7 +57,7 @@ extension NiruxShellView {
         launch = launch.openingElsewhere(liveSessions ?? Self.liveSessionIDs(in: workspaces))
         if launch.sessionID != nil, launch.agent == .codex || launch.agent == .agy,
            let missionID = workspace.missionID, let uuid = column.agentUUID,
-           !MissionStore.shared.prepareAnswersForResume(missionID: missionID, agentUUID: uuid) { return false }
+           !store.prepareAnswersForResume(missionID: missionID, agentUUID: uuid) { return false }
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
         let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
@@ -152,10 +153,12 @@ extension NiruxShellView {
     func resumeAfterLaunch(
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
     ) -> Bool {
-        let waiting = afterUncleanExit && store.ensureLoaded() ? RelaunchResume.waitingAgents(store.pendingPromptDeliveries()) : []
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        let waiting = afterUncleanExit && store.ensureLoaded()
+            ? agentsWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
         var spaceResumes: [String: Bool] = [:]
         var continuing: [LeadNotice] = []
-        let resumed = resumeDeferredAgents { column, workspace in
+        let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
                 spaceResumes[workspace.profileID] = value
@@ -179,6 +182,19 @@ extension NiruxShellView {
         pendingLeadNotices += continuing
         if !continuing.isEmpty { typeLeadNotices() }
         return resumed
+    }
+
+    private func agentsWaitingAfterRelaunch(store: MissionStore, liveSessions: [String], now: TimeInterval) -> Set<String> {
+        let handoffs = Self.currentMissionHandoffsEnabled()
+        let pending = store.pendingPromptDeliveries(now: now, includingBlockingAnswers: true).filter { delivery in
+            let mission = delivery.mission
+            guard delivery.event.kind == .response, mission.childAgent == .codex || mission.childAgent == .agy else { return true }
+            guard mission.isCarried(handoffsEnabled: handoffs), let end = missionEnd(mission, parent: false),
+                  end.workspace.missionID == mission.id, !end.workspace.isClosing, !end.workspace.isInactive,
+                  let launch = end.column?.deferredAgent?.launch, launch.agent == mission.childAgent else { return false }
+            return launch.sessionID != nil && launch.openingElsewhere(liveSessions) == launch
+        }
+        return RelaunchResume.waitingAgents(pending)
     }
 
     /// What a Mission message did to the agent it is for, one resting since
@@ -234,14 +250,16 @@ extension NiruxShellView {
 
     /// The deferred agents `include` takes, but a Codex whose launch mode
     /// would ask first.
-    private func resumeDeferredAgents(where include: (ColumnState, WorkspaceState) -> Bool) -> Bool {
+    private func resumeDeferredAgents(
+        liveSessions: [String]? = nil, store: MissionStore = .shared, where include: (ColumnState, WorkspaceState) -> Bool
+    ) -> Bool {
         var resumed = false
-        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        let liveSessions = liveSessions ?? Self.liveSessionIDs(in: workspaces)
         let settingsFiles = claudeSpaceSettingsFiles(for: workspaces.filter { $0.columns.contains(where: \.isAwaitingResume) })
         for workspace in workspaces {
             for column in workspace.columns where column.isAwaitingResume && !needsCodexModeConfirmation(column, in: workspace)
                 && include(column, workspace) {
-                resumed = resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions, settingsFiles: settingsFiles) || resumed
+                resumed = resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions, settingsFiles: settingsFiles, store: store) || resumed
             }
         }
         if resumed { updateSidebar() }

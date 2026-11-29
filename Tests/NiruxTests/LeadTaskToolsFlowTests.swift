@@ -1105,6 +1105,54 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    func testUncleanLaunchRecoversUnacknowledgedAnswersInTheirSavedSessions() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let thread = UUID().uuidString, conversation = UUID().uuidString
+            let codex = try restingTask("Codex", .codex(resume: .session(thread), mode: .default), lead: lead, harness: harness)
+            let agy = try restingTask("Antigravity", .agy(resume: .session(conversation)), lead: lead, harness: harness)
+            let received = try restingTask("Acknowledged", .agy(resume: .session(UUID().uuidString)), lead: lead, harness: harness)
+            let picker = try restingTask("No session", .codex(resume: .picker, mode: .default), lead: lead, harness: harness)
+            let archived = try restingTask("Archived", .agy(resume: .session(UUID().uuidString)), lead: lead, harness: harness)
+            archived.workspace.isInactive = true
+            let store = MissionStore.shared
+            let before = try XCTUnwrap(ProcessInstance.running(pid: getpid())).startedAt - 60
+            for task in [codex, agy, received, picker, archived] {
+                let mission = task.mission
+                let question = MissionEvent(
+                    id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                    childAgentUUID: mission.childAgentUUID, kind: .question, message: "Which format?", timestamp: before
+                )
+                _ = try XCTUnwrap(store.accept(question, enabled: true))
+                let answer = try XCTUnwrap(store.respond(to: question.id, message: task.workspace.title, enabled: true, now: before + 1))
+                if task.column === received.column {
+                    let receipt = MissionEvent(
+                        id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                        childAgentUUID: mission.childAgentUUID, kind: .acknowledged, message: "received", inReplyTo: answer.event.id,
+                        timestamp: before + 2
+                    )
+                    guard case .accepted = store.process(receipt, enabled: true) else { return XCTFail("receipt rejected") }
+                }
+            }
+            let reloaded = MissionStore(fileURL: store.fileURL)
+            XCTAssertTrue(reloaded.load())
+            XCTAssertFalse(reloaded.pendingPromptDeliveries().contains { $0.event.kind == .response })
+            XCTAssertFalse(shell.resumeAfterLaunch(all: false, afterUncleanExit: false, store: reloaded))
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
+            XCTAssertFalse(shell.resumeAfterLaunch(all: false, afterUncleanExit: true, store: reloaded))
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = true }
+            XCTAssertTrue(shell.resumeAfterLaunch(all: false, afterUncleanExit: true, store: reloaded))
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 2)
+            XCTAssertTrue(harness.restoredAgentLaunches.contains { $0.contains("resume '\(thread)'") })
+            XCTAssertTrue(harness.restoredAgentLaunches.contains { $0.contains(conversation) })
+            XCTAssertTrue([received, picker, archived].allSatisfy(\.column.isAwaitingResume))
+            for task in [codex, agy] {
+                let answer = reloaded.pendingAnswer(childWorkspaceID: task.workspace.id, childAgentUUID: task.mission.childAgentUUID)
+                XCTAssertEqual(answer?.event.message, task.workspace.title)
+            }
+        }
+    }
+
     /// Codex and Antigravity resume in their conversation too. Left at rest,
     /// the answer says why: an agent whose conversation Nirux didn't record
     /// or another terminal runs, an archived task's, any in a space whose
