@@ -150,6 +150,10 @@ final class CloudSnapshotTests: XCTestCase {
         try git(["remote", "set-url", "origin", "https://github.com/acme/web.git"], at: work)
         try git(["config", "url.\(root)/origin.git.insteadOf", "https://github.com/acme/web.git"], at: work)
         XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git", "this Mac's rewrite stays here")
+        try git(["remote", "remove", "origin"], at: work)
+        XCTAssertThrowsError(try CloudSnapshot.originURL(in: work)) {
+            XCTAssertEqual($0.localizedDescription, "This repository has no origin remote, so the server couldn’t clone it.")
+        }
         XCTAssertEqual(CloudSnapshot.branch(title: "Fix the login page!", taskID: "1A2B3C4D-5E6F"), "nirux/online/fix-the-login-page-1a2b3c4d")
     }
 

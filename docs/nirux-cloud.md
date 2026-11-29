@@ -36,11 +36,11 @@ Send Online first checks that the server answers. It then asks before anything l
 
 Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. A folder's archive can't exceed 24 MB, because the server takes at most 32 MiB of it in base64. The archive, the conversation and the notes together, as sent, can't exceed 90 MB, because Cloudflare accepts at most 100 MB in one request (Free and Pro plans). Past either limit, Send Online refuses before anything leaves your Mac, says the size and the limit, and the task stays here. GitHub refuses any file over 100 MB in a push: the push then fails, and the task runs here again.
 
-If anything fails after Claude stops (the push, the server, the network), Claude resumes here on the same conversation, with your files as they were. While the task is online, its row says "Online · runs on <server>", and Nirux doesn't restart its Claude here, even after a relaunch.
+If anything fails after Claude stops (the push, the server, the network), Claude resumes here on the same conversation, with your files as they were. While the task is online, its row says "Online on Nirux Cloud", and Nirux doesn't restart its Claude here, even after a relaunch.
 
 Your uncommitted changes come back as a commit named "Nirux Cloud: the work in progress as the task went online", under the commits made online. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
 
-Resume Here asks the server for the task back, and the row says "Coming back from <server>…" while its Claude stops there. Nirux then puts the conversation and the memory notes back where Claude Code reads them. Commits made online come into your branch, the archive's files come back into the folder, and Claude resumes. Nirux deletes the hidden branch once the task is back. If files changed here while the task was online, Resume Here refuses and changes nothing: commit those changes or put them aside, then try again.
+Resume Here asks the server for the task back, and the row says "Coming back…" while its Claude stops there. Nirux then puts the conversation and the memory notes back where Claude Code reads them. Commits made online come into your branch, the archive's files come back into the folder, and Claude resumes. Nirux deletes the hidden branch once the task is back. If files changed here while the task was online, Resume Here refuses and changes nothing: commit those changes or put them aside, then try again.
 
 ## Disconnect
 

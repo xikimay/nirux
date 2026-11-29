@@ -24,6 +24,14 @@ extension CloudTask {
         init(_ description: String) { errorDescription = description }
     }
 
+    /// Where Claude Code keeps the transcripts of a conversation launched
+    /// in `cwd`: `<config>/projects/<cwd, each non-alphanumeric as "-">`.
+    static func claudeProjectFolder(cwd: String, home: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        URL(fileURLWithPath: ProjectMemory.configDirectory(home: home, environment: environment))
+            .appendingPathComponent("projects", isDirectory: true)
+            .appendingPathComponent(ProjectMemory.encodedProjectName(cwd.realPath ?? cwd), isDirectory: true)
+    }
+
     /// The text files of the project's memory folder, by path under it.
     static func notes(in memory: URL) -> [String: String] {
         (FileManager.default.enumerator(at: memory, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects ?? [])

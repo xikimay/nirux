@@ -39,7 +39,9 @@ enum CloudSnapshot {
     /// origin as an https URL the server can clone, without credentials.
     static func originURL(in cwd: String) throws -> String {
         // As configured: an insteadOf rewrite is this Mac's own.
-        let remote = try git(["config", "--get", "remote.origin.url"], in: cwd)
+        guard let remote = try? git(["config", "--get", "remote.origin.url"], in: cwd), !remote.isEmpty else {
+            throw Failure("This repository has no origin remote, so the server couldn’t clone it.")
+        }
         if let repository = GitHubRepository.gitHubOwnerAndName(remoteURL: remote) {
             return "https://github.com/\(repository).git"
         }

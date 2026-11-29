@@ -42,8 +42,7 @@ extension NiruxShellView {
     /// What the task's row says while Nirux Cloud has it, or it moves.
     func cloudLine(_ task: WorkspaceState) -> String? {
         guard let online = task.cloudTask else { return cloudMoves.contains(task.id) ? "Going online…" : nil }
-        let place = CloudSettingsPane.name(online.server)
-        return online.returning ? "Coming back from \(place)…" : "Online · runs on \(place)"
+        return online.returning ? "Coming back…" : "Online on Nirux Cloud"
     }
 
     /// Why `task` can't go online now; else its worker, at its prompt:
@@ -54,9 +53,15 @@ extension NiruxShellView {
         guard let column = taskWorker(task, snapshot: snapshot), column.missionAgent(snapshot: snapshot) == .claude,
               let uuid = column.agentUUID, let pty = column.pty, !column.isRestartingShell
         else { return .failure(.init("Send Online takes a task whose worker is Claude Code.")) }
-        guard let record = previousSession(of: task, agentUUID: uuid), record.agent == .claude,
-              let transcript = record.transcriptPath, FileManager.default.fileExists(atPath: transcript)
-        else { return .failure(.init("Nirux couldn’t find this task’s Claude conversation.")) }
+        // Its record learns the transcript at a turn's end: else, where Claude Code writes it.
+        guard let record = previousSession(of: task, agentUUID: uuid), record.agent == .claude else {
+            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
+        }
+        let transcript = record.transcriptPath ?? CloudTask.claudeProjectFolder(cwd: record.cwd ?? task.cwd, home: sideEffects.homeDirectory())
+            .appendingPathComponent(record.sessionID + ".jsonl").path
+        guard FileManager.default.fileExists(atPath: transcript) else {
+            return .failure(.init("Nirux couldn’t find this task’s Claude conversation."))
+        }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         guard pty.cachedAgentState != .working, pty.agentVisibleDialog(foreground: foreground) == nil,
               pty.taskResumeDraft(foreground: foreground?.instance) == nil else {
@@ -199,7 +204,8 @@ extension NiruxShellView {
             "Its code: the commits not on origin yet and every change git doesn’t ignore, pushed to \(origin) as the hidden branch "
                 + "\(CloudSnapshot.branch(title: task.title, taskID: worker.uuid)). Anyone who can read that repository can read the branch; "
                 + "Nirux deletes it once the task is back."
-        } ?? "Its folder, \(task.cwd): every file but those a .gitignore leaves out, as an archive (\(bytes(archived ?? 0))), to \(place)."
+        } ?? "Its folder, \(Self.homeAbbreviated(task.cwd, home: sideEffects.homeDirectory())): every file but those a .gitignore leaves out, "
+            + "as an archive (\(bytes(archived ?? 0))), to \(place)."
         let alert = NSAlert()
         alert.messageText = "Send “\(task.title)” online?"
         alert.informativeText = [
@@ -275,9 +281,7 @@ extension NiruxShellView {
     /// The conversation, then the code, back where they were.
     nonisolated private static func putBack(_ session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String) throws {
         let environment = ProcessInfo.processInfo.environment
-        let project = URL(fileURLWithPath: ProjectMemory.configDirectory(home: home, environment: environment))
-            .appendingPathComponent("projects", isDirectory: true)
-            .appendingPathComponent(ProjectMemory.encodedProjectName(cwd.realPath ?? cwd), isDirectory: true)
+        let project = CloudTask.claudeProjectFolder(cwd: cwd, home: home, environment: environment)
         let memory = ProjectMemory.locate(folder: cwd, home: home, environment: environment).directory
         try CloudTask.restore(session, projectFolder: project, memory: memory, sent: online.memorySent)
         if let branch = online.branch {
@@ -321,6 +325,11 @@ extension NiruxShellView {
             // Refused before asking anything (no terminal).
             if !worker.column.isRestartingShell { answer.give(false) }
         }
+    }
+
+    /// "~/Nirux Tasks/Review invoices".
+    static func homeAbbreviated(_ path: String, home: String) -> String {
+        path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     static func onlineNotice(_ server: URL) -> String {

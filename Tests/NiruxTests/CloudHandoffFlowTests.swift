@@ -17,7 +17,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("the task online") { task.cloudTask != nil }
             XCTAssertEqual(harness.alerts.last, "Send “\(task.title)” online?")
             let details = try XCTUnwrap(harness.alertDetails.last)
-            XCTAssertTrue(details.contains("Its folder, \(task.cwd): every file but those a .gitignore leaves out, as an archive ("), details)
+            let folder = NiruxShellView.homeAbbreviated(task.cwd, home: harness.shell.sideEffects.homeDirectory())
+            XCTAssertTrue(details.contains("Its folder, \(folder): every file but those a .gitignore leaves out, as an archive ("), details)
             XCTAssertTrue(details.contains("), to nirux.example.com."), details)
             XCTAssertTrue(details.contains("Its Claude conversation ("), details)
             XCTAssertEqual(harness.terminalRestarts.first, NiruxShellView.onlineNotice(Self.server))
@@ -29,7 +30,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(session["id"] as? String, task.cloudTask?.sessionID)
             XCTAssertEqual(session["transcript"] as? String, "{\"turn\":1}\n")
             XCTAssertNotNil((session["archive"] as? String).flatMap { Data(base64Encoded: $0) })
-            XCTAssertEqual(harness.shell.cloudLine(task), "Online · runs on nirux.example.com")
+            XCTAssertEqual(harness.shell.cloudLine(task), "Online on Nirux Cloud")
             let lead = try XCTUnwrap(harness.shell.workspaces.first { $0.isLead })
             let closed = try harness.callLeadTool(
                 LeadTools.closeTask, ["task": task.title], from: lead, agentUUID: try XCTUnwrap(lead.leadAgentUUID)
@@ -147,7 +148,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(harness.shell.toast?.message, "This task is already coming back.")
             harness.waitUntil("asked back") { task.cloudTask?.returning == true }
             XCTAssertEqual(cloud.requests, 1)
-            XCTAssertEqual(harness.shell.cloudLine(task), "Coming back from nirux.example.com…")
+            XCTAssertEqual(harness.shell.cloudLine(task), "Coming back…")
             cloud.holdsOn = false
             harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
             let pty = try XCTUnwrap(task.columns.first?.pty)
