@@ -130,7 +130,9 @@ extension NiruxShellView {
         let lastWait = missionWaits.unrecordedClaims.removeValue(forKey: id)
         // Another settled it meanwhile.
         guard read || sessionEnded, mailbox.claims().contains(claim) else { return }
-        guard !read || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
+        // A notice has no ledger entry to record.
+        let isNotice = pendingLeadNotices.contains { $0.waitID == id }
+        guard !read || isNotice || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
         try? mailbox.forget(claim)
         missionWaits.handedToHooks[id] = nil
         if read { pendingLeadNotices.removeAll { $0.waitID == id } }

@@ -889,9 +889,11 @@ private enum DeliveredHandovers {
     }
 }
 
-/// A line for a Lead's prompt (see `NiruxShellView.pendingLeadNotices`).
+/// A line for a Lead (see `NiruxShellView.pendingLeadNotices`).
 struct LeadNotice: Equatable {
-    var waitID: String { "notice-\(queuedAt)" }
+    /// Its own: notices queued in one instant (a relaunch's) share a mailbox.
+    let id = UUID().uuidString
+    var waitID: String { "notice-\(id)" }
     let workspaceID: String
     let agentUUID: String
     let text: String
