@@ -82,6 +82,7 @@ extension NiruxShellView {
                   snapshot.firstDescendantName(of: pid, where: { CodingAgent(launchable: $0) != nil }) == nil else { return nil }
             return .stopped
         }
+        guard CodingAgent.leadAgents.contains(agent) else { return .missingTools }
         if agent == .codex {
             guard NiruxMCPServer.hasCodexLaunchOverride(in: process.arguments) else { return .missingTools }
             let mode = CodexLaunchMode.detect(arguments: process.arguments) ?? .default

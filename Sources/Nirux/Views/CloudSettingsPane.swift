@@ -29,6 +29,8 @@ final class CloudSettingsPane: NSObject {
     private let writeServer: (URL?) -> Bool
     private let listTasks: ListTasks
     private let openPage: (URL) -> Void
+    /// How many tasks run on a server: its token stays while any does.
+    private let tasksOnline: (URL) -> Int
     /// The last check's outcome, which the app keeps: it outlives the window.
     private let lastCheck: () -> CloudCheck?
     private let noteCheck: (CloudCheck) -> Void
@@ -40,7 +42,7 @@ final class CloudSettingsPane: NSObject {
 
     init(
         keychain: any CloudTokenStore, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
-        listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void,
+        listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void, tasksOnline: @escaping (URL) -> Int = { _ in 0 },
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in }
     ) {
         self.keychain = keychain
@@ -48,6 +50,7 @@ final class CloudSettingsPane: NSObject {
         self.writeServer = writeServer
         self.listTasks = listTasks
         self.openPage = openPage
+        self.tasksOnline = tasksOnline
         self.lastCheck = lastCheck
         self.noteCheck = noteCheck
         super.init()
@@ -90,7 +93,7 @@ final class CloudSettingsPane: NSObject {
                 return keychainFailed(error, "save")
             }
         }
-        let leftBehind = previous.flatMap { $0 != server && !forget($0) ? $0 : nil }
+        let leftBehind = previous.flatMap { $0 != server && tasksOnline($0) == 0 && !forget($0) ? $0 : nil }
         addressField.stringValue = server.absoluteString
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
@@ -105,6 +108,11 @@ final class CloudSettingsPane: NSObject {
     /// Disconnect can try again.
     func disconnect() {
         guard let server = readServer() else { return }
+        let online = tasksOnline(server)
+        guard online == 0 else {
+            return show("\(online == 1 ? "A task still runs" : "\(online) tasks still run") on \(Self.name(server)): "
+                + "bring \(online == 1 ? "it" : "them") back with Resume Here before disconnecting.")
+        }
         confirmDisconnect(server) { [weak self] confirmed in
             guard let self, confirmed else { return }
             guard self.writeServer(nil) else { return self.show(Self.settingsFailure) }

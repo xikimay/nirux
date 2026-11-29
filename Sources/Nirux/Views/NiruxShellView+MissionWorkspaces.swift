@@ -454,7 +454,7 @@ extension NiruxShellView {
 
     nonisolated static func recipientAgent(of delivery: MissionStore.AcceptedEvent, foreground: ForegroundProcess?) -> CodingAgent? {
         guard goesToParent(delivery.event) else { return delivery.mission.deliveryAgent }
-        return foreground?.interactiveAgent.flatMap { $0.isLaunchable ? $0 : nil }
+        return foreground?.interactiveAgent.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 
     private func queueForCodex(
@@ -721,9 +721,11 @@ extension NiruxShellView {
         AgyLaunch.resumedConversation(in: arguments)
     }
 
-    /// Types each Lead notice whose Lead's prompt is free; the others wait
-    /// for its next turn end, an hour at most. A Lead that is gone drops
-    /// its own.
+    /// Hands each Lead notice to its Lead's waiter hook, as Mission
+    /// messages go (a draft at the prompt holds none), or types it if the
+    /// prompt is free; the others wait for its next turn end, an hour at
+    /// most. One a hook has stays until the model read it, whatever agent
+    /// runs meanwhile. A Lead that is gone drops its own, and its letter.
     /// `seenAtPrompt` as `typeMissionMessages` takes it, and what became of
     /// it.
     @discardableResult
@@ -732,24 +734,45 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         let now = Date().timeIntervalSince1970
         var onSight: TypedOnSight?
+        lazy var places = MissionWaitHook.mailbox.places()
+        lazy var hooksOn = Self.currentClaudeMissionHook()
         let notices = pendingLeadNotices
         pendingLeadNotices.removeAll()
         for notice in notices {
             guard now - notice.queuedAt < MissionEventCLI.parentMessageLifetime,
                   let workspace = workspaces.first(where: { $0.id == notice.workspaceID && !$0.isClosing }),
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID })
-            else { continue }
+            else {
+                withdrawLetter(notice.waitID, at: places[notice.waitID])
+                continue
+            }
             guard let pty = column.pty, let process = pty.foregroundProcess(snapshot: snapshot),
-                  let agent = process.interactiveAgent, agent.isLaunchable else {
+                  let agent = process.interactiveAgent, agent.receivesMissionMessages else {
                 pendingLeadNotices.append(notice)
                 continue
             }
-            guard notice.isFor(agentStartedAt: process.instance.startedAt) || workspace.runsRestartedLead(process) else { continue }
+            guard notice.isFor(agentStartedAt: process.instance.startedAt) || workspace.runsRestartedLead(process) else {
+                withdrawLetter(notice.waitID, at: places[notice.waitID])
+                continue
+            }
             if let session = notice.forSessionID {
                 // The conversation its hooks name, else the one its launch
                 // line resumed: a fresh claude after a failed resume drops it.
                 let current = column.persistedClaudeRestore(foregroundProcess: process)?.sessionID
-                guard current.map({ $0 == session }) ?? process.arguments.contains(session) else { continue }
+                guard current.map({ $0 == session }) ?? process.arguments.contains(session) else {
+                    withdrawLetter(notice.waitID, at: places[notice.waitID])
+                    continue
+                }
+            }
+            // Asked whatever agent runs: one that isn't its claude takes a
+            // letter back, or leaves it to the claim being settled.
+            if leaveToHook(
+                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now, enabled: hooksOn,
+                text: { notice.text }
+            ) {
+                pendingLeadNotices.append(notice)
+                if column.id == seenAtPrompt, onSight == nil { onSight = .typed }
+                continue
             }
             if agent == .codex {
                 pendingLeadNotices.append(notice)
@@ -757,6 +780,7 @@ extension NiruxShellView {
                               now: now, title: workspace.title, sender: nil) { [weak self] outcome in
                     if case .refused = outcome { return }
                     self?.pendingLeadNotices.removeAll { $0 == notice }
+                    self?.letterTyped(notice.waitID)
                 }
                 continue
             }
@@ -769,7 +793,7 @@ extension NiruxShellView {
             let lead = MissionPromptText.quoted(workspace.title)
             typeMissionPrompt(paste, into: pty, keepingInFront: process.instance) { [weak self] typed in
                 guard let self else { return }
-                if typed == .left { self.pendingLeadNotices.append(notice) }
+                if typed == .left { self.pendingLeadNotices.append(notice) } else { self.letterTyped(notice.waitID) }
                 self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {
                     self.checkStarted(process.instance, in: pty, since: now) { shell in
@@ -880,9 +904,15 @@ private enum DeliveredHandovers {
     }
 }
 
-/// A line for a Lead's prompt (see `NiruxShellView.pendingLeadNotices`).
+/// A line for a Lead (see `NiruxShellView.pendingLeadNotices`).
 struct LeadNotice: Equatable {
-    var waitID: String { "notice-\(queuedAt)" }
+    /// Its own: notices queued in one instant (a relaunch's) share a mailbox.
+    let id = UUID().uuidString
+    var waitID: String { Self.idPrefix + id }
+    private static let idPrefix = "notice-"
+
+    /// Whether a message id is a notice's (`waitID`), not a Mission event's.
+    static func isNotice(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
     let workspaceID: String
     let agentUUID: String
     let text: String

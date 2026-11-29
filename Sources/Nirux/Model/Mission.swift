@@ -96,10 +96,7 @@ struct Mission: Codable, Equatable {
     /// The agent its child runs, when Nirux delivers its parent's messages:
     /// typed into Claude Code or Antigravity, or handed to Codex's queue.
     var deliveryAgent: CodingAgent? {
-        switch childAgent {
-        case .claude?, .codex?, .agy?: childAgent
-        case .gemini?, .opencode?, nil: nil
-        }
+        childAgent.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 }
 

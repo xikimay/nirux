@@ -204,11 +204,16 @@ final class NiruxShellView: NSView {
     /// (`showTurnReplyPopover`, `closeStaleTurnReply`).
     var turnReplyPopover: NSPopover?
     var turnReplyQuestion: SidebarTurnQuestion?
-    /// Lines for a Lead's prompt (the user answered a question it handed
-    /// over), typed once that prompt is free (`typeMissionMessages`).
+    /// Nirux's own lines for an agent (a queue's end, the user's answer, a
+    /// relaunch's "go on", a proposed sub-task's fate: `tellProposer`), handed
+    /// to its waiter hook or typed once its prompt is free (`typeLeadNotices`).
     var pendingLeadNotices: [LeadNotice] = []
     /// Mission messages that wait too long for a prompt (`waitingMissionMessages`).
     var resumingTasks: Set<String> = []
+    /// Tasks on their way to Nirux Cloud or back: one move at a time.
+    var cloudMoves: [String: CloudMove] = [:]
+    var pendingCloudCleanups: [CloudBranchCleanup] = []
+    var cloudCleanupRunning = false
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).
     var mergeWaitTracking = MergeWaitTracking()
@@ -453,8 +458,12 @@ final class NiruxShellView: NSView {
             self?.workspaces.first { $0.id == workspaceID && !$0.isClosing }?.columns.firstIndex { $0.id == columnID && !$0.isClosing }
         }
         sidebar.offersTaskResume = { [weak self] index in
-            guard let task = self?.workspaces[safe: index] else { return false }
-            return !task.isInactive && Self.isTask(task)
+            guard let self, let task = self.workspaces[safe: index] else { return false }
+            return !task.isInactive && Self.isTask(task) && !self.cloudHolds(task)
+        }
+        sidebar.cloudOffer = { [weak self] index in
+            guard let self, let task = self.workspaces[safe: index] else { return nil }
+            return self.cloudOffer(for: task)
         }
         sidebar.offersLeadPromotion = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return false }
@@ -585,6 +594,7 @@ final class NiruxShellView: NSView {
                 self.checkMissionWaits(snapshot: snapshot, now: now)
                 self.refreshMetadata(snapshot: snapshot)
                 self.refreshPinnedTaskThread()
+                if self.heartbeatTick % 30 == 1 { self.retryCloudCleanups() }
                 // Save state every ~10s (every 5th tick)
                 if self.heartbeatTick % 5 == 0 {
                     self.saveState(snapshot: snapshot)

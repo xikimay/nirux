@@ -18,6 +18,75 @@ public enum NiruxCloud {
         public let wanted: Side
     }
 
+    /// Where a task's code lives on the server's side.
+    public enum Workspace: Codable, Equatable, Sendable {
+        /// A branch of a repository the server clones.
+        case repository(url: String, branch: String)
+        /// A folder of its own, which travels as `Session.archive`.
+        case folder
+
+        private enum CodingKeys: String, CodingKey { case kind, url, branch }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            switch try container.decode(String.self, forKey: .kind) {
+            case "repository":
+                self = .repository(url: try container.decode(String.self, forKey: .url), branch: try container.decode(String.self, forKey: .branch))
+            case "folder":
+                self = .folder
+            case let kind:
+                throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "unknown workspace \(kind)")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .repository(let url, let branch):
+                try container.encode("repository", forKey: .kind)
+                try container.encode(url, forKey: .url)
+                try container.encode(branch, forKey: .branch)
+            case .folder:
+                try container.encode("folder", forKey: .kind)
+            }
+        }
+    }
+
+    /// The longest `Session.archive` the server takes, in base64 characters
+    /// (packages/protocol's maxArchiveLength): it refuses more with 400.
+    public static let maxArchiveLength = 32 * 1024 * 1024
+
+    /// A Claude conversation as it changes hands: its transcript, the
+    /// project's memory files by path under the memory folder, and a folder
+    /// task's files as a tar.gz in base64.
+    public struct Session: Codable, Equatable, Sendable {
+        public let id: String
+        public let transcript: String
+        public let memory: [String: String]
+        public let archive: String?
+
+        public init(id: String, transcript: String, memory: [String: String], archive: String?) {
+            self.id = id
+            self.transcript = transcript
+            self.memory = memory
+            self.archive = archive
+        }
+    }
+
+    /// POST /tasks/import: a task the server takes over, owned by it.
+    public struct ImportTask: Encodable, Equatable, Sendable {
+        public let title: String
+        public let agent = "claude"
+        public let workspace: Workspace
+        public let session: Session
+
+        public init(title: String, workspace: Workspace, session: Session) {
+            self.title = title
+            self.workspace = workspace
+            self.session = session
+        }
+    }
+
     /// An Access service token: both halves go with every request.
     public struct ServiceToken: Codable, Equatable, Sendable {
         public let clientID: String

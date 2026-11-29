@@ -19,6 +19,7 @@ struct ShellSideEffects {
     var validateTaskAgent: @Sendable (TaskAgentSelection, [String: String]) throws -> TaskAgentSelection = {
         try AgentModels.validate($0, environment: $1)
     }
+    var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
 
     /// Where an app is installed, nil when it isn't: the user's own editors.
@@ -59,6 +60,10 @@ struct ShellSideEffects {
     ) -> Void = { column, command, starts in
         column.restartTerminal(running: command, starts: starts)
     }
+
+    /// How Nirux Cloud's API is reached, and the token kept for a server.
+    var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
+    var cloudToken: @MainActor (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.
     var restartTaskTerminal: @MainActor (

@@ -13,6 +13,7 @@ extension NiruxShellView {
             ReviewChecklist.reaches.trimInBackground(spaceIDs: profiles.map(\.id))
         }
         let persisted = Persistence.load()
+        pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
         circlingHintEnabled = PersistedSettings.effective(persisted?.settings).agentCirclingHint
@@ -102,6 +103,7 @@ extension NiruxShellView {
                 if let pass = ReviewPass(rawValue: rawValue) { workspace.reviewRuns[pass] = run }
             }
             workspace.mergeWaits = waits
+            workspace.cloudTask = persistedWS.cloudTask
             // Remove the default column created by WorkspaceState.init
             if !waiting, let first = workspace.columns.first { first.view.removeFromSuperview(); workspace.columns.removeAll() }
             for persistedColumn in persistedWS.columns where !waiting {
@@ -154,6 +156,7 @@ extension NiruxShellView {
     private struct ClaimedSessionIDs {
         var claude = Set<String>()
         var codex = Set<String>()
+        var grok = Set<String>()
         var agy = Set<String>()
         var agyContinueCwds = Set<String>()
     }
@@ -164,7 +167,8 @@ extension NiruxShellView {
         spacesWithTheirOwnBoard: Set<String>,
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
-        switch persistedColumn.resolvedType {
+        let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
+        switch holdsWorker ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)
         case .claudeCode:
@@ -189,6 +193,9 @@ extension NiruxShellView {
                 .codex(resume: resumeTarget, mode: persistedColumn.codexLaunchMode, model: persistedColumn.agentModel),
                 restoring: persistedColumn, in: workspace
             )
+        case .grok:
+            let target = Self.agentRestoreTarget(sessionID: persistedColumn.grokSessionID?.lowercased(), claimedSessionIDs: &claimedSessionIDs.grok)
+            addDeferredAgentColumn(.grok(resume: target, model: persistedColumn.agentModel), restoring: persistedColumn, in: workspace)
         case .agy:
             let effectiveCwd = Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd
             let resumeTarget = Self.agyRestoreTarget(
@@ -337,13 +344,14 @@ extension NiruxShellView {
         return claimedContinueCwds.insert(key).inserted ? .picker : nil
     }
 
-    func saveState(snapshot: ProcessSnapshot? = nil) {
+    @discardableResult
+    func saveState(snapshot: ProcessSnapshot? = nil) -> Bool {
         // projects.json first: a crash in between leaves new spaces with an
         // old mirror, which the marker rule handles (see ProjectStore).
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
-        Persistence.save(state)
+        return Persistence.save(state)
     }
 
     /// Mission children saved before sub-tasks kept their parent, with
@@ -431,7 +439,8 @@ extension NiruxShellView {
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
-                    usesChrome: workspace.usesChrome)
+                    usesChrome: workspace.usesChrome,
+                    cloudTask: workspace.cloudTask)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,
@@ -439,7 +448,8 @@ extension NiruxShellView {
             activeProfileID: activeProfileID,
             activeWorkspaceID: activeWorkspace?.id,
             // Only when projects.json holds these spaces; see ProjectStore.
-            projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil
+            projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
+            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups
         )
     }
 
@@ -495,6 +505,7 @@ extension NiruxShellView {
         var claudeRestore: ClaudeSessionTracker.Restore?
         var codexMode: CodexLaunchMode?
         var agyMode: AgyLaunchMode?
+        var grokSessionID: String?
         if col.isEditor {
             kind = .editor
             webURL = nil
@@ -514,6 +525,10 @@ extension NiruxShellView {
             case .codex?:
                 kind = .codex; webURL = nil
                 codexMode = CodexLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
+            case .grok? where foregroundProcess.interactiveAgent == .grok:
+                kind = .grok; webURL = nil
+                let sessions = GrokCLI.sessionIDs(of: foregroundProcess)
+                grokSessionID = sessions.count == 1 ? sessions.first : nil
             case .agy? where foregroundProcess.interactiveAgent == .agy:
                 kind = .agy; webURL = nil
                 agyMode = AgyLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
@@ -532,7 +547,7 @@ extension NiruxShellView {
             }
         }
         // What the column says next launch, until its agent resumes.
-        let isAgent = [.claudeCode, .codex, .agy].contains(kind)
+        let isAgent = [.claudeCode, .codex, .agy, .grok].contains(kind)
         return PersistedColumn(
             widthPreset: Double(col.widthFraction),
             cwd: col.editorColumn?.workspaceCwd ?? col.pty?.childCwd ?? workspace.cwd,
@@ -551,6 +566,7 @@ extension NiruxShellView {
             claudeSessionID: claudeRestore?.sessionID,
             claudeSessionIsUnprompted: claudeRestore == .fresh ? true : nil,
             agySessionID: kind == .agy ? col.persistedAgySessionID(foregroundProcess: foregroundProcess) : nil,
+            grokSessionID: kind == .grok ? grokSessionID : nil,
             agentUUID: col.agentUUID,
             lastAgentTitle: isAgent ? DeferredAgentLaunch.sessionTitle(fromTerminalTitle: col.terminalTitle) : nil,
             lastAgentStatus: isAgent ? col.pty.map { PersistedAgentStatus($0.cachedAgentState) } : nil

@@ -119,8 +119,8 @@ extension NiruxShellView {
         let live = lead.leadTerminal?.liveAgent(snapshot: snapshot)
         let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
         let running = pty?.runningAgent(snapshot: snapshot)
-        let initial = running.flatMap { $0.isLaunchable ? $0 : nil } ?? defaults.preferredLeadAgent
-        let agents = CodingAgent.launchable
+        let initial = running.flatMap { CodingAgent.leadAgents.contains($0) ? $0 : nil } ?? defaults.preferredLeadAgent
+        let agents = CodingAgent.leadAgents
         let picker = NSPopUpButton(frame: .zero, pullsDown: false)
         for agent in agents {
             let mode: String? = switch agent {
@@ -392,7 +392,7 @@ extension NiruxShellView {
 
 extension WorkspaceState {
     func runsRestartedLead(_ process: ForegroundProcess) -> Bool {
-        guard isLead, let agent = process.interactiveAgent, agent.isLaunchable else { return false }
+        guard isLead, let agent = process.interactiveAgent, agent.receivesMissionMessages else { return false }
         return NiruxShellView.isLeadRestart(prompt: process.arguments.last, agent: agent)
     }
 

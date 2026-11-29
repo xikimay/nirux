@@ -296,6 +296,7 @@ struct PersistedState: Codable {
     var activeProfileID: String?
     var activeWorkspaceID: String?
     var projectsFileVersion: Int? // mirror/marker rules: see ProjectStore
+    var pendingCloudCleanups: [CloudBranchCleanup]?
 }
 
 struct PersistedSettings: Codable {
@@ -636,6 +637,9 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.taskFolder`. A build before it restores the
     /// task as a plain workspace.
     var taskFolder: String?
+    /// See `WorkspaceState.cloudTask`. One this build can't read drops the
+    /// mark, never the workspace.
+    var cloudTask: CloudTask?
     /// See `WorkspaceState.mergeWaits`. One this build can't read is
     /// dropped, never the workspace.
     var mergeWaits: [MergeWait]?
@@ -674,7 +678,8 @@ struct PersistedWorkspace: Codable {
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
         mergeWaits: [MergeWait]? = nil,
-        usesChrome: Bool = false
+        usesChrome: Bool = false,
+        cloudTask: CloudTask? = nil
     ) {
         self.id = id
         self.title = title
@@ -708,6 +713,7 @@ struct PersistedWorkspace: Codable {
         self.taskFolder = taskFolder
         self.mergeWaits = mergeWaits
         self.usesChrome = usesChrome
+        self.cloudTask = cloudTask
     }
 
     enum CodingKeys: String, CodingKey {
@@ -717,7 +723,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits, usesChrome
+        case taskFolder, mergeWaits, usesChrome, cloudTask
     }
 
     init(from decoder: Decoder) throws {
@@ -759,6 +765,7 @@ struct PersistedWorkspace: Codable {
         taskFolder = (try? container.decodeIfPresent(String.self, forKey: .taskFolder)).flatMap { $0 }.flatMap {
             $0.hasPrefix("/") ? $0 : nil
         }
+        cloudTask = (try? container.decodeIfPresent(CloudTask.self, forKey: .cloudTask)).flatMap { $0 }
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
@@ -800,6 +807,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(taskFolder, forKey: .taskFolder)
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
         if usesChrome { try container.encode(true, forKey: .usesChrome) }
+        try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
     }
 }
 
@@ -828,6 +836,7 @@ struct PersistedColumn: Codable {
     var claudeSessionID: String?
     /// The Antigravity conversation this column's `agy` ran, from its hooks.
     var agySessionID: String?
+    var grokSessionID: String?
     /// The column's Claude session was never prompted (a fresh start or
     /// /clear): there is nothing to resume, so restore starts a new one.
     var claudeSessionIsUnprompted: Bool?
@@ -862,6 +871,7 @@ struct PersistedColumn: Codable {
         claudeSessionID: String? = nil,
         claudeSessionIsUnprompted: Bool? = nil,
         agySessionID: String? = nil,
+        grokSessionID: String? = nil,
         agentUUID: String? = nil,
         boardProjectID: String? = nil,
         reviewBranch: String? = nil,
@@ -883,6 +893,7 @@ struct PersistedColumn: Codable {
         self.claudeSessionID = claudeSessionID
         self.claudeSessionIsUnprompted = claudeSessionIsUnprompted
         self.agySessionID = agySessionID
+        self.grokSessionID = grokSessionID
         self.agentUUID = agentUUID
         self.boardProjectID = boardProjectID
         self.reviewBranch = reviewBranch
@@ -900,6 +911,7 @@ struct PersistedColumn: Codable {
         case claudeSessionID
         case claudeSessionIsUnprompted
         case agySessionID
+        case grokSessionID
         case agentUUID
         case boardProjectID
         case reviewBranch
@@ -948,6 +960,7 @@ struct PersistedColumn: Codable {
         claudeSessionID = try? container.decodeIfPresent(String.self, forKey: .claudeSessionID)
         claudeSessionIsUnprompted = try? container.decodeIfPresent(Bool.self, forKey: .claudeSessionIsUnprompted)
         agySessionID = try? container.decodeIfPresent(String.self, forKey: .agySessionID)
+        grokSessionID = try? container.decodeIfPresent(String.self, forKey: .grokSessionID)
         agentUUID = try? container.decodeIfPresent(String.self, forKey: .agentUUID)
         boardProjectID = try? container.decodeIfPresent(String.self, forKey: .boardProjectID)
         reviewBranch = try? container.decodeIfPresent(String.self, forKey: .reviewBranch)
@@ -976,6 +989,7 @@ struct PersistedColumn: Codable {
         try container.encodeIfPresent(claudeSessionID, forKey: .claudeSessionID)
         try container.encodeIfPresent(claudeSessionIsUnprompted, forKey: .claudeSessionIsUnprompted)
         try container.encodeIfPresent(agySessionID, forKey: .agySessionID)
+        try container.encodeIfPresent(grokSessionID, forKey: .grokSessionID)
         try container.encodeIfPresent(agentUUID, forKey: .agentUUID)
         try container.encodeIfPresent(boardProjectID, forKey: .boardProjectID)
         try container.encodeIfPresent(reviewBranch, forKey: .reviewBranch)
@@ -988,7 +1002,7 @@ struct PersistedColumn: Codable {
 enum ColumnKind: String, Codable {
     case terminal, webView, claudeCode, codex, editor, projectBoard, branchReview
     /// Antigravity CLI.
-    case agy
+    case agy, grok
 }
 
 // MARK: - URL History

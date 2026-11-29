@@ -67,7 +67,7 @@ final class LeadRestartFlowTests: XCTestCase {
     }
 
     func testLeadPickerControlsStartAndRestartIndependentlyOfTaskAgent() throws {
-        for agent in CodingAgent.launchable {
+        for agent in CodingAgent.leadAgents {
             try UIFlowHarness.run { harness in
                 let shell = harness.shell
                 shell.projectBoardClient = ProjectBoardFlowTests.FakeGitHub(openPullRequests: "[]", runs: "[]")
@@ -77,6 +77,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 shell.showSpaceSettings(profileID: space, tab: .lead)
                 let pane = try XCTUnwrap(shell.spaceSettings?.lead)
                 XCTAssertEqual(pane.agentPopup.titleOfSelectedItem, CodingAgent.claude.productName)
+                XCTAssertFalse(pane.agentPopup.itemTitles.contains("Grok Build"))
                 pane.agentPopup.selectItem(withTitle: agent.productName)
                 pane.agentChanged(pane.agentPopup)
                 XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space).preferredLeadAgent, agent)
@@ -101,7 +102,7 @@ final class LeadRestartFlowTests: XCTestCase {
     }
 
     func testRestartDefaultsToTheLiveAgentAndHonorsAnExplicitSwitch() throws {
-        for (index, agent) in CodingAgent.launchable.enumerated() {
+        for (index, agent) in CodingAgent.leadAgents.enumerated() {
             try UIFlowHarness.run { harness in
                 let shell = harness.shell
                 let lead = try harness.makeLead()
@@ -110,7 +111,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 let standIn = AgentStandIn()
                 defer { standIn.remove() }
                 let original = try run(standIn.command(named: agent.rawValue), named: agent.rawValue, in: column, harness: harness)
-                let next = (index + 1) % CodingAgent.launchable.count
+                let next = (index + 1) % CodingAgent.leadAgents.count
                 let modal = shell.sideEffects.runModal
                 shell.sideEffects.runModal = { alert in
                     let picker = alert.accessoryView as? NSPopUpButton
@@ -125,7 +126,7 @@ final class LeadRestartFlowTests: XCTestCase {
 
                 harness.alertResponses = [.alertSecondButtonReturn]
                 shell.requestRestartLead(spaceID: lead.space)
-                let selected = CodingAgent.launchable[next]
+                let selected = CodingAgent.leadAgents[next]
                 let command = try XCTUnwrap(harness.terminalRestarts.last)
                 XCTAssertTrue(command.hasPrefix("command \(selected.rawValue) "), command)
                 if selected == .agy { XCTAssertTrue(command.contains("--mode plan"), command) }

@@ -1146,10 +1146,7 @@ extension ColumnState {
     func missionAgent(foreground: ForegroundProcess?) -> CodingAgent? {
         let agent = foreground?.interactiveAgent
         if agent == .claude { return .claude }
-        if let launch = deferredAgent?.launch { return launch.agent }
-        switch agent {
-        case .codex?, .agy?: return agent
-        default: return nil
-        }
+        let candidate = deferredAgent?.launch.agent ?? agent
+        return candidate.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 }

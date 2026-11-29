@@ -508,6 +508,7 @@ extension NiruxApp {
             openPage: { [weak self] server in
                 if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
             },
+            tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
             noteCheck: { [weak self] in self?.cloudCheck = $0 }
         )
