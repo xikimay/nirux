@@ -12,7 +12,7 @@ while IFS= read -r -d '' file; do
 done < <(find NiruxCore/Sources Sources/Nirux -name '*.swift' -type f -print0)
 
 # Each use, as kind, file and line. Ambient inputs count in NiruxCore only,
-# concurrency escapes everywhere.
+# concurrency escapes in the app too.
 awk '
     function push(kind_, hashes_, multi_) {
         kind[++top] = kind_
@@ -21,7 +21,7 @@ awk '
         depth[top] = 0
     }
     # A line of Swift with comments and string contents blanked, interpolations kept.
-    function strip(rest,    out, token, quote, escape, at, closing) {
+    function strip(rest,    out, token, hash, quote, escape, at, closing) {
         out = ""
         while (rest != "") {
             if (kind[top] == "comment") {
@@ -60,31 +60,34 @@ awk '
                     depth[top] += token == "(" ? 1 : -1
                     out = out token
                 } else {
-                    push("string", substr(token, 1, length(token) - 1), substr(rest, 1, 2) == "\"\"")
-                    if (multi[top]) rest = substr(rest, 3)
-                    out = out "\""
+                    hash = substr(token, 1, length(token) - 1)
+                    # A quote with none after it on its line opens no string: /"/ is a regex.
+                    if (substr(rest, 1, 2) == "\"\"" || index(rest, "\"" hash)) {
+                        push("string", hash, substr(rest, 1, 2) == "\"\"")
+                        out = out "\""
+                    }
                 }
             }
         }
         return out
     }
     # Each use of a kind in the code, by line: a chain may wrap lines.
-    function find(kind_, pattern,    rest, line, before, use) {
+    function find(kind_, pattern,    rest, line, before, use, counted) {
         rest = code
         line = 0
         while (match(rest, "[^[:alnum:]_]" pattern)) {
             before = substr(rest, 1, RSTART)
             use = substr(rest, RSTART + 1, RLENGTH - 1)
             rest = substr(rest, RSTART + RLENGTH)
+            counted = !(use ~ /[[:alnum:]_]$/ && rest ~ /^[[:alnum:]_]/) && !declares(kind_, before)
             line += gsub(/\n/, "", before)
-            if (!(use ~ /[[:alnum:]_]$/ && rest ~ /^[[:alnum:]_]/) && !declares(kind_, before, use)) print kind_, file, line
+            if (counted) print kind_, file, line
             line += gsub(/\n/, "", use)
         }
     }
     # Task declared, extended or written as a type starts no task.
-    function declares(kind_, before, use) {
-        return kind_ == "Task" && (before ~ /[^[:alnum:]_](extension|struct|class|enum|actor|protocol)[[:space:]]*$/ ||
-                                   use ~ /</ && before ~ /(:|->)[[:space:]]*$/)
+    function declares(kind_, before) {
+        return kind_ == "Task" && before ~ /([^[:alnum:]_](extension|struct|class|enum|actor|protocol|as[?!]?|is)[[:space:]]*|(->|:)[ \t]*)$/
     }
     function flush(    i) {
         if (file == "") return
@@ -94,7 +97,8 @@ awk '
                 find(member[i], parts[1] type "(=[[:space:]]*)?\\.[[:space:]]*" parts[2])
             }
             for (i = 1; i <= calls; i++) find(call[i] "()", call[i] type init "\\([[:space:]]*\\)")
-            find("Task", "Task" type init "[({]")
+            find("Date(timeIntervalSinceNow:)", "Date" type init "\\([[:space:]]*timeIntervalSinceNow[[:space:]]*:")
+            find("Task", "Task" type init "(\\{|\\([[:space:]]*(priority|name|operation|executorPreference)[[:space:]]*:)")
         }
         find("@unchecked", "@unchecked")
         find("nonisolated(unsafe)", "nonisolated[[:space:]]*\\([[:space:]]*unsafe[[:space:]]*\\)")
@@ -103,7 +107,7 @@ awk '
         members = split("FileManager.default URLSession.shared ProcessInfo.processInfo UserDefaults.standard NotificationCenter.default Date.now Task.detached", member)
         calls = split("Date UUID NSHomeDirectory", call)
         # Generic arguments, then .init or = .init after a type.
-        type = "[[:space:]]*(<[^<>]*>)?[[:space:]]*"
+        type = "[[:space:]]*(<([^<>]|<[^<>]*>)*>)?[[:space:]]*"
         init = "((=[[:space:]]*)?\\.[[:space:]]*init[[:space:]]*)?"
     }
     FNR == 1 {

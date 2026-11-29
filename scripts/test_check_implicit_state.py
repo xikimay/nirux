@@ -1,4 +1,4 @@
-"""Tests of check-implicit-state.sh, run as a copy in a repository of its own."""
+"""Tests of check-implicit-state.sh, run as a copy in a folder of its own."""
 import shutil
 import subprocess
 import tempfile
@@ -50,6 +50,8 @@ class CheckImplicitStateTests(unittest.TestCase):
             import Foundation
             enum Stamp { case at(Date = Date()) }
             extension Task {}
+            enum Plan { struct Task { let id: Int } }
+            extension Plan { func make() -> Task { Task(id: 1) } }
             struct Clock { var running: Task<Void, Never> { fatalError() } }
             func start(manager: FileManager = .default) -> Task<Void, Never> { fatalError() }
             final class Box: NSObject, @unchecked Sendable {
@@ -61,10 +63,19 @@ class CheckImplicitStateTests(unittest.TestCase):
                         .default
                         .removeItem(atPath: path)
                     _ = Date(timeIntervalSince1970: 0)
-                    _ = "a quote".firstMatch(of: /"/)
-                    Task { _ = ProcessInfo.processInfo.environment }
+                    _ = "a quote".firstMatch(of: /"/); _ = UUID()
+                    _ = "an escaped quote".firstMatch(of: /"\\"/)
+                    _ = UUID()
+                    _ = Date(timeIntervalSinceNow: 60)
+                    if let task = path as? Task<Void, Never> { _ = task }
+                    switch path {
+                    case "":
+                        Task {}
+                    default: break
+                    }
+                    Task {_ = ProcessInfo.processInfo.environment}
                     Task(priority: .high) {}
-                    _ = [Task<Void, Never> {}, Task.detached {}, Task<Void, Never>.detached {}]
+                    _ = [Task<Void, Never> {}, Task<Result<Int, Error>, Never> {}, Task.detached {}, Task<Void, Never>.detached {}]
                     _ = [Date.init(), UUID.init(), FileManager.defaultManager()] as [Any]
                     _ = #"home: \\#(NSHomeDirectory())"#
                     #if DEBUG
@@ -83,15 +94,16 @@ class CheckImplicitStateTests(unittest.TestCase):
             f"@unchecked {CORE} 1",
             "@unchecked Sources/Nirux/App.swift 1",
             f"Date() {CORE} 2",
+            f"Date(timeIntervalSinceNow:) {CORE} 1",
             f"Date.now {CORE} 1",
             f"FileManager.default {CORE} 3",
             f"NSHomeDirectory() {CORE} 1",
             f"NotificationCenter.default {CORE} 1",
             f"ProcessInfo.processInfo {CORE} 1",
-            f"Task {CORE} 3",
+            f"Task {CORE} 5",
             f"Task.detached {CORE} 2",
             f"URLSession.shared {CORE} 1",
-            f"UUID() {CORE} 2",
+            f"UUID() {CORE} 4",
             f"UserDefaults.standard {CORE} 1",
             f"nonisolated(unsafe) {CORE} 1",
             "nonisolated(unsafe) Sources/Nirux/App.swift 1",
@@ -106,7 +118,7 @@ class CheckImplicitStateTests(unittest.TestCase):
             let temporary = FileManager.default.temporaryDirectory
             ''')
         self.write("Sources/Nirux/Lock.swift", "final class Lock: @unchecked Sendable {}\n")
-        result = self.check(f"FileManager.default {CORE} 1")
+        result = self.check(f"FileManager.default {CORE} 1", f"UUID() {CORE} 1")
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"{CORE} has 2 FileManager.default, 1 in the baseline:", result.stderr)
         self.assertIn(f"{CORE}:2:let home = FileManager", result.stderr)
@@ -114,7 +126,7 @@ class CheckImplicitStateTests(unittest.TestCase):
         self.assertIn("Sources/Nirux/Lock.swift has 1 @unchecked, 0 in the baseline:", result.stderr)
         self.assertIn("Sources/Nirux/Lock.swift:1:final class Lock", result.stderr)
         self.assertIn("raise their counts", result.stderr)
-        self.assertNotIn("Lower", result.stderr)
+        self.assertIn("Lower the counts that fell", result.stderr)
 
     def test_a_fall_asks_to_lower_the_baseline(self):
         self.write(CORE, "import Foundation\nlet now = Date()\n")
