@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Nirux
 
@@ -108,21 +109,15 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         return calendar
     }
 
-    func testTitleSaysTheBindingLimitsPace() throws {
-        func title(_ percents: [Double], length: TimeInterval = 5 * 3600, resetsIn: TimeInterval) throws -> UsageText.QuotaTitle {
-            let limit = try XCTUnwrap(QuotaLimit(agent: .claude, length: length, readings: climb(percents, resetsAt: now + resetsIn), now: now))
-            return UsageText.title(limit, now: now, calendar: utc)
+    func testRemainingBalancesDistinguishExhaustionFromRounding() throws {
+        func value(_ used: Double) throws -> String {
+            let limit = try XCTUnwrap(QuotaLimit(agent: .claude, length: 5 * hour, readings: climb([used], resetsAt: now + hour), now: now))
+            return QuotaBalance.limit(limit, now: now, calendar: utc).value
         }
-        // A point a minute from 60 %: full by 14:40, before its reset at 15:00.
-        XCTAssertEqual(try title([45, 50, 55, 60], resetsIn: hour), .init(text: "⚠︎ 5h full by 14:40", tone: .runsOut))
-        XCTAssertEqual(try title([52.5, 55, 57.5, 60], resetsIn: hour), .init(text: "5h 60% · ≈ 90%", tone: .normal))
-        XCTAssertEqual(try title([98, 99, 100], length: 7 * 86_400, resetsIn: 99 * hour), .init(text: "⚠︎ 7d full until Wed 17:00", tone: .runsOut))
-        // Without a forecast: a warning from 80 %, as the number shows it.
-        XCTAssertEqual(try title([79.4], resetsIn: hour), .init(text: "5h 79%", tone: .normal))
-        XCTAssertEqual(try title([79.5], resetsIn: hour), .init(text: "⚠︎ 5h 80%", tone: .warning))
-        // A forecast that holds needs no warning at 85 %.
-        XCTAssertEqual(try title([85, 85, 85, 85], resetsIn: hour), .init(text: "5h 85%", tone: .normal))
-        XCTAssertEqual(try title([99.6, 99.6, 99.6, 99.6], resetsIn: hour), .init(text: "⚠︎ 5h 100%", tone: .warning), "full, even holding")
+        XCTAssertEqual(try value(110), "0% left")
+        XCTAssertEqual(try value(99.8), "<1% left")
+        XCTAssertEqual(try value(0.2), ">99% left")
+        XCTAssertEqual(try value(0), "100% left")
     }
 
     func testRemainingTimeRoundsUpToTheMinute() {
@@ -278,25 +273,18 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertEqual(shown.last, .some(nil))
     }
 
-    /// The binding limit and its pace: red once it runs out before its
-    /// reset, its agent's windows in the meters, Codex only when it binds.
     @MainActor
-    func testIndicatorNamesTheBindingLimitAndItsPace() {
+    func testIndicatorKeepsEachProviderAndWindowInItsAccessibleSummary() {
         let indicator = ClaudeUsageIndicator()
         indicator.calendar = utc
         let claude = ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour), sevenDay: window(20, resetsAt: now + 90 * hour))
         indicator.update(limits: claude, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
-        XCTAssertEqual(indicator.label.stringValue, "⚠︎ 5h full by 14:40")
-        XCTAssertEqual(indicator.label.textColor, Theme.Color.error)
-        XCTAssertEqual(indicator.meters.limits.map(\.length), [5 * hour, 7 * 24 * hour])
-        XCTAssertEqual(indicator.meters.limits.map(QuotaMeterView.projected), [100, 20], "the hatch runs to the reset's forecast")
-        XCTAssertTrue(indicator.view.toolTip?.contains("5h: full by 14:40, before its reset at 15:00") == true)
-        XCTAssertTrue(indicator.view.toolTip?.contains("Claude 7d: 20% used, resets Wed 08:00 (in 3d 18h)") == true, "every window, from what's shown")
-        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("7d 20% used") == true, "VoiceOver hears every window")
+        XCTAssertTrue(indicator.view.toolTip?.contains("Runs out by 14:40") == true)
+        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Claude · week, 80% left") == true)
         // A `/resume` of an older session left 12 % in the file: the logged readings still tell the pace.
         let resumed = ClaudeUsageLimits(fiveHour: window(12, resetsAt: now + hour), sevenDay: window(20, resetsAt: now + 90 * hour))
         indicator.update(limits: resumed, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
-        XCTAssertEqual(indicator.label.stringValue, "⚠︎ 5h full by 14:40")
+        XCTAssertTrue(indicator.view.toolTip?.contains("Runs out by 14:40") == true)
         // A fresher file reading not logged yet (the first response after /clear) is what's shown.
         let fresher = ClaudeUsageLimits(fiveHour: window(63, resetsAt: now + hour, reportedAt: now), sevenDay: window(20, resetsAt: now + 90 * hour))
         indicator.update(limits: fresher, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour).map {
@@ -309,20 +297,13 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         }], now: now)
         XCTAssertEqual(indicator.limits.first { $0.length == 5 * hour }?.forecast, .reached, "shown full is full")
 
-        indicator.update(limits: claude, readings: ["five_hour": climb([52.5, 55, 57.5, 60], resetsAt: now + hour)], now: now)
-        XCTAssertEqual(indicator.label.stringValue, "5h 60% · ≈ 90%")
-        XCTAssertNotEqual(indicator.label.textColor, Theme.Color.error)
-
-        // Codex, nearly full, binds over a Claude that holds.
-        let codex = CodexRateLimits(primary: .init(usedPercent: 99, minutes: 300, resetsAt: now + hour), reportedAt: now)
-        let codexReadings = [98, 98.5, 99].enumerated().map { QuotaReading(time: now - Double(2 - $0.offset) * 450, usedPercent: $0.element, resetsAt: now + hour) }
-        indicator.update(codex: codex, readings: [300: codexReadings], now: now)
-        XCTAssertEqual(indicator.label.stringValue, "⚠︎ Codex 5h full by 14:15")
-        XCTAssertEqual(indicator.meters.limits.map(\.agent), [.codex])
+        indicator.update(codex: CodexRateLimits(primary: .init(usedPercent: 4, minutes: 10_080, resetsAt: now + hour), reportedAt: now), now: now)
+        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Codex · week, 96% left") == true)
+        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Claude · 5-hour window, 0% left") == true)
     }
 
     /// A click (or VoiceOver's press) opens every limit with its meter,
-    /// pace and reset, Antigravity's as not published, and the Usage window.
+    /// pace and reset, the missing Antigravity reading, and the Usage window.
     @MainActor
     func testPopoverListsEveryLimitAndOpensTheUsageWindow() throws {
         let indicator = ClaudeUsageIndicator()
@@ -338,16 +319,16 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertTrue(indicator.view.accessibilityPerformPress())
         XCTAssertEqual(presented, 1)
         indicator.view.frame = NSRect(x: 0, y: 0, width: 200, height: 22)
-        XCTAssertTrue(indicator.view.hitTest(NSPoint(x: 100, y: 11)) === indicator.view, "the label and meters don't take the click")
+        XCTAssertTrue(indicator.view.hitTest(NSPoint(x: 100, y: 11)) === indicator.view, "the entire accessory takes the click")
         // The same words keep the same views.
         let firstRow = indicator.popoverContent.view.subviews.first?.subviews.first
-        indicator.popoverContent.update(limits: indicator.limits, now: now, calendar: utc)
+        indicator.togglePopover()
         XCTAssertTrue(indicator.popoverContent.view.subviews.first?.subviews.first === firstRow)
         let texts = indicator.popoverContent.texts
         for expected in [
-            "Claude · 5-hour window", "60%", "⚠︎ Full by 14:40, 20m before it resets at 15:00",
-            "Claude · week", "20%", "Codex · 5-hour window", "12%", "Resets at 17:00 (in 3h)",
-            "Antigravity", "Not published: agy shows its quota only in its own /usage."
+            "Claude · 5-hour window", "40% left", "⚠︎ Runs out by 14:40, 20m before it resets at 15:00",
+            "Claude · week", "80% left", "Codex · 5-hour window", "88% left", "Resets at 17:00 (in 3h)",
+            "Antigravity", "Unknown", "Check /usage in agy for model-group limits."
         ] {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
@@ -359,10 +340,10 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         // The click that closed the transient popover doesn't open it again.
         indicator.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
         XCTAssertTrue(indicator.view.accessibilityPerformPress())
-        XCTAssertEqual(presented, 1)
+        XCTAssertEqual(presented, 2)
 
         let holding = try XCTUnwrap(QuotaLimit(agent: .claude, length: 5 * hour, readings: climb([52.5, 55, 57.5, 60], resetsAt: now + hour), now: now))
-        XCTAssertEqual(UsageText.detail(holding, now: now, calendar: utc).text, "≈ 90% when it resets at 15:00 (in 1h)")
+        XCTAssertEqual(UsageText.detail(holding, now: now, calendar: utc).text, "≈ 10% left when it resets at 15:00 (in 1h)")
     }
 
     /// The tasks spending the session, under the limits, each with its
@@ -471,24 +452,36 @@ final class ClaudeUsageLimitsTests: XCTestCase {
     }
 
     @MainActor
-    func testIndicatorHidesWithoutLimitsAndTurnsNearTheLimit() {
+    func testClosedBarKeepsOtherBalancesWhenClaudeIsExhausted() {
         let indicator = ClaudeUsageIndicator()
-        indicator.update(limits: ClaudeUsageLimits(fiveHour: window(42, resetsAt: now + hour)), now: now)
+        indicator.calendar = utc
+        func titles() -> [String] {
+            (indicator.view.subviews.first as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+        }
+        indicator.update(limits: .init(sevenDay: window(100, resetsAt: now + 52 * hour)), now: now)
+        indicator.update(codex: .init(secondary: .init(usedPercent: 4, minutes: 10080, resetsAt: now + hour), reportedAt: now), now: now)
+        XCTAssertEqual(titles(), ["Claude 7d\n0% left", "Codex 7d\n96% left", "agy\nUnknown"])
+        XCTAssertTrue(indicator.view.toolTip?.contains("Mon 18:00") == true)
+
+        let groups = AgyQuota(buckets: [
+            .init(group: "Gemini Models", window: "weekly", fraction: 0.94, resetsAt: now + hour),
+            .init(group: "Claude and GPT models", window: "5h", fraction: 0, resetsAt: now + hour)
+        ], reportedAt: now)
+        indicator.update(agy: groups, now: now)
+        XCTAssertEqual(titles().last, "agy min 5h\n0% left")
+        indicator.presentPopover = { _, _ in }
+        indicator.togglePopover()
+        let details = indicator.popoverContent.texts
+        XCTAssertTrue(details.contains("Gemini Models · week"))
+        XCTAssertTrue(details.contains("94% left"))
+        XCTAssertTrue(details.contains("Claude and GPT models · 5h"))
+        XCTAssertTrue(details.contains("Lowest · Resets at 15:00 (in 1h)"))
+
+        indicator.update(limits: nil, now: now + hour)
+        XCTAssertEqual(titles(), ["Claude\nUnknown", "Codex\nUnknown", "agy\nUnknown"])
         XCTAssertTrue(indicator.isShowing)
-        XCTAssertEqual(indicator.label.stringValue, "5h 42%")
-        XCTAssertNotEqual(indicator.label.textColor, .niruxWarning)
-        XCTAssertGreaterThanOrEqual(indicator.view.frame.width, indicator.label.frame.maxX)
-
-        indicator.update(limits: ClaudeUsageLimits(fiveHour: window(85, resetsAt: now + hour)), now: now)
-        // Near the limit: a warning, in the text's colour, never orange (it reads as amber).
-        XCTAssertEqual(indicator.label.stringValue, "⚠︎ 5h 85%")
-        XCTAssertEqual(indicator.label.textColor, .niruxWarning)
-
-        // The controller's isHidden does nothing for a trailing accessory:
-        // the view itself must take no room and show nothing.
-        indicator.update(limits: nil, now: now)
+        indicator.update(limits: nil, enabled: false, now: now + hour)
         XCTAssertFalse(indicator.isShowing)
-        XCTAssertTrue(indicator.view.isHidden)
         XCTAssertEqual(indicator.view.frame.width, 0)
     }
 }
