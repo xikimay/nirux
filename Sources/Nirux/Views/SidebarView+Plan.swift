@@ -119,7 +119,7 @@ extension SidebarView {
                     renderer.onFold = { [weak self] in self?.toggleFeature(feature.id) }
                     renderer.onCompose = { [weak self] in self?.compose(PlanComposer(kind: .toDo, featureID: feature.id)) }
                 }
-                if case .planned(let line, _, _) = plan { renderer.onStart = { [weak self] in self?.onStartPlanned?(line.id) } }
+                if case .planned(let line, _, _) = plan { renderer.onStart = { [weak self] in self?.onStartTaskFromLine?(line.id) } }
                 renderer.onCheck = { [weak self] in self?.onCheckPlanLine?($0) }
                 let built = renderer.render()
                 built.views.forEach(addExpandedView)

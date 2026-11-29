@@ -400,7 +400,7 @@ extension MergeQueue.Engine {
     }
 
     /// Why the train's pull request can't go on; one no longer open is left
-    /// as it is. Auto-merge armed on it is the backstop's.
+    /// as it is. A person's auto-merge on it doesn't stop it.
     private mutating func trainProblem(_ pullRequest: MergeQueue.PullRequestSnapshot) -> MergeQueue.StopReason? {
         if !pullRequest.isOpen { train?.step = .closed }
         return problem(with: pullRequest, allowingAutoMerge: true)
@@ -606,7 +606,7 @@ extension MergeQueue.Engine {
     // MARK: Landed: each pull request must read merged
 
     /// The train's pull request merged at the train's own head by someone
-    /// else, GitHub's auto-merge armed as a backstop say: checked as the
+    /// else, or by GitHub's auto-merge a person armed: checked as the
     /// queue's own merge is, then landed.
     private mutating func landedOutside(_ pullRequest: MergeQueue.PullRequestSnapshot, now: TimeInterval) -> Bool {
         guard let train, pullRequest.state == .merged, pullRequest.headOid == train.head else { return false }

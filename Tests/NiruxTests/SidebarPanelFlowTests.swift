@@ -29,7 +29,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testCheckpointMenuItems": ["Save Checkpoint…", "Checkpoints…"],
             "testReviewBranchMenuItem": ["Review Branch"],
             "testLeadMenuItems": [NiruxShellView.restartLeadTitle, SidebarView.turnOffLeadTitle],
-            "testSpaceMenuItems": ["New Space…", "Space Settings…", "Delete Space…"]
+            "testSpaceMenuItems": ["New Space…", "Space Settings…", "Delete Space…"],
+            "testPlanLineMenuItems": ["Make It a Task…", "Delete"]
         ],
         exemptions: [:]
     )
@@ -63,13 +64,17 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.addWorkspace(title: "gone", cwd: gone)
             let goneIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "gone" })
             try FileManager.default.removeItem(atPath: gone)
+            // A line of the day plan.
+            shell.changeSpaceDefaults(spaceID: shell.activeProfileID) { $0.dayPlan = true }
+            let toDo = try XCTUnwrap(shell.addPlanLine(SidebarView.PlanComposer(kind: .toDo), title: "Call the printer", inSpace: shell.activeProfileID))
             shell.updateSidebar()
             let picker = shell.sidebar.spacePickerMenu()
             let menus = [
                 shell.sidebar.workspaceActionMenu(workspaceIndex: worktreeIndex, columnIndex: 1),
                 shell.sidebar.workspaceActionMenu(workspaceIndex: inactiveIndex, columnIndex: nil),
                 shell.sidebar.workspaceActionMenu(workspaceIndex: goneIndex, columnIndex: nil),
-                picker
+                picker,
+                try XCTUnwrap(shell.sidebar.planLineMenu(toDo))
             ]
             // The spaces themselves, listed first: SidebarSpacePickerTests.
             let spaces = Set(picker.items.prefix(shell.sidebar.lastProfiles.count).map(ObjectIdentifier.init))
@@ -1064,6 +1069,87 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(sidebar.planComposer)
             XCTAssertTrue(harness.window.firstResponder === terminal, "the keyboard goes back to the terminal")
             XCTAssertFalse(shell.isOverlayActive)
+        }
+    }
+
+    /// A line's right-click menu: Make It a Task… opens the New sheet with its title and open steps, and the task
+    /// started there takes the line's place, with its steps; Delete takes a line with nothing under it at once, and
+    /// one with lines under it once the user confirms, a task under it keeping its row.
+    func testPlanLineMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let space = shell.activeProfileID
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: space))
+            typealias Draft = SidebarView.PlanComposer
+            let call = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Call the printer", inSpace: space))
+            _ = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, under: call), title: "Ask for the quote", inSpace: space))
+            let number = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, under: call), title: "Find the number", inSpace: space))
+            shell.checkPlanLine(number, inSpace: space)
+            let plants = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Water the plants", inSpace: space))
+            let sync = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Sync", inSpace: space))
+            _ = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Read the logs", inSpace: space))
+            let kept = try XCTUnwrap(shell.workspaces.first)
+            try store.update { try $0.add(Plan.Line(id: "kept", kind: .session, title: kept.title, by: .user, at: 1, workspaceID: kept.id), to: .under(sync)) }
+            shell.updateSidebar()
+            harness.waitUntil("the sidebar shows the plan") { shell.sidebar.plan?.line("kept") != nil }
+            @MainActor func press(_ title: String, on id: String) throws {
+                harness.perform([title], in: try XCTUnwrap(shell.sidebar.planLineMenu(id)))
+            }
+
+            try press("Make It a Task…", on: call)
+            harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.descriptionView.string == "Call the printer\n\n- Ask for the quote" }
+            let sheet = try XCTUnwrap(shell.newTaskPanel)
+            harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task takes the to-do's place") { store.load().plan.line(call)?.workspaceID != nil }
+            let line = try XCTUnwrap(store.load().plan.line(call))
+            XCTAssertEqual(line.kind, .session)
+            XCTAssertEqual(line.children.count, 2, "with its steps")
+            XCTAssertEqual(line.children.first?.isForUser, false, "the to-do's step is its agent's now")
+            XCTAssertEqual(store.load().plan.lines.first?.id, call, "in its place")
+
+            shell.checkPlanLine(plants, inSpace: space)
+            XCTAssertEqual(shell.startTask(fromPlanLine: plants, inSpace: space), "“Water the plants” is checked: uncheck it to make it a task.")
+            shell.checkPlanLine(plants, inSpace: space)
+            let starting = PlannedLine(spaceID: space, id: plants)
+            shell.startingPlanLines.insert(starting)
+            XCTAssertEqual(shell.startTask(fromPlanLine: plants, inSpace: space), "“Water the plants” is starting already.")
+            try press("Delete", on: plants)
+            XCTAssertNotNil(store.load().plan.line(plants), "a line being made a task stays")
+            XCTAssertEqual(shell.quickSwitch.hint?.text, "A task is being started from “Water the plants”: delete it once the task is open, or the New sheet closed.")
+            shell.startingPlanLines.remove(starting)
+            try press("Delete", on: plants)
+            harness.waitUntil("a line with nothing under it goes at once") { store.load().plan.line(plants) == nil }
+            @MainActor func texts(in view: NSView?) -> [String] {
+                guard let view else { return [] }
+                return ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+            }
+            try press("Delete", on: sync)
+            harness.waitUntil("Delete asks first") { harness.window.attachedSheet != nil }
+            harness.window.endSheet(try XCTUnwrap(harness.window.attachedSheet), returnCode: .alertSecondButtonReturn)
+            harness.waitUntil("Cancel closes it") { harness.window.attachedSheet == nil }
+            XCTAssertNotNil(store.load().plan.line(sync), "cancelled: it stays")
+            try press("Delete", on: sync)
+            harness.waitUntil("Delete asks again") { harness.window.attachedSheet != nil }
+            XCTAssertTrue(texts(in: harness.window.attachedSheet?.contentView).contains("They leave the day plan; the task keeps its row."))
+            harness.window.endSheet(try XCTUnwrap(harness.window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            harness.waitUntil("the feature goes with its lines") { store.load().plan.line(sync) == nil }
+            XCTAssertNil(store.load().plan.line("kept"))
+            XCTAssertTrue(shell.workspaces.contains { $0 === kept }, "the task keeps its row")
+
+            // A task that can't take its line says so.
+            let paper = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Order the paper", inSpace: space))
+            shell.updateSidebar()
+            harness.waitUntil("the sidebar shows the to-do") { shell.sidebar.plan?.line(paper) != nil }
+            try press("Make It a Task…", on: paper)
+            let paperSheet = try XCTUnwrap(shell.newTaskPanel)
+            harness.waitUntil("the sheet can start again") { !paperSheet.isHidden && paperSheet.startButton.isEnabled }
+            try store.update { try $0.remove(paper, by: .user) }
+            paperSheet.startButton.performClick(nil)
+            harness.waitUntil("the task says its line didn't take it") {
+                shell.quickSwitch.hint?.text.contains("started, but its line in the day plan didn't take it") == true
+            }
         }
     }
 }

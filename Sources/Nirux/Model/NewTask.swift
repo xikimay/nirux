@@ -74,7 +74,7 @@ enum NewTask {
         /// The task's agent that proposed it in the sheet: it hears what the
         /// user started, a sub-task reporting to it or not.
         var proposedByTaskAgent: MissionParent?
-        /// The day plan's planned session it starts: its row takes the line's place.
+        /// The day plan's line it starts from: its row takes the line's place.
         var planLine: String?
         /// The sheet's Use Chrome, for a Claude Code task (see
         /// `WorkspaceState.usesChrome`).

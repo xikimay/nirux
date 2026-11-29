@@ -193,8 +193,10 @@ final class SidebarView: NSView {
     var featurePlusViews: [String: SidebarBadgeView] = [:]
     /// The Lead island shows the Lead's open lines: they leave its row.
     var leadLinesInIsland = false
-    /// A planned session's Start, with its line's id.
-    var onStartPlanned: ((String) -> Void)?
+    /// A planned session's Start, or Make It a Task: the New sheet with the line, whose place its task takes.
+    var onStartTaskFromLine: ((String) -> Void)?
+    /// Delete, on a line's right-click menu.
+    var onDeletePlanLine: ((String) -> Void)?
     /// Features the user folded, kept until the app quits.
     var foldedFeatures: Set<String> = []
     /// Tasks whose rows sit in a feature: they don't drag.
@@ -758,6 +760,10 @@ final class SidebarView: NSView {
             clearHover()
             setHoverTarget(nil)
             NSCursor.pointingHand.set()
+        case .planLine:
+            clearHover()
+            setHoverTarget(nil)
+            NSCursor.arrow.set()
         case .workspace(let workspaceIndex):
             clearHover()
             setHoverTarget(.workspaceCard(workspaceIndex))
@@ -815,7 +821,9 @@ final class SidebarView: NSView {
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
-            onStartPlanned?(id)
+            onStartTaskFromLine?(id)
+        case .planLine:
+            break
         case .planCheck(let id):
             onCheckPlanLine?(id)
         case .planCompose(let featureID):
@@ -889,7 +897,13 @@ final class SidebarView: NSView {
         // Right-click on the space picker mirrors its left-click menu —
         // every region that advertises a menu answers both buttons.
         let docLocation = contentDocumentView.convert(event.locationInWindow, from: nil)
-        if case .spacePicker? = hitArea(at: docLocation)?.region { return spacePickerMenu() }
+        switch hitArea(at: docLocation)?.region {
+        case .spacePicker?: return spacePickerMenu()
+        case .planLine(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
+        // A task's own step keeps its task's menu.
+        case .planCheck(let id)? where cardIndex(at: docLocation) == nil: return planLineMenu(id)
+        default: break
+        }
         guard let target = menuTarget(at: event) else { return super.menu(for: event) }
         return workspaceActionMenu(workspaceIndex: target.workspaceIndex, columnIndex: target.columnIndex)
     }
@@ -1073,7 +1087,8 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose:
+            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose,
+                 .planLine:
                 continue
             }
         }

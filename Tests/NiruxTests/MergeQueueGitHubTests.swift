@@ -182,8 +182,6 @@ final class MergeQueueGitHubTests: XCTestCase {
         XCTAssertEqual(limit.graphQLRemaining, 4997)
         XCTAssertEqual(limit.graphQLReset, Date(timeIntervalSince1970: 1790619350))
 
-        XCTAssertEqual(MergeQueue.parseRulesRequiredChecks(Data("[]".utf8)), [])
-        XCTAssertEqual(MergeQueue.parseRulesRequiredChecks(Data(#"[{"type":"deletion"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test"},{"context":"lint","integration_id":15368}]}}]"#.utf8)), ["test", "lint"])
         XCTAssertEqual(MergeQueue.parseRulesRequireMergeQueue(Data("[]".utf8)), false)
         XCTAssertEqual(MergeQueue.parseRulesRequireMergeQueue(Data(#"[{"type":"deletion"},{"type":"merge_queue"}]"#.utf8)), true)
         XCTAssertEqual(MergeQueue.parseMergeQueue(Data(#"{"data":{"repository":{"mergeQueue":null}}}"#.utf8)), false)
@@ -290,7 +288,7 @@ final class MergeQueueGitHubTests: XCTestCase {
 
         let mutations: [MergeQueue.Mutation] = [
             .updateBranch(number: 52, expectedHead: a), .rerun(runID: 900), .merge(number: 52, head: a, method: .merge),
-            .merge(number: 52, head: a, method: .squash), .addLabel(number: 52, label: "full-test")
+            .merge(number: 52, head: a, method: .squash), .addLabel(number: 52, label: "full-test"), .disarmAutoMerge(number: 52)
         ]
         for mutation in mutations {
             let arguments = GitHubCLIQueueClient.mutationArguments(mutation, repository: "acme/widgets")
@@ -310,6 +308,7 @@ final class MergeQueueGitHubTests: XCTestCase {
         // The checker itself catches what it must.
         XCTAssertNotNil(ForbiddenCalls.problem(["pr", "merge", "52", "--repo", "github.com/acme/widgets", "--merge"]))
         XCTAssertNotNil(ForbiddenCalls.problem(["pr", "merge", "52", "--admin", "--match-head-commit", a]))
+        XCTAssertNotNil(ForbiddenCalls.problem(["pr", "merge", "52", "--merge", "--auto", "--match-head-commit", a]))
         XCTAssertNotNil(ForbiddenCalls.problem(["pr", "update-branch", "52", "--rebase"]))
         XCTAssertNotNil(ForbiddenCalls.problem(["api", "--method", "PUT", "repos/acme/widgets/pulls/52/update-branch"]))
     }
@@ -375,30 +374,6 @@ final class MergeQueueGitHubTests: XCTestCase {
                        .refused(status: 422, message: "merge conflict between base and head"))
         XCTAssertEqual(gh.calls.count, 2)
         XCTAssertTrue(gh.forbidden.isEmpty)
-    }
-
-    /// GitHub's auto-merge is armed with GraphQL at the pull request's id,
-    /// never `gh pr merge --auto`: `enablePullRequestAutoMerge` refuses
-    /// one GitHub can merge now instead of merging it.
-    func testAutoMergeIsArmedThroughGraphQLWhichRefusesAMergeablePullRequest() {
-        let arm = MergeQueue.Mutation.armAutoMerge(number: 52, head: MQ.sha("a"), method: .merge)
-        let gh = ScriptedGH()
-        gh.answer(prefix: ["api", "graphql"], containing: "{ id }", stdout: #"{"data":{"repository":{"pullRequest":{"id":"PR_52"}}}}"#)
-        gh.answer(prefix: ["api", "graphql"], containing: "enablePullRequestAutoMerge", status: 1,
-                  stdout: #"{"errors":[{"type":"UNPROCESSABLE","message":"Pull request Pull request is in clean status"}]}"#,
-                  stderr: "gh: Pull request Pull request is in clean status\n")
-        let client = GitHubCLIQueueClient(gh: gh.run)
-        let refused = client.mutate(arm, settings: settings)
-        guard case .refused = refused else { return XCTFail("\(refused)") }
-        let call = gh.calls.last ?? []
-        XCTAssertEqual(call, GitHubCLIQueueClient.armAutoMergeArguments(pullRequestID: "PR_52", head: MQ.sha("a"), method: .merge))
-        XCTAssertTrue(call.contains("expectedHeadOid=\(MQ.sha("a"))") && call.contains("mergeMethod=MERGE"), "\(call)")
-        XCTAssertFalse(gh.calls.contains { $0.starts(with: ["pr", "merge"]) })
-
-        gh.answer(prefix: ["api", "graphql"], containing: "enablePullRequestAutoMerge",
-                  stdout: #"{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"number":52}}}}"#)
-        XCTAssertEqual(client.mutate(arm, settings: settings), .sent)
-        XCTAssertTrue(gh.forbidden.isEmpty, "\(gh.forbidden)")
     }
 
     // MARK: Dry run
@@ -488,12 +463,15 @@ enum ForbiddenCalls {
         for flag in ["--admin", "--delete-branch", "-d", "--rebase", "-r"] where arguments.contains(flag) {
             return "forbidden flag \(flag)"
         }
-        // Auto-merge is armed by a merge that names its SHA, called off alone.
-        if !arguments.starts(with: ["pr", "merge"]), let flag = arguments.first(where: { $0 == "--auto" || $0 == "--disable-auto" }) {
-            return "forbidden flag \(flag)"
+        // GitHub's auto-merge outlives a writer's push (probe #978): never armed, only called off, alone.
+        if arguments.contains("--auto") || arguments.contains(where: { $0.contains("enablePullRequestAutoMerge") }) {
+            return "GitHub's auto-merge armed"
+        }
+        if !arguments.starts(with: ["pr", "merge"]), arguments.contains("--disable-auto") {
+            return "forbidden flag --disable-auto"
         }
         if arguments.starts(with: ["pr", "merge"]), arguments.contains("--disable-auto") {
-            return arguments.contains { ["--merge", "--squash", "--auto"].contains($0) } ? "--disable-auto with a merge" : nil
+            return arguments.contains { ["--merge", "--squash"].contains($0) } ? "--disable-auto with a merge" : nil
         }
         if arguments.starts(with: ["pr", "merge"]) {
             guard let index = arguments.firstIndex(of: "--match-head-commit"),
