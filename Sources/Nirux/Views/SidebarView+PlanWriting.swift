@@ -13,7 +13,7 @@ extension SidebarView {
         var featureID: String?
         /// The line it is a step of.
         var under: String?
-        /// The space on screen when the field opened: the line goes there.
+        /// The space on screen when the field opened: the line goes there (nil: a sidebar that lists no space).
         var spaceID: String?
     }
 
@@ -43,17 +43,33 @@ extension SidebarView {
     @objc private func newToDoFromMenu() { compose(PlanComposer(kind: .toDo)) }
     @objc private func newFeatureFromMenu() { compose(PlanComposer(kind: .feature)) }
 
-    /// Shows the field, with the keyboard; in a folded feature, unfolds it. What the field held goes into the plan
-    /// first: refused, it stays there.
+    /// Shows the field, in view and with the keyboard; in a folded feature, unfolds it. What the field shows goes into
+    /// the plan first: refused, it stays there. A refused line waiting in another space comes along as its text.
     func compose(_ composer: PlanComposer) {
-        if case .refused = addTyped() { return }
+        if shownComposer != nil, case .refused = addTyped() { return revealField() }
         var composer = composer
-        composer.spaceID = lastProfiles.first(where: \.isActive)?.id
+        composer.spaceID = shownSpaceID
         if let id = composer.featureID { foldedFeatures.remove(id) }
         planComposer = composer
-        planField.stringValue = ""
         renderNow()
+        revealField()
+    }
+
+    private func revealField() {
         window?.makeFirstResponder(planField)
+        contentDocumentView.scrollToVisible(planField.frame)
+    }
+
+    /// The space the sidebar shows.
+    var shownSpaceID: String? { lastProfiles.first(where: \.isActive)?.id }
+
+    /// The composer the field shows: in the space on screen, the list open on its plan, at its place as the plan has
+    /// it now (a feature or a line that went leaves it at the end of Tasks, or a to-do).
+    var shownComposer: PlanComposer? {
+        guard isExpanded, let plan, var composer = planComposer, composer.spaceID == shownSpaceID else { return nil }
+        if let id = composer.featureID, plan.line(id) == nil { composer.featureID = nil }
+        if let id = composer.under, plan.line(id) == nil { composer.under = nil }
+        return composer
     }
 
     /// The field goes, and what it held: `finishComposing` adds it first.
@@ -64,49 +80,57 @@ extension SidebarView {
         renderNow()
     }
 
-    /// What was typed goes into the plan, then the field goes; the keyboard it had goes back where the user types.
+    /// The field can't stay (the list folds, another space or no plan shows): what was typed goes into the plan and
+    /// the field goes at the next render, the keyboard back where the user types. Refused, the line waits in the field
+    /// until it shows again.
     func finishComposing() {
         guard planComposer != nil else { return }
         let hadKeyboard = planField.currentEditor() != nil
-        addTyped()
-        endComposing()
+        switch addTyped() {
+        case .refused: break
+        case .nothing, .added:
+            planComposer = nil
+            planField.stringValue = ""
+        }
         if hadKeyboard { onPlanFieldEnded?() }
     }
 
-    /// What the field holds goes into the plan, as its composer says, and leaves the field.
+    /// What the field holds goes into the plan, where the field shows it (else where it opened), and leaves the field.
     @discardableResult
     func addTyped() -> Typed {
-        guard let composer = planComposer else { return .nothing }
+        guard let composer = shownComposer ?? planComposer else { return .nothing }
         let title = planField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return .nothing }
+        guard !title.isEmpty else {
+            planField.stringValue = ""
+            return .nothing
+        }
         guard let id = onAddPlanLine?(composer, title) else { return .refused }
         planField.stringValue = ""
         return .added(id)
     }
 
-    /// The line a step written in the field goes under: the last one listed in its place, the row above the field.
-    func lineAbove(_ composer: PlanComposer) -> String? {
+    /// The line a step written in the field goes under: the nearest row above the field, in its place, that has one.
+    func lineAbove() -> String? {
         guard let plan else { return nil }
-        let (listing, families) = planListing(plan, activeTaskInfos)
-        var feature: String?
-        var above: String?
-        for entry in listing.entries {
-            let line: String?
-            switch entry {
-            case .feature(let row, _):
-                feature = row.id
+        let rows = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty).tasks
+        guard let field = rows.firstIndex(where: { if case .composer = $0 { true } else { false } }),
+              case .composer(_, let inFeature) = rows[field]
+        else { return nil }
+        for row in rows[..<field].reversed() {
+            switch row {
+            case .plan(.feature):
+                return nil
+            case .plan(.line(let line, let isNested)), .plan(.planned(let line, let isNested, _)):
+                return isNested == inFeature ? line.id : nil
+            case .workspace(let info):
+                guard info.inFeature == inFeature else { return nil }
+                // A sub-task with no line of its own: its task's, above it.
+                if let line = plan.line(ofWorkspace: info.id) { return line.id }
+            case .composer:
                 continue
-            case .task(let id, let inFeature):
-                if !inFeature { feature = nil }
-                // Its sub-tasks' rows follow its own.
-                line = families[id]?.last.flatMap { plan.line(ofWorkspace: $0.id) }?.id
-            case .line(let row, let inFeature):
-                if !inFeature { feature = nil }
-                line = row.id
             }
-            if feature == composer.featureID { above = line }
         }
-        return above
+        return nil
     }
 
     /// The field's row, where `buildPlanRows` meets it.
@@ -152,7 +176,7 @@ extension SidebarView {
 extension SidebarView: NSTextFieldDelegate {
     /// Return adds the line, Tab makes it a step of the line above, Shift-Tab a to-do again, Escape ends.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard control === planField, var composer = planComposer else { return false }
+        guard control === planField, var composer = shownComposer else { return false }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             switch addTyped() {
@@ -164,7 +188,7 @@ extension SidebarView: NSTextFieldDelegate {
             case .added: renderNow()
             }
         case #selector(NSResponder.insertTab(_:)) where composer.kind == .toDo && composer.under == nil:
-            guard let above = lineAbove(composer) else {
+            guard let above = lineAbove() else {
                 NSSound.beep()
                 return true
             }
@@ -191,7 +215,7 @@ extension SidebarView: NSTextFieldDelegate {
     func controlTextDidEndEditing(_ notification: Notification) {
         guard (notification.object as? NSTextField) === planField else { return }
         DispatchQueue.main.async { @MainActor [weak self] in
-            guard let self, planComposer != nil, planField.currentEditor() == nil else { return }
+            guard let self, shownComposer != nil, planField.currentEditor() == nil else { return }
             if case .refused = addTyped() { return }
             endComposing()
         }

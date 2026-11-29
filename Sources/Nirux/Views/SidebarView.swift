@@ -430,8 +430,6 @@ final class SidebarView: NSView {
         let spacesChanged = profiles != lastProfiles
         // Before the rows change: what happened to them, in the same space.
         if spaceChanged {
-            // What was typed goes into the space it was typed in.
-            finishComposing()
             taskPreview.dismiss()
             // Another space's rows: what played for the last one stops.
             forgetRowMoments()
@@ -440,6 +438,8 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        // What was typed goes into the space it was typed in, the rows now another space's.
+        if spaceChanged { finishComposing() }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
         // The 2s heartbeat calls this even when nothing visible changed.
         // Rebuilding then is not just wasted work: it tears down every
@@ -640,6 +640,11 @@ final class SidebarView: NSView {
 
     var displayedWorkspaceInfos: [WorkspaceInfo] {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
+    }
+
+    /// The space's Lead, above the Tasks header (docs/design/spaces.md).
+    var leadInfos: [WorkspaceInfo] {
+        displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }
 
     /// The rows of Tasks, the Lead's aside.

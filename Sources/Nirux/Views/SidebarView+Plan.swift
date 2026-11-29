@@ -13,14 +13,12 @@ extension SidebarView {
         case composer(PlanComposer, inFeature: Bool)
     }
 
-    /// `activeInfos` as rows, and the Lead's lines; without a plan, the rows as they always were.
-    func planRows(_ activeInfos: [WorkspaceInfo]) -> (tasks: [PlanRow], lead: [PlanRow]) {
-        guard let plan else {
-            inFeatureIDs = []
-            return (activeInfos.map(PlanRow.workspace), [])
-        }
+    /// `activeInfos` as rows, the Lead's lines for under its row (`leadRow`, else they end Tasks), and the tasks
+    /// listed in a feature; without a plan, the rows as they always were.
+    func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>) {
+        guard let plan else { return (activeInfos.map(PlanRow.workspace), [], []) }
         let (listing, families) = planListing(plan, activeInfos)
-        inFeatureIDs = Set(listing.entries.compactMap { if case .task(let id, true) = $0 { id } else { nil } })
+        let inFeature = Set(listing.entries.compactMap { if case .task(let id, true) = $0 { id } else { nil } })
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
@@ -62,15 +60,14 @@ extension SidebarView {
             rows += entryRows(entry)
             if let feature { featureEnds[feature] = rows.count }
         }
-        if let composer = planComposer {
-            if let id = composer.featureID {
-                if let end = featureEnds[id] { rows.insert(.composer(composer, inFeature: true), at: end) }
-            } else {
-                rows.append(.composer(composer, inFeature: false))
-            }
-        }
         // The island lists the open ones; a checked line stays until the morning.
-        return (rows, listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { .plan(.line($0, isNested: false)) })
+        let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.line($0, isNested: false)) }
+        if !leadRow { rows += leadLines }
+        if let composer = shownComposer {
+            let end = composer.featureID.flatMap { featureEnds[$0] }
+            rows.insert(.composer(composer, inFeature: end != nil), at: end ?? rows.endIndex)
+        }
+        return (rows, leadRow ? leadLines : [], inFeature)
     }
 
     /// How Tasks lists `activeInfos` with the plan, and each listed task's rows: its own, then its sub-tasks'.

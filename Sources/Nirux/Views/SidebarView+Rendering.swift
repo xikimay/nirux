@@ -30,11 +30,10 @@ extension SidebarView {
         }
 
         // The space's Lead goes above the Tasks header (docs/design/spaces.md).
-        let leadInfos = displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
-        let activeInfos = activeTaskInfos
-        let rows = planRows(activeInfos)
-        // Without the Lead's row, its lines end the Tasks section.
-        let planned = leadInfos.isEmpty ? (tasks: rows.tasks + rows.lead, lead: [PlanRow]()) : rows
+        let leadInfos = self.leadInfos
+        let rows = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
+        inFeatureIDs = rows.inFeature
+        let planned = (tasks: rows.tasks, lead: rows.lead)
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
         let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
@@ -243,8 +242,8 @@ extension SidebarView {
         expandedViews.forEach { $0.removeFromSuperview() }
         expandedViews.removeAll()
         featurePlusViews.removeAll()
-        // The field stays while it is written in: its keyboard with it.
-        if planComposer == nil { planField.removeFromSuperview() }
+        // The field stays while it shows: its keyboard with it.
+        if shownComposer == nil { planField.removeFromSuperview() }
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()

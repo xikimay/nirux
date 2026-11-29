@@ -108,16 +108,19 @@ agent at its next start.
 The user writes in the plan from the sidebar. With the day plan on, Tasks' "+"
 is a menu: New Task… (⌘N, still the direct way), New To-Do, New Feature; a
 feature row's "+", shown while it is hovered, writes a to-do at its end. A
-field opens at the end of Tasks or of the feature: Return adds the line and
-opens the next, Tab makes it a step of the row above (the user's under a
-to-do), Shift-Tab a to-do again, Escape or an empty Return ends and gives the
-terminal its keys back. A click away or another "+" adds what was typed (a line
-Nirux refuses stays in the field, which says why); so does folding the sidebar
-or going to another space, into the space it was typed in. A new feature takes
-the next to-do. To-dos, Lead lines
-and planned sessions list their steps under them; a click on a to-do's box, on
-one of its steps or on the user's step in a task's list checks it, or unchecks
-it. Moving lines and Make It a Task come next.
+field opens at the end of the feature, or of Tasks (after the Lead's lines
+there, without a Lead row): Return adds the line and opens the next, Tab makes
+it a step of the nearest row above with a line (the user's under a to-do),
+Shift-Tab a to-do again, Escape or an empty Return ends and gives the terminal
+its keys back. A click away or another "+" adds what was typed; so do folding
+the sidebar and going to another space, into the space it was typed in. A line
+Nirux refuses stays in the field, and a passing hint says why; while the field
+can't show (the list folded, another space, the plan off), it waits there with
+its text. A new feature takes the next to-do; a field whose feature went moves
+to the end of Tasks. To-dos, Lead lines and planned sessions list their steps
+under them: a click on a to-do's box or on one of its steps checks it, or
+unchecks it; a click on the user's step in a task's list checks it. Moving
+lines and Make It a Task come next.
 
 A task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in

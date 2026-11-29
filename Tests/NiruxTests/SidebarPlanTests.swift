@@ -190,6 +190,84 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(added.last?.1, "Book the room")
         XCTAssertEqual(added.last?.0.spaceID, "a", "into the space it was typed in")
         XCTAssertNil(sidebar.planComposer)
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+
+        answer = nil
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        sidebar.planField.stringValue = "Pick the paper"
+        sidebar.isExpanded = false
+        XCTAssertEqual(added.last?.1, "Pick the paper")
+        XCTAssertNotNil(sidebar.planComposer, "refused: the line waits")
+        XCTAssertNil(sidebar.planField.superview, "no field in a folded list")
+        sidebar.isExpanded = true
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+        XCTAssertEqual(sidebar.planField.stringValue, "Pick the paper", "back with the list")
+        sidebar.update(profiles: [space("b")], workspaces: rows)
+        XCTAssertNil(sidebar.planField.superview, "not in another space")
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+        XCTAssertEqual(sidebar.planField.stringValue, "Pick the paper", "back with its space")
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f2"))
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo, spaceID: "a"), "refused, the field stays where it was")
+        sidebar.planField.stringValue = ""
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f2"))
+        try plan.remove("f2", by: .user)
+        sidebar.plan = plan
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+        XCTAssertNil(sidebar.shownComposer?.featureID, "its feature went: at the end of Tasks")
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+    }
+
+    /// Tab takes the nearest row above the field that has a line: a sub-task with none gives its task's. Without a Lead
+    /// row, the Lead's lines end Tasks, and the field comes after them.
+    func testTabTakesTheNearestRowWithALineAfterTheLeadsLines() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "f1", kind: .feature, title: "Export PDF", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "s1", kind: .session, title: "Export", by: .lead, at: 1, workspaceID: "export"), to: .under("f1"))
+        try plan.add(Plan.Line(id: "l2", kind: .lead, title: "Run the noon train", by: .lead, at: 1), to: .top)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows.filter { !$0.isLead })
+        func press(_ selector: Selector) {
+            XCTAssertTrue(sidebar.control(sidebar.planField, textView: NSTextView(), doCommandBy: selector))
+        }
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f1"))
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "s1", "under Export, whose sub-task Fonts has no line")
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        let lead = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Run the noon train" })
+        XCTAssertLessThan(sidebar.planField.frame.maxY, lead.frame.minY, "after the Lead's lines")
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "l2")
+    }
+
+    /// A refused line keeps the field: a "+" then gives it the keyboard again instead of opening another.
+    func testARefusedLineKeepsTheFieldAndTakesTheKeyboardBack() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        var tries = 0
+        sidebar.onAddPlanLine = { _, _ in
+            tries += 1
+            return nil
+        }
+        let field = sidebar.planField
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        XCTAssertTrue(window.firstResponder === field.currentEditor())
+        try XCTUnwrap(field.currentEditor() as? NSTextView).insertText("Pick the paper", replacementRange: NSRange(location: NSNotFound, length: 0))
+        window.makeFirstResponder(nil)
+        waitUntil("the click away tries the line") { tries == 1 }
+        XCTAssertNotNil(sidebar.planComposer, "refused: the field stays")
+        XCTAssertNil(field.currentEditor())
+        sidebar.compose(SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(sidebar.planComposer?.kind, .toDo)
+        XCTAssertTrue(window.firstResponder === field.currentEditor(), "the field has the keyboard again")
+        XCTAssertEqual(field.stringValue, "Pick the paper")
     }
 
     /// A feature row's "+" shows while the pointer is over the row, and lights under it.

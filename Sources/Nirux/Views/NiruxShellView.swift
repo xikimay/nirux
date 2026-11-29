@@ -472,8 +472,8 @@ final class NiruxShellView: NSView {
         sidebar.onShowSpaceSettings = { [weak self] profileID in self?.showSpaceSettings(profileID: profileID) }
         sidebar.onNewWorkspace = { [weak self] in self?.showNewPanel() }
         sidebar.onAddPlanLine = { [weak self] composer, title in
-            guard let self, let space = composer.spaceID else { return nil }
-            return addPlanLine(composer, title: title, inSpace: space)
+            guard let self else { return nil }
+            return addPlanLine(composer, title: title, inSpace: composer.spaceID ?? activeProfileID)
         }
         sidebar.onPlanFieldEnded = { [weak self] in self?.focusActiveTerminal(in: self?.window) }
         sidebar.onCheckPlanLine = { [weak self] id in
