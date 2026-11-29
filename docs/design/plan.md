@@ -102,8 +102,25 @@ no Lead. A task in a feature leaves its own place, and doesn't drag. A folded
 feature keeps the tasks asking the user or on screen, with their sub-tasks,
 and says how many of its lines wait for the user: its to-dos, its tasks and
 sub-tasks asking, an agent stopped at the user's step (amber while one of
-those is an agent). Folds last until the app quits; nothing is edited from the
-sidebar yet. The switch's tools reach an agent at its next start.
+those is an agent). Folds last until the app quits. The switch's tools reach an
+agent at its next start.
+
+The user writes in the plan from the sidebar. With the day plan on, Tasks' "+"
+is a menu: New Task… (⌘N, still the direct way), New To-Do, New Feature; a
+feature row's "+", shown while it is hovered, writes a to-do at its end. A
+field opens at the end of the feature, or of Tasks (after the Lead's lines
+there, without a Lead row): Return adds the line and opens the next, Tab makes
+it a step of the nearest row above with a line (the user's under a to-do),
+Shift-Tab a to-do again, Escape or an empty Return ends and gives the terminal
+its keys back. A click away or another "+" adds what was typed; so do folding
+the sidebar and going to another space, into the space it was typed in. A line
+Nirux refuses stays in the field, and a passing hint says why; while the field
+can't show (the list folded, another space, the plan off), it waits there with
+its text. A new feature takes the next to-do; a field whose feature went moves
+to the end of Tasks. To-dos, Lead lines and planned sessions list their steps
+under them: a click on a to-do's box or on one of its steps checks it, or
+unchecks it; a click on the user's step in a task's list checks it. Moving
+lines and Make It a Task come next.
 
 A task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in

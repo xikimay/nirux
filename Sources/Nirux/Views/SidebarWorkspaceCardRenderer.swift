@@ -47,11 +47,15 @@ final class SidebarWorkspaceCardRenderer {
 
     private var workspace: WorkspaceInfo { layout.workspace }
 
+    /// The user checks a step of theirs, by its id.
+    private let onCheckStep: ((String) -> Void)?
+
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
-        now: CFTimeInterval = CACurrentMediaTime()
+        now: CFTimeInterval = CACurrentMediaTime(), onCheckStep: ((String) -> Void)? = nil
     ) {
+        self.onCheckStep = onCheckStep
         layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth)
         self.yOffset = yOffset
         self.animates = animates
@@ -113,9 +117,12 @@ final class SidebarWorkspaceCardRenderer {
         top -= CGFloat(layout.statusLineCount) * Metrics.statusRowHeight
         if layout.planStepLines > 0 {
             top -= Metrics.columnsGap
-            SidebarPlanRowRenderer.stepViews(
-                workspace.planSteps, x: layout.indentX, maxX: layout.contentMaxX, top: top, agentWorks: layout.summary.mark == .working
-            ).forEach(append)
+            let steps = SidebarPlanRowRenderer.stepViews(
+                workspace.planSteps, x: layout.indentX, maxX: layout.contentMaxX, top: top, agentWorks: layout.summary.mark == .working,
+                onCheck: onCheckStep
+            )
+            steps.views.forEach(append)
+            hitAreas += steps.hitAreas
             top -= CGFloat(layout.planStepLines) * SidebarPlanRowRenderer.stepHeight
         }
         let lineCount = max(layout.chipRows.count, layout.links.isEmpty ? 0 : 1)
