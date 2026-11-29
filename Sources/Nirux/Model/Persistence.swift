@@ -392,6 +392,10 @@ struct PersistedSettings: Codable {
     /// The order of the Board's lines, the Board's switch's. Missing, or
     /// one this build doesn't know, reads as the sidebar's.
     var boardOrder = BoardStages.Order.sidebar
+    /// The nirux-cloud server of Settings › Nirux Cloud; its token is in the
+    /// Keychain only (`CloudTokenKeychain`). Nil: nothing about the cloud
+    /// shows.
+    var cloudServer: String?
 
     init(
         claudeLaunchMode: ClaudeLaunchMode? = nil,
@@ -448,6 +452,7 @@ struct PersistedSettings: Codable {
         case openFilesIn
         case startedFolderTask
         case boardOrder
+        case cloudServer
         case claudeManualMode
         case claudeBypassPermissions // legacy
     }
@@ -514,6 +519,7 @@ struct PersistedSettings: Codable {
         startedFolderTask = (try? container.decodeIfPresent(Bool.self, forKey: .startedFolderTask)) ?? false
         boardOrder = (try? container.decodeIfPresent(String.self, forKey: .boardOrder)).flatMap { $0 }
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
+        cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
     }
 
     /// Custom encoder is required because `CodingKeys` carries the legacy
@@ -567,6 +573,7 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(openFilesIn, forKey: .openFilesIn)
         if startedFolderTask { try container.encode(true, forKey: .startedFolderTask) }
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
+        try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
     }
 
     /// What applies: the saved settings, else the defaults (nothing saved

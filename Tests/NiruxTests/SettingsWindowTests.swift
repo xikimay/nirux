@@ -460,7 +460,7 @@ final class SettingsWindowTests: XCTestCase {
             let app = try openSettings(shell: shell)
             defer { close(app) }
             let settings = try XCTUnwrap(app.settingsController)
-            XCTAssertEqual(settings.appPanes.map(\.title), ["General", "Appearance", "Agents", "Notifications"])
+            XCTAssertEqual(settings.appPanes.map(\.title), ["General", "Appearance", "Agents", "Notifications", "Nirux Cloud"])
             let picker = try XCTUnwrap(app.settingsTransparencyPicker)
             XCTAssertEqual(picker.selection, .opaque)
             XCTAssertEqual(picker.accessibilityRole(), .radioGroup)
@@ -734,7 +734,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertIdentical(settings, shell.settingsWindow, "the shell's window, for the space's panes")
             let window = try XCTUnwrap(app.settingsPanel)
             XCTAssertEqual(settings.sidebar.rows.map(Self.title), [
-                "Nirux", "General", "Appearance", "Agents", "Notifications",
+                "Nirux", "General", "Appearance", "Agents", "Notifications", "Nirux Cloud",
                 "Acme", "General", "Defaults", "Safety", "Lead", "Brief", "Memory", "Board", "Templates"
             ])
             XCTAssertEqual(settings.selection, .app("general"), "Nirux's first pane")
@@ -747,11 +747,11 @@ final class SettingsWindowTests: XCTestCase {
             let table = settings.sidebar.table
             let header = try XCTUnwrap(settings.sidebar.rows.firstIndex { if case .space = $0 { true } else { false } })
             table.selectRowIndexes([header - 1], byExtendingSelection: false)
-            XCTAssertEqual(settings.selection, .app("notifications"))
+            XCTAssertEqual(settings.selection, .app("cloud"))
             table.keyDown(with: try arrow(down: true, in: window))
             XCTAssertEqual(settings.selection, .space(.general), "↓ over the space's header")
             table.keyDown(with: try arrow(down: false, in: window))
-            XCTAssertEqual(settings.selection, .app("notifications"), "↑ back over it")
+            XCTAssertEqual(settings.selection, .app("cloud"), "↑ back over it")
             let picked = table.selectedRowIndexes
             XCTAssertEqual(settings.sidebar.tableView(table, selectionIndexesForProposedSelection: [0]), picked, "Nirux's header is no pane")
             XCTAssertEqual(settings.sidebar.tableView(table, selectionIndexesForProposedSelection: []), picked, "a click below the rows")

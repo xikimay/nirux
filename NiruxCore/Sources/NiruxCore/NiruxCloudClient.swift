@@ -1,0 +1,86 @@
+import Foundation
+
+/// The API of a nirux-cloud server, through Cloudflare Access.
+public struct NiruxCloudClient: Sendable {
+    /// Sends a request and hands back the answer as it came.
+    public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    public let server: URL
+    private let token: NiruxCloud.ServiceToken
+    private let transport: Transport
+
+    public init(server: URL, token: NiruxCloud.ServiceToken, transport: @escaping Transport = NiruxCloudClient.network) {
+        self.server = server
+        self.token = token
+        self.transport = transport
+    }
+
+    public func tasks() async throws -> [NiruxCloud.TaskSummary] {
+        try await send("GET", "tasks")
+    }
+
+    private func send<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
+        var request = URLRequest(url: server.appending(path: path))
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
+        request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
+        let (data, response) = try await transport(request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw Failure(status: status, body: data) }
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw Failure.unreadable }
+        return answer
+    }
+
+    public enum Failure: LocalizedError, Equatable {
+        /// Access sent its sign-in page: no Service Auth policy of the
+        /// server's application lets the token in.
+        case signInAsked
+        /// Access refused the token.
+        case refused
+        /// The API turned the request down, with its reason when it gave one.
+        case answered(status: Int, reason: String?)
+        /// Not an answer of nirux-cloud's API.
+        case unreadable
+
+        init(status: Int, body: Data) {
+            struct Reason: Decodable { let error: String }
+            switch status {
+            case 300..<400: self = .signInAsked
+            case 401, 403: self = .refused
+            default: self = .answered(status: status, reason: (try? JSONDecoder().decode(Reason.self, from: body))?.error)
+            }
+        }
+
+        public var errorDescription: String? {
+            switch self {
+            case .signInAsked:
+                "Cloudflare Access asked for a sign-in: add a Service Auth policy with this token to the server’s application."
+            case .refused:
+                "Cloudflare Access refused the service token."
+            case .answered(let status, let reason):
+                "The server answered \(status)" + (reason.map { ": \($0)." } ?? ".")
+            case .unreadable:
+                "The answer isn't one of a nirux-cloud server."
+            }
+        }
+    }
+
+    /// Over the network, keeping no cookie, cache or credential, and never
+    /// following a redirect: Access's sign-in page reads as a refusal, not
+    /// as the page it leads to.
+    public static func transport(over session: URLSession) -> Transport {
+        { request in try await session.data(for: request, delegate: StayOnServer()) }
+    }
+
+    public static let network = transport(over: URLSession(configuration: .ephemeral))
+}
+
+private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
+    }
+}

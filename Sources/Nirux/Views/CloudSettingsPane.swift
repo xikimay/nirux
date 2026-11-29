@@ -1,0 +1,226 @@
+import AppKit
+
+/// Settings › Nirux Cloud: the user's nirux-cloud server and its Access
+/// service token. Connect saves both, then lists the server's tasks to show
+/// the token gets in; Disconnect deletes the token. The address lives in the
+/// settings, the token in the Keychain only (`CloudTokenKeychain`): its
+/// fields are never filled from there, and left empty, Connect keeps it.
+@MainActor
+final class CloudSettingsPane: NSObject {
+    typealias ListTasks = @Sendable (URL, NiruxCloud.ServiceToken) async throws -> [NiruxCloud.TaskSummary]
+
+    let addressField = NSTextField()
+    let clientIDField = NSTextField()
+    let clientSecretField = NSSecureTextField()
+    let statusLabel = SettingsForm.hint("")
+    let connectButton = NSButton(title: "Connect", target: nil, action: nil)
+    let openButton = NSButton(title: "Open Nirux Cloud", target: nil, action: nil)
+    let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
+    private(set) lazy var view = build()
+    /// The status changed height: the window fits the pane again.
+    var onResize: (() -> Void)?
+    /// Asks before Disconnect deletes the token; tests answer for the user.
+    lazy var confirmDisconnect: (URL, @escaping (Bool) -> Void) -> Void = { [weak self] server, answer in
+        self?.askToDisconnect(server, answer: answer)
+    }
+
+    private let keychain: CloudTokenKeychain
+    private let readServer: () -> URL?
+    private let writeServer: (URL?) -> Bool
+    private let listTasks: ListTasks
+    private let openPage: (URL) -> Void
+    /// The check the last Connect started.
+    private var check: Task<Void, Never>?
+
+    private static let fieldWidth: CGFloat = 360
+    private static let settingsFailure = "Nirux couldn’t write its settings file. Check the disk, then try again."
+
+    init(
+        keychain: CloudTokenKeychain, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
+        listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void
+    ) {
+        self.keychain = keychain
+        self.readServer = readServer
+        self.writeServer = writeServer
+        self.listTasks = listTasks
+        self.openPage = openPage
+        super.init()
+    }
+
+    /// "nirux.example.com": the address without its scheme.
+    static func name(_ server: URL) -> String {
+        String(server.absoluteString.dropFirst((server.scheme?.count ?? 0) + 3))
+    }
+
+    // MARK: - Actions
+
+    /// Saves the address and the token typed, or the one the Keychain holds
+    /// (a new address takes the old one's), then lists the server's tasks
+    /// with it. Nothing is written before the address and the token are whole.
+    func connect() {
+        guard let server = NiruxCloud.serverURL(addressField.stringValue) else {
+            return show("Enter the server’s https:// address (http:// only for a server on this Mac).")
+        }
+        let clientID = clientIDField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientSecret = clientSecretField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clientID.isEmpty == clientSecret.isEmpty else { return show("Enter both the Client ID and the Client Secret.") }
+        let typed = clientID.isEmpty ? nil : NiruxCloud.ServiceToken(clientID: clientID, clientSecret: clientSecret)
+        let previous = readServer()
+        let token: NiruxCloud.ServiceToken
+        do {
+            guard let found = try typed ?? keychain.token(for: server) ?? previous.flatMap({ try keychain.token(for: $0) }) else {
+                return show("Enter the Client ID and the Client Secret of the server’s service token.")
+            }
+            token = found
+            if typed != nil || previous != server { try keychain.save(token, for: server) }
+        } catch {
+            return keychainFailed(error, "save")
+        }
+        guard previous == server || writeServer(server) else { return show(Self.settingsFailure) }
+        if let previous, previous != server {
+            do { try keychain.delete(for: previous) } catch { Self.log(error, "delete") }
+        }
+        addressField.stringValue = server.absoluteString
+        clientIDField.stringValue = ""
+        clientSecretField.stringValue = ""
+        showControls()
+        startCheck(server, token)
+    }
+
+    /// Deletes the token, once the user says so, then the address.
+    func disconnect() {
+        guard let server = readServer() else { return }
+        confirmDisconnect(server) { [weak self] confirmed in
+            guard let self, confirmed else { return }
+            do { try self.keychain.delete(for: server) } catch { return self.keychainFailed(error, "delete") }
+            guard self.writeServer(nil) else { return self.show(Self.settingsFailure) }
+            self.check?.cancel()
+            self.addressField.stringValue = ""
+            self.showControls()
+            self.show("Disconnected: the token is no longer in the Keychain.")
+        }
+    }
+
+    @objc func connectAction(_ sender: Any?) {
+        connect()
+    }
+
+    @objc func openAction(_ sender: Any?) {
+        readServer().map(openPage)
+    }
+
+    @objc func disconnectAction(_ sender: Any?) {
+        disconnect()
+    }
+
+    private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken) {
+        check?.cancel()
+        show("Checking \(Self.name(server))…")
+        let listTasks = listTasks
+        check = Task { [weak self] in
+            let outcome: String
+            do {
+                let count = try await listTasks(server, token).count
+                outcome = "Connected to \(Self.name(server)): "
+                    + (count == 0 ? "no task there yet." : count == 1 ? "1 task there." : "\(count) tasks there.")
+            } catch {
+                outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. \(error.localizedDescription)"
+            }
+            guard !Task.isCancelled else { return }
+            self?.show(outcome)
+        }
+    }
+
+    private func askToDisconnect(_ server: URL, answer: @escaping (Bool) -> Void) {
+        guard let window = view.window else { return answer(false) }
+        let alert = NSAlert()
+        alert.messageText = "Disconnect from \(Self.name(server))?"
+        alert.informativeText = "Nirux deletes the service token from the Keychain. Cloudflare shows a token’s secret "
+            + "only once, when it is made: to connect again, you need it or a new token."
+        alert.addButton(withTitle: "Disconnect")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
+    }
+
+    private func keychainFailed(_ error: Error, _ action: String) {
+        Self.log(error, action)
+        show("The Keychain didn’t \(action) the token: \(error.localizedDescription)")
+    }
+
+    /// Never the token: its server isn't named either.
+    private static func log(_ error: Error, _ action: String) {
+        let status = (error as? CloudTokenKeychain.Failure)?.status ?? 0
+        NSLog("[Nirux] Nirux Cloud: the Keychain refused to %@ a service token: OSStatus %d", action, status)
+    }
+
+    // MARK: - Showing
+
+    private func show(_ status: String) {
+        statusLabel.stringValue = status
+        onResize?()
+    }
+
+    /// The buttons and placeholders for the server saved.
+    private func showControls() {
+        let server = readServer()
+        let saved = server.map(keychain.hasToken(for:)) == true
+        clientIDField.placeholderString = saved ? "Saved in the Keychain" : "1a2b3c4d5e.access"
+        clientSecretField.placeholderString = saved ? "Saved in the Keychain" : nil
+        openButton.isEnabled = server != nil
+        disconnectButton.isEnabled = server != nil
+    }
+
+    private func build() -> NSView {
+        addressField.placeholderString = "https://nirux.example.com"
+        let server = readServer()
+        addressField.stringValue = server?.absoluteString ?? ""
+        let rows: [(String, NSTextField)] = [("Server", addressField), ("Client ID", clientIDField), ("Client Secret", clientSecretField)]
+        let grid = NSGridView(views: rows.map { title, field in
+            let label = NSTextField(labelWithString: title)
+            field.setAccessibilityTitleUIElement(label)
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: Self.fieldWidth).isActive = true
+            return [label, field]
+        })
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.columnSpacing = 8
+        grid.rowSpacing = 8
+        let actions: [(NSButton, Selector)] = [
+            (connectButton, #selector(connectAction(_:))), (openButton, #selector(openAction(_:))),
+            (disconnectButton, #selector(disconnectAction(_:)))
+        ]
+        for (button, action) in actions {
+            button.bezelStyle = .rounded
+            button.target = self
+            button.action = action
+        }
+        let buttons = NSStackView(views: actions.map(\.0))
+        buttons.spacing = 8
+        showControls()
+        statusLabel.stringValue = server.map { server in
+            keychain.hasToken(for: server)
+                ? "Saved: \(Self.name(server)), with its token in the Keychain."
+                : "No service token for \(Self.name(server)) in the Keychain: enter it, then Connect."
+        } ?? "Not connected."
+        return SettingsForm.pane([
+            [
+                SettingsForm.header("Nirux Cloud"),
+                SettingsForm.hint(
+                    "Run tasks on your own nirux-cloud server while your Mac is closed. Nirux reaches it through "
+                        + "Cloudflare Access with a service token: make one in Zero Trust › Access › Service credentials, "
+                        + "and let it in with a Service Auth policy of the server’s Access application."
+                )
+            ],
+            [grid, buttons, statusLabel],
+            [
+                SettingsForm.hint(
+                    "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "
+                        + "HTTPS. Connect asks the server for its list of tasks, to check the token: nothing else leaves "
+                        + "your Mac. Open Nirux Cloud shows the server’s page in a browser column, where you sign in "
+                        + "with Access."
+                )
+            ]
+        ])
+    }
+}

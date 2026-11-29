@@ -28,7 +28,7 @@ extension NiruxShellView {
         ) { [weak self] in
             self?.openIsolatedTestBrowser()
         }
-        return [openBrowser, openTestBrowser] + importCookies + [
+        return [openBrowser] + cloudPaletteActions() + [openTestBrowser] + importCookies + [
             PaletteAction(
                 icon: .symbol("terminal"), title: "New Terminal", subtitle: "Open a new terminal column",
                 shortcut: .newTerminal

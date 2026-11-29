@@ -42,7 +42,8 @@ extension NiruxApp {
             SettingsWindow.AppPane(id: "general", title: "General", symbol: "gearshape", view: generalPane()),
             SettingsWindow.AppPane(id: "appearance", title: "Appearance", symbol: "circle.lefthalf.filled", view: appearancePane()),
             SettingsWindow.AppPane(id: "agents", title: "Agents", symbol: "sparkles", view: agentsPane()),
-            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane())
+            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane()),
+            SettingsWindow.AppPane(id: "cloud", title: "Nirux Cloud", symbol: "cloud", view: cloudPane())
         ]
     }
 
@@ -496,6 +497,23 @@ extension NiruxApp {
         }
     }
 
+    private func cloudPane() -> NSView {
+        let pane = CloudSettingsPane(
+            keychain: cloudTokens,
+            readServer: NiruxShellView.currentCloudServer,
+            writeServer: { [weak self] server in
+                Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+            },
+            listTasks: listCloudTasks,
+            openPage: { [weak self] server in
+                if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
+            }
+        )
+        pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        settingsCloudPane = pane
+        return pane.view
+    }
+
     // MARK: - Applying a change
 
     /// Writes one setting at once. A failed write puts the control back and
@@ -843,6 +861,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil
         settingsKeepAwakeCheckbox = nil
         settingsAnimationsCheckbox = nil
