@@ -20,9 +20,7 @@ extension NiruxShellView {
     /// The client of `server`, with the token Settings › Nirux Cloud saved
     /// for it; nil without one.
     func cloudClient(for server: URL) -> NiruxCloudClient? {
-        (try? sideEffects.cloudTokens.token(for: server)).flatMap { $0 }.map {
-            NiruxCloudClient(server: server, token: $0, transport: sideEffects.cloudTransport)
-        }
+        sideEffects.cloudToken(server).map { NiruxCloudClient(server: server, token: $0, transport: sideEffects.cloudTransport) }
     }
 
     /// Resume Here for a task online; Send Online… for a task whose worker

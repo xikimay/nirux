@@ -60,9 +60,9 @@ struct ShellSideEffects {
         column.restartTerminal(running: command, starts: starts)
     }
 
-    /// How Nirux Cloud's API is reached, and where its token is kept.
+    /// How Nirux Cloud's API is reached, and the token kept for a server.
     var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
-    var cloudTokens = CloudTokenKeychain()
+    var cloudToken: @MainActor (URL) -> NiruxCloud.ServiceToken? = { try? CloudTokenKeychain().token(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.
     var restartTaskTerminal: @MainActor (
