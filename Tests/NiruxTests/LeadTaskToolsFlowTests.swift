@@ -167,6 +167,31 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// A message the task holds for its own merge goes with it when
+    /// close_task finds that merge: nothing is typed into a task closing,
+    /// and the Lead hears what it said.
+    func testCloseTaskDropsAMessageHeldForItsOwnMerge() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let merged = harness.root + "/repo.feat-merged"
+            try harness.mergedWorktree("feat/merged", in: merged, number: 7)
+            shell.addWorkspace(title: "Merged work", cwd: merged, profileID: lead.space)
+            let held = try harness.callLeadTool(
+                LeadTools.tell, ["task": "Merged work", "message": "push the next one", "after": "Merged work"], lead: lead
+            )
+            XCTAssertFalse(held.isError, held.text)
+
+            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
+            XCTAssertFalse(closed.isError, closed.text)
+            harness.waitUntil("“Merged work” to close") { !shell.workspaces.contains { $0.title == "Merged work" } }
+            XCTAssertEqual(shell.pendingLeadNotices.last?.text, "[Nirux Mission] “Merged work” closed: your message held until "
+                + "“Merged work” merges wasn't typed. It said: “push the next one”")
+        }
+    }
+
     func testCloseTaskRequiresAMergeToDiscardAnIdleCodexDraft() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()

@@ -37,16 +37,14 @@ extension NiruxShellView {
     // MARK: Holding a tell
 
     /// `tell` with `after`: `message` waits on `workspace` until the task
-    /// named `name` has its pull request merged; at once if it already has.
+    /// named `name` (`workspace` itself too) has its pull request merged; at
+    /// once if it already has.
     func holdTell(
         _ message: String, to workspace: WorkspaceState, after name: String, in space: WorkspaceProfile,
         lead: NewTask.MissionParent, now: TimeInterval, answer: @escaping LeadAnswer
     ) {
         guard let awaited = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         let title = MissionPromptText.quoted(workspace.title)
-        guard awaited !== workspace else {
-            return answer("“\(title)” can't wait for its own pull request: name the task whose pull request must merge first.", true)
-        }
         if leadMission(of: workspace, lead: lead.workspaceID) == nil, let refusal = leadRefusal(for: workspace, title: title) {
             return answer(refusal, true)
         }
@@ -120,11 +118,12 @@ extension NiruxShellView {
     /// `close_task` read GitHub's word on `task`'s branch before closing
     /// it: the waits on it take that answer, when it is about the pull
     /// request they recorded, or, with none recorded, one that merged the
-    /// branch's tip (a reused branch name has older ones).
+    /// branch's tip (a reused branch name has older ones). Those `task`
+    /// holds itself go with it, untyped.
     func closeMergeWaits(of task: WorkspaceState, inspected inspection: WorktreeCleanup.Inspection, now: TimeInterval) {
         guard case .inspected(let report) = inspection, let pullRequest = report.pullRequest else { return }
         let found = MergeWait.LookedUp(number: pullRequest.number, state: pullRequest.state, url: pullRequest.url)
-        for holder in workspaces where !holder.isClosing {
+        for holder in workspaces where !holder.isClosing && holder !== task {
             for wait in holder.mergeWaits where wait.awaited.workspaceID == task.id {
                 let isTheirs = wait.awaited.pullRequest.map { $0.url == pullRequest.url } ?? report.mergedHoldsTip
                 guard isTheirs else { continue }

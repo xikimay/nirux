@@ -70,9 +70,10 @@ enum LeadTools {
         + "Use the ID when a waiting task shares a name. For other shared names, a single task reporting to you takes precedence."
 
     /// tell's `after`.
-    static let afterDescription = "Another task of this space, named the same way: the message is held until that task's "
+    static let afterDescription = "A task of this space, named the same way: the message is held until that task's "
         + "pull request merges, then typed as a tell then would be (\"build the UI on the API\" once the pull request adding "
-        + "that API lands). Held across relaunches. If that pull request closes without merging, or its task closes first, the message "
+        + "that API lands). Name the task itself to hand it its next step once its own pull request lands, the queue done "
+        + "with it. Held across relaunches. If that pull request closes without merging, or its task closes first, the message "
         + "isn't typed and you hear it."
 
     /// What reply's description adds about a question's kind and recommendation.
