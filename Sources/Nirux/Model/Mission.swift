@@ -60,8 +60,20 @@ struct Mission: Codable, Equatable {
     }
 
     /// A tell or an answer Nirux will still bring its child.
-    func messageForChild(now: TimeInterval) -> MissionEvent? {
-        events.first { [.instruction, .response].contains($0.kind) && MissionStore.isPendingDelivery($0, in: self, now: now) }
+    func messageForChild(now: TimeInterval, handoffsEnabled: Bool) -> MissionEvent? {
+        guard isCarried(handoffsEnabled: handoffsEnabled) else { return nil }
+        return events.first { [.instruction, .response].contains($0.kind) && MissionStore.isPendingDelivery($0, in: self, now: now) }
+    }
+
+    /// Whether its child may ask or report: it is active, or the turn that
+    /// reads one of its tells runs (a hook took it, `claimed`: Nirux
+    /// records it at that turn's end).
+    func takesReports(claimed: () -> Set<String>) -> Bool {
+        guard status != .active else { return true }
+        let pending = events.filter { $0.kind == .instruction && $0.childConsumedAt == nil && $0.expiredAt == nil }
+        guard !pending.isEmpty else { return false }
+        let claimed = claimed()
+        return pending.contains { claimed.contains($0.id) }
     }
 
     var waitingQuestion: MissionEvent? {
@@ -275,6 +287,8 @@ final class MissionStore {
     private(set) var missions: [Mission] = []
     let fileURL: URL
     private let persistsToDisk: Bool
+    /// The ids of the letters hooks took and Nirux hasn't recorded yet.
+    private let claimedLetters: () -> Set<String>
     private enum LedgerState: Equatable {
         case notLoaded
         case available
@@ -287,9 +301,13 @@ final class MissionStore {
         Persistence.stateDirectory.appendingPathComponent("missions.json")
     }
 
-    init(fileURL: URL = MissionStore.defaultFileURL, persistsToDisk: Bool = true) {
+    init(
+        fileURL: URL = MissionStore.defaultFileURL, persistsToDisk: Bool = true,
+        claimedLetters: @escaping () -> Set<String> = MissionWaitHook.claimedLetters
+    ) {
         self.fileURL = fileURL
         self.persistsToDisk = persistsToDisk
+        self.claimedLetters = claimedLetters
         ledgerState = persistsToDisk ? .notLoaded : .available
     }
 
@@ -389,9 +407,19 @@ final class MissionStore {
     /// nobody: its Missions as a child end, and nothing still waiting on
     /// either side of them is typed.
     func endChildMissions(workspaceID: String, agentUUID: String, at now: TimeInterval) -> Bool {
+        endMissions(at: now) { $0.childWorkspaceID == workspaceID && $0.childAgentUUID == agentUUID }
+    }
+
+    /// Its child closed: the Mission ends, and nothing still waiting on
+    /// either side of it is typed.
+    func endMission(_ id: String, at now: TimeInterval) -> Bool {
+        endMissions(at: now) { $0.id == id }
+    }
+
+    private func endMissions(at now: TimeInterval, where ends: (Mission) -> Bool) -> Bool {
         guard ensureLoaded() else { return false }
         let updated = missions.map { original -> Mission in
-            guard original.childWorkspaceID == workspaceID, original.childAgentUUID == agentUUID else { return original }
+            guard ends(original) else { return original }
             var mission = original
             mission.status = .completed
             for index in mission.events.indices {
@@ -496,7 +524,7 @@ final class MissionStore {
 
         switch incoming.kind {
         case .question, .completed:
-            guard missions[index].status == .active,
+            guard missions[index].takesReports(claimed: claimedLetters),
                   missions[index].oneWay != true,
                   incoming.parentWorkspaceID == nil,
                   incoming.parentAgentUUID == nil,
@@ -573,6 +601,9 @@ final class MissionStore {
                 updated[index].events[eventIndex].parentConsumedAt = event.timestamp
             }
             updated[index].status = .completed
+        } else if event.kind == .question {
+            // Asked about a tell its turn reads.
+            updated[index].status = .active
         }
         guard commit(updated) else { return .persistenceFailed }
         return .accepted(AcceptedEvent(mission: missions[index], event: event))
@@ -666,11 +697,10 @@ final class MissionStore {
         }.sorted { $0.event.timestamp < $1.event.timestamp }
     }
 
-    /// The instruction went into the child's prompt at `timestamp`: the
-    /// child has work again, so its Mission is active, even after
-    /// `completed`. Not when the child completed after that: a hook's claim
-    /// is recorded at the end of the turn that read it, and that turn's
-    /// result answered it.
+    /// The child took the instruction in at `timestamp`: it has work
+    /// again, so its Mission is active, even after `completed`. Not when
+    /// the child completed after that: a hook's tell is recorded at the end
+    /// of the turn that read it, and that turn's result answered it.
     @discardableResult
     func markInstructionTyped(
         eventID: String, at timestamp: TimeInterval = Date().timeIntervalSince1970

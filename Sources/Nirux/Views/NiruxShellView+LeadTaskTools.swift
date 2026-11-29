@@ -50,7 +50,9 @@ extension NiruxShellView {
             return pty.runningAgent(snapshot: snapshot) != nil
         })
         // Merged as far as this first look goes: GitHub's answer decides (finishLeadClose).
-        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: awaitsMerge ? .merged : .unasked) {
+        let folderGone = task.taskFolder.map { !FileManager.default.fileExists(atPath: $0) } == true
+        let initialBranch: BranchMerge = awaitsMerge ? .merged : (folderGone ? .folderGone : .unasked)
+        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: initialBranch) {
             return answer(refusal, true)
         }
         if task.isWaitingTask {
@@ -97,7 +99,7 @@ extension NiruxShellView {
         case .inspected(let report) where report.mergedHoldsTip: .merged
         case .inspected(let report): .notMerged(report.notMerged ?? report.problems.first ?? "not merged")
         case .unavailable(let why): .notMerged(why)
-        case .folderMissing: .unasked
+        case .folderMissing: .folderGone
         }
         if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: branch) {
             worktreeCleanupsInFlight.remove(key)
@@ -242,7 +244,7 @@ extension NiruxShellView {
         return "Closed “\(title)” and deleted its folder, but its branch stays: \(outcome.message)\(kept)"
     }
 
-    /// What GitHub said of a task's branch, for what only its merge lets close.
+    /// What GitHub and git said of a task's branch, for what only its end lets close.
     private enum BranchMerge {
         /// Nothing asked: no branch to check (a folder task, a waiting one,
         /// no worktree), or nothing held that a merge would let go.
@@ -250,6 +252,8 @@ extension NiruxShellView {
         /// Merged: an idle agent's draft, or an open Mission its parent
         /// follows, doesn't hold it.
         case merged
+        /// Its worktree folder is gone: nothing more comes of it there.
+        case folderGone
         /// What GitHub said ("PR #12 open"), or what kept it from telling.
         case notMerged(String)
 
@@ -260,8 +264,10 @@ extension NiruxShellView {
     private enum FollowWait {
         case question(MissionEvent)
         case message(MissionEvent)
-        /// Their Mission, open without a result: a merge ends the wait too.
-        case open(Mission)
+        /// Their Mission, open without a result: the branch's end ends the
+        /// wait too. `parentMessage`: work on its way to that task, which
+        /// reported its own task completed.
+        case open(Mission, parentMessage: MissionEvent?)
 
         var endsWithMerge: Bool { if case .open = self { true } else { false } }
     }
@@ -339,16 +345,24 @@ extension NiruxShellView {
     }
 
     /// What the task whose agent follows `task` still waits for from it,
-    /// nil once nothing can come of the wait: that task reported its own
-    /// task completed and has no more work coming, and nothing is on its
-    /// way between them.
+    /// nil once nothing can come of the wait: nothing is on its way between
+    /// them, and that task reported its own task completed with no more
+    /// work coming from anyone (a Lead's one-way tell too).
     private func followWait(of task: WorkspaceState) -> (parent: WorkspaceState, wait: FollowWait)? {
         guard let (parent, mission) = followingTask(of: task) else { return nil }
         let now = Date().timeIntervalSince1970
+        let handoffs = Self.currentMissionHandoffsEnabled()
         if let question = mission.waitingQuestion { return (parent, .question(question)) }
-        if let message = mission.messageForChild(now: now) { return (parent, .message(message)) }
-        if let own = ownMission(of: parent), own.status == .completed, own.messageForChild(now: now) == nil { return nil }
-        return (parent, .open(mission))
+        if let message = mission.messageForChild(now: now, handoffsEnabled: handoffs) { return (parent, .message(message)) }
+        guard ownMission(of: parent)?.status == .completed else { return (parent, .open(mission, parentMessage: nil)) }
+        return pendingWork(for: parent, now: now, handoffs: handoffs).map { (parent, .open(mission, parentMessage: $0)) }
+    }
+
+    /// Work still on its way to `task` on any of its Missions (a Lead's
+    /// one-way tell too), nil once none is.
+    private func pendingWork(for task: WorkspaceState, now: TimeInterval, handoffs: Bool) -> MissionEvent? {
+        MissionStore.shared.missions.lazy.filter { $0.childWorkspaceID == task.id }
+            .compactMap { $0.messageForChild(now: now, handoffsEnabled: handoffs) }.first
     }
 
     /// What close_task answers while `wait` holds `title`, nil once
@@ -361,17 +375,50 @@ extension NiruxShellView {
             return "“\(title)” waits for “\(parent)”'s answer to the question it asked at \(at(question.timestamp)): close it once answered."
         case .message(let message):
             return "A message of \(at(message.timestamp)) for “\(title)” hasn't reached it yet: close it once it has and its turn ended."
-        case .open(let mission):
+        case .open(let mission, let parentMessage):
             let merge: String
             switch branch {
-            case .merged: return nil
+            case .merged, .folderGone: return nil
             case .unasked: merge = ""
             case .notMerged(let why): merge = " once its pull request is merged (\(why.hasSuffix(".") ? String(why.dropLast()) : why)),"
             }
             let since = mission.activeSince.map { " since \(at($0))" } ?? ""
-            return "“\(title)” is a sub-task “\(parent)”'s agent waits for: their Mission is open\(since) without a result from it. "
-                + "It closes\(merge) once it reports completed, or once “\(parent)” reports its own task completed."
+            let head = "“\(title)” is a sub-task “\(parent)”'s agent waits for: their Mission is open\(since) without a result from it. "
+            guard let parentMessage else {
+                return head + "It closes\(merge) once it reports completed, or once “\(parent)” reports its own task completed."
+            }
+            return head + "“\(parent)” reported its own task completed, but a message of \(at(parentMessage.timestamp)) for it "
+                + "hasn't reached it yet and may need “\(title)” again. It closes\(merge) once it reports completed, "
+                + "or once “\(parent)” took that message and reports completed again."
         }
+    }
+
+    /// `task` closes with nothing left to come between it and the task
+    /// whose agent follows it (`followWait`): their Mission ends, so that
+    /// agent's `receive` stops waiting, and an active parent hears why.
+    private func endFollowedMissions(of task: WorkspaceState) {
+        _ = MissionStore.shared.ensureLoaded()
+        let now = Date().timeIntervalSince1970
+        let handoffs = Self.currentMissionHandoffsEnabled()
+        let title = MissionPromptText.quoted(task.title)
+        var ended = false
+        for mission in MissionStore.shared.missions where mission.childWorkspaceID == task.id && mission.reportsToTask == true
+            && mission.status == .active {
+            guard MissionStore.shared.endMission(mission.id, at: now) else { continue }
+            ended = true
+            guard let parent = workspaces.first(where: { $0.id == mission.parentWorkspaceID && !$0.isClosing }) else { continue }
+            // A task that already reported completed with no more work coming is
+            // done too: telling it would wake its idle agent right before it closes.
+            if ownMission(of: parent)?.status == .completed, pendingWork(for: parent, now: now, handoffs: handoffs) == nil {
+                continue
+            }
+            tellProposer(
+                NewTask.MissionParent(workspaceID: mission.parentWorkspaceID, agentUUID: mission.parentAgentUUID),
+                "The space's Lead closed your sub-task “\(title)”: nothing was on its way between you, and no result will come "
+                    + "from it. Don't wait for one, nor tell it more."
+            )
+        }
+        if ended { updateSidebar() }
     }
 
     /// The task whose agent started `task` and follows it (an active Mission
@@ -419,6 +466,7 @@ extension NiruxShellView {
         let processes = then == nil ? [] : task.columns.compactMap(\.pty?.shellPID).flatMap { snapshot.tree(of: $0) }
         guard let index = workspaces.firstIndex(where: { $0 === task }) else { return }
         closeWorkspace(at: index, refocusing: false)
+        if task.isClosing { endFollowedMissions(of: task) }
         // Now, not when its terminals are freed: the wait below needs them gone.
         task.columns.forEach { $0.pty?.hangUp() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in

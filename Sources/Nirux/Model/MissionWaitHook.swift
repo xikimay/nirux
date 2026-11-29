@@ -29,6 +29,11 @@ enum MissionWaitHook {
         MissionMailbox(root: Persistence.stateDirectory.appendingPathComponent("mission-mailbox", isDirectory: true))
     }
 
+    /// The ids of the letters hooks took that Nirux hasn't recorded yet.
+    static func claimedLetters() -> Set<String> {
+        Set(mailbox.claims().map(\.letter.id))
+    }
+
     /// The hooks a space's Claude settings run, for the oldest `claude` a
     /// terminal could run (`version`) and Nirux at `executable`; nil
     /// without either, or with the pilot off in Settings (`enabled`).
@@ -80,15 +85,16 @@ enum MissionWaitHook {
         return 2
     }
 
-    /// Whether the model took `letter`, claimed at `claimedAt`, in: a line of
-    /// the turn that read it holds its text in `transcript`, past where the
-    /// transcript ended when it was posted. Claude Code writes it as the
-    /// model reads it, mid-turn too; the line it queues the hook's output
-    /// with doesn't count. Off the main thread: a transcript passes 100 MB.
-    static func modelRead(_ letter: MissionMailbox.Letter, claimedAt: TimeInterval, transcript path: String?) -> Bool {
-        guard let path, let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return false }
+    /// When the model took `letter`, claimed at `claimedAt`, in: the time of
+    /// the line of the turn that read it, which holds its text in
+    /// `transcript` past where the transcript ended when it was posted.
+    /// Claude Code writes it as the model reads it, mid-turn too; the line
+    /// it queues the hook's output with doesn't count. Nil: not read. Off
+    /// the main thread: a transcript passes 100 MB.
+    static func modelRead(_ letter: MissionMailbox.Letter, claimedAt: TimeInterval, transcript path: String?) -> TimeInterval? {
+        guard let path, let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return nil }
         let needle = Data(jsonEscaped(String(String.UnicodeScalarView(letter.text.unicodeScalars.prefix(200)))).utf8)
-        guard !needle.isEmpty else { return false }
+        guard !needle.isEmpty else { return nil }
         let offset = letter.transcriptOffset.map { Int(clamping: $0) }.flatMap { $0 <= data.count ? $0 : nil } ?? 0
         var start = data.startIndex + offset
         while start < data.endIndex, let found = data.range(of: needle, in: start..<data.endIndex) {
@@ -96,12 +102,12 @@ enum MissionWaitHook {
             let lineEnd = data[found.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
             if let line = (try? JSONSerialization.jsonObject(with: data[lineStart..<lineEnd])) as? [String: Any],
                ["user", "attachment"].contains(line["type"] as? String),
-               (line["timestamp"] as? String).flatMap(transcriptTime).map({ $0 >= claimedAt - 1 }) ?? false {
-                return true
+               let read = (line["timestamp"] as? String).flatMap(transcriptTime), read >= claimedAt - 1 {
+                return read
             }
             start = lineEnd
         }
-        return false
+        return nil
     }
 
     /// `text` as JSON.stringify writes it in a transcript, without quotes.

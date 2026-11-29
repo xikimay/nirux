@@ -260,27 +260,39 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         return (parent, parentMission, missions)
     }
 
-    /// Children first: a sub-task whose pull request is merged closes,
-    /// though its Mission is open and its task still works; an unmerged
-    /// one once its task reported its own completed; then their task.
+    /// Children first: a sub-task whose pull request is merged, or whose
+    /// folder is gone, closes though its Mission is open and its task still
+    /// works; an unmerged one once its task reported its own completed with
+    /// no more work coming; then their task. Each close ends its Mission and
+    /// tells the task's agent, whose `receive` stops waiting.
     func testCloseTaskClosesFinishedSubTasksThenTheirTask() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             _ = try harness.stubCleanupTools()
             try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
             let now = Date().timeIntervalSince1970
-            let series = try makeSeries(
-                harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11), ("History", "feat/history", nil)], now: now
-            )
+            let series = try makeSeries(harness, lead: lead, subTasks: [
+                ("Reading modes", "feat/reading", 11), ("History", "feat/history", nil), ("Diffs", "feat/diffs", nil)
+            ], now: now)
             let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead, timeout: 180) }
+            let status = { (index: Int) in MissionStore.shared.missions.first { $0.id == series.missions[index].id }?.status }
 
             let first = try close("Editor review")
             XCTAssertTrue(first.isError, first.text)
-            XCTAssertTrue(first.text.contains("still has sub-tasks (“Reading modes”, “History”): close them first"), first.text)
+            XCTAssertTrue(first.text.contains("still has sub-tasks (“Reading modes”, “History”, “Diffs”): close them first"), first.text)
 
             let reading = try close("Reading modes")
             XCTAssertFalse(reading.isError, reading.text)
             XCTAssertTrue(reading.text.hasPrefix("Closed “Reading modes” and cleaned it up (pull request #11 merged)"), reading.text)
+            XCTAssertEqual(status(0), .completed, "its Mission ended")
+            XCTAssertTrue(harness.shell.pendingLeadNotices.contains {
+                $0.workspaceID == series.parent.id && $0.text.contains("closed your sub-task “Reading modes”")
+            }, "its task's agent hears it")
+
+            try FileManager.default.removeItem(atPath: harness.root + "/repo.feat-diffs")
+            let diffs = try close("Diffs")
+            XCTAssertFalse(diffs.isError, diffs.text)
+            XCTAssertEqual(diffs.text, "Closed “Diffs”: its folder was already gone (its branch stays).")
 
             // Another workspace in its worktree: GitHub is asked all the same.
             harness.shell.addWorkspace(title: "Peek", cwd: harness.root + "/repo.feat-history", profileID: lead.space)
@@ -294,24 +306,54 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 id: UUID().uuidString, missionID: series.parentMission.id, childWorkspaceID: series.parent.id,
                 childAgentUUID: series.parentMission.childAgentUUID, kind: .completed, message: "Series done.", timestamp: now
             ), enabled: false))
-            // More work on its way to the task: it may need its sub-task again.
+            // More work on its way to the task, a Lead's one-way tell: it may need its sub-task again.
+            let tells = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                childWorkspaceID: series.parent.id, childAgentUUID: series.parentMission.childAgentUUID, childAgentKind: "claude",
+                branch: harness.worktreeBranch, oneWay: true
+            ), enabled: true))
             let more = try XCTUnwrap(MissionStore.shared.accept(MissionEvent(
-                id: UUID().uuidString, missionID: series.parentMission.id, childWorkspaceID: series.parent.id,
+                id: UUID().uuidString, missionID: tells.id, childWorkspaceID: series.parent.id,
                 childAgentUUID: series.parentMission.childAgentUUID, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
                 kind: .instruction, message: "One more fix in History.", timestamp: now + 1
             ), enabled: false))
             let coming = try close("History")
             XCTAssertTrue(coming.isError, coming.text)
-            XCTAssertTrue(coming.text.contains("their Mission is open"), coming.text)
+            let sent = ProjectBoard.clockTime(Date(timeIntervalSince1970: now + 1), now: Date())
+            XCTAssertTrue(coming.text.contains("“Editor review” reported its own task completed, but a message of \(sent) for it"), coming.text)
             XCTAssertTrue(MissionStore.shared.noteInstructions(heldNotice: [], expired: [more.event.id], at: now + 2))
+            // A tell Nirux doesn't carry (an older Mission, handoffs off) brings nothing.
+            let handoff = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                childWorkspaceID: series.parent.id, childAgentUUID: series.parentMission.childAgentUUID, childAgentKind: "claude",
+                branch: harness.worktreeBranch
+            ), enabled: true, now: now - 1_000))
+            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: handoff.id, childWorkspaceID: series.parent.id,
+                childAgentUUID: series.parentMission.childAgentUUID, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                kind: .instruction, message: "Never carried.", timestamp: now + 3
+            ), enabled: true))
             let history = try close("History")
             XCTAssertFalse(history.isError, history.text)
             XCTAssertTrue(history.text.hasPrefix("Closed “History”. Its worktree and branch stay"), history.text)
+            XCTAssertEqual(status(1), .completed, "its Mission ended")
+            XCTAssertFalse(harness.shell.pendingLeadNotices.contains {
+                $0.workspaceID == series.parent.id && $0.text.contains("closed your sub-task “History”")
+            }, "its completed parent isn't woken up")
+            XCTAssertEqual(MissionEventCLI.receive(
+                arguments: ["--timeout", "0"],
+                environment: [
+                    "NIRUX_MISSION_HANDOFFS": "1", "NIRUX_WORKSPACE_ID": series.parent.id,
+                    "NIRUX_AGENT_UUID": series.parentMission.childAgentUUID
+                ],
+                eventsURL: URL(fileURLWithPath: harness.root + "/receive-events.jsonl"), missionsURL: MissionStore.shared.fileURL,
+                pollInterval: 0.01
+            ), 4, "no sub-task left to wait for")
 
             let parent = try close("Editor review")
             XCTAssertFalse(parent.isError, parent.text)
-            harness.waitUntil("the three closed") {
-                !harness.shell.workspaces.contains { ["Editor review", "Reading modes", "History"].contains($0.title) }
+            harness.waitUntil("the four closed") {
+                !harness.shell.workspaces.contains { ["Editor review", "Reading modes", "History", "Diffs"].contains($0.title) }
             }
         }
     }

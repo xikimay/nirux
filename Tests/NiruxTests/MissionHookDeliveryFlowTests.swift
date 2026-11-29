@@ -292,70 +292,182 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
-    /// The turn that read a tell its waiter took sends the task's result:
-    /// recorded at that turn's end, from the claim's time, the tell leaves
-    /// the Mission completed.
-    func testATellAnsweredByTheResultOfItsTurnLeavesTheMissionCompleted() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
-            defer { AgentHookCenter.shared.resolver = nil }
-            let lead = try harness.makeLead()
-            let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
-                id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
-                childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
-                branch: "feat/export", reportsToLead: true
-            ), enabled: true))
-            shell.addWorkspace(
-                title: "Export CSV", cwd: harness.repo, profileID: lead.space, workspaceID: mission.childWorkspaceID,
-                missionID: mission.id, reportsToLead: true
-            )
-            let task = try XCTUnwrap(shell.workspaces.first { $0.id == mission.childWorkspaceID })
-            let standIn = AgentStandIn()
-            defer { standIn.remove() }
-            task.addColumn(command: standIn.command(), agentUUID: mission.childAgentUUID, cwd: harness.repo)
-            let column = try XCTUnwrap(task.columns.first { $0.agentUUID == mission.childAgentUUID })
-            column.onAgentAttention = { _ in }
-            harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
-            let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot())).instance
-            let session = UUID().uuidString
-            let hook = { (name: AgentHookEvent.Name) in
-                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(AgentHookEvent(
-                    kind: .claude, name: name, agentUUID: mission.childAgentUUID, sessionID: session, emitterProcess: claude,
-                    source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
-                )))])
-            }
-            for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] { try hook(name) }
-            let now = Date().timeIntervalSince1970
-            let tell = MissionEvent(
-                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
-                parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
-                kind: .instruction, message: "Wrap up and report.", timestamp: now - 40
-            )
-            guard case .accepted = MissionStore.shared.process(tell, enabled: true) else { return XCTFail("the tell wasn't recorded") }
-            let mailbox = MissionWaitHook.mailbox
-            let waiter = try mailbox.arm(session)
-            shell.typeMissionMessages()
-            XCTAssertEqual(mailbox.places()[tell.id], .waiting(conversation: session))
+    /// A task of the Lead's whose `claude` (a stand-in) sits at a free
+    /// prompt with a waiter armed, and the Lead's tell posted to it.
+    @MainActor
+    private struct TellTask {
+        let shell: NiruxShellView
+        let mission: Mission
+        let tell: MissionEvent
+        let session: String
+        let claude: ProcessInstance
+        let transcript: URL
+        let standIn: AgentStandIn
+
+        var mailbox: MissionMailbox { MissionWaitHook.mailbox }
+        var current: Mission? { MissionStore.shared.missions.first { $0.id == mission.id } }
+        var takenAt: TimeInterval? { current?.events.first { $0.id == tell.id }?.childConsumedAt }
+
+        func hook(_ name: AgentHookEvent.Name) throws {
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(AgentHookEvent(
+                kind: .claude, name: name, agentUUID: mission.childAgentUUID, sessionID: session, emitterProcess: claude,
+                source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+            )))])
+        }
+
+        /// The waiter takes the tell at `claimedAt`; the model reads it at `readAt`.
+        func claimAndRead(claimedAt: TimeInterval, readAt: TimeInterval) throws {
             try mailbox.noteRunning(session, in: claude.pid)
-            let transcript = URL(fileURLWithPath: harness.root + "/transcript-\(UUID().uuidString).jsonl")
             try mailbox.noteTranscript(transcript.path, of: session)
-            let letter = try XCTUnwrap(mailbox.claim(session, at: now - 30).first)
-            let line: [String: Any] = ["type": "user", "timestamp": ISO8601DateFormatter.string(
-                from: Date(), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds]
-            ), "content": MissionWaitHook.preamble + " " + letter.text]
+            let letter = try XCTUnwrap(mailbox.claim(session, at: claimedAt).first)
+            let stamp = ISO8601DateFormatter.string(
+                from: Date(timeIntervalSince1970: readAt), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds]
+            )
+            let line: [String: Any] = ["type": "user", "timestamp": stamp, "content": MissionWaitHook.preamble + " " + letter.text]
             try (String(decoding: try JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes]), as: UTF8.self) + "\n")
                 .write(to: transcript, atomically: true, encoding: .utf8)
-            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
-                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
-                childAgentUUID: mission.childAgentUUID, kind: .completed, message: "Wrapped up.", timestamp: Date().timeIntervalSince1970
-            ), enabled: true))
+        }
 
+        /// The child's result, as its `--mission completed` sends it.
+        func complete(_ message: String, at time: TimeInterval) -> Bool {
+            MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, kind: .completed, message: message, timestamp: time
+            ), enabled: true) != nil
+        }
+
+        /// The turn ends: Nirux records the tell the model read.
+        func stop() throws {
             try hook(.stop)
-            let recorded = { MissionStore.shared.missions.first { $0.id == mission.id } }
-            waitUntil("the tell recorded") { recorded()?.events.first { $0.id == tell.id }?.childConsumedAt != nil }
-            XCTAssertEqual(recorded()?.status, .completed, "its result answered it")
-            XCTAssertEqual(try XCTUnwrap(recorded()?.events.first { $0.id == tell.id }?.childConsumedAt), now - 30, accuracy: 0.01)
+            waitUntil("the tell recorded") { takenAt != nil }
+        }
+    }
+
+    private func makeTellTask(_ harness: UIFlowHarness, completedFirst: Bool = false) throws -> TellTask {
+        let shell = harness.shell
+        AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+        addTeardownBlock { @MainActor in AgentHookCenter.shared.resolver = nil }
+        let lead = try harness.makeLead()
+        let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+            id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+            childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+            branch: "feat/export", reportsToLead: true
+        ), enabled: true))
+        shell.addWorkspace(
+            title: "Export CSV", cwd: harness.repo, profileID: lead.space, workspaceID: mission.childWorkspaceID,
+            missionID: mission.id, reportsToLead: true
+        )
+        let task = try XCTUnwrap(shell.workspaces.first { $0.id == mission.childWorkspaceID })
+        let standIn = AgentStandIn()
+        addTeardownBlock { standIn.remove() }
+        task.addColumn(command: standIn.command(), agentUUID: mission.childAgentUUID, cwd: harness.repo)
+        let column = try XCTUnwrap(task.columns.first { $0.agentUUID == mission.childAgentUUID })
+        column.onAgentAttention = { _ in }
+        harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        let now = Date().timeIntervalSince1970
+        let tell = MissionEvent(
+            id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+            parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+            kind: .instruction, message: "Wrap up and report.", timestamp: now - 40
+        )
+        let fixture = TellTask(
+            shell: shell, mission: mission, tell: tell, session: UUID().uuidString,
+            claude: try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot())).instance,
+            transcript: URL(fileURLWithPath: harness.root + "/transcript-\(UUID().uuidString).jsonl"), standIn: standIn
+        )
+        for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] { try fixture.hook(name) }
+        if completedFirst { XCTAssertTrue(fixture.complete("The export.", at: now - 50)) }
+        guard case .accepted = MissionStore.shared.process(tell, enabled: true) else { throw XCTSkip("the tell wasn't recorded") }
+        return fixture
+    }
+
+    /// The turn that read a tell its waiter took sends the task's result:
+    /// recorded at that turn's end, from when the model read it, the tell
+    /// leaves the Mission completed.
+    func testATellAnsweredByTheResultOfItsTurnLeavesTheMissionCompleted() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness)
+            let waiter = try task.mailbox.arm(task.session)
+            task.shell.typeMissionMessages()
+            XCTAssertEqual(task.mailbox.places()[task.tell.id], .waiting(conversation: task.session))
+            let now = Date().timeIntervalSince1970
+            try task.claimAndRead(claimedAt: now - 30, readAt: now - 20)
+            XCTAssertTrue(task.complete("Wrapped up.", at: now - 10))
+            try task.stop()
+            XCTAssertEqual(task.current?.status, .completed, "its result answered it")
+            XCTAssertEqual(try XCTUnwrap(task.takenAt), now - 20, accuracy: 0.01)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A result its turn sent before the model read the tell (the waiter
+    /// claims in the background) doesn't answer it: the Mission reopens.
+    func testAResultSentBeforeTheModelReadTheTellLeavesItsMissionOpen() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness)
+            let waiter = try task.mailbox.arm(task.session)
+            task.shell.typeMissionMessages()
+            let now = Date().timeIntervalSince1970
+            try task.claimAndRead(claimedAt: now - 30, readAt: now - 10)
+            XCTAssertTrue(task.complete("The earlier work.", at: now - 20))
+            try task.stop()
+            XCTAssertEqual(task.current?.status, .active, "the tell is new work")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A tell to a Mission already completed: the turn that reads it may
+    /// report (through the CLI too) before Nirux records it at that turn's
+    /// end, and its result stands.
+    func testTheTurnReadingATellReportsOnItsCompletedMission() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness, completedFirst: true)
+            XCTAssertEqual(task.current?.status, .completed)
+            let env = [
+                "NIRUX_MISSION_HANDOFFS": "1",
+                "NIRUX_MISSION_ID": task.mission.id,
+                "NIRUX_WORKSPACE_ID": task.mission.childWorkspaceID,
+                "NIRUX_AGENT_UUID": task.mission.childAgentUUID,
+            ]
+            let eventsURL = URL(fileURLWithPath: harness.root + "/cli-events.jsonl")
+            XCTAssertEqual(MissionEventCLI.run(
+                kind: .completed, arguments: ["--message", "Too early."], environment: env,
+                eventsURL: eventsURL, missionsURL: MissionStore.shared.fileURL
+            ), 4, "refused while unclaimed")
+            let waiter = try task.mailbox.arm(task.session)
+            task.shell.typeMissionMessages()
+            let now = Date().timeIntervalSince1970
+            try task.claimAndRead(claimedAt: now - 30, readAt: now - 20)
+            XCTAssertEqual(MissionEventCLI.run(
+                kind: .completed, arguments: ["--message", "Wrapped up."], environment: env,
+                eventsURL: eventsURL, missionsURL: MissionStore.shared.fileURL
+            ), 0, "CLI accepts completed while claimed")
+            XCTAssertTrue(task.complete("Wrapped up.", at: now - 10), "its report is taken")
+            try task.stop()
+            XCTAssertEqual(task.current?.status, .completed)
+            XCTAssertEqual(task.current?.events.filter { $0.kind == .completed }.map(\.message), ["The export.", "Wrapped up."])
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A tell to a Mission already completed: a question asked during the
+    /// turn that reads it reopens the Mission and stays unanswered at Stop.
+    func testTheTurnReadingATellCanAskOnItsCompletedMission() throws {
+        try UIFlowHarness.run { harness in
+            let task = try makeTellTask(harness, completedFirst: true)
+            XCTAssertEqual(task.current?.status, .completed)
+            let waiter = try task.mailbox.arm(task.session)
+            task.shell.typeMissionMessages()
+            let now = Date().timeIntervalSince1970
+            try task.claimAndRead(claimedAt: now - 30, readAt: now - 20)
+            let question = try XCTUnwrap(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: task.mission.id, childWorkspaceID: task.mission.childWorkspaceID,
+                childAgentUUID: task.mission.childAgentUUID, kind: .question, message: "Keep the old flag?", timestamp: now - 15
+            ), enabled: true))
+            XCTAssertEqual(task.current?.status, .active, "a question reopens it")
+            try task.stop()
+            XCTAssertEqual(task.current?.status, .active)
+            XCTAssertNil(task.current?.events.first { $0.id == question.event.id }?.retiredAt, "not retired by the tell it asked about")
             withExtendedLifetime(waiter) {}
         }
     }

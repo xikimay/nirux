@@ -404,8 +404,10 @@ New flow, built on the guarded typing `tell` already uses
     is in front of one of its terminals; with unsaved editor changes; for a sub-task whose
     parent's agent still waits for it (a question of it unanswered, a message
     for it on its way, or an open Mission while neither its pull request is
-    merged nor its parent reported its own task completed: the answer says
-    since when), a task with sub-tasks open (they close first), and a workspace
+    merged, its folder is gone, nor its parent reported its own task completed
+    with no more work coming: the answer says since when; closing one ends
+    its Mission and tells an active parent), a task with sub-tasks open (they
+    close first), and a workspace
     that isn't a task (a main checkout). Closing the selected task selects
     the next without giving its terminal the keyboard. A folder task's
     folder stays when another workspace or task works in it, and is moved

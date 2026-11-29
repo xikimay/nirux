@@ -181,7 +181,8 @@ enum MissionEventCLI {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         now: TimeInterval = Date().timeIntervalSince1970,
         eventsURL: URL = MissionEventCenter.defaultEventsURL,
-        missionsURL: URL = MissionStore.defaultFileURL
+        missionsURL: URL = MissionStore.defaultFileURL,
+        claimedLetters: () -> Set<String> = MissionWaitHook.claimedLetters
     ) -> Int32 {
         guard kind == .question || kind == .completed else { return usage("completed --message <text>") }
         guard let context = childContext(environment) else { return notAMissionTerminal(child: true) }
@@ -193,7 +194,7 @@ enum MissionEventCLI {
         // An unreadable ledger still queues the event, as before: Nirux
         // validates it again when draining the queue.
         var ledger = MissionLedgerReader(url: missionsURL)
-        if ledger.refresh(), case let .unavailable(problem) = childMission(context, in: ledger.missions) {
+        if ledger.refresh(), case let .unavailable(problem) = childMission(context, in: ledger.missions, claimed: claimedLetters) {
             writeStandardError(problem)
             return 4
         }
@@ -224,7 +225,8 @@ enum MissionEventCLI {
         confirmationTimeout: TimeInterval = 5,
         workspaceTitle: (String) -> String? = savedWorkspaceTitle,
         output: (String) -> Void = writeStandardOutput,
-        notice: (String) -> Void = writeStandardError
+        notice: (String) -> Void = writeStandardError,
+        claimedLetters: () -> Set<String> = MissionWaitHook.claimedLetters
     ) -> Int32 {
         guard let context = childContext(environment) else { return notAMissionTerminal(child: true) }
         let options = parseOptions(arguments, allowed: ["--message", "--kind", "--recommend", "--timeout"])
@@ -244,7 +246,7 @@ enum MissionEventCLI {
         var ledger = MissionLedgerReader(url: missionsURL)
         guard loadLedger(&ledger) else { return unreadableLedger(missionsURL) }
         let mission: Mission
-        switch childMission(context, in: ledger.missions) {
+        switch childMission(context, in: ledger.missions, claimed: claimedLetters) {
         case let .active(active):
             mission = active
         case let .unavailable(problem):
@@ -287,7 +289,7 @@ enum MissionEventCLI {
             }) {
                 return .answered(response)
             }
-            guard mission.status == .active else { return .missionCompleted }
+            guard mission.takesReports(claimed: claimedLetters) else { return .missionCompleted }
             guard let question = mission.events.first(where: { $0.id == questionID }) else { return nil }
             if question.retiredAt != nil { return .retired }
             return typesAnswer ? .recorded : nil
@@ -342,7 +344,7 @@ enum MissionEventCLI {
     }
 
     /// The Mission this child terminal may ask or report to, or why not.
-    private static func childMission(_ context: ChildContext, in missions: [Mission]) -> ChildMission {
+    private static func childMission(_ context: ChildContext, in missions: [Mission], claimed: () -> Set<String>) -> ChildMission {
         guard let mission = missions.first(where: { $0.id == context.missionID }) else {
             return .unavailable("Nirux has no record of this Mission.")
         }
@@ -355,7 +357,7 @@ enum MissionEventCLI {
                 "Only the agent Nirux launched for this Mission can ask or report; this terminal is another one."
             )
         }
-        guard mission.status == .active else {
+        guard mission.takesReports(claimed: claimed) else {
             return .unavailable("This Mission has already completed.")
         }
         return .active(mission)
@@ -459,7 +461,7 @@ enum MissionEventCLI {
             let missions = ledger.missions.filter {
                 $0.parentWorkspaceID == context.workspaceID && $0.parentAgentUUID == context.agentUUID && $0.oneWay != true
             }
-            // A `tell` Nirux may still type reopens its Mission.
+            // A `tell` Nirux may still type can reopen its Mission.
             let receivedAt = now()
             if !missions.isEmpty, !missions.contains(where: { mission in
                 mission.status == .active || mission.events.contains {

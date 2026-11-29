@@ -49,8 +49,9 @@ child's prompt.
   `completed`, so once the message is typed the Mission is `active` again and
   the child can `ask` and `completed` again. A message still waiting doesn't
   reopen anything, nor does one the child answered with `completed` after it
-  took it: a hook's claim is recorded at the end of the turn that read it,
-  counted from the claim.
+  took it: a hook's tell is recorded at the end of the turn that read it,
+  counted from when the model read it, and that turn may ask or report while
+  its claim is open.
 - **A day at most, its sender told.** A message waits for the child's next
   free prompt, however long its turn runs, up to a day
   (`MissionEvent.typableUntil`). An hour after it was sent, still untyped, its
