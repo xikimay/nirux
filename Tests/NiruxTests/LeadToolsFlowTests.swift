@@ -984,7 +984,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(workspace(parsers)?.title, "Compare parsers")
 
-            shell.startPlannedSession(fonts, inSpace: lead.space)
+            shell.startTask(fromPlanLine: fonts, inSpace: lead.space)
             harness.waitUntil("the New sheet with the planned session") { shell.newTaskPanel?.descriptionView.string == "Embed the fonts\n\nSubset them" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
@@ -1125,7 +1125,7 @@ final class LeadToolsFlowTests: XCTestCase {
             // The New sheet holds another session: ▶ says why, and the session waits in the plan for Start.
             let polish = try add(["kind": "session", "title": "Polish the page"])
             XCTAssertEqual(shell.leadIsland(.start(polish), inSpace: lead.space),
-                           .refused("“Polish the page” is in the plan, planned: Start or close the New sheet first."))
+                           .refused("“Polish the page” is in the plan, not started: Start or close the New sheet first."))
             XCTAssertEqual(store.load().plan.line(polish)?.isPlanned, true)
 
             // A session waiting for a checked line starts once taken: the Lead hears it, and ▶ opens no sheet for it.

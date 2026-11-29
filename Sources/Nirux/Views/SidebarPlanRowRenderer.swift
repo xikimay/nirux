@@ -1,7 +1,7 @@
 import AppKit
 
-/// A feature's fold row, and a line of the plan that isn't a task's (a to-do, a Lead line, a planned session), in
-/// the sidebar's document view (docs/design/plan.md).
+/// A feature's fold row, and a line of the plan that isn't a task's (a to-do, a Lead line, a planned session) with its
+/// steps, in the sidebar's document view (docs/design/plan.md).
 struct SidebarPlanRowRenderer {
     typealias Metrics = SidebarExpandedMetrics
 
@@ -24,16 +24,28 @@ struct SidebarPlanRowRenderer {
     let top: CGFloat
     var onFold: () -> Void = {}
     var onStart: () -> Void = {}
+    /// A to-do's box or one of its steps, by id.
+    var onCheck: (String) -> Void = { _ in }
+    /// The feature row's "+".
+    var onCompose: () -> Void = {}
+
+    /// What a row built: its views and hit areas, where it ends, and a feature's "+", lit while the row is hovered.
+    typealias Built = (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat, plus: SidebarBadgeView?)
 
     static func height(of row: Row) -> CGFloat {
         switch row {
         case .feature: featureHeight
-        case .line: lineHeight
-        case .planned: plannedHeight
+        case .line(let line, _): lineHeight + CGFloat(steps(of: line).count) * stepHeight
+        case .planned(let line, _, _): plannedHeight + CGFloat(steps(of: line).count) * stepHeight
         }
     }
 
-    func render() -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+    /// The steps listed under a to-do, a Lead line or a planned session.
+    static func steps(of line: Plan.Line) -> [Plan.Line] {
+        line.children.filter { $0.kind == .step }
+    }
+
+    func render() -> Built {
         switch row {
         case .feature(let feature, let isFolded, let forUser, let waits): renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits)
         case .line(let line, let isNested): renderLine(line, isNested: isNested)
@@ -41,7 +53,7 @@ struct SidebarPlanRowRenderer {
         }
     }
 
-    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, forUser: Int, waits: Bool) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, forUser: Int, waits: Bool) -> Built {
         let rowY = top - Self.featureHeight
         let frame = NSRect(x: Metrics.workspaceInsetX, y: rowY, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: Self.featureHeight)
         var views: [NSView] = []
@@ -67,6 +79,22 @@ struct SidebarPlanRowRenderer {
             views.append(label)
             right = label.frame.minX - Theme.Space.sm
         }
+        let plus = SidebarBadgeView(text: "", textColor: Theme.Color.textSecondary, fillColor: .clear, font: Theme.Font.caption)
+        plus.symbolName = Theme.Symbol.add
+        plus.hoverTextColor = Theme.Color.textPrimary
+        plus.hoverFillColor = Theme.Color.fillPressed
+        plus.hidesUntilHover = true
+        plus.frame = NSRect(x: right - 18, y: rowY + (Self.featureHeight - 18) / 2, width: 18, height: 18)
+        plus.toolTip = "New To-Do in “\(feature.title)”"
+        plus.setAccessibilityElement(true)
+        plus.setAccessibilityRole(.button)
+        plus.setAccessibilityLabel(plus.toolTip)
+        let compose = onCompose
+        plus.onPress = {
+            compose()
+            return true
+        }
+        right = plus.frame.minX - Theme.Space.xs
         let title = Self.label(feature.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
         title.frame = NSRect(x: Metrics.textX, y: rowY + (Self.featureHeight - 17) / 2, width: max(0, right - Metrics.textX), height: 17)
         views.append(title)
@@ -76,17 +104,24 @@ struct SidebarPlanRowRenderer {
         toggle.toolTip = isFolded ? "Unfold" : "Fold"
         toggle.setAccessibilityExpanded(!isFolded)
         toggle.onPress = onFold
-        views.append(toggle)
-        return (views, [SidebarHitArea(frame: frame, region: .featureFold(feature.id))], rowY)
+        views += [toggle, plus]
+        let plusArea = SidebarHitArea(frame: plus.frame.insetBy(dx: -3, dy: -3), region: .planCompose(featureID: feature.id))
+        return (views, [plusArea, SidebarHitArea(frame: frame, region: .featureFold(feature.id))], rowY, plus)
     }
 
-    private func renderLine(_ line: Plan.Line, isNested: Bool) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+    private func renderLine(_ line: Plan.Line, isNested: Bool) -> Built {
         let rowY = top - Self.lineHeight
         let indent = isNested ? Metrics.nestIndent : 0
         var views: [NSView] = []
+        var hitAreas: [SidebarHitArea] = []
         let mark = SidebarPlanMark(kind: line.kind, isChecked: line.isChecked)
         mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: rowY + (Self.lineHeight - 12) / 2, width: 12, height: 12)
         views.append(mark)
+        if line.kind == .todo {
+            let check = checkButton(for: line, over: mark.frame)
+            views.append(check.view)
+            hitAreas.append(check.area)
+        }
         var right = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
         if let chip = chip(for: line, isNested: isNested) {
             let width = ceil(chip.fittingWidth)
@@ -94,22 +129,66 @@ struct SidebarPlanRowRenderer {
             views.append(chip)
             right = chip.frame.minX - Theme.Space.xs
         }
-        let title = Self.label(line.title, font: Theme.Font.body, color: line.isChecked ? Theme.Color.textTertiary : Theme.Color.textPrimary)
+        let title = Self.title(line, color: Theme.Color.textPrimary)
+        let x = Metrics.textX + indent
+        title.frame = NSRect(x: x, y: rowY + (Self.lineHeight - 15) / 2, width: max(0, right - x), height: 15)
+        views.append(title)
+        hitAreas.append(lineArea(line, y: rowY, height: Self.lineHeight))
+        let steps = renderSteps(of: line, x: x, top: rowY)
+        return (views + steps.views, hitAreas + steps.hitAreas, steps.bottomY, nil)
+    }
+
+    /// Its steps under its title, each with its mark; a to-do's are the user's to check.
+    private func renderSteps(of line: Plan.Line, x: CGFloat, top: CGFloat) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+        var views: [NSView] = []
+        var hitAreas: [SidebarHitArea] = []
+        var y = top
+        for step in Self.steps(of: line) {
+            let rowY = y - Self.stepHeight
+            let mark = SidebarPlanMark(kind: .step, isChecked: step.isChecked)
+            mark.frame = NSRect(x: x, y: rowY + (Self.stepHeight - 10) / 2, width: 10, height: 10)
+            let title = Self.title(step, color: Theme.Color.textSecondary)
+            let titleX = mark.frame.maxX + Theme.Space.sm
+            title.frame = NSRect(x: titleX, y: rowY + 2, width: max(0, sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - titleX), height: 15)
+            views += [mark, title]
+            if line.kind == .todo {
+                let check = checkButton(for: step, over: mark.frame)
+                views.append(check.view)
+                hitAreas.append(check.area)
+            }
+            hitAreas.append(lineArea(step, y: rowY, height: Self.stepHeight))
+            y = rowY
+        }
+        return (views, hitAreas, y)
+    }
+
+    /// Over a box or a ring: a click, or VoiceOver's press, checks or unchecks the line.
+    private func checkButton(for line: Plan.Line, over frame: NSRect) -> (view: NSView, area: SidebarHitArea) {
+        let area = frame.insetBy(dx: -4, dy: -4)
+        let button = SidebarSectionToggleView(frame: area)
+        button.setAccessibilityLabel((line.isChecked ? "Uncheck “" : "Check “") + line.title + "”")
+        button.toolTip = line.isChecked ? "Uncheck" : "Check"
+        let check = onCheck
+        let id = line.id
+        button.onPress = { check(id) }
+        return (button, SidebarHitArea(frame: area, region: .planCheck(line.id)))
+    }
+
+    /// A line's title, struck once checked, with where it comes from as its tooltip.
+    private static func title(_ line: Plan.Line, color: NSColor) -> NSTextField {
+        let title = label(line.title, font: Theme.Font.body, color: line.isChecked ? Theme.Color.textTertiary : color)
         if line.isChecked {
             title.attributedStringValue = NSAttributedString(string: line.title, attributes: [
                 .font: Theme.Font.body, .foregroundColor: Theme.Color.textTertiary,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue
             ])
         }
-        let x = Metrics.textX + indent
-        title.frame = NSRect(x: x, y: rowY + (Self.lineHeight - 15) / 2, width: max(0, right - x), height: 15)
-        title.toolTip = Self.origin(of: line)
-        views.append(title)
-        return (views, [], rowY)
+        title.toolTip = origin(of: line)
+        return title
     }
 
     /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it.
-    private func renderPlanned(_ line: Plan.Line, isNested: Bool, after: String?) -> (views: [NSView], hitAreas: [SidebarHitArea], bottomY: CGFloat) {
+    private func renderPlanned(_ line: Plan.Line, isNested: Bool, after: String?) -> Built {
         let rowY = top - Self.plannedHeight
         let indent = isNested ? Metrics.nestIndent : 0
         let x = Metrics.textX + indent
@@ -132,7 +211,14 @@ struct SidebarPlanRowRenderer {
         button.setAccessibilityLabel("Start “\(line.title)”")
         button.toolTip = "Opens the New sheet with this session"
         button.onPress = onStart
-        return ([mark, title, waiting, start, button], [SidebarHitArea(frame: start.frame, region: .planStart(line.id))], rowY)
+        let steps = renderSteps(of: line, x: x, top: rowY)
+        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: Self.plannedHeight)]
+        return ([mark, title, waiting, start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
+    }
+
+    /// A line's row, under its buttons: its right-click menu.
+    private func lineArea(_ line: Plan.Line, y: CGFloat, height: CGFloat) -> SidebarHitArea {
+        SidebarHitArea(frame: NSRect(x: Metrics.workspaceInsetX, y: y, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: height), region: .planLine(line.id))
     }
 
     private func chip(for line: Plan.Line, isNested: Bool) -> SidebarBadgeView? {
@@ -231,9 +317,14 @@ final class SidebarPlanMark: NSView {
             ring.stroke()
         case .step:
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1.5, dy: 1.5))
-            ring.lineWidth = 1.5
-            Theme.Color.textTertiary.setStroke()
-            ring.stroke()
+            if isChecked {
+                Theme.Color.done.setFill()
+                ring.fill()
+            } else {
+                ring.lineWidth = 1.5
+                Theme.Color.textTertiary.setStroke()
+                ring.stroke()
+            }
         default:
             let box = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.box, yRadius: Theme.Radius.box)
             if isChecked {
@@ -255,8 +346,11 @@ extension SidebarPlanRowRenderer {
 
     /// The selected row's steps: "✓ N done", then each open one, the current first.
     @MainActor
-    static func stepViews(_ steps: [SidebarPlanStep], x: CGFloat, maxX: CGFloat, top: CGFloat, agentWorks: Bool) -> [NSView] {
+    static func stepViews(
+        _ steps: [SidebarPlanStep], x: CGFloat, maxX: CGFloat, top: CGFloat, agentWorks: Bool, onCheck: ((String) -> Void)? = nil
+    ) -> (views: [NSView], hitAreas: [SidebarHitArea]) {
         var views: [NSView] = []
+        var hitAreas: [SidebarHitArea] = []
         var y = top
         let done = steps.filter(\.isDone).count
         if done > 0 {
@@ -271,6 +365,17 @@ extension SidebarPlanRowRenderer {
             let mark = SidebarStepMark(state: step.isForUser ? .forUser : isCurrent && agentWorks ? .working : .open)
             mark.frame = NSRect(x: x, y: y - stepHeight + (stepHeight - 10) / 2, width: 10, height: 10)
             views.append(mark)
+            // The user's step is theirs to check.
+            if step.isForUser, !step.id.isEmpty {
+                let area = mark.frame.insetBy(dx: -4, dy: -4)
+                let button = SidebarSectionToggleView(frame: area)
+                button.setAccessibilityLabel("Check “\(step.title)”")
+                button.toolTip = "Check"
+                let id = step.id
+                button.onPress = { onCheck?(id) }
+                views.append(button)
+                hitAreas.append(SidebarHitArea(frame: area, region: .planCheck(id)))
+            }
             var right = maxX
             if step.isForUser {
                 let chip = SidebarBadgeView(text: "you", textColor: Theme.Color.waiting, fillColor: Theme.Color.tint(Theme.Color.waiting, 0.16), font: Theme.Font.caption)
@@ -290,7 +395,7 @@ extension SidebarPlanRowRenderer {
             views.append(label)
             y -= stepHeight
         }
-        return views
+        return (views, hitAreas)
     }
 }
 

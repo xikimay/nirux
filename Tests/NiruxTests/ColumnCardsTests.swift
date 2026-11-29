@@ -642,7 +642,7 @@ final class ColumnCardsTests: XCTestCase {
             let added = try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex])
             XCTAssertTrue(added.isArriving)
             XCTAssertEqual(added.shadow?.isHidden, true)
-            waitUntil("in, on time", timeout: 2) { !added.isArriving }
+            waitUntil("in, on time") { !added.isArriving }
             XCTAssertEqual(added.shadow?.isHidden, false)
 
             shell.sideEffects.reducesMotion = { true }
@@ -679,7 +679,7 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(added.view.layer?.zPosition, 1, "over its neighbours")
             let handles = try strip(of: workspace).subviews.compactMap { $0 as? ColumnResizeHandle }
             XCTAssertTrue(handles.allSatisfy { ($0.layer?.zPosition ?? 0) > 1 }, "under the handles, which take its clicks")
-            waitUntil("in, on time", timeout: 2) { !added.isArriving }
+            waitUntil("in, on time") { !added.isArriving }
             XCTAssertEqual(added.view.layer?.zPosition, 0, "among them")
             XCTAssertNil(added.view.layer?.animation(forKey: ColumnState.passKey))
 
@@ -688,16 +688,16 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(end.from, 1, accuracy: 0.001)
             XCTAssertEqual(end.to, NiruxShellView.closeScale, "it recedes")
             XCTAssertEqual(added.view.alphaValue, 0, "as it fades")
-            waitUntil("gone, on time", timeout: 2) { !workspace.columns.contains { $0 === added } }
+            waitUntil("gone, on time") { !workspace.columns.contains { $0 === added } }
 
             shell.addColumn()
             let still = try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex])
-            waitUntil("in", timeout: 2) { !still.isArriving }
+            waitUntil("in") { !still.isArriving }
             shell.sideEffects.reducesMotion = { true }
             shell.closeActiveColumn()
             XCTAssertEqual(try scales(of: still).to, 1, "Reduce motion: no recede")
             XCTAssertEqual(still.view.alphaValue, 0)
-            waitUntil("gone", timeout: 2) { !workspace.columns.contains { $0 === still } }
+            waitUntil("gone") { !workspace.columns.contains { $0 === still } }
         }
     }
 
@@ -726,7 +726,7 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(added.view.layer?.zPosition, 0, "behind its neighbours again")
             // Past the arrival's end, until it goes, the recede stays.
             var kept = true
-            waitUntil("gone", timeout: 2) {
+            waitUntil("gone") {
                 guard workspace.columns.contains(where: { $0 === added }) else { return true }
                 if (try? self.scales(of: added).to) != NiruxShellView.closeScale { kept = false }
                 return false
@@ -739,7 +739,7 @@ final class ColumnCardsTests: XCTestCase {
             var ends: [String] = []
             card.pass(to: 1, alpha: 1, duration: 0.02, curve: CAMediaTimingFunction(name: .linear)) { ends.append("first") }
             card.pass(to: NiruxShellView.closeScale, alpha: 1, duration: 0.3, curve: CAMediaTimingFunction(name: .linear)) { ends.append("second") }
-            waitUntil("the second's end", timeout: 2) { !ends.isEmpty }
+            waitUntil("the second's end") { !ends.isEmpty }
             wait(0.05)
             XCTAssertEqual(ends, ["second"], "the first's end never came")
             XCTAssertNil(card.view.layer?.animation(forKey: ColumnState.passKey))
@@ -762,7 +762,7 @@ final class ColumnCardsTests: XCTestCase {
             shell.animatesInterface = true
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             shell.addColumn()
-            waitUntil("in", timeout: 2) { !workspace.columns.contains(where: \.isArriving) }
+            waitUntil("in") { !workspace.columns.contains(where: \.isArriving) }
             workspace.focusedIndex = 0
             let pushed = workspace.columns[1]
             shell.addColumn()
@@ -798,7 +798,7 @@ final class ColumnCardsTests: XCTestCase {
                 ((view?.layer?.animation(forKey: ColumnState.glideKey) as? CABasicAnimation)?.fromValue as? NSNumber).map { CGFloat($0.doubleValue) }
             }
             shell.addColumn()
-            waitUntil("in", timeout: 2) { !workspace.columns.contains(where: \.isArriving) }
+            waitUntil("in") { !workspace.columns.contains(where: \.isArriving) }
             workspace.focusedIndex = 0
             let neighbour = workspace.columns[1]
             let before = neighbour.view.frame.minX
@@ -810,10 +810,10 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(glide(of: neighbour.shadow)), pushed, accuracy: 1, "its shadow with it")
             let added = workspace.columns[1]
             XCTAssertNil(glide(of: added.view), "the new card comes from the front instead")
-            waitUntil("in", timeout: 2) { !added.isArriving }
+            waitUntil("in") { !added.isArriving }
 
             shell.closeActiveColumn()
-            waitUntil("gone", timeout: 2) { !workspace.columns.contains { $0 === added } }
+            waitUntil("gone") { !workspace.columns.contains { $0 === added } }
             XCTAssertEqual(neighbour.view.frame.minX, before, accuracy: 1)
             XCTAssertEqual(try XCTUnwrap(glide(of: neighbour.view)), -pushed, accuracy: 1, "back")
 
@@ -835,7 +835,7 @@ final class ColumnCardsTests: XCTestCase {
             shell.animatesInterface = true
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             shell.addColumn()
-            waitUntil("in and flat", timeout: 2) {
+            waitUntil("in and flat") {
                 workspace.columns.allSatisfy { !$0.isArriving && $0.view.layer?.zPosition == 0 }
             }
             workspace.focusedIndex = 0
@@ -853,9 +853,9 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertTrue(passed.view.subviews.last === shade, "over its content")
             XCTAssertEqual(passed.view.layer?.zPosition, 0)
 
-            waitUntil("flat again", timeout: 2) { moved.view.layer?.zPosition == 0 }
+            waitUntil("flat again") { moved.view.layer?.zPosition == 0 }
             XCTAssertEqual(moved.shadow?.layer?.zPosition, 0)
-            waitUntil("its shade gone", timeout: 2) { passed.passShadeView == nil }
+            waitUntil("its shade gone") { passed.passShadeView == nil }
             XCTAssertNil(shade.superview)
             XCTAssertEqual(moved.lifts, 0)
 
@@ -878,7 +878,7 @@ final class ColumnCardsTests: XCTestCase {
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             shell.addColumn()
             shell.addColumn()
-            waitUntil("in", timeout: 2) { !workspace.columns.contains(where: \.isArriving) }
+            waitUntil("in") { !workspace.columns.contains(where: \.isArriving) }
             workspace.focusedIndex = 0
             let moved = workspace.columns[0], twice = workspace.columns[2]
 
@@ -890,7 +890,7 @@ final class ColumnCardsTests: XCTestCase {
             firstLift.timeOffset = firstLift.duration / 2
             layer.add(firstLift, forKey: ColumnState.liftKey)
             CATransaction.flush()
-            waitUntil("the card shows its held lift", timeout: 2) { (layer.presentation()?.transform.m42 ?? 0) > 1 }
+            waitUntil("the card shows its held lift") { (layer.presentation()?.transform.m42 ?? 0) > 1 }
             let height = try XCTUnwrap(layer.presentation()).transform.m42
             shell.moveColumn(.right)
             let rise = try XCTUnwrap(moved.view.layer?.animation(forKey: ColumnState.liftKey) as? CAKeyframeAnimation)
@@ -901,7 +901,7 @@ final class ColumnCardsTests: XCTestCase {
             twice.widthFraction = 0.3
             shell.relayout(animated: false)
             XCTAssertEqual(try XCTUnwrap(twice.passShadeView).frame, twice.view.bounds, "its size")
-            waitUntil("its shade gone", timeout: 2) { twice.passShadeView == nil }
+            waitUntil("its shade gone") { twice.passShadeView == nil }
             XCTAssertFalse(twice.view.subviews.contains { $0 is PassShadeView })
         }
     }
@@ -943,7 +943,7 @@ final class ColumnCardsTests: XCTestCase {
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let card = try XCTUnwrap(workspace.columns.first)
             card.pass(from: (0.5, 1), to: 0.5, alpha: 1, duration: 5, curve: CAMediaTimingFunction(name: .linear)) {}
-            waitUntil("held at half its size", timeout: 2) { (card.view.layer?.presentation()?.transform.m11 ?? 1) < 0.6 }
+            waitUntil("held at half its size") { (card.view.layer?.presentation()?.transform.m11 ?? 1) < 0.6 }
             XCTAssertEqual(card.shownPlace.x, card.view.frame.minX, accuracy: 0.5)
             card.view.layer?.removeAnimation(forKey: ColumnState.passKey)
         }
@@ -982,7 +982,7 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(added.shadow?.isHidden, true, "the new card fades in")
             shell.relayout(animated: false)
             XCTAssertEqual(added.shadow?.isHidden, true, "a layout mid-fade keeps it hidden")
-            waitUntil("the card in", timeout: 2) { !added.isArriving }
+            waitUntil("the card in") { !added.isArriving }
             XCTAssertEqual(added.shadow?.isHidden, false, "in")
 
             shell.closeActiveColumn()
@@ -1271,7 +1271,7 @@ final class ColumnCardsTests: XCTestCase {
                 layer.add(glide, forKey: ColumnState.glideKey)
             }
             CATransaction.flush()
-            waitUntil("it shows 200 pt away", timeout: 2) { abs(card.shownPlace.x - (x + 200)) < 1 }
+            waitUntil("it shows 200 pt away") { abs(card.shownPlace.x - (x + 200)) < 1 }
 
             workspace.beginColumnDrag(at: 1)
             XCTAssertEqual(card.view.frame.minX, x + 200, accuracy: 1)
@@ -1305,12 +1305,12 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertEqual(scales("toValue"), card.cardLayers.map { _ in 1 })
             XCTAssertEqual(Set(card.cardLayers.map(\.zPosition)), [1], "up while it glides to its place")
             card.raise(animated: true)
-            waitUntil("the drop's end came", timeout: 2) { card.lifts == 0 }
+            waitUntil("the drop's end came") { card.lifts == 0 }
             XCTAssertEqual(scales("toValue"), card.cardLayers.map { _ in ColumnState.dragScale }, "taken again, it stays up")
             XCTAssertEqual(Set(card.cardLayers.map(\.zPosition)), [1])
 
             card.settle(animated: false)
-            waitUntil("down", timeout: 2) { card.lifts == 0 }
+            waitUntil("down") { card.lifts == 0 }
             XCTAssertEqual(scales("toValue"), card.cardLayers.map { _ in nil })
             XCTAssertEqual(Set(card.cardLayers.map(\.zPosition)), [0])
             shell.applyCardEdges(workspace, animated: false)
@@ -1347,7 +1347,7 @@ final class ColumnCardsTests: XCTestCase {
             XCTAssertNil(workspace.draggedColumn)
             XCTAssertNotNil(cards[0].view.layer?.animation(forKey: ColumnState.glideKey), "it glides to its slot")
             XCTAssertEqual(cards[0].view.layer?.zPosition, 1)
-            waitUntil("it lies with the others", timeout: 2) { cards[0].view.layer?.zPosition == 0 }
+            waitUntil("it lies with the others") { cards[0].view.layer?.zPosition == 0 }
             XCTAssertNil(cards[0].view.layer?.animation(forKey: ColumnState.dragKey))
         }
     }
@@ -1370,7 +1370,7 @@ final class ColumnCardsTests: XCTestCase {
             CATransaction.flush()
             let offset = try XCTUnwrap(slide.fromValue as? CGFloat)
             XCTAssertGreaterThan(offset, 200, "a slide of more than half a card")
-            waitUntil("the strip shows where it was", timeout: 2) {
+            waitUntil("the strip shows where it was") {
                 abs(CGFloat((strip.presentation()?.value(forKeyPath: "transform.translation.x") as? NSNumber)?.doubleValue ?? 0) - offset) < 1
             }
 
@@ -1525,7 +1525,7 @@ final class ColumnCardsTests: XCTestCase {
         for column in workspace.columns { column.widthFraction = 0.5 }
         workspace.focusedIndex = 0
         shell.relayout(animated: false)
-        waitUntil("in", timeout: 2) { !workspace.columns.contains(where: \.isArriving) }
+        waitUntil("in") { !workspace.columns.contains(where: \.isArriving) }
         return workspace.columns
     }
 

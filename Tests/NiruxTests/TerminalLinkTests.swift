@@ -4,14 +4,10 @@ import GhosttyTerminal
 
 final class TerminalLinkTests: XCTestCase {
     @MainActor
-    func testGhosttyLinkRoutingIsDeferredUntilAfterItsMouseCallback() async {
+    func testGhosttyLinkRoutingIsDeferredUntilAfterItsMouseCallback() async throws {
         let column = ColumnState(url: "about:blank")
-        let routed = expectation(description: "web link routed")
         var openedURL: String?
-        column.onOpenURL = { url in
-            openedURL = url
-            routed.fulfill()
-        }
+        column.onOpenURL = { openedURL = $0 }
 
         column.terminalDidRequestOpenURL(
             "https://github.com/openai/codex",
@@ -19,7 +15,7 @@ final class TerminalLinkTests: XCTestCase {
         )
 
         XCTAssertNil(openedURL, "Routing must not mutate columns inside Ghostty's mouse callback")
-        await fulfillment(of: [routed], timeout: 1)
+        try await waitUntil("the web link routed") { openedURL != nil }
         XCTAssertEqual(openedURL, "https://github.com/openai/codex")
     }
 

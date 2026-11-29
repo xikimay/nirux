@@ -102,8 +102,34 @@ no Lead. A task in a feature leaves its own place, and doesn't drag. A folded
 feature keeps the tasks asking the user or on screen, with their sub-tasks,
 and says how many of its lines wait for the user: its to-dos, its tasks and
 sub-tasks asking, an agent stopped at the user's step (amber while one of
-those is an agent). Folds last until the app quits; nothing is edited from the
-sidebar yet. The switch's tools reach an agent at its next start.
+those is an agent). Folds last until the app quits. The switch's tools reach an
+agent at its next start.
+
+The user writes in the plan from the sidebar. With the day plan on, Tasks' "+"
+is a menu: New Task… (⌘N, still the direct way), New To-Do, New Feature; a
+feature row's "+", shown while it is hovered, writes a to-do at its end. A
+field opens at the end of the feature, or of Tasks (after the Lead's lines
+there, without a Lead row): Return adds the line and opens the next, Tab makes
+it a step of the nearest row above with a line (the user's under a to-do),
+Shift-Tab a to-do again, Escape or an empty Return ends and gives the terminal
+its keys back. A click away or another "+" adds what was typed; so do folding
+the sidebar and going to another space, into the space it was typed in. A line
+Nirux refuses stays in the field, and a passing hint says why; while the field
+can't show (the list folded, another space, the plan off), it waits there with
+its text. A new feature takes the next to-do; a field whose feature went moves
+to the end of Tasks. To-dos, Lead lines and planned sessions list their steps
+under them: a click on a to-do's box or on one of its steps checks it, or
+unchecks it; a click on the user's step in a task's list checks it.
+
+A right-click on a to-do, a Lead line or a step offers Make It a Task…: the
+New sheet with its title, detail and open steps, as a planned session's Start
+opens it, and the task started there takes the line's place with its steps
+(a to-do's become its agent's). A checked line takes no task. Delete, there
+and on a planned session or a feature, takes the line with what is under it;
+when that is more than the line (lines under it, the Lead's proposals there,
+sessions waiting for it), it asks first and names them. A task under it keeps
+its row: only its line leaves the plan. A line a task is being started from
+can't go until the task is open. Moving lines comes next.
 
 A task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in
@@ -121,7 +147,7 @@ yet.
 
 A planned session is a pale row with a dashed ring: "Planned · Start", or
 "After “…” · Start" while the line it waits for is unchecked. Start opens the
-New sheet with its title and detail; the task started there takes the line's
+New sheet with its title, detail and open steps; the task started there takes the line's
 place, so the row lights up where it was (a task that opens in another space
 leaves it planned). The Lead does the same with `start_task`'s `plan_line`;
 with `after`, the waiting task's row ("Waits for #418 to merge") takes the

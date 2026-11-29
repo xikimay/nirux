@@ -472,6 +472,12 @@ enum SidebarHitRegion {
     case featureFold(String)
     /// A planned session's Start: the New sheet with it.
     case planStart(String)
+    /// A to-do's box or a step of the user's: checks or unchecks it.
+    case planCheck(String)
+    /// A feature row's "+": a to-do written at the end of the feature.
+    case planCompose(featureID: String)
+    /// A to-do, a Lead line, a planned session or one of their steps: nothing to press, a right-click menu.
+    case planLine(String)
     /// A row that can't be pressed now (the Board row while no task is
     /// open): it takes the click, the drag and the right-click, and does
     /// nothing.
@@ -509,7 +515,12 @@ enum SidebarHitRegion {
     /// below).
     case actionBlock(workspaceIndex: Int)
 
-    var isInert: Bool { if case .inert = self { true } else { false } }
+    var isInert: Bool {
+        switch self {
+        case .inert, .planLine: true
+        default: false
+        }
+    }
 }
 
 /// Full parameter set of SidebarView.update(...) — stashed while a
@@ -551,6 +562,8 @@ enum WorkspaceSidebarAction {
 /// hover treatment; this covers the rest.
 enum SidebarHoverTarget: Hashable {
     case spacePicker
+    /// A feature's row: its "+" shows, lit with the pointer on it.
+    case feature(String, onPlus: Bool)
     case newTask
     case archivedToggle
     case board
@@ -564,7 +577,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .newTask, .archivedToggle, .board, .history: return nil
+        case .spacePicker, .feature, .newTask, .archivedToggle, .board, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }

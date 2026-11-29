@@ -154,7 +154,7 @@ final class ClaudeSessionRecordTests: XCTestCase {
         defer { agent.remove() }
         let pty = PtySession()
         pty.start(shell: "/bin/zsh", args: ["-f", "-c", agent.command()], cwd: config.path)
-        try await waitUntil("claude in front", timeout: 3) { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        try await waitUntil("claude in front") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
         let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         func refusal(at now: TimeInterval = Date().timeIntervalSince1970) -> AgentPromptRefusal? {
             pty.missionPromptRefusal(runningSince: now, snapshot: ProcessSnapshot(), now: now)

@@ -47,6 +47,355 @@ final class SidebarPlanTests: XCTestCase {
             .map { ($0.stringValue, $0.frame.minX) }
     }
 
+    /// With the day plan on, "+" offers New Task, New To-Do and New Feature; off, it is New Task as before.
+    func testThePlusOffersATaskAToDoOrAFeatureWithTheDayPlan() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        var tasks = 0
+        sidebar.onNewWorkspace = { tasks += 1 }
+        sidebar.update(profiles: [], workspaces: rows)
+        sidebar.newTaskPressed()
+        XCTAssertEqual(tasks, 1, "no day plan: New Task at once")
+        sidebar.plan = try plan()
+        let menu = sidebar.newTaskMenu()
+        XCTAssertEqual(menu.items.map(\.title), ["New Task…", "New To-Do", "New Feature"])
+        XCTAssertEqual(menu.items.first?.keyEquivalent, "n")
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(tasks, 2)
+        menu.performActionForItem(at: 2)
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        menu.performActionForItem(at: 1)
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo))
+    }
+
+    /// The field, at the end of Tasks: Return adds a to-do and stays for the next one, Tab makes the next a step of the
+    /// line above and Shift-Tab a to-do again; a refused line keeps its text, through another "+" too; a new feature
+    /// takes the next to-do; an empty Return or Escape ends, with the keyboard back where the user types.
+    func testTheFieldAddsToDosAndStepsThenEnds() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        var added: [(SidebarView.PlanComposer, String)] = []
+        var answer: String? = "n1"
+        sidebar.onAddPlanLine = {
+            added.append(($0, $1))
+            return answer
+        }
+        var keyboardBack = 0
+        sidebar.onPlanFieldEnded = { keyboardBack += 1 }
+        func press(_ selector: Selector) {
+            XCTAssertTrue(sidebar.control(sidebar.planField, textView: NSTextView(), doCommandBy: selector))
+        }
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+        let toDo = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Reply to the printer" })
+        XCTAssertLessThan(sidebar.planField.frame.maxY, toDo.frame.minY, "under the loose to-do, at the end of Tasks")
+        let topX = sidebar.planField.frame.minX
+        sidebar.planField.stringValue = "Call the printer"
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(added.last?.0, SidebarView.PlanComposer(kind: .toDo))
+        XCTAssertEqual(added.last?.1, "Call the printer")
+        XCTAssertEqual(sidebar.planField.stringValue, "")
+        XCTAssertNotNil(sidebar.planComposer, "it stays for the next one")
+
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "t1", "a step of the loose to-do, the row above")
+        XCTAssertGreaterThan(sidebar.planField.frame.minX, topX, "a step, under the line above")
+        answer = nil
+        sidebar.planField.stringValue = "Ask for the quote"
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(added.last?.0.under, "t1")
+        XCTAssertEqual(sidebar.planField.stringValue, "Ask for the quote", "refused: the text stays")
+        press(#selector(NSResponder.insertBacktab(_:)))
+        XCTAssertNil(sidebar.planComposer?.under)
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo), "refused, the text stays where it was typed")
+        XCTAssertEqual(sidebar.planField.stringValue, "Ask for the quote")
+        answer = "n2"
+        sidebar.compose(SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(added.last?.1, "Ask for the quote", "what was typed goes in before the field moves")
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(sidebar.planField.stringValue, "")
+
+        answer = "f9"
+        sidebar.planField.stringValue = "Sync"
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo, featureID: "f9"), "the new feature's first to-do")
+        press(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertNil(sidebar.planComposer, "an empty Return ends")
+        XCTAssertEqual(keyboardBack, 1)
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        sidebar.planField.stringValue = "Not this one"
+        press(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(sidebar.planComposer)
+        XCTAssertNil(sidebar.planField.superview)
+        XCTAssertEqual(keyboardBack, 2)
+        XCTAssertNotEqual(added.last?.1, "Not this one", "Escape drops what was typed")
+    }
+
+    /// Tab makes a step of the row above the field: in a feature, its last line; in an empty one, none. A click away
+    /// adds what was typed, or keeps it in the field when Nirux refuses it; so do the sidebar folding and another space
+    /// coming on screen, which the line doesn't follow.
+    func testTheFieldWritesUnderTheRowAboveAndKeepsWhatWasTyped() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "f2", kind: .feature, title: "Empty", by: .user, at: 1), to: .top)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        let space = { (id: String) in
+            ProfileInfo(id: id, name: id, colorHex: "#7AA2F7", isActive: true, workspaceCount: 1, taskCount: 1, attention: nil)
+        }
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+        var added: [(SidebarView.PlanComposer, String)] = []
+        var answer: String?
+        sidebar.onAddPlanLine = {
+            added.append(($0, $1))
+            return answer
+        }
+        func press(_ selector: Selector) {
+            XCTAssertTrue(sidebar.control(sidebar.planField, textView: NSTextView(), doCommandBy: selector))
+        }
+        let clickAway = Notification(name: NSControl.textDidEndEditingNotification, object: sidebar.planField)
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f1"))
+        XCTAssertEqual(sidebar.planComposer?.spaceID, "a")
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "l1", "the feature's last row")
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f2"))
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNil(sidebar.planComposer?.under, "no row above in an empty feature")
+
+        sidebar.planField.stringValue = "Pick a name"
+        sidebar.controlTextDidEndEditing(clickAway)
+        waitUntil("what was typed goes in") { added.last?.1 == "Pick a name" }
+        XCTAssertNotNil(sidebar.planComposer, "refused: the field stays")
+        XCTAssertEqual(sidebar.planField.stringValue, "Pick a name")
+        answer = "n1"
+        sidebar.controlTextDidEndEditing(clickAway)
+        waitUntil("the field goes") { sidebar.planComposer == nil }
+        XCTAssertEqual(added.count, 2)
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        sidebar.planField.stringValue = "Call the printer"
+        sidebar.isExpanded = false
+        XCTAssertEqual(added.last?.1, "Call the printer", "the sidebar folded: what was typed goes in")
+        XCTAssertNil(sidebar.planComposer)
+        sidebar.isExpanded = true
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        sidebar.planField.stringValue = "Book the room"
+        sidebar.update(profiles: [space("b")], workspaces: rows)
+        XCTAssertEqual(added.last?.1, "Book the room")
+        XCTAssertEqual(added.last?.0.spaceID, "a", "into the space it was typed in")
+        XCTAssertNil(sidebar.planComposer)
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+
+        answer = nil
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        sidebar.planField.stringValue = "Pick the paper"
+        sidebar.isExpanded = false
+        XCTAssertEqual(added.last?.1, "Pick the paper")
+        XCTAssertNotNil(sidebar.planComposer, "refused: the line waits")
+        XCTAssertNil(sidebar.planField.superview, "no field in a folded list")
+        sidebar.isExpanded = true
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+        XCTAssertEqual(sidebar.planField.stringValue, "Pick the paper", "back with the list")
+        sidebar.update(profiles: [space("b")], workspaces: rows)
+        XCTAssertNil(sidebar.planField.superview, "not in another space")
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+        XCTAssertEqual(sidebar.planField.stringValue, "Pick the paper", "back with its space")
+
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f2"))
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo, spaceID: "a"), "refused, the field stays where it was")
+        sidebar.planField.stringValue = ""
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f2"))
+        try plan.remove("f2", by: .user)
+        sidebar.plan = plan
+        sidebar.update(profiles: [space("a")], workspaces: rows)
+        XCTAssertNil(sidebar.shownComposer?.featureID, "its feature went: at the end of Tasks")
+        XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
+    }
+
+    /// Tab takes the nearest row above the field that has a line: a sub-task with none gives its task's. Without a Lead
+    /// row, the Lead's lines end Tasks, and the field comes after them.
+    func testTabTakesTheNearestRowWithALineAfterTheLeadsLines() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "f1", kind: .feature, title: "Export PDF", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "s1", kind: .session, title: "Export", by: .lead, at: 1, workspaceID: "export"), to: .under("f1"))
+        try plan.add(Plan.Line(id: "l2", kind: .lead, title: "Run the noon train", by: .lead, at: 1), to: .top)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows.filter { !$0.isLead })
+        func press(_ selector: Selector) {
+            XCTAssertTrue(sidebar.control(sidebar.planField, textView: NSTextView(), doCommandBy: selector))
+        }
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo, featureID: "f1"))
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "s1", "under Export, whose sub-task Fonts has no line")
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        let lead = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Run the noon train" })
+        XCTAssertLessThan(sidebar.planField.frame.maxY, lead.frame.minY, "after the Lead's lines")
+        press(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(sidebar.planComposer?.under, "l2")
+    }
+
+    /// A refused line keeps the field: a "+" then gives it the keyboard again instead of opening another.
+    func testARefusedLineKeepsTheFieldAndTakesTheKeyboardBack() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        var tries = 0
+        sidebar.onAddPlanLine = { _, _ in
+            tries += 1
+            return nil
+        }
+        let field = sidebar.planField
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        XCTAssertTrue(window.firstResponder === field.currentEditor())
+        try XCTUnwrap(field.currentEditor() as? NSTextView).insertText("Pick the paper", replacementRange: NSRange(location: NSNotFound, length: 0))
+        window.makeFirstResponder(nil)
+        waitUntil("the click away tries the line") { tries == 1 }
+        XCTAssertNotNil(sidebar.planComposer, "refused: the field stays")
+        XCTAssertNil(field.currentEditor())
+        sidebar.compose(SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(sidebar.planComposer?.kind, .toDo)
+        XCTAssertTrue(window.firstResponder === field.currentEditor(), "the field has the keyboard again")
+        XCTAssertEqual(field.stringValue, "Pick the paper")
+    }
+
+    /// A feature row's "+" shows while the pointer is over the row, and lights under it.
+    func testAFeaturesPlusShowsUnderThePointer() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        sidebar.layoutSubtreeIfNeeded()
+        func move(to region: (SidebarHitRegion) -> Bool) throws {
+            let area = try XCTUnwrap(sidebar.hitAreas.first { region($0.region) })
+            let point = sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil)
+            sidebar.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            )))
+        }
+        let plus = try XCTUnwrap(sidebar.featurePlusViews["f1"])
+        XCTAssertFalse(plus.isCardHovered)
+        try move { if case .featureFold("f1") = $0 { true } else { false } }
+        XCTAssertTrue(plus.isCardHovered, "over its row")
+        XCTAssertFalse(plus.isHovered)
+        try move { if case .planCompose("f1") = $0 { true } else { false } }
+        XCTAssertTrue(plus.isCardHovered)
+        XCTAssertTrue(plus.isHovered, "under the pointer")
+    }
+
+    /// A to-do lists its steps under it; its box and its steps check by a click or VoiceOver's press, as the user's step
+    /// in a task's list does. A feature row's "+" writes a to-do at its end, unfolding it.
+    func testAToDosStepsShowAndCheckAndAFeaturesPlusWritesInIt() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "p1", kind: .step, title: "Ask for the quote", by: .user, at: 1, isForUser: true), to: .under("t1"))
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("Ask for the quote"))
+        var checked: [String] = []
+        sidebar.onCheckPlanLine = { checked.append($0) }
+        let buttons = sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarSectionToggleView }
+        for label in ["Check “Reply to the printer”", "Check “Ask for the quote”"] {
+            XCTAssertTrue(try XCTUnwrap(buttons.first { $0.accessibilityLabel() == label }, label).accessibilityPerformPress())
+        }
+        XCTAssertEqual(checked, ["t1", "p1"])
+        XCTAssertTrue(sidebar.hitAreas.contains { if case .planCheck("p1") = $0.region { true } else { false } }, "a click too")
+
+        let steps = SidebarPlanRowRenderer.stepViews(
+            [SidebarPlanStep(title: "Pick the delimiter", isDone: false, isForUser: true, id: "u1")], x: 0, maxX: 240, top: 100, agentWorks: true,
+            onCheck: { checked.append($0) }
+        )
+        let step = try XCTUnwrap(steps.views.compactMap { $0 as? SidebarSectionToggleView }.first)
+        XCTAssertEqual(step.accessibilityLabel(), "Check “Pick the delimiter”")
+        XCTAssertTrue(step.accessibilityPerformPress())
+        XCTAssertEqual(checked.last, "u1")
+        XCTAssertTrue(steps.hitAreas.contains { if case .planCheck("u1") = $0.region { true } else { false } })
+
+        sidebar.toggleFeature("f1")
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        XCTAssertTrue(try XCTUnwrap(sidebar.featurePlusViews["f1"]).accessibilityPerformPress())
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo, featureID: "f1"))
+        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "unfolded to write in it")
+    }
+
+    /// A to-do, a Lead line, a planned session and their steps take a right-click, as a feature's row does: Make It a
+    /// Task… on a to-do, a Lead line or a step (a planned session has its Start), Delete on all.
+    func testALinesMenuMakesItATaskOrDeletesIt() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "p1", kind: .step, title: "Ask for the quote", by: .user, at: 1, isForUser: true), to: .under("t1"))
+        try plan.add(Plan.Line(id: "s9", kind: .session, title: "Embed the fonts", by: .lead, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "p2", kind: .step, title: "Find the number", by: .user, at: 1, isForUser: true), to: .under("t1"))
+        try plan.check("p2", by: .user, at: 2)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = sidebar
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        sidebar.layoutSubtreeIfNeeded()
+        var started: [String] = []
+        var deleted: [String] = []
+        sidebar.onStartTaskFromLine = { started.append($0) }
+        sidebar.onDeletePlanLine = { deleted.append($0) }
+        func items(at region: (SidebarHitRegion) -> Bool) throws -> [String] {
+            let area = try XCTUnwrap(sidebar.hitAreas.first { region($0.region) })
+            let point = sidebar.contentDocumentView.convert(NSPoint(x: area.frame.midX, y: area.frame.midY), to: nil)
+            let click = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            return try XCTUnwrap(sidebar.menu(for: click)).items.map(\.title)
+        }
+        for id in ["t1", "p1", "l2"] {
+            XCTAssertEqual(try items { if case .planLine(id) = $0 { true } else { false } }, ["Make It a Task…", "Delete"], id)
+        }
+        XCTAssertEqual(try items { if case .planLine("s9") = $0 { true } else { false } }, ["Delete"])
+        XCTAssertEqual(try items { if case .planStart("s9") = $0 { true } else { false } }, ["Delete"], "on its Start too")
+        XCTAssertEqual(try items { if case .planCheck("t1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "on its box too")
+        XCTAssertEqual(try items { if case .planLine("p2") = $0 { true } else { false } }, ["Delete"], "a checked step takes no task")
+        XCTAssertEqual(try items { if case .featureFold("f1") = $0 { true } else { false } }, ["Delete"])
+        let menu = try XCTUnwrap(sidebar.planLineMenu("t1"))
+        menu.performActionForItem(at: 0)
+        menu.performActionForItem(at: 1)
+        XCTAssertEqual(started, ["t1"])
+        XCTAssertEqual(deleted, ["t1"])
+
+        var selected = WorkspaceInfo(
+            id: "checkout", index: 1, title: "Checkout", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
+            focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: true, columns: [],
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        selected.planSteps = [SidebarPlanStep(title: "Check the render", isDone: false, isForUser: true, id: "u1")]
+        sidebar.update(profiles: [], workspaces: rows.map { $0.id == "checkout" ? selected : $0 })
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(try items { if case .planCheck("u1") = $0 { true } else { false } }, ["Make It a Task…", "Delete"], "a task's own step keeps its task's menu")
+    }
+
+    /// Delete names what goes with the line besides it: the Lead's proposals under it, the sessions waiting for it.
+    func testDeleteNamesWhatGoesWithTheLine() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
+        try plan.propose(Plan.Line(id: "q", kind: .step, title: "Ask for the quote", by: .lead, at: 1), to: .under("t"))
+        try plan.add(Plan.Line(id: "s", kind: .session, title: "Print the flyers", by: .lead, at: 1, after: "t"), to: .top)
+        let taken = try XCTUnwrap(plan.removal(of: "t"))
+        XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
+    }
+
     /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the
     /// user's step in a session under a to-do. Without a Lead row, the Lead's lines end Tasks.
     func testAFoldedFeatureCountsWhatWaitsAtAnyDepthAndLeadLinesStayWithoutALead() throws {
@@ -88,7 +437,7 @@ final class SidebarPlanTests: XCTestCase {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
         var started: [String] = []
-        sidebar.onStartPlanned = { started.append($0) }
+        sidebar.onStartTaskFromLine = { started.append($0) }
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
         XCTAssertTrue(labels(sidebar).map(\.text).contains("After “Choose the offers” · "))

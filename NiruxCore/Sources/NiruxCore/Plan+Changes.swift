@@ -71,7 +71,8 @@ extension Plan {
         lines[path: path].checkedAt = isChecked ? line.checkedAt ?? time : nil
     }
 
-    /// Turns a to-do, a Lead line, a step or a planned session into the session of `workspaceID`, in its place.
+    /// Turns a to-do, a Lead line, a step or a planned session into the session of `workspaceID`, in its place. A
+    /// to-do's steps were the user's own: its agent takes them.
     public mutating func link(_ id: String, toWorkspace workspaceID: String, by author: Author) throws {
         guard let path = lines.path(to: id) else { throw Refusal.noLine(id) }
         var line = lines[path: path]
@@ -81,6 +82,13 @@ extension Plan {
         guard Self.may(author, .link, line, under: parent) else { throw Refusal.notAllowed(.link) }
         if let linked = line.workspaceID { throw Refusal.linked(linked) }
         guard !carries(workspaceID) else { throw Refusal.linked(workspaceID) }
+        if line.kind == .todo {
+            line.children = line.children.map { child in
+                var child = child
+                if child.kind == .step { child.isForUser = false }
+                return child
+            }
+        }
         line.kind = .session
         line.workspaceID = workspaceID
         line.isForUser = false
@@ -94,6 +102,16 @@ extension Plan {
         guard let id = line(ofWorkspace: workspaceID)?.id, let path = lines.path(to: id) else { throw Refusal.noLine(workspaceID) }
         guard Self.may(author, .link, lines[path: path], under: parent(at: path)) else { throw Refusal.notAllowed(.link) }
         lines[path: path].workspaceID = nil
+    }
+
+    /// What `remove` takes with a line besides itself: the lines it holds, the Lead's proposals placed under them,
+    /// and the lines that wait for them, which wait for the user's go instead.
+    public func removal(of id: String) -> (under: [Line], proposals: [Proposal], waiting: [Line])? {
+        guard let line = line(id) else { return nil }
+        let gone = Set(([line] + line.descendants).map(\.id))
+        let proposals = proposals.filter { if case .under(let parent) = $0.place { gone.contains(parent) } else { false } }
+        let waiting = lines.flattened.filter { $0.after.map(gone.contains) == true && !gone.contains($0.id) }
+        return (line.descendants, proposals, waiting)
     }
 
     /// Removes a line with what it holds and the proposals placed under them; what waited for them waits for the

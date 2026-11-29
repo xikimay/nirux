@@ -37,6 +37,9 @@ extension SidebarView {
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
         case .newTask:
             newTaskButton?.isHovered = on
+        case .feature(let id, let onPlus):
+            featurePlusViews[id]?.isCardHovered = on
+            featurePlusViews[id]?.isHovered = on && onPlus
         case .menuBadge(let workspaceIndex):
             menuBadgeViews[workspaceIndex]?.isHovered = on
         case .columnRow(let workspaceIndex, let columnIndex):
@@ -52,6 +55,8 @@ extension SidebarView {
         switch region {
         case .spacePicker: return .spacePicker
         case .newTask: return .newTask
+        case .featureFold(let id): return .feature(id, onPlus: false)
+        case .planCompose(let id): return .feature(id, onPlus: true)
         case .archivedToggle: return .archivedToggle
         case .board: return .board
         case .history: return .history
@@ -94,8 +99,10 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .archivedToggle, .board, .history:
+        case .spacePicker, .newTask, .archivedToggle, .board, .history, .featureFold, .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
+        case .planCheck:
+            setHoverTarget(cardIndex(at: point).map { .workspaceCard($0) })
         case .workspace(let workspaceIndex):
             setHoverTarget(.workspaceCard(workspaceIndex))
         case .workspaceMenu(let workspaceIndex):
@@ -114,7 +121,7 @@ extension SidebarView {
             setHoverTarget(.workspaceCard(workspaceIndex))
         case .link:
             if let card = cardIndex(at: point) { setHoverTarget(.workspaceCard(card)) }
-        case .catchUp, .inert, .featureFold, .planStart:
+        case .catchUp, .inert, .planStart, .planLine:
             setHoverTarget(nil)
         }
     }

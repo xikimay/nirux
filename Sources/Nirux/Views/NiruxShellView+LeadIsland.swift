@@ -75,8 +75,8 @@ extension NiruxShellView {
             }.starting
             guard case .start(let id) = action else { return .done }
             if starting.contains(where: { $0.id == id }) { return .starting }
-            guard let reason = startPlannedSession(id, inSpace: spaceID) else { return .starting }
-            return .refused("“\(store.load().plan.line(id)?.title ?? id)” is in the plan, planned: \(reason)")
+            guard let reason = startTask(fromPlanLine: id, inSpace: spaceID) else { return .starting }
+            return .refused("“\(store.load().plan.line(id)?.title ?? id)” is in the plan, not started: \(reason)")
         } catch {
             NSLog("[Plan] \(action) was refused: \(error)")
             let plan = store.load().plan

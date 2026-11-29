@@ -224,7 +224,7 @@ final class NiruxShellView: NSView {
     /// A Lead's tasks waiting to be proposed in the New sheet, one sheet at
     /// a time, and the timer that shows the next once no sheet is up.
     var pendingLeadProposals: [LeadProposal] = []
-    /// The planned sessions whose task is being made: none starts twice.
+    /// The day plan's lines whose task is being made: none starts twice.
     var startingPlanLines: Set<PlannedLine> = []
     /// The Lead island's panel, kept so that a second press closes it and it follows the plan.
     var leadIslandPopover: NSPopover?
@@ -477,9 +477,22 @@ final class NiruxShellView: NSView {
         sidebar.onCreateProfile = { [weak self] in self?.showNewSpacePanel() }
         sidebar.onShowSpaceSettings = { [weak self] profileID in self?.showSpaceSettings(profileID: profileID) }
         sidebar.onNewWorkspace = { [weak self] in self?.showNewPanel() }
-        sidebar.onStartPlanned = { [weak self] id in
+        sidebar.onAddPlanLine = { [weak self] composer, title in
+            guard let self else { return nil }
+            return addPlanLine(composer, title: title, inSpace: composer.spaceID ?? activeProfileID)
+        }
+        sidebar.onPlanFieldEnded = { [weak self] in self?.focusActiveTerminal(in: self?.window) }
+        sidebar.onCheckPlanLine = { [weak self] id in
             guard let self else { return }
-            if let reason = self.startPlannedSession(id, inSpace: self.activeProfileID) { self.showTransientHint(reason) }
+            checkPlanLine(id, inSpace: activeProfileID)
+        }
+        sidebar.onStartTaskFromLine = { [weak self] id in
+            guard let self else { return }
+            if let reason = startTask(fromPlanLine: id, inSpace: activeProfileID) { showTransientHint(reason) }
+        }
+        sidebar.onDeletePlanLine = { [weak self] id in
+            guard let self else { return }
+            deletePlanLine(id, inSpace: activeProfileID)
         }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
@@ -1354,6 +1367,8 @@ extension NiruxShellView {
         // leaves them to the workspace it goes to, which shows under it.
         if let spacePlan, !spacePlan.isDiving { return true }
         if NSApp.keyWindow is NSPanel { return true }
+        // A line written into the day plan in the sidebar.
+        if let editor = window?.firstResponder as? NSTextView, (editor.delegate as AnyObject?) === sidebar.planField { return true }
         if let body = sidebar.taskPreview.pinnedBody, let responder = window?.firstResponder as? NSView,
            responder.isDescendant(of: body) { return true }
         // A popover hanging from the window has the keyboard (the Mission
