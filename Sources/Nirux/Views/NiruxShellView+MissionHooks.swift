@@ -14,10 +14,20 @@ extension NiruxShellView {
         _ delivery: MissionStore.AcceptedEvent, in column: ColumnState, foreground: ForegroundProcess?,
         places: [String: MissionLetterPlace], now: TimeInterval, enabled: Bool, text: () -> String?
     ) -> Bool {
+        leaveToHook(
+            delivery.event.id, sentTo: delivery.event.kind == .instruction ? delivery.event.childSessionID : nil, in: column,
+            foreground: foreground, places: places, now: now, enabled: enabled, text: text
+        )
+    }
+
+    /// The same for the message `id` (a Lead notice's `waitID` too), which
+    /// only the conversation `sentTo` takes, if set.
+    func leaveToHook(
+        _ id: String, sentTo: String?, in column: ColumnState, foreground: ForegroundProcess?,
+        places: [String: MissionLetterPlace], now: TimeInterval, enabled: Bool, text: () -> String?
+    ) -> Bool {
         let mailbox = MissionWaitHook.mailbox
-        let id = delivery.event.id
         let recipient = foreground?.agent == .claude ? conversation(of: column, foreground: foreground) : nil
-        let sentTo = delivery.event.kind == .instruction ? delivery.event.childSessionID : nil
         var place = places[id]
         while true {
             let ended = place.map { place in
@@ -123,6 +133,7 @@ extension NiruxShellView {
         guard !read || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
         try? mailbox.forget(claim)
         missionWaits.handedToHooks[id] = nil
+        if read { pendingLeadNotices.removeAll { $0.waitID == id } }
         if !read { typeMissionMessages() }
     }
 

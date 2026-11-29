@@ -102,6 +102,48 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         return parent
     }
 
+    /// A notice of Nirux's own (a merge queue that ended) goes to the Lead's
+    /// waiter as a Mission message does, past a draft Nirux sees at its
+    /// prompt: a `!` command's Enter fires no hook that empties the box, so
+    /// typing waited all night of 2026-11-28. Kept until the model read it,
+    /// never typed, and not listed as waiting meanwhile.
+    func testALeadNoticeGoesToTheWaiterPastADraft() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let pty = try XCTUnwrap(parent.column.pty)
+            pty.sendRaw("!git worktree list\r")
+            XCTAssertEqual(pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()), .draft)
+            let waiter = try parent.mailbox.arm(parent.session)
+            // The task's question goes to the waiter first.
+            shell.typeMissionMessages()
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r finished: 1 merged.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+
+            let stalled = notice.queuedAt + NiruxShellView.missionMessageStallAge
+            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: stalled)
+            XCTAssertNil(shell.missionWaits.shown[parent.column.id], "the hook has it: nothing waits")
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session), "not withdrawn")
+
+            try parent.mailbox.noteRunning(parent.session, in: try XCTUnwrap(parent.claude).instance.pid)
+            try parent.mailbox.noteTranscript(parent.transcript.path, of: parent.session)
+            let letter = try XCTUnwrap(parent.mailbox.claim(parent.session, at: Date().timeIntervalSince1970).first { $0.id == notice.waitID })
+            XCTAssertEqual(letter.text, "[Nirux Mission] The merge queue of o/r finished: 1 merged.")
+            shell.typeLeadNotices()
+            XCTAssertEqual(shell.pendingLeadNotices, [notice], "kept until the model read it")
+            try parent.read(letter)
+            try parent.hook(.stop)
+            waitUntil("read") { shell.pendingLeadNotices.isEmpty }
+            XCTAssertNil(parent.mailbox.places()[notice.waitID])
+            XCTAssertFalse(standIn.input.contains("The merge queue"), "never typed")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// Posted while a waiter waits on the Lead's conversation, never typed;
     /// in its hands once a turn's end finds it read in the transcript.
     func testAQuestionTheWaiterTookCountsOnceTheModelReadIt() throws {
@@ -308,6 +350,26 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             harness.waitUntil("the question typed into its prompt") { parent.typed }
             XCTAssertNotNil(parent.deliveredAt)
             XCTAssertNil(parent.mailbox.places()[parent.question.id])
+        }
+    }
+
+    /// The same for a Lead notice, which the waiter left before it claimed.
+    func testALeadNoticeNoWaiterTookIsTypedAndLeavesNothingOwed() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            var waiter = try parent.mailbox.arm(parent.session)
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r stopped on #7 (checks).")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+            waiter = nil
+            XCTAssertNil(waiter)
+            shell.typeLeadNotices()
+            harness.waitUntil("the notice typed into its prompt") { standIn.input.contains("The merge queue of o/r stopped on #7") }
+            harness.waitUntil("nothing owed") { parent.mailbox.places()[notice.waitID] == nil }
         }
     }
 

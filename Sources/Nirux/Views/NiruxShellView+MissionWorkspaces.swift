@@ -718,9 +718,11 @@ extension NiruxShellView {
         AgyLaunch.resumedConversation(in: arguments)
     }
 
-    /// Types each Lead notice whose Lead's prompt is free; the others wait
-    /// for its next turn end, an hour at most. A Lead that is gone drops
-    /// its own.
+    /// Hands each Lead notice to its Lead's waiter hook, as Mission
+    /// messages go (a draft at the prompt holds none), or types it if the
+    /// prompt is free; the others wait for its next turn end, an hour at
+    /// most. One a hook has stays until the model read it. A Lead that is
+    /// gone drops its own.
     /// `seenAtPrompt` as `typeMissionMessages` takes it, and what became of
     /// it.
     @discardableResult
@@ -729,6 +731,8 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         let now = Date().timeIntervalSince1970
         var onSight: TypedOnSight?
+        lazy var places = MissionWaitHook.mailbox.places()
+        lazy var hooksOn = Self.currentClaudeMissionHook()
         let notices = pendingLeadNotices
         pendingLeadNotices.removeAll()
         for notice in notices {
@@ -757,6 +761,14 @@ extension NiruxShellView {
                 }
                 continue
             }
+            if agent == .claude, leaveToHook(
+                notice.waitID, sentTo: notice.forSessionID, in: column, foreground: process, places: places, now: now, enabled: hooksOn,
+                text: { notice.text }
+            ) {
+                pendingLeadNotices.append(notice)
+                if column.id == seenAtPrompt, onSight == nil { onSight = .typed }
+                continue
+            }
             let refusal = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot, seenByUser: column.id == seenAtPrompt, agent: agent)
             if column.id == seenAtPrompt, onSight == nil { onSight = .refused(refusal) }
             guard refusal == nil, let paste = TypedPromptSanitizer.bracketedPaste(for: notice.text) else {
@@ -766,7 +778,7 @@ extension NiruxShellView {
             let lead = MissionPromptText.quoted(workspace.title)
             typeMissionPrompt(paste, into: pty, keepingInFront: process.instance) { [weak self] typed in
                 guard let self else { return }
-                if typed == .left { self.pendingLeadNotices.append(notice) }
+                if typed == .left { self.pendingLeadNotices.append(notice) } else { self.letterTyped(notice.waitID) }
                 self.reportUnsent(typed, what: "a message", for: lead, telling: nil)
                 if typed == .sent, agent == .agy {
                     self.checkStarted(process.instance, in: pty, since: now) { shell in
