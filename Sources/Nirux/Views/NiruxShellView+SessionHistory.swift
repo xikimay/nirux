@@ -22,7 +22,7 @@ extension NiruxShellView {
                 $0.headlessAgent != .codex && resolution.column.boundCodexSessionID(of: $0.instance) == sessionID
                     ? $0 : nil
             }
-        case .agy, .gemini, .opencode:
+        case .agy, .grok, .gemini, .opencode:
             // Not in `SessionHistory.agents`.
             return
         }

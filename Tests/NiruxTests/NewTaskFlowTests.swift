@@ -157,6 +157,22 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    func testGrokBuildStartsFromTheNewTaskSheet() throws {
+        try UIFlowHarness.run { harness in
+            _ = try Self.anchoredSpace(harness)
+            let sheet = try openSheet(harness)
+            select("Grok Build", in: sheet.agentPopup)
+            describe("Check Grok handover", in: sheet)
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the Grok task launch") { !harness.agentLaunches.isEmpty }
+            let command = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(command.hasPrefix("command grok -- 'Read .grok-handover.md"), command)
+            let task = try XCTUnwrap(harness.shell.activeWorkspace)
+            let handover = try String(contentsOfFile: task.cwd + "/.grok-handover.md", encoding: .utf8)
+            XCTAssertTrue(handover.contains("Check Grok handover"))
+        }
+    }
+
     func testFolderNamingReadsTheSettingWhenStartIsClicked() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

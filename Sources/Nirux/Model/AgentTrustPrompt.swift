@@ -31,8 +31,8 @@ enum AgentTrustPrompt {
         ("Do you trust the files in this folder?", ["Yes, proceed", "No, exit"]),
         // Codex 0.16x.
         ("Trust this folder?", ["Codex can read, edit, and run files here"]),
-        // Codex before.
-        ("Do you trust the contents of this directory?", ["Yes, continue", "No, quit"])
+        // Earlier Codex versions and Grok Build.
+        ("Do you trust the contents of this directory?", ["Yes, continue", "No, quit", "Grok Build may run or modify contents"])
     ]
 
     /// The agent process it was seen in, and when (epoch seconds).

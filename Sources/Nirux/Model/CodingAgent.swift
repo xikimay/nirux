@@ -7,6 +7,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     case claude, codex
     /// Antigravity CLI, Google's successor to Gemini CLI.
     case agy
+    case grok
     case gemini, opencode
 
     /// What tells Nirux the agent's status.
@@ -29,6 +30,15 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
 
     static let launchable = allCases.filter(\.isLaunchable)
 
+    var receivesMissionMessages: Bool {
+        switch self {
+        case .claude, .codex, .agy: true
+        case .grok, .gemini, .opencode: false
+        }
+    }
+
+    static let leadAgents = launchable.filter(\.receivesMissionMessages)
+
     /// The launchable agent `rawValue` names.
     init?(launchable rawValue: String) {
         guard let agent = CodingAgent(rawValue: rawValue), agent.isLaunchable else { return nil }
@@ -38,7 +48,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     var statusSource: StatusSource {
         switch self {
         case .claude, .codex: .hooks
-        case .agy, .gemini, .opencode: .output
+        case .agy, .grok, .gemini, .opencode: .output
         }
     }
 
@@ -47,7 +57,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     var sendsHooks: Bool {
         switch self {
         case .claude, .codex, .agy: true
-        case .gemini, .opencode: false
+        case .grok, .gemini, .opencode: false
         }
     }
 
@@ -55,7 +65,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     /// the Agent menu and the palette (`AgentLaunch`).
     var isLaunchable: Bool {
         switch self {
-        case .claude, .codex, .agy: true
+        case .claude, .codex, .agy, .grok: true
         case .gemini, .opencode: false
         }
     }
@@ -63,7 +73,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     var folderTrust: FolderTrust {
         switch self {
         case .claude, .codex: .newFolder
-        case .agy: .everyFolder
+        case .agy, .grok: .everyFolder
         case .gemini, .opencode: .never
         }
     }
@@ -74,6 +84,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         case .claude: "Claude"
         case .codex: "Codex"
         case .agy: "Antigravity"
+        case .grok: "Grok"
         case .gemini: "Gemini"
         case .opencode: "OpenCode"
         }
@@ -85,6 +96,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .agy: "Antigravity"
+        case .grok: "Grok Build"
         case .gemini: "Gemini CLI"
         case .opencode: "OpenCode"
         }
@@ -96,7 +108,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .codex: "OpenAI Codex"
         case .agy: "Google’s Antigravity CLI"
-        case .claude, .gemini, .opencode: productName
+        case .claude, .grok, .gemini, .opencode: productName
         }
     }
 
@@ -106,6 +118,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         case .claude: "sparkles"
         case .codex: "brain.head.profile"
         case .agy: "atom"
+        case .grok: "bolt.circle"
         case .gemini: "sparkle"
         case .opencode: "curlybraces"
         }
@@ -116,7 +129,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .agy: "antigravity"
         case .codex: "codex"
-        case .claude, .gemini, .opencode: nil
+        case .claude, .grok, .gemini, .opencode: nil
         }
     }
 
@@ -125,7 +138,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .claude: "com.anthropic.claudefordesktop"
         case .codex: "com.openai.codex"
-        case .agy, .gemini, .opencode: nil
+        case .agy, .grok, .gemini, .opencode: nil
         }
     }
 
@@ -133,7 +146,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
     /// (`claude --resume <id>`, `codex resume <id>`, `agy --conversation <id>`).
     var resumeArgument: String? {
         switch self {
-        case .claude: "--resume"
+        case .claude, .grok: "--resume"
         case .codex: "resume"
         case .agy: "--conversation"
         case .gemini, .opencode: nil
@@ -145,6 +158,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
         switch self {
         case .claude: ["claude", "claude code"]
         case .codex: ["codex", "openai codex"]
+        case .grok: ["grok", "grok build"]
         case .agy, .gemini, .opencode: []
         }
     }
@@ -162,6 +176,7 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
             let arguments = arguments.dropFirst()
             return arguments.contains { ["-p", "--print", "--prompt"].contains($0) }
                 || arguments.first.map(Self.agySubcommands.contains) ?? false
+        case .grok: return GrokCLI.isUtility(arguments)
         case .gemini, .opencode:
             return false
         }

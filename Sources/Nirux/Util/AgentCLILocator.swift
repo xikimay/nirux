@@ -1,6 +1,6 @@
 import Foundation
 
-/// Tells whether `claude`, `codex` and `agy` are installed where a Nirux
+/// Finds the coding agents installed where a Nirux
 /// terminal would find them, for the first-launch checklist.
 ///
 /// Terminals start the login shell with `Shell.effectivePath`; its
@@ -19,7 +19,8 @@ enum AgentCLILocator {
         return AgentCLIAvailability(
             claudePath: executable(named: "claude", in: directories),
             codexPath: executable(named: "codex", in: directories),
-            agyPath: executable(named: "agy", in: directories)
+            agyPath: executable(named: "agy", in: directories),
+            grokPath: executable(named: "grok", in: directories)
         )
     }
 
@@ -48,6 +49,7 @@ enum AgentCLILocator {
         var directories = [
             "\(home)/.local/bin",  // Claude Code's native installer
             "\(home)/.claude/local",  // Claude Code's older local install (a shell alias)
+            "\(home)/.grok/bin",
             "\(home)/.npm-global/bin",
             "\(home)/.volta/bin",
             "\(home)/.bun/bin",

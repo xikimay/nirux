@@ -422,7 +422,7 @@ final class GitWorktreeValidationTests: XCTestCase {
         XCTAssertTrue(GitWorktree.ensureExcluded(HandoverFile.filenames, repoRoot: repo))
         XCTAssertEqual(
             try String(contentsOfFile: exclude, encoding: .utf8),
-            "# mine\n.claude-handover.md\n# Nirux handovers\n.codex-handover.md\n.agy-handover.md\n"
+            "# mine\n.claude-handover.md\n# Nirux handovers\n.codex-handover.md\n.agy-handover.md\n.grok-handover.md\n"
         )
         // In a folder of the worktree too, where a project's task starts.
         try FileManager.default.createDirectory(atPath: linked + "/sub", withIntermediateDirectories: true)

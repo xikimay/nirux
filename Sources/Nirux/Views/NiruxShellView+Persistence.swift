@@ -154,6 +154,7 @@ extension NiruxShellView {
     private struct ClaimedSessionIDs {
         var claude = Set<String>()
         var codex = Set<String>()
+        var grok = Set<String>()
         var agy = Set<String>()
         var agyContinueCwds = Set<String>()
     }
@@ -189,6 +190,9 @@ extension NiruxShellView {
                 .codex(resume: resumeTarget, mode: persistedColumn.codexLaunchMode, model: persistedColumn.agentModel),
                 restoring: persistedColumn, in: workspace
             )
+        case .grok:
+            let target = Self.agentRestoreTarget(sessionID: persistedColumn.grokSessionID?.lowercased(), claimedSessionIDs: &claimedSessionIDs.grok)
+            addDeferredAgentColumn(.grok(resume: target, model: persistedColumn.agentModel), restoring: persistedColumn, in: workspace)
         case .agy:
             let effectiveCwd = Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd
             let resumeTarget = Self.agyRestoreTarget(
@@ -514,6 +518,8 @@ extension NiruxShellView {
             case .codex?:
                 kind = .codex; webURL = nil
                 codexMode = CodexLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
+            case .grok? where foregroundProcess.interactiveAgent == .grok:
+                kind = .grok; webURL = nil
             case .agy? where foregroundProcess.interactiveAgent == .agy:
                 kind = .agy; webURL = nil
                 agyMode = AgyLaunchMode.detect(arguments: foregroundProcess.arguments) ?? .default
@@ -532,7 +538,7 @@ extension NiruxShellView {
             }
         }
         // What the column says next launch, until its agent resumes.
-        let isAgent = [.claudeCode, .codex, .agy].contains(kind)
+        let isAgent = [.claudeCode, .codex, .agy, .grok].contains(kind)
         return PersistedColumn(
             widthPreset: Double(col.widthFraction),
             cwd: col.editorColumn?.workspaceCwd ?? col.pty?.childCwd ?? workspace.cwd,
@@ -551,6 +557,7 @@ extension NiruxShellView {
             claudeSessionID: claudeRestore?.sessionID,
             claudeSessionIsUnprompted: claudeRestore == .fresh ? true : nil,
             agySessionID: kind == .agy ? col.persistedAgySessionID(foregroundProcess: foregroundProcess) : nil,
+            grokSessionID: kind == .grok ? foregroundProcess.flatMap(GrokCLI.sessionID) : nil,
             agentUUID: col.agentUUID,
             lastAgentTitle: isAgent ? DeferredAgentLaunch.sessionTitle(fromTerminalTitle: col.terminalTitle) : nil,
             lastAgentStatus: isAgent ? col.pty.map { PersistedAgentStatus($0.cachedAgentState) } : nil

@@ -158,6 +158,14 @@ extension NiruxShellView {
         return parts.joined(separator: " ")
     }
 
+    static func grokCommand(resume: AgentResumeTarget? = nil, model: String? = nil, handoverPrompt: String? = nil) -> String {
+        var parts = ["command", "grok"]
+        if case .session(let id) = resume { parts += ["--resume", Self.shellQuotedArgument(id)] }
+        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let handoverPrompt { parts += ["--", Self.shellQuotedArgument(handoverPrompt)] }
+        return parts.joined(separator: " ")
+    }
+
     static func currentAgyLaunchMode() -> AgyLaunchMode {
         Persistence.load()?.settings?.agyLaunchMode ?? .auto
     }
@@ -255,6 +263,8 @@ extension NiruxShellView {
                 briefFile: codexInstructionsFile(for: workspace, launchDirectory: launchDirectory, resumes: resume != nil),
                 handoverPrompt: handoverPrompt
             )
+        case .grok(let resume, let model):
+            return Self.grokCommand(resume: resume, model: model, handoverPrompt: handoverPrompt)
         case .agy(let resume, let mode, let model):
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())

@@ -104,7 +104,7 @@ extension NiruxShellView {
     /// a restored column will resume; the one an agent died on mid-turn.
     static func agentSessionHolders(in workspaces: [WorkspaceState], snapshot: ProcessSnapshot) -> [AgentSessionHolder] {
         // The agents whose launch line names the session it resumes.
-        let agentNames = Set([CodingAgent.claude, .codex, .agy].map(\.rawValue))
+        let agentNames = Set(CodingAgent.launchable.map(\.rawValue))
         return workspaces.flatMap { workspace in
             workspace.columns.map { column in
                 var holder = AgentSessionHolder(workspaceID: workspace.id, columnID: column.id)
@@ -116,7 +116,7 @@ extension NiruxShellView {
                 let confirmed = foreground.map {
                     [
                         column.confirmedClaudeSessionID(foregroundProcess: $0), column.boundCodexSessionID(of: $0.instance),
-                        column.boundAgySessionID(of: $0.instance)
+                        column.boundAgySessionID(of: $0.instance), GrokCLI.sessionID(of: $0)
                     ].compactMap { $0 }
                 } ?? []
                 if confirmed.isEmpty {
@@ -305,6 +305,7 @@ extension NiruxShellView {
         case .claude: column.prepareClaudeResume(sessionID: sessionID)
         case .codex: column.prepareCodexResume(sessionID: sessionID)
         case .agy: column.prepareAgyResume(sessionID: sessionID)
+        case .grok: break
         }
     }
 

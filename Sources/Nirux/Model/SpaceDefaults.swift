@@ -13,7 +13,7 @@ struct SpaceDefaults: Equatable, Sendable {
     /// workspace stays a shell whatever it says.
     var agent: CodingAgent?
     var leadAgent: CodingAgent?
-    var preferredLeadAgent: CodingAgent { leadAgent ?? .claude }
+    var preferredLeadAgent: CodingAgent { leadAgent.flatMap { CodingAgent.leadAgents.contains($0) ? $0 : nil } ?? .claude }
 
     /// Nil: Settings' mode.
     var claudeLaunchMode: ClaudeLaunchMode?

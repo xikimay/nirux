@@ -9,6 +9,7 @@ final class TaskResumeFlowTests: XCTestCase {
             switch choice.agent {
             case .claude: return NiruxShellView.claudeCommand(mode: .default, model: choice.model, handoverPrompt: prompt)
             case .codex: return NiruxShellView.codexCommand(mode: .default, model: choice.model, handoverPrompt: prompt)
+            case .grok: return NiruxShellView.grokCommand(model: choice.model, handoverPrompt: prompt)
             case .agy: return NiruxShellView.agyCommand(model: choice.model, handoverPrompt: prompt)
             default: throw XCTSkip("This CLI cannot launch a task")
             }

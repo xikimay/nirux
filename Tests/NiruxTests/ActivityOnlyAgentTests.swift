@@ -87,7 +87,7 @@ final class ActivityOnlyAgentTests: XCTestCase {
     /// output-activity cycle, where an unrecognized process (`node`) stays
     /// idle.
     func testActivityOnlyAgentsFollowTheFallbackCycle() {
-        for name in ["gemini", "opencode", "agy"] {
+        for name in ["gemini", "opencode", "agy", "grok"] {
             machine = AgentStatusMachine()
             XCTAssertEqual(machine.tick(fgName: name, isUserFocused: false, now: t0), .idle, name)
             machine.noteUserInput(now: t0 + 5)

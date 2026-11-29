@@ -569,7 +569,7 @@ extension ProcessInstance {
     static func hookEmitter(for agent: CodingAgent) -> ProcessInstance? {
         switch agent {
         case .codex: return running(pid: getppid())
-        case .claude, .agy, .gemini, .opencode: return firstNonShellAncestor(from: getppid())
+        case .claude, .agy, .grok, .gemini, .opencode: return firstNonShellAncestor(from: getppid())
         }
     }
 

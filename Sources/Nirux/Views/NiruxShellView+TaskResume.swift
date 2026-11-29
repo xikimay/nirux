@@ -8,7 +8,7 @@ extension NiruxShellView {
             else { return nil }
             return terminals.first { $0.agentUUID == mission.childAgentUUID }
         }
-        let agents = terminals.filter { $0.missionAgent(snapshot: snapshot) != nil }
+        let agents = terminals.filter { $0.runningOrDeferredAgent(snapshot: snapshot)?.isLaunchable == true }
         if agents.count == 1 { return agents.first }
         return terminals.count == 1 ? terminals.first : nil
     }
@@ -16,7 +16,7 @@ extension NiruxShellView {
     func showResumeTask(_ task: WorkspaceState) {
         let snapshot = ProcessSnapshot()
         _ = MissionStore.shared.ensureLoaded()
-        let current = taskWorker(task, snapshot: snapshot)?.missionAgent(snapshot: snapshot)
+        let current = taskWorker(task, snapshot: snapshot)?.runningOrDeferredAgent(snapshot: snapshot)
         let agents = CodingAgent.launchable.filter { $0 != current }
         let picker = NSPopUpButton(frame: .zero, pullsDown: false)
         picker.addItems(withTitles: agents.map(\.productName))
@@ -33,7 +33,7 @@ extension NiruxShellView {
         let alert = NSAlert()
         alert.messageText = "Resume “\(task.title)” with another CLI?"
         alert.informativeText = "The current worker ends. Its replacement gets the handover in the same terminal. "
-            + "The previous conversation stays in Session History."
+            + (current == .grok ? "Use /resume in Grok Build to reopen its conversation." : "The previous conversation stays in Session History.")
         alert.accessoryView = fields
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Resume")
@@ -64,7 +64,7 @@ extension NiruxShellView {
             return answer("The terminal is starting. Try again once it opens.", true)
         }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
-        let current = column.missionAgent(snapshot: snapshot)
+        let current = column.runningOrDeferredAgent(snapshot: snapshot)
         if let refusal = Self.taskSwitchRefusal(
             current: current, choice: choice.agent, awaitingResume: column.isAwaitingResume, freshStart: freshStart
         ) {
@@ -73,7 +73,7 @@ extension NiruxShellView {
         guard !snapshot.isEmpty || column.isAwaitingResume || pty.hasExited else {
             return answer("Nirux couldn’t read the terminal’s running processes. Try again.", true)
         }
-        if let foreground, foreground.instance.pid != pty.shellPID, current == nil {
+        if let foreground, foreground.instance.pid != pty.shellPID, current?.isLaunchable != true {
             return answer("The worker terminal runs \(foreground.name). Finish it before switching CLI.", true)
         }
 
@@ -167,7 +167,7 @@ extension NiruxShellView {
         guard !task.isClosing, workspaces.contains(where: { $0 === task }), task.columns.contains(where: { $0 === column && !$0.isClosing })
         else { return answer("The task’s terminal closed during the switch.", true) }
         let snapshot = ProcessSnapshot()
-        if column.missionAgent(snapshot: snapshot) == choice.agent {
+        if column.runningOrDeferredAgent(snapshot: snapshot) == choice.agent {
             saveState(snapshot: snapshot)
             updateSidebar()
             return answer("Resumed “\(task.title)” with \(choice.agent.rawValue)\(choice.model.map { " (\($0))" } ?? "").", false)
