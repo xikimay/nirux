@@ -53,7 +53,8 @@ struct SidebarPlanDrop: Equatable {
     /// The places `item` can go among `rows` (Tasks as built, top down), its own left out, and the frame of what drags
     /// with it.
     static func drops(
-        for item: SidebarPlanDrag.Item, among rows: [(row: SidebarView.PlanRow, frame: NSRect)], plan: Plan
+        for item: SidebarPlanDrag.Item, among rows: [(row: SidebarView.PlanRow, frame: NSRect)], plan: Plan,
+        underLead leadLines: [(id: String, frame: NSRect)]
     ) -> (drops: [SidebarPlanDrop], frame: NSRect?) {
         struct Block { var place: Place; var id: String; var frame: NSRect }
         var blocks: [Block] = []
@@ -96,6 +97,22 @@ struct SidebarPlanDrop: Equatable {
                 continue
             }
         }
+        var drops: [SidebarPlanDrop] = []
+        if case .line(let id) = item, let first = leadLines.first, plan.line(id)?.kind == .lead,
+           let firstIndex = plan.lines.firstIndex(where: { $0.id == first.id }) {
+            // Other root lines can precede or separate the visible Lead lines.
+            let ownIndex = plan.lines.firstIndex { $0.id == id }
+            let previous = ownIndex.flatMap { plan.lines[..<$0].last?.id }
+            func offer(after: String?, y: CGFloat) {
+                guard after != id, ownIndex == nil || after != previous else { return }
+                drops.append(SidebarPlanDrop(place: .top, after: after, y: y, x: SidebarExpandedMetrics.workspaceInsetX))
+            }
+            offer(after: plan.lines[..<firstIndex].last?.id, y: first.frame.maxY + gap)
+            for line in leadLines {
+                if line.id == id { itemFrame = line.frame }
+                offer(after: line.id, y: line.frame.minY - gap)
+            }
+        }
         // A place with nothing in it yet takes its lines where it would start.
         let end = (rows.last?.frame.minY ?? 0) - gap
         if !firsts.contains(where: { $0.place == .tasks }) {
@@ -116,7 +133,6 @@ struct SidebarPlanDrop: Equatable {
             case (.line, .tasks), (.task, .top): false
             }
         }
-        var drops: [SidebarPlanDrop] = []
         for (place, y) in firsts where offered(place) {
             let x = SidebarExpandedMetrics.workspaceInsetX + (place == .tasks || place == .top ? 0 : SidebarExpandedMetrics.nestIndent)
             let placed = blocks.filter { $0.place == place }
@@ -155,7 +171,7 @@ extension SidebarView {
     /// or the task to the place the line shows; a press that doesn't drag clicks the task's row.
     func trackPlanDrag(_ item: SidebarPlanDrag.Item, title: String, area: SidebarHitArea, startPoint: NSPoint) {
         guard let window, let plan else { return deliverPlanDrop(SidebarPlanDrag(item: item, title: title, frame: area.frame, drops: [], startPoint: startPoint)) }
-        let measured = SidebarPlanDrop.drops(for: item, among: builtTaskRows, plan: plan)
+        let measured = SidebarPlanDrop.drops(for: item, among: builtTaskRows, plan: plan, underLead: builtLeadLines)
         var drag = SidebarPlanDrag(item: item, title: title, frame: measured.frame ?? area.frame, drops: measured.drops, startPoint: startPoint)
         planDrag = drag
         HeldPress(window: window, holds: rowPressHolds).follow(

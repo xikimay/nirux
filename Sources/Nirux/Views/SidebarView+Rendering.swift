@@ -65,8 +65,12 @@ extension SidebarView {
         }
         yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         if !leadInfos.isEmpty {
-            yOffset = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset)).bottomY + SidebarExpandedMetrics.workspaceGap
-            yOffset -= SidebarExpandedMetrics.leadGap
+            let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
+            builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
+                guard case .plan(.line(let line, _)) = row else { return nil }
+                return (line.id, frame)
+            }
+            yOffset = lead.bottomY + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
         }
         yOffset = buildTasksHeader(top: yOffset)
         if let catchUp {
@@ -243,6 +247,7 @@ extension SidebarView {
         lastRebuildAt = clock()
         expandedViews.forEach { $0.removeFromSuperview() }
         expandedViews.removeAll()
+        builtLeadLines.removeAll()
         featurePlusViews.removeAll()
         // The field stays while it shows: its keyboard with it.
         if shownComposer == nil { planField.removeFromSuperview() }

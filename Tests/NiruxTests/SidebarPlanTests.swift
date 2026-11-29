@@ -405,12 +405,12 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
         let places = { (item: SidebarPlanDrag.Item) in
-            SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan).drops.map { "\($0.place) \($0.after ?? "first")" }
+            SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines).drops.map { "\($0.place) \($0.after ?? "first")" }
         }
         XCTAssertEqual(places(.line("t1")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1"], "its own place has no other slot")
-        XCTAssertEqual(places(.line("l1")), ["feature(\"f1\") first", "top first", "top t1"])
+        XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "feature(\"f1\") first", "top first", "top t1"])
         XCTAssertEqual(places(.task(workspaceID: "checkout")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"])
-        let drops = SidebarPlanDrop.drops(for: .line("t1"), among: sidebar.builtTaskRows, plan: plan)
+        let drops = SidebarPlanDrop.drops(for: .line("t1"), among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines)
         XCTAssertEqual(drops.drops.map(\.y), drops.drops.map(\.y).sorted(by: >), "top down")
         XCTAssertGreaterThan(drops.drops[0].x, SidebarExpandedMetrics.workspaceInsetX, "in a feature: indented")
     }
@@ -461,7 +461,7 @@ final class SidebarPlanTests: XCTestCase {
             NSApp.postEvent(try event(.leftMouseUp, at: to), atStart: false)
             sidebar.mouseDown(with: try event(.leftMouseDown, at: from))
         }
-        let drops = { (item: SidebarPlanDrag.Item) in SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan).drops }
+        let drops = { (item: SidebarPlanDrag.Item) in SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines).drops }
         let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
         try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: afterRenders.y)
         XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
@@ -486,6 +486,31 @@ final class SidebarPlanTests: XCTestCase {
         moved = false
         try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y, x: left)
         XCTAssertEqual(reordered.count, 1, "its line couldn't leave: no reorder either")
+
+        var ordered = plan
+        try ordered.add(.init(id: "between", kind: .todo, title: "Choose paper", by: .user, at: 1), to: .top)
+        try ordered.add(.init(id: "l3", kind: .lead, title: "Review the proof", by: .lead, at: 1), to: .top)
+        try ordered.add(.init(id: "step", kind: .step, title: "Check the cover", by: .lead, at: 1), to: .under("l3"))
+        sidebar.plan = ordered
+        sidebar.renderNow()
+        sidebar.onMovePlanItem = { [weak sidebar] item, place, after in
+            guard case .line(let id) = item else { return false }
+            do {
+                try ordered.move(id, to: place, after: after, by: .user, at: 2)
+                sidebar?.plan = ordered
+                return true
+            } catch {
+                XCTFail("Lead line drop refused: \(error)")
+                return false
+            }
+        }
+        let gap = SidebarExpandedMetrics.workspaceGap / 2
+        let step = try XCTUnwrap(sidebar.hitAreas.first { if case .planLine("step") = $0.region { true } else { false } })
+        try drag({ if case .planLine("l2") = $0 { true } else { false } }, to: step.frame.minY - gap)
+        XCTAssertEqual(ordered.lines.map(\.id), ["f1", "t1", "between", "l3", "l2"])
+        let firstLead = try XCTUnwrap(sidebar.hitAreas.first { if case .planLine("l3") = $0.region { true } else { false } })
+        try drag({ if case .planLine("l2") = $0 { true } else { false } }, to: firstLead.frame.maxY + gap)
+        XCTAssertEqual(ordered.lines.map(\.id), ["f1", "t1", "between", "l2", "l3"])
 
         var archived = row("old", index: 9)
         archived = WorkspaceInfo(

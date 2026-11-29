@@ -277,6 +277,7 @@ final class SidebarView: NSView {
     var isDraggingRow: Bool { workspaceDrag != nil || planDrag != nil }
     /// The rows of Tasks as last built, top down, with their frames: what a drag in the day plan measures.
     var builtTaskRows: [(row: PlanRow, frame: NSRect)] = []
+    var builtLeadLines: [(id: String, frame: NSRect)] = []
     var dragGhostView: NSView?
     var dragDimView: NSView?
     var dragInsertionView: NSView?
