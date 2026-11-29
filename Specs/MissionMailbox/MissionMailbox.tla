@@ -11,7 +11,8 @@
 \* Nirux's pass (typeMissionMessages, leaveToHook) posts it to the session's
 \* mailbox while a waiter hook is armed, takes it back and types it when none
 \* is, and settles a hook's claim once the session's transcript shows the
-\* model read it (checkClaim, settle). The waiter claims and prints it; the
+\* model read it (checkClaim, settle; a failed record keeps the claim and
+\* tries again, recordLater). The waiter claims and prints it; the
 \* session can end and be resumed; Nirux can quit or crash, which ends the
 \* session (its terminals go), and settles the mailbox at launch.
 \*
@@ -34,7 +35,8 @@ CONSTANTS
     CrashInTypingWindow, \* a crash between a typed Enter and its record
     SlowRead,            \* the model reads a letter while a transcript read is in flight
     StoreCanFail,        \* missions.json can't be written
-    SweepDropsOldClaims  \* a claim is a day old at launch
+    SweepDropsOldClaims, \* before #963: the launch sweep drops a day-old claim
+    ForgetsUnrecorded    \* before #963: settle forgets a claim whose record failed
 
 VARIABLES
     place,      \* "none", "waiting", "claimed", "owed"
@@ -54,10 +56,11 @@ VARIABLES
     printed,    \* the waiter printed it: claude gives it to the model
     transcript, \* the model read it from the hook
     seen,       \* times the model got it
-    told        \* typed but its agent ended before Enter: its sender is told
+    told,       \* typed but its agent ended before Enter: its sender is told
+    retrying    \* a read claim whose record failed waits for recordLater
 
 vars == <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
-          session, epoch, ends, crashes, waiter, printed, transcript, seen, told>>
+          session, epoch, ends, crashes, waiter, printed, transcript, seen, told, retrying>>
 
 MaxEpoch == MaxSessionEnds + MaxCrashes
 
@@ -80,6 +83,7 @@ TypeOK ==
     /\ transcript \in BOOLEAN
     /\ seen \in 0..3
     /\ told \in BOOLEAN
+    /\ retrying \in BOOLEAN
 
 Init ==
     /\ place = "none"
@@ -100,6 +104,7 @@ Init ==
     /\ transcript = FALSE
     /\ seen = 0
     /\ told = FALSE
+    /\ retrying = FALSE
 
 \* No claude started before the claim runs its session (claudeRuns).
 ClaimEnded == session = "ended" \/ epoch # claimEpoch
@@ -121,7 +126,7 @@ Decide ==
     /\ store = "pending"
     /\ ~held
     /\ Recipient
-    /\ CASE place = "claimed" /\ ClaimEnded ->
+    /\ CASE place = "claimed" /\ ClaimEnded /\ ~retrying ->
               \* .release: checkClaim(sessionEnded: true)
               /\ IF check = "none"
                  THEN /\ check' = "reading"
@@ -137,6 +142,7 @@ Decide ==
          [] Armed -> step' = "post" /\ UNCHANGED <<check, checkRead, checkEnded>>
          [] OTHER -> step' = "type" /\ UNCHANGED <<check, checkRead, checkEnded>>
     /\ UNCHANGED <<place, claimEpoch, store, app, held, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 Post ==
     /\ app = "up"
@@ -144,6 +150,7 @@ Post ==
     /\ place' = "waiting"
     /\ step' = "idle"
     /\ UNCHANGED <<claimEpoch, store, app, held, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 \* .retracted: owed, typed in the same pass; .claimed: the hook has it;
 \* .unknown: the next pass decides again.
@@ -154,6 +161,7 @@ Retract ==
        THEN place' = "owed" /\ step' = "type"
        ELSE UNCHANGED place /\ step' = "idle"
     /\ UNCHANGED <<claimEpoch, store, app, held, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 \* The paste goes out at a free prompt; a recipient gone leaves it for later.
 TypeStart ==
@@ -163,6 +171,7 @@ TypeStart ==
        THEN step' = "typing" /\ held' = TRUE
        ELSE step' = "idle" /\ UNCHANGED held
     /\ UNCHANGED <<place, claimEpoch, store, app, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 \* Its Enter went in (.sent), or its agent ended first (.endedBeforeEnter:
 \* recorded, its sender told), or none of it got in (.left).
@@ -183,6 +192,7 @@ TypeEnter ==
           /\ UNCHANGED <<seen, told>>
     /\ UNCHANGED <<place, claimEpoch, store, app, check, checkRead, checkEnded, crashes>>
     /\ UNCHANGED <<session, epoch, ends, waiter, printed, transcript>>
+    /\ UNCHANGED retrying
 
 \* finishTyping: recorded, then letterTyped (markTyped). Unrecorded, it stays
 \* held: typed again, it would go in twice.
@@ -195,6 +205,7 @@ TypeRecord ==
           /\ place' = IF ~fails /\ place = "owed" THEN "none" ELSE place
     /\ step' = "idle"
     /\ UNCHANGED <<claimEpoch, app, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
 \* Nirux: settling a claim (settleHookClaims at a Stop or SessionEnd,
@@ -202,25 +213,45 @@ TypeRecord ==
 
 CheckStart ==
     /\ app = "up"
+    /\ ~retrying
     /\ check = "none"
     /\ place = "claimed"
     /\ check' = "reading"
     /\ checkRead' = transcript
     /\ checkEnded' = ClaimEnded
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
-\* settle: recorded if the model read it (and it is still pending), dropped
-\* (forget) when read or its session ended; a pass types it again then.
+\* settle: dropped (forget) when its session ended unread, or read and
+\* recorded (a message no longer pending has nothing to record); a read one
+\* whose record failed stays claimed, for recordLater. A pass types an unread
+\* one again.
 CheckEnd ==
     /\ app = "up"
     /\ check = "reading"
     /\ check' = "none"
     /\ IF (checkRead \/ checkEnded) /\ place = "claimed"
-       THEN /\ \E fails \in IF StoreCanFail THEN BOOLEAN ELSE {FALSE} :
-                  IF checkRead THEN Record(fails) ELSE UNCHANGED store
-            /\ place' = "none"
-       ELSE UNCHANGED <<place, store>>
+       THEN \E fails \in IF StoreCanFail THEN BOOLEAN ELSE {FALSE} :
+               LET failed == fails /\ checkRead /\ store = "pending" IN
+               /\ IF checkRead THEN Record(failed) ELSE UNCHANGED store
+               /\ IF failed /\ ~ForgetsUnrecorded
+                  THEN place' = place /\ retrying' = TRUE
+                  ELSE place' = "none" /\ UNCHANGED retrying
+       ELSE UNCHANGED <<place, store, retrying>>
     /\ UNCHANGED <<claimEpoch, app, step, held, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
+
+\* recordLater's timer: settle(read: true) again, the transcript not read.
+RecordRetry ==
+    /\ app = "up"
+    /\ retrying
+    /\ \E fails \in IF StoreCanFail THEN BOOLEAN ELSE {FALSE} :
+          LET failed == fails /\ store = "pending" IN
+          /\ Record(failed)
+          /\ IF failed
+             THEN UNCHANGED <<place, retrying>>
+             ELSE /\ place' = IF place = "claimed" THEN "none" ELSE place
+                  /\ retrying' = FALSE
+    /\ UNCHANGED <<claimEpoch, app, step, held, check, checkRead, checkEnded, crashes, told>> /\ UNCHANGED claude
 
 \* Nirux quits or crashes: its main thread's state goes, and so do the
 \* sessions in its terminals, with their waiters.
@@ -236,6 +267,7 @@ Crash ==
     /\ session' = "ended"
     /\ waiter' = "none"
     /\ printed' = FALSE
+    /\ retrying' = FALSE
     /\ UNCHANGED <<place, claimEpoch, store, checkRead, checkEnded, epoch, ends, transcript, seen, told>>
 
 \* restoreState, then settleMissionMailbox: no claude of the last run runs.
@@ -249,6 +281,7 @@ Launch ==
             /\ place' \in IF SweepDropsOldClaims THEN {"claimed", "none"} ELSE {"claimed"}
        ELSE UNCHANGED <<check, checkRead, checkEnded, place>>
     /\ UNCHANGED <<claimEpoch, store, step, held, crashes, told>> /\ UNCHANGED claude
+    /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
 \* The session and its waiter hook (MissionWaitHook, MissionMailbox.letters)
@@ -259,6 +292,7 @@ Arm ==
     /\ waiter' = "armed"
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
                    session, epoch, ends, crashes, printed, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 \* It times out, or its session moved on (/clear): never while it holds a
 \* letter, since it leaves a minute before Claude Code's timeout.
@@ -267,6 +301,7 @@ WaiterLeaves ==
     /\ waiter' = "none"
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
                    session, epoch, ends, crashes, printed, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 Claim ==
     /\ waiter = "armed"
@@ -276,6 +311,7 @@ Claim ==
     /\ waiter' = "holding"
     /\ UNCHANGED <<store, app, step, held, check, checkRead, checkEnded,
                    session, epoch, ends, crashes, printed, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 Print ==
     /\ waiter = "holding"
@@ -283,6 +319,7 @@ Print ==
     /\ printed' = TRUE
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
                    session, epoch, ends, crashes, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 ModelReads ==
     /\ printed
@@ -293,6 +330,7 @@ ModelReads ==
     /\ seen' = seen + 1
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
                    session, epoch, ends, crashes, waiter, told>>
+    /\ UNCHANGED retrying
 
 \* /exit, a kill, or its terminal closed: what claude held goes with it. Nirux
 \* counts the end for a transcript read in flight (checkingClaims).
@@ -306,6 +344,7 @@ SessionEnd ==
     /\ checkEnded' = IF app = "up" /\ check = "reading" THEN TRUE ELSE checkEnded
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead,
                    epoch, crashes, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 \* claude --resume in Nirux's terminal: the same session, a new run.
 Resume ==
@@ -316,6 +355,7 @@ Resume ==
     /\ epoch' = epoch + 1
     /\ UNCHANGED <<place, claimEpoch, store, app, step, held, check, checkRead, checkEnded,
                    ends, crashes, waiter, printed, transcript, seen, told>>
+    /\ UNCHANGED retrying
 
 -----------------------------------------------------------------------------
 
@@ -325,7 +365,7 @@ Done ==
     /\ check = "none"
     /\ UNCHANGED vars
 
-Nirux == Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ CheckStart \/ CheckEnd \/ Launch
+Nirux == Decide \/ Post \/ Retract \/ TypeStart \/ TypeEnter \/ TypeRecord \/ CheckStart \/ CheckEnd \/ RecordRetry \/ Launch
 Hook == Arm \/ Claim \/ Print
 
 Next == Nirux \/ Hook \/ ModelReads \/ Resume \/ Crash \/ WaiterLeaves \/ SessionEnd \/ Done
