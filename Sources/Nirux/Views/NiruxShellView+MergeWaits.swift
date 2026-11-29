@@ -37,16 +37,14 @@ extension NiruxShellView {
     // MARK: Holding a tell
 
     /// `tell` with `after`: `message` waits on `workspace` until the task
-    /// named `name` has its pull request merged; at once if it already has.
+    /// named `name` (`workspace` itself too) has its pull request merged; at
+    /// once if it already has.
     func holdTell(
         _ message: String, to workspace: WorkspaceState, after name: String, in space: WorkspaceProfile,
         lead: NewTask.MissionParent, now: TimeInterval, answer: @escaping LeadAnswer
     ) {
         guard let awaited = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         let title = MissionPromptText.quoted(workspace.title)
-        guard awaited !== workspace else {
-            return answer("“\(title)” can't wait for its own pull request: name the task whose pull request must merge first.", true)
-        }
         if leadMission(of: workspace, lead: lead.workspaceID) == nil, let refusal = leadRefusal(for: workspace, title: title) {
             return answer(refusal, true)
         }
