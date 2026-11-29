@@ -61,14 +61,18 @@ extension NiruxShellView {
                 }
             case .post(let conversation):
                 let offset = mailbox.transcript(of: conversation).flatMap { try? FileManager.default.attributesOfItem(atPath: $0)[.size] as? UInt64 }
-                guard let text = text(),
-                      (try? mailbox.post(.init(id: id, text: text, postedAt: now, transcriptOffset: offset), to: conversation)) != nil
-                else {
-                    missionWaits.handedToHooks[id] = nil
-                    return false
+                let posted = text().flatMap { try? mailbox.post(.init(id: id, text: $0, postedAt: now, transcriptOffset: offset), to: conversation) }
+                if posted == true {
+                    missionWaits.handedToHooks[id] = missionWaits.handedToHooks[id] ?? now
+                    return true
                 }
-                missionWaits.handedToHooks[id] = missionWaits.handedToHooks[id] ?? now
-                return true
+                // A letter of that id is there already: where it is decides.
+                if posted == false, let found = mailbox.places()[id] {
+                    place = found
+                    continue
+                }
+                missionWaits.handedToHooks[id] = nil
+                return false
             case .type:
                 missionWaits.handedToHooks[id] = nil
                 return false
@@ -131,8 +135,7 @@ extension NiruxShellView {
         // Another settled it meanwhile.
         guard read || sessionEnded, mailbox.claims().contains(claim) else { return }
         // A notice has no ledger entry to record.
-        let isNotice = pendingLeadNotices.contains { $0.waitID == id }
-        guard !read || isNotice || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
+        guard !read || LeadNotice.isNotice(id) || recordHookDelivery(of: claim) else { return recordLater(claim, lastWait: lastWait) }
         try? mailbox.forget(claim)
         missionWaits.handedToHooks[id] = nil
         if read { pendingLeadNotices.removeAll { $0.waitID == id } }
@@ -170,28 +173,31 @@ extension NiruxShellView {
     }
 
     /// Drops the letters of messages Nirux no longer delivers (`pending`:
-    /// the ones it does): expired, given up, or their Mission closed. A claim
-    /// waits for its turn's end, which settles it.
+    /// the ones it does): expired, given up, or their Mission closed.
     func withdrawStaleLetters(pending: Set<String>) {
         let stale = Set(missionWaits.handedToHooks.keys).subtracting(pending)
         guard !stale.isEmpty else { return }
+        let places = MissionWaitHook.mailbox.places()
+        for id in stale { withdrawLetter(id, at: places[id]) }
+    }
+
+    /// Drops the letter of the message `id`, at `place`, which Nirux no
+    /// longer delivers. A claim waits for its turn's end, which settles it.
+    func withdrawLetter(_ id: String, at place: MissionLetterPlace?) {
         let mailbox = MissionWaitHook.mailbox
-        let places = mailbox.places()
-        for id in stale {
-            switch places[id] {
-            case .waiting(let conversation)?:
-                // A waiter that claimed it meanwhile keeps it; a disk error tries again.
-                guard (try? mailbox.retract(id, from: conversation)) == .retracted else { continue }
-                try? mailbox.markTyped(id, in: conversation)
-            case .owed(let conversation)?:
-                try? mailbox.markTyped(id, in: conversation)
-            case .claimed?:
-                continue
-            case nil:
-                break
-            }
-            missionWaits.handedToHooks[id] = nil
+        switch place {
+        case .waiting(let conversation)?:
+            // A waiter that claimed it meanwhile keeps it; a disk error tries again.
+            guard (try? mailbox.retract(id, from: conversation)) == .retracted else { return }
+            try? mailbox.markTyped(id, in: conversation)
+        case .owed(let conversation)?:
+            try? mailbox.markTyped(id, in: conversation)
+        case .claimed?:
+            return
+        case nil:
+            break
         }
+        missionWaits.handedToHooks[id] = nil
     }
 
     /// Records `claim`'s message as delivered, if Nirux still delivered it

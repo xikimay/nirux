@@ -145,8 +145,8 @@ extension NiruxShellView {
     /// At launch: every deferred agent with "All at once"; after an unclean
     /// exit, also the agents `RelaunchResume` names in the spaces whose
     /// switch is on, and, either way, those last seen mid-turn are told once
-    /// to go on: a Lead notice for the resumed session, typed once its
-    /// prompt is free, never over a draft.
+    /// to go on: a Lead notice for the resumed session, handed to its waiter
+    /// hook, else typed once its prompt is free, never over a draft.
     @discardableResult
     func resumeAfterLaunch(
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970

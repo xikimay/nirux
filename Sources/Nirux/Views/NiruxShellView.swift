@@ -204,7 +204,8 @@ final class NiruxShellView: NSView {
     /// (`showTurnReplyPopover`, `closeStaleTurnReply`).
     var turnReplyPopover: NSPopover?
     var turnReplyQuestion: SidebarTurnQuestion?
-    /// Lines for a Lead (a queue that ended, an answer from the user), handed
+    /// Nirux's own lines for an agent (a queue's end, the user's answer, a
+    /// relaunch's "go on", a proposed sub-task's fate: `tellProposer`), handed
     /// to its waiter hook or typed once its prompt is free (`typeLeadNotices`).
     var pendingLeadNotices: [LeadNotice] = []
     /// Mission messages that wait too long for a prompt (`waitingMissionMessages`).
