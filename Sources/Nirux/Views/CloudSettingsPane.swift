@@ -24,11 +24,14 @@ final class CloudSettingsPane: NSObject {
         self?.askToDisconnect(server, answer: answer)
     }
 
-    private let keychain: CloudTokenKeychain
+    private let keychain: any CloudTokenStore
     private let readServer: () -> URL?
     private let writeServer: (URL?) -> Bool
     private let listTasks: ListTasks
     private let openPage: (URL) -> Void
+    /// The last check's outcome, which the app keeps: it outlives the window.
+    private let lastCheck: () -> CloudCheck?
+    private let noteCheck: (CloudCheck) -> Void
     /// The check the last Connect started.
     private var check: Task<Void, Never>?
 
@@ -36,14 +39,17 @@ final class CloudSettingsPane: NSObject {
     private static let settingsFailure = "Nirux couldn’t write its settings file. Check the disk, then try again."
 
     init(
-        keychain: CloudTokenKeychain, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
-        listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void
+        keychain: any CloudTokenStore, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
+        listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void,
+        lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in }
     ) {
         self.keychain = keychain
         self.readServer = readServer
         self.writeServer = writeServer
         self.listTasks = listTasks
         self.openPage = openPage
+        self.lastCheck = lastCheck
+        self.noteCheck = noteCheck
         super.init()
     }
 
@@ -56,8 +62,9 @@ final class CloudSettingsPane: NSObject {
 
     /// Saves the address and the token typed, or the one in use (a new
     /// address takes it along), then lists the server's tasks with it.
-    /// Nothing is written before the address and the token are whole, and a
-    /// failed write leaves the Keychain as it was.
+    /// Nothing is written before the address and the token are whole. The
+    /// address goes first, and back when the Keychain refuses the token: a
+    /// token already there is never overwritten for nothing.
     func connect() {
         guard let server = NiruxCloud.serverURL(addressField.stringValue) else {
             return show("Enter the server’s https:// address (http:// only for a server on this Mac).")
@@ -74,13 +81,14 @@ final class CloudSettingsPane: NSObject {
             return keychainFailed(error, "read")
         }
         guard let token = found else { return show("Enter the Client ID and the Client Secret of the server’s service token.") }
-        let hadToken = keychain.hasToken(for: server)
+        guard previous == server || writeServer(server) else { return show(Self.settingsFailure) }
         if typed != nil || previous != server {
-            do { try keychain.save(token, for: server) } catch { return keychainFailed(error, "save") }
-        }
-        guard previous == server || writeServer(server) else {
-            if !hadToken { forget(server) }
-            return show(Self.settingsFailure)
+            do {
+                try keychain.save(token, for: server)
+            } catch {
+                if previous != server { _ = writeServer(previous) }
+                return keychainFailed(error, "save")
+            }
         }
         let leftBehind = previous.flatMap { $0 != server && !forget($0) ? $0 : nil }
         addressField.stringValue = server.absoluteString
@@ -93,15 +101,23 @@ final class CloudSettingsPane: NSObject {
     }
 
     /// Forgets the address, then deletes its token, once the user says so.
+    /// When the Keychain keeps the token, the address comes back, so
+    /// Disconnect can try again.
     func disconnect() {
         guard let server = readServer() else { return }
         confirmDisconnect(server) { [weak self] confirmed in
             guard let self, confirmed else { return }
             guard self.writeServer(nil) else { return self.show(Self.settingsFailure) }
             self.check?.cancel()
+            do {
+                try self.keychain.delete(for: server)
+            } catch {
+                _ = self.writeServer(server)
+                Self.log(error, "delete")
+                return self.show("The Keychain didn’t delete the token: \(error.localizedDescription) \(Self.name(server)) stays connected; try again.")
+            }
             self.addressField.stringValue = ""
             self.showControls()
-            do { try self.keychain.delete(for: server) } catch { return self.keychainFailed(error, "delete") }
             self.show("Disconnected: the token is no longer in the Keychain.")
         }
     }
@@ -122,7 +138,7 @@ final class CloudSettingsPane: NSObject {
     private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String) {
         check?.cancel()
         show(note + "Checking \(Self.name(server))…")
-        let listTasks = listTasks
+        let (listTasks, noteCheck) = (listTasks, noteCheck)
         check = Task { [weak self] in
             let outcome: String
             do {
@@ -133,6 +149,7 @@ final class CloudSettingsPane: NSObject {
                 outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. \(error.localizedDescription)"
             }
             guard !Task.isCancelled else { return }
+            noteCheck(CloudCheck(server: server, outcome: note + outcome))
             self?.show(note + outcome)
         }
     }
@@ -217,9 +234,9 @@ final class CloudSettingsPane: NSObject {
         buttons.spacing = 8
         showControls()
         statusLabel.stringValue = server.map { server in
-            keychain.hasToken(for: server)
+            lastCheck().flatMap { $0.server == server ? $0.outcome : nil } ?? (keychain.hasToken(for: server)
                 ? "Saved: \(Self.name(server)), with its token in the Keychain."
-                : "No service token for \(Self.name(server)) in the Keychain: enter it, then Connect."
+                : "No service token for \(Self.name(server)) in the Keychain: enter it, then Connect.")
         } ?? "Not connected."
         return SettingsForm.pane([
             [
@@ -242,4 +259,10 @@ final class CloudSettingsPane: NSObject {
             ]
         ])
     }
+}
+
+/// What the last Connect found on a server.
+struct CloudCheck: Equatable {
+    let server: URL
+    let outcome: String
 }

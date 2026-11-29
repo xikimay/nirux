@@ -88,15 +88,108 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
+    /// Not even an older token of that address goes: Cloudflare shows a
+    /// secret once.
     @MainActor
     func testAFailedSettingsWriteLeavesTheKeychainAsItWas() throws {
         try withCloudSettings(writable: false) { _, pane, asked in
+            let older = NiruxCloud.ServiceToken(clientID: "older.access", clientSecret: "older")
+            try keychain.save(older, for: server)
             type("nirux.example.com", token, in: pane)
             pane.connectButton.performClick(nil)
             XCTAssertEqual(pane.statusLabel.stringValue, "Nirux couldn’t write its settings file. Check the disk, then try again.")
-            XCTAssertFalse(keychain.hasToken(for: server))
+            XCTAssertEqual(try keychain.token(for: server), older)
             XCTAssertEqual(asked.tokens, [])
         }
+    }
+
+    @MainActor
+    func testConnectSaysWhatTheKeychainRefused() throws {
+        let tokens = RefusingTokens(keychain)
+        try withCloudSettings(saved: server, tokens: tokens) { _, pane, asked in
+            tokens.refuses = ["read"]
+            pane.connectButton.performClick(nil)
+            XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain didn’t read the token:"), pane.statusLabel.stringValue)
+
+            tokens.refuses = ["save"]
+            type("https://cloud.example.org", token, in: pane)
+            pane.connectButton.performClick(nil)
+            XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain didn’t save the token:"), pane.statusLabel.stringValue)
+            XCTAssertEqual(NiruxShellView.currentCloudServer(), server, "the address back as it was")
+            XCTAssertFalse(keychain.hasToken(for: otherServer))
+            XCTAssertEqual(asked.tokens, [])
+        }
+    }
+
+    /// The token kept, Disconnect stays on hand to try again.
+    @MainActor
+    func testDisconnectKeepsTheServerWhenTheKeychainKeepsTheToken() throws {
+        let tokens = RefusingTokens(keychain)
+        try withCloudSettings(saved: server, tokens: tokens) { _, pane, _ in
+            tokens.refuses = ["delete"]
+            pane.confirmDisconnect = { _, answer in answer(true) }
+            pane.disconnectButton.performClick(nil)
+            XCTAssertTrue(pane.statusLabel.stringValue.hasPrefix("The Keychain didn’t delete the token:"), pane.statusLabel.stringValue)
+            XCTAssertEqual(NiruxShellView.currentCloudServer(), server)
+            XCTAssertTrue(pane.disconnectButton.isEnabled && keychain.hasToken(for: server))
+        }
+    }
+
+    @MainActor
+    func testANewAddressSaysWhenTheOldTokenStays() throws {
+        let tokens = RefusingTokens(keychain)
+        try withCloudSettings(saved: server, tokens: tokens) { _, pane, _ in
+            tokens.refuses = ["delete"]
+            pane.addressField.stringValue = "https://cloud.example.org"
+            pane.connectButton.performClick(nil)
+            waitUntil("the check, now “\(pane.statusLabel.stringValue)”") {
+                pane.statusLabel.stringValue == "The Keychain kept the token of nirux.example.com: delete “Nirux Cloud service token” "
+                    + "for it in Keychain Access. Connected to cloud.example.org: 2 tasks there."
+            }
+            XCTAssertTrue(keychain.hasToken(for: server) && keychain.hasToken(for: otherServer))
+        }
+    }
+
+    /// Closed before the server answers, Settings says the answer when it opens again.
+    @MainActor
+    func testTheCheckOutlivesTheWindow() throws {
+        try withCloudSettings(answer: { throw NiruxCloudClient.Failure.refused }) { app, pane, _ in
+            type("nirux.example.com", token, in: pane)
+            pane.connectButton.performClick(nil)
+            app.settingsPanel?.close()
+            waitUntil("the check") { app.cloudCheck != nil }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let reopened = try XCTUnwrap(app.settingsCloudPane)
+            XCTAssertFalse(reopened === pane)
+            XCTAssertEqual(reopened.statusLabel.stringValue, "Saved, but nirux.example.com didn’t list its tasks. Cloudflare Access refused the service token.")
+        }
+    }
+
+    @MainActor
+    func testOpenNiruxCloudOpensTheServersPage() {
+        var opened: [URL] = []
+        let pane = CloudSettingsPane(
+            keychain: keychain, readServer: { [server] in server }, writeServer: { _ in true }, listTasks: { _, _ in [] },
+            openPage: { opened.append($0) }
+        )
+        _ = pane.view
+        pane.openButton.performClick(nil)
+        XCTAssertEqual(opened, [server])
+    }
+
+    /// The Keychain is shared by every copy of Nirux: only the installed app
+    /// on the real state reads, writes and deletes the real item.
+    @MainActor
+    func testOnlyTheInstalledAppTouchesItsToken() {
+        let installed = "com.xikimay.nirux.cloud-access"
+        let app = URL(fileURLWithPath: "/Applications/Nirux.app")
+        XCTAssertEqual(CloudTokenKeychain.service(environment: [:], bundleURL: app), installed)
+        XCTAssertEqual(CloudTokenKeychain.service(environment: ["NIRUX_STATE_DIR": "/tmp/nirux-dev"], bundleURL: app), installed + ".state:/tmp/nirux-dev")
+        let checkout = URL(fileURLWithPath: "/tmp/checkout/.build/debug")
+        XCTAssertEqual(CloudTokenKeychain.service(environment: [:], bundleURL: checkout), installed + ".build:/tmp/checkout/.build/debug")
+        XCTAssertNotEqual(CloudTokenKeychain().service, installed, "this test run")
+        XCTAssertNotEqual((NiruxApp().cloudTokens as? CloudTokenKeychain)?.service, installed)
     }
 
     @MainActor
@@ -156,6 +249,37 @@ final class CloudSettingsTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// The Keychain, refusing the actions a test names.
+    private final class RefusingTokens: CloudTokenStore {
+        let keychain: CloudTokenKeychain
+        var refuses: Set<String> = []
+
+        init(_ keychain: CloudTokenKeychain) {
+            self.keychain = keychain
+        }
+
+        func hasToken(for server: URL) -> Bool { keychain.hasToken(for: server) }
+
+        func token(for server: URL) throws -> NiruxCloud.ServiceToken? {
+            try refuse("read")
+            return try keychain.token(for: server)
+        }
+
+        func save(_ token: NiruxCloud.ServiceToken, for server: URL) throws {
+            try refuse("save")
+            try keychain.save(token, for: server)
+        }
+
+        func delete(for server: URL) throws {
+            try refuse("delete")
+            try keychain.delete(for: server)
+        }
+
+        private func refuse(_ action: String) throws {
+            if refuses.contains(action) { throw CloudTokenKeychain.Failure(status: errSecInteractionNotAllowed) }
+        }
+    }
+
     /// The tokens Connect checked with.
     @MainActor
     private final class Asked {
@@ -176,6 +300,7 @@ final class CloudSettingsTests: XCTestCase {
     private func withCloudSettings(
         saved: URL? = nil,
         writable: Bool = true,
+        tokens: (any CloudTokenStore)? = nil,
         answer: @escaping @Sendable () throws -> Void = {},
         _ body: (NiruxApp, CloudSettingsPane, Asked) throws -> Void
     ) throws {
@@ -206,7 +331,7 @@ final class CloudSettingsTests: XCTestCase {
         app.claudeStatusLineInstaller = { _ in }
         let asked = Asked()
         let listed = try XCTUnwrap(listed)
-        app.cloudTokens = keychain
+        app.cloudTokens = tokens ?? keychain
         app.listCloudTasks = { _, token in
             await MainActor.run { asked.tokens.append(token) }
             try answer()

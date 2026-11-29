@@ -5,12 +5,23 @@ import Security
 /// Keychain: one generic password per server address, both halves in its
 /// secret. Nothing else keeps the token: not the state folder, a log or an
 /// agent's environment.
-struct CloudTokenKeychain: Sendable {
-    /// Tests keep their items apart from the app's.
+struct CloudTokenKeychain: CloudTokenStore, Sendable {
     let service: String
 
-    init(service: String = "com.xikimay.nirux.cloud-access") {
+    init(service: String = CloudTokenKeychain.service()) {
         self.service = service
+    }
+
+    /// The installed app's item: an app bundle on the real state. Any other
+    /// copy (a debug run, a test, a bundle on a state folder of its own)
+    /// keeps its own, so it never reads, overwrites or deletes the app's
+    /// token: the Keychain is shared by every copy.
+    static func service(
+        environment: [String: String] = ProcessInfo.processInfo.environment, bundleURL: URL = Bundle.main.bundleURL
+    ) -> String {
+        let installed = "com.xikimay.nirux.cloud-access"
+        if let state = Persistence.stateDirectoryOverride(in: environment) { return installed + ".state:" + state }
+        return bundleURL.pathExtension == "app" ? installed : installed + ".build:" + bundleURL.path
     }
 
     struct Failure: LocalizedError {
@@ -58,4 +69,13 @@ struct CloudTokenKeychain: Sendable {
             kSecAttrAccount as String: server.absoluteString
         ]
     }
+}
+
+/// Where Settings › Nirux Cloud keeps each server's token.
+protocol CloudTokenStore {
+    /// Without reading the secret, so without asking for access to it.
+    func hasToken(for server: URL) -> Bool
+    func token(for server: URL) throws -> NiruxCloud.ServiceToken?
+    func save(_ token: NiruxCloud.ServiceToken, for server: URL) throws
+    func delete(for server: URL) throws
 }
