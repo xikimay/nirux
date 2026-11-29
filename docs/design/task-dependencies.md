@@ -37,7 +37,8 @@ following its PR, persistence, the failure path and the row wording.
   `tell` may name its own task (2026-11-29): "push the next one once yours is
   on main" then needs nobody awake. It releases on the merge, after the merge
   queue's last look at that task's agent (its busy checks run before each
-  merge); `close_task` refuses the task until it went;
+  merge). While the task holds that message, `close_task` refuses to close
+  it, including when Nirux has seen the merge and is retrying delivery;
 - a task without a repository (it has no PR);
 - a task whose PR already closed unmerged.
 

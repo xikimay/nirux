@@ -241,10 +241,8 @@ extension NiruxShellView {
         if task === activeWorkspace, sideEffects.appIsActive() {
             return "The user has “\(title)” on screen: leave it to them, or ask them to close it."
         }
-        // Its next step waits for that merge: closing would drop it.
-        if task.mergeWaits.contains(where: { $0.awaited.workspaceID == task.id && $0.mergedAt == nil }) {
-            return "“\(title)” holds your message for after its own pull request merges: it goes once Nirux reads that merge. "
-                + "Close the task after."
+        if task.mergeWaits.contains(where: { $0.awaited.workspaceID == task.id }) {
+            return "“\(title)” holds your message for after its own pull request merges. Close the task once Nirux sends it."
         }
         // A failed read sees no agent at all.
         guard !snapshot.isEmpty else { return "Nirux couldn't read the running processes: call again in a moment." }

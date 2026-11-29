@@ -167,9 +167,6 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
-    /// A task holding a message for its own merge isn't closed, even once
-    /// close_task finds that merge before Nirux's reads do: the message
-    /// would go with it.
     func testCloseTaskRefusesATaskHoldingAMessageForItsOwnMerge() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -184,12 +181,33 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             )
             XCTAssertFalse(held.isError, held.text)
 
-            let refused = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
-            XCTAssertTrue(refused.isError, refused.text)
-            XCTAssertEqual(refused.text, "“Merged work” holds your message for after its own pull request merges: it goes once Nirux "
-                + "reads that merge. Close the task after.")
+            @MainActor func checkRefusal() throws {
+                let refused = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
+                XCTAssertTrue(refused.isError, refused.text)
+                XCTAssertEqual(refused.text, "“Merged work” holds your message for after its own pull request merges. Close the task once Nirux sends it.")
+            }
+            try checkRefusal()
             let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Merged work" })
-            XCTAssertEqual(task.mergeWaits.count, 1)
+            let now = Date().timeIntervalSince1970
+            let pr = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "https://github.com/acme/widgets/pull/7", additions: nil, deletions: nil, changedFiles: nil)
+            shell.followMergeWaits(awaiting: task, read: pr, now: now)
+            XCTAssertEqual(task.mergeWaits.map(\.mergedAt), [now], "no agent to take the tell yet")
+            try checkRefusal()
+            _ = try XCTUnwrap(task.mergeWaits.first)
+
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let agent = try startAgent(standIn.command(), in: task, harness: harness)
+            agent.hook(.userPromptSubmit)
+            agent.hook(.stop)
+            shell.sweepMergeWaits(now: now + MergeWait.lookUpInterval)
+            harness.waitUntil("the held message in the task's prompt") { standIn.input.contains("push the next one") }
+            XCTAssertTrue(task.mergeWaits.isEmpty)
+            shell.sweepMergeWaits(now: now + 2 * MergeWait.lookUpInterval)
+            let instructions = MissionStore.shared.missions.filter { $0.childWorkspaceID == task.id }
+                .flatMap(\.events).filter { $0.kind == .instruction }
+            XCTAssertEqual(instructions.map(\.message), ["push the next one"])
         }
     }
 
