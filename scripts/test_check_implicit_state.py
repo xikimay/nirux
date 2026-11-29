@@ -41,6 +41,10 @@ class CheckImplicitStateTests(unittest.TestCase):
                 """
             let raw = #"NSHomeDirectory() "Date.now" \\(Task.detached)"#
             let site = "https://example.com" // Date() and UUID() in a comment after a string
+            _ = s.firstMatch(of: /"/); let y = "Date() inside"
+            _ = s.firstMatch(of: #/".*UUID()/#)
+            _ = s.firstMatch(of: /\\(UUID()\\)/)
+            _ = flag ? #/UUID()/# : nil
             ''')
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -54,6 +58,10 @@ class CheckImplicitStateTests(unittest.TestCase):
             extension Plan { func make() -> Task { Task(id: 1) } }
             struct Clock { var running: Task<Void, Never> { fatalError() } }
             func start(manager: FileManager = .default) -> Task<Void, Never> { fatalError() }
+            let optional: FileManager? = .default
+            protocol Job: Sendable, Task {}
+            func soon() -> Date { return .now }
+            final class Runner: NSObject { func go() { Task {} } }
             final class Box: NSObject, @unchecked Sendable {
                 nonisolated(unsafe) static var shared = UUID()
                 lazy var started = Date.now
@@ -64,6 +72,12 @@ class CheckImplicitStateTests(unittest.TestCase):
                         .removeItem(atPath: path)
                     _ = Date(timeIntervalSince1970: 0)
                     _ = "a quote".firstMatch(of: /"/); _ = UUID()
+                    _ = path.firstMatch(of: /https?:\\/\\//); _ = UUID()
+                    _ = path.firstMatch(of: /left open\\/
+                    _ = UUID()
+                    _ = flag ? /"/ : nil; _ = UUID()
+                    _ = flag ? /"\\"/ : nil
+                    _ = UUID()
                     _ = "an escaped quote".firstMatch(of: /"\\"/)
                     _ = UUID()
                     _ = Date(timeIntervalSinceNow: 60)
@@ -71,8 +85,14 @@ class CheckImplicitStateTests(unittest.TestCase):
                     switch path {
                     case "":
                         Task {}
-                    default: break
+                    case "now": Task {}
+                    default: run(work: Task {})
                     }
+                    _ = [path.isEmpty ? nil : Task {}, ["work": Task {}]] as [Any?]
+                    stamp(at: .now)
+                    _ = clock.now
+                    let later = Date
+                        .now
                     Task {_ = ProcessInfo.processInfo.environment}
                     Task(priority: .high) {}
                     _ = [Task<Void, Never> {}, Task<Result<Int, Error>, Never> {}, Task.detached {}, Task<Void, Never>.detached {}]
@@ -91,19 +111,20 @@ class CheckImplicitStateTests(unittest.TestCase):
             }
             ''')
         result = self.check(
+            f".now {CORE} 2",
             f"@unchecked {CORE} 1",
             "@unchecked Sources/Nirux/App.swift 1",
             f"Date() {CORE} 2",
             f"Date(timeIntervalSinceNow:) {CORE} 1",
-            f"Date.now {CORE} 1",
-            f"FileManager.default {CORE} 3",
+            f"Date.now {CORE} 2",
+            f"FileManager.default {CORE} 4",
             f"NSHomeDirectory() {CORE} 1",
             f"NotificationCenter.default {CORE} 1",
             f"ProcessInfo.processInfo {CORE} 1",
-            f"Task {CORE} 5",
+            f"Task {CORE} 10",
             f"Task.detached {CORE} 2",
             f"URLSession.shared {CORE} 1",
-            f"UUID() {CORE} 4",
+            f"UUID() {CORE} 8",
             f"UserDefaults.standard {CORE} 1",
             f"nonisolated(unsafe) {CORE} 1",
             "nonisolated(unsafe) Sources/Nirux/App.swift 1",
@@ -126,6 +147,7 @@ class CheckImplicitStateTests(unittest.TestCase):
         self.assertIn("Sources/Nirux/Lock.swift has 1 @unchecked, 0 in the baseline:", result.stderr)
         self.assertIn("Sources/Nirux/Lock.swift:1:final class Lock", result.stderr)
         self.assertIn("raise their counts", result.stderr)
+        self.assertIn("docs/development.md lists what counts", result.stderr)
         self.assertIn("Lower the counts that fell", result.stderr)
 
     def test_a_fall_asks_to_lower_the_baseline(self):
@@ -141,7 +163,13 @@ class CheckImplicitStateTests(unittest.TestCase):
         self.write(CORE, "import Foundation\nlet now = Date()\nlet id = UUID()\n")
         result = self.check(f"UUID() {CORE} 1", f"Date() {CORE} 1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("as the + lines above", result.stderr)
+        self.assertIn(f"as the check counts it:\nDate() {CORE} 1\nUUID() {CORE} 1\n", result.stderr)
+
+    def test_a_path_with_a_space_is_refused(self):
+        self.write("NiruxCore/Sources/Core/My Store.swift", "let id = UUID()\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("My Store.swift: the counts are fields split on spaces", result.stderr)
 
 
 if __name__ == "__main__":
