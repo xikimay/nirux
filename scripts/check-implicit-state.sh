@@ -71,26 +71,30 @@ awk '
     # Each use of a kind in the code, by line: a chain may wrap lines.
     function find(kind_, pattern,    rest, line, before, use) {
         rest = code
-        line = 1
-        while (match(rest, "(^|[^[:alnum:]_])" pattern "([^[:alnum:]_]|$)")) {
+        line = 0
+        while (match(rest, "[^[:alnum:]_]" pattern)) {
             before = substr(rest, 1, RSTART)
-            use = substr(rest, RSTART + 1, RLENGTH - 2)
-            rest = substr(rest, RSTART + RLENGTH - 1)
+            use = substr(rest, RSTART + 1, RLENGTH - 1)
+            rest = substr(rest, RSTART + RLENGTH)
             line += gsub(/\n/, "", before)
-            # An extension of Task starts no task.
-            if (kind_ != "Task" || before !~ /(^|[^[:alnum:]_])extension[[:space:]]*$/) print kind_, file, line
+            if (!(use ~ /[[:alnum:]_]$/ && rest ~ /^[[:alnum:]_]/) && !declares(kind_, before, use)) print kind_, file, line
             line += gsub(/\n/, "", use)
         }
+    }
+    # Task declared, extended or written as a type starts no task.
+    function declares(kind_, before, use) {
+        return kind_ == "Task" && (before ~ /[^[:alnum:]_](extension|struct|class|enum|actor|protocol)[[:space:]]*$/ ||
+                                   use ~ /</ && before ~ /(:|->)[[:space:]]*$/)
     }
     function flush(    i) {
         if (file == "") return
         if (file ~ /^NiruxCore\//) {
             for (i = 1; i <= members; i++) {
                 split(member[i], parts, ".")
-                find(member[i], parts[1] "[[:space:]]*\\.[[:space:]]*" parts[2])
+                find(member[i], parts[1] type "(=[[:space:]]*)?\\.[[:space:]]*" parts[2])
             }
-            for (i = 1; i <= calls; i++) find(call[i] "()", call[i] "[[:space:]]*\\([[:space:]]*\\)")
-            find("Task", "Task[[:space:]]*[({]")
+            for (i = 1; i <= calls; i++) find(call[i] "()", call[i] type init "\\([[:space:]]*\\)")
+            find("Task", "Task" type init "[({]")
         }
         find("@unchecked", "@unchecked")
         find("nonisolated(unsafe)", "nonisolated[[:space:]]*\\([[:space:]]*unsafe[[:space:]]*\\)")
@@ -98,11 +102,14 @@ awk '
     BEGIN {
         members = split("FileManager.default URLSession.shared ProcessInfo.processInfo UserDefaults.standard NotificationCenter.default Date.now Task.detached", member)
         calls = split("Date UUID NSHomeDirectory", call)
+        # Generic arguments, then .init or = .init after a type.
+        type = "[[:space:]]*(<[^<>]*>)?[[:space:]]*"
+        init = "((=[[:space:]]*)?\\.[[:space:]]*init[[:space:]]*)?"
     }
     FNR == 1 {
         flush()
         file = FILENAME
-        code = ""
+        code = "\n"
         top = 0
         kind[0] = "code"
         depth[0] = 0

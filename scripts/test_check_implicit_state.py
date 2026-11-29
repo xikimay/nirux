@@ -34,6 +34,7 @@ class CheckImplicitStateTests(unittest.TestCase):
             /* URLSession.shared /* nonisolated(unsafe) */ ProcessInfo.processInfo */
             /// final class Box: @unchecked Sendable {}
             let rule = "@unchecked Sendable"
+            let shown = "\\(rule) UUID() after an interpolation"
             let note = """
                 NotificationCenter.default
                 UserDefaults.standard
@@ -49,6 +50,8 @@ class CheckImplicitStateTests(unittest.TestCase):
             import Foundation
             enum Stamp { case at(Date = Date()) }
             extension Task {}
+            struct Clock { var running: Task<Void, Never> { fatalError() } }
+            func start(manager: FileManager = .default) -> Task<Void, Never> { fatalError() }
             final class Box: NSObject, @unchecked Sendable {
                 nonisolated(unsafe) static var shared = UUID()
                 lazy var started = Date.now
@@ -60,7 +63,9 @@ class CheckImplicitStateTests(unittest.TestCase):
                     _ = Date(timeIntervalSince1970: 0)
                     _ = "a quote".firstMatch(of: /"/)
                     Task { _ = ProcessInfo.processInfo.environment }
-                    _ = Task.detached {}
+                    Task(priority: .high) {}
+                    _ = [Task<Void, Never> {}, Task.detached {}, Task<Void, Never>.detached {}]
+                    _ = [Date.init(), UUID.init(), FileManager.defaultManager()] as [Any]
                     _ = #"home: \\#(NSHomeDirectory())"#
                     #if DEBUG
                     _ = [URLSession.shared, UserDefaults.standard, NotificationCenter.default] as [Any]
@@ -77,16 +82,16 @@ class CheckImplicitStateTests(unittest.TestCase):
         result = self.check(
             f"@unchecked {CORE} 1",
             "@unchecked Sources/Nirux/App.swift 1",
-            f"Date() {CORE} 1",
+            f"Date() {CORE} 2",
             f"Date.now {CORE} 1",
-            f"FileManager.default {CORE} 2",
+            f"FileManager.default {CORE} 3",
             f"NSHomeDirectory() {CORE} 1",
             f"NotificationCenter.default {CORE} 1",
             f"ProcessInfo.processInfo {CORE} 1",
-            f"Task {CORE} 1",
-            f"Task.detached {CORE} 1",
+            f"Task {CORE} 3",
+            f"Task.detached {CORE} 2",
             f"URLSession.shared {CORE} 1",
-            f"UUID() {CORE} 1",
+            f"UUID() {CORE} 2",
             f"UserDefaults.standard {CORE} 1",
             f"nonisolated(unsafe) {CORE} 1",
             "nonisolated(unsafe) Sources/Nirux/App.swift 1",
@@ -119,6 +124,12 @@ class CheckImplicitStateTests(unittest.TestCase):
         self.assertIn(f"-UUID() {CORE} 1", result.stderr)
         self.assertIn("Lower the counts that fell", result.stderr)
         self.assertNotIn("raise", result.stderr)
+
+    def test_a_baseline_out_of_order_asks_to_rewrite_it(self):
+        self.write(CORE, "import Foundation\nlet now = Date()\nlet id = UUID()\n")
+        result = self.check(f"UUID() {CORE} 1", f"Date() {CORE} 1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("as the + lines above", result.stderr)
 
 
 if __name__ == "__main__":
