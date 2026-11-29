@@ -67,7 +67,8 @@ final class MissionWaitHookTests: XCTestCase {
     }
 
     /// Only a line of the turn that read it counts, never the line queuing
-    /// the hook's output, nor an older line with the same text.
+    /// the hook's output, nor an older line with the same text: its time is
+    /// when the model read it.
     func testTheModelReadALetterOnlyWhenATurnsOwnLineHoldsIt() throws {
         let transcript = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-transcript-\(UUID().uuidString).jsonl")
         addTeardownBlock { try? FileManager.default.removeItem(at: transcript) }
@@ -83,16 +84,16 @@ final class MissionWaitHookTests: XCTestCase {
         }
         try (try [line("user", at: claimedAt - 60), line("queue-operation", at: claimedAt)].joined(separator: "\n") + "\n")
             .write(to: transcript, atomically: true, encoding: .utf8)
-        XCTAssertFalse(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: transcript.path))
+        XCTAssertNil(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: transcript.path))
         let handle = try FileHandle(forWritingTo: transcript)
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((try line("user", at: claimedAt + 2) + "\n").utf8))
         try handle.close()
-        XCTAssertTrue(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: transcript.path))
-        XCTAssertFalse(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: nil))
+        XCTAssertEqual(try XCTUnwrap(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: transcript.path)), claimedAt + 2, accuracy: 0.01)
+        XCTAssertNil(MissionWaitHook.modelRead(letter, claimedAt: claimedAt, transcript: nil))
         // Only past where the transcript ended when it was posted.
         var posted = letter
         posted.transcriptOffset = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: transcript.path)[.size] as? UInt64)
-        XCTAssertFalse(MissionWaitHook.modelRead(posted, claimedAt: claimedAt, transcript: transcript.path))
+        XCTAssertNil(MissionWaitHook.modelRead(posted, claimedAt: claimedAt, transcript: transcript.path))
     }
 }
