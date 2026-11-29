@@ -6,77 +6,114 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 baseline=scripts/implicit-state-baseline.txt
 
-# Count in Swift's parse, so comments and strings never count. The parse
-# keeps no #if block, active or not: code inside one goes uncounted.
-dumps=()
+files=()
 while IFS= read -r -d '' file; do
-    dumps+=(-primary-file "$file" -o "$scratch/${#dumps[@]}.ast")
+    files+=("$file")
 done < <(find NiruxCore/Sources Sources/Nirux -name '*.swift' -type f -print0)
-swiftc -frontend -dump-parse -swift-version 6 "${dumps[@]}" 2> "$scratch/diagnostics" || {
-    cat "$scratch/diagnostics" >&2
-    exit 1
-}
 
+# Each use, as kind, file and line. Ambient inputs count in NiruxCore only,
+# concurrency escapes everywhere.
 awk '
-    function attr(key) {
-        if (!match($0, " " key "=\"[^\"]*\"")) return ""
-        return substr($0, RSTART + length(key) + 3, RLENGTH - length(key) - 4)
+    function push(kind_, hashes_, multi_) {
+        kind[++top] = kind_
+        hashes[top] = hashes_
+        multi[top] = multi_
+        depth[top] = 0
     }
-    # Ambient inputs count in NiruxCore only, concurrency escapes everywhere.
-    function count(kind) {
-        if (file ~ /^NiruxCore\// || kind == "@unchecked" || kind == "nonisolated(unsafe)") found[kind " " file]++
-    }
-    BEGIN {
-        split("FileManager.default URLSession.shared ProcessInfo.processInfo UserDefaults.standard NotificationCenter.default Date.now Task.detached", list)
-        for (i in list) member[list[i]]
-        split("Date UUID NSHomeDirectory", list)
-        for (i in list) nullary[list[i]]
-    }
-    FNR == 1 {
-        file = $0
-        sub(/^\(source_file "/, "", file)
-        sub(/"\)*$/, "", file)
-        skip = -1
-        want = ""
-    }
-    {
-        match($0, /^ */)
-        if (skip >= 0 && RLENGTH > skip) next
-        skip = -1
-        # processed_init repeats original_init, and an enum repeats its cases as members.
-        if (/^ *\((processed_init=|enum_case_decl )/) {
-            skip = RLENGTH
-            next
-        }
-        node = $0
-        sub(/^ *\(([a-z_]+=)?/, "", node)
-        sub(/[ )].*/, "", node)
-        # Task<Void, Never> is Task to the rule.
-        if (node == "unresolved_specialize_expr") next
-        name = node == "unresolved_decl_ref_expr" ? attr("name") : node == "unresolved_dot_expr" ? attr("field") : ""
-
-        # A member or a call comes before its base or callee.
-        if (want == "base" && (name "." field) in member) count(name "." field)
-        if (want == "callee" && node == "unresolved_decl_ref_expr") {
-            if (name == "Task") count(name)
-            else if (name in nullary) {
-                want = "no arguments"
-                called = name
-                next
+    # A line of Swift with comments and string contents blanked, interpolations kept.
+    function strip(rest,    out, token, quote, escape, at, closing) {
+        out = ""
+        while (rest != "") {
+            if (kind[top] == "comment") {
+                if (!match(rest, /\/\*|\*\//)) return out
+                if (substr(rest, RSTART, 2) == "/*") push("comment")
+                else top--
+                rest = substr(rest, RSTART + 2)
+            } else if (kind[top] == "string") {
+                quote = (multi[top] ? "\"\"\"" : "\"") hashes[top]
+                escape = "\\" hashes[top]
+                at = index(rest, escape)
+                closing = index(rest, quote)
+                if (!closing && !at) return multi[top] ? out : out "\""
+                if (closing && (!at || closing < at)) {
+                    top--
+                    out = out "\""
+                    rest = substr(rest, closing + length(quote))
+                } else if (substr(rest, at + length(escape), 1) == "(") {
+                    push("code")
+                    out = out " "
+                    rest = substr(rest, at + length(escape) + 1)
+                } else rest = substr(rest, at + length(escape) + 1)
+            } else {
+                if (!match(rest, /\/\/|\/\*|#*"|[()]/)) return out rest
+                out = out substr(rest, 1, RSTART - 1)
+                token = substr(rest, RSTART, RLENGTH)
+                rest = substr(rest, RSTART + RLENGTH)
+                if (token == "//") return out
+                if (token == "/*") {
+                    push("comment")
+                    out = out " "
+                } else if (token == ")" && top && !depth[top]) {
+                    top--
+                    out = out " "
+                } else if (token == "(" || token == ")") {
+                    depth[top] += token == "(" ? 1 : -1
+                    out = out token
+                } else {
+                    push("string", substr(token, 1, length(token) - 1), substr(rest, 1, 2) == "\"\"")
+                    if (multi[top]) rest = substr(rest, 3)
+                    out = out "\""
+                }
             }
         }
-        if (want == "no arguments" && /^ *\(argument_list\)/) count(called "()")
-        want = ""
-        if (node == "call_expr") want = "callee"
-        if (node == "unresolved_dot_expr") {
-            want = "base"
-            field = name
-        }
-        if (node == "nonisolated_attr" && / unsafe([ )]|$)/) count("nonisolated(unsafe)")
-        if (node ~ /_decl$/) for (k = gsub(/@unchecked/, "&"); k > 0; k--) count("@unchecked")
+        return out
     }
-    END { for (key in found) print key, found[key] }
-' "$scratch"/*.ast | sort > "$scratch/observed"
+    # Each use of a kind in the code, by line: a chain may wrap lines.
+    function find(kind_, pattern,    rest, line, before, use) {
+        rest = code
+        line = 1
+        while (match(rest, "(^|[^[:alnum:]_])" pattern "([^[:alnum:]_]|$)")) {
+            before = substr(rest, 1, RSTART)
+            use = substr(rest, RSTART + 1, RLENGTH - 2)
+            rest = substr(rest, RSTART + RLENGTH - 1)
+            line += gsub(/\n/, "", before)
+            # An extension of Task starts no task.
+            if (kind_ != "Task" || before !~ /(^|[^[:alnum:]_])extension[[:space:]]*$/) print kind_, file, line
+            line += gsub(/\n/, "", use)
+        }
+    }
+    function flush(    i) {
+        if (file == "") return
+        if (file ~ /^NiruxCore\//) {
+            for (i = 1; i <= members; i++) {
+                split(member[i], parts, ".")
+                find(member[i], parts[1] "[[:space:]]*\\.[[:space:]]*" parts[2])
+            }
+            for (i = 1; i <= calls; i++) find(call[i] "()", call[i] "[[:space:]]*\\([[:space:]]*\\)")
+            find("Task", "Task[[:space:]]*[({]")
+        }
+        find("@unchecked", "@unchecked")
+        find("nonisolated(unsafe)", "nonisolated[[:space:]]*\\([[:space:]]*unsafe[[:space:]]*\\)")
+    }
+    BEGIN {
+        members = split("FileManager.default URLSession.shared ProcessInfo.processInfo UserDefaults.standard NotificationCenter.default Date.now Task.detached", member)
+        calls = split("Date UUID NSHomeDirectory", call)
+    }
+    FNR == 1 {
+        flush()
+        file = FILENAME
+        code = ""
+        top = 0
+        kind[0] = "code"
+        depth[0] = 0
+    }
+    {
+        code = code strip($0) "\n"
+        if (kind[top] == "string" && !multi[top]) top--
+    }
+    END { flush() }
+' "${files[@]}" > "$scratch/uses"
+awk '{ count[$1 " " $2]++ } END { for (key in count) print key, count[key] }' "$scratch/uses" | sort > "$scratch/observed"
 
 if ! diff -u "$baseline" "$scratch/observed" >&2; then
     awk '
@@ -88,10 +125,12 @@ if ! diff -u "$baseline" "$scratch/observed" >&2; then
         }
     ' "$baseline" "$scratch/observed" | sort > "$scratch/changes"
     while read -r change kind file now was; do
-        if [[ $change == rose ]]; then
-            echo "$file has $now $kind, $was in the baseline:" >&2
-            grep -HnwF -- "$kind" "$file" | sed 's/^/    /' >&2 || true
-        fi
+        [[ $change == rose ]] || continue
+        echo "$file has $now $kind, $was in the baseline:" >&2
+        awk -v kind="$kind" -v file="$file" '
+            FILENAME == ARGV[1] { if ($1 == kind && $2 == file) lines[$3]; next }
+            FNR in lines { print "    " FILENAME ":" FNR ":" $0 }
+        ' "$scratch/uses" "$file" >&2
     done < "$scratch/changes"
     if grep -q '^rose' "$scratch/changes"; then
         echo "Remove the new ones, or raise their counts in $baseline in this pull request with one line in its description saying why." >&2
@@ -104,4 +143,4 @@ if ! diff -u "$baseline" "$scratch/observed" >&2; then
     fi
     exit 1
 fi
-echo "Checked $(( ${#dumps[@]} / 4 )) files: no implicit state beyond the $(awk '{ n += $3 } END { print n + 0 }' "$baseline") in $baseline."
+echo "Checked ${#files[@]} files: no implicit state beyond the $(awk '{ n += $3 } END { print n + 0 }' "$baseline") in $baseline."

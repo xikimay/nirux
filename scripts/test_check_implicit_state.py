@@ -38,7 +38,8 @@ class CheckImplicitStateTests(unittest.TestCase):
                 NotificationCenter.default
                 UserDefaults.standard
                 """
-            let raw = #"NSHomeDirectory() Date.now Task.detached"#
+            let raw = #"NSHomeDirectory() "Date.now" \\(Task.detached)"#
+            let site = "https://example.com" // Date() and UUID() in a comment after a string
             ''')
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -47,6 +48,7 @@ class CheckImplicitStateTests(unittest.TestCase):
         self.write(CORE, '''\
             import Foundation
             enum Stamp { case at(Date = Date()) }
+            extension Task {}
             final class Box: NSObject, @unchecked Sendable {
                 nonisolated(unsafe) static var shared = UUID()
                 lazy var started = Date.now
@@ -56,9 +58,13 @@ class CheckImplicitStateTests(unittest.TestCase):
                         .default
                         .removeItem(atPath: path)
                     _ = Date(timeIntervalSince1970: 0)
+                    _ = "a quote".firstMatch(of: /"/)
                     Task { _ = ProcessInfo.processInfo.environment }
-                    _ = Task<Void, Never>.detached {}
-                    _ = [NSHomeDirectory(), URLSession.shared, UserDefaults.standard, NotificationCenter.default] as [Any]
+                    _ = Task.detached {}
+                    _ = #"home: \\#(NSHomeDirectory())"#
+                    #if DEBUG
+                    _ = [URLSession.shared, UserDefaults.standard, NotificationCenter.default] as [Any]
+                    #endif
                 }
             }
             ''')
@@ -90,14 +96,16 @@ class CheckImplicitStateTests(unittest.TestCase):
     def test_a_rise_fails_and_shows_where(self):
         self.write(CORE, '''\
             import Foundation
-            let home = FileManager.default.homeDirectoryForCurrentUser
+            let home = FileManager
+                .default.homeDirectoryForCurrentUser
             let temporary = FileManager.default.temporaryDirectory
             ''')
         self.write("Sources/Nirux/Lock.swift", "final class Lock: @unchecked Sendable {}\n")
         result = self.check(f"FileManager.default {CORE} 1")
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"{CORE} has 2 FileManager.default, 1 in the baseline:", result.stderr)
-        self.assertIn(f"{CORE}:3:let temporary", result.stderr)
+        self.assertIn(f"{CORE}:2:let home = FileManager", result.stderr)
+        self.assertIn(f"{CORE}:4:let temporary", result.stderr)
         self.assertIn("Sources/Nirux/Lock.swift has 1 @unchecked, 0 in the baseline:", result.stderr)
         self.assertIn("Sources/Nirux/Lock.swift:1:final class Lock", result.stderr)
         self.assertIn("raise their counts", result.stderr)
