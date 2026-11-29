@@ -13,7 +13,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// A space anchored to the harness's repository, selected, with its own
     /// workspace in the main checkout (an empty space opens none).
     static func anchoredSpace(_ harness: UIFlowHarness, also others: [SpaceAnchor] = []) throws -> WorkspaceProfile {
-        let repository = try XCTUnwrap(FolderIdentity.identify(harness.repo, timeout: 10)).anchor
+        let commonDir = try XCTUnwrap((harness.repo + "/.git").realPath)
+        let repository = SpaceAnchor.repository(commonDir: commonDir, topLevel: harness.repo)
         let space = harness.shell.workspaceStore.createProfile(named: "Repo", anchors: [repository] + others, select: false)
         harness.shell.selectProfile(space.id)
         harness.shell.addWorkspace(title: space.name, profileID: space.id)

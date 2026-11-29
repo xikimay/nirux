@@ -41,6 +41,14 @@ enum GitWorktree {
     static func create(
         branch: String, repoRoot: String, newBranchFrom startPoint: String? = nil, newBranchStartPoint: String? = nil
     ) -> (path: String?, error: String?) {
+        let result = createCheckout(branch: branch, repoRoot: repoRoot, newBranchFrom: startPoint, newBranchStartPoint: newBranchStartPoint)
+        return (result.checkout?.path, result.error)
+    }
+
+    /// Keep the repository Git identified while creating or validating the checkout.
+    static func createCheckout(
+        branch: String, repoRoot: String, newBranchFrom startPoint: String? = nil, newBranchStartPoint: String? = nil
+    ) -> (checkout: FolderIdentity?, error: String?) {
         if let problem = repositoryTopLevelProblem(repoRoot) {
             return (nil, problem)
         }
@@ -54,7 +62,7 @@ enum GitWorktree {
             startCommit = commit
         }
 
-        let mainRoot = mainWorktreeRoot(of: repoRoot)
+        let (mainRoot, commonDir) = mainCheckout(of: repoRoot)
         let worktreePath = siblingPath(for: branch, mainCheckout: mainRoot)
 
         // A branch is checked out in one worktree at most: open that one,
@@ -115,10 +123,18 @@ enum GitWorktree {
             args = ["worktree", "add", "--quiet", "-b", branch, worktreePath]
         }
 
+        func checkout(at path: String) -> FolderIdentity {
+            // A post-checkout hook can move or replace the checkout before git returns.
+            if let commonDir, GitRepositoryLayout.resolve(worktreeRoot: path).commonDirectory == commonDir {
+                return FolderIdentity(path: path, commonDir: commonDir, topLevel: path)
+            }
+            return FolderIdentity.identify(path, timeout: FolderIdentity.backgroundRoutingTimeout)
+                ?? FolderIdentity(path: path, commonDir: nil, topLevel: nil)
+        }
         let result = gitRunFull(args, cwd: repoRoot)
         if result.status == 0 {
             ensureExcluded(HandoverFile.filenames, repoRoot: repoRoot)
-            return (worktreePath, nil)
+            return (checkout(at: worktreePath), nil)
         }
         let msg = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         let error = msg.isEmpty ? "git worktree add failed" : msg
@@ -126,7 +142,7 @@ enum GitWorktree {
         let kept = afterFailedNewBranch(branch, at: worktreePath, from: startCommit, repoRoot: repoRoot, error: error)
         // A worktree git left behind gets a handover too.
         if kept.path != nil { ensureExcluded(HandoverFile.filenames, repoRoot: repoRoot) }
-        return kept
+        return (kept.path.map(checkout), kept.error)
     }
 
     /// Whether `branch` exists locally, else on a remote (`*/<branch>`):
@@ -224,30 +240,33 @@ enum GitWorktree {
     /// with realpath. Falls back to `repoRoot` when git can't tell where the
     /// main checkout is: a bare repository, a separate git dir, a submodule.
     static func mainWorktreeRoot(of repoRoot: String) -> String {
-        let fallback = repoRoot.realPath ?? repoRoot
-        // Same git dir and common dir: `repoRoot` is the main checkout.
+        mainCheckout(of: repoRoot).root
+    }
+
+    private static func mainCheckout(of repoRoot: String) -> (root: String, commonDir: String?) {
+        let root = repoRoot.realPath ?? repoRoot
         guard let dirs = absoluteGitPaths(["--git-dir", "--git-common-dir"], in: repoRoot),
-              dirs[0].realPath != dirs[1].realPath
-        else { return fallback }
+              let commonDir = dirs[1].realPath else { return (root, nil) }
+        let fallback = (root, commonDir)
+        guard dirs[0].realPath != commonDir else { return fallback }
         // git's own rule (worktree.c, get_main_worktree): the common git
         // dir without its trailing "/.git".
-        let commonDir = dirs[1]
-        guard (commonDir as NSString).lastPathComponent == ".git",
-              let candidate = (commonDir as NSString).deletingLastPathComponent.realPath
+        guard (dirs[1] as NSString).lastPathComponent == ".git",
+              let candidate = (dirs[1] as NSString).deletingLastPathComponent.realPath
         else { return fallback }
         // A bare repository kept in a ".git" folder has no work tree above
         // it: only trust the parent if git sees it as the top level of a
         // work tree sharing this very common dir…
         guard let paths = absoluteGitPaths(["--show-toplevel", "--git-common-dir"], in: candidate),
               paths[0].realPath == candidate,
-              paths[1].realPath == commonDir.realPath
+              paths[1].realPath == commonDir
         else { return fallback }
         // …and that lists `repoRoot` as one of its worktrees: a ".git" file
         // with a crafted `commondir` can tie any folder to another repository.
-        guard list(repoRoot: candidate).contains(where: { $0.path.realPath == fallback }) else {
+        guard list(repoRoot: candidate).contains(where: { $0.path.realPath == root }) else {
             return fallback
         }
-        return candidate
+        return (candidate, commonDir)
     }
 
     /// `path` resolved, if the agent can be handed the worktree git lists
@@ -258,7 +277,7 @@ enum GitWorktree {
     /// folder whose `.git` file points into it.
     private static func reusableWorktree(
         _ path: String, branch: String, requester: String, worktrees: [WorktreeEntry]
-    ) -> String? {
+    ) -> FolderIdentity? {
         guard let resolved = path.realPath,
               let requesterPath = requester.realPath,
               let own = absoluteGitPaths(["--git-dir", "--git-common-dir"], in: requester),
@@ -275,7 +294,7 @@ enum GitWorktree {
         // a submodule: their common dir is not a ".git" folder.
         let requesterIsKnown = worktrees.contains { $0.path.realPath == requesterPath }
             || (own[0].realPath == commonDir && (commonDir as NSString).lastPathComponent != ".git")
-        return requesterIsKnown ? resolved : nil
+        return requesterIsKnown ? FolderIdentity(path: resolved, commonDir: commonDir, topLevel: resolved) : nil
     }
 
     static func isValidBranchName(_ branch: String, repoRoot: String) -> Bool {
