@@ -991,4 +991,79 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertFalse(shell.workspaces.contains { $0.title == "from a link" })
         }
     }
+
+    /// What the user writes in the sidebar goes into the space's plan as theirs: a to-do at the end of Tasks or of a
+    /// feature, a step of the line above (theirs under a to-do), a feature; nothing above to nest under is refused; a
+    /// check toggles. While the field has the keyboard, the terminal doesn't take the keys.
+    func testWhatTheUserWritesGoesIntoThePlan() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let space = shell.activeProfileID
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: space))
+            typealias Draft = SidebarView.PlanComposer
+            let call = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Call the printer", inSpace: space))
+            let quote = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, under: call), title: "Ask for the quote", inSpace: space))
+            let sync = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Sync", inSpace: space))
+            _ = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Read the logs", inSpace: space))
+            XCTAssertNil(shell.addPlanLine(Draft(kind: .toDo, under: "gone"), title: "Nowhere", inSpace: space))
+            let plan = store.load().plan
+            XCTAssertEqual(plan.line(call)?.kind, .todo)
+            XCTAssertEqual(plan.line(call)?.origin.by, .user)
+            XCTAssertEqual(plan.line(call)?.children.map(\.id), [quote])
+            XCTAssertEqual(plan.line(quote)?.isForUser, true, "a to-do's step is the user's")
+            XCTAssertEqual(plan.line(sync)?.children.map(\.title), ["Read the logs"])
+            XCTAssertEqual(plan.lines.count, 2, "nothing for the line that went")
+
+            shell.checkPlanLine(call, inSpace: space)
+            XCTAssertNotNil(store.load().plan.line(call)?.checkedAt)
+            shell.checkPlanLine(call, inSpace: space)
+            XCTAssertNil(store.load().plan.line(call)?.checkedAt, "a second click unchecks it")
+
+            shell.updateSidebar()
+            harness.waitUntil("the sidebar shows the plan") { shell.sidebar.plan != nil }
+            if !shell.isSidebarExpanded { harness.runPaletteCommand("Show/Hide Sidebar") }
+            harness.waitUntil("the sidebar to expand") { shell.sidebar.isExpanded }
+            let sidebar = shell.sidebar
+            let field = sidebar.planField
+            sidebar.compose(Draft(kind: .feature))
+            XCTAssertEqual(sidebar.planComposer?.spaceID, space)
+            harness.waitUntil("the field has the keyboard") { harness.window.firstResponder === field.currentEditor() }
+            XCTAssertTrue(shell.isOverlayActive, "the terminal leaves the keys to the field")
+            @MainActor func type(_ text: String) throws {
+                try XCTUnwrap(field.currentEditor() as? NSTextView).insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            @MainActor func press(_ selector: Selector) throws {
+                XCTAssertTrue(sidebar.control(field, textView: try XCTUnwrap(field.currentEditor() as? NSTextView), doCommandBy: selector))
+            }
+            /// What the end of an editing left on the main queue has run.
+            @MainActor final class Turn { var passed = false }
+            @MainActor func settle() {
+                let turn = Turn()
+                DispatchQueue.main.async { @MainActor in turn.passed = true }
+                harness.waitUntil("the main queue's next turn") { turn.passed }
+            }
+            try type("Docs")
+            try press(#selector(NSResponder.insertNewline(_:)))
+            let docs = try XCTUnwrap(store.load().plan.lines.last)
+            XCTAssertEqual(docs.title, "Docs")
+            XCTAssertEqual(sidebar.planComposer?.featureID, docs.id, "the new feature's first to-do")
+            XCTAssertTrue(harness.window.firstResponder === field.currentEditor(), "the field keeps the keyboard")
+            XCTAssertEqual(field.placeholderString, "New to-do · Tab: a step", "in the new feature at once")
+            try type("Read the docs")
+            try press(#selector(NSResponder.insertNewline(_:)))
+            try press(#selector(NSResponder.insertTab(_:)))
+            XCTAssertEqual(field.placeholderString, "New step · Shift-Tab: a to-do")
+            settle()
+            let read = try XCTUnwrap(store.load().plan.line(docs.id)?.children.first)
+            XCTAssertEqual(sidebar.planComposer?.under, read.id, "a new placeholder restarted the editing: the field stays")
+            XCTAssertTrue(harness.window.firstResponder === field.currentEditor())
+
+            let terminal = try XCTUnwrap(shell.activeWorkspace.flatMap { $0.columns[safe: $0.focusedIndex] }?.terminalView)
+            try press(#selector(NSResponder.cancelOperation(_:)))
+            XCTAssertNil(sidebar.planComposer)
+            XCTAssertTrue(harness.window.firstResponder === terminal, "the keyboard goes back to the terminal")
+            XCTAssertFalse(shell.isOverlayActive)
+        }
+    }
 }

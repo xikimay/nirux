@@ -40,6 +40,8 @@ struct SidebarPlanStep: Hashable {
     let title: String
     let isDone: Bool
     let isForUser: Bool
+    /// Its line's id in the plan: the user checks a step of theirs by it.
+    var id = ""
 }
 
 /// The sign before a row's title, in the state dots' column.
