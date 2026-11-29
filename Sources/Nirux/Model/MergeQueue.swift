@@ -76,14 +76,6 @@ extension MergeQueue {
         var hasRerun = false
         /// Its merge commit, once merged.
         var mergeCommit: String?
-        /// GitHub's auto-merge, asked for on a head: the backstop.
-        var autoMerge: AutoMerge?
-
-        struct AutoMerge: Equatable, Codable, Sendable {
-            let head: String
-            /// GitHub took it (else refused, or a dry run).
-            let isArmed: Bool
-        }
 
         init(_ confirmed: ConfirmedEntry) {
             number = confirmed.number
@@ -213,9 +205,6 @@ extension MergeQueue {
         case rateLimit
         /// Whether the base branch requires GitHub's merge queue.
         case baseMergeQueue
-        /// The checks the base branch's rules require, by name: GitHub's
-        /// auto-merge waits for those, not for the board's list.
-        case baseRequiredChecks
         case pullRequest(Int)
         /// Its title and the files it changes: the confirmation sheet's
         /// only; the engine never asks.
@@ -245,7 +234,6 @@ extension MergeQueue {
         case signedIn
         case rateLimit(RateLimit)
         case baseMergeQueue(Bool)
-        case baseRequiredChecks([String])
         case pullRequest(PullRequestSnapshot)
         case pullRequestDetails(PullRequestDetails)
         case checks(CommitChecks)
@@ -293,11 +281,9 @@ extension MergeQueue {
         case updateBranch(number: Int, expectedHead: String)
         /// `gh run rerun <id> --failed`.
         case rerun(runID: Int)
-        /// `gh pr merge <n> --<method> --match-head-commit <sha>`.
+        /// `gh pr merge <n> --<method> --match-head-commit <sha>`: never GitHub's
+        /// auto-merge, which stays armed across a writer's push (probe #978).
         case merge(number: Int, head: String, method: BoardConfig.MergeMethod)
-        /// The same with `--auto`: GitHub merges it once its checks pass,
-        /// with the Mac asleep or Nirux closed too.
-        case armAutoMerge(number: Int, head: String, method: BoardConfig.MergeMethod)
         /// `gh pr merge <n> --disable-auto`.
         case disarmAutoMerge(number: Int)
         /// `POST git/refs`: a new branch at a commit; GitHub refuses an existing one.
