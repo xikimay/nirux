@@ -6,7 +6,13 @@ final class QuotaPopoverViewController: NSViewController {
     var onShowUsage: (() -> Void)?
     /// A burning task's action, by its task ID.
     var onBurnAction: ((String, QuotaBurnRow.Action) -> Void)?
+    private final class Document: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     private let stack = NSStackView()
+    private let scroll = NSScrollView()
+    private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
     /// What the rows last said: the same words keep the same views, so
     /// VoiceOver's place and a click in progress survive an update.
     private var shown: [QuotaBalance] = []
@@ -20,16 +26,25 @@ final class QuotaPopoverViewController: NSViewController {
         stack.spacing = Theme.Space.md
         stack.edgeInsets = NSEdgeInsets(top: Theme.Space.md, left: Theme.Space.lg, bottom: Theme.Space.md, right: Theme.Space.lg)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
+        let container = Document()
+        container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        scroll.documentView = container
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: container.topAnchor),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            container.widthAnchor.constraint(equalToConstant: Self.width)
+            container.widthAnchor.constraint(equalToConstant: Self.width),
+            container.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            container.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            scroll.widthAnchor.constraint(equalToConstant: Self.width),
+            height
         ])
-        view = container
+        view = scroll
     }
 
     /// Every label's words, top down.
@@ -71,6 +86,8 @@ final class QuotaPopoverViewController: NSViewController {
             for row in burn { stack.addArrangedSubview(burnRow(row)) }
         }
         stack.addArrangedSubview(footer(footerText))
+        height.constant = min(ceil(stack.fittingSize.height), 600)
+        preferredContentSize = NSSize(width: Self.width, height: height.constant)
     }
 
     /// Its estimated points of the 5-hour window when calibrated, else its

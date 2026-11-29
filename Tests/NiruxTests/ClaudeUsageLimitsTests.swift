@@ -321,9 +321,11 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         indicator.view.frame = NSRect(x: 0, y: 0, width: 200, height: 22)
         XCTAssertTrue(indicator.view.hitTest(NSPoint(x: 100, y: 11)) === indicator.view, "the entire accessory takes the click")
         // The same words keep the same views.
-        let firstRow = indicator.popoverContent.view.subviews.first?.subviews.first
+        let scroll = try XCTUnwrap(indicator.popoverContent.view as? NSScrollView)
+        let stack = try XCTUnwrap(scroll.documentView?.subviews.first as? NSStackView)
+        let firstRow = try XCTUnwrap(stack.arrangedSubviews.first)
         indicator.togglePopover()
-        XCTAssertTrue(indicator.popoverContent.view.subviews.first?.subviews.first === firstRow)
+        XCTAssertTrue(stack.arrangedSubviews.first === firstRow)
         let texts = indicator.popoverContent.texts
         for expected in [
             "Claude · 5-hour window", "40% left", "⚠︎ Runs out by 14:40, 20m before it resets at 15:00",
@@ -471,6 +473,8 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertEqual(titles().last, "agy min 5h\n0% left")
         indicator.presentPopover = { _, _ in }
         indicator.togglePopover()
+        func meters(in view: NSView) -> [QuotaShareBar] { ((view as? QuotaShareBar).map { [$0] } ?? []) + view.subviews.flatMap(meters) }
+        XCTAssertEqual(meters(in: indicator.popoverContent.view).map(\.share), [0, 0.96, 0.94, 0])
         let details = indicator.popoverContent.texts
         XCTAssertTrue(details.contains("Gemini Models · week"))
         XCTAssertTrue(details.contains("94% left"))

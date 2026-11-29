@@ -79,14 +79,14 @@ final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDe
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let container = PressableView(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
+        let container = PressableView(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
         container.isHidden = true
         container.onPress = { [weak self] in self?.togglePopover() }
         container.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(togglePopover)))
-        columns.spacing = Theme.Space.sm
+        columns.spacing = Theme.Space.xs
         for label in labels {
             label.alignment = .center
-            label.maximumNumberOfLines = 2
+            label.maximumNumberOfLines = 3
             label.setAccessibilityElement(false)
             columns.addArrangedSubview(label)
         }
@@ -159,15 +159,18 @@ final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDe
             if provider == .agy && lowest.remaining != nil { heading += " min" }
             if !lowest.window.isEmpty { heading += " " + lowest.window }
             let text = NSMutableAttributedString(string: heading + "\n", attributes: [
-                .font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary
+                .font: Theme.Font.label, .foregroundColor: Theme.Color.textSecondary
             ])
             let ink: NSColor = switch lowest.tone {
             case .runsOut: Theme.Color.error
             case .warning: .niruxWarning
             case .normal: lowest.remaining == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary
             }
-            text.append(NSAttributedString(string: (lowest.stale ? "Last " : "") + lowest.value,
+            text.append(NSAttributedString(string: lowest.value,
                                            attributes: [.font: Theme.Font.captionDigits, .foregroundColor: ink]))
+            if lowest.stale {
+                text.append(NSAttributedString(string: "\nStale", attributes: [.font: Theme.Font.label, .foregroundColor: Theme.Color.textSecondary]))
+            }
             label.attributedStringValue = text
             label.alignment = .center
         }
