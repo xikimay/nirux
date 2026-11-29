@@ -323,8 +323,7 @@ final class MergeQueueController {
         runsElsewhere = false
         let driver = MergeQueueDriver(
             engine: MergeQueue.Engine(settings: settings, entries: entries, cadence: cadence, startedByLead: startedByLead,
-                                      trainBranch: MergeQueue.trainBranch(at: clock.date()), triagesFlakes: local.isTriageOn(),
-                                      armsAutoMerge: true),
+                                      trainBranch: MergeQueue.trainBranch(at: clock.date()), triagesFlakes: local.isTriageOn()),
             client: client, local: local, clock: clock
         )
         driver.onUpdate = { [weak self] engine, notes in self?.update(engine, notes: notes) }
@@ -355,9 +354,8 @@ final class MergeQueueController {
     }
 
     /// Stops before the next command; a call already sent finishes.
-    /// `keepingAutoMerge`: a quit, which leaves GitHub's auto-merge armed.
-    func stop(byLead: Bool = false, keepingAutoMerge: Bool = false) {
-        driver?.stop(byLead: byLead, keepingAutoMerge: keepingAutoMerge)
+    func stop(byLead: Bool = false) {
+        driver?.stop(byLead: byLead)
     }
 
     /// `queueSettings` only makes valid settings; this checks them again
