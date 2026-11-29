@@ -28,6 +28,8 @@ final class CommandBarToolbarTests: XCTestCase {
             window.addTitlebarAccessoryViewController(usage)
             let now = Date().timeIntervalSince1970
             usage.update(limits: ClaudeUsageLimits(fiveHour: .init(usedPercentage: 42, resetsAt: now + 3600, reportedAt: now)), now: now)
+            usage.update(codex: .init(secondary: .init(usedPercent: 4, minutes: 10080, resetsAt: now + 86400), reportedAt: now), now: now)
+            usage.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "weekly", fraction: 0.8, resetsAt: nil)], reportedAt: now), now: now)
             let indicator = KeepAwakeIndicator()
             window.addTitlebarAccessoryViewController(indicator)
             indicator.update(isActive: true, workingAgentCount: 1)
