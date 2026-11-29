@@ -496,7 +496,7 @@ final class SilentTurnTests: XCTestCase {
         let agent = AgentStandIn()
         defer { agent.remove() }
         pty.start(shell: "/bin/zsh", args: ["-f", "-c", agent.command()], cwd: directory.path)
-        try await waitUntil("claude in front", timeout: 3) { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        try await waitUntil("claude in front") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
         let front = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
         let clock = AwakeClock()
         pty.awakeClock = { clock.now }
@@ -531,7 +531,7 @@ final class SilentTurnTests: XCTestCase {
         XCTAssertEqual(interrupt(since: 99), .notSilent, "not the silence the button showed")
         XCTAssertEqual(pty.silentInterruptPlan(foreground: front), .givesBackPrompt)
         XCTAssertEqual(interrupt(since: 100), .promptGivenBack)
-        try await waitUntil("Esc typed", timeout: 3) { !agent.input.isEmpty }
+        try await waitUntil("Esc typed") { !agent.input.isEmpty }
         XCTAssertNil(pty.agentStuckState(now: Date().timeIntervalSince1970, waitThreshold: waitThreshold, foreground: front), "the turn is over")
         XCTAssertEqual(
             pty.missionPromptRefusal(runningSince: front.instance.startedAt, snapshot: ProcessSnapshot()), .draft,
@@ -558,7 +558,7 @@ final class SilentTurnTests: XCTestCase {
         pty.noteAgentTranscript(path: transcript.path, size: Int64(line.count + tail.count), now: Date().timeIntervalSince1970)
         clock.now = 3_200
         XCTAssertEqual(interrupt(since: 2_000), .stopping(promptAt: peerAt))
-        try await waitUntil("the second Esc", timeout: 3) { agent.input.count == 3 }
+        try await waitUntil("the second Esc") { agent.input.count == 3 }
         XCTAssertEqual(
             pty.missionPromptRefusal(runningSince: front.instance.startedAt, snapshot: ProcessSnapshot()), .working,
             "no draft given back, and no message until Claude shows it stopped"
@@ -603,7 +603,7 @@ final class SilentTurnTests: XCTestCase {
         let agent = AgentStandIn()
         defer { agent.remove() }
         pty.start(shell: "/bin/zsh", args: ["-f", "-c", agent.command()], cwd: directory.path)
-        try await waitUntil("claude in front", timeout: 3) { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        try await waitUntil("claude in front") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
         let front = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
         let clock = AwakeClock()
         clock.now = 100
