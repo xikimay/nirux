@@ -1,0 +1,147 @@
+import XCTest
+@testable import Nirux
+
+/// A task's code goes to Nirux Cloud without what git ignores and without
+/// touching the checkout, and comes back with the commits made online,
+/// never over a change made here meanwhile.
+final class CloudSnapshotTests: XCTestCase {
+    private var root = ""
+    private var work: String { root + "/work" }
+
+    override func setUpWithError() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-snapshot-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        root = try XCTUnwrap(base.path.realPath)
+        try git(["init", "--quiet", "--bare", "--initial-branch=main", root + "/origin.git"], at: root)
+        try git(["clone", "--quiet", root + "/origin.git", work], at: root)
+        try write(".env\nbuild/\n", to: ".gitignore")
+        try write("first\n", to: "README.md")
+        try git(["add", "--all"], at: work)
+        try git(["commit", "--quiet", "-m", "first"], at: work)
+        try git(["push", "--quiet", "origin", "HEAD:main"], at: work)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(atPath: root)
+        super.tearDown()
+    }
+
+    func testTheSnapshotLeavesIgnoredFilesAndTheCheckoutAlone() throws {
+        try write("changed here\n", to: "README.md")
+        try write("draft\n", to: "notes.md")
+        try write("TOKEN=secret\n", to: ".env")
+        try write("binary", to: "build/out.bin")
+        let before = try [git(["status", "--porcelain", "--ignored"], at: work), git(["rev-parse", "HEAD"], at: work)]
+        let index = try Data(contentsOf: URL(fileURLWithPath: work + "/.git/index"))
+
+        let taken = try CloudSnapshot.take(in: work)
+        let commit = try XCTUnwrap(taken.commit)
+        try CloudSnapshot.push(commit, to: "nirux/online/fix-1a2b3c4d", in: work)
+
+        XCTAssertEqual(try git(["ls-tree", "-r", "--name-only", commit], at: work), ".gitignore\nREADME.md\nnotes.md\n")
+        XCTAssertEqual(try git(["show", "\(commit):README.md"], at: work), "changed here\n")
+        XCTAssertEqual(try git(["rev-parse", "\(commit)^"], at: work), before[1])
+        XCTAssertEqual(try git(["rev-parse", "refs/heads/nirux/online/fix-1a2b3c4d"], at: root + "/origin.git"), commit + "\n")
+        XCTAssertEqual(try [git(["status", "--porcelain", "--ignored"], at: work), git(["rev-parse", "HEAD"], at: work)], before)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: work + "/.git/index")), index, "the checkout's index")
+        XCTAssertTrue(try CloudSnapshot.isUnchanged(since: taken, in: work))
+    }
+
+    func testResumeBringsTheOnlineCommitsBackWithoutLosingAnything() throws {
+        try write("draft\n", to: "notes.md")
+        try write("TOKEN=secret\n", to: ".env")
+        let taken = try CloudSnapshot.take(in: work)
+        try CloudSnapshot.push(try XCTUnwrap(taken.commit), to: "nirux/online/fix-1a2b3c4d", in: work)
+        let online = try workOnline(on: "nirux/online/fix-1a2b3c4d")
+
+        try CloudSnapshot.bringBack("nirux/online/fix-1a2b3c4d", taken: taken, in: work)
+
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), online)
+        XCTAssertEqual(try String(contentsOfFile: work + "/notes.md", encoding: .utf8), "draft\ndone online\n")
+        XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "TOKEN=secret\n", "ignored, so kept")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "")
+    }
+
+    func testResumeLeavesChangesMadeHereMeanwhile() throws {
+        let taken = try CloudSnapshot.take(in: work)
+        try CloudSnapshot.push(try XCTUnwrap(taken.commit), to: "nirux/online/fix-1a2b3c4d", in: work)
+        _ = try workOnline(on: "nirux/online/fix-1a2b3c4d")
+        try write("edited while online\n", to: "README.md")
+        let head = try git(["rev-parse", "HEAD"], at: work)
+
+        XCTAssertFalse(try CloudSnapshot.isUnchanged(since: taken, in: work))
+        XCTAssertThrowsError(try CloudSnapshot.bringBack("nirux/online/fix-1a2b3c4d", taken: taken, in: work)) {
+            XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+        }
+        XCTAssertEqual(try String(contentsOfFile: work + "/README.md", encoding: .utf8), "edited while online\n")
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), head)
+    }
+
+    func testAFolderTravelsAsAnArchive() throws {
+        let folder = URL(fileURLWithPath: root + "/task")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("a\n".utf8).write(to: folder.appendingPathComponent("a.txt"))
+        try Data("b\n".utf8).write(to: folder.appendingPathComponent("sub/b.txt"))
+        let taken = CloudSnapshot.Taken(commit: nil, head: nil, content: try CloudSnapshot.digest(of: folder))
+        let sent = try CloudSnapshot.archive(folder)
+
+        // Online: a.txt changes, sub/b.txt goes, c.txt comes.
+        let online = URL(fileURLWithPath: root + "/online")
+        try FileManager.default.createDirectory(at: online, withIntermediateDirectories: true)
+        let unpacked = Process()
+        unpacked.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        unpacked.arguments = ["-xzf", "-", "-C", online.path]
+        let input = Pipe()
+        unpacked.standardInput = input
+        try unpacked.run()
+        input.fileHandleForWriting.write(sent)
+        try input.fileHandleForWriting.close()
+        unpacked.waitUntilExit()
+        try Data("a, online\n".utf8).write(to: online.appendingPathComponent("a.txt"))
+        try FileManager.default.removeItem(at: online.appendingPathComponent("sub/b.txt"))
+        try Data("c\n".utf8).write(to: online.appendingPathComponent("c.txt"))
+        let back = try CloudSnapshot.archive(online)
+
+        XCTAssertTrue(try CloudSnapshot.isUnchanged(since: taken, in: folder.path))
+        try CloudSnapshot.unpack(back, into: folder, taken: taken)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8), "a, online\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("sub/b.txt").path))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("c.txt"), encoding: .utf8), "c\n")
+
+        XCTAssertThrowsError(try CloudSnapshot.unpack(back, into: folder, taken: taken), "the folder isn't what went online any more") {
+            XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+        }
+    }
+
+    func testTheServerClonesOriginOverHTTPS() throws {
+        try git(["remote", "set-url", "origin", "git@github.com:acme/web.git"], at: work)
+        XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://github.com/acme/web.git")
+        try git(["remote", "set-url", "origin", "https://me:t0ken@git.example.com/acme/web.git"], at: work)
+        XCTAssertEqual(try CloudSnapshot.originURL(in: work), "https://git.example.com/acme/web.git")
+        XCTAssertEqual(CloudSnapshot.branch(title: "Fix the login page!", taskID: "1A2B3C4D-5E6F"), "nirux/online/fix-the-login-page-1a2b3c4d")
+    }
+
+    // MARK: - Helpers
+
+    /// The server's runner: a commit on the hidden branch, pushed. Its sha.
+    private func workOnline(on branch: String) throws -> String {
+        let cloud = root + "/cloud"
+        try git(["clone", "--quiet", "--branch", branch, root + "/origin.git", cloud], at: root)
+        try Data("draft\ndone online\n".utf8).write(to: URL(fileURLWithPath: cloud + "/notes.md"))
+        try git(["add", "--all"], at: cloud)
+        try git(["commit", "--quiet", "-m", "Work done online"], at: cloud)
+        try git(["push", "--quiet", "origin", "HEAD:\(branch)"], at: cloud)
+        return try git(["rev-parse", "HEAD"], at: cloud)
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        let url = URL(fileURLWithPath: work + "/" + path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    @discardableResult
+    private func git(_ arguments: [String], at directory: String) throws -> String {
+        try BoardConfigSuggestionsTests.git(arguments, at: directory)
+    }
+}

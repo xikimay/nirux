@@ -1,0 +1,182 @@
+import CryptoKit
+import Foundation
+
+/// A task's code as it goes to Nirux Cloud and comes back. A repository
+/// task travels as one commit on top of HEAD, made through a temporary
+/// index, so the branch, the index and the files stay as they are; it holds
+/// what `git add -A` stages: tracked files and untracked ones git doesn't
+/// ignore (.env, build output, credentials stay on the Mac). A folder task
+/// travels as a tar.gz of its folder.
+enum CloudSnapshot {
+    /// What the code was when it went online, to tell whether it changed
+    /// here since.
+    struct Taken: Codable, Equatable {
+        /// The snapshot commit, on the hidden branch; nil for a folder.
+        var commit: String?
+        /// HEAD then, the snapshot's parent; nil for a folder.
+        var head: String?
+        /// The worktree's tree, or the folder's digest (`digest(of:)`).
+        var content: String
+    }
+
+    struct Failure: LocalizedError, Equatable {
+        let errorDescription: String?
+        init(_ description: String) { errorDescription = description }
+    }
+
+    /// Past this, Cloudflare refuses the request (100 MB on its Free and
+    /// Pro plans), the archive and the conversation together.
+    static let maxUploadBytes = 90_000_000
+
+    /// `nirux/online/<title>-<id>`, under the 255 bytes git takes.
+    static func branch(title: String, taskID: String) -> String {
+        let words = title.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
+        return "nirux/online/" + String(words.prefix(48)) + (words.isEmpty ? "" : "-") + taskID.lowercased().prefix(8)
+    }
+
+    // MARK: - Repository
+
+    /// origin as an https URL the server can clone, without credentials.
+    static func originURL(in cwd: String) throws -> String {
+        let remote = try git(["remote", "get-url", "origin"], in: cwd)
+        if let repository = GitHubRepository.gitHubOwnerAndName(remoteURL: remote) {
+            return "https://github.com/\(repository).git"
+        }
+        guard var parts = URLComponents(string: remote), parts.scheme == "https" else {
+            throw Failure("origin isn’t an https or GitHub remote, so the server couldn’t clone it.")
+        }
+        parts.user = nil
+        parts.password = nil
+        return parts.string ?? remote
+    }
+
+    /// The worktree as a tree object, through a temporary index seeded from
+    /// HEAD (so only what changed is hashed again).
+    static func tree(in cwd: String) throws -> String {
+        let index = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-index-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: index) }
+        let environment = ["GIT_INDEX_FILE": index.path]
+        try git(["read-tree", "HEAD"], in: cwd, environment: environment)
+        try git(["add", "--all"], in: cwd, environment: environment)
+        return try git(["write-tree"], in: cwd, environment: environment)
+    }
+
+    /// The snapshot commit, its parent HEAD.
+    static func take(in cwd: String) throws -> Taken {
+        let head = try git(["rev-parse", "HEAD"], in: cwd)
+        let tree = try tree(in: cwd)
+        let commit = try git(
+            ["commit-tree", tree, "-p", head, "-m", "Nirux Cloud: the work in progress as the task went online"],
+            in: cwd, environment: identity
+        )
+        return Taken(commit: commit, head: head, content: tree)
+    }
+
+    /// Pushes the snapshot as `branch` on origin, over an older one of its own.
+    static func push(_ commit: String, to branch: String, in cwd: String) throws {
+        try git(["push", "--quiet", "origin", "+\(commit):refs/heads/\(branch)"], in: cwd, timeout: 600)
+    }
+
+    static func deleteBranch(_ branch: String, in cwd: String) throws {
+        try git(["push", "--quiet", "origin", "--delete", branch], in: cwd, timeout: 120)
+    }
+
+    /// Whether the code here is still what went online.
+    static func isUnchanged(since taken: Taken, in cwd: String) throws -> Bool {
+        guard let head = taken.head else { return try digest(of: URL(fileURLWithPath: cwd)) == taken.content }
+        return try git(["rev-parse", "HEAD"], in: cwd) == head && tree(in: cwd) == taken.content
+    }
+
+    /// Brings the commits made online into the worktree, which must still
+    /// be the snapshot: an ancestor of what is fetched, so moving the
+    /// branch to it loses nothing. Ignored files stay as they are.
+    static func bringBack(_ branch: String, taken: Taken, in cwd: String) throws {
+        guard let commit = taken.commit else { throw Failure("This task went online as a folder.") }
+        try git(["fetch", "--quiet", "origin", "refs/heads/\(branch)"], in: cwd, timeout: 600)
+        let tip = try git(["rev-parse", "FETCH_HEAD"], in: cwd)
+        guard try isUnchanged(since: taken, in: cwd) else { throw changedHere }
+        try git(["merge-base", "--is-ancestor", commit, tip], in: cwd)
+        try git(["reset", "--quiet", "--hard", tip], in: cwd)
+    }
+
+    static let changedHere = Failure(
+        "Files changed here while the task was online. Commit them or put them aside, then try Resume Here again."
+    )
+
+    // MARK: - Folder
+
+    /// The folder as a tar.gz, its files' Mac metadata left out.
+    static func archive(_ folder: URL) throws -> Data {
+        try run("/usr/bin/tar", ["-czf", "-", "--no-mac-metadata", "-C", folder.path, "."], in: folder.path)
+    }
+
+    /// Puts the folder back as `archive` holds it, which must still be what
+    /// went online here: files deleted online go.
+    static func unpack(_ archive: Data, into folder: URL, taken: Taken) throws {
+        guard try digest(of: folder) == taken.content else { throw changedHere }
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        try run("/usr/bin/tar", ["-xzf", "-", "-C", unpacked.path], in: unpacked.path, input: archive)
+        let kept = Set(try files(in: unpacked))
+        for gone in try files(in: folder) where !kept.contains(gone) {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(gone))
+        }
+        try run("/usr/bin/ditto", [unpacked.path, folder.path], in: folder.path)
+    }
+
+    /// SHA-256 over every file's path and contents, in path order.
+    static func digest(of folder: URL) throws -> String {
+        var hash = SHA256()
+        for path in try files(in: folder).sorted() {
+            hash.update(data: Data((path + "\0").utf8))
+            hash.update(data: try Data(contentsOf: folder.appendingPathComponent(path), options: .mappedIfSafe))
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Regular files under `folder`, by relative path.
+    private static func files(in folder: URL) throws -> [String] {
+        let base = folder.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        guard let walk = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isRegularFileKey]) else {
+            throw Failure("Nirux couldn’t read the task’s folder.")
+        }
+        return try walk.compactMap { item in
+            guard let url = item as? URL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
+            return String(url.standardizedFileURL.path.dropFirst(base.count))
+        }
+    }
+
+    // MARK: - Running
+
+    private static let identity = [
+        "GIT_AUTHOR_NAME": "Nirux", "GIT_AUTHOR_EMAIL": "nirux@users.noreply.github.com",
+        "GIT_COMMITTER_NAME": "Nirux", "GIT_COMMITTER_EMAIL": "nirux@users.noreply.github.com"
+    ]
+
+    /// Never waits on a prompt for credentials.
+    @discardableResult
+    private static func git(_ arguments: [String], in cwd: String, environment: [String: String] = [:], timeout: TimeInterval = 120) throws -> String {
+        let output = try run(
+            "/usr/bin/git", arguments, in: cwd, environment: environment.merging(["GIT_TERMINAL_PROMPT": "0"]) { $1 }, timeout: timeout
+        )
+        return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @discardableResult
+    private static func run(
+        _ tool: String, _ arguments: [String], in cwd: String, environment: [String: String] = [:], input: Data? = nil,
+        timeout: TimeInterval = 600
+    ) throws -> Data {
+        let name = (tool as NSString).lastPathComponent + " " + (arguments.first ?? "")
+        guard let result = BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: tool), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: cwd),
+            environment: environment, standardInput: input, timeout: timeout, captureStandardError: true
+        ) else { throw Failure("\(name) didn’t finish.") }
+        guard result.terminationStatus == 0 else {
+            let reason = String(decoding: result.standardError, as: UTF8.self).firstLine
+            throw Failure("\(name) failed" + (reason.map { ": \($0)" } ?? "."))
+        }
+        return result.standardOutput
+    }
+}
