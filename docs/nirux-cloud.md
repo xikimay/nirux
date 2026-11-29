@@ -24,6 +24,22 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 **Open Nirux Cloud**, in Settings › Nirux Cloud or in the command palette (`Cmd+P`), shows the server's page in a browser column of the current task. You sign in there through Cloudflare Access, as in any browser. The command palette lists the action only once a server is set.
 
+## Send Online and Resume Here
+
+Once a server is set, the menu of a task whose worker is Claude Code (right-click its row, or **⋯**) offers **Send Online…**. The task then runs on the server, and you can close your Mac. **Resume Here** brings it back. Only one copy of a task runs at a time: Claude stops here before the server takes the task, and starts here again only after the server gives the conversation back.
+
+Send Online first checks that the server answers. It then asks before anything leaves your Mac, and names what goes where:
+
+- **Code, for a task in a repository:** the last commit, plus every change that git doesn't ignore, as one commit on a hidden branch `nirux/online/<task>` pushed to `origin`. Anyone who can read that repository can read this branch. Your branch, index and files stay as they are, and what git ignores (`.env`, build output, credentials) never leaves. `origin` must be on GitHub or use https, so the server can clone it.
+- **Files, for a task without a repository:** the task's folder, as an archive sent to the server.
+- **Conversation:** the Claude conversation, and Claude's memory notes for the project, sent to the server.
+
+Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. The archive, the conversation and the notes together can't exceed 90 MB, because Cloudflare accepts at most 100 MB in one request (Free and Pro plans). Past that, Send Online refuses and the task stays here. GitHub refuses any file over 100 MB in a push: the push then fails, and the task runs here again.
+
+If anything fails after Claude stops (the push, the server, the network), Claude resumes here on the same conversation, with your files as they were. While the task is online, its row says "Online · runs on <server>", and Nirux doesn't restart its Claude here, even after a relaunch.
+
+Resume Here asks the server for the task back, and the row says "Coming back from <server>…" while its Claude stops there. Nirux then puts the conversation and the memory notes back where Claude Code reads them. Commits made online come into your branch, the archive's files come back into the folder, and Claude resumes. Nirux deletes the hidden branch once the task is back. If files changed here while the task was online, Resume Here refuses and changes nothing: commit those changes or put them aside, then try again.
+
 ## Disconnect
 
 **Disconnect…** deletes the token from the Keychain and forgets the address. To connect again, you need the token's secret, or a new token.
