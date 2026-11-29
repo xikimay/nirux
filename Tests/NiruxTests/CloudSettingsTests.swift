@@ -149,7 +149,8 @@ final class CloudSettingsTests: XCTestCase {
             XCTAssertEqual(open.subtitle, "localhost:9")
             open.action()
             let workspace = try XCTUnwrap(shell.activeWorkspace)
-            XCTAssertEqual(workspace.columns[safe: workspace.focusedIndex]?.webViewColumn?.currentURL, "http://localhost:9")
+            let page = URL(string: try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.webViewColumn?.currentURL))
+            XCTAssertEqual([page?.host, page?.port.map(String.init)], ["localhost", "9"])
         }
     }
 

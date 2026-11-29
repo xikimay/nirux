@@ -647,7 +647,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(window is NSPanel)
             XCTAssertNil(window.toolbar, "no tabs")
             let panes = settings.sidebar.rows.compactMap(\.selection)
-            XCTAssertEqual(panes.count, 4 + SpaceSettingsSection.Tab.allCases.count)
+            XCTAssertEqual(panes.count, 5 + SpaceSettingsSection.Tab.allCases.count)
 
             // Tallest first, so a window that keeps the previous size would cut the next pane.
             @MainActor func height(_ selection: SettingsWindow.Selection) -> CGFloat {
