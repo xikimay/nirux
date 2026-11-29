@@ -86,9 +86,11 @@ final class CloudSnapshotTests: XCTestCase {
         try Data("TOKEN=1\n".utf8).write(to: folder.appendingPathComponent("secret.txt"))
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("build"), withIntermediateDirectories: true)
         try Data("binary".utf8).write(to: folder.appendingPathComponent("build/out.bin"))
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("docs").path, withDestinationPath: "sub")
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("gone").path, withDestinationPath: "nowhere")
         let taken = CloudSnapshot.Taken(commit: nil, head: nil, content: try CloudSnapshot.digest(of: folder))
         let sent = try CloudSnapshot.archive(folder)
-        XCTAssertEqual(try CloudSnapshot.files(of: folder), [".gitignore", "a.txt", "sub/b.txt"], "what its .gitignore leaves out stays")
+        XCTAssertEqual(try CloudSnapshot.files(of: folder), [".gitignore", "a.txt", "docs", "gone", "sub/b.txt"], "what its .gitignore leaves out stays")
 
         // Online: a.txt changes, sub/b.txt goes, c.txt comes.
         let online = URL(fileURLWithPath: root + "/online")
@@ -105,7 +107,15 @@ final class CloudSnapshotTests: XCTestCase {
         try Data("a, online\n".utf8).write(to: online.appendingPathComponent("a.txt"))
         try FileManager.default.removeItem(at: online.appendingPathComponent("sub/b.txt"))
         try Data("c\n".utf8).write(to: online.appendingPathComponent("c.txt"))
-        let back = try CloudSnapshot.archive(online)
+        try FileManager.default.createDirectory(at: online.appendingPathComponent("build"), withIntermediateDirectories: true)
+        try Data("built online".utf8).write(to: online.appendingPathComponent("build/out.bin"))
+        // As the server packs it: everything.
+        let packed = Process()
+        packed.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        packed.arguments = ["-czf", "-", "-C", online.path, "."]
+        let output = Pipe()
+        packed.standardOutput = output
+        let back = try packed.runToEnd(reading: output)
         XCTAssertFalse(FileManager.default.fileExists(atPath: online.appendingPathComponent("secret.txt").path), "never sent")
 
         try Data("TOKEN=2\n".utf8).write(to: folder.appendingPathComponent("secret.txt"))
@@ -115,6 +125,8 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("sub/b.txt").path))
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("c.txt"), encoding: .utf8), "c\n")
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("secret.txt"), encoding: .utf8), "TOKEN=2\n", "ignored, so kept")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("build/out.bin"), encoding: .utf8), "binary", "the server's build stays there")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: folder.appendingPathComponent("docs").path), "sub")
 
         XCTAssertThrowsError(try CloudSnapshot.unpack(back, into: folder, taken: taken), "the folder isn't what went online any more") {
             XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)

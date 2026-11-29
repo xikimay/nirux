@@ -237,6 +237,8 @@ extension NiruxShellView {
     /// would end work, or drop what the user hasn't settled.
     private func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, allowsDraft: Bool) -> String? {
         let title = MissionPromptText.quoted(task.title)
+        // Its work would never come back from the server, its folder or branch never go.
+        if task.cloudTask != nil { return "“\(title)” runs on Nirux Cloud: the user brings it back with Resume Here before it closes." }
         // Closing it would move their selection and keyboard.
         if task === activeWorkspace, sideEffects.appIsActive() {
             return "The user has “\(title)” on screen: leave it to them, or ask them to close it."

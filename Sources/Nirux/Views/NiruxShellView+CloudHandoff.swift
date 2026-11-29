@@ -197,7 +197,7 @@ extension NiruxShellView {
         let size = bytes((try? worker.transcript.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         let code = origin.map { origin in
             "Its code: the commits not on origin yet and every change git doesn’t ignore, pushed to \(origin) as the hidden branch "
-                + "\(CloudSnapshot.branch(title: task.title, taskID: task.id)). Anyone who can read that repository can read the branch; "
+                + "\(CloudSnapshot.branch(title: task.title, taskID: worker.uuid)). Anyone who can read that repository can read the branch; "
                 + "Nirux deletes it once the task is back."
         } ?? "Its folder, \(task.cwd): every file but those a .gitignore leaves out, as an archive (\(bytes(archived ?? 0))), to \(place)."
         let alert = NSAlert()
@@ -250,12 +250,9 @@ extension NiruxShellView {
         }
         do {
             return made(try await client.importTask(parcel))
-        } catch NiruxCloudClient.Failure.signInAsked, NiruxCloudClient.Failure.refused {
+        } catch let refused as NiruxCloudClient.Failure where refused.saysTheTaskWasNotTaken {
             await dropBranch()
-            throw NiruxCloudClient.Failure.refused
-        } catch NiruxCloudClient.Failure.answered(let status, let reason) where (400..<500).contains(status) {
-            await dropBranch()
-            throw NiruxCloudClient.Failure.answered(status: status, reason: reason)
+            throw refused
         } catch {
             // The server may have taken it, its answer lost: one it didn't
             // list before, by this title, is it.
@@ -301,13 +298,14 @@ extension NiruxShellView {
         let foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
         return await restartWorker(
             CloudWorker(column: column, uuid: uuid, foreground: foreground, sessionID: sessionID, transcript: URL(fileURLWithPath: "/")),
-            of: task, running: command
+            of: task, running: command, starting: true
         )
     }
 
     /// Restarts the worker's terminal with `command`, unless something was
-    /// typed into it meanwhile; true once no agent runs in it any more.
-    private func restartWorker(_ worker: CloudWorker, of task: WorkspaceState, running command: String) async -> Bool {
+    /// typed into it meanwhile; true once no agent runs in it any more, or,
+    /// `starting`, once `command` starts: nothing else may still run there.
+    private func restartWorker(_ worker: CloudWorker, of task: WorkspaceState, running command: String, starting: Bool = false) async -> Bool {
         guard !worker.column.isRestartingShell, !worker.column.isClosing else { return false }
         return await withCheckedContinuation { continuation in
             let answer = CloudAnswer(continuation)
@@ -318,7 +316,7 @@ extension NiruxShellView {
                 worker.column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: worker.uuid))
                 return true
             }) { stillRunning in
-                answer.give(!stillRunning.contains { CodingAgent(launchable: $0) != nil })
+                answer.give(starting ? stillRunning.isEmpty : !stillRunning.contains { CodingAgent(launchable: $0) != nil })
             }
             // Refused before asking anything (no terminal).
             if !worker.column.isRestartingShell { answer.give(false) }

@@ -30,6 +30,12 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(session["transcript"] as? String, "{\"turn\":1}\n")
             XCTAssertNotNil((session["archive"] as? String).flatMap { Data(base64Encoded: $0) })
             XCTAssertEqual(harness.shell.cloudLine(task), "Online · runs on nirux.example.com")
+            let lead = try XCTUnwrap(harness.shell.workspaces.first { $0.isLead })
+            let closed = try harness.callLeadTool(
+                LeadTools.closeTask, ["task": task.title], from: lead, agentUUID: try XCTUnwrap(lead.leadAgentUUID)
+            )
+            XCTAssertTrue(closed.isError && closed.text.contains("runs on Nirux Cloud"), closed.text)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: task.cwd + "/notes.md"), "its folder stays")
             XCTAssertTrue(menu(of: task, in: harness).contains("Resume Here"))
 
             // A relaunch keeps it online, its Claude stopped.
@@ -97,9 +103,13 @@ final class CloudHandoffFlowTests: XCTestCase {
     func testAFailureHalfWayLeavesTheTaskRunningHere() throws {
         try withClaudeTask { harness, task, cloud, transcript, worker in
             cloud.loseImports = true
-            harness.restartedAgent = worker.command(named: "claude")
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.shell.sendOnline(task)
+            // Its look for the task takes 12 s: Claude stops long before.
+            harness.waitUntil("Claude stopped") {
+                harness.terminalRestarts.count == 1 && pty.foregroundProcess(snapshot: ProcessSnapshot())?.name != "claude"
+            }
+            harness.restartedAgent = worker.command(named: "claude")
             harness.waitUntil("the failure, now \(harness.shell.toast?.message ?? "")") {
                 harness.shell.toast?.message.contains("It runs here again, as it was.") == true
             }
@@ -140,6 +150,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(harness.shell.cloudLine(task), "Coming back from nirux.example.com…")
             cloud.holdsOn = false
             harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
         }
     }
 

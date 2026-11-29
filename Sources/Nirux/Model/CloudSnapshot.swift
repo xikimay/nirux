@@ -147,33 +147,33 @@ enum CloudSnapshot {
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: unpacked) }
         try run("/usr/bin/tar", ["-xzf", "-", "-C", unpacked.path], in: unpacked.path, input: archive)
-        let kept = Set(try regularFiles(in: unpacked))
-        for gone in try files(of: folder) where !kept.contains(gone) {
+        let kept = try files(of: unpacked)
+        for gone in Set(try files(of: folder)).subtracting(kept) {
             try FileManager.default.removeItem(at: folder.appendingPathComponent(gone))
         }
-        try run("/usr/bin/ditto", [unpacked.path, folder.path], in: folder.path)
+        // What the server's .gitignore leaves out (its build output) stays there.
+        for path in kept {
+            let target = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.copyItem(at: unpacked.appendingPathComponent(path), to: target)
+        }
     }
 
-    /// SHA-256 over every travelling file's path and contents, in path order.
+    /// SHA-256 over every travelling file's path and contents (a link's:
+    /// where it points), in path order.
     static func digest(of folder: URL) throws -> String {
         var hash = SHA256()
         for path in try files(of: folder) {
+            let file = folder.appendingPathComponent(path)
             hash.update(data: Data((path + "\0").utf8))
-            hash.update(data: try Data(contentsOf: folder.appendingPathComponent(path), options: .mappedIfSafe))
+            if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: file.path) {
+                hash.update(data: Data(("link\0" + target).utf8))
+            } else {
+                hash.update(data: try Data(contentsOf: file, options: .mappedIfSafe))
+            }
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Regular files under `folder`, by relative path.
-    private static func regularFiles(in folder: URL) throws -> [String] {
-        let base = folder.resolvingSymlinksInPath().standardizedFileURL.path + "/"
-        guard let walk = FileManager.default.enumerator(at: folder.resolvingSymlinksInPath(), includingPropertiesForKeys: [.isRegularFileKey]) else {
-            throw Failure("Nirux couldn’t read the task’s folder.")
-        }
-        return try walk.compactMap { item in
-            guard let url = item as? URL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
-            return String(url.standardizedFileURL.path.dropFirst(base.count))
-        }
     }
 
     // MARK: - Running

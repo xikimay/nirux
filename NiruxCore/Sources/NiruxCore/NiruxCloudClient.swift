@@ -98,6 +98,16 @@ public struct NiruxCloudClient: Sendable {
             }
         }
 
+        /// The server answered without taking anything in: a redirect,
+        /// Access's refusal, a 4xx.
+        public var saysTheTaskWasNotTaken: Bool {
+            switch self {
+            case .signInAsked, .refused: true
+            case .answered(let status, _): (300..<500).contains(status)
+            case .unreadable, .notHTTP: false
+            }
+        }
+
         /// What didn't decode, and where.
         static func reason(_ error: Error) -> String {
             guard let decoding = error as? DecodingError else { return error.localizedDescription }
