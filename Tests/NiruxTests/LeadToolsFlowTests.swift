@@ -2507,6 +2507,33 @@ final class LeadToolsFlowTests: XCTestCase {
         return task
     }
 
+    /// tell's after naming the task itself: its next step waits for its own
+    /// pull request to merge, past the queue's last look at its agent.
+    func testATellWaitsForItsOwnMerge() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let roadmap = try startReadTask("Roadmap view", lead: lead, in: harness)
+            roadmap.prInfo = pullRequest(969, .open)
+            let held = try call(
+                LeadTools.tell, ["task": "Roadmap view", "message": "push the next pull request", "after": "Roadmap view"], lead: lead, in: harness
+            )
+            XCTAssertFalse(held.isError, held.text)
+            XCTAssertTrue(
+                held.text.hasPrefix("Held: Nirux types it into “Roadmap view”’s prompt as your tell once #969 (“Roadmap view”) merges."),
+                held.text
+            )
+
+            shell.followMergeWaits(awaiting: roadmap, read: pullRequest(969, .open), now: 1_000)
+            XCTAssertEqual(instructions(to: roadmap), [], "the queue may still wait for its agent")
+            shell.followMergeWaits(awaiting: roadmap, read: pullRequest(969, .merged), now: 2_000)
+            XCTAssertTrue(roadmap.mergeWaits.isEmpty)
+            XCTAssertEqual(instructions(to: roadmap), ["push the next pull request"])
+            let notice = shell.pendingLeadNotices.last?.text ?? ""
+            XCTAssertTrue(notice.hasPrefix("[Nirux Mission] #969 (“Roadmap view”) merged: Nirux "), notice)
+        }
+    }
+
     /// tell's after: the message waits on its task until the other task's
     /// pull request merges, then goes as the Lead's tell, and the Lead hears
     /// it. A pull request closed unmerged, the other task closing first, or
@@ -2527,8 +2554,6 @@ final class LeadToolsFlowTests: XCTestCase {
 
             XCTAssertTrue(try tell("hi", after: "nope").isError)
             XCTAssertTrue(try tell("hi", after: 3).isError)
-            let own = try tell("hi", after: "Add a date filter")
-            XCTAssertTrue(own.isError && own.text.contains("can't wait for its own pull request"), own.text)
             XCTAssertFalse(try tell("now", after: "").isError, "a blank after is left out")
             XCTAssertEqual(instructions(to: filter), ["now"])
 

@@ -1072,6 +1072,34 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
+    /// A row dropped in another place moves in the plan, and the sidebar shows it at once: a to-do into a feature after
+    /// a line, a task with no line into a feature with a line made for it, then out again.
+    func testADroppedLineOrTaskMovesInThePlan() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let space = shell.activeProfileID
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: space))
+            typealias Draft = SidebarView.PlanComposer
+            let call = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo), title: "Call the printer", inSpace: space))
+            let sync = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Sync", inSpace: space))
+            let logs = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Read the logs", inSpace: space))
+            let mail = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Answer the mail", inSpace: space))
+            shell.movePlanItem(.line(call), to: .under(sync), after: logs, inSpace: space)
+            XCTAssertEqual(store.load().plan.line(sync)?.children.map(\.id), [logs, call, mail])
+            XCTAssertEqual(shell.sidebar.plan?.line(sync)?.children.map(\.id), [logs, call, mail], "shown at once")
+
+            let task = try XCTUnwrap(shell.workspaces.first)
+            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), after: nil, inSpace: space)
+            let line = try XCTUnwrap(store.load().plan.line(ofWorkspace: task.id))
+            XCTAssertEqual(store.load().plan.line(sync)?.children.first?.id, line.id, "a line made for it, first in the feature")
+            XCTAssertEqual(line.kind, .session)
+            XCTAssertEqual(line.origin.by, .user)
+            shell.movePlanItem(.task(workspaceID: task.id), to: .top, after: nil, inSpace: space)
+            XCTAssertEqual(store.load().plan.lines.first?.id, line.id, "out of the feature")
+        }
+    }
+
     /// A line's right-click menu: Make It a Task… opens the New sheet with its title and open steps, and the task
     /// started there takes the line's place, with its steps; Delete takes a line with nothing under it at once, and
     /// one with lines under it once the user confirms, a task under it keeping its row.

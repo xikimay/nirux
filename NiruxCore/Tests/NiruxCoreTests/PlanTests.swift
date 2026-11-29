@@ -49,6 +49,22 @@ struct PlanTests {
         #expect(ids(pricing.children) == ["offers"])
     }
 
+    @Test func aLineMovesRightAfterAnotherOrFirst() throws {
+        var plan = try day()
+        try plan.add(line("call", .todo), to: .under("export"))
+        try plan.add(line("mail", .todo), to: .top)
+        try plan.move("mail", to: .under("export"), after: "pages", by: .user, at: 3)
+        #expect(ids(plan.line("export")?.children) == ["pages", "mail", "call"])
+        try plan.move("call", to: .under("export"), after: nil, by: .user, at: 3)
+        #expect(ids(plan.line("export")?.children) == ["call", "pages", "mail"])
+        try plan.move("call", to: .under("export"), after: "mail", by: .user, at: 3)
+        #expect(ids(plan.line("export")?.children) == ["pages", "mail", "call"], "after a line that came after it")
+        try plan.move("pages", to: .top, after: "printer", by: .user, at: 4)
+        #expect(ids(plan.lines) == ["export", "printer", "pages"])
+        #expect(throws: Plan.Refusal.noLine("gone")) { try plan.move("mail", to: .top, after: "gone", by: .user, at: 5) }
+        #expect(throws: Plan.Refusal.notAllowed(.move)) { try plan.move("mail", to: .top, after: nil, by: .lead, at: 5) }
+    }
+
     @Test func onlyTheUserMovesOrRemovesALine() throws {
         var plan = try day()
         for author in [Plan.Author.lead, .agent, .nirux] {
