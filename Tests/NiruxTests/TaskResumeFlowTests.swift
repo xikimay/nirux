@@ -302,7 +302,7 @@ final class TaskResumeFlowTests: XCTestCase {
             let resumed = try harness.callLeadTool(LeadTools.resumeTask, arguments, lead: lead)
             XCTAssertFalse(resumed.isError, resumed.text)
             let command = try XCTUnwrap(harness.terminalRestarts.last)
-            XCTAssertTrue(command.hasPrefix("command '/usr/bin/true' "))
+            XCTAssertTrue(command.hasPrefix("command " + NiruxShellView.shellQuotedArgument(harness.root + "/codex") + " "))
             XCTAssertTrue(command.contains("--model 'gpt-6.2-astra'"))
             XCTAssertTrue(command.contains("Preserve the invoice format"))
             XCTAssertTrue(command.contains(NiruxShellView.waitingMission.replacingOccurrences(of: "'", with: "'\\''")))

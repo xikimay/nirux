@@ -10,9 +10,7 @@ final class CodexTaskFlowTests: XCTestCase {
 
     /// Run the launch through a shell so a flag embedded in the prompt cannot satisfy an argv assertion.
     private func arguments(_ command: String?, in harness: UIFlowHarness) throws -> [String] {
-        let executable = URL(fileURLWithPath: harness.root + "/codex")
-        try "#!/bin/sh\nfor arg do printf '%s\\0' \"$arg\"; done\n".write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        _ = try UIFlowHarness.installArgumentRecorder(for: .codex, in: harness.root)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", try XCTUnwrap(command)]

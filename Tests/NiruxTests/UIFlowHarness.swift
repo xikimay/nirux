@@ -198,6 +198,13 @@ final class UIFlowHarness {
         window.contentView = nil
     }
 
+    static func installArgumentRecorder(for agent: CodingAgent, in directory: String) throws -> String {
+        let executable = URL(fileURLWithPath: directory + "/" + agent.rawValue)
+        try "#!/bin/sh\nfor arg do printf '%s\\0' \"$arg\"; done\n".write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        return executable.path
+    }
+
     private func installDoubles() {
         shell.sideEffects.launchAgent = { [weak self] _, command in
             self?.agentLaunches.append(command)
@@ -219,7 +226,7 @@ final class UIFlowHarness {
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
         shell.sideEffects.homeDirectory = { [home] in home }
-        shell.sideEffects.taskExecutable = { _, _ in "/usr/bin/true" }
+        shell.sideEffects.taskExecutable = { [root] agent, _ in try? Self.installArgumentRecorder(for: agent, in: root) }
         shell.sideEffects.listTaskModels = { _, _ in [] }
         // Never UNUserNotificationCenter in xctest.
         shell.sideEffects.notifySetupFailure = { [weak self] workspaceID, _ in self?.setupFailures.append(workspaceID) }
