@@ -508,8 +508,39 @@ final class MergeQueueShellTests: XCTestCase {
         XCTAssertEqual(replies, [true])
         guard case .stopped(let reason)? = queue.engine?.phase else { return XCTFail("not stopped") }
         XCTAssertTrue(reason.message.contains("Check #52 on GitHub: it may be merged."), reason.message)
-        XCTAssertFalse(client.mutations.contains { if case .disarmAutoMerge = $0 { true } else { false } },
-                       "a quit calls no auto-merge off: what is armed lands while Nirux is closed")
+    }
+
+    /// Stop Queue and Quit while the checks run leaves nothing GitHub could
+    /// merge later: GitHub keeps an armed auto-merge across a writer's push
+    /// (probe #978), so an agent's push while Nirux is closed would land,
+    /// unconfirmed, once its checks pass. One found on the pull request is
+    /// called off first.
+    @MainActor
+    func testAPushAfterAQuitLandsNothingTheQueueDidNotConfirm() throws {
+        var world = waitingWorld()
+        world.pullRequests[52] = MQ.pullRequest(52, head: MQ.sha("a"), autoMerge: true)
+        let client = FakeQueueClient(world: world)
+        let shell = makeShell(client)
+        let question = recordQuitQuestions(shell)
+        let queue = start(shell)
+        waitUntil("the queue waits for the checks", timeout: 10) { queue.waitsBetweenLooks }
+        var replies: [Bool] = []
+
+        XCTAssertEqual(shell.mergeQueueTerminateReply { replies.append($0) }, .terminateLater)
+        waitUntil("the question", timeout: 10) { question.answer != nil }
+        try XCTUnwrap(question.answer)(true)
+        waitUntil("the quit", timeout: 10) { replies == [true] }
+        XCTAssertEqual(client.mutations, [.disarmAutoMerge(number: 52)], "only the call-off of the auto-merge it found")
+
+        let pushed = MQ.sha("b")
+        client.update { world in
+            world.push(52, head: pushed)
+            world.checks[pushed] = MQ.checks(MQ.checkRun(id: 2))
+            world.runAutoMerge(52, as: MQ.sha("m"))
+        }
+        var pullRequest: MergeQueue.PullRequestSnapshot?
+        client.update { pullRequest = $0.pullRequests[52] }
+        XCTAssertEqual(pullRequest?.state, .open, "the push isn't merged")
     }
 
     @MainActor
@@ -626,7 +657,7 @@ final class HeldMutationClient: MergeQueueGitHub, @unchecked Sendable {
         reads.read(read, settings: settings)
     }
 
-    /// Holds a merge only: GitHub's auto-merge, armed or called off, answers at once.
+    /// Holds a merge only: any other call answers at once.
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult {
         guard case .merge = mutation else { return reads.mutate(mutation, settings: settings) }
         lock.withLock { holding = true }
