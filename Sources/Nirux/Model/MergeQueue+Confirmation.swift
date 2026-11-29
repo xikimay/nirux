@@ -402,7 +402,7 @@ extension MergeQueue {
                 + "for the next queue (a train goes on without it).")
         }
         if pullRequest.hasAutoMerge {
-            item.notes.append("GitHub’s auto-merge is on: the queue calls it off and arms its own on the head it checks "
+            item.notes.append("GitHub’s auto-merge is on: the queue calls it off and merges the head it checks itself "
                 + "(a train can’t take it).")
         }
         if pullRequest.mergeable == "UNKNOWN" {

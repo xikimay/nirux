@@ -124,7 +124,6 @@ final class ThemeGuardTests: XCTestCase {
 
     private static let looseCounts: [String: Int] = [
         "Views/BoardSettingsPanel.swift": 6,
-        "Views/ClaudeUsageIndicator.swift": 1,
         "Views/ColumnHeaderView.swift": 1,
         "Views/ColumnIndicatorView.swift": 1,
         "Views/ColumnInternalViews.swift": 4,

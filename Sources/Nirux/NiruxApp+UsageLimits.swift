@@ -32,8 +32,12 @@ extension NiruxApp {
         indicator.onLimits = { limits, now in alerter.check(limits, now: now) }
         window.addTitlebarAccessoryViewController(indicator)
         let monitor = ClaudeUsageLimitsMonitor()
+        let agy = AgyQuotaMonitor()
+        agy.onUpdate = { [weak indicator] reading in indicator?.update(agy: reading, now: Date().timeIntervalSince1970) }
         monitor.onUpdate = { [weak self, weak indicator, weak monitor] limits, now in
-            indicator?.update(limits: limits, readings: monitor?.readings ?? [:], now: now)
+            let enabled = monitor?.isEnabled == true
+            agy.refresh(enabled: enabled, now: now)
+            indicator?.update(limits: limits, enabled: enabled, readings: monitor?.readings ?? [:], now: now)
             self?.shell?.updateUsageWindowLimits()
         }
         usageLimitsIndicator = indicator

@@ -4,8 +4,7 @@ import AppKit
 private final class PressableView: NSView {
     var onPress: (() -> Void)?
 
-    /// A click opens the popover, never drags the window, wherever it lands
-    /// (the label and the meters would let the title bar drag it).
+    /// The whole accessory takes the click in the draggable title bar.
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -20,30 +19,16 @@ private final class PressableView: NSView {
     }
 }
 
-/// The binding plan limit at the trailing end of the main window's title
-/// bar: the one that stops the agents first (`QuotaLimit.binding`), Claude's
-/// from its status line (see `ClaudeUsageLimits`) or Codex's from its
-/// rollouts (`UsageMonitor`). Hair meters for that agent's windows, then its
-/// pace in words: "5h 68% · ≈ 87%", or in red "⚠︎ 5h full by 20:05" once it
-/// runs out before its reset. The tooltip gives every window; a click opens
-/// the popover with each one's meter, pace and reset. While the
-/// option is off or nothing is known it takes no room: the controller's
-/// `isHidden` only works for top and bottom accessories, so the view hides
-/// and shrinks to nothing itself. First of the trailing accessories, it
-/// keeps the window's edge, at the right end of the toolbar
-/// (`CommandBarToolbar`): the cup, which comes and goes with every turn,
-/// appears to its left without moving it.
+/// One remaining balance per provider at the trailing end of the title bar.
 final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDelegate {
     /// A transient popover closes on the mouse-down of the click that meant
     /// to close it; that click's toggle, right after, must not open it again.
     static let reopenDelay: TimeInterval = 0.3
-    private static let height: CGFloat = 22
-    private static let padding: CGFloat = 6
-    private static let metersWidth: CGFloat = 42
-    private static let normalColor = NSColor.white.withAlphaComponent(0.45)
-
-    let label = NSTextField(labelWithString: "")
-    let meters = QuotaMeterView()
+    private let columns = NSStackView()
+    private let labels = QuotaBalance.providers.map { _ in NSTextField(labelWithString: "") }
+    private var enabled = false
+    private var agy: AgyQuota?
+    private(set) var balances: [QuotaBalance] = []
     let popoverContent = QuotaPopoverViewController()
     /// The Usage window, from the popover.
     var onShowUsage: (() -> Void)?
@@ -94,19 +79,28 @@ final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDe
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let container = PressableView(frame: NSRect(x: 0, y: 0, width: 0, height: Self.height))
+        let container = PressableView(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
         container.isHidden = true
         container.onPress = { [weak self] in self?.togglePopover() }
         container.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(togglePopover)))
-        label.font = Theme.Font.captionDigits
-        label.textColor = Self.normalColor
-        label.lineBreakMode = .byClipping
-        container.addSubview(meters)
-        container.addSubview(label)
+        columns.spacing = Theme.Space.xs
+        for label in labels {
+            label.alignment = .center
+            label.maximumNumberOfLines = 3
+            label.setAccessibilityElement(false)
+            columns.addArrangedSubview(label)
+        }
+        container.addSubview(columns)
         view = container
     }
 
-    func update(limits: ClaudeUsageLimits?, readings: [String: [QuotaReading]] = [:], now: TimeInterval) {
+    func update(limits: ClaudeUsageLimits?, enabled: Bool = true, readings: [String: [QuotaReading]] = [:], now: TimeInterval) {
+        self.enabled = enabled
+        if !enabled {
+            agy = nil
+            codex = nil
+            codexReadings = [:]
+        }
         claude = limits
         claudeReadings = readings
         render(now: now)
@@ -115,6 +109,11 @@ final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDe
     func update(codex limits: CodexRateLimits?, readings: [Int: [QuotaReading]] = [:], now: TimeInterval) {
         codex = limits
         codexReadings = readings
+        render(now: now)
+    }
+
+    func update(agy: AgyQuota?, now: TimeInterval) {
+        self.agy = agy
         render(now: now)
     }
 
@@ -131,83 +130,71 @@ final class ClaudeUsageIndicator: NSTitlebarAccessoryViewController, NSPopoverDe
     }
 
     private func render(now: TimeInterval) {
-        // Loading the view later would reset the label's colour set below.
         loadViewIfNeeded()
-        defer { relayOutTitleBar() }
         renderedAt = now
         limits = QuotaLimit.current(
             claude: claude, claudeReadings: claudeReadings, codex: codex, codexReadings: codexReadings, previous: limits, now: now
         )
         onLimits?(limits, now)
-        guard let binding = QuotaLimit.binding(limits) else {
+        guard enabled else {
+            balances = []
             view.isHidden = true
             view.frame.size.width = 0
             view.toolTip = nil
-            label.toolTip = nil
-            label.stringValue = ""
-            meters.limits = []
+            view.setAccessibilityLabel(nil)
             if popover.isShown { popover.performClose(nil) }
+            relayOutTitleBar()
             return
         }
-        if popover.isShown { refreshPopover(now: now) }
-        let title = UsageText.title(binding, now: now, calendar: calendar)
-        label.stringValue = title.text
-        label.textColor = switch title.tone {
-        case .normal: Self.normalColor
-        case .warning: .niruxWarning
-        case .runsOut: Theme.Color.error
+        let known = QuotaPopoverViewController.ordered(limits).map { QuotaBalance.limit($0, now: now, calendar: calendar) }
+            + QuotaBalance.antigravity(agy, now: now, calendar: calendar)
+        balances = QuotaBalance.providers.flatMap { provider in
+            let rows = known.filter { $0.provider == provider }
+            return rows.isEmpty ? [QuotaBalance.unavailable(provider)] : rows
         }
-        meters.limits = limits.filter { $0.agent == binding.agent }.sorted { $0.length < $1.length }
-        meters.now = now
-        let tooltip = tooltip(now: now)
-        view.toolTip = tooltip
-        label.toolTip = tooltip
-        view.setAccessibilityLabel(([title.text.replacingOccurrences(of: "⚠︎ ", with: "")] + limits.map { limit in
-            "\(UsageText.name(of: limit)) \(Int(limit.latest.usedPercent.rounded()))% used, \(UsageText.pace(limit, now: now, calendar: calendar))"
-        }).joined(separator: ". "))
-        label.sizeToFit()
-        // The title bar sets the height; only the width follows the text.
-        view.frame.size.width = Self.padding + Self.metersWidth + Theme.Space.sm + label.frame.width + Self.padding
-        layOut()
+        for (provider, label) in zip(QuotaBalance.providers, labels) {
+            let rows = balances.filter { $0.provider == provider }
+            guard let lowest = QuotaBalance.lowest(rows) else { continue }
+            var heading = provider == .agy ? "agy" : provider.rawValue.capitalized
+            if provider == .agy && lowest.remaining != nil { heading += " min" }
+            if !lowest.window.isEmpty { heading += " " + lowest.window }
+            let text = NSMutableAttributedString(string: heading + "\n", attributes: [
+                .font: Theme.Font.label, .foregroundColor: Theme.Color.textSecondary
+            ])
+            let ink: NSColor = switch lowest.tone {
+            case .runsOut: Theme.Color.error
+            case .warning: .niruxWarning
+            case .normal: lowest.remaining == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary
+            }
+            text.append(NSAttributedString(string: lowest.value,
+                                           attributes: [.font: Theme.Font.captionDigits, .foregroundColor: ink]))
+            if lowest.stale {
+                text.append(NSAttributedString(string: "\nStale", attributes: [.font: Theme.Font.label, .foregroundColor: Theme.Color.textSecondary]))
+            }
+            label.attributedStringValue = text
+            label.alignment = .center
+        }
+        columns.setFrameSize(columns.fittingSize)
+        view.frame.size.width = columns.frame.width + 2 * Theme.Space.xs
         view.isHidden = false
+        view.needsLayout = true
+        relayOutTitleBar()
+        let details = balances.map { ($0.provider == .agy && !$0.window.isEmpty ? "Antigravity · " : "") + $0.description }
+        view.toolTip = details.joined(separator: "\n")
+        view.setAccessibilityLabel("Remaining quota. " + details.joined(separator: " "))
+        if popover.isShown { refreshPopover(now: now) }
     }
 
     private func refreshPopover(now: TimeInterval) {
         let burn = burnRows?(claudeReadings["five_hour"] ?? []) ?? []
-        popoverContent.update(limits: limits, burn: burn, now: now, calendar: calendar)
+        popoverContent.update(balances: balances, burn: burn, readAt: (limits.map(\.latest.time) + [agy?.reportedAt].compactMap { $0 }).max(),
+                              now: now, calendar: calendar)
     }
 
-    /// Each window shown, with its use and reset, then each one's pace, then
-    /// when the latest reading came.
-    private func tooltip(now: TimeInterval) -> String {
-        let windows = limits.map { limit in
-            "\(limit.agent == .claude ? "Claude " : "")\(UsageText.name(of: limit)): \(Int(limit.latest.usedPercent.rounded()))% used, "
-                + ClaudeUsageLimits.resetText(limit.latest.resetsAt, now: now, calendar: calendar)
-        }
-        let read = limits.map(\.latest.time).max().map { "Last reading at \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar)). " } ?? ""
-        return [
-            (["Plan usage limits"] + windows).joined(separator: "\n"),
-            (["At this pace"] + paceLines(now: now)).joined(separator: "\n"),
-            read + "Use elsewhere (claude.ai, another Mac) counts from the next reading."
-        ].joined(separator: "\n\n")
-    }
-
-    private func paceLines(now: TimeInterval) -> [String] {
-        limits.map { "\(UsageText.name(of: $0)): \(UsageText.pace($0, now: now, calendar: calendar))" }
-    }
-
-    /// Showing a limit, as opposed to taking no room.
     var isShowing: Bool { !view.isHidden && view.frame.width > 0 }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        layOut()
-    }
-
-    /// Level with the traffic lights and the keep-awake cup.
-    private func layOut() {
-        let meterHeight = QuotaMeterView.height(rows: max(1, meters.limits.count))
-        meters.frame = NSRect(x: Self.padding, y: floor((view.bounds.height - meterHeight) / 2), width: Self.metersWidth, height: meterHeight)
-        label.frame.origin = NSPoint(x: meters.frame.maxX + Theme.Space.sm, y: floor((view.bounds.height - label.frame.height) / 2))
+        columns.frame.origin = NSPoint(x: Theme.Space.xs, y: floor((view.bounds.height - columns.frame.height) / 2))
     }
 }

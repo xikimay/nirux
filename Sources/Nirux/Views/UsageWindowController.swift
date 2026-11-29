@@ -107,7 +107,7 @@ final class UsageWindowController: NSWindowController {
     private lazy var textHeight = textView.heightAnchor.constraint(equalToConstant: 0)
     /// What the limit rows last said: the same words keep the same rows, so
     /// VoiceOver keeps its place.
-    private var limitWords: [String] = []
+    private var limitBalances: [QuotaBalance] = []
     /// Nil until the first read ends: no chart until then, or the agents'
     /// would show a moment before the week's replaces it.
     private var weekReadings: [QuotaReading]?
@@ -201,12 +201,12 @@ final class UsageWindowController: NSWindowController {
     /// The limits as the title bar reads them, each row as wide as the window.
     func update(limits: [QuotaLimit], now: TimeInterval = Date().timeIntervalSince1970, calendar: Calendar = .current) {
         let ordered = QuotaPopoverViewController.ordered(limits)
-        let words = ordered.map { QuotaPopoverViewController.words(of: $0, now: now, calendar: calendar) }
-        guard words != limitWords else { return }
-        limitWords = words
+        let balances = ordered.map { QuotaBalance.limit($0, now: now, calendar: calendar) }
+        guard balances != limitBalances else { return }
+        limitBalances = balances
         limitsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for limit in ordered {
-            let row = QuotaPopoverViewController.limitRow(limit, now: now, calendar: calendar)
+        for balance in balances {
+            let row = QuotaPopoverViewController.limitRow(balance)
             limitsStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: limitsStack.widthAnchor).isActive = true
         }

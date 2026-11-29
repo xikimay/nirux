@@ -159,6 +159,17 @@ extension SidebarView {
         return rowY
     }
 
+    /// A line's right-click menu: Make It a Task… for a to-do, a Lead line or a step, and Delete.
+    func planLineMenu(_ id: String) -> NSMenu? {
+        guard let line = plan?.line(id) else { return nil }
+        let menu = NSMenu()
+        if line.canBecomeTask, !line.isPlanned, !line.isChecked {
+            menu.addClosureItem(title: "Make It a Task…") { [weak self] in self?.onStartTaskFromLine?(id) }
+        }
+        menu.addClosureItem(title: "Delete") { [weak self] in self?.onDeletePlanLine?(id) }
+        return menu
+    }
+
     func makePlanField() -> NSTextField {
         let field = NSTextField()
         field.font = Theme.Font.body

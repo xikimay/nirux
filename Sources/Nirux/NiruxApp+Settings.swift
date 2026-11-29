@@ -3,7 +3,8 @@ import AppKit
 // MARK: - Settings window
 
 /// Nirux's panes of the Settings window (`SettingsWindow`): General,
-/// Appearance, Agents, Notifications. Every control applies at once — no Save or Cancel. Each
+/// Appearance, Agents, Notifications, Nirux Cloud. Every control applies at
+/// once — no Save or Cancel — except Nirux Cloud's, which Connect saves. Each
 /// change writes only its own setting, so opening Settings, or touching one
 /// control, never saves another value nobody chose. A failed write puts the
 /// control back.
@@ -42,7 +43,8 @@ extension NiruxApp {
             SettingsWindow.AppPane(id: "general", title: "General", symbol: "gearshape", view: generalPane()),
             SettingsWindow.AppPane(id: "appearance", title: "Appearance", symbol: "circle.lefthalf.filled", view: appearancePane()),
             SettingsWindow.AppPane(id: "agents", title: "Agents", symbol: "sparkles", view: agentsPane()),
-            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane())
+            SettingsWindow.AppPane(id: "notifications", title: "Notifications", symbol: "bell", view: notificationsPane()),
+            SettingsWindow.AppPane(id: "cloud", title: "Nirux Cloud", symbol: "cloud", view: cloudPane())
         ]
     }
 
@@ -232,8 +234,7 @@ extension NiruxApp {
             "Show plan usage limits in the title bar", target: self, action: #selector(settingsUsageLimitsChanged(_:))
         )
         usageLimits.state = Self.currentShowClaudeUsageLimits() ? .on : .off
-        usageLimits.toolTip = "The 5-hour window and the weekly limit of a Claude Pro or Max plan, with their resets, "
-            + "as Claude Code sessions in Nirux report them after each response."
+        usageLimits.toolTip = "Remaining plan quota from Claude Code, Codex, and Antigravity. Antigravity checks /usage every five minutes."
         settingsUsageLimitsCheckbox = usageLimits
 
         let codexMode = SettingsForm.popup(target: self, action: #selector(settingsCodexLaunchModeChanged(_:)))
@@ -480,10 +481,10 @@ extension NiruxApp {
                 + "The line stays blank, and Claude Code then hides its \"? for shortcuts\" hint in every session."
         case .foreign:
             return "Claude Code reports them only to its status line, and yours is set in ~/.claude/settings.json: "
-                + "Nirux leaves it as it is, so the limits can't show."
+                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
         case .unreadable:
             return "Claude Code reports them only to its status line, and ~/.claude/settings.json can't be read: "
-                + "Nirux leaves it as it is, so the limits can't show."
+                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
         }
     }
 
@@ -494,6 +495,25 @@ extension NiruxApp {
         case 60: return "1 hour"
         default: return minutes % 60 == 0 ? "\(minutes / 60) hours" : "\(minutes) minutes"
         }
+    }
+
+    private func cloudPane() -> NSView {
+        let pane = CloudSettingsPane(
+            keychain: cloudTokens,
+            readServer: NiruxShellView.currentCloudServer,
+            writeServer: { [weak self] server in
+                Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+            },
+            listTasks: listCloudTasks,
+            openPage: { [weak self] server in
+                if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
+            },
+            lastCheck: { [weak self] in self?.cloudCheck },
+            noteCheck: { [weak self] in self?.cloudCheck = $0 }
+        )
+        pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
+        settingsCloudPane = pane
+        return pane.view
     }
 
     // MARK: - Applying a change
@@ -843,6 +863,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil
         settingsKeepAwakeCheckbox = nil
         settingsAnimationsCheckbox = nil

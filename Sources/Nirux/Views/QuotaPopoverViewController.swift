@@ -1,19 +1,23 @@
 import AppKit
 
-/// The title bar limit's popover: every plan limit Nirux knows, each with
-/// its meter, pace and reset; Antigravity's, which agy doesn't publish; the
-/// tasks spending Claude's session, each with what its row offers; when the
-/// latest reading came; and the Usage window.
 final class QuotaPopoverViewController: NSViewController {
     static let width: CGFloat = 320
 
     var onShowUsage: (() -> Void)?
     /// A burning task's action, by its task ID.
     var onBurnAction: ((String, QuotaBurnRow.Action) -> Void)?
+    private final class Document: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     private let stack = NSStackView()
+    private let scroll = NSScrollView()
+    private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
     /// What the rows last said: the same words keep the same views, so
     /// VoiceOver's place and a click in progress survive an update.
-    private var shown: [String] = []
+    private var shown: [QuotaBalance] = []
+    private var shownFooter = ""
+    private var shownBurn: [QuotaBurnRow] = []
     private var burnActions: [(String, QuotaBurnRow.Action)] = []
 
     override func loadView() {
@@ -22,16 +26,25 @@ final class QuotaPopoverViewController: NSViewController {
         stack.spacing = Theme.Space.md
         stack.edgeInsets = NSEdgeInsets(top: Theme.Space.md, left: Theme.Space.lg, bottom: Theme.Space.md, right: Theme.Space.lg)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
+        let container = Document()
+        container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        scroll.documentView = container
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: container.topAnchor),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            container.widthAnchor.constraint(equalToConstant: Self.width)
+            container.widthAnchor.constraint(equalToConstant: Self.width),
+            container.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            container.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            scroll.widthAnchor.constraint(equalToConstant: Self.width),
+            height
         ])
-        view = container
+        view = scroll
     }
 
     /// Every label's words, top down.
@@ -49,32 +62,32 @@ final class QuotaPopoverViewController: NSViewController {
         limits.sorted { ($0.agent == .claude ? 0 : 1, $0.length) < ($1.agent == .claude ? 0 : 1, $1.length) }
     }
 
-    /// What a limit's row says.
-    static func words(of limit: QuotaLimit, now: TimeInterval, calendar: Calendar) -> String {
-        "\(UsageText.longName(of: limit)) \(Int(limit.latest.usedPercent.rounded())) \(UsageText.detail(limit, now: now, calendar: calendar).text)"
-    }
-
-    func update(limits: [QuotaLimit], burn: [QuotaBurnRow] = [], now: TimeInterval, calendar: Calendar) {
+    func update(balances: [QuotaBalance], burn: [QuotaBurnRow] = [], readAt: TimeInterval?, now: TimeInterval, calendar: Calendar) {
         loadViewIfNeeded()
-        let ordered = Self.ordered(limits)
-        let words = ordered.map { Self.words(of: $0, now: now, calendar: calendar) }
-            + [limits.map(\.latest.time).max().map { ClaudeUsageLimits.clockText($0, now: now, calendar: calendar) } ?? ""]
-            + burn.map { String(describing: $0) }
-        guard words != shown || stack.arrangedSubviews.isEmpty else { return }
-        shown = words
+        let footerText = readAt.map { "Last reading at \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet"
+        guard balances != shown || footerText != shownFooter || burn != shownBurn else { return }
+        shown = balances
+        shownFooter = footerText
+        shownBurn = burn
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         burnActions = []
-        for limit in ordered { stack.addArrangedSubview(Self.limitRow(limit, now: now, calendar: calendar, width: Self.width - 2 * Theme.Space.lg)) }
-        stack.addArrangedSubview(textRow(
-            "Antigravity", value: "—",
-            detail: "Not published: agy shows its quota only in its own /usage.", detailColor: Theme.Color.textTertiary
-        ))
+        let agy = balances.filter { $0.provider == .agy }
+        let minimum = QuotaBalance.lowest(agy)
+        for balance in balances {
+            if balance.provider == .agy, balance == agy.first, !balance.window.isEmpty {
+                stack.addArrangedSubview(label("Antigravity", font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary))
+            }
+            let isMinimum = balance.provider == .agy && balance == minimum && balance.remaining != nil
+            stack.addArrangedSubview(Self.limitRow(balance, width: Self.width - 2 * Theme.Space.lg, minimum: isMinimum))
+        }
         if !burn.isEmpty {
             let heading = label("What spends your session · last 30 min", font: Theme.Font.captionEmphasized, color: Theme.Color.textSecondary)
             stack.addArrangedSubview(heading)
             for row in burn { stack.addArrangedSubview(burnRow(row)) }
         }
-        stack.addArrangedSubview(footer(readAt: limits.map(\.latest.time).max(), now: now, calendar: calendar))
+        stack.addArrangedSubview(footer(footerText))
+        height.constant = min(ceil(stack.fittingSize.height), 600)
+        preferredContentSize = NSSize(width: Self.width, height: height.constant)
     }
 
     /// Its estimated points of the 5-hour window when calibrated, else its
@@ -88,7 +101,7 @@ final class QuotaPopoverViewController: NSViewController {
         bar.translatesAutoresizingMaskIntoConstraints = false
         view.insertArrangedSubview(bar, at: 1)
         NSLayoutConstraint.activate([
-            bar.heightAnchor.constraint(equalToConstant: QuotaMeterView.barHeight),
+            bar.heightAnchor.constraint(equalToConstant: QuotaShareBar.height),
             bar.widthAnchor.constraint(equalTo: view.widthAnchor)
         ])
         if row.cause == nil { view.arrangedSubviews.last?.removeFromSuperview() }
@@ -114,22 +127,19 @@ final class QuotaPopoverViewController: NSViewController {
         onBurnAction?(workspaceID, action)
     }
 
-    /// A limit's row: its name and use, its meter, its pace and reset. The
-    /// Usage window shows the same, without a `width`: its own ties the row
-    /// to the window's.
-    static func limitRow(_ limit: QuotaLimit, now: TimeInterval, calendar: Calendar, width: CGFloat? = nil) -> NSView {
-        let detail = UsageText.detail(limit, now: now, calendar: calendar)
-        let row = textRow(width: width,
-            UsageText.longName(of: limit), value: "\(Int(limit.latest.usedPercent.rounded()))%",
-            detail: detail.text, detailColor: detail.tone == .runsOut ? Theme.Color.error : Theme.Color.textSecondary
-        )
-        let meter = QuotaMeterView()
-        meter.limits = [limit]
-        meter.now = now
+    static func limitRow(_ balance: QuotaBalance, width: CGFloat? = nil, minimum: Bool = false) -> NSView {
+        let row = textRow(width: width, balance.name, value: balance.value,
+                          detail: (minimum ? "Lowest · " : "") + balance.detail,
+                          detailColor: balance.tone == .runsOut ? Theme.Color.error : Theme.Color.textSecondary)
+        guard let remaining = balance.remaining else { return row }
+        let meter = QuotaShareBar()
+        meter.share = remaining / 100
+        meter.ink = balance.tone == .runsOut ? Theme.Color.error : Theme.Color.textSecondary
+        meter.setAccessibilityElement(false)
         meter.translatesAutoresizingMaskIntoConstraints = false
         row.insertArrangedSubview(meter, at: 1)
         NSLayoutConstraint.activate([
-            meter.heightAnchor.constraint(equalToConstant: QuotaMeterView.height(rows: 1)),
+            meter.heightAnchor.constraint(equalToConstant: QuotaShareBar.height),
             meter.widthAnchor.constraint(equalTo: row.widthAnchor)
         ])
         return row
@@ -161,10 +171,9 @@ final class QuotaPopoverViewController: NSViewController {
         return row
     }
 
-    private func footer(readAt: TimeInterval?, now: TimeInterval, calendar: Calendar) -> NSView {
-        let read = readAt.map { "Last reading at \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet"
+    private func footer(_ read: String) -> NSView {
         let note = label(read, font: Theme.Font.caption, color: Theme.Color.textTertiary)
-        note.toolTip = "Read from the agents in Nirux. Use elsewhere (claude.ai, another Mac) counts from the next reading."
+        note.toolTip = "Latest report across providers. Each balance reflects its last reading."
         note.lineBreakMode = .byTruncatingTail
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let usage = NiruxButton(title: "Usage…", kind: .quiet, size: .small, target: self, action: #selector(showUsage))

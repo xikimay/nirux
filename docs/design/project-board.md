@@ -329,23 +329,20 @@ anchors don't appear. Decided with the user on 2026-11-08:
   `xikimay/nirux` had auto-merge off and no protection on `main`. On
   2026-11-24 a ruleset requires status checks on `main` (no classic branch
   protection) and auto-merge is on. The queue's own checks still fail closed.
-- **Since 2026-11-24, auto-merge is the queue's backstop** (the user turned
-  `allow_auto_merge` on): while a pull request's checks run, the queue arms
-  GitHub's auto-merge at its head (GraphQL `enablePullRequestAutoMerge` with
-  `expectedHeadOid`), so it lands with the Mac asleep or Nirux closed. Never
-  `gh pr merge --auto`: it merges at once a pull request GitHub already finds
-  mergeable (gh 2.103), where the mutation refuses it. The queue arms only
-  while the checks the base's rules name (rules API, not the board's list)
-  have all started, one of them still runs (a rerun asked for counts as not
-  started), and no post-merge run goes on the base. Green already or refused,
-  it merges itself after its own gates. GitHub's merge at the armed head is the
-  queue's landing; the post-merge step follows as after its own merge. The
-  guards GitHub doesn't keep once armed (an agent back at work, a red check
-  that isn't required, a nightly started meanwhile) are traded for that. A head the
-  queue moves (branch update) gets its auto-merge called off and armed again; a
-  refusal or a dry run leaves the merge to the queue. Any stop but a quit calls
-  it off; a quit leaves it armed. An auto-merge the queue didn't arm is called
-  off once at preflight, then the queue arms its own. Trains come next.
+- **From 2026-11-24 to 2026-11-29, auto-merge was the queue's backstop**: while
+  a pull request's checks ran, the queue armed GitHub's auto-merge at its head
+  (GraphQL `enablePullRequestAutoMerge` with `expectedHeadOid`), so it landed
+  with the Mac asleep or Nirux closed. GitHub checks that head only when arming:
+  a push by someone with write access keeps auto-merge armed (probe #978, read
+  45 s later, no `auto_merge_disabled` event; the docs disable it only for a
+  push without write access). An agent's push while Nirux was closed or the Mac
+  slept then landed once its required checks passed, unconfirmed. Nirux can't
+  call anything off from a sleeping Mac, so the queue no longer arms
+  auto-merge: it merges only by its own call, which names the head it checked
+  (step 4). The cost is a landing that waits for the Mac to wake. A pull
+  request found with auto-merge on (a person's, or an older Nirux's) has it
+  called off once at preflight, read again, then the queue goes on. The queue
+  no longer needs the repository's `allow_auto_merge`.
 
 ### 3.2 Steps
 
@@ -438,7 +435,7 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   workflow runs once per train, on its merge. Nirux deletes the train's
   branch once it landed, or when the train stops before it has a pull request
   (never one someone else pushed to). A train's pull request merged at the
-  train's own head by someone else (GitHub's auto-merge armed as a backstop)
+  train's own head by someone else (GitHub's auto-merge a person armed)
   is its landing all the same, checked as the queue's own merge is: a merge
   commit of that head on the tip the train was tested on. On another tip, or
   as a squash or a rebase, the queue stops and says so; merged at another
@@ -452,7 +449,8 @@ For each PR in Standard, in order:
    - open, not a draft, based on the configured base branch, with the
      configured repository as head repository (no forks);
    - not set to auto-merge and not in GitHub's merge queue (`autoMergeRequest`,
-     `isInMergeQueue`): such a PR could merge itself mid-queue;
+     `isInMergeQueue`): such a PR could merge itself mid-queue. An auto-merge
+     found is called off once, then read again (section 3.1);
    - its head is the confirmed head, or the confirmed head plus the queue's own
      updates. Otherwise the queue stops: "#52 changed since you confirmed it",
      with a link comparing the two heads;
@@ -529,9 +527,9 @@ For each PR in Standard, in order:
 
    Then run `gh pr merge <n> --repo <owner/name> --<method>
    --match-head-commit <sha>` from a folder outside every worktree, so `gh`
-   never touches a local checkout. Never `--admin` or `--delete-branch`:
-   deleting branches is Clean Up's job, on its own click. `--auto` only as the
-   backstop of section 3.1, with the same `--match-head-commit`.
+   never touches a local checkout. Never `--admin`, `--delete-branch` or
+   `--auto`: deleting branches is Clean Up's job, on its own click, and
+   auto-merge outlives a push (section 3.1).
 
    Then re-read the PR. It must be MERGED. On a base that requires GitHub's
    merge queue, `gh pr merge` enables auto-merge or enqueues the PR instead,
