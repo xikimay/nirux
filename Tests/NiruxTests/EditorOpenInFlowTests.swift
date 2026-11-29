@@ -30,9 +30,8 @@ final class EditorOpenInFlowTests: XCTestCase {
             try "one\ntwo\nthree four\n".write(toFile: notes, atomically: true, encoding: .utf8)
             harness.shell.openInEditorColumn(path: notes)
             let editor = try XCTUnwrap(harness.shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            // Monaco's first load: slow on a runner busy with heavier tests.
-            UIFlowHarness.waitForAnswer("the page to show the file", to: "\(Self.mainEditor).getModel().getValue()", in: webView, timeout: 30) {
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            UIFlowHarness.waitForAnswer("the page to show the file", to: "\(Self.mainEditor).getModel().getValue()", in: webView) {
                 $0.hasPrefix("one")
             }
             UIFlowHarness.run("(function () { \(Self.mainEditor).setPosition({ lineNumber: 3, column: 7 }); })()", in: webView)
@@ -92,8 +91,8 @@ final class EditorOpenInFlowTests: XCTestCase {
             try "one\ntwo\nthree\n".write(toFile: notes, atomically: true, encoding: .utf8)
             harness.shell.openInEditorColumn(path: notes)
             let editor = try XCTUnwrap(harness.shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            UIFlowHarness.waitForAnswer("the page to show the file", to: "\(Self.mainEditor).getModel().getValue()", in: webView, timeout: 30) {
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            UIFlowHarness.waitForAnswer("the page to show the file", to: "\(Self.mainEditor).getModel().getValue()", in: webView) {
                 $0.hasPrefix("one")
             }
             UIFlowHarness.run("""
@@ -126,8 +125,8 @@ final class EditorOpenInFlowTests: XCTestCase {
             try "# Notes\n\nOne.\n".write(toFile: notes, atomically: true, encoding: .utf8)
             harness.shell.openInEditorColumn(path: notes)
             let editor = try XCTUnwrap(harness.shell.activeWorkspace?.front?.editorColumn)
-            let webView = try XCTUnwrap(UIFlowHarness.descendant(of: editor, as: WKWebView.self))
-            UIFlowHarness.waitForAnswer("the page to show it rendered", to: Self.rendered, in: webView, timeout: 30) { $0 == "rendered" }
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            UIFlowHarness.waitForAnswer("the page to show it rendered", to: Self.rendered, in: webView) { $0 == "rendered" }
             let menu = editor.header.currentMenu()
             menu.performActionForItem(at: try XCTUnwrap(menu.items.map(\.title).firstIndex(of: "Open in VS Code")))
             harness.waitUntil("VS Code asked") { !opened.isEmpty }
