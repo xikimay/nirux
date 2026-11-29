@@ -60,11 +60,15 @@ session, a Codex thread, an agy conversation):
   throws, so a disk error never reads as a hook's.
 - `claims` lists what hooks took, for Nirux to record the delivery (today's
   `parentTypedAt`); `forget` drops a recorded one, and its marker.
-- `sweep` drops what is a day old (`lifetime`, like typed Missions): letters
-  waiting or owed, with their text, and claims. Then a draft or a marker
-  with no letter a crash left a minute ago, and folders once empty (rmdir,
-  which leaves one something just went into). `claim` creates nothing when
-  nothing waits.
+- `sweep` drops the letters waiting or owed a day after they were posted
+  (`lifetime`, like typed Missions), with their text. Then a draft or a
+  marker with no letter a crash left a minute ago, and folders once empty
+  (rmdir, which leaves one something just went into). `claim` creates
+  nothing when nothing waits. A claim is never swept, as an answer, which
+  never expires, would go again if its claim went unrecorded: Nirux settles
+  it (section 4) at its session's end, or at the next launch, except while
+  the ledger can't be read there, or while a `claude` of the last run that
+  outlived Nirux still runs its conversation.
 
 rename(2) moves each letter once, so it is delivered once: by a hook, or by
 typing after a retract. Letters go by conversation, so a resumed session gets
@@ -117,9 +121,14 @@ its own, and a new one never gets another's (the "restarted" rule of today).
   queuing the hook's output doesn't count. Nirux looks at each Stop and
   SessionEnd of the session (`settleHookClaims`, the hook drain), and at
   launch (`settleMissionMailbox`, from `restoreState`). A claim the model
-  didn't read goes again once its session ended, or once no `claude`
-  started before the claim runs that conversation any more: a stopped one
-  (Ctrl-Z) still does (`MissionMailbox.processes(running:)`).
+  read whose record fails (`missions.json` can't be written) stays and keeps
+  its message from going again. Nirux tries the record again on its own,
+  30 s later and then at twice the wait each time, up to 10 minutes, without
+  reading the transcript again. It shows the user a toast once, and the next
+  launch reads the claim afresh. A claim the model didn't read goes again
+  once its session ended, or once no `claude` started before the claim runs
+  that conversation any more: a stopped one (Ctrl-Z) still does
+  (`MissionMailbox.processes(running:)`).
 - **What stays typed:** a `tell` that starts with a slash command, Lead
   notices, PR follow-ups, and every message for a session with no waiter.
 - **Trust.** Claude Code shows the message to the model as a system

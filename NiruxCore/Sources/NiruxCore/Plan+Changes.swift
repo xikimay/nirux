@@ -229,7 +229,8 @@ extension Plan {
     }
 }
 
-private extension String {
+extension String {
+    /// Without case or surrounding spaces.
     func matches(_ other: String) -> Bool {
         trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare(other.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame

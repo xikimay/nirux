@@ -794,8 +794,11 @@ final class MissionStore {
         }
     }
 
-    /// The message is in its recipient's prompt. Recorded before typing, so
-    /// a failed save never types it twice. A completion the parent read
+    /// The message is in its recipient's prompt, or its hook's claim was
+    /// read. Recorded after typing: after a failed save, what holds it is
+    /// its claim on the hook's path, and on the typing path
+    /// `NiruxShellView.finishTyping`'s hold in memory, which a relaunch
+    /// drops, so it can be typed again then. A completion the parent read
     /// this way is consumed, as if `receive` had printed it; a question
     /// stays open until it is answered.
     @discardableResult

@@ -1,7 +1,7 @@
 import Foundation
 
-// The tools' side of the plan: a call's arguments in, one answer out. The Lead's read_plan, add_to_plan and
-// check_plan_line, and task_steps for a task's agent, which reaches its own session's line only.
+// The tools' side of the plan: a call's arguments in, one answer out. The Lead's read_plan, add_to_plan,
+// check_plan_line and sort_proposals, and task_steps for a task's agent, which reaches its own session's line only.
 extension Plan {
     public struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
         public let description: String
@@ -72,6 +72,24 @@ extension Plan {
         let done = try Self.flag(arguments, "done", default: true)
         try check(id, done, by: author, at: now)
         return (done ? "Checked" : "Unchecked") + " “\(line(id)?.title ?? id)”."
+    }
+
+    /// sort_proposals: all of it, or nothing when one can't be taken or dropped.
+    public mutating func sort(_ arguments: [String: Any], by author: Author) throws -> String {
+        let takes = try Self.ids(arguments, "take")
+        let drops = try Self.ids(arguments, "drop")
+        guard !takes.isEmpty || !drops.isEmpty else { throw Problem("take or drop must list proposals' ids, as read_plan shows them.") }
+        guard Set(takes).isDisjoint(with: drops) else { throw Problem("A proposal is taken or dropped, not both.") }
+        let titles = Dictionary(proposals.map { ($0.id, $0.line.title) }) { first, _ in first }
+        var next = self
+        for id in takes { try next.take(id, by: author) }
+        for id in drops { try next.drop(id, by: author) }
+        self = next
+        let named = { (ids: [String]) in ids.map { "“\(titles[$0] ?? $0)”" }.joined(separator: ", ") }
+        return [
+            takes.isEmpty ? nil : "Took \(named(takes)), each at the end of its place.",
+            drops.isEmpty ? nil : "Dropped \(named(drops)).",
+        ].compactMap { $0 }.joined(separator: " ")
     }
 
     /// task_steps: checks, then adds, then answers the task's steps. `tasks` as for read_plan.
@@ -215,6 +233,12 @@ extension Plan {
             guard let text = try Self.text(item as Any, key, limit: limit) else { throw Problem("\(key) must list strings, none blank.") }
             return text
         }
+    }
+
+    /// Lines' ids, each once, in order.
+    private static func ids(_ arguments: [String: Any], _ key: String) throws -> [String] {
+        var seen = Set<String>()
+        return try texts(arguments, key, limit: maxTitleLength).filter { seen.insert($0).inserted }
     }
 
     private static func flag(_ arguments: [String: Any], _ key: String, default fallback: Bool = false) throws -> Bool {
