@@ -55,15 +55,19 @@ enum CloudSnapshot {
         return parts.string ?? remote
     }
 
-    /// The worktree as a tree object, through a temporary index seeded from
-    /// HEAD (so only what changed is hashed again).
-    static func tree(in cwd: String) throws -> String {
+    private static func withWorktreeIndex<T>(
+        in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T
+    ) throws -> T {
         let index = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-index-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: index) }
         let environment = ["GIT_INDEX_FILE": index.path]
-        try git(["read-tree", "HEAD"], in: cwd, environment: environment)
+        try git(["read-tree", tree], in: cwd, environment: environment)
         try git(["add", "--all"], in: cwd, environment: environment)
-        return try git(["write-tree"], in: cwd, environment: environment)
+        return try body(environment)
+    }
+
+    static func tree(in cwd: String, seededFrom tree: String = "HEAD") throws -> String {
+        try withWorktreeIndex(in: cwd, seededFrom: tree) { try git(["write-tree"], in: cwd, environment: $0) }
     }
 
     /// The snapshot commit, its parent HEAD.
@@ -123,20 +127,15 @@ enum CloudSnapshot {
     static func applyTip(_ tip: String, taken: Taken, in cwd: String, retry: Bool) throws {
         guard let localBranch = taken.localBranch, try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
         let head = try git(["rev-parse", "HEAD"], in: cwd)
-        let current = try tree(in: cwd)
+        guard head == taken.head || (retry && head == tip) else { throw changedHere }
         let target = try git(["rev-parse", "\(tip)^{tree}"], in: cwd)
-        if retry && head == tip && current == target {
-            try requireUnstaged(in: cwd)
-            return
-        }
-        guard head == taken.head else { throw changedHere }
+        let returned = try entries(in: target, cwd: cwd)
         // read-tree and update-ref commit separately. Only their recorded two index states are replayable.
         let indexInstalled = retry && (try? git(["diff", "--cached", "--quiet", tip, "--"], in: cwd)) != nil
         if !indexInstalled { try requireUnstaged(in: cwd) }
-        let returned = try entries(in: target, cwd: cwd)
-        if current != taken.content {
-            guard retry else { throw changedHere }
-            try validatePartial(try entries(in: current, cwd: cwd), before: entries(in: taken.content, cwd: cwd), after: returned)
+        let before = try entries(in: taken.content, cwd: cwd)
+        if retry {
+            try validatePartial(try entries(in: tree(in: cwd), cwd: cwd), before: before, after: returned)
         }
         let ignored = try run("/usr/bin/git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], in: cwd)
         for path in String(decoding: ignored, as: UTF8.self).split(separator: "\0") {
@@ -144,15 +143,32 @@ enum CloudSnapshot {
             if (1...parts.count).contains(where: { returned[parts.prefix($0).joined(separator: "/")] != nil })
                 || returned.keys.contains(where: { $0.hasPrefix(path + "/") }) { throw changedHere }
         }
-        try git(["read-tree", "--reset", "-u", tip], in: cwd)
-        guard try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
+        // Files that were untracked here belonged to the snapshot too. Its index lets checkout remove them.
+        try withWorktreeIndex(in: cwd, seededFrom: taken.content) { index in
+            let current = try git(["write-tree"], in: cwd, environment: index)
+            if current != taken.content {
+                guard retry else { throw changedHere }
+                try validatePartial(try entries(in: current, cwd: cwd), before: before, after: returned)
+            }
+            try git(["read-tree", "--reset", "-u", tip], in: cwd, environment: index)
+        }
+        guard try tree(in: cwd, seededFrom: tip) == target,
+              try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
+        try git(["read-tree", tip], in: cwd)
         try git(["update-ref", localBranch, tip, head], in: cwd)
+        guard try isInstalled(tip, tree: target, branch: localBranch, in: cwd) else { throw changedHere }
+    }
+
+    private static func isInstalled(_ tip: String, tree target: String, branch: String, in cwd: String) throws -> Bool {
+        try git(["symbolic-ref", "HEAD"], in: cwd) == branch && git(["rev-parse", "HEAD"], in: cwd) == tip
+            && git(["diff", "--cached", "--quiet", tip, "--"], in: cwd).isEmpty && tree(in: cwd) == target
     }
 
     private static func entries(in tree: String, cwd: String) throws -> [String: String] {
         let listing = try run("/usr/bin/git", ["ls-tree", "-rz", tree], in: cwd)
+        guard let paths = String(data: listing, encoding: .utf8) else { throw changedHere }
         var entries: [String: String] = [:]
-        for line in String(decoding: listing, as: UTF8.self).split(separator: "\0") {
+        for line in paths.split(separator: "\0") {
             guard let tab = line.firstIndex(of: "\t") else { throw changedHere }
             entries[String(line.suffix(from: line.index(after: tab)))] = String(line.prefix(upTo: tab))
         }

@@ -144,7 +144,7 @@ extension NiruxShellView {
                 else { return showToast("The task’s Claude moved on meanwhile. Nothing was sent.", tone: .error) }
                 let branch = origin.map { _ in CloudSnapshot.branch(title: title, taskID: worker.uuid) }
                 var online = CloudTask(id: nil, server: client.server, sessionID: worker.sessionID, branch: branch,
-                                       taken: taken, workerID: worker.uuid, phase: .local, priorTaskIDs: known)
+                                       taken: taken, workerID: worker.uuid, phase: .local, priorTaskIDs: known, repositoryURL: origin)
                 try record(online, for: task)
                 guard await restartWorker(worker, of: task, running: Self.onlineNotice(client.server)) else {
                     if let original = worker.foreground, worker.column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance == original {
@@ -180,9 +180,7 @@ extension NiruxShellView {
                     showToast("“\(title)” runs on Nirux Cloud now. Resume Here brings it back.")
                 } catch {
                     guard task.cloudTask?.phase == .local else { throw error }
-                    if let branch, let commit = taken.commit { _ = try? await Self.detached { try CloudSnapshot.deleteBranch(branch, at: commit, in: cwd) } }
-                    let resumed = await resumeLocally(task, column: worker.column, uuid: worker.uuid, sessionID: worker.sessionID)
-                    if resumed { try record(nil, for: task) }
+                    let resumed = try await restartOwnedTask(task, online: online, column: worker.column, uuid: worker.uuid)
                     showToast("Couldn’t send the task online: \(error.localizedDescription) "
                         + (resumed ? "It runs here again, as it was." : "Try Resume Here again."), tone: .error)
                 }
@@ -211,13 +209,9 @@ extension NiruxShellView {
             }
             do {
                 if online.phase == .local {
-                    if let branch = online.branch, let commit = online.restoreTarget ?? online.taken.commit {
-                        try await Self.detached { try CloudSnapshot.deleteBranch(branch, at: commit, in: cwd) }
-                    }
-                    guard await resumeLocally(task, column: column, uuid: uuid, sessionID: online.sessionID) else {
+                    guard try await restartOwnedTask(task, online: online, column: column, uuid: uuid) else {
                         throw CloudTask.Failure("The worker terminal is busy.")
                     }
-                    try record(nil, for: task)
                     showToast("“\(task.title)” is back here.")
                     return
                 }
@@ -262,11 +256,9 @@ extension NiruxShellView {
                 online.phase = .local
                 online.returning = false
                 try record(online, for: task)
-                if let branch = online.branch { try await Self.detached { try CloudSnapshot.deleteBranch(branch, at: plan.target, in: cwd) } }
-                guard await resumeLocally(task, column: column, uuid: uuid, sessionID: session.id) else {
+                guard try await restartOwnedTask(task, online: online, column: column, uuid: uuid) else {
                     throw CloudTask.Failure("The worker terminal is busy.")
                 }
-                try record(nil, for: task)
                 showToast("“\(task.title)” is back here.")
             } catch {
                 if task.cloudTask?.returning == true {
@@ -331,6 +323,33 @@ extension NiruxShellView {
         }
         guard matches.count == 1 else { throw unconfirmedImport }
         return matches[0]
+    }
+
+    private func restartOwnedTask(_ task: WorkspaceState, online: CloudTask, column: ColumnState, uuid: String) async throws -> Bool {
+        guard await resumeLocally(task, column: column, uuid: uuid, sessionID: online.sessionID) else { return false }
+        // Clear ownership and retain the deletion lease in the same durable write.
+        if let cleanup = CloudBranchCleanup(task: online, cwd: task.cwd), !pendingCloudCleanups.contains(cleanup) {
+            pendingCloudCleanups.append(cleanup)
+        }
+        try record(nil, for: task)
+        retryCloudCleanups()
+        return true
+    }
+
+    func retryCloudCleanups() {
+        guard !cloudCleanupRunning, !pendingCloudCleanups.isEmpty else { return }
+        cloudCleanupRunning = true
+        let batch = pendingCloudCleanups
+        Self.offMain({
+            batch.filter { (try? $0.removeBranch()) != nil }
+        }) { [weak self] removed in
+            guard let self else { return }
+            cloudCleanupRunning = false
+            if !removed.isEmpty {
+                pendingCloudCleanups.removeAll { removed.contains($0) }
+                saveState()
+            }
+        }
     }
 
     /// Claude resumes `sessionID` in the worker's terminal; false when it

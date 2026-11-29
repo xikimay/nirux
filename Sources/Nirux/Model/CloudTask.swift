@@ -20,6 +20,7 @@ struct CloudTask: Codable, Equatable {
     var phase: Phase?
     var priorTaskIDs: Set<String>?
     var restoreTarget: String?
+    var repositoryURL: String?
 
     enum Phase: String, Codable {
         /// No import can still take effect, or the returned files have been installed.
@@ -125,5 +126,28 @@ extension CloudTask {
             }
             return Write(url: url, data: Data(text.utf8))
         }
+    }
+}
+
+struct CloudBranchCleanup: Codable, Hashable, Sendable {
+    let checkout: String
+    let repositoryURL: String?
+    let branch: String
+    let tip: String
+
+    init?(task: CloudTask, cwd: String) {
+        guard let branch = task.branch, let tip = task.restoreTarget ?? task.taken.commit else { return nil }
+        checkout = AgentSessionRecord.mainCheckout(ofWorktreeAt: cwd) ?? cwd
+        repositoryURL = task.repositoryURL ?? (try? CloudSnapshot.originURL(in: cwd))
+        self.branch = branch
+        self.tip = tip
+    }
+
+    func removeBranch() throws {
+        guard branch.hasPrefix("nirux/online/"),
+              try repositoryURL == nil || CloudSnapshot.originURL(in: checkout) == repositoryURL else {
+            throw CloudTask.Failure("The original repository is no longer at this checkout.")
+        }
+        try CloudSnapshot.deleteBranch(branch, at: tip, in: checkout)
     }
 }

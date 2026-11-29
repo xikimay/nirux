@@ -180,6 +180,54 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    func testAnOfflineOriginDoesNotHoldTheWorkerAndCleanupRetriesWithItsLease() throws {
+        try withClaudeTask(repo: "repo") { harness, task, _, _, worker in
+            let shell = harness.shell
+            let fs = FileManager.default
+            let bare = URL(fileURLWithPath: harness.home + "/origin.git")
+            let offline = bare.appendingPathExtension("offline")
+            let git = { (args: [String]) in try BoardConfigSuggestionsTests.git(args, at: task.cwd) }
+            _ = try git(["init", "--bare", bare.path])
+            let origin = "https://example.invalid/team/project.git"
+            _ = try git(["config", "remote.origin.url", origin])
+            _ = try git(["config", "url.\(bare.path).insteadOf", origin])
+            shell.sendOnline(task)
+            harness.waitUntil("the repository online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
+            let branch = try XCTUnwrap(task.cloudTask?.branch)
+            let ref = "refs/heads/" + branch
+            let restart = shell.sideEffects.restartTaskTerminal
+            shell.sideEffects.restartTaskTerminal = { _, _, _, _ in }
+            shell.resumeHere(task)
+            harness.waitUntil("files restored, restart pending") { task.cloudTask?.phase == .local && shell.cloudMoves[task.id] == nil }
+            let expected = try XCTUnwrap(task.cloudTask?.restoreTarget)
+            try fs.moveItem(at: bare, to: offline)
+            shell.sideEffects.restartTaskTerminal = restart
+            harness.restartedAgent = worker.command(named: "claude")
+            shell.resumeHere(task)
+            harness.waitUntil("local Claude restarted offline") {
+                task.cloudTask == nil && task.columns.first?.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+            }
+            harness.waitUntil("offline cleanup attempted") { !shell.cloudCleanupRunning }
+            let saved = try XCTUnwrap(Persistence.load()?.pendingCloudCleanups)
+            XCTAssertEqual(saved.map(\.tip), [expected])
+            XCTAssertEqual(saved.map(\.branch), [branch])
+            try fs.moveItem(at: offline, to: bare)
+            let remote = { (args: [String]) in try BoardConfigSuggestionsTests.git(args, at: bare.path) }
+            let moved = try remote(["rev-parse", expected + "^"]).trimmingCharacters(in: .newlines)
+            _ = try remote(["update-ref", ref, moved])
+            shell.retryCloudCleanups()
+            harness.waitUntil("the changed lease refused deletion") { !shell.cloudCleanupRunning }
+            XCTAssertEqual(try remote(["rev-parse", ref]).trimmingCharacters(in: .newlines), moved)
+            XCTAssertEqual(shell.pendingCloudCleanups, saved)
+            _ = try remote(["update-ref", ref, expected])
+            shell.retryCloudCleanups()
+            harness.waitUntil("the leased branch deleted") { shell.pendingCloudCleanups.isEmpty && !shell.cloudCleanupRunning }
+            XCTAssertEqual(try remote(["for-each-ref", "--format=%(refname)", ref]), "")
+            XCTAssertNil(Persistence.load()?.pendingCloudCleanups)
+            XCTAssertEqual(harness.terminalRestarts.count, 2)
+        }
+    }
+
     func testResumeHereTwiceAsksOnce() throws {
         try withClaudeTask { harness, task, cloud, _, worker in
             harness.shell.sendOnline(task)
@@ -207,9 +255,10 @@ final class CloudHandoffFlowTests: XCTestCase {
         return harness.shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil).items.map(\.title)
     }
 
-    /// A task without a repository whose worker is a stand-in Claude with a
+    /// A task whose worker is a stand-in Claude with a
     /// conversation, on a state where Settings › Nirux Cloud has `server`.
     private func withClaudeTask(
+        repo: String = LeadTools.noRepository,
         _ body: (UIFlowHarness, WorkspaceState, FakeCloud, URL, AgentStandIn) throws -> Void
     ) throws {
         try UIFlowHarness.run { harness in
@@ -221,7 +270,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let worker = AgentStandIn()
             defer { worker.remove() }
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review invoices", "repo": LeadTools.noRepository], lead: lead)
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review invoices", "repo": repo], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
             try Data("draft\n".utf8).write(to: URL(fileURLWithPath: task.cwd + "/notes.md"))

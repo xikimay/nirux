@@ -62,6 +62,38 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(try git(["status", "--porcelain"], at: work), "")
     }
 
+    func testReturnRemovesAnOutgoingUntrackedFileDeletedOnlineIncludingOnRetry() throws {
+        let file = "local-draft.txt"
+        let branch = "nirux/online/deletion"
+        try write("sent\n", to: file)
+        try write("private\n", to: ".env")
+        let taken = try CloudSnapshot.take(in: work)
+        try CloudSnapshot.push(try XCTUnwrap(taken.commit), to: branch, in: work)
+        let cloud = root + "/cloud"
+        try git(["clone", "--quiet", "--branch", branch, root + "/origin.git", cloud], at: root)
+        try git(["rm", file], at: cloud)
+        try git(["commit", "--quiet", "-m", "Delete the draft"], at: cloud)
+        try git(["push", "--quiet", "origin", "HEAD"], at: cloud)
+        let tip = try CloudSnapshot.returnTip(branch, taken: taken, in: work)
+        try CloudSnapshot.applyTip(tip, taken: taken, in: work, retry: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work + "/" + file))
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "")
+
+        // The previous return sequence could leave this file even with HEAD and index at tip.
+        try write("edited since returning\n", to: file)
+        XCTAssertThrowsError(try CloudSnapshot.applyTip(tip, taken: taken, in: work, retry: true))
+        XCTAssertEqual(try String(contentsOfFile: work + "/" + file, encoding: .utf8), "edited since returning\n")
+        try write("sent\n", to: file)
+        try write("unrelated\n", to: "new-here.txt")
+        XCTAssertThrowsError(try CloudSnapshot.applyTip(tip, taken: taken, in: work, retry: true))
+        XCTAssertEqual(try String(contentsOfFile: work + "/new-here.txt", encoding: .utf8), "unrelated\n")
+        try FileManager.default.removeItem(atPath: work + "/new-here.txt")
+        try CloudSnapshot.applyTip(tip, taken: taken, in: work, retry: true)
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "")
+        XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "private\n")
+        XCTAssertEqual(try CloudSnapshot.tree(in: work), try git(["rev-parse", "\(tip)^{tree}"], at: work).trimmingCharacters(in: .newlines))
+    }
+
     func testResumeLeavesChangesMadeHereMeanwhile() throws {
         let taken = try CloudSnapshot.take(in: work)
         try CloudSnapshot.push(try XCTUnwrap(taken.commit), to: "nirux/online/fix-1a2b3c4d", in: work)

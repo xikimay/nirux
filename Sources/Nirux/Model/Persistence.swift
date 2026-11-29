@@ -296,6 +296,7 @@ struct PersistedState: Codable {
     var activeProfileID: String?
     var activeWorkspaceID: String?
     var projectsFileVersion: Int? // mirror/marker rules: see ProjectStore
+    var pendingCloudCleanups: [CloudBranchCleanup]?
 }
 
 struct PersistedSettings: Codable {
