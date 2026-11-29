@@ -236,7 +236,7 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
+                      statusLine: cloudLine(workspace) ?? (turnStatusEnabled ? workspace.statusLine : nil),
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
                       ruleProposalCount: workspace.isLead ? pendingRuleProposals(inSpace: workspace.profileID).count : 0,
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,

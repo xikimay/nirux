@@ -13,6 +13,7 @@ extension NiruxShellView {
             ReviewChecklist.reaches.trimInBackground(spaceIDs: profiles.map(\.id))
         }
         let persisted = Persistence.load()
+        pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
         circlingHintEnabled = PersistedSettings.effective(persisted?.settings).agentCirclingHint
@@ -102,6 +103,7 @@ extension NiruxShellView {
                 if let pass = ReviewPass(rawValue: rawValue) { workspace.reviewRuns[pass] = run }
             }
             workspace.mergeWaits = waits
+            workspace.cloudTask = persistedWS.cloudTask
             // Remove the default column created by WorkspaceState.init
             if !waiting, let first = workspace.columns.first { first.view.removeFromSuperview(); workspace.columns.removeAll() }
             for persistedColumn in persistedWS.columns where !waiting {
@@ -165,7 +167,8 @@ extension NiruxShellView {
         spacesWithTheirOwnBoard: Set<String>,
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
-        switch persistedColumn.resolvedType {
+        let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
+        switch holdsWorker ? .terminal : persistedColumn.resolvedType {
         case .webView:
             workspace.addColumn(webViewURL: persistedColumn.webViewURL ?? "about:blank", isIsolated: persistedColumn.isIsolatedBrowser == true)
         case .claudeCode:
@@ -341,13 +344,14 @@ extension NiruxShellView {
         return claimedContinueCwds.insert(key).inserted ? .picker : nil
     }
 
-    func saveState(snapshot: ProcessSnapshot? = nil) {
+    @discardableResult
+    func saveState(snapshot: ProcessSnapshot? = nil) -> Bool {
         // projects.json first: a crash in between leaves new spaces with an
         // old mirror, which the marker rule handles (see ProjectStore).
         projectStore.save(workspaceStore.profiles)
         var state = persistedState(snapshot: snapshot)
         if quitsByUser { state.quitByUser = true }
-        Persistence.save(state)
+        return Persistence.save(state)
     }
 
     /// Mission children saved before sub-tasks kept their parent, with
@@ -435,7 +439,8 @@ extension NiruxShellView {
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
-                    usesChrome: workspace.usesChrome)
+                    usesChrome: workspace.usesChrome,
+                    cloudTask: workspace.cloudTask)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,
@@ -443,7 +448,8 @@ extension NiruxShellView {
             activeProfileID: activeProfileID,
             activeWorkspaceID: activeWorkspace?.id,
             // Only when projects.json holds these spaces; see ProjectStore.
-            projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil
+            projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
+            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups
         )
     }
 

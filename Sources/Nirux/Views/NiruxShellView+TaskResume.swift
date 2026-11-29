@@ -55,6 +55,7 @@ extension NiruxShellView {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
         guard !resumingTasks.contains(task.id) else { return answer("This task is already switching CLI.", true) }
+        guard !cloudHolds(task) else { return answer("This task runs on Nirux Cloud. Resume Here first.", true) }
         let store = MissionStore.shared
         let snapshot = ProcessSnapshot()
         guard store.ensureLoaded(),
