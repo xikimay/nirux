@@ -224,6 +224,8 @@ final class NiruxShellView: NSView {
     var pendingLeadProposals: [LeadProposal] = []
     /// The planned sessions whose task is being made: none starts twice.
     var startingPlanLines: Set<PlannedLine> = []
+    /// The Lead island's panel, kept so that a second press closes it and it follows the plan.
+    var leadIslandPopover: NSPopover?
     var leadProposalTimer: Timer?
     /// Sub-tasks a task's `start_task` is starting (fetching, making the
     /// worktree), by the task's id: they count against its limit before
@@ -469,7 +471,10 @@ final class NiruxShellView: NSView {
         sidebar.onCreateProfile = { [weak self] in self?.showNewSpacePanel() }
         sidebar.onShowSpaceSettings = { [weak self] profileID in self?.showSpaceSettings(profileID: profileID) }
         sidebar.onNewWorkspace = { [weak self] in self?.showNewPanel() }
-        sidebar.onStartPlanned = { [weak self] in self?.startPlannedSession($0) }
+        sidebar.onStartPlanned = { [weak self] id in
+            guard let self else { return }
+            if let reason = self.startPlannedSession(id, inSpace: self.activeProfileID) { self.showTransientHint(reason) }
+        }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
         sidebar.onShowHistory = { [weak self] in self?.showSessionHistory() }

@@ -33,6 +33,13 @@ struct KeyChord: Hashable, Sendable {
         hasher.combine(key)
         hasher.combine(modifiers.rawValue)
     }
+
+    /// `event` types it: its modifiers, and its key as the layout types it
+    /// without them (`-` for Control+Shift+Minus).
+    func matches(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .option, .control, .shift]) == modifiers
+            && event.characters(byApplyingModifiers: [])?.lowercased() == key
+    }
 }
 
 /// Chords that the menu bar binds and the command palette displays. Palette
@@ -89,4 +96,9 @@ enum NiruxShortcuts: CaseIterable {
 
     /// The new-task buttons' tooltips.
     static let newWorkspaceDisplay = newWorkspace.chord.display
+
+    /// The front editor's history, while it has the keyboard. Not in the
+    /// menu, which would take them from terminals (readline's undo) and pages.
+    static let editorBack = KeyChord("-", .control)
+    static let editorForward = KeyChord("-", [.control, .shift])
 }

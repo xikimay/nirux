@@ -102,6 +102,23 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(started, ["p1"])
     }
 
+    /// While the Lead island shows, the Lead's open lines leave its row; a checked one, which the island doesn't list,
+    /// stays.
+    func testTheIslandTakesTheLeadsLinesFromItsRow() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "z", kind: .lead, title: "Close the old tasks", by: .lead, at: 1), to: .top)
+        try plan.check("z", by: .lead, at: 2)
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("Run the noon train"))
+        sidebar.leadLinesInIsland = true
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertFalse(labels(sidebar).map(\.text).contains("Run the noon train"))
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("Close the old tasks"))
+    }
+
     func testAFeatureListsItsTasksAndLinesAndFolds() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true

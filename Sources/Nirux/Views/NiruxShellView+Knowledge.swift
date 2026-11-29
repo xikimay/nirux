@@ -145,11 +145,14 @@ extension NiruxShellView {
             }
             let now = Date().timeIntervalSince1970
             // Commits in full: a short SHA can turn ambiguous later.
-            let brick = SpaceKnowledge.resolvingCommits(of: KnowledgeBrick(
+            guard let brick = SpaceKnowledge.resolvingCommits(of: KnowledgeBrick(
                 sentence: proposal.sentence, subject: proposal.subject, scope: .init(anchor: key, name: anchor.name, paths: proposal.paths),
                 proofs: proposal.proofs, macOS: proposal.macOS ? SpaceKnowledge.macOS : nil, replaces: proposal.replaces,
                 restsOn: proposal.restsOn, proposedBy: "the Lead"
-            ), anchor: anchor)
+            ), anchor: anchor) else {
+                let reply = "Nirux couldn’t resolve the commits of this brick in \(anchor.name): git didn’t answer. Try again later."
+                return DispatchQueue.main.async { answer(reply, true) }
+            }
             var loaded = store.load()
             let reply: (String, Bool)
             if let refusal = loaded.refusal(of: brick, now: now, macOS: SpaceKnowledge.macOS) {

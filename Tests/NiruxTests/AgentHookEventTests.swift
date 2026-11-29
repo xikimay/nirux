@@ -505,6 +505,129 @@ final class AgentHookEventTests: XCTestCase {
     /// seconds of drains later.
     @MainActor
     func testTheDrainLeavesTheQueueToAReceiverHoldingIt() throws {
+        try inScratchStateDirectory {
+            let url = AgentHookCenter.eventsURL
+            XCTAssertNil(QueueFile.append(Data("{}\n".utf8), to: url))
+            let receiver = open(url.path, O_RDONLY)
+            defer { close(receiver) }
+            XCTAssertEqual(flock(receiver, LOCK_EX), 0)
+            let center = AgentHookCenter()
+            for _ in 0..<QueueFile.busyDrainsBeforeTaking { XCTAssertFalse(center.drain()) }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+            XCTAssertTrue(center.drain())
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
+    /// A run stopped between setting the queue aside and reading it: the
+    /// next launch applies those hooks once, before newer ones, each file
+    /// deleted before its lines apply.
+    @MainActor
+    func testADrainAppliesWhatAStoppedRunSetAsideFirst() throws {
+        try inScratchStateDirectory {
+            try queueHook(of: "set aside 1")
+            try queueHook(of: "set aside 2")
+            try FileManager.default.moveItem(at: AgentHookCenter.eventsURL, to: hooksAside)
+            try queueHook(of: "newer")
+            let center = AgentHookCenter()
+            var routed: [String] = []
+            center.resolver = { [hooksAside] agentUUID in
+                XCTAssertFalse(FileManager.default.fileExists(atPath: hooksAside.path), agentUUID)
+                routed.append(agentUUID)
+                return nil
+            }
+            XCTAssertTrue(center.drain())
+            XCTAssertEqual(routed, ["set aside 1", "set aside 2", "newer"])
+            XCTAssertTrue(center.drain())
+            XCTAssertEqual(routed.count, 3, "applied once")
+        }
+    }
+
+    /// What a stopped run set aside applies even while a receiver holds
+    /// the queue; the drain says the queue's hooks still wait.
+    @MainActor
+    func testWhatAStoppedRunSetAsideAppliesWhileAReceiverHoldsTheQueue() throws {
+        try inScratchStateDirectory {
+            try queueHook(of: "set aside")
+            try FileManager.default.moveItem(at: AgentHookCenter.eventsURL, to: hooksAside)
+            try queueHook(of: "held")
+            let receiver = open(AgentHookCenter.eventsURL.path, O_RDONLY)
+            defer { close(receiver) }
+            XCTAssertEqual(flock(receiver, LOCK_EX), 0)
+            let column = ColumnState(waitingTask: WaitingTaskView())
+            let workspace = WorkspaceState(cwd: NSTemporaryDirectory(), firstColumn: column)
+            let center = AgentHookCenter()
+            center.resolver = { _ in
+                AgentHookCenter.Resolution(
+                    workspace: workspace, column: column, columnIndex: 0, isUserFocused: false, approvalHold: .never
+                )
+            }
+            var applied: [[String?]] = []
+            center.onEventsApplied = { applied.append($0.map(\.event.agentUUID)) }
+            XCTAssertFalse(center.drain())
+            XCTAssertEqual(applied, [["set aside"]])
+            XCTAssertEqual(flock(receiver, LOCK_UN), 0)
+            XCTAssertTrue(center.drain())
+            XCTAssertEqual(applied, [["set aside"], ["held"]])
+        }
+    }
+
+    /// A file set aside that Nirux can't delete waits unapplied, and the
+    /// drain says so; it applies once it can be deleted.
+    @MainActor
+    func testAFileSetAsideThatCantBeDeletedWaitsUnapplied() throws {
+        try inScratchStateDirectory {
+            try queueHook(of: "set aside")
+            try FileManager.default.moveItem(at: AgentHookCenter.eventsURL, to: hooksAside)
+            let center = AgentHookCenter()
+            var routed: [String] = []
+            center.resolver = { routed.append($0); return nil }
+            try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: hooksAside.path)
+            let undeletable = center.drain()
+            try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: hooksAside.path)
+            XCTAssertFalse(undeletable)
+            XCTAssertEqual(routed, [])
+            XCTAssertTrue(center.drain())
+            XCTAssertEqual(routed, ["set aside"])
+        }
+    }
+
+    /// A file set aside that Nirux can't read is kept, not lost, and the
+    /// drain says so; it applies once it can be read.
+    @MainActor
+    func testAFileSetAsideThatCantBeReadIsKept() throws {
+        try inScratchStateDirectory {
+            try queueHook(of: "set aside")
+            try FileManager.default.moveItem(at: AgentHookCenter.eventsURL, to: hooksAside)
+            let center = AgentHookCenter()
+            var routed: [String] = []
+            center.resolver = { routed.append($0); return nil }
+            XCTAssertEqual(chmod(hooksAside.path, 0), 0)
+            let unreadable = center.drain()
+            XCTAssertEqual(chmod(hooksAside.path, 0o600), 0)
+            XCTAssertFalse(unreadable)
+            XCTAssertEqual(routed, [])
+            XCTAssertTrue(center.drain())
+            XCTAssertEqual(routed, ["set aside"])
+        }
+    }
+
+    /// Where a drain sets the hook queue aside.
+    private var hooksAside: URL {
+        AgentHookCenter.eventsURL.deletingPathExtension().appendingPathExtension("processing")
+    }
+
+    /// Queues a Stop hook from the agent `agentUUID`, as its receiver does.
+    private func queueHook(of agentUUID: String) throws {
+        var line = try JSONEncoder().encode(AgentHookEvent(kind: .claude, name: .stop, agentUUID: agentUUID))
+        line.append(0x0A)
+        XCTAssertNil(QueueFile.append(line, to: AgentHookCenter.eventsURL))
+    }
+
+    /// Runs `body` with the state directory, where the hook queue is, in a
+    /// fresh temporary folder.
+    @MainActor
+    private func inScratchStateDirectory(_ body: () throws -> Void) throws {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-hook-queue-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
@@ -513,16 +636,7 @@ final class AgentHookEventTests: XCTestCase {
             if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
             try? FileManager.default.removeItem(at: state)
         }
-        let url = AgentHookCenter.eventsURL
-        XCTAssertNil(QueueFile.append(Data("{}\n".utf8), to: url))
-        let receiver = open(url.path, O_RDONLY)
-        defer { close(receiver) }
-        XCTAssertEqual(flock(receiver, LOCK_EX), 0)
-        let center = AgentHookCenter()
-        for _ in 0..<QueueFile.busyDrainsBeforeTaking { XCTAssertFalse(center.drain()) }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
-        XCTAssertTrue(center.drain())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try body()
     }
 
     func testReceiverOnlyAcceptsNiruxTerminals() {

@@ -12,11 +12,17 @@ extension EditorColumn {
         renderButton.action = #selector(renderButtonClicked)
         copyDraftButton.target = self
         copyDraftButton.action = #selector(copyDraftClicked)
+        backButton.target = self
+        backButton.action = #selector(backClicked)
+        forwardButton.target = self
+        forwardButton.action = #selector(forwardClicked)
         // Up the responder chain to the app, like the menu's item.
         searchButton.action = #selector(NiruxApp.showWorkspaceSearch(_:))
         header.trailingButtons = [diffButton, searchButton]
         header.menuProvider = { [weak self] in
-            let menu = Self.headerMenu(isFront: self?.isFront ?? false, elsewhere: self?.openElsewhereItems() ?? [])
+            let menu = Self.headerMenu(
+                isFront: self?.isFront ?? false, history: self?.historyItems() ?? [], elsewhere: self?.openElsewhereItems() ?? []
+            )
             // Also where a narrow header has no room for its button.
             if let self, let path = self.currentPath, self.draftPaths.contains(path) {
                 let item = NSMenuItem(title: Self.copyDraftTitle, action: #selector(self.copyDraftClicked), keyEquivalent: "")
@@ -29,14 +35,18 @@ extension EditorColumn {
         addSubview(header)
     }
 
-    /// The editor's ⋯ menu: where it lies, its main-menu items, where else
-    /// the file opens, then the column's.
-    private static func headerMenu(isFront: Bool, elsewhere: [NSMenuItem]) -> NSMenu {
+    /// The editor's ⋯ menu: where it lies, the front editor's history, its
+    /// main-menu items, where else the file opens, then the column's.
+    private static func headerMenu(isFront: Bool, history: [NSMenuItem], elsewhere: [NSMenuItem]) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(ColumnHeaderView.columnItem(
             isFront ? "Keep in Row" : "Bring to Centre", isEnabled: { $0.canToggleColumnPlace(withHeader: $1) }
         ) { $0.toggleFocusedColumnPlace() })
         menu.addItem(.separator())
+        if !history.isEmpty {
+            history.forEach(menu.addItem)
+            menu.addItem(.separator())
+        }
         menu.addItem(ColumnHeaderView.columnItem("Save All", mainMenuAction: #selector(NiruxApp.saveAllInEditor(_:))) {
             $0.saveAllInEditor()
         })
@@ -86,6 +96,40 @@ extension EditorColumn {
         }
     }
 
+    /// The front editor's history, the latest first, the item on screen
+    /// ticked, as it shows now.
+    private func historyItems() -> [NSMenuItem] {
+        history.items.reversed().map { item in
+            let view = item.id == history.currentID ? view(of: item.path) : item.view
+            let menuItem = NSMenuItem(title: historyTitle(path: item.path, view: view), action: #selector(historyItemClicked(_:)), keyEquivalent: "")
+            menuItem.target = self
+            menuItem.tag = item.id
+            menuItem.state = item.id == history.currentID ? .on : .off
+            return menuItem
+        }
+    }
+
+    /// "README.md · Lines 40–52", "Uncommitted Changes", "Notes.md · Diff · Unsaved".
+    private func historyTitle(path: String, view: EditorHistory.View) -> String {
+        let name = diffGroupTabs[path]?.title ?? (path as NSString).lastPathComponent
+        let lines = view.range.map { Self.linesLabel($0.lines) }
+        let diff = view.diff == nil ? nil : "Diff"
+        let unsaved = unsavedPaths.contains(path) ? "Unsaved" : nil
+        return [name, lines, diff, unsaved].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @objc private func historyItemClicked(_ sender: NSMenuItem) {
+        showHistoryItem(sender.tag, takeFocus: true)
+    }
+
+    @objc private func backClicked() {
+        walkHistory(.back)
+    }
+
+    @objc private func forwardClicked() {
+        walkHistory(.forward)
+    }
+
     @objc private func revealInFinderClicked() {
         guard let path = currentPath else { return }
         onRevealInFinder?(path)
@@ -108,6 +152,10 @@ extension EditorColumn {
     /// diff.
     func refreshHeader() {
         refreshTabButtons()
+        backButton.isEnabled = history.item(.back) != nil
+        forwardButton.isEnabled = history.item(.forward) != nil
+        // In the front editor, no tab says so.
+        header.status = isFront && isDirty ? ColumnHeaderView.Status("Unsaved", tone: .neutral) : nil
         guard let activePath else {
             header.title = "Editor"
             header.context = ""

@@ -59,4 +59,42 @@ struct PlanListingTests {
         let folded = plan.listing(tasks: ["embed", "other"], folded: ["f"], shown: ["embed"])
         #expect(folded.entries.prefix(2) == [.feature(feature, isFolded: true), .task(workspaceID: "embed", inFeature: true)])
     }
+
+    @Test func theIslandSaysTheLeadsLineNowTheUsersToDosThenWhatComesNext() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "f", kind: .feature, title: "Export", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "a", kind: .lead, title: "Check the renders", by: .lead, at: 1), to: .under("f"))
+        try plan.add(Plan.Line(id: "t", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "b", kind: .lead, title: "Run the noon train", by: .lead, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "p", kind: .session, title: "Page texts", by: .lead, at: 1, after: "t"), to: .top)
+        try plan.add(Plan.Line(id: "d", kind: .todo, title: "Pick the offers", by: .user, at: 1), to: .top)
+        try plan.check("d", by: .user, at: 2)
+        let island = plan.island
+        #expect(island.now?.id == "a")
+        #expect(island.toDos.map(\.id) == ["t"])
+        #expect(island.next.map(\.id) == ["b", "p"])
+        try plan.check("a", by: .lead, at: 3)
+        #expect(plan.island.now?.id == "b")
+    }
+
+    /// By feature, in the order the Lead first proposed into each: a line under a feature's line goes into it, and a
+    /// feature the plan doesn't have yet says so until a line taken makes it.
+    @Test func theIslandSortsProposalsByTheFeatureTheyGoInto() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "m", kind: .todo, title: "Mock the offers", by: .user, at: 1), to: .feature(title: "Pricing page", id: "f"))
+        try plan.add(Plan.Line(id: "x", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
+        func propose(_ id: String, _ kind: Plan.Line.Kind, to place: Plan.Place) throws {
+            try plan.propose(Plan.Line(id: id, kind: kind, title: id, by: .lead, at: 2), to: place)
+        }
+        try propose("p1", .lead, to: .feature(title: "pricing page", id: "g"))
+        try propose("p2", .todo, to: .top)
+        try propose("p3", .session, to: .feature(title: "Sync", id: "s"))
+        try propose("p4", .step, to: .under("m"))
+        try propose("p5", .step, to: .under("x"))
+        try propose("p6", .lead, to: .feature(title: "SYNC", id: "t"))
+        let groups = { plan.island.proposed.map { [$0.feature ?? "none", $0.isNewFeature ? "new" : "", $0.proposals.map(\.id).joined(separator: " ")] } }
+        #expect(groups() == [["Pricing page", "", "p1 p4"], ["none", "", "p2 p5"], ["Sync", "new", "p3 p6"]])
+        try plan.take("p3", by: .user)
+        #expect(groups().last == ["Sync", "", "p6"])
+    }
 }
