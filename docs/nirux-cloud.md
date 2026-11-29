@@ -30,7 +30,7 @@ Once a server is set, the menu of a task whose worker is Claude Code (right-clic
 
 Send Online first checks that the server answers. It then asks before anything leaves your Mac, and names what goes where:
 
-- **Code, for a task in a repository:** the last commit, plus every change that git doesn't ignore, as one commit on a hidden branch `nirux/online/<task>` pushed to `origin`. Anyone who can read that repository can read this branch. Your branch, index and files stay as they are, and what git ignores (`.env`, build output, credentials) never leaves. `origin` must be on GitHub or use https, so the server can clone it.
+- **Code, for a task in a repository:** the commits not yet on `origin`, plus every change that git doesn't ignore as one more commit, pushed to `origin` on a hidden branch `nirux/online/<task>`. Anyone who can read that repository can read this branch, and workflows that run on any push start for it. Your branch, index and files stay as they are, and what git ignores (`.env`, build output, credentials) never leaves. `origin` must be on GitHub or use https, so the server can clone it.
 - **Files, for a task without a repository:** the task's folder, as an archive sent to the server.
 - **Conversation:** the Claude conversation, and Claude's memory notes for the project, sent to the server.
 
@@ -38,8 +38,10 @@ Claude must be waiting at its prompt with nothing typed, otherwise Send Online s
 
 If anything fails after Claude stops (the push, the server, the network), Claude resumes here on the same conversation, with your files as they were. While the task is online, its row says "Online · runs on <server>", and Nirux doesn't restart its Claude here, even after a relaunch.
 
+Your uncommitted changes come back as a commit named "Nirux Cloud: the work in progress as the task went online", under the commits made online. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
+
 Resume Here asks the server for the task back, and the row says "Coming back from <server>…" while its Claude stops there. Nirux then puts the conversation and the memory notes back where Claude Code reads them. Commits made online come into your branch, the archive's files come back into the folder, and Claude resumes. Nirux deletes the hidden branch once the task is back. If files changed here while the task was online, Resume Here refuses and changes nothing: commit those changes or put them aside, then try again.
 
 ## Disconnect
 
-**Disconnect…** deletes the token from the Keychain and forgets the address. To connect again, you need the token's secret, or a new token.
+**Disconnect…** deletes the token from the Keychain and forgets the address. While tasks are online on that server, it refuses: bring them back first. A task online can't be closed either. To connect again, you need the token's secret, or a new token.

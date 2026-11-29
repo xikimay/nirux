@@ -113,6 +113,18 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// The server took the task but its answer was lost: the task it lists
+    /// now, by this title, is the one, and Claude stays stopped here.
+    func testALostAnswerStillLeavesOneCopy() throws {
+        try withClaudeTask { harness, task, cloud, _, _ in
+            cloud.loseAnswers = true
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask != nil }
+            XCTAssertEqual(task.cloudTask?.id, "task_0000000001")
+            XCTAssertEqual(harness.terminalRestarts, [NiruxShellView.onlineNotice(Self.server)], "Claude never restarted here")
+        }
+    }
+
     func testResumeHereTwiceAsksOnce() throws {
         try withClaudeTask { harness, task, cloud, _, worker in
             harness.shell.sendOnline(task)
@@ -190,6 +202,8 @@ private final class FakeCloud {
     var reachable = true
     /// The import never reaches the server, and its answer is lost.
     var loseImports = false
+    /// The server takes the import, and its answer is lost.
+    var loseAnswers = false
     var holdsOn = false
     /// What Claude did online, before the session goes back.
     var handBack: ((inout [String: Any]) -> Void)?
@@ -212,6 +226,7 @@ private final class FakeCloud {
             let id = "task_\(String(format: "%010d", imports.count + 1))"
             imports.append(body ?? [:])
             tasks[id] = (body?["title"] as? String ?? "", "cloud", "cloud", body?["session"] as? [String: Any] ?? [:])
+            guard !loseAnswers else { throw URLError(.networkConnectionLost) }
             return try reply(["task": ["id": id]], status: 201)
         }
         guard parts.count == 3, parts[0] == "tasks" else { return try reply(["error": "not found"], status: 404) }

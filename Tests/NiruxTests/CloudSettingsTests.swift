@@ -139,6 +139,22 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
+    /// Its tasks online could never come back without the token.
+    @MainActor
+    func testDisconnectWaitsForTheTasksOnline() throws {
+        defer { try? keychain.delete(for: server) }
+        try keychain.save(token, for: server)
+        let pane = CloudSettingsPane(
+            keychain: keychain, readServer: { [server] in server }, writeServer: { _ in XCTFail("no write"); return false },
+            listTasks: { _, _ in [] }, openPage: { _ in }, tasksOnline: { _ in 2 }
+        )
+        _ = pane.view
+        pane.confirmDisconnect = { _, _ in XCTFail("nothing to ask") }
+        pane.disconnect()
+        XCTAssertEqual(pane.statusLabel.stringValue, "2 tasks still run on nirux.example.com: bring them back with Resume Here before disconnecting.")
+        XCTAssertTrue(keychain.hasToken(for: server))
+    }
+
     @MainActor
     func testOpenNiruxCloudShowsOnlyOnceAServerIsSaved() throws {
         try UIFlowHarness.run { harness in

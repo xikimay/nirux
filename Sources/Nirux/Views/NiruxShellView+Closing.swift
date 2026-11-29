@@ -179,6 +179,10 @@ extension NiruxShellView {
               let wsToRemove = workspaces[safe: index], !wsToRemove.isClosing, !wsToRemove.isStarting,
               !wsToRemove.isLead || turningLeadOff
         else { return }
+        // Its work would never come back from the server, its branch never go.
+        guard wsToRemove.cloudTask == nil else {
+            return showToast("“\(wsToRemove.title)” runs on Nirux Cloud. Resume Here first, then close it.", tone: .error)
+        }
         // The store keeps it until the exit animation ends — flag it so a
         // quick second ⌘W neither counts nor selects it meanwhile.
         wsToRemove.isClosing = true

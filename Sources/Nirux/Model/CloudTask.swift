@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A task handed to Nirux Cloud: until it comes back, its agent runs there
@@ -11,6 +12,8 @@ struct CloudTask: Codable, Equatable {
     /// The hidden branch holding its code; nil for a folder task.
     let branch: String?
     let taken: CloudSnapshot.Taken
+    /// Each memory note's digest as it went online (`CloudTask.digest`).
+    var memorySent: [String: String] = [:]
     /// Resume Here asked for it back.
     var returning = false
 }
@@ -21,39 +24,52 @@ extension CloudTask {
         init(_ description: String) { errorDescription = description }
     }
 
-    /// The conversation as it goes online: its transcript, and the text
-    /// files of the project's memory folder.
-    static func session(id: String, transcript: URL, memory: URL, archive: Data?) throws -> NiruxCloud.Session {
-        let notes = (FileManager.default.enumerator(at: memory, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects ?? [])
+    /// The text files of the project's memory folder, by path under it.
+    static func notes(in memory: URL) -> [String: String] {
+        (FileManager.default.enumerator(at: memory, includingPropertiesForKeys: [.isRegularFileKey])?.allObjects ?? [])
             .compactMap { $0 as? URL }
             .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
             .reduce(into: [String: String]()) { notes, file in
                 let path = String(file.standardizedFileURL.path.dropFirst(memory.standardizedFileURL.path.count + 1))
                 notes[path] = try? String(contentsOf: file, encoding: .utf8)
             }
-        let session = NiruxCloud.Session(
-            id: id, transcript: try String(contentsOf: transcript, encoding: .utf8), memory: notes,
-            archive: archive?.base64EncodedString()
-        )
-        let size = session.transcript.utf8.count + notes.values.reduce(0) { $0 + $1.utf8.count } + (session.archive?.utf8.count ?? 0)
-        guard size <= CloudSnapshot.maxUploadBytes else {
-            let total = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-            throw Failure("The conversation and the files come to \(total): Cloudflare takes at most 100 MB in one request.")
-        }
-        return session
+    }
+
+    static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Refuses a request Cloudflare would: past `CloudSnapshot.maxUploadBytes` as sent.
+    static func checkSize(_ task: NiruxCloud.ImportTask) throws {
+        let size = try JSONEncoder().encode(task).count
+        guard size > CloudSnapshot.maxUploadBytes else { return }
+        let total = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+        throw Failure("The conversation and the files come to \(total) as sent: Cloudflare takes at most 100 MB in one request.")
     }
 
     /// Puts a conversation back where Claude Code reads it: the transcript
-    /// in `projectFolder`, the notes in `memory`, never outside it.
-    static func restore(_ session: NiruxCloud.Session, projectFolder: URL, memory: URL) throws {
-        let notes = try session.memory.map { path, text in
+    /// in `projectFolder`, under the id Claude goes on with; a note in
+    /// `memory` only where it changed online, beside the one here
+    /// (".from-nirux-cloud") when it changed here too. `sent`: each note's
+    /// digest as it went online.
+    static func restore(_ session: NiruxCloud.Session, projectFolder: URL, memory: URL, sent: [String: String]) throws {
+        guard !session.id.isEmpty, session.id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
+            throw Failure("The server sent a conversation id Claude Code doesn’t use.")
+        }
+        var writes = [(projectFolder.appendingPathComponent(session.id + ".jsonl"), session.transcript)]
+        for (path, text) in session.memory {
             let parts = path.split(separator: "/")
             guard !path.hasPrefix("/"), !parts.isEmpty, !parts.contains("..") else {
-                throw Failure("The server sent a memory file outside the memory folder.")
+                throw Failure("The server sent a memory note outside the memory folder.")
             }
-            return (memory.appendingPathComponent(path), text)
+            let online = digest(text)
+            guard online != sent[path] else { continue }
+            let url = memory.appendingPathComponent(path)
+            let here = (try? String(contentsOf: url, encoding: .utf8)).map(digest)
+            let changedHereToo = here != nil && here != sent[path] && here != online
+            writes.append((changedHereToo ? url.appendingPathExtension("from-nirux-cloud") : url, text))
         }
-        for (url, text) in [(projectFolder.appendingPathComponent(session.id + ".jsonl"), session.transcript)] + notes {
+        for (url, text) in writes {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
         }

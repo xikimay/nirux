@@ -507,7 +507,8 @@ extension NiruxApp {
             listTasks: listCloudTasks,
             openPage: { [weak self] server in
                 if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
-            }
+            },
+            tasksOnline: { [weak self] server in self?.shell?.workspaces.filter { $0.cloudTask?.server == server }.count ?? 0 }
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane
