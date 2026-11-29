@@ -121,7 +121,7 @@ extension SidebarView {
             setHoverTarget(.workspaceCard(workspaceIndex))
         case .link:
             if let card = cardIndex(at: point) { setHoverTarget(.workspaceCard(card)) }
-        case .catchUp, .inert, .planStart:
+        case .catchUp, .inert, .planStart, .planLine:
             setHoverTarget(nil)
         }
     }

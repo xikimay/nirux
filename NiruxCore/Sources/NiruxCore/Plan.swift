@@ -61,6 +61,16 @@ public struct Plan: Codable, Hashable, Sendable {
 
         public var isChecked: Bool { checkedAt != nil }
         public var isPlanned: Bool { kind == .session && workspaceID == nil }
+        /// A to-do, a Lead line, a step or a planned session: a task started from it takes its place (`link`).
+        public var canBecomeTask: Bool { kind != .feature && workspaceID == nil }
+        /// What a task started from it is asked: its title, its detail, then its open steps, the user's said so (a
+        /// to-do's go to its agent: `link`).
+        public var taskDescription: String {
+            let steps = children.filter { $0.kind == .step && !$0.isChecked }
+                .map { "- " + $0.title + ($0.isForUser && kind != .todo ? " (the user's)" : "") }
+            let parts: [String?] = [title, detail, steps.isEmpty ? nil : steps.joined(separator: "\n")]
+            return parts.compactMap { $0 }.joined(separator: "\n\n")
+        }
         /// What a session's agent works on: its first open step (a session under it is another task).
         public var current: Line? { children.first { $0.kind == .step && !$0.isChecked } }
         public var progress: (done: Int, total: Int) { (children.count(where: \.isChecked), children.count) }

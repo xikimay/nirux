@@ -476,6 +476,8 @@ enum SidebarHitRegion {
     case planCheck(String)
     /// A feature row's "+": a to-do written at the end of the feature.
     case planCompose(featureID: String)
+    /// A to-do, a Lead line, a planned session or one of their steps: nothing to press, a right-click menu.
+    case planLine(String)
     /// A row that can't be pressed now (the Board row while no task is
     /// open): it takes the click, the drag and the right-click, and does
     /// nothing.
@@ -513,7 +515,12 @@ enum SidebarHitRegion {
     /// below).
     case actionBlock(workspaceIndex: Int)
 
-    var isInert: Bool { if case .inert = self { true } else { false } }
+    var isInert: Bool {
+        switch self {
+        case .inert, .planLine: true
+        default: false
+        }
+    }
 }
 
 /// Full parameter set of SidebarView.update(...) — stashed while a

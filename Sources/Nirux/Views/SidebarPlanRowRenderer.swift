@@ -133,6 +133,7 @@ struct SidebarPlanRowRenderer {
         let x = Metrics.textX + indent
         title.frame = NSRect(x: x, y: rowY + (Self.lineHeight - 15) / 2, width: max(0, right - x), height: 15)
         views.append(title)
+        hitAreas.append(lineArea(line, y: rowY, height: Self.lineHeight))
         let steps = renderSteps(of: line, x: x, top: rowY)
         return (views + steps.views, hitAreas + steps.hitAreas, steps.bottomY, nil)
     }
@@ -155,6 +156,7 @@ struct SidebarPlanRowRenderer {
                 views.append(check.view)
                 hitAreas.append(check.area)
             }
+            hitAreas.append(lineArea(step, y: rowY, height: Self.stepHeight))
             y = rowY
         }
         return (views, hitAreas, y)
@@ -210,7 +212,13 @@ struct SidebarPlanRowRenderer {
         button.toolTip = "Opens the New sheet with this session"
         button.onPress = onStart
         let steps = renderSteps(of: line, x: x, top: rowY)
-        return ([mark, title, waiting, start, button] + steps.views, [SidebarHitArea(frame: start.frame, region: .planStart(line.id))], steps.bottomY, nil)
+        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: Self.plannedHeight)]
+        return ([mark, title, waiting, start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
+    }
+
+    /// A line's row, under its buttons: its right-click menu.
+    private func lineArea(_ line: Plan.Line, y: CGFloat, height: CGFloat) -> SidebarHitArea {
+        SidebarHitArea(frame: NSRect(x: Metrics.workspaceInsetX, y: y, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: height), region: .planLine(line.id))
     }
 
     private func chip(for line: Plan.Line, isNested: Bool) -> SidebarBadgeView? {
