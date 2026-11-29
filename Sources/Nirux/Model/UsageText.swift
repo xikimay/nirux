@@ -89,34 +89,6 @@ extension UsageText {
         var tone: Tone
     }
 
-    /// "5h", "7d", "Codex 5h".
-    static func name(of limit: QuotaLimit) -> String {
-        (limit.agent == .codex ? "Codex " : "") + (window(minutes: Int(limit.length / 60)) ?? "")
-    }
-
-    /// The title bar's words for the binding limit: "5h 68% · ≈ 87%",
-    /// "⚠︎ 5h full by 20:05", "⚠︎ 7d full until Fri 10:15". A forecast that
-    /// holds needs no warning; without one, a warning from
-    /// `nearLimitPercent`, like a nearly full context.
-    static func title(_ limit: QuotaLimit, now: TimeInterval, calendar: Calendar) -> QuotaTitle {
-        let name = name(of: limit)
-        let used = Int(limit.latest.usedPercent.rounded())
-        switch limit.forecast {
-        case .reached:
-            return QuotaTitle(text: "\(name) full until \(ClaudeUsageLimits.clockText(limit.latest.resetsAt, now: now, calendar: calendar))".asWarning, tone: .runsOut)
-        case .runsOut(let at):
-            return QuotaTitle(text: "\(name) full by \(ClaudeUsageLimits.clockText(at, now: now, calendar: calendar))".asWarning, tone: .runsOut)
-        case .atReset(let percent) where percent > used:
-            return QuotaTitle(text: "\(name) \(used)% · ≈ \(percent)%", tone: .normal)
-        case .atReset:
-            // Holding at a full 100 % still says so.
-            return used >= 100 ? QuotaTitle(text: "\(name) \(used)%".asWarning, tone: .warning) : QuotaTitle(text: "\(name) \(used)%", tone: .normal)
-        case .quiet, .unknown:
-            let text = "\(name) \(used)%"
-            return used >= ClaudeUsageLimits.nearLimitPercent ? QuotaTitle(text: text.asWarning, tone: .warning) : QuotaTitle(text: text, tone: .normal)
-        }
-    }
-
     /// "Claude · 5-hour window", "Codex · week".
     static func longName(of limit: QuotaLimit) -> String {
         let minutes = Int(limit.length / 60)
@@ -131,33 +103,19 @@ extension UsageText {
         let reset = ClaudeUsageLimits.resetText(resetsAt, now: now, calendar: calendar)
         switch limit.forecast {
         case .reached:
-            return QuotaTitle(text: "Full: it \(reset)".asWarning, tone: .runsOut)
+            return QuotaTitle(text: "Exhausted · \(reset)".asWarning, tone: .runsOut)
         case .runsOut(let at):
             let clock = ClaudeUsageLimits.clockText(at, now: now, calendar: calendar)
             let resetClock = ClaudeUsageLimits.clockText(resetsAt, now: now, calendar: calendar)
             let before = ClaudeUsageLimits.remainingText(resetsAt - at)
             let sameDay = calendar.isDate(Date(timeIntervalSince1970: resetsAt), inSameDayAs: Date(timeIntervalSince1970: now))
-            return QuotaTitle(text: "Full by \(clock), \(before) before it resets \(sameDay ? "at " : "")\(resetClock)".asWarning, tone: .runsOut)
+            return QuotaTitle(text: "Runs out by \(clock), \(before) before it resets \(sameDay ? "at " : "")\(resetClock)".asWarning, tone: .runsOut)
         case .atReset(let percent) where percent > Int(limit.latest.usedPercent.rounded()):
-            return QuotaTitle(text: "≈ \(percent)% when it \(reset)", tone: .normal)
+            return QuotaTitle(text: "≈ \(100 - percent)% left when it \(reset)", tone: .normal)
         case .atReset:
             return QuotaTitle(text: reset.prefix(1).uppercased() + reset.dropFirst(), tone: .normal)
-        case .quiet:
-            return QuotaTitle(text: "No agent in Nirux spent it lately; it \(reset)", tone: .normal)
-        case .unknown:
+        case .quiet, .unknown:
             return QuotaTitle(text: reset.prefix(1).uppercased() + reset.dropFirst(), tone: .normal)
-        }
-    }
-
-    /// The pace in a tooltip's words: "full by 20:05, before its reset at 20:21".
-    static func pace(_ limit: QuotaLimit, now: TimeInterval, calendar: Calendar) -> String {
-        let reset = ClaudeUsageLimits.clockText(limit.latest.resetsAt, now: now, calendar: calendar)
-        switch limit.forecast {
-        case .reached: return "full until its reset at \(reset)"
-        case .runsOut(let at): return "full by \(ClaudeUsageLimits.clockText(at, now: now, calendar: calendar)), before its reset at \(reset)"
-        case .atReset(let percent): return "about \(percent)% at its reset at \(reset)"
-        case .quiet: return "no agent in Nirux spent it lately"
-        case .unknown: return "too few readings yet to tell its pace"
         }
     }
 }
