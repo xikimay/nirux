@@ -410,10 +410,14 @@ final class MissionStore {
         endMissions(at: now) { $0.childWorkspaceID == workspaceID && $0.childAgentUUID == agentUUID }
     }
 
-    /// Its child closed: the Mission ends, and nothing still waiting on
-    /// either side of it is typed.
-    func endMission(_ id: String, at now: TimeInterval) -> Bool {
-        endMissions(at: now) { $0.id == id }
+    /// End all active waits for the closing sub-task in one ledger write.
+    /// Only committed transitions are returned for parent notification.
+    func endFollowedMissions(of workspaceID: String, at now: TimeInterval) -> [Mission]? {
+        guard ensureLoaded() else { return nil }
+        let followed = missions.filter { $0.childWorkspaceID == workspaceID && $0.reportsToTask == true && $0.status == .active }
+        let ids = Set(followed.map(\.id))
+        guard ids.isEmpty || endMissions(at: now, where: { ids.contains($0.id) }) else { return nil }
+        return followed
     }
 
     private func endMissions(at now: TimeInterval, where ends: (Mission) -> Bool) -> Bool {

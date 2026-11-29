@@ -392,6 +392,87 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    func testCloseTaskKeepsACompletedMergedChildUntilItsParentTellArrives() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let now = Date().timeIntervalSince1970
+            let mission = try XCTUnwrap(
+                makeSeries(harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11)], now: now).missions.first
+            )
+            let store = MissionStore.shared
+            XCTAssertNotNil(store.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, kind: .completed, message: "Done.", timestamp: now - 2
+            ), enabled: false))
+            let tell = try XCTUnwrap(store.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                kind: .instruction, message: "Check the last change.", timestamp: now - 1
+            ), enabled: false))
+            XCTAssertEqual(tell.mission.status, .completed)
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+            let held = try close()
+            XCTAssertTrue(held.isError, held.text)
+            XCTAssertTrue(held.text.contains("hasn't reached it yet"), held.text)
+            XCTAssertTrue(harness.shell.workspaces.contains { $0.id == mission.childWorkspaceID && !$0.isClosing })
+            XCTAssertTrue(store.markInstructionTyped(eventID: tell.event.id, at: now))
+            let closed = try close()
+            XCTAssertFalse(closed.isError, closed.text)
+            XCTAssertTrue(closed.text.contains("pull request #11 merged"), closed.text)
+        }
+    }
+
+    func testCloseTaskRetriesTheFailedMissionWriteBeforeCleanup() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let series = try makeSeries(harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11)], now: Date().timeIntervalSince1970)
+            let mission = try XCTUnwrap(series.missions.first)
+            let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == mission.childWorkspaceID })
+            let store = MissionStore.shared
+            let other = try XCTUnwrap(store.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: UUID().uuidString, parentAgentUUID: UUID().uuidString,
+                childWorkspaceID: task.id, childAgentUUID: UUID().uuidString, childAgentKind: "claude", branch: mission.branch, reportsToTask: true
+            ), enabled: true))
+            let waits = { store.missions.filter { $0.id == mission.id || $0.id == other.id }.map(\.status) }
+            let notices = { harness.shell.pendingLeadNotices.filter { $0.workspaceID == series.parent.id && $0.text.contains("closed your sub-task") } }
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+
+            let ledger = store.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try FileManager.default.removeItem(at: ledger)
+            try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+            defer { if rmdir(ledger.path) == 0 { try? saved.write(to: ledger) } }
+
+            let failed = try close()
+            XCTAssertTrue(failed.isError, failed.text)
+            XCTAssertTrue(failed.text.contains("read or save the Missions"), failed.text)
+            XCTAssertEqual(waits(), [.active, .active])
+            XCTAssertTrue(harness.shell.workspaces.contains { $0 === task && !$0.isClosing })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: task.cwd))
+            XCTAssertTrue(notices().isEmpty)
+
+            XCTAssertFalse(store.load())
+            let unreadable = try close()
+            XCTAssertTrue(unreadable.isError, unreadable.text)
+            XCTAssertTrue(unreadable.text.contains("read or save the Missions"), unreadable.text)
+            XCTAssertFalse(task.isClosing)
+
+            XCTAssertEqual(rmdir(ledger.path), 0)
+            try saved.write(to: ledger)
+            let closed = try close()
+            XCTAssertFalse(closed.isError, closed.text)
+            XCTAssertTrue(closed.text.contains("pull request #11 merged"), closed.text)
+            XCTAssertTrue(store.load())
+            XCTAssertEqual(waits(), [.completed, .completed])
+            XCTAssertEqual(notices().count, 1)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: task.cwd))
+        }
+    }
+
     func testCloseTaskCleansItsMissionFolderAfterSwitchingBranches() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
