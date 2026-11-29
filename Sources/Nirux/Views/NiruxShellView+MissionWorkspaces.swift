@@ -475,7 +475,8 @@ extension NiruxShellView {
                                    title: (toParent ? parentTitle : childTitle) ?? delivery.mission.branch, sender: sender) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
-            case .queued: self.finishTyping(delivery, .sent, at: now)
+            // Codex starts it once its turn ends: a result recorded before now doesn't answer it.
+            case .queued: self.finishTyping(delivery, .sent, at: Date().timeIntervalSince1970)
             case .unconfirmed: self.finishTyping(delivery, .cut, at: now)
             case .refused: self.missionWaits.typing.remove(id)
             }
@@ -546,7 +547,8 @@ extension NiruxShellView {
     /// Enter went in, and never typed again once any of it reached the
     /// prompt (a tell is given up then, an answer or a question counts as
     /// typed). One whose agent left before any of it did waits for the next
-    /// free prompt. False when the record failed.
+    /// free prompt. A question or a tell counts from `timestamp`, when its
+    /// recipient took it in. False when the record failed.
     @discardableResult
     func finishTyping(_ delivery: MissionStore.AcceptedEvent, _ typed: TypedMessage, at timestamp: TimeInterval) -> Bool {
         let store = MissionStore.shared
@@ -557,7 +559,7 @@ extension NiruxShellView {
         case .sent, .inPrompt, .cut, .endedBeforeEnter:
             let recorded = typed != .sent && delivery.event.kind == .instruction
                 ? store.noteInstructions(heldNotice: [], expired: [id], at: Date().timeIntervalSince1970)
-                : store.markTyped(delivery, at: delivery.event.kind == .question ? timestamp : Date().timeIntervalSince1970)
+                : store.markTyped(delivery, at: [.question, .instruction].contains(delivery.event.kind) ? timestamp : Date().timeIntervalSince1970)
             // Unrecorded, it stays out of reach: typed again, it would go in twice.
             guard recorded else {
                 MissionWaitLog.logger.error("A delivered Mission message wasn't recorded: id=\(id.prefix(8), privacy: .public)")

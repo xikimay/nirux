@@ -44,11 +44,15 @@ extension NiruxShellView {
         }
         let snapshot = ProcessSnapshot()
         let path = task.isWaitingTask || task.taskFolder != nil ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
-        let inspectDraft = path != nil && task.openColumns.contains { column in
+        // A draft, or an open Mission its parent follows, lets it close once merged: GitHub says.
+        let awaitsMerge = path != nil && (followWait(of: task)?.wait.endsWithMerge == true || task.openColumns.contains { column in
             guard let pty = column.pty, pty.agentHold == .draft else { return false }
             return pty.runningAgent(snapshot: snapshot) != nil
+        })
+        // Merged as far as this first look goes: GitHub's answer decides (finishLeadClose).
+        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: awaitsMerge ? .merged : .unasked) {
+            return answer(refusal, true)
         }
-        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, allowsDraft: inspectDraft) { return answer(refusal, true) }
         if task.isWaitingTask {
             guard !task.isStarting else { return answer("The task is starting. Try again once it opens.", true) }
             closeLeadTask(task)
@@ -64,7 +68,7 @@ extension NiruxShellView {
             return answer("A clean-up of “\(title)”'s worktree is already running: call again in a minute.", true)
         }
         let others = worktreeMembers(path).filter { $0 !== task }
-        guard others.isEmpty || inspectDraft else {
+        guard others.isEmpty || awaitsMerge else {
             worktreeCleanupsInFlight.remove(key)
             closeLeadTask(task)
             return answer(Self.closedKeeping(title, because: Self.openInIt(others)), false)
@@ -89,8 +93,13 @@ extension NiruxShellView {
         }
         // Its agent may have taken a prompt while GitHub answered.
         let snapshot = ProcessSnapshot()
-        let merged = if case .inspected(let report) = inspection { report.mergedHoldsTip } else { false }
-        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, allowsDraft: merged) {
+        let branch: BranchMerge = switch inspection {
+        case .inspected(let report) where report.mergedHoldsTip: .merged
+        case .inspected(let report): .notMerged(report.notMerged ?? report.problems.first ?? "not merged")
+        case .unavailable(let why): .notMerged(why)
+        case .folderMissing: .unasked
+        }
+        if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: branch) {
             worktreeCleanupsInFlight.remove(key)
             return answer(refusal, true)
         }
@@ -233,9 +242,33 @@ extension NiruxShellView {
         return "Closed “\(title)” and deleted its folder, but its branch stays: \(outcome.message)\(kept)"
     }
 
+    /// What GitHub said of a task's branch, for what only its merge lets close.
+    private enum BranchMerge {
+        /// Nothing asked: no branch to check (a folder task, a waiting one,
+        /// no worktree), or nothing held that a merge would let go.
+        case unasked
+        /// Merged: an idle agent's draft, or an open Mission its parent
+        /// follows, doesn't hold it.
+        case merged
+        /// What GitHub said ("PR #12 open"), or what kept it from telling.
+        case notMerged(String)
+
+        var isMerged: Bool { if case .merged = self { true } else { false } }
+    }
+
+    /// What the task whose agent follows a sub-task still waits for from it.
+    private enum FollowWait {
+        case question(MissionEvent)
+        case message(MissionEvent)
+        /// Their Mission, open without a result: a merge ends the wait too.
+        case open(Mission)
+
+        var endsWithMerge: Bool { if case .open = self { true } else { false } }
+    }
+
     /// Why the Lead may not close `task` now, nil when it may: closing
     /// would end work, or drop what the user hasn't settled.
-    private func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, allowsDraft: Bool) -> String? {
+    private func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> String? {
         let title = MissionPromptText.quoted(task.title)
         // Closing it would move their selection and keyboard.
         if task === activeWorkspace, sideEffects.appIsActive() {
@@ -257,7 +290,7 @@ extension NiruxShellView {
             default: break
             }
             let idle = report?.state == .idle || report?.state == .done || agent.status == .idle || pty.agentAttentionReason == .turnFinished
-            if let hold = pty.agentHold, !(hold == .draft && allowsDraft && idle) {
+            if let hold = pty.agentHold, !(hold == .draft && branch.isMerged && idle) {
                 return Self.closeRefusal(hold, title: title, dialog: dialog)
             }
             if agent.status == nil, report == nil {
@@ -291,26 +324,65 @@ extension NiruxShellView {
         if columns.contains(where: { !($0.editorColumn?.unsavedPaths.isEmpty ?? true) }) {
             return "“\(title)” has unsaved editor changes: ask the user to save or discard them first."
         }
-        if let follower = followingTask(of: task) {
-            return "“\(title)” is a sub-task “\(MissionPromptText.quoted(follower.title))”'s agent waits for: "
-                + "tell that task instead."
+        if let (parent, wait) = followWait(of: task),
+           let refusal = Self.followRefusal(wait, title: title, parent: MissionPromptText.quoted(parent.title), branch: branch) {
+            return refusal
         }
         let own = ownSubtasks(of: task)
         if !own.all.isEmpty {
-            return "“\(title)” still has sub-tasks (\(WorktreeCleanupCandidate.quotedList(own.all.map(\.title)))): "
-                + (own.followed.isEmpty ? "close them, or move them out with set_task_parent, first."
-                    : "its agent waits for some of them: close it once they completed, or ask the user.")
+            let followed = WorktreeCleanupCandidate.quotedList(own.followed.map(\.title))
+            return "“\(title)” still has sub-tasks (\(WorktreeCleanupCandidate.quotedList(own.all.map(\.title)))): close them first"
+                + (own.followed.isEmpty ? ", or move them out with set_task_parent."
+                    : " (its agent follows \(followed): close_task on one says what holds it).")
         }
         return nil
     }
 
+    /// What the task whose agent follows `task` still waits for from it,
+    /// nil once nothing can come of the wait: that task reported its own
+    /// task completed and has no more work coming, and nothing is on its
+    /// way between them.
+    private func followWait(of task: WorkspaceState) -> (parent: WorkspaceState, wait: FollowWait)? {
+        guard let (parent, mission) = followingTask(of: task) else { return nil }
+        let now = Date().timeIntervalSince1970
+        if let question = mission.waitingQuestion { return (parent, .question(question)) }
+        if let message = mission.messageForChild(now: now) { return (parent, .message(message)) }
+        if let own = ownMission(of: parent), own.status == .completed, own.messageForChild(now: now) == nil { return nil }
+        return (parent, .open(mission))
+    }
+
+    /// What close_task answers while `wait` holds `title`, nil once
+    /// `branch` ends it.
+    private static func followRefusal(_ wait: FollowWait, title: String, parent: String, branch: BranchMerge) -> String? {
+        let now = Date()
+        let at = { ProjectBoard.clockTime(Date(timeIntervalSince1970: $0), now: now) }
+        switch wait {
+        case .question(let question):
+            return "“\(title)” waits for “\(parent)”'s answer to the question it asked at \(at(question.timestamp)): close it once answered."
+        case .message(let message):
+            return "A message of \(at(message.timestamp)) for “\(title)” hasn't reached it yet: close it once it has and its turn ended."
+        case .open(let mission):
+            let merge: String
+            switch branch {
+            case .merged: return nil
+            case .unasked: merge = ""
+            case .notMerged(let why): merge = " once its pull request is merged (\(why.hasSuffix(".") ? String(why.dropLast()) : why)),"
+            }
+            let since = mission.activeSince.map { " since \(at($0))" } ?? ""
+            return "“\(title)” is a sub-task “\(parent)”'s agent waits for: their Mission is open\(since) without a result from it. "
+                + "It closes\(merge) once it reports completed, or once “\(parent)” reports its own task completed."
+        }
+    }
+
     /// The task whose agent started `task` and follows it (an active Mission
-    /// with that agent's tools), if it is open.
-    private func followingTask(of task: WorkspaceState) -> WorkspaceState? {
+    /// with that agent's tools), if it is open, and that Mission.
+    private func followingTask(of task: WorkspaceState) -> (task: WorkspaceState, mission: Mission)? {
         _ = MissionStore.shared.ensureLoaded()
         return MissionStore.shared.missions
             .filter { $0.childWorkspaceID == task.id && $0.reportsToTask == true && $0.status == .active }
-            .lazy.compactMap { mission in self.workspaces.first { $0.id == mission.parentWorkspaceID && !$0.isClosing } }.first
+            .lazy.compactMap { mission in
+                self.workspaces.first { $0.id == mission.parentWorkspaceID && !$0.isClosing }.map { ($0, mission) }
+            }.first
     }
 
     /// `task`'s open sub-tasks that aren't archived: listed under it, or
@@ -444,7 +516,7 @@ extension NiruxShellView {
         let reports = "Who it reports to doesn't change."
         let parentName = LeadTools.string(arguments, "parent")
         // Its agent's tools find it under it.
-        if let follower = followingTask(of: task), parentName.flatMap({ spaceTask($0, in: space) }) !== follower {
+        if let follower = followingTask(of: task)?.task, parentName.flatMap({ spaceTask($0, in: space) }) !== follower {
             return answer("“\(title)” is a sub-task “\(MissionPromptText.quoted(follower.title))”'s agent started and follows: it stays under it.", true)
         }
         // A sub-task on its way under it (started, or waiting in a New sheet).

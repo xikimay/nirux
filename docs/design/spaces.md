@@ -402,7 +402,10 @@ New flow, built on the guarded typing `tell` already uses
     question handed over, an agent paused since a relaunch last seen working
     or waiting, or one that can't be told idle (no hooks); while a program
     is in front of one of its terminals; with unsaved editor changes; for a sub-task whose
-    parent's agent waits for it, a task with sub-tasks open, and a workspace
+    parent's agent still waits for it (a question of it unanswered, a message
+    for it on its way, or an open Mission while neither its pull request is
+    merged nor its parent reported its own task completed: the answer says
+    since when), a task with sub-tasks open (they close first), and a workspace
     that isn't a task (a main checkout). Closing the selected task selects
     the next without giving its terminal the keyboard. A folder task's
     folder stays when another workspace or task works in it, and is moved

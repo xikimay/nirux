@@ -52,6 +52,18 @@ struct Mission: Codable, Equatable {
         handoffsEnabled || isAlwaysCarried
     }
 
+    /// When it last became active: its start, or the first instruction its
+    /// child took after its last completion; nil when a resume reopened it.
+    var activeSince: TimeInterval? {
+        guard let completed = events.last(where: { $0.kind == .completed })?.timestamp else { return createdAt }
+        return events.compactMap { $0.kind == .instruction ? $0.childConsumedAt : nil }.filter { $0 > completed }.min()
+    }
+
+    /// A tell or an answer Nirux will still bring its child.
+    func messageForChild(now: TimeInterval) -> MissionEvent? {
+        events.first { [.instruction, .response].contains($0.kind) && MissionStore.isPendingDelivery($0, in: self, now: now) }
+    }
+
     var waitingQuestion: MissionEvent? {
         guard status == .active else { return nil }
         return events.lazy.filter { question in
@@ -654,8 +666,11 @@ final class MissionStore {
         }.sorted { $0.event.timestamp < $1.event.timestamp }
     }
 
-    /// The instruction is in the child's prompt: the child has work again,
-    /// so its Mission is active, even after `completed`.
+    /// The instruction went into the child's prompt at `timestamp`: the
+    /// child has work again, so its Mission is active, even after
+    /// `completed`. Not when the child completed after that: a hook's claim
+    /// is recorded at the end of the turn that read it, and that turn's
+    /// result answered it.
     @discardableResult
     func markInstructionTyped(
         eventID: String, at timestamp: TimeInterval = Date().timeIntervalSince1970
@@ -666,8 +681,10 @@ final class MissionStore {
             }) else { continue }
             var updated = missions
             updated[missionIndex].events[eventIndex].childConsumedAt = timestamp
-            updated[missionIndex].status = .active
-            updated[missionIndex].updatedAt = timestamp
+            if !updated[missionIndex].events.contains(where: { $0.kind == .completed && $0.timestamp > timestamp }) {
+                updated[missionIndex].status = .active
+            }
+            updated[missionIndex].updatedAt = max(updated[missionIndex].updatedAt, timestamp)
             let mission = updated[missionIndex]
             return commit(Self.retiringQuestions(
                 in: updated, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID, before: timestamp,

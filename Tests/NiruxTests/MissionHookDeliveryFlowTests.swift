@@ -292,6 +292,74 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
+    /// The turn that read a tell its waiter took sends the task's result:
+    /// recorded at that turn's end, from the claim's time, the tell leaves
+    /// the Mission completed.
+    func testATellAnsweredByTheResultOfItsTurnLeavesTheMissionCompleted() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            defer { AgentHookCenter.shared.resolver = nil }
+            let lead = try harness.makeLead()
+            let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+                branch: "feat/export", reportsToLead: true
+            ), enabled: true))
+            shell.addWorkspace(
+                title: "Export CSV", cwd: harness.repo, profileID: lead.space, workspaceID: mission.childWorkspaceID,
+                missionID: mission.id, reportsToLead: true
+            )
+            let task = try XCTUnwrap(shell.workspaces.first { $0.id == mission.childWorkspaceID })
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            task.addColumn(command: standIn.command(), agentUUID: mission.childAgentUUID, cwd: harness.repo)
+            let column = try XCTUnwrap(task.columns.first { $0.agentUUID == mission.childAgentUUID })
+            column.onAgentAttention = { _ in }
+            harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            let session = UUID().uuidString
+            let hook = { (name: AgentHookEvent.Name) in
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(AgentHookEvent(
+                    kind: .claude, name: name, agentUUID: mission.childAgentUUID, sessionID: session, emitterProcess: claude,
+                    source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+                )))])
+            }
+            for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] { try hook(name) }
+            let now = Date().timeIntervalSince1970
+            let tell = MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
+                parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
+                kind: .instruction, message: "Wrap up and report.", timestamp: now - 40
+            )
+            guard case .accepted = MissionStore.shared.process(tell, enabled: true) else { return XCTFail("the tell wasn't recorded") }
+            let mailbox = MissionWaitHook.mailbox
+            let waiter = try mailbox.arm(session)
+            shell.typeMissionMessages()
+            XCTAssertEqual(mailbox.places()[tell.id], .waiting(conversation: session))
+            try mailbox.noteRunning(session, in: claude.pid)
+            let transcript = URL(fileURLWithPath: harness.root + "/transcript-\(UUID().uuidString).jsonl")
+            try mailbox.noteTranscript(transcript.path, of: session)
+            let letter = try XCTUnwrap(mailbox.claim(session, at: now - 30).first)
+            let line: [String: Any] = ["type": "user", "timestamp": ISO8601DateFormatter.string(
+                from: Date(), timeZone: .gmt, formatOptions: [.withInternetDateTime, .withFractionalSeconds]
+            ), "content": MissionWaitHook.preamble + " " + letter.text]
+            try (String(decoding: try JSONSerialization.data(withJSONObject: line, options: [.withoutEscapingSlashes]), as: UTF8.self) + "\n")
+                .write(to: transcript, atomically: true, encoding: .utf8)
+            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, kind: .completed, message: "Wrapped up.", timestamp: Date().timeIntervalSince1970
+            ), enabled: true))
+
+            try hook(.stop)
+            let recorded = { MissionStore.shared.missions.first { $0.id == mission.id } }
+            waitUntil("the tell recorded") { recorded()?.events.first { $0.id == tell.id }?.childConsumedAt != nil }
+            XCTAssertEqual(recorded()?.status, .completed, "its result answered it")
+            XCTAssertEqual(try XCTUnwrap(recorded()?.events.first { $0.id == tell.id }?.childConsumedAt), now - 30, accuracy: 0.01)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// A waiter that leaves before it claims hands the question back to
     /// typing, and the letter Nirux took back goes once typed.
     func testWhatNoWaiterTookIsTypedAndLeavesNothingOwed() throws {

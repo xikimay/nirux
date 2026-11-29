@@ -212,6 +212,144 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// "Editor review", a task of the Lead's, and a sub-task its agent
+    /// started and follows per `subTasks` (a pull request number: merged),
+    /// each Mission reopened at `now - 40` by a tell after its result.
+    private func makeSeries(
+        _ harness: UIFlowHarness, lead: UIFlowHarness.Lead, subTasks: [(title: String, branch: String, merged: Int?)], now: TimeInterval
+    ) throws -> (parent: WorkspaceState, parentMission: Mission, missions: [Mission]) {
+        let shell = harness.shell
+        let parentMission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+            id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+            childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+            branch: harness.worktreeBranch, reportsToLead: true
+        ), enabled: true))
+        shell.addWorkspace(
+            title: "Editor review", cwd: harness.worktree, profileID: lead.space, workspaceID: parentMission.childWorkspaceID,
+            initialAgentUUID: parentMission.childAgentUUID, missionID: parentMission.id, reportsToLead: true
+        )
+        let parent = try XCTUnwrap(shell.workspaces.first { $0.id == parentMission.childWorkspaceID })
+        let missions = try subTasks.map { title, branch, merged -> Mission in
+            let folder = harness.root + "/repo." + branch.replacingOccurrences(of: "/", with: "-")
+            if let merged {
+                try harness.mergedWorktree(branch, in: folder, number: merged)
+            } else {
+                try UIFlowHarness.git(["worktree", "add", "-q", "-b", branch, folder], at: harness.repo)
+            }
+            let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: parent.id, parentAgentUUID: parentMission.childAgentUUID,
+                childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+                branch: branch, reportsToTask: true
+            ), enabled: true))
+            shell.addWorkspace(
+                title: title, cwd: folder, profileID: lead.space, workspaceID: mission.childWorkspaceID,
+                initialAgentUUID: mission.childAgentUUID, missionID: mission.id, parentWorkspaceID: parent.id, reportsToTask: true
+            )
+            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, kind: .completed, message: "Done.", timestamp: now - 60
+            ), enabled: false))
+            let tell = try XCTUnwrap(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, parentWorkspaceID: parent.id, parentAgentUUID: mission.parentAgentUUID,
+                kind: .instruction, message: "Nothing left: stay idle.", timestamp: now - 50
+            ), enabled: false))
+            XCTAssertTrue(MissionStore.shared.markInstructionTyped(eventID: tell.event.id, at: now - 40))
+            return try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id && $0.status == .active })
+        }
+        return (parent, parentMission, missions)
+    }
+
+    /// Children first: a sub-task whose pull request is merged closes,
+    /// though its Mission is open and its task still works; an unmerged
+    /// one once its task reported its own completed; then their task.
+    func testCloseTaskClosesFinishedSubTasksThenTheirTask() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let now = Date().timeIntervalSince1970
+            let series = try makeSeries(
+                harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11), ("History", "feat/history", nil)], now: now
+            )
+            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead, timeout: 180) }
+
+            let first = try close("Editor review")
+            XCTAssertTrue(first.isError, first.text)
+            XCTAssertTrue(first.text.contains("still has sub-tasks (“Reading modes”, “History”): close them first"), first.text)
+
+            let reading = try close("Reading modes")
+            XCTAssertFalse(reading.isError, reading.text)
+            XCTAssertTrue(reading.text.hasPrefix("Closed “Reading modes” and cleaned it up (pull request #11 merged)"), reading.text)
+
+            // Another workspace in its worktree: GitHub is asked all the same.
+            harness.shell.addWorkspace(title: "Peek", cwd: harness.root + "/repo.feat-history", profileID: lead.space)
+            let held = try close("History")
+            XCTAssertTrue(held.isError, held.text)
+            let since = ProjectBoard.clockTime(Date(timeIntervalSince1970: now - 40), now: Date())
+            XCTAssertTrue(held.text.contains("their Mission is open since \(since) without a result from it"), held.text)
+            XCTAssertTrue(held.text.contains("It closes once its pull request is merged (feat/history isn't pushed"), held.text)
+
+            XCTAssertNotNil(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: series.parentMission.id, childWorkspaceID: series.parent.id,
+                childAgentUUID: series.parentMission.childAgentUUID, kind: .completed, message: "Series done.", timestamp: now
+            ), enabled: false))
+            // More work on its way to the task: it may need its sub-task again.
+            let more = try XCTUnwrap(MissionStore.shared.accept(MissionEvent(
+                id: UUID().uuidString, missionID: series.parentMission.id, childWorkspaceID: series.parent.id,
+                childAgentUUID: series.parentMission.childAgentUUID, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID,
+                kind: .instruction, message: "One more fix in History.", timestamp: now + 1
+            ), enabled: false))
+            let coming = try close("History")
+            XCTAssertTrue(coming.isError, coming.text)
+            XCTAssertTrue(coming.text.contains("their Mission is open"), coming.text)
+            XCTAssertTrue(MissionStore.shared.noteInstructions(heldNotice: [], expired: [more.event.id], at: now + 2))
+            let history = try close("History")
+            XCTAssertFalse(history.isError, history.text)
+            XCTAssertTrue(history.text.hasPrefix("Closed “History”. Its worktree and branch stay"), history.text)
+
+            let parent = try close("Editor review")
+            XCTAssertFalse(parent.isError, parent.text)
+            harness.waitUntil("the three closed") {
+                !harness.shell.workspaces.contains { ["Editor review", "Reading modes", "History"].contains($0.title) }
+            }
+        }
+    }
+
+    /// A sub-task its task is answering stays, merged as it is: while its
+    /// question waits, and while the answer is on its way to it.
+    func testCloseTaskKeepsASubTaskItsTaskIsAnswering() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let now = Date().timeIntervalSince1970
+            let mission = try XCTUnwrap(
+                makeSeries(harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11)], now: now).missions.first
+            )
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+            let question = MissionEvent(
+                id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                childAgentUUID: mission.childAgentUUID, kind: .question, message: "Keep the old keys?", timestamp: now
+            )
+            guard case .accepted = MissionStore.shared.process(question, enabled: false) else { return XCTFail("the question wasn't recorded") }
+
+            let asked = try close()
+            XCTAssertTrue(asked.isError, asked.text)
+            XCTAssertTrue(asked.text.contains("waits for “Editor review”'s answer to the question it asked at"), asked.text)
+
+            let answer = try XCTUnwrap(MissionStore.shared.respond(to: question.id, message: "Yes.", enabled: false))
+            let onItsWay = try close()
+            XCTAssertTrue(onItsWay.isError, onItsWay.text)
+            XCTAssertTrue(onItsWay.text.contains("hasn't reached it yet"), onItsWay.text)
+
+            XCTAssertTrue(MissionStore.shared.markTyped(answer))
+            let closed = try close()
+            XCTAssertFalse(closed.isError, closed.text)
+            XCTAssertTrue(closed.text.contains("pull request #11 merged"), closed.text)
+        }
+    }
+
     func testCloseTaskCleansItsMissionFolderAfterSwitchingBranches() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
@@ -421,7 +559,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(
                 try call(LeadTools.setTaskParent, ["task": "Third", "parent": "Import orders"]).text.contains("has sub-tasks of its own (“Helper”)")
             )
-            XCTAssertTrue(try call(LeadTools.closeTask, ["task": "Third"]).text.contains("its agent waits for some of them"))
+            XCTAssertTrue(try call(LeadTools.closeTask, ["task": "Third"]).text.contains("close them first (its agent follows “Helper”"))
             // Archived, sub-tasks block nothing and fill no place.
             for title in ["Helper", "Sub 4"] { try XCTUnwrap(shell.workspaces.first { $0.title == title }).isInactive = true }
             XCTAssertTrue(try call(LeadTools.setTaskParent, ["task": "Sub 4", "parent": "Import orders"]).text.contains("is archived"))
