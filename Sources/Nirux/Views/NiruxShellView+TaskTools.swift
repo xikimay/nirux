@@ -204,8 +204,8 @@ extension NiruxShellView {
             + "\(ahead == 0 ? "the sheet open now closes" : "\(ahead) proposal(s) ahead are done"). " + followUp, false)
     }
 
-    /// A line for the agent that proposed a sub-task (`parent`), typed into
-    /// its prompt once it is free, as a Lead's notices are.
+    /// A line for the agent that proposed a sub-task (`parent`), handed to
+    /// its waiter hook or typed once its prompt is free, as a Lead's notices are.
     func tellProposer(_ parent: NewTask.MissionParent, _ text: String) {
         pendingLeadNotices.append(LeadNotice(
             workspaceID: parent.workspaceID, agentUUID: parent.agentUUID,

@@ -102,6 +102,48 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         return parent
     }
 
+    /// A notice of Nirux's own (a merge queue that ended) goes to the Lead's
+    /// waiter as a Mission message does, past a draft Nirux sees at its
+    /// prompt: a `!` command's Enter fires no hook that empties the box, so
+    /// typing waited all night of 2026-11-28. Kept until the model read it,
+    /// never typed, and not listed as waiting meanwhile.
+    func testALeadNoticeGoesToTheWaiterPastADraft() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let pty = try XCTUnwrap(parent.column.pty)
+            pty.sendRaw("!git worktree list\r")
+            XCTAssertEqual(pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()), .draft)
+            let waiter = try parent.mailbox.arm(parent.session)
+            // The task's question goes to the waiter first.
+            shell.typeMissionMessages()
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r finished: 1 merged.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+
+            let stalled = notice.queuedAt + NiruxShellView.missionMessageStallAge
+            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: stalled)
+            XCTAssertNil(shell.missionWaits.shown[parent.column.id], "the hook has it: nothing waits")
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session), "not withdrawn")
+
+            try parent.mailbox.noteRunning(parent.session, in: try XCTUnwrap(parent.claude).instance.pid)
+            try parent.mailbox.noteTranscript(parent.transcript.path, of: parent.session)
+            let letter = try XCTUnwrap(parent.mailbox.claim(parent.session, at: Date().timeIntervalSince1970).first { $0.id == notice.waitID })
+            XCTAssertEqual(letter.text, "[Nirux Mission] The merge queue of o/r finished: 1 merged.")
+            shell.typeLeadNotices()
+            XCTAssertEqual(shell.pendingLeadNotices, [notice], "kept until the model read it")
+            try parent.read(letter)
+            try parent.hook(.stop)
+            waitUntil("read") { shell.pendingLeadNotices.isEmpty }
+            XCTAssertNil(parent.mailbox.places()[notice.waitID])
+            XCTAssertFalse(standIn.input.contains("The merge queue"), "never typed")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// Posted while a waiter waits on the Lead's conversation, never typed;
     /// in its hands once a turn's end finds it read in the transcript.
     func testAQuestionTheWaiterTookCountsOnceTheModelReadIt() throws {
@@ -491,6 +533,230 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
+    /// Notices queued in one instant (a relaunch's) are letters of their own.
+    func testLeadNoticesQueuedTogetherAreLettersOfTheirOwn() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            let agentUUID = try XCTUnwrap(parent.column.agentUUID)
+            let at = Date().timeIntervalSince1970
+            shell.pendingLeadNotices += ["first", "second"].map {
+                LeadNotice(workspaceID: parent.mission.parentWorkspaceID, agentUUID: agentUUID, text: "[Nirux Mission] \($0)", queuedAt: at)
+            }
+            shell.typeLeadNotices()
+            let texts = Set(parent.mailbox.waiting(for: parent.session).map(\.text))
+            XCTAssertTrue(texts.isSuperset(of: ["[Nirux Mission] first", "[Nirux Mission] second"]), "\(texts)")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A notice whose claim its session dropped unread goes again; one Nirux
+    /// no longer holds (past its hour) leaves the mailbox.
+    func testALeadNoticeGoesAgainUnreadAndLeavesOnceDropped() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            shell.typeMissionMessages()
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r finished: 2 merged.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            _ = try parent.claim(byGone: true)
+            shell.typeLeadNotices()
+            waitUntil("posted again") { parent.mailbox.places()[notice.waitID] == .waiting(conversation: parent.session) }
+            XCTAssertEqual(shell.pendingLeadNotices, [notice])
+
+            shell.pendingLeadNotices = []
+            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+            XCTAssertNil(parent.mailbox.places()[notice.waitID])
+            XCTAssertFalse(standIn.input.contains("The merge queue"))
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A notice a claude's waiter claimed waits for that claim to settle
+    /// whatever runs in the column meanwhile: a Codex started there doesn't
+    /// get it too.
+    func testAClaimedLeadNoticeIsntQueuedToACodexMeanwhile() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let agentUUID = UUID().uuidString
+            let prompt = "Check the space."
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            lead.workspace.addColumn(command: standIn.command(named: "codex", launchPrompt: prompt), agentUUID: agentUUID, cwd: harness.repo)
+            let column = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID })
+            column.onAgentAttention = { _ in }
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "codex" }
+            let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            _ = column.captureCodexSession(
+                sessionID: "thread", soleInputDigest: CodexLaunch.promptDigest(prompt), emitterProcess: codex.instance, snapshot: ProcessSnapshot()
+            )
+            pty.onProgramStatus?(AgentProgramStatus(state: .done, kind: nil, message: nil, agent: .codex))
+            var queued: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in queued.append(request); done(.queued) }
+            let notice = { (text: String) in
+                LeadNotice(workspaceID: lead.workspace.id, agentUUID: agentUUID, text: "[Nirux Mission] \(text)", queuedAt: Date().timeIntervalSince1970)
+            }
+
+            shell.pendingLeadNotices = [notice("First.")]
+            shell.typeLeadNotices()
+            XCTAssertEqual(queued.count, 1, "a Codex takes a notice no hook holds")
+
+            // A claude of the column took it in an earlier conversation.
+            let claimed = notice("Second.")
+            let conversation = UUID().uuidString
+            let mailbox = MissionWaitHook.mailbox
+            try mailbox.post(.init(id: claimed.waitID, text: claimed.text, postedAt: claimed.queuedAt), to: conversation)
+            try mailbox.noteRunning(conversation, in: codex.instance.pid)
+            XCTAssertEqual(mailbox.claim(conversation, at: Date().timeIntervalSince1970).count, 1)
+            shell.pendingLeadNotices = [claimed]
+            shell.typeLeadNotices()
+            XCTAssertEqual(queued.count, 1, "its claim isn't settled")
+            XCTAssertEqual(shell.pendingLeadNotices, [claimed])
+        }
+    }
+
+    /// A notice Nirux drops, here for a conversation that is no longer its
+    /// claude's, takes its letter back: no waiter claims what Nirux held back.
+    func testADroppedLeadNoticeTakesItsLetterBack() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            var notice = LeadNotice(
+                workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID),
+                text: "[Nirux Mission] Go on.", queuedAt: Date().timeIntervalSince1970
+            )
+            notice.forSessionID = parent.session
+            shell.pendingLeadNotices = [notice]
+            shell.typeLeadNotices()
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+
+            // Another conversation in that claude.
+            let claude = try XCTUnwrap(parent.claude)
+            let other = AgentHookEvent(
+                kind: .claude, name: .sessionStart, agentUUID: parent.column.agentUUID, sessionID: UUID().uuidString,
+                emitterProcess: claude.instance, source: "clear", timestamp: Date().timeIntervalSince1970
+            )
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(other))])
+            shell.typeLeadNotices()
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+            XCTAssertNil(parent.mailbox.places()[notice.waitID])
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A letter of that id already taken back to typing: a post the mailbox
+    /// refuses leaves it to typing, not to a hook.
+    func testAPostRefusedForALetterTakenBackLeavesItToTyping() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let waiter = try parent.mailbox.arm(parent.session)
+            let id = "notice-" + UUID().uuidString
+            try parent.mailbox.post(.init(id: id, text: "x", postedAt: Date().timeIntervalSince1970), to: parent.session)
+            XCTAssertEqual(try parent.mailbox.retract(id, from: parent.session), .retracted)
+            let handed = parent.shell.leaveToHook(
+                id, sentTo: nil, in: parent.column, foreground: parent.claude, places: [:], now: Date().timeIntervalSince1970,
+                enabled: true, text: { "x" }
+            )
+            XCTAssertFalse(handed, "owed to typing")
+            XCTAssertNil(parent.shell.missionWaits.handedToHooks[id])
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A notice the model read needs no ledger, though it left Nirux's list
+    /// meanwhile: an unreadable missions.json holds nothing and says nothing.
+    func testAReadLeadNoticeNeedsNoLedger() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r finished: 1 merged.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            try parent.mailbox.noteRunning(parent.session, in: try XCTUnwrap(parent.claude).instance.pid)
+            try parent.mailbox.noteTranscript(parent.transcript.path, of: parent.session)
+            let letter = try XCTUnwrap(parent.mailbox.claim(parent.session, at: Date().timeIntervalSince1970).first { $0.id == notice.waitID })
+            try parent.read(letter)
+            shell.pendingLeadNotices = []
+            let ledger = MissionStore.shared.fileURL
+            let saved = try Data(contentsOf: ledger)
+            try Data("not a ledger".utf8).write(to: ledger)
+            XCTAssertFalse(MissionStore.shared.load())
+            defer {
+                try? saved.write(to: ledger)
+                MissionStore.shared.load()
+            }
+            let toasts = shell.toastGeneration
+            try parent.hook(.stop)
+            waitUntil("its claim settled") { !parent.mailbox.claims().contains { $0.letter.id == notice.waitID } }
+            XCTAssertEqual(shell.toastGeneration, toasts)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    /// A notice taken back from a waiter that left, typed but left in the
+    /// prompt (a key came before its Enter): its letter goes all the same.
+    func testALeadNoticeTakenBackAndLeftInThePromptLeavesNothingOwed() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            var waiter = try parent.mailbox.arm(parent.session)
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            // Longer than the input queue: pasted as read, then Enter.
+            let words = String(repeating: "landed ", count: 200) + "end."
+            shell.tellProposer(lead, words)
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+            waiter = nil
+            XCTAssertNil(waiter)
+            let pty = try XCTUnwrap(parent.column.pty)
+            shell.sideEffects.willPressEnter = { (typed: PtySession) in if typed === pty { typed.sendRaw("x") } }
+            shell.typeLeadNotices()
+            harness.waitUntil("pasted") { standIn.input.contains("landed end.") }
+            harness.waitUntil("nothing owed") { parent.mailbox.places()[notice.waitID] == nil }
+            XCTAssertFalse(standIn.input.contains("end.\u{1B}[201~\r"), "no Enter")
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+        }
+    }
+
+    /// The same for a Lead notice, which the waiter left before it claimed.
+    func testALeadNoticeNoWaiterTookIsTypedAndLeavesNothingOwed() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            var waiter = try parent.mailbox.arm(parent.session)
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue of o/r stopped on #7 (checks).")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            XCTAssertEqual(parent.mailbox.places()[notice.waitID], .waiting(conversation: parent.session))
+            waiter = nil
+            XCTAssertNil(waiter)
+            shell.typeLeadNotices()
+            harness.waitUntil("the notice typed into its prompt") { standIn.input.contains("The merge queue of o/r stopped on #7") }
+            harness.waitUntil("nothing owed") { parent.mailbox.places()[notice.waitID] == nil }
+        }
+    }
+
     /// At launch, a claim whose claude went with the last run, unread, goes
     /// again rather than counting.
     func testAtLaunchAClaimNoModelReadGoesAgain() throws {
@@ -505,6 +771,44 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             parent.checked()
             XCTAssertTrue(parent.mailbox.claims().isEmpty)
             XCTAssertNil(parent.deliveredAt)
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
+    func testRestoreWithAnUnreadableLedgerSettlesOnlyTheLeadNotice() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let shell = parent.shell
+            let waiter = try parent.mailbox.arm(parent.session)
+            shell.typeMissionMessages()
+            let lead = NewTask.MissionParent(workspaceID: parent.mission.parentWorkspaceID, agentUUID: try XCTUnwrap(parent.column.agentUUID))
+            shell.tellProposer(lead, "The merge queue finished.")
+            let notice = try XCTUnwrap(shell.pendingLeadNotices.first)
+            _ = try parent.claim(byGone: true)
+            let claims = parent.mailbox.claims()
+            XCTAssertEqual(Set(claims.map(\.letter.id)), [parent.question.id, notice.waitID])
+            try parent.read(try XCTUnwrap(claims.first { $0.letter.id == notice.waitID }).letter)
+            shell.pendingLeadNotices.removeAll()
+
+            let ledger = MissionStore.shared.fileURL
+            let saved = try Data(contentsOf: ledger)
+            defer { try? saved.write(to: ledger) }
+            // On launch there are no Missions in memory to deliver.
+            try FileManager.default.removeItem(at: ledger)
+            XCTAssertTrue(MissionStore.shared.load())
+            try Data("not a ledger".utf8).write(to: ledger)
+            XCTAssertFalse(MissionStore.shared.load())
+            shell.settleMissionMailbox()
+            parent.checked()
+            XCTAssertEqual(parent.mailbox.claims().map(\.letter.id), [parent.question.id])
+
+            try saved.write(to: ledger)
+            shell.settleMissionMailbox()
+            parent.checked()
+            XCTAssertTrue(parent.mailbox.claims().isEmpty)
+            XCTAssertNil(parent.deliveredAt, "its unread question can go again")
             withExtendedLifetime(waiter) {}
         }
     }

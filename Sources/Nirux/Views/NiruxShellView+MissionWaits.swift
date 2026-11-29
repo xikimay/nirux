@@ -283,7 +283,7 @@ extension NiruxShellView {
             waiting[column.id, default: (column, [])].messages.append(message)
         }
         let undelivered = store.pendingPromptDeliveries(now: now)
-        withdrawStaleLetters(pending: Set(undelivered.map(\.event.id)))
+        withdrawStaleLetters(pending: Set(undelivered.map(\.event.id) + pendingLeadNotices.map(\.waitID)))
         // A Lead's grouped results wait on purpose (`MissionResultBatch`).
         let held = resultBatch(undelivered).held(now: now)
         let deliveries = undelivered.filter { missionWaits.handedToHooks[$0.event.id] == nil && !held.contains($0.event.id) }
@@ -302,7 +302,8 @@ extension NiruxShellView {
                 ))
             }
         }
-        for notice in pendingLeadNotices where now - notice.queuedAt < MissionEventCLI.parentMessageLifetime {
+        for notice in pendingLeadNotices where now - notice.queuedAt < MissionEventCLI.parentMessageLifetime
+            && missionWaits.handedToHooks[notice.waitID] == nil {
             guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID && !$0.isClosing }),
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID }),
                   let agent = column.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent, agent.isLaunchable else { continue }
