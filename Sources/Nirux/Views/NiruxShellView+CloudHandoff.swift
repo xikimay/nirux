@@ -68,8 +68,8 @@ extension NiruxShellView {
     func cloudLine(_ task: WorkspaceState) -> String? {
         if let move = cloudMoves[task.id] { return move.sendingTo != nil ? "Going online…" : "Coming back…" }
         guard let online = task.cloudTask else { return nil }
-        if online.phase == .importing { return "Waiting for cloud confirmation" }
-        if online.phase == .local { return "Resume Here to restart Claude" }
+        if online.phase == .importing { return "Awaiting cloud reply" }
+        if online.phase == .local { return "Resume Here to restart" }
         return online.returning ? "Coming back…" : "Online on Nirux Cloud"
     }
 

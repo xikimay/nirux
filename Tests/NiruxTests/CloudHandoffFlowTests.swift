@@ -142,7 +142,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("the undecided import") { task.cloudTask?.phase == .importing && harness.shell.cloudMoves[task.id] == nil }
             task.cloudTask = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudTask)
             XCTAssertNil(task.cloudTask?.id)
-            XCTAssertEqual(harness.shell.cloudLine(task), "Waiting for cloud confirmation")
+            XCTAssertEqual(harness.shell.cloudLine(task), "Awaiting cloud reply")
             harness.shell.resumeHere(task)
             harness.waitUntil("still waiting for this import") { harness.shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(cloud.requests, 0)
