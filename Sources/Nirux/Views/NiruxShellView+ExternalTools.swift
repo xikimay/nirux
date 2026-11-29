@@ -31,6 +31,7 @@ extension NiruxShellView {
     /// `alias claude="claude --dangerously-skip-permissions"` doesn't override
     /// the launch mode Nirux selected.
     static func claudeCommand(
+        executablePath: String? = nil,
         resume: AgentResumeTarget? = nil,
         mode: ClaudeLaunchMode,
         model: String? = nil,
@@ -42,7 +43,8 @@ extension NiruxShellView {
         handoverPrompt: String? = nil,
         usesChrome: Bool = false
     ) -> String {
-        var parts = ["command"] + (usesChrome ? ["env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : []) + ["claude"]
+        var parts = ["command"] + (usesChrome ? ["env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0"] : [])
+            + [executablePath.map(Self.shellQuotedArgument) ?? "claude"]
         if let resume {
             parts.append("--resume")
             if case .session(let sessionID) = resume {
@@ -96,6 +98,7 @@ extension NiruxShellView {
     /// `command` prefix mirrors `claudeCommand` so any user alias on `codex`
     /// can't override the launch flags Nirux selected.
     static func codexCommand(
+        executablePath: String? = nil,
         resume: AgentResumeTarget? = nil,
         workingDirectory: String? = nil,
         mode: CodexLaunchMode,
@@ -105,7 +108,7 @@ extension NiruxShellView {
         shell: String = PtySession.defaultShell,
         handoverPrompt: String? = nil
     ) -> String {
-        var parts = ["command", "codex"]
+        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "codex"]
         if let resume {
             parts.append("resume")
             if case .session(let sessionID) = resume {
@@ -137,10 +140,11 @@ extension NiruxShellView {
     /// `handoverPrompt` is its first prompt (`-i`), as in the worktree
     /// handover flow.
     static func agyCommand(
+        executablePath: String? = nil,
         resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil,
         settings: String? = nil, handoverPrompt: String? = nil
     ) -> String {
-        var parts = ["command", "agy"]
+        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "agy"]
         switch resume {
         case .session(let sessionID)?:
             parts.append(contentsOf: ["--conversation", Self.shellQuotedArgument(sessionID)])
@@ -155,6 +159,16 @@ extension NiruxShellView {
         if let prompt = handoverPrompt {
             parts.append(contentsOf: ["-i", Self.shellQuotedArgument(prompt)])
         }
+        return parts.joined(separator: " ")
+    }
+
+    static func grokCommand(
+        executablePath: String? = nil, resume: AgentResumeTarget? = nil, model: String? = nil, handoverPrompt: String? = nil
+    ) -> String {
+        var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "grok"]
+        if case .session(let id) = resume { parts += ["--resume", Self.shellQuotedArgument(id)] }
+        if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let handoverPrompt { parts += ["--", Self.shellQuotedArgument(handoverPrompt)] }
         return parts.joined(separator: " ")
     }
 
@@ -239,26 +253,33 @@ extension NiruxShellView {
     /// own, and `resumeDirectory` resumes its thread there.
     func agentCommand(
         _ launch: AgentLaunch, in workspace: WorkspaceState, column: ColumnState? = nil, launchDirectory: String, resumeDirectory: String? = nil,
-        sessionName: String? = nil, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil
+        sessionName: String? = nil, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil, executablePath: String? = nil
     ) -> String {
         switch launch {
         case .claude(let resume, let mode, let model):
             let file = claudeSpaceSettingsFile(for: workspace, prepared: settingsFiles)
             if let column, column === workspace.leadTerminal { column.recordLeadSafety(file: file) }
             return Self.claudeCommand(
-                resume: resume, mode: mode, model: model, sessionName: sessionName, briefFile: spaceBriefInjection(for: workspace)?.claudePromptFile,
+                executablePath: executablePath, resume: resume, mode: mode, model: model, sessionName: sessionName,
+                briefFile: spaceBriefInjection(for: workspace)?.claudePromptFile,
                 settingsFile: file, handoverPrompt: handoverPrompt, usesChrome: workspace.usesChrome
             )
         case .codex(let resume, let mode, let model):
             return Self.codexCommand(
-                resume: resume, workingDirectory: resumeDirectory, mode: mode ?? Self.codexLaunchMode(for: workspace), model: model,
+                executablePath: executablePath, resume: resume, workingDirectory: resumeDirectory,
+                mode: mode ?? Self.codexLaunchMode(for: workspace), model: model,
                 briefFile: codexInstructionsFile(for: workspace, launchDirectory: launchDirectory, resumes: resume != nil),
                 handoverPrompt: handoverPrompt
             )
+        case .grok(let resume, let model):
+            let path = executablePath ?? sideEffects.taskExecutable(.grok, column?.launchEnvironment ?? [:])
+            return Self.grokCommand(executablePath: path, resume: resume, model: model, handoverPrompt: handoverPrompt)
         case .agy(let resume, let mode, let model):
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
-            return Self.agyCommand(resume: resume, mode: mode, model: model, settings: settings, handoverPrompt: handoverPrompt)
+            return Self.agyCommand(
+                executablePath: executablePath, resume: resume, mode: mode, model: model, settings: settings, handoverPrompt: handoverPrompt
+            )
         }
     }
 
@@ -268,11 +289,12 @@ extension NiruxShellView {
               let launch = Self.launch(of: agent, resume: nil, in: workspace) else { return }
         // A new agy says which conversation it runs through Nirux's hook.
         if agent == .agy { AgentHookInstaller.installAgyHooksIfInstalling() }
-        let command = agentCommand(launch, in: workspace, launchDirectory: workspace.focusedWorkingDirectory)
-        workspace.addColumn()
+        let directory = workspace.focusedWorkingDirectory
+        workspace.addColumn(cwd: directory)
         relayout(animated: false)
         updateSidebar()
         if let col = workspace.columns[safe: workspace.focusedIndex] {
+            let command = agentCommand(launch, in: workspace, column: col, launchDirectory: directory)
             sideEffects.launchAgent(col, command)
         }
         focusActiveTerminal(in: window)

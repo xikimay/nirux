@@ -454,7 +454,7 @@ extension NiruxShellView {
 
     nonisolated static func recipientAgent(of delivery: MissionStore.AcceptedEvent, foreground: ForegroundProcess?) -> CodingAgent? {
         guard goesToParent(delivery.event) else { return delivery.mission.deliveryAgent }
-        return foreground?.interactiveAgent.flatMap { $0.isLaunchable ? $0 : nil }
+        return foreground?.interactiveAgent.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 
     private func queueForCodex(
@@ -747,7 +747,7 @@ extension NiruxShellView {
                 continue
             }
             guard let pty = column.pty, let process = pty.foregroundProcess(snapshot: snapshot),
-                  let agent = process.interactiveAgent, agent.isLaunchable else {
+                  let agent = process.interactiveAgent, agent.receivesMissionMessages else {
                 pendingLeadNotices.append(notice)
                 continue
             }

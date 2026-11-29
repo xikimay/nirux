@@ -47,6 +47,7 @@ enum AgentModels {
         case .claude: installed.claudePath
         case .codex: installed.codexPath
         case .agy: installed.agyPath
+        case .grok: installed.grokPath
         default: nil as String?
         }
         guard let executable else { throw Refusal("\(agent.rawValue) isn't installed on this Mac.") }
@@ -60,15 +61,23 @@ enum AgentModels {
     }
 
     static func choices(for agent: CodingAgent, executable: String, environment: [String: String]) throws -> [Choice] {
-        let agy = agent == .agy
+        let flags = switch agent {
+        case .agy: ["AGY_CLI_DISABLE_AUTO_UPDATE": "1"]
+        case .grok: ["GROK_DISABLE_AUTOUPDATER": "1"]
+        default: [String: String]()
+        }
         let result = BoundedProcess.run(
-            executableURL: URL(fileURLWithPath: executable), arguments: agy ? ["models"] : ["debug", "models"],
+            executableURL: URL(fileURLWithPath: executable), arguments: agent == .codex ? ["debug", "models"] : ["models"],
             currentDirectoryURL: URL(fileURLWithPath: NSHomeDirectory()),
-            environment: environment.merging(agy ? ["AGY_CLI_DISABLE_AUTO_UPDATE": "1"] : [:]) { _, flag in flag }, timeout: 20,
+            environment: environment.merging(flags) { _, flag in flag }, timeout: 20,
             captureStandardError: true, maxStandardOutputBytes: 4 << 20
         )
         let output = result.map { String(decoding: $0.standardOutput, as: UTF8.self) } ?? ""
-        let choices = agy ? agyChoices(output) : codexChoices(output)
+        let choices = switch agent {
+        case .agy: agyChoices(output)
+        case .grok: GrokCLI.models(output)
+        default: codexChoices(output)
+        }
         guard result?.terminationStatus == 0, !choices.isEmpty else {
             let stderr = result.map { String(decoding: $0.standardError, as: UTF8.self) } ?? ""
             let detail = (stderr.isEmpty ? output : stderr).split(whereSeparator: \.isNewline).last?.prefix(300)

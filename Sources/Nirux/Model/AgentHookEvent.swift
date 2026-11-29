@@ -313,7 +313,7 @@ struct AgentHookEvent: Codable, Equatable {
             reviewHeader = nil
             finalMessage = nil
             stopHookActive = nil
-        case .gemini, .opencode:
+        case .grok, .gemini, .opencode:
             return nil
         }
     }
@@ -544,6 +544,8 @@ enum AgentHookCLI {
 
         let env = ProcessInfo.processInfo.environment
         guard isFromNiruxTerminal(env: env) else { return 0 }
+        // Grok can run the hooks from ~/.claude/settings.json with a Claude-compatible payload.
+        if kind == .claude, env["GROK_HOOK_EVENT"] != nil { return 0 }
         let now = Date().timeIntervalSince1970
         // Every subagent: only a review's fork reads further.
         if kind == .claude, raw["hook_event_name"] as? String == "SubagentStart" {

@@ -29,6 +29,7 @@ enum LeadPromotion {
         if worker.isStarting { return "The task’s terminal is starting. Try again once it opens." }
         if let program = worker.otherProgram { return "\(program) runs in the task’s terminal. Finish it first." }
         guard let agent = worker.agent else { return "No agent runs in this task: there is no conversation to promote." }
+        if agent == .grok { return "Grok Build can run tasks. Choose a supported Lead agent in Space Settings." }
         if agent == .claude, worker.sessionID == nil { return "Claude hasn’t recorded this conversation yet. Promote it after its first turn." }
         if !worker.isAtRest { return "The task’s agent is working. Promote it once its turn ends." }
         if worker.hasDialog { return "A dialog waits in the task’s terminal. Answer it first." }

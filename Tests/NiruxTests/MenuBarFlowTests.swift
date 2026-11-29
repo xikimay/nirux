@@ -127,9 +127,10 @@ final class MenuBarFlowTests: XCTestCase {
             bar.run(["Agent", "New Claude Code"])
             bar.run(["Agent", "New Codex"])
             bar.run(["Agent", "New Antigravity"])
+            bar.run(["Agent", "New Grok Build"])
             XCTAssertEqual(
                 harness.agentLaunches.map { $0.split(separator: " ").prefix(2).joined(separator: " ") },
-                ["command claude", "command codex", "command agy"]
+                ["command claude", "command codex", "command agy", "command grok"]
             )
 
             shell.branchReviewReader = BranchReviewPageTests.reader

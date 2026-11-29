@@ -23,7 +23,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testBrowserCommands": ["Open Browser", "Toggle Web Inspector"],
             "testOpenIsolatedTestBrowser": ["Open Isolated Test Browser"],
             "testImportBrowserCookies": ["Import Browser Cookies"],
-            "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Next Waiting Agent"],
+            "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Open Grok Build", "Next Waiting Agent"],
             "testSessionHistoryCommand": ["Session History…"],
             "testTokenUsageCommand": ["Token Usage"],
             "testWhatsNewCommand": ["What’s New"],
@@ -754,6 +754,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand("Open Antigravity")
             XCTAssertEqual(workspace.columns.count, columnCount + 3)
             XCTAssertEqual(harness.agentLaunches.last, "command agy --mode auto")
+
+            harness.runPaletteCommand("Open Grok Build")
+            XCTAssertEqual(harness.agentLaunches.last, "command grok")
 
             // Claude waits on the user (faked: a real one needs a `claude`
             // in front): the command goes to it. QuickSwitcherFlowTests

@@ -306,7 +306,7 @@ extension NiruxShellView {
             && missionWaits.handedToHooks[notice.waitID] == nil {
             guard let workspace = workspaces.first(where: { $0.id == notice.workspaceID && !$0.isClosing }),
                   let column = workspace.columns.first(where: { $0.agentUUID == notice.agentUUID }),
-                  let agent = column.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent, agent.isLaunchable else { continue }
+                  let agent = column.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent, agent.receivesMissionMessages else { continue }
             add(column, WaitingMessage(id: notice.waitID, kind: "notice", sentAt: notice.queuedAt, runningSince: now, agent: agent))
         }
         var shown: [UUID: SidebarWaitingMessages] = [:]

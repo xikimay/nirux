@@ -26,7 +26,7 @@ enum SpaceKnowledge {
         switch kind {
         case .claude: agent = .claude
         case .agy: agent = .agy
-        case .codex, .gemini, .opencode: return nil
+        case .codex, .grok, .gemini, .opencode: return nil
         }
         guard let spaceID = environment["NIRUX_PROFILE_ID"], let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return nil }
         let answer = KnowledgeHook.answer(

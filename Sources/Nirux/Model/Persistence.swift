@@ -828,6 +828,7 @@ struct PersistedColumn: Codable {
     var claudeSessionID: String?
     /// The Antigravity conversation this column's `agy` ran, from its hooks.
     var agySessionID: String?
+    var grokSessionID: String?
     /// The column's Claude session was never prompted (a fresh start or
     /// /clear): there is nothing to resume, so restore starts a new one.
     var claudeSessionIsUnprompted: Bool?
@@ -862,6 +863,7 @@ struct PersistedColumn: Codable {
         claudeSessionID: String? = nil,
         claudeSessionIsUnprompted: Bool? = nil,
         agySessionID: String? = nil,
+        grokSessionID: String? = nil,
         agentUUID: String? = nil,
         boardProjectID: String? = nil,
         reviewBranch: String? = nil,
@@ -883,6 +885,7 @@ struct PersistedColumn: Codable {
         self.claudeSessionID = claudeSessionID
         self.claudeSessionIsUnprompted = claudeSessionIsUnprompted
         self.agySessionID = agySessionID
+        self.grokSessionID = grokSessionID
         self.agentUUID = agentUUID
         self.boardProjectID = boardProjectID
         self.reviewBranch = reviewBranch
@@ -900,6 +903,7 @@ struct PersistedColumn: Codable {
         case claudeSessionID
         case claudeSessionIsUnprompted
         case agySessionID
+        case grokSessionID
         case agentUUID
         case boardProjectID
         case reviewBranch
@@ -948,6 +952,7 @@ struct PersistedColumn: Codable {
         claudeSessionID = try? container.decodeIfPresent(String.self, forKey: .claudeSessionID)
         claudeSessionIsUnprompted = try? container.decodeIfPresent(Bool.self, forKey: .claudeSessionIsUnprompted)
         agySessionID = try? container.decodeIfPresent(String.self, forKey: .agySessionID)
+        grokSessionID = try? container.decodeIfPresent(String.self, forKey: .grokSessionID)
         agentUUID = try? container.decodeIfPresent(String.self, forKey: .agentUUID)
         boardProjectID = try? container.decodeIfPresent(String.self, forKey: .boardProjectID)
         reviewBranch = try? container.decodeIfPresent(String.self, forKey: .reviewBranch)
@@ -976,6 +981,7 @@ struct PersistedColumn: Codable {
         try container.encodeIfPresent(claudeSessionID, forKey: .claudeSessionID)
         try container.encodeIfPresent(claudeSessionIsUnprompted, forKey: .claudeSessionIsUnprompted)
         try container.encodeIfPresent(agySessionID, forKey: .agySessionID)
+        try container.encodeIfPresent(grokSessionID, forKey: .grokSessionID)
         try container.encodeIfPresent(agentUUID, forKey: .agentUUID)
         try container.encodeIfPresent(boardProjectID, forKey: .boardProjectID)
         try container.encodeIfPresent(reviewBranch, forKey: .reviewBranch)
@@ -988,7 +994,7 @@ struct PersistedColumn: Codable {
 enum ColumnKind: String, Codable {
     case terminal, webView, claudeCode, codex, editor, projectBoard, branchReview
     /// Antigravity CLI.
-    case agy
+    case agy, grok
 }
 
 // MARK: - URL History

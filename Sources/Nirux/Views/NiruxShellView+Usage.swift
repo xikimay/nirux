@@ -60,7 +60,7 @@ extension NiruxShellView {
                 return showToast("“\(task.title)” is working or asking: Fresh start waits until it rests.")
             }
             let snapshot = ProcessSnapshot()
-            guard let worker = taskWorker(task, snapshot: snapshot), let agent = worker.missionAgent(snapshot: snapshot) else {
+            guard let worker = taskWorker(task, snapshot: snapshot), let agent = worker.runningOrDeferredAgent(snapshot: snapshot), agent.isLaunchable else {
                 return showToast("Nirux couldn’t tell which agent this task runs.", tone: .error)
             }
             let model = worker.pty?.foregroundProcess(snapshot: snapshot).flatMap { AgentModels.launchModel(arguments: $0.arguments) }

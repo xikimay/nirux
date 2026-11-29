@@ -68,10 +68,11 @@ extension OnboardingChecklist {
                 controls: []
             )
         case (nil, nil):
-            if let path = agents.agyPath {
+            if let path = agents.agyPath ?? agents.grokPath {
+                let agent: CodingAgent = agents.agyPath == nil ? .grok : .agy
                 return OnboardingChecklistRow(
-                    mark: .done, title: "Antigravity found",
-                    detail: "At \(path.abbreviatedPath(maxComponents: 8)). Start it from ⌘P → Open Antigravity.",
+                    mark: .done, title: "\(agent.productName) found",
+                    detail: "At \(path.abbreviatedPath(maxComponents: 8)). Start it from ⌘P → Open \(agent.productName).",
                     controls: []
                 )
             }

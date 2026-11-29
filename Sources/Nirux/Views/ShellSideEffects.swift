@@ -19,6 +19,7 @@ struct ShellSideEffects {
     var validateTaskAgent: @Sendable (TaskAgentSelection, [String: String]) throws -> TaskAgentSelection = {
         try AgentModels.validate($0, environment: $1)
     }
+    var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
 
     /// Where an app is installed, nil when it isn't: the user's own editors.
