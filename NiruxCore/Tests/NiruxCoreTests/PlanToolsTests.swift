@@ -80,6 +80,29 @@ struct PlanToolsTests {
         #expect(throws: Plan.Problem("done must be true or false.")) { try plan.check(["line": "a", "done": "yes"], by: .lead, at: 8) }
     }
 
+    /// sort_proposals takes, then drops, on the user's word: all of it or nothing.
+    @Test func theLeadTakesAndDropsItsProposalsAllOrNothing() throws {
+        var plan = Plan()
+        let ids = IDs()
+        for title in ["Relaunch #415", "Reply to Léa", "Two Figma comments"] {
+            _ = try plan.add(["kind": "todo", "title": title, "feature": "Export PDF", "source": "Slack", "propose": true], task: nil, newID: ids.make, at: 1)
+        }
+        let proposed = plan.proposals.map(\.id)
+        let before = plan
+        #expect(throws: Plan.Refusal.noProposal("zz")) { try plan.sort(["take": [proposed[0], "zz"]], by: .lead) }
+        #expect(plan == before)
+        #expect(throws: Plan.Problem("A proposal is taken or dropped, not both.")) {
+            try plan.sort(["take": [proposed[0]], "drop": [proposed[0]]], by: .lead)
+        }
+        #expect(throws: Plan.Problem("take or drop must list proposals' ids, as read_plan shows them.")) { try plan.sort([:], by: .lead) }
+        #expect(throws: Plan.Refusal.notAllowed(.take)) { try plan.sort(["drop": [proposed[2]]], by: .agent) }
+        #expect(try plan.sort(["take": [proposed[0], proposed[1], proposed[0]], "drop": [proposed[2]]], by: .lead)
+            == "Took “Relaunch #415”, “Reply to Léa”, each at the end of its place. Dropped “Two Figma comments”.")
+        #expect(plan.proposals.isEmpty)
+        #expect(plan.lines.first?.children.map(\.title) == ["Relaunch #415", "Reply to Léa"])
+        #expect(plan.lines.first?.children.first?.origin.source?.name == "Slack")
+    }
+
     @Test func anAgentReachesOnlyItsOwnStepsAndGetsALineWithItsFirstOne() throws {
         var plan = Plan()
         let ids = IDs()

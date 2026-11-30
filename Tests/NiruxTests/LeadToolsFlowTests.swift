@@ -984,7 +984,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(workspace(parsers)?.title, "Compare parsers")
 
-            shell.startPlannedSession(fonts)
+            shell.startPlannedSession(fonts, inSpace: lead.space)
             harness.waitUntil("the New sheet with the planned session") { shell.newTaskPanel?.descriptionView.string == "Embed the fonts\n\nSubset them" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
@@ -1069,11 +1069,91 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the session waiting for the offers starts") { store.load().plan.line(findings)?.workspaceID != nil }
             harness.waitUntil("the panel shows the check") { panel.plan.line(offers)?.isChecked == true }
             XCTAssertTrue(shell.leadIslandPopover?.isShown == true, "the panel stays")
-            panel.onDone?("zzzzz")
+            panel.onAction?(.done("zzzzz"))
             harness.waitUntil("the panel says why Nirux refused") { panel.note == "“zzzzz” stays open: \(Plan.Refusal.noLine("zzzzz"))" }
 
             shell.selectProfile(alone)
             harness.waitUntil("another space: the panel goes") { shell.leadIslandPopover?.isShown == false }
+        }
+    }
+
+    /// What the Lead proposes waits in the island: the user adds, starts or drops each there, or all of them (or none),
+    /// and the Lead takes or drops them on the user's word. ▶ opens the New sheet and closes the panel, says why when
+    /// it can't, and leaves a session the take started to that start.
+    func testTheLeadsProposalsAreSortedInTheIslandOrOnTheUsersWord() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.installCommandBar(in: harness.window)
+            let lead = try makeLead(harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            let toolbar = try XCTUnwrap(shell.commandBarToolbar)
+            @MainActor func add(_ arguments: [String: Any], propose: Bool = true) throws -> String {
+                let added = try call(PlanTools.addToPlan, arguments.merging(["propose": propose]) { first, _ in first }, lead: lead, in: harness)
+                XCTAssertFalse(added.isError, added.text)
+                return try XCTUnwrap(added.text.split(separator: " ").dropFirst().first.map(String.init))
+            }
+            let reply = try add(["kind": "todo", "title": "Reply to Léa", "feature": "Export PDF", "source": "Slack", "why": "a mention at 08:12"])
+            let annual = try add(["kind": "session", "title": "CAR-142 Annual price", "feature": "Pricing page", "source": "Linear",
+                                  "url": "https://linear.app/acme/issue/CAR-142"])
+            let quote = try add(["kind": "todo", "title": "Printer quote", "source": "Mail"])
+            let relaunch = try add(["kind": "lead", "title": "Relaunch #415", "source": "GitHub"])
+            harness.waitUntil("the capsule counts them, in view") { toolbar.island.content?.proposed == 4 && toolbar.island.window != nil }
+
+            toolbar.island.button.performClick(nil)
+            harness.waitUntil("the panel") { shell.leadIslandPopover?.isShown == true }
+            let panel = try XCTUnwrap(shell.leadIslandPopover?.contentViewController as? LeadIslandPanel)
+            func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons(in:)) }
+            try XCTUnwrap(buttons(in: panel.view).first { $0.accessibilityLabel() == "Start: CAR-142 Annual price" }).performClick(nil)
+            harness.waitUntil("▶: the New sheet shows the session taken, and the panel goes") {
+                shell.newTaskPanel?.planLine == annual && shell.leadIslandPopover?.isShown == false
+            }
+            XCTAssertEqual(store.load().plan.line(annual)?.isPlanned, true)
+
+            XCTAssertEqual(shell.leadIsland(.add(reply), inSpace: lead.space), .done)
+            XCTAssertEqual(store.load().plan.line(reply)?.title, "Reply to Léa")
+            XCTAssertEqual(shell.leadIsland(.drop(quote), inSpace: lead.space), .done)
+            XCTAssertEqual(store.load().plan.proposals.map(\.id), [relaunch])
+            XCTAssertEqual(shell.leadIsland(.drop(quote), inSpace: lead.space), .refused("“\(quote)” stays proposed: \(Plan.Refusal.noProposal(quote))"))
+
+            let unknown = try call(PlanTools.sortProposals, ["take": ["zzzzz"]], lead: lead, in: harness)
+            XCTAssertTrue(unknown.isError && unknown.text == Plan.Refusal.noProposal("zzzzz").description, unknown.text)
+            XCTAssertEqual(try call(PlanTools.sortProposals, ["take": [relaunch]], lead: lead, in: harness).text,
+                           "Took “Relaunch #415”, each at the end of its place.")
+            harness.waitUntil("the capsule has none left") { toolbar.island.content?.proposed == 0 }
+
+            // The New sheet holds another session: ▶ says why, and the session waits in the plan for Start.
+            let polish = try add(["kind": "session", "title": "Polish the page"])
+            XCTAssertEqual(shell.leadIsland(.start(polish), inSpace: lead.space),
+                           .refused("“Polish the page” is in the plan, planned: Start or close the New sheet first."))
+            XCTAssertEqual(store.load().plan.line(polish)?.isPlanned, true)
+
+            // A session waiting for a checked line starts once taken: the Lead hears it, and ▶ opens no sheet for it.
+            let offers = try add(["kind": "todo", "title": "Choose the offers"], propose: false)
+            XCTAssertFalse(try call(PlanTools.checkPlanLine, ["line": offers], lead: lead, in: harness).isError)
+            let send = try add(["kind": "session", "title": "Send the findings", "after": offers])
+            let archive = try add(["kind": "session", "title": "Archive the findings", "after": offers])
+            XCTAssertEqual(try call(PlanTools.sortProposals, ["take": [send]], lead: lead, in: harness).text,
+                           "Took “Send the findings”, each at the end of its place. “Send the findings” waited for a checked line: Nirux starts it as start_task would.")
+            XCTAssertEqual(shell.leadIsland(.start(archive), inSpace: lead.space), .starting)
+            harness.waitUntil("both start by themselves") { [send, archive].allSatisfy { store.load().plan.line($0)?.workspaceID != nil } }
+            XCTAssertFalse([send, archive].contains(shell.newTaskPanel?.planLine ?? ""), "no sheet for a session that started")
+
+            // Add All: all of them, or none when one can't be added.
+            let figma = try add(["kind": "todo", "title": "Two Figma comments", "feature": "Pricing page", "source": "Figma"])
+            try store.update { plan in
+                try plan.propose(Plan.Line(id: "stuck", kind: .todo, title: "A stuck ping", by: .lead, at: 1), to: .feature(title: "Sync", id: "taken"))
+                try plan.add(Plan.Line(id: "taken", kind: .todo, title: "Holds the id", by: .user, at: 1), to: .top)
+            }
+            XCTAssertEqual(shell.leadIsland(.addAll, inSpace: lead.space),
+                           .refused("“A stuck ping” can't be added, so none was: \(Plan.Refusal.takenID("taken"))"))
+            XCTAssertEqual(store.load().plan.proposals.map(\.id), [figma, "stuck"])
+            XCTAssertEqual(shell.leadIsland(.drop("stuck"), inSpace: lead.space), .done)
+            XCTAssertEqual(shell.leadIsland(.addAll, inSpace: lead.space), .done)
+            let all = store.load().plan
+            XCTAssertTrue(all.proposals.isEmpty)
+            XCTAssertEqual(all.lines.first { $0.title == "Pricing page" }?.children.map(\.title), ["CAR-142 Annual price", "Two Figma comments"])
+            XCTAssertFalse(try call(PlanTools.readPlan, lead: lead, in: harness).text.contains("Proposed"))
         }
     }
 
