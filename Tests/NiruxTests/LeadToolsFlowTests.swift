@@ -947,7 +947,17 @@ final class LeadToolsFlowTests: XCTestCase {
             let choice = line.children[2].id
             XCTAssertEqual(try steps(["check": [choice]]).text, Plan.Refusal.notAllowed(.check).description, "the user's step")
             XCTAssertEqual(try call(PlanTools.checkPlanLine, ["line": choice], lead: lead, in: harness).text, "Checked “Pick the delimiter”.")
+            let day = Plan.Day(at: Date())
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            try store.update { plan in
+                try plan.add(.init(id: "y", kind: .lead, title: "Review CSV", by: .lead, at: 0), to: .top)
+                try plan.check("y", by: .lead, at: day.start - 1)
+                try plan.add(.init(id: "h", kind: .todo, title: "Pick columns", by: .user, at: 0), to: .top)
+                try plan.check("h", by: .user, at: day.yesterday - 1)
+            }
             let read = try call(PlanTools.readPlan, lead: lead, in: harness)
+            XCTAssertTrue(read.text.contains("Done Yesterday\n- [x] Review CSV"), read.text)
+            XCTAssertTrue(read.text.contains("Plan history (last 30 days)\n- [x] Pick columns"), read.text)
             XCTAssertTrue(read.text.contains("[x] Pick the delimiter (step \(choice), for the user)"), read.text)
         }
     }
@@ -984,7 +994,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(workspace(parsers)?.title, "Compare parsers")
 
-            shell.startPlannedSession(fonts, inSpace: lead.space)
+            shell.startTask(fromPlanLine: fonts, inSpace: lead.space)
             harness.waitUntil("the New sheet with the planned session") { shell.newTaskPanel?.descriptionView.string == "Embed the fonts\n\nSubset them" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
@@ -1022,6 +1032,52 @@ final class LeadToolsFlowTests: XCTestCase {
             try Data("{ not json".utf8).write(to: store.fileURL)
             let unreadable = try call(LeadTools.startTask, ["description": "Draft", "repo": "none", "plan_line": reply], lead: lead, in: harness)
             XCTAssertTrue(unreadable.isError && unreadable.text.hasPrefix("Nirux can't read"), unreadable.text)
+        }
+    }
+
+    func testWaitingSessionKeepsItsStepInTheSidebarAcrossBothRollovers() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            let sidebar = shell.sidebar
+            sidebar.isExpanded = true
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            let today = Plan.Day(at: Date())
+            let checked = today.yesterday - 2
+            try store.update { plan in
+                try plan.add(.init(id: "todo", kind: .todo, title: "Review proofs", by: .user, at: checked), to: .top)
+                try plan.add(.init(id: "step", kind: .step, title: "Approve ink", by: .user, at: checked, isForUser: true), to: .under("todo"))
+                try plan.add(.init(id: "print", kind: .session, title: "Print proofs", by: .lead, at: checked, after: "step"), to: .top)
+                try plan.add(.init(id: "other", kind: .todo, title: "Pay invoice", by: .user, at: checked), to: .top)
+                try plan.check("todo", by: .user, at: checked)
+                try plan.check("other", by: .user, at: checked)
+            }
+            @MainActor func refresh(_ time: TimeInterval) {
+                shell.updateSidebar(at: Date(timeIntervalSince1970: time))
+                sidebar.renderNow()
+            }
+            @MainActor func prerequisite() throws -> SidebarSectionToggleView {
+                let views = sidebar.contentDocumentView.subviews
+                XCTAssertTrue(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "After “Approve ink” · " })
+                XCTAssertNil(store.load().plan.line("print")?.workspaceID)
+                return try XCTUnwrap(views.compactMap { $0 as? SidebarSectionToggleView }.first { $0.accessibilityLabel() == "Check “Approve ink”" })
+            }
+            refresh(today.yesterday - 1)
+            _ = try prerequisite()
+            refresh(today.yesterday)
+            _ = try prerequisite()
+            XCTAssertEqual(sidebar.doneYesterday.map(\.line.id), ["other"])
+            refresh(today.start)
+            XCTAssertTrue(sidebar.doneYesterday.isEmpty)
+            XCTAssertEqual(try store.history().map(\.line.id), ["other"])
+            XCTAssertTrue(try prerequisite().accessibilityPerformPress())
+            harness.waitUntil("the checked step starts its waiting session") { store.load().plan.line("print")?.workspaceID != nil }
+            shell.updateSidebar()
+            let history = try store.history()
+            XCTAssertEqual(history.filter { $0.line.id == "todo" }.first?.line.children.first?.isChecked, true)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.workspaces.filter { $0.title == "Print proofs" }.map(\.id), [try XCTUnwrap(store.load().plan.line("print")?.workspaceID)])
         }
     }
 
@@ -1125,7 +1181,7 @@ final class LeadToolsFlowTests: XCTestCase {
             // The New sheet holds another session: ▶ says why, and the session waits in the plan for Start.
             let polish = try add(["kind": "session", "title": "Polish the page"])
             XCTAssertEqual(shell.leadIsland(.start(polish), inSpace: lead.space),
-                           .refused("“Polish the page” is in the plan, planned: Start or close the New sheet first."))
+                           .refused("“Polish the page” is in the plan, not started: Start or close the New sheet first."))
             XCTAssertEqual(store.load().plan.line(polish)?.isPlanned, true)
 
             // A session waiting for a checked line starts once taken: the Lead hears it, and ▶ opens no sheet for it.
@@ -2507,6 +2563,33 @@ final class LeadToolsFlowTests: XCTestCase {
         return task
     }
 
+    /// tell's after naming the task itself: its next step waits for its own
+    /// pull request to merge, past the queue's last look at its agent.
+    func testATellWaitsForItsOwnMerge() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let roadmap = try startReadTask("Roadmap view", lead: lead, in: harness)
+            roadmap.prInfo = pullRequest(969, .open)
+            let held = try call(
+                LeadTools.tell, ["task": "Roadmap view", "message": "push the next pull request", "after": "Roadmap view"], lead: lead, in: harness
+            )
+            XCTAssertFalse(held.isError, held.text)
+            XCTAssertTrue(
+                held.text.hasPrefix("Held: Nirux types it into “Roadmap view”’s prompt as your tell once #969 (“Roadmap view”) merges."),
+                held.text
+            )
+
+            shell.followMergeWaits(awaiting: roadmap, read: pullRequest(969, .open), now: 1_000)
+            XCTAssertEqual(instructions(to: roadmap), [], "the queue may still wait for its agent")
+            shell.followMergeWaits(awaiting: roadmap, read: pullRequest(969, .merged), now: 2_000)
+            XCTAssertTrue(roadmap.mergeWaits.isEmpty)
+            XCTAssertEqual(instructions(to: roadmap), ["push the next pull request"])
+            let notice = shell.pendingLeadNotices.last?.text ?? ""
+            XCTAssertTrue(notice.hasPrefix("[Nirux Mission] #969 (“Roadmap view”) merged: Nirux "), notice)
+        }
+    }
+
     /// tell's after: the message waits on its task until the other task's
     /// pull request merges, then goes as the Lead's tell, and the Lead hears
     /// it. A pull request closed unmerged, the other task closing first, or
@@ -2527,8 +2610,6 @@ final class LeadToolsFlowTests: XCTestCase {
 
             XCTAssertTrue(try tell("hi", after: "nope").isError)
             XCTAssertTrue(try tell("hi", after: 3).isError)
-            let own = try tell("hi", after: "Add a date filter")
-            XCTAssertTrue(own.isError && own.text.contains("can't wait for its own pull request"), own.text)
             XCTAssertFalse(try tell("now", after: "").isError, "a blank after is left out")
             XCTAssertEqual(instructions(to: filter), ["now"])
 

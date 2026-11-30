@@ -234,8 +234,7 @@ extension NiruxApp {
             "Show plan usage limits in the title bar", target: self, action: #selector(settingsUsageLimitsChanged(_:))
         )
         usageLimits.state = Self.currentShowClaudeUsageLimits() ? .on : .off
-        usageLimits.toolTip = "The 5-hour window and the weekly limit of a Claude Pro or Max plan, with their resets, "
-            + "as Claude Code sessions in Nirux report them after each response."
+        usageLimits.toolTip = "Remaining plan quota from Claude Code, Codex, and Antigravity. Antigravity checks /usage every five minutes."
         settingsUsageLimitsCheckbox = usageLimits
 
         let codexMode = SettingsForm.popup(target: self, action: #selector(settingsCodexLaunchModeChanged(_:)))
@@ -482,10 +481,10 @@ extension NiruxApp {
                 + "The line stays blank, and Claude Code then hides its \"? for shortcuts\" hint in every session."
         case .foreign:
             return "Claude Code reports them only to its status line, and yours is set in ~/.claude/settings.json: "
-                + "Nirux leaves it as it is, so the limits can't show."
+                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
         case .unreadable:
             return "Claude Code reports them only to its status line, and ~/.claude/settings.json can't be read: "
-                + "Nirux leaves it as it is, so the limits can't show."
+                + "Nirux leaves it as it is, so Claude’s limits are unavailable."
         }
     }
 
@@ -509,6 +508,7 @@ extension NiruxApp {
             openPage: { [weak self] server in
                 if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
             },
+            tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
             noteCheck: { [weak self] in self?.cloudCheck = $0 }
         )

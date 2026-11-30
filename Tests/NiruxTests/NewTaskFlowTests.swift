@@ -13,7 +13,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// A space anchored to the harness's repository, selected, with its own
     /// workspace in the main checkout (an empty space opens none).
     static func anchoredSpace(_ harness: UIFlowHarness, also others: [SpaceAnchor] = []) throws -> WorkspaceProfile {
-        let repository = try XCTUnwrap(FolderIdentity.identify(harness.repo, timeout: 10)).anchor
+        let commonDir = try XCTUnwrap((harness.repo + "/.git").realPath)
+        let repository = SpaceAnchor.repository(commonDir: commonDir, topLevel: harness.repo)
         let space = harness.shell.workspaceStore.createProfile(named: "Repo", anchors: [repository] + others, select: false)
         harness.shell.selectProfile(space.id)
         harness.shell.addWorkspace(title: space.name, profileID: space.id)
@@ -154,6 +155,32 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let handover = try String(contentsOfFile: workspace.cwd + "/.claude-handover.md", encoding: .utf8)
             XCTAssertTrue(handover.hasPrefix("# Task: Cache expiry"))
             XCTAssertTrue(handover.contains(prompt))
+        }
+    }
+
+    func testGrokBuildStartsFromTheNewTaskSheet() throws {
+        try UIFlowHarness.run { harness in
+            let space = try Self.anchoredSpace(harness)
+            let grok = GrokStandIn(in: harness.root)
+            try grok.install()
+            let shell = harness.shell
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
+            shell.sideEffects.taskExecutable = ShellSideEffects().taskExecutable
+            shell.sideEffects.launchAgent = ShellSideEffects().launchAgent
+            let sheet = try openSheet(harness)
+            select("Grok Build", in: sheet.agentPopup)
+            describe("Check Grok handover", in: sheet)
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("Grok received the new task prompt") { (try? grok.arguments())?.count == 2 }
+            let arguments = try grok.arguments()
+            XCTAssertEqual(arguments.first, "--")
+            XCTAssertTrue(arguments.last?.hasPrefix("Read .grok-handover.md") == true)
+            let task = try XCTUnwrap(harness.shell.activeWorkspace)
+            let handover = try String(contentsOfFile: task.cwd + "/.grok-handover.md", encoding: .utf8)
+            XCTAssertTrue(handover.contains("Check Grok handover"))
+
+            shell.openAgent(.grok)
+            harness.waitUntil("Open Grok Build launched the CLI with no arguments") { (try? grok.arguments()) == [] }
         }
     }
 

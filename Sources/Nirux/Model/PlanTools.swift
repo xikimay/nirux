@@ -19,7 +19,7 @@ enum PlanTools {
                 description: """
                     The space's day plan as Nirux keeps it: features, to-dos for the user, your own lines, sessions \
                     (planned, or a task's) with their steps, each with its id, then what you proposed that the user \
-                    hasn't taken. Read it after a restart or a /clear rather than rebuilding the plan. When the user \
+                    hasn't taken, yesterday's completed lines and recent history. Read it after a restart or a /clear rather than rebuilding the plan. When the user \
                     plans the day with you, read it, go round the running tasks and what your connectors reach \
                     (GitHub, Linear, Slack, mail, Figma), then propose each thing to do with add_to_plan, in its feature.
                     """,
@@ -112,32 +112,64 @@ extension Plan.Store {
     }
 }
 
-/// The day plans the sidebar shows, read again only once their files changed: the sidebar refreshes several times a
-/// second.
+/// The sidebar refreshes several times a second. Reuse its reading until the plan changes or the local day turns.
 @MainActor
 final class DayPlanFiles {
-    private var spaces: [String: (defaults: FileBackedValue<SpaceDefaultsStore.Loaded>, plan: FileBackedValue<Plan.Store.Loaded>)] = [:]
-
-    /// Nil while the space's day plan is off.
-    func plan(ofSpace spaceID: String) -> Plan? {
-        guard let files = files(ofSpace: spaceID) else { return nil }
-        let defaults = files.defaults.value
-        // A file that didn't read cleanly is read again at the next refresh.
-        if defaults.status == .unreadable { files.defaults.url = files.defaults.url }
-        guard defaults.defaults.plansTheDay else { return nil }
-        let loaded = files.plan.value
-        if loaded.readsAgain { files.plan.url = files.plan.url }
-        return loaded.plan
+    private struct Files {
+        let store: Plan.Store
+        let defaults: FileBackedValue<SpaceDefaultsStore.Loaded>
+        var day: Plan.Day?
+        var zone: TimeZone?
+        var reading: FileBackedValue<Plan.DayReading>?
+        var retryAt: TimeInterval?
     }
 
-    private func files(ofSpace spaceID: String) -> (defaults: FileBackedValue<SpaceDefaultsStore.Loaded>, plan: FileBackedValue<Plan.Store.Loaded>)? {
-        if let files = spaces[spaceID] { return files }
-        guard let defaults = SpaceDefaultsStore(spaceID: spaceID), let store = Plan.Store(spaceID: spaceID) else { return nil }
-        let files = (
-            defaults: FileBackedValue(url: defaults.fileURL, read: { _ in defaults.load() }, write: { _, _ in }),
-            plan: FileBackedValue(url: store.fileURL, read: { Plan.Store(fileURL: $0).load() }, write: { _, _ in })
-        )
-        spaces[spaceID] = files
-        return files
+    private var spaces: [String: Files] = [:]
+    private let stateDirectory: URL
+
+    init(stateDirectory: URL = Persistence.stateDirectory) {
+        self.stateDirectory = stateDirectory
+    }
+
+    private func files(for id: String) -> Files? {
+        if let files = spaces[id] { return files }
+        guard let store = Plan.Store(spaceID: id, stateDirectory: stateDirectory),
+              let defaults = SpaceDefaultsStore(spaceID: id, stateDirectory: stateDirectory) else { return nil }
+        return Files(store: store, defaults: FileBackedValue(url: defaults.fileURL, read: { _ in defaults.load() }, write: { _, _ in }))
+    }
+
+    func reading(ofSpace spaceID: String, at date: Date = Date()) -> Plan.DayReading? {
+        guard var files = files(for: spaceID) else { return nil }
+        let store = files.store
+        defer { spaces[spaceID] = files }
+        let settings = files.defaults.value
+        if settings.status == .unreadable { files.defaults.url = files.defaults.url }
+        guard settings.defaults.plansTheDay else { return nil }
+        let now = date.timeIntervalSince1970
+        let zone = TimeZone.current
+        if files.day.map({ ($0.start..<$0.end).contains(now) }) != true || files.zone != zone {
+            let day = Plan.Day(at: date)
+            files.day = day
+            files.zone = zone
+            files.retryAt = nil
+            var needsTrim = true
+            files.reading = FileBackedValue(url: store.fileURL, read: { _ in
+                let reading = store.read(on: day, trimHistory: needsTrim)
+                needsTrim = reading.readsAgain
+                return reading
+            }, write: { _, _ in })
+        }
+        guard let reading = files.reading else { return nil }
+        if let retry = files.retryAt, now >= retry {
+            reading.url = store.fileURL
+            files.retryAt = nil
+        }
+        let result = reading.value
+        if result.readsAgain {
+            if files.retryAt == nil { files.retryAt = now + 5 }
+        } else {
+            files.retryAt = nil
+        }
+        return result
     }
 }

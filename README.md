@@ -1,6 +1,6 @@
 # Nirux
 
-Nirux is a macOS app for running coding agents such as Claude Code, Codex and Antigravity on several tasks at once.
+Nirux is a macOS app for running coding agents such as Claude Code, Codex, Antigravity and Grok Build on several tasks at once.
 
 ![Nirux with demo data at the Glass level: the command bar at the top, the sidebar on glass with each task's state icon, an agent's terminal, and the diff of the file it changed](docs/images/nirux.png)
 
@@ -26,7 +26,7 @@ Nirux needs macOS 14 or later.
 
 Builds are signed and notarized, and they update themselves (**Nirux › Install Updates Automatically** turns that off). Nirux opens your workspaces only from `/Applications`, or from `~/Applications` when `/Applications` holds no copy. A copy started from anywhere else says why and quits.
 
-To start agents, Nirux needs `claude`, `codex` or `agy` installed. Pull request and CI status need the GitHub CLI, `gh`, installed with Homebrew and signed in.
+To start agents, Nirux needs `claude`, `codex`, `agy` or `grok` installed. Pull request and CI status need the GitHub CLI, `gh`, installed with Homebrew and signed in.
 
 ## Quick start
 
@@ -35,6 +35,8 @@ To start agents, Nirux needs `claude`, `codex` or `agy` installed. Pull request 
 3. Press `Cmd+N`, describe a task and press Return. Nirux fetches the base branch, creates a worktree on a new branch and starts the agent there with your description.
 
 A task's row turns amber when its agent needs you, and the command bar at the top of the window counts the agents waiting in every space. `Cmd+J` goes to the one that has waited longest, those you have not seen yet first. `Cmd+P`, or the search in the command bar, opens the command palette, which also switches workspaces. `Ctrl+Cmd+S` folds the sidebar into a rail of icons; `Cmd+J` then lists the waiting requests under the command bar.
+
+Select **Grok Build** in New Task or Space Settings → Defaults to use xAI’s terminal agent. Sign in through Grok on first launch. Nirux reads its status from terminal activity and its folder-trust prompt. After a restart, Nirux resumes a uniquely identified Grok session or starts a fresh one. Lead selection and automated incoming Mission messages require other agents. For plan quota, use `/usage` inside Grok. [Grok Build installation and sign-in](https://docs.x.ai/build/overview)
 
 ## Agent status hooks
 

@@ -62,6 +62,22 @@ extension Plan {
         }
     }
 
+    /// Moves a line right after `after` among the lines of `place`, or first there.
+    public mutating func move(_ id: String, to place: Place, after: String?, by author: Author, at time: TimeInterval) throws {
+        guard author == .user else { throw Refusal.notAllowed(.move) }
+        guard let after else { return try move(id, to: place, index: 0, by: author, at: time) }
+        var left = self
+        guard let path = left.lines.path(to: id) else { throw Refusal.noLine(id) }
+        _ = left.lines.remove(at: path)
+        let siblings: [Line] = switch place {
+        case .top: left.lines
+        case .under(let parent): left.line(parent)?.children ?? []
+        case .feature(let title, _): left.feature(titled: title)?.children ?? []
+        }
+        guard let index = siblings.firstIndex(where: { $0.id == after }) else { throw Refusal.noLine(after) }
+        try move(id, to: place, index: index + 1, by: author, at: time)
+    }
+
     /// Checking again keeps the first time.
     public mutating func check(_ id: String, _ isChecked: Bool = true, by author: Author, at time: TimeInterval) throws {
         guard let path = lines.path(to: id) else { throw Refusal.noLine(id) }
@@ -69,9 +85,11 @@ extension Plan {
         guard line.kind != .feature else { throw Refusal.isFeature(id) }
         guard Self.may(author, .check, line, under: parent(at: path)) else { throw Refusal.notAllowed(.check) }
         lines[path: path].checkedAt = isChecked ? line.checkedAt ?? time : nil
+        if !isChecked { lines[path: path].archivedAt = nil }
     }
 
-    /// Turns a to-do, a Lead line, a step or a planned session into the session of `workspaceID`, in its place.
+    /// Turns a to-do, a Lead line, a step or a planned session into the session of `workspaceID`, in its place. A
+    /// to-do's steps were the user's own: its agent takes them.
     public mutating func link(_ id: String, toWorkspace workspaceID: String, by author: Author) throws {
         guard let path = lines.path(to: id) else { throw Refusal.noLine(id) }
         var line = lines[path: path]
@@ -81,11 +99,19 @@ extension Plan {
         guard Self.may(author, .link, line, under: parent) else { throw Refusal.notAllowed(.link) }
         if let linked = line.workspaceID { throw Refusal.linked(linked) }
         guard !carries(workspaceID) else { throw Refusal.linked(workspaceID) }
+        if line.kind == .todo {
+            line.children = line.children.map { child in
+                var child = child
+                if child.kind == .step { child.isForUser = false }
+                return child
+            }
+        }
         line.kind = .session
         line.workspaceID = workspaceID
         line.isForUser = false
         line.after = nil
         line.checkedAt = nil
+        line.archivedAt = nil
         lines[path: path] = line
     }
 
@@ -94,6 +120,16 @@ extension Plan {
         guard let id = line(ofWorkspace: workspaceID)?.id, let path = lines.path(to: id) else { throw Refusal.noLine(workspaceID) }
         guard Self.may(author, .link, lines[path: path], under: parent(at: path)) else { throw Refusal.notAllowed(.link) }
         lines[path: path].workspaceID = nil
+    }
+
+    /// What `remove` takes with a line besides itself: the lines it holds, the Lead's proposals placed under them,
+    /// and the lines that wait for them, which wait for the user's go instead.
+    public func removal(of id: String) -> (under: [Line], proposals: [Proposal], waiting: [Line])? {
+        guard let line = line(id) else { return nil }
+        let gone = Set(([line] + line.descendants).map(\.id))
+        let proposals = proposals.filter { if case .under(let parent) = $0.place { gone.contains(parent) } else { false } }
+        let waiting = lines.flattened.filter { $0.after.map(gone.contains) == true && !gone.contains($0.id) }
+        return (line.descendants, proposals, waiting)
     }
 
     /// Removes a line with what it holds and the proposals placed under them; what waited for them waits for the

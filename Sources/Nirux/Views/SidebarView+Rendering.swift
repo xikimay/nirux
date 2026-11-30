@@ -9,7 +9,7 @@ extension SidebarView {
     func rebuildContent() {
         // Never rebuild mid-drag: rows would shift under the captured drag
         // geometry. SidebarView+Drag defers updates until the drag ends.
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             rebuildSkippedDuringDrag = true
             return
         }
@@ -65,14 +65,20 @@ extension SidebarView {
         }
         yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
         if !leadInfos.isEmpty {
-            yOffset = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset)) + SidebarExpandedMetrics.workspaceGap
-            yOffset -= SidebarExpandedMetrics.leadGap
+            let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
+            builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
+                guard case .plan(.line(let line, _)) = row else { return nil }
+                return (line.id, frame)
+            }
+            yOffset = lead.bottomY + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
         }
         yOffset = buildTasksHeader(top: yOffset)
         if let catchUp {
             yOffset = buildCatchUpCard(catchUp, top: yOffset)
         }
-        yOffset = buildPlanRows(planned.tasks, yOffset: yOffset)
+        let tasks = buildPlanRows(planned.tasks, yOffset: yOffset)
+        yOffset = buildDoneYesterday(top: tasks.bottomY)
+        builtTaskRows = Array(zip(planned.tasks, tasks.frames))
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
             onboardingCard.frame.origin = NSPoint(
@@ -221,6 +227,9 @@ extension SidebarView {
         // The Board row under the header, History at the bottom.
         height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap
         height += Metrics.navigatorRowHeight + Metrics.navigatorGap
+        if !doneYesterday.isEmpty {
+            height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
+        }
         if let onboardingHeight { height += Metrics.onboardingCardGap + onboardingHeight }
         if let archivedHeight { height += Metrics.archivedGap + archivedHeight + Metrics.archivedRowHeight }
         return height + Metrics.bottomPadding
@@ -241,6 +250,7 @@ extension SidebarView {
         lastRebuildAt = clock()
         expandedViews.forEach { $0.removeFromSuperview() }
         expandedViews.removeAll()
+        builtLeadLines.removeAll()
         featurePlusViews.removeAll()
         // The field stays while it shows: its keyboard with it.
         if shownComposer == nil { planField.removeFromSuperview() }
@@ -471,6 +481,23 @@ extension SidebarView {
         line.layer?.backgroundColor = Theme.Color.line.cgColor
         addExpandedView(line)
         _ = buildWorkspaceGroup(listed, yOffset: listTop - Metrics.workspaceGap)
+    }
+
+    private var completedRows: [PlanRow] {
+        showsDoneYesterday ? doneYesterday.map { .plan(.completed($0)) } : []
+    }
+
+    private func buildDoneYesterday(top: CGFloat) -> CGFloat {
+        guard !doneYesterday.isEmpty else { return top }
+        typealias Metrics = SidebarExpandedMetrics
+        let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
+                           width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
+        let title = "Done Yesterday · \(doneYesterday.count)"
+        let row = buildNavigatorRow(title: title, symbol: showsDoneYesterday ? "chevron.down" : "chevron.right", frame: frame,
+                                    region: .doneYesterday, color: Theme.Color.textSecondary, label: title,
+                                    press: { [weak self] in self?.toggleDoneYesterday() })
+        row.control.setAccessibilityExpanded(showsDoneYesterday)
+        return buildPlanRows(completedRows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 
     private func buildArchivedRow(count: Int, frame: NSRect) {

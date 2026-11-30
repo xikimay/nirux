@@ -243,7 +243,7 @@ struct NiruxURLRequest: Equatable, Sendable {
             case .claude: claudeMode.displayName
             case .codex: codexMode.displayName + (spaceName.map { "\nSpace: \(Self.displaySafe($0))" } ?? "")
             case .agy: agyMode.displayName
-            case .gemini, .opencode: "its own permission settings (Nirux sets none)"
+            case .grok, .gemini, .opencode: "its own permission settings (Nirux sets none)"
             }
             return "Agent: \(agent.productName) — \(mode)"
         }

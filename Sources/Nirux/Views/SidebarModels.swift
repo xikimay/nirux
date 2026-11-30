@@ -470,12 +470,15 @@ enum SidebarHitRegion {
     case history
     /// A day plan feature's row: folds and unfolds its lines.
     case featureFold(String)
+    case doneYesterday
     /// A planned session's Start: the New sheet with it.
     case planStart(String)
     /// A to-do's box or a step of the user's: checks or unchecks it.
     case planCheck(String)
     /// A feature row's "+": a to-do written at the end of the feature.
     case planCompose(featureID: String)
+    /// A to-do, a Lead line, a planned session or one of their steps: nothing to press, a right-click menu.
+    case planLine(String)
     /// A row that can't be pressed now (the Board row while no task is
     /// open): it takes the click, the drag and the right-click, and does
     /// nothing.
@@ -513,7 +516,12 @@ enum SidebarHitRegion {
     /// below).
     case actionBlock(workspaceIndex: Int)
 
-    var isInert: Bool { if case .inert = self { true } else { false } }
+    var isInert: Bool {
+        switch self {
+        case .inert, .planLine: true
+        default: false
+        }
+    }
 }
 
 /// Full parameter set of SidebarView.update(...) — stashed while a
@@ -537,6 +545,8 @@ enum WorkspaceSidebarAction {
     case startWaitingTask
     case moveUp, moveDown, markActive, markInactive
     case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
+    /// Nirux Cloud (NiruxShellView+CloudHandoff).
+    case sendOnline, resumeHere
     /// "Turn Off Lead…": Space Settings › Lead, where the Lead closes.
     case turnOffLead
     case restartLead

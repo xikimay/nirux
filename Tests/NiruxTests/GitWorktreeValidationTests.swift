@@ -58,14 +58,16 @@ final class GitWorktreeValidationTests: XCTestCase {
     }
 
     func testCreatesAndReusesWorktree() throws {
-        let created = GitWorktree.create(branch: "feat/x", repoRoot: repo)
+        let path = root + "/repo.feat-x"
+        let expected = FolderIdentity(path: path, commonDir: repo + "/.git", topLevel: path)
+        let created = GitWorktree.createCheckout(branch: "feat/x", repoRoot: repo)
         XCTAssertNil(created.error)
-        XCTAssertEqual(created.path, root + "/repo.feat-x")
-        XCTAssertTrue(GitWorktree.isLinkedWorktree(at: root + "/repo.feat-x"))
+        XCTAssertEqual(created.checkout, expected)
+        XCTAssertTrue(GitWorktree.isLinkedWorktree(at: path))
 
-        let reused = GitWorktree.create(branch: "feat/x", repoRoot: repo)
+        let reused = GitWorktree.createCheckout(branch: "feat/x", repoRoot: repo)
         XCTAssertNil(reused.error)
-        XCTAssertEqual(reused.path, root + "/repo.feat-x")
+        XCTAssertEqual(reused.checkout, expected)
     }
 
     func testNewWorktreeIgnoresHandoverFiles() throws {
@@ -422,7 +424,7 @@ final class GitWorktreeValidationTests: XCTestCase {
         XCTAssertTrue(GitWorktree.ensureExcluded(HandoverFile.filenames, repoRoot: repo))
         XCTAssertEqual(
             try String(contentsOfFile: exclude, encoding: .utf8),
-            "# mine\n.claude-handover.md\n# Nirux handovers\n.codex-handover.md\n.agy-handover.md\n"
+            "# mine\n.claude-handover.md\n# Nirux handovers\n.codex-handover.md\n.agy-handover.md\n.grok-handover.md\n"
         )
         // In a folder of the worktree too, where a project's task starts.
         try FileManager.default.createDirectory(atPath: linked + "/sub", withIntermediateDirectories: true)

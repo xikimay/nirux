@@ -73,7 +73,7 @@ extension SidebarView {
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isLead, !dragged.isNested,
               !inFeatureIDs.contains(dragged.id)
         else { return nil }
-        // A day plan feature's tasks, and their sub-tasks, stay in it.
+        // With the day plan, a feature's tasks and their sub-tasks are listed in it and drag in the plan.
         let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isLead }
         var inFeature = false
         let listed = section.filter { info in
@@ -112,11 +112,21 @@ extension SidebarView {
     }
 
     private func dragMoved(_ event: NSEvent, drag: inout SidebarWorkspaceDrag) {
+        let (start, frame, title) = (drag.startPoint, drag.rowFrame, drag.title)
+        guard let y = dragPointerY(event, start: start, isDragging: &drag.isDragging, frame: frame, title: title) else { return }
+        let slot = SidebarDragMath.insertionSlot(forY: y, rowMidYs: drag.groupRowFrames.map(\.midY))
+        drag.currentSlot = slot
+        updateInsertionIndicator(slot: slot, drag: drag)
+    }
+
+    /// The pointer's height in the list as a press drags, nil while it hasn't gone past the threshold. Past it, the row
+    /// dims, its ghost follows, and the list scrolls at its edges.
+    func dragPointerY(_ event: NSEvent, start: NSPoint, isDragging: inout Bool, frame: NSRect, title: String) -> CGFloat? {
         let point = contentDocumentView.convert(event.locationInWindow, from: nil)
-        if !drag.isDragging {
-            guard hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y) > HeldPress.dragThreshold else { return }
-            drag.isDragging = true
-            beginDragVisuals(for: drag)
+        if !isDragging {
+            guard hypot(point.x - start.x, point.y - start.y) > HeldPress.dragThreshold else { return nil }
+            isDragging = true
+            beginDragVisuals(frame: frame, title: title)
             NSEvent.startPeriodicEvents(afterDelay: 0.15, withPeriod: HeldPress.tickPeriod)
         }
         contentDocumentView.autoscroll(with: event)
@@ -126,10 +136,8 @@ extension SidebarView {
         // reveals the pointer's place at once; this holds if it stops short.)
         let visible = contentScrollView.documentVisibleRect
         let y = min(max(contentDocumentView.convert(event.locationInWindow, from: nil).y, visible.minY), visible.maxY)
-        dragGhostView?.frame.origin.y = dragGhostOriginY + (y - drag.startPoint.y)
-        let slot = SidebarDragMath.insertionSlot(forY: y, rowMidYs: drag.groupRowFrames.map(\.midY))
-        drag.currentSlot = slot
-        updateInsertionIndicator(slot: slot, drag: drag)
+        dragGhostView?.frame.origin.y = dragGhostOriginY + (y - start.y)
+        return y
     }
 
     /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, a day plan feature's
@@ -190,8 +198,8 @@ extension SidebarView {
 
     // MARK: - Visuals
 
-    private func beginDragVisuals(for drag: SidebarWorkspaceDrag) {
-        let ghost = cardDragGhost(for: drag)
+    private func beginDragVisuals(frame: NSRect, title: String) {
+        let ghost = cardDragGhost(frame: frame, title: title)
         contentDocumentView.addSubview(ghost)
         dragGhostView = ghost
         dragGhostOriginY = ghost.frame.origin.y
@@ -210,11 +218,11 @@ extension SidebarView {
     /// Dims the card and returns a ghost of it. Built from scratch rather
     /// than snapshotted: the card chrome lives in layer properties, which
     /// cacheDisplay does not reliably composite.
-    private func cardDragGhost(for drag: SidebarWorkspaceDrag) -> NSView {
+    private func cardDragGhost(frame: NSRect, title text: String) -> NSView {
         // Card-shaped veil dimming the original row.
-        addDragDim(frame: drag.rowFrame)
+        addDragDim(frame: frame)
 
-        let ghost = SidebarBackgroundView(frame: drag.rowFrame)
+        let ghost = SidebarBackgroundView(frame: frame)
         ghost.wantsLayer = true
         ghost.layer?.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
         ghost.layer?.cornerRadius = 8
@@ -222,18 +230,18 @@ extension SidebarView {
         ghost.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         addGhostShadow(ghost)
 
-        let title = NSTextField(labelWithString: drag.title)
+        let title = NSTextField(labelWithString: text)
         title.font = Theme.Font.title
         title.textColor = Theme.Color.textPrimary
         title.lineBreakMode = .byTruncatingTail
         // At the row's title, in the ghost's coordinates.
         let inset = SidebarExpandedMetrics.textX - SidebarExpandedMetrics.workspaceInsetX
-        let height = min(SidebarExpandedMetrics.titleRowHeight + 1, drag.rowFrame.height)
+        let height = min(SidebarExpandedMetrics.titleRowHeight + 1, frame.height)
         title.frame = NSRect(
             x: inset,
             // Centered on a one-line row.
-            y: drag.rowFrame.height - min(SidebarExpandedMetrics.rowPaddingY, (drag.rowFrame.height - height) / 2) - height,
-            width: drag.rowFrame.width - inset - SidebarExpandedMetrics.cardPaddingX,
+            y: frame.height - min(SidebarExpandedMetrics.rowPaddingY, (frame.height - height) / 2) - height,
+            width: frame.width - inset - SidebarExpandedMetrics.cardPaddingX,
             height: height
         )
         ghost.addSubview(title)
@@ -282,9 +290,10 @@ extension SidebarView {
     /// mid-drag: apply the deferred data update, and make the rebuild
     /// that was skipped if that update made none (the same data, under a
     /// signature already stored: `animates`, the catch-up card).
-    private func finishWorkspaceDrag() {
+    func finishWorkspaceDrag() {
         let hadDragVisuals = dragDimView != nil
         workspaceDrag = nil
+        planDrag = nil
         dragGhostView?.removeFromSuperview()
         dragGhostView = nil
         dragDimView?.removeFromSuperview()

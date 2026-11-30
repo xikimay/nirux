@@ -16,6 +16,7 @@ enum AgentLaunch: Equatable {
     case claude(resume: AgentResumeTarget?, mode: ClaudeLaunchMode, model: String? = nil)
     case codex(resume: AgentResumeTarget?, mode: CodexLaunchMode?, model: String? = nil)
     case agy(resume: AgentResumeTarget?, mode: AgyLaunchMode = .auto, model: String? = nil)
+    case grok(resume: AgentResumeTarget?, model: String? = nil)
 
     /// `agent`'s, with the mode of its kind; nil for an agent Nirux doesn't
     /// start.
@@ -27,6 +28,7 @@ enum AgentLaunch: Equatable {
         switch agent {
         case .claude: self = .claude(resume: resume, mode: claudeMode(), model: model)
         case .codex: self = .codex(resume: resume, mode: codexMode(), model: model)
+        case .grok: self = .grok(resume: resume, model: model)
         case .agy: self = .agy(resume: resume, mode: agyMode(), model: model)
         case .gemini, .opencode: return nil
         }
@@ -37,12 +39,13 @@ enum AgentLaunch: Equatable {
         case .claude: .claude
         case .codex: .codex
         case .agy: .agy
+        case .grok: .grok
         }
     }
 
     var model: String? {
         switch self {
-        case .claude(_, _, let model), .codex(_, _, let model), .agy(_, _, let model): model
+        case .claude(_, _, let model), .codex(_, _, let model), .agy(_, _, let model), .grok(_, let model): model
         }
     }
 
@@ -51,6 +54,7 @@ enum AgentLaunch: Equatable {
         switch self {
         case .claude(.session(let sessionID)?, _, _), .codex(.session(let sessionID)?, _, _), .agy(.session(let sessionID)?, _, _):
             return sessionID
+        case .grok(.session(let sessionID)?, _): return sessionID
         default:
             return nil
         }
@@ -67,6 +71,7 @@ enum AgentLaunch: Equatable {
         case .codex(_, let mode, let model): return .codex(resume: .picker, mode: mode, model: model)
         // Another column already runs this conversation: start fresh instead
         // of `--continue`, which could attach to the same conversation.
+        case .grok(_, let model): return .grok(resume: nil, model: model)
         case .agy(_, let mode, let model): return .agy(resume: nil, mode: mode, model: model)
         }
     }

@@ -99,7 +99,7 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .archivedToggle, .board, .history, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:
             setHoverTarget(cardIndex(at: point).map { .workspaceCard($0) })
@@ -121,7 +121,7 @@ extension SidebarView {
             setHoverTarget(.workspaceCard(workspaceIndex))
         case .link:
             if let card = cardIndex(at: point) { setHoverTarget(.workspaceCard(card)) }
-        case .catchUp, .inert, .planStart:
+        case .catchUp, .inert, .planStart, .planLine:
             setHoverTarget(nil)
         }
     }

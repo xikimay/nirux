@@ -42,6 +42,15 @@ struct Mission: Codable, Equatable {
 
     var childAgent: CodingAgent? { CodingAgent(rawValue: childAgentKind) }
 
+    /// A restarted worker has no blocking ask to receive these answers.
+    mutating func deliverOutstandingAnswersToPrompt() {
+        let round = events.lastIndex { $0.kind == .completed }.map { $0 + 1 } ?? 0
+        let received = Set(events.compactMap { $0.kind == .response && $0.childConsumedAt != nil ? $0.inReplyTo : nil })
+        for index in round..<events.count where events[index].kind == .question && !received.contains(events[index].id) {
+            events[index].expectsTypedAnswer = true
+        }
+    }
+
     /// Carried whatever the Mission handoffs setting: a Lead's task, a
     /// sub-task a task's agent started with its tools, or a Lead's tells.
     var isAlwaysCarried: Bool { reportsToLead == true || reportsToTask == true || oneWay == true }
@@ -50,6 +59,30 @@ struct Mission: Codable, Equatable {
     /// handoffs setting.
     func isCarried(handoffsEnabled: Bool) -> Bool {
         handoffsEnabled || isAlwaysCarried
+    }
+
+    /// When it last became active: its start, or the first instruction its
+    /// child took after its last completion; nil when a resume reopened it.
+    var activeSince: TimeInterval? {
+        guard let completed = events.last(where: { $0.kind == .completed })?.timestamp else { return createdAt }
+        return events.compactMap { $0.kind == .instruction ? $0.childConsumedAt : nil }.filter { $0 > completed }.min()
+    }
+
+    /// A tell or an answer Nirux will still bring its child.
+    func messageForChild(now: TimeInterval, handoffsEnabled: Bool) -> MissionEvent? {
+        guard isCarried(handoffsEnabled: handoffsEnabled) else { return nil }
+        return events.first { [.instruction, .response].contains($0.kind) && MissionStore.isPendingDelivery($0, in: self, now: now) }
+    }
+
+    /// Whether its child may ask or report: it is active, or the turn that
+    /// reads one of its tells runs (a hook took it, `claimed`: Nirux
+    /// records it at that turn's end).
+    func takesReports(claimed: () -> Set<String>) -> Bool {
+        guard status != .active else { return true }
+        let pending = events.filter { $0.kind == .instruction && $0.childConsumedAt == nil && $0.expiredAt == nil }
+        guard !pending.isEmpty else { return false }
+        let claimed = claimed()
+        return pending.contains { claimed.contains($0.id) }
     }
 
     var waitingQuestion: MissionEvent? {
@@ -63,10 +96,7 @@ struct Mission: Codable, Equatable {
     /// The agent its child runs, when Nirux delivers its parent's messages:
     /// typed into Claude Code or Antigravity, or handed to Codex's queue.
     var deliveryAgent: CodingAgent? {
-        switch childAgent {
-        case .claude?, .codex?, .agy?: childAgent
-        case .gemini?, .opencode?, nil: nil
-        }
+        childAgent.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 }
 
@@ -111,10 +141,7 @@ struct MissionEvent: Codable, Equatable {
     /// Set on a question or a completion once Nirux typed it into the
     /// parent's prompt. Builds before it ignore the key.
     var parentTypedAt: TimeInterval?
-    /// On a question: the child ended its turn after asking (a Claude Code
-    /// child), so Nirux types the answer into its prompt. A child whose
-    /// `ask` waits for the answer (Codex), or a question an older build
-    /// recorded, leaves it nil.
+    /// The child's prompt receives the answer when its ask returned or its worker restarted.
     var expectsTypedAnswer: Bool?
     /// On a response: the user wrote it in Nirux, not the parent agent.
     var answeredByUser: Bool?
@@ -263,6 +290,8 @@ final class MissionStore {
     private(set) var missions: [Mission] = []
     let fileURL: URL
     private let persistsToDisk: Bool
+    /// The ids of the letters hooks took and Nirux hasn't recorded yet.
+    private let claimedLetters: () -> Set<String>
     private enum LedgerState: Equatable {
         case notLoaded
         case available
@@ -275,9 +304,13 @@ final class MissionStore {
         Persistence.stateDirectory.appendingPathComponent("missions.json")
     }
 
-    init(fileURL: URL = MissionStore.defaultFileURL, persistsToDisk: Bool = true) {
+    init(
+        fileURL: URL = MissionStore.defaultFileURL, persistsToDisk: Bool = true,
+        claimedLetters: @escaping () -> Set<String> = MissionWaitHook.claimedLetters
+    ) {
         self.fileURL = fileURL
         self.persistsToDisk = persistsToDisk
+        self.claimedLetters = claimedLetters
         ledgerState = persistsToDisk ? .notLoaded : .available
     }
 
@@ -358,28 +391,43 @@ final class MissionStore {
             updated[index].childAgentKind = agent.rawValue
             if updated[index].id == missionID { updated[index].status = .active }
             let events = updated[index].events
-            let round = events.lastIndex { $0.kind == .completed }.map { $0 + 1 } ?? 0
-            let received = Set(events.compactMap { $0.kind == .response && $0.childConsumedAt != nil ? $0.inReplyTo : nil })
-            for event in events.indices {
-                // The previous CLI's blocking ask exited with it. Deliver its answer to the new prompt.
-                if event >= round, events[event].kind == .question, !received.contains(events[event].id) {
-                    updated[index].events[event].expectsTypedAnswer = true
-                }
-                if events[event].kind == .instruction, events[event].childConsumedAt == nil, events[event].expiredAt == nil {
-                    updated[index].events[event].childSessionID = nil
-                }
+            updated[index].deliverOutstandingAnswersToPrompt()
+            for event in events.indices where events[event].kind == .instruction && events[event].childConsumedAt == nil && events[event].expiredAt == nil {
+                updated[index].events[event].childSessionID = nil
             }
         }
         return updated == missions || commit(updated)
+    }
+
+    func prepareAnswersForResume(missionID: String, agentUUID: String) -> Bool {
+        guard ensureLoaded() else { return false }
+        guard let index = missions.firstIndex(where: { $0.id == missionID && $0.childAgentUUID == agentUUID }) else { return true }
+        var updated = missions
+        updated[index].deliverOutstandingAnswersToPrompt()
+        return updated[index] == missions[index] || commit(updated)
     }
 
     /// A worker's conversation became its space's Lead, which reports to
     /// nobody: its Missions as a child end, and nothing still waiting on
     /// either side of them is typed.
     func endChildMissions(workspaceID: String, agentUUID: String, at now: TimeInterval) -> Bool {
+        endMissions(at: now) { $0.childWorkspaceID == workspaceID && $0.childAgentUUID == agentUUID }
+    }
+
+    /// End all active waits for the closing sub-task in one ledger write.
+    /// Only committed transitions are returned for parent notification.
+    func endFollowedMissions(of workspaceID: String, at now: TimeInterval) -> [Mission]? {
+        guard ensureLoaded() else { return nil }
+        let followed = missions.filter { $0.childWorkspaceID == workspaceID && $0.reportsToTask == true && $0.status == .active }
+        let ids = Set(followed.map(\.id))
+        guard ids.isEmpty || endMissions(at: now, where: { ids.contains($0.id) }) else { return nil }
+        return followed
+    }
+
+    private func endMissions(at now: TimeInterval, where ends: (Mission) -> Bool) -> Bool {
         guard ensureLoaded() else { return false }
         let updated = missions.map { original -> Mission in
-            guard original.childWorkspaceID == workspaceID, original.childAgentUUID == agentUUID else { return original }
+            guard ends(original) else { return original }
             var mission = original
             mission.status = .completed
             for index in mission.events.indices {
@@ -484,7 +532,7 @@ final class MissionStore {
 
         switch incoming.kind {
         case .question, .completed:
-            guard missions[index].status == .active,
+            guard missions[index].takesReports(claimed: claimedLetters),
                   missions[index].oneWay != true,
                   incoming.parentWorkspaceID == nil,
                   incoming.parentAgentUUID == nil,
@@ -561,6 +609,9 @@ final class MissionStore {
                 updated[index].events[eventIndex].parentConsumedAt = event.timestamp
             }
             updated[index].status = .completed
+        } else if event.kind == .question {
+            // Asked about a tell its turn reads.
+            updated[index].status = .active
         }
         guard commit(updated) else { return .persistenceFailed }
         return .accepted(AcceptedEvent(mission: missions[index], event: event))
@@ -654,8 +705,10 @@ final class MissionStore {
         }.sorted { $0.event.timestamp < $1.event.timestamp }
     }
 
-    /// The instruction is in the child's prompt: the child has work again,
-    /// so its Mission is active, even after `completed`.
+    /// The child took the instruction in at `timestamp`: it has work
+    /// again, so its Mission is active, even after `completed`. Not when
+    /// the child completed after that: a hook's tell is recorded at the end
+    /// of the turn that read it, and that turn's result answered it.
     @discardableResult
     func markInstructionTyped(
         eventID: String, at timestamp: TimeInterval = Date().timeIntervalSince1970
@@ -666,8 +719,10 @@ final class MissionStore {
             }) else { continue }
             var updated = missions
             updated[missionIndex].events[eventIndex].childConsumedAt = timestamp
-            updated[missionIndex].status = .active
-            updated[missionIndex].updatedAt = timestamp
+            if !updated[missionIndex].events.contains(where: { $0.kind == .completed && $0.timestamp > timestamp }) {
+                updated[missionIndex].status = .active
+            }
+            updated[missionIndex].updatedAt = max(updated[missionIndex].updatedAt, timestamp)
             let mission = updated[missionIndex]
             return commit(Self.retiringQuestions(
                 in: updated, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID, before: timestamp,
@@ -722,11 +777,13 @@ final class MissionStore {
     /// within `MissionEventCLI.parentMessageLifetime` (a parent busy longer
     /// leaves the question to the user, see `waitingQuestion`), instructions
     /// until `MissionEvent.instructionDeadline` unless given up; an answer is typed whenever the child is
-    /// free, since the child ended its turn to wait for it.
-    func pendingPromptDeliveries(now: TimeInterval = Date().timeIntervalSince1970) -> [AcceptedEvent] {
+    /// free, since the child ended its turn to wait for it. Launch selection
+    /// also counts replies the previous worker's blocking ask didn't receive.
+    func pendingPromptDeliveries(now: TimeInterval = Date().timeIntervalSince1970, includingBlockingAnswers: Bool = false) -> [AcceptedEvent] {
         missions.flatMap { mission in
             mission.events.compactMap { event -> AcceptedEvent? in
-                Self.isPendingDelivery(event, in: mission, now: now) ? AcceptedEvent(mission: mission, event: event) : nil
+                guard Self.isPendingDelivery(event, in: mission, now: now, includingBlockingAnswers: includingBlockingAnswers) else { return nil }
+                return AcceptedEvent(mission: mission, event: event)
             }
         }.sorted { $0.event.timestamp < $1.event.timestamp }
     }
@@ -752,7 +809,7 @@ final class MissionStore {
     }
 
     /// Whether Nirux will type `event` into its recipient's prompt.
-    nonisolated static func isPendingDelivery(_ event: MissionEvent, in mission: Mission, now: TimeInterval) -> Bool {
+    nonisolated static func isPendingDelivery(_ event: MissionEvent, in mission: Mission, now: TimeInterval, includingBlockingAnswers: Bool = false) -> Bool {
         switch event.kind {
         case .instruction:
             return event.childConsumedAt == nil && event.expiredAt == nil && now < event.instructionDeadline
@@ -761,7 +818,7 @@ final class MissionStore {
             // reopened the Mission since, for other work.
             guard mission.status == .active, event.childConsumedAt == nil,
                   let question = mission.events.first(where: { $0.id == event.inReplyTo && $0.kind == .question }),
-                  question.expectsTypedAnswer == true
+                  question.expectsTypedAnswer == true || (includingBlockingAnswers && (mission.childAgent == .codex || mission.childAgent == .agy))
             else { return false }
             return !mission.events.contains { $0.kind == .completed && $0.timestamp > question.timestamp }
         case .question, .completed:

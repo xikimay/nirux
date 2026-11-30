@@ -190,7 +190,7 @@ final class SpaceSettingsLeadPane: NSObject {
     }
 
     @objc func agentChanged(_ sender: NSPopUpButton) {
-        let agent = CodingAgent.launchable[safe: sender.indexOfSelectedItem]
+        let agent = CodingAgent.leadAgents[safe: sender.indexOfSelectedItem]
         sender.selectItem(withTitle: model.agent.productName)
         guard !model.isGeneral, model.canChangeDefaults, let agent, agent != model.agent else { return }
         actions.setAgent(agent)
@@ -340,7 +340,7 @@ final class SpaceSettingsLeadPane: NSObject {
                            + "a to-do or your step. With a Lead, an island in the title bar, where Done checks a to-do and the "
                            + "Lead's proposals are added, started or dropped. Moving lines and Make It a Task come next. "
                            + "Agents running now get its tools when they next start.")
-        agentPopup.addItems(withTitles: CodingAgent.launchable.map(\.productName))
+        agentPopup.addItems(withTitles: CodingAgent.leadAgents.map(\.productName))
         agentPopup.target = self
         agentPopup.action = #selector(agentChanged(_:))
         agentPopup.setAccessibilityLabel("Lead agent")

@@ -70,9 +70,10 @@ enum LeadTools {
         + "Use the ID when a waiting task shares a name. For other shared names, a single task reporting to you takes precedence."
 
     /// tell's `after`.
-    static let afterDescription = "Another task of this space, named the same way: the message is held until that task's "
+    static let afterDescription = "A task of this space, named the same way: the message is held until that task's "
         + "pull request merges, then typed as a tell then would be (\"build the UI on the API\" once the pull request adding "
-        + "that API lands). Held across relaunches. If that pull request closes without merging, or its task closes first, the message "
+        + "that API lands). Name the task itself to hand it its next step once its own pull request lands, the queue done "
+        + "with it. Held across relaunches. If that pull request closes without merging, or its task closes first, the message "
         + "isn't typed and you hear it."
 
     /// What reply's description adds about a question's kind and recommendation.
@@ -152,7 +153,7 @@ enum LeadTools {
         [
             "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue),
                       "description": "Agent to launch. Defaults to the space's task agent."],
-            "model": ["type": "string", "description": "Optional --model for that agent: an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."]
+            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."]
         ]
     }
 
@@ -214,7 +215,8 @@ enum LeadTools {
                     didn't ask for, a slash command). Any task of this space: one that doesn't report to you (a \
                     sub-task, a task the user started) gets it under a line saying it comes from you (so no \
                     slash command); its questions and result still go to whoever started it. Claude Code, \
-                    Codex and Antigravity tasks only; slash commands are Claude Code's (Codex gets the text through its queue).
+                    Codex and Antigravity tasks only; slash commands are Claude Code's (Codex gets the text through its queue). \
+                    An agent resting since Nirux restarted is resumed in its conversation to take it, where it can.
                     """,
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
@@ -482,7 +484,8 @@ enum LeadTools {
             ),
             definition(
                 resumeTask, title: "Resume a task with another CLI",
-                description: "End the worker of one of your tasks and start a fresh session with the selected CLI in its existing terminal and worktree.",
+                description: "End the worker of one of your tasks and start a fresh session with the selected CLI in its existing terminal and worktree. "
+                    + "Not to wake an agent resting since Nirux restarted: a tell resumes it in its conversation where it can.",
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
                     "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue)],

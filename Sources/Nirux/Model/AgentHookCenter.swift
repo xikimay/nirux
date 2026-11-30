@@ -282,7 +282,7 @@ final class AgentHookCenter {
                     && isFromOwnClaude
             case .codex:
                 if Self.isNestedCodexHook(foregroundName: foregroundProcess?.name) { return nil }
-            case .agy, .gemini, .opencode:
+            case .agy, .grok, .gemini, .opencode:
                 break
             }
         }

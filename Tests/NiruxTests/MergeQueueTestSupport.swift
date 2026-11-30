@@ -114,8 +114,6 @@ enum MQ {
             graphQLRemaining: 5000, graphQLReset: Date(timeIntervalSince1970: 0)
         )
         var baseMergeQueue = false
-        /// The checks the base's rules require: GitHub's auto-merge waits for those.
-        var baseRequiredChecks = ["test"]
         /// The CI triage's answer on any failed run.
         var triage = MergeQueue.TriageAnswer.off
 
@@ -124,7 +122,6 @@ enum MQ {
             case .auth: return .signedIn
             case .rateLimit: return .rateLimit(rateLimit)
             case .baseMergeQueue: return .baseMergeQueue(baseMergeQueue)
-            case .baseRequiredChecks: return .baseRequiredChecks(baseRequiredChecks)
             case .pullRequest(let number): return pullRequests[number].map { .pullRequest($0) }
             case .pullRequestDetails(let number):
                 return .pullRequestDetails(details[number] ?? MergeQueue.PullRequestDetails(
@@ -159,6 +156,22 @@ enum MQ {
                                                   parents: [mainTip, open.headOid])
             mainTip = commit
         }
+
+        /// A push by someone with write access: GitHub keeps an armed
+        /// auto-merge on the new head (probe #978).
+        mutating func push(_ number: Int, head: String) {
+            guard let open = pullRequests[number] else { return }
+            pullRequests[number] = MQ.pullRequest(number, head: head, branch: open.headRefName, autoMerge: open.hasAutoMerge)
+        }
+
+        /// What GitHub does once the required checks pass on a pull request
+        /// set to auto-merge: it merges the head it has now.
+        mutating func runAutoMerge(_ number: Int, as commit: String) {
+            guard let open = pullRequests[number], open.isOpen, open.hasAutoMerge,
+                  checks[open.headOid].map({ MergeQueue.judge($0, required: ["test"]).allRequiredGreen }) == true
+            else { return }
+            merge(number, as: commit)
+        }
     }
 
     /// The engine, a clock, and helpers to answer its requests.
@@ -170,10 +183,9 @@ enum MQ {
         var mutations: [MergeQueue.Mutation] = []
 
         init(
-            settings: BoardConfig.QueueSettings = MQ.settings(), entries: [MergeQueue.ConfirmedEntry], cadence: MergeQueue.Cadence = .standard,
-            armsAutoMerge: Bool = false
+            settings: BoardConfig.QueueSettings = MQ.settings(), entries: [MergeQueue.ConfirmedEntry], cadence: MergeQueue.Cadence = .standard
         ) {
-            engine = MergeQueue.Engine(settings: settings, entries: entries, cadence: cadence, armsAutoMerge: armsAutoMerge)
+            engine = MergeQueue.Engine(settings: settings, entries: entries, cadence: cadence)
         }
 
         var phase: MergeQueue.Phase { engine.phase }
@@ -244,17 +256,11 @@ enum MQ {
 
         /// Answers reads from `world` until the engine asks for a mutation
         /// (returned), stops or finishes.
-        /// GitHub's auto-merge, armed or called off, is answered `sent` on the way.
         @discardableResult
         mutating func run(_ world: World, limit: Int = 1_000) -> MergeQueue.Mutation? {
             for _ in 0..<limit {
                 guard let request = engine.request else { return nil }
-                if case .mutate(let mutation) = request.action {
-                    switch mutation {
-                    case .armAutoMerge, .disarmAutoMerge: mutated(.sent); continue
-                    default: return mutation
-                    }
-                }
+                if case .mutate(let mutation) = request.action { return mutation }
                 answer(world)
             }
             XCTFail("the engine kept reading")
@@ -301,9 +307,6 @@ final class FakeQueueClient: MergeQueueGitHub, @unchecked Sendable {
             recordedMutations.append(mutation)
             if isDryRun { return .dryRun(command: commandLine(mutation, settings: settings), reason: "a test") }
             switch mutation {
-            case .armAutoMerge(let number, let head, _):
-                guard let open = world.pullRequests[number], open.isOpen, open.headOid == head else { break }
-                world.pullRequests[number] = MQ.pullRequest(number, head: head, branch: open.headRefName, autoMerge: true)
             case .disarmAutoMerge(let number):
                 guard let open = world.pullRequests[number], open.isOpen else { break }
                 world.pullRequests[number] = MQ.pullRequest(number, head: open.headOid, branch: open.headRefName)
@@ -321,8 +324,7 @@ final class FakeQueueClient: MergeQueueGitHub, @unchecked Sendable {
 
 extension MergeQueueController {
     /// Waiting for the checks between two looks, no call out: a Stop then
-    /// ends the queue at once. The first look asks to arm auto-merge, and a
-    /// Stop while that call is out waits for its answer.
+    /// ends the queue at once.
     var waitsBetweenLooks: Bool {
         guard case .waitingForChecks? = engine?.currentEntry?.step,
               case .read(_, let after)? = engine?.request?.action else { return false }

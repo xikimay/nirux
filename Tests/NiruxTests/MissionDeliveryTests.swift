@@ -604,17 +604,17 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertEqual(parent(claude, typedAt: 50, tookPrompt: true), .restartedSinceTyped, "typed into an earlier one")
     }
 
-    func testMissionParentFollowsTheInteractiveProcessForEveryLaunchableAgent() throws {
+    func testMissionParentFollowsTheInteractiveProcessForSupportedRecipients() throws {
         let delivery = try XCTUnwrap(makeStore().accept(childEvent(.question, "Which format?", at: 20), enabled: true))
         let instance = ProcessInstance(pid: 7, startedAt: 10)
-        for agent in CodingAgent.launchable {
+        for agent in CodingAgent.leadAgents {
             let process = ForegroundProcess(instance: instance, name: agent.rawValue, arguments: [agent.rawValue])
             XCTAssertEqual(NiruxShellView.recipientAgent(of: delivery, foreground: process), agent)
             XCTAssertEqual(NiruxShellView.missionParent(
                 foreground: process, typedAt: 9, finishedTurnAfterTyping: { _, _ in false }, tookPrompt: { _ in true }
             ), .restartedSinceTyped)
         }
-        for argv in [["claude", "-p"], ["codex", "exec"], ["agy", "--print"], ["zsh"], ["gemini"]] {
+        for argv in [["claude", "-p"], ["codex", "exec"], ["agy", "--print"], ["zsh"], ["gemini"], ["grok"]] {
             let process = ForegroundProcess(instance: instance, name: argv[0], arguments: argv)
             XCTAssertNil(NiruxShellView.recipientAgent(of: delivery, foreground: process))
             XCTAssertEqual(NiruxShellView.missionParent(

@@ -80,6 +80,8 @@ final class SidebarView: NSView {
     /// Whether the workspace's menu offers "New Sub-task…". Asked on each
     /// menu.
     var offersTaskResume: ((Int) -> Bool)?
+    /// What the menu offers about Nirux Cloud, if anything.
+    var cloudOffer: ((Int) -> WorkspaceSidebarAction?)?
     var offersLeadPromotion: ((Int) -> Bool)?
     var offersSubtask: ((Int) -> Bool)?
     /// The store index of the open workspace with this id, nil once it is
@@ -193,11 +195,32 @@ final class SidebarView: NSView {
     var featurePlusViews: [String: SidebarBadgeView] = [:]
     /// The Lead island shows the Lead's open lines: they leave its row.
     var leadLinesInIsland = false
-    /// A planned session's Start, with its line's id.
-    var onStartPlanned: ((String) -> Void)?
+    /// A planned session's Start, or Make It a Task: the New sheet with the line, whose place its task takes.
+    var onStartTaskFromLine: ((String) -> Void)?
+    /// Delete, on a line's right-click menu.
+    var onDeletePlanLine: ((String) -> Void)?
+    /// A line, or a task's row, dropped in another place of the plan: right after the line given there, or first.
+    var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
     /// Features the user folded, kept until the app quits.
     var foldedFeatures: Set<String> = []
-    /// Tasks whose rows sit in a feature: they don't drag.
+    var doneYesterday: [Plan.DayLine] = []
+    var showsDoneYesterday = false
+    private var planSpaceID: String?
+    private var planDay: Plan.Day?
+
+    func showPlan(_ reading: Plan.DayReading?, inSpace id: String) {
+        if id != planSpaceID || reading?.day != planDay || reading?.yesterday.isEmpty != false { showsDoneYesterday = false }
+        planSpaceID = id
+        planDay = reading?.day
+        doneYesterday = reading?.yesterday ?? []
+        plan = reading?.active
+    }
+
+    func toggleDoneYesterday() {
+        showsDoneYesterday.toggle()
+        renderNow()
+    }
+    /// Tasks whose rows sit in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
     var inFeatureIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
     /// The workspace each row of the last build stands for, by the index
@@ -267,6 +290,13 @@ final class SidebarView: NSView {
     // Workspace drag-reorder state; the tracking logic lives in
     // SidebarView+Drag.swift (stored properties can't go in extensions).
     var workspaceDrag: SidebarWorkspaceDrag?
+    /// A line or a task dragged in the day plan (SidebarView+PlanDrag).
+    var planDrag: SidebarPlanDrag?
+    /// Updates and rebuilds wait while a row drags: its drop is measured on the rows as built.
+    var isDraggingRow: Bool { workspaceDrag != nil || planDrag != nil }
+    /// The rows of Tasks as last built, top down, with their frames: what a drag in the day plan measures.
+    var builtTaskRows: [(row: PlanRow, frame: NSRect)] = []
+    var builtLeadLines: [(id: String, frame: NSRect)] = []
     var dragGhostView: NSView?
     var dragDimView: NSView?
     var dragInsertionView: NSView?
@@ -417,7 +447,7 @@ final class SidebarView: NSView {
 
     func update(profiles: [ProfileInfo], workspaces: [WorkspaceInfo]) {
         lastUpdateAt = clock()
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             deferredDragUpdate = SidebarUpdatePayload(profiles: profiles, workspaces: workspaces)
             return
         }
@@ -583,6 +613,8 @@ final class SidebarView: NSView {
             hasher.combine(catchUp)
             hasher.combine(plan)
             hasher.combine(foldedFeatures)
+            hasher.combine(doneYesterday)
+            hasher.combine(showsDoneYesterday)
             hasher.combine(leadLinesInIsland)
             hasher.combine(planComposer)
         }
@@ -686,10 +718,17 @@ final class SidebarView: NSView {
                     return
                 }
                 lastRowPress = event.clickCount == 1 ? (workspaceIndex, event.timestamp) : nil
-                trackWorkspaceDrag(workspaceIndex: workspaceIndex, rowFrame: area.frame, startPoint: docLocation)
+                if let dragged = planDragItem(at: area.region) {
+                    trackPlanDrag(dragged.item, title: dragged.title, area: area, startPoint: docLocation)
+                } else {
+                    trackWorkspaceDrag(workspaceIndex: workspaceIndex, rowFrame: area.frame, startPoint: docLocation)
+                }
                 return
             }
             lastRowPress = nil
+            if let dragged = planDragItem(at: area.region) {
+                return trackPlanDrag(dragged.item, title: dragged.title, area: area, startPoint: docLocation)
+            }
             if Self.armedButtonKey(for: area.region) != nil {
                 trackApprovalClick(area.region, event: event)
                 return
@@ -745,7 +784,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .archivedToggle, .board, .history, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
@@ -758,6 +797,10 @@ final class SidebarView: NSView {
             clearHover()
             setHoverTarget(nil)
             NSCursor.pointingHand.set()
+        case .planLine:
+            clearHover()
+            setHoverTarget(nil)
+            NSCursor.arrow.set()
         case .workspace(let workspaceIndex):
             clearHover()
             setHoverTarget(.workspaceCard(workspaceIndex))
@@ -812,10 +855,14 @@ final class SidebarView: NSView {
             newTaskPressed()
         case .archivedToggle:
             toggleInactiveSection()
+        case .doneYesterday:
+            toggleDoneYesterday()
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
-            onStartPlanned?(id)
+            onStartTaskFromLine?(id)
+        case .planLine:
+            break
         case .planCheck(let id):
             onCheckPlanLine?(id)
         case .planCompose(let featureID):
@@ -889,7 +936,13 @@ final class SidebarView: NSView {
         // Right-click on the space picker mirrors its left-click menu —
         // every region that advertises a menu answers both buttons.
         let docLocation = contentDocumentView.convert(event.locationInWindow, from: nil)
-        if case .spacePicker? = hitArea(at: docLocation)?.region { return spacePickerMenu() }
+        switch hitArea(at: docLocation)?.region {
+        case .spacePicker?: return spacePickerMenu()
+        case .planLine(let id)?, .planStart(let id)?, .featureFold(let id)?, .planCompose(let id)?: return planLineMenu(id)
+        // A task's own step keeps its task's menu.
+        case .planCheck(let id)? where cardIndex(at: docLocation) == nil: return planLineMenu(id)
+        default: break
+        }
         guard let target = menuTarget(at: event) else { return super.menu(for: event) }
         return workspaceActionMenu(workspaceIndex: target.workspaceIndex, columnIndex: target.columnIndex)
     }
@@ -971,6 +1024,11 @@ final class SidebarView: NSView {
             if offersTaskResume?(workspaceIndex) == true {
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
             }
+            switch cloudOffer?(workspaceIndex) {
+            case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }
+            case .resumeHere?: menu.addClosureItem(title: Self.resumeHereTitle) { act(.resumeHere) }
+            default: break
+            }
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
@@ -1010,6 +1068,8 @@ final class SidebarView: NSView {
     }
 
     static let newSubtaskTitle = "New Sub-task…"
+    static let sendOnlineTitle = "Send Online…"
+    static let resumeHereTitle = "Resume Here"
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add a Rule to the Brief…"
     static let dismissQuestionTitle = "Dismiss Question"
@@ -1073,7 +1133,8 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .archivedToggle, .board, .history, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose:
+            case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose,
+                 .planLine:
                 continue
             }
         }
@@ -1258,7 +1319,7 @@ extension SidebarView {
         isInactiveSectionCollapsed.toggle()
         lastRenderSignature = nil
         // Mid-drag the rebuild is deferred to the drag's end.
-        guard workspaceDrag == nil else {
+        guard !isDraggingRow else {
             rebuildContent()
             return
         }

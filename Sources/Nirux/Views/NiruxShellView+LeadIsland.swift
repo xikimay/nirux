@@ -22,7 +22,7 @@ extension NiruxShellView {
     func showLeadIslandPanel() {
         if let popover = leadIslandPopover, popover.isShown { return popover.performClose(nil) }
         let spaceID = activeProfileID
-        guard let plan = dayPlans.plan(ofSpace: spaceID), let toolbar = commandBarToolbar else { return }
+        guard let plan = dayPlans.reading(ofSpace: spaceID)?.saved, let toolbar = commandBarToolbar else { return }
         let island = toolbar.island
         let onScreen = island.window != nil && !island.isHiddenOrHasHiddenAncestor
         let anchor: NSView = onScreen ? island : toolbar.bar
@@ -75,8 +75,8 @@ extension NiruxShellView {
             }.starting
             guard case .start(let id) = action else { return .done }
             if starting.contains(where: { $0.id == id }) { return .starting }
-            guard let reason = startPlannedSession(id, inSpace: spaceID) else { return .starting }
-            return .refused("“\(store.load().plan.line(id)?.title ?? id)” is in the plan, planned: \(reason)")
+            guard let reason = startTask(fromPlanLine: id, inSpace: spaceID) else { return .starting }
+            return .refused("“\(store.load().plan.line(id)?.title ?? id)” is in the plan, not started: \(reason)")
         } catch {
             NSLog("[Plan] \(action) was refused: \(error)")
             let plan = store.load().plan

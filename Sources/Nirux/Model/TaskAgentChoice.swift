@@ -9,7 +9,7 @@ struct TaskAgentChoice: Equatable {
 
         var errorDescription: String? {
             switch self {
-            case .agent: "Choose claude, codex or agy."
+            case .agent: "Choose claude, codex, agy or grok."
             case .model: "Enter a provider model ID of at most 128 characters on one line, or leave it blank for the CLI default."
             }
         }

@@ -220,7 +220,7 @@ extension NiruxShellView {
         finishedTurnAfterTyping: (ForegroundProcess, TimeInterval) -> Bool, tookPrompt: (ForegroundProcess) -> Bool?
     ) -> SidebarMissionQuestion.Parent {
         guard let foreground else { return .available }
-        guard foreground.interactiveAgent?.isLaunchable == true else { return .unavailable }
+        guard foreground.interactiveAgent?.receivesMissionMessages == true else { return .unavailable }
         if let typedAt {
             if foreground.instance.startedAt > typedAt { return .restartedSinceTyped }
             return finishedTurnAfterTyping(foreground, typedAt) ? .stoppedWithoutAnswer : .available

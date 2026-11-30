@@ -452,6 +452,7 @@ enum DailyPass {
         /// The review starts in the window the checklist reached
         /// (`ReviewChecklist.reached`).
         var checklistReach = ReviewChecklist.Tally()
+        var planLines: [String] = []
 
         /// Anything for the pass to read. What GitHub didn't say isn't: a
         /// signed-out gh would make every day one.
@@ -468,7 +469,7 @@ enum DailyPass {
         /// says so, and the quiet text keeps it from proposing rules.
         var needsPass: Bool {
             let waits = waits
-            return hasNews || !(waits.onUser + waits.onLead + waits.redCI).isEmpty
+            return hasNews || !planLines.isEmpty || !(waits.onUser + waits.onLead + waits.redCI).isEmpty
         }
 
         /// The open tasks waiting on the user, on the Lead, and on their red CI.
@@ -541,14 +542,16 @@ enum DailyPass {
         let since = clock(window.start, timeZone: timeZone)
         let header = "# Daily pass · \(facts.spaceName) · since \(since)"
         let forgotten = forgottenTasks(facts.tasks, now: window.end, timeZone: timeZone)
+        let planSection = facts.planLines.isEmpty ? nil
+            : (["## Day plan"] + facts.planLines + ["Propose what to close or carry forward in morning triage."]).joined(separator: "\n")
         guard facts.hasNews else {
             let merged = facts.repositories.contains { !$0.problems.isEmpty } ? "" : "no pull request merged, "
             let failure = facts.waits.redCI.isEmpty ? "no CI failure, " : ""
             let tasks = forgottenSection(forgotten, reported: facts.reported, limits[0])
             let quiet = header + "\n\n" + morningSection(facts) + "\n\nNothing happened since \(since): no review recorded, "
-                + "\(merged)\(failure)no Mission message held, no rule decided. Nothing to propose"
+                + "\(merged)\(failure)no Mission message held, no rule decided. " + (planSection == nil ? "Nothing to propose" : "No rule to propose")
                 + (tasks.text == nil ? ": say so in one line." : ".")
-            let sections = [gitHubSection(facts), checklistSection(facts), tasks.text].compactMap { $0 }
+            let sections = [gitHubSection(facts), checklistSection(facts), tasks.text, planSection].compactMap { $0 }
             return Digest(text: ([quiet] + sections).joined(separator: "\n\n"), readUntil: window.end, listed: tasks.listed)
         }
         // The rules before the facts; each section lists its facts in time
@@ -558,6 +561,7 @@ enum DailyPass {
             parts = [
                 Part(text: morningSection(facts)).kept(), Part(text: instructions(facts)).kept(), Part(text: gitHubSection(facts)).kept(),
                 Part(text: checklistSection(facts)).kept(), rulesSection(facts, limit).kept(),
+                Part(text: planSection),
                 forgottenSection(forgotten, reported: facts.reported, limit), findingsSection(facts, limit),
                 pullRequestsSection(facts, limit), ciSection(facts, limit, timeZone: timeZone), missionsSection(facts, limit, timeZone: timeZone),
                 threadWaitsSection(facts, limit)

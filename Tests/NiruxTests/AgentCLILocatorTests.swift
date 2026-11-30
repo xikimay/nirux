@@ -123,9 +123,10 @@ final class AgentCLILocatorTests: XCTestCase {
         let claude = try file("home/.local/bin/claude")
         let codex = try file("home/.nvm/versions/node/v22.3.0/bin/codex")
         let agy = try file("home/.local/bin/agy")
+        let grok = try file("home/.grok/bin/grok")
 
         let found = AgentCLILocator.locate(path: "/usr/bin:/bin", home: path("home"), systemDirectories: [])
-        XCTAssertEqual(found, AgentCLIAvailability(claudePath: claude, codexPath: codex, agyPath: agy))
+        XCTAssertEqual(found, AgentCLIAvailability(claudePath: claude, codexPath: codex, agyPath: agy, grokPath: grok))
         XCTAssertTrue(found.anyFound)
     }
 

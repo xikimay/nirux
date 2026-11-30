@@ -786,10 +786,12 @@ extension NiruxShellView {
             parentWorkspaceID: mission.parentWorkspaceID, parentAgentUUID: mission.parentAgentUUID,
             kind: .instruction, message: message, timestamp: Date().timeIntervalSince1970
         )
-        guard case .accepted = MissionStore.shared.process(instruction, enabled: handoffsEnabled, lead: lead) else {
+        guard case .accepted(let accepted) = MissionStore.shared.process(instruction, enabled: handoffsEnabled, lead: lead) else {
             return answer("Nirux couldn’t record the message: try again.", true)
         }
+        // Read while it rests: the conversation it will resume.
         noteConversation(of: mission, forInstruction: instruction.id)
+        let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         typeMissionMessages()
         let typed = MissionStore.shared.missions.lazy.flatMap(\.events).first { $0.id == instruction.id }?.childConsumedAt != nil
         let notYours = mission.oneWay == true || lead != nil
@@ -810,7 +812,7 @@ extension NiruxShellView {
             ? "Nirux is typing it into “\(workspace.title)”’s prompt as its agent reads it; a line tells you if it doesn't all go in."
             : "Nirux types it into “\(workspace.title)”’s prompt at its next free prompt, a day at most; past an hour, "
                 + "a line tells you what holds it."
-        answer(sent + notYours, false)
+        answer((resting.map { Self.restingText($0, title: workspace.title) } ?? "") + sent + notYours, false)
     }
 
     /// Records the conversation `mission`'s child holds, for its instruction
@@ -860,6 +862,8 @@ extension NiruxShellView {
         guard case .accepted(let accepted) = store.process(response, enabled: Self.currentMissionHandoffsEnabled()) else {
             return answer("Nirux couldn’t record the answer: try again.", true)
         }
+        // Here for the answer's words: handleMissionEvent then finds it resumed.
+        let resting = accepted.flatMap { resumeRestingRecipient(of: $0) }
         if let accepted, handleMissionEvent(accepted.mission, event: accepted.event) {
             store.markDelivered(eventID: accepted.event.id)
         }
@@ -867,7 +871,7 @@ extension NiruxShellView {
         updateSidebar()
         let title = workspaces.first { $0.id == mission.childWorkspaceID }?.title ?? mission.branch
         let handed = accepted.map { missionWaits.handedToHooks[$0.event.id] != nil } ?? false
-        answer((accepts ? "Its recommendation sent as your answer" : "Answer sent")
+        answer((resting.map { Self.restingText($0, title: title) } ?? "") + (accepts ? "Its recommendation sent as your answer" : "Answer sent")
             + (handed ? ": Nirux handed it to “\(title)”’s Claude Code, which takes it at its next step."
                 : ": Nirux types it into “\(title)”’s prompt once its turn is over."), false)
     }
@@ -1142,10 +1146,7 @@ extension ColumnState {
     func missionAgent(foreground: ForegroundProcess?) -> CodingAgent? {
         let agent = foreground?.interactiveAgent
         if agent == .claude { return .claude }
-        if let launch = deferredAgent?.launch { return launch.agent }
-        switch agent {
-        case .codex?, .agy?: return agent
-        default: return nil
-        }
+        let candidate = deferredAgent?.launch.agent ?? agent
+        return candidate.flatMap { $0.receivesMissionMessages ? $0 : nil }
     }
 }

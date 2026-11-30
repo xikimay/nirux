@@ -21,10 +21,63 @@ public struct NiruxCloudClient: Sendable {
         return listed.compactMap(\.value)
     }
 
-    private func send<Answer: Decodable>(_ method: String, _ path: String, timeout: TimeInterval = 60) async throws -> Answer {
-        var request = URLRequest(url: server.appending(path: path), timeoutInterval: timeout)
+    /// Ownership checks need a complete list, including tasks Settings could skip.
+    public func handoffTasks() async throws -> [NiruxCloud.TaskSummary] {
+        try await send("GET", "tasks", timeout: 15)
+    }
+
+    /// The import records its Claude session in the task journal before acknowledging it.
+    public func importedSession(_ taskID: String) async throws -> String? {
+        struct Entry: Decodable {
+            struct Payload: Decodable { let id: String? }
+            let type: String
+            let data: Payload
+            let seq: Int
+        }
+        var after = 0
+        while true {
+            let entries: [Entry] = try await send("GET", "tasks/\(taskID)/journal", query: [URLQueryItem(name: "after", value: String(after))])
+            if let session = entries.first(where: { $0.type == "agent.session" }) { return session.data.id }
+            guard entries.count == 500, let last = entries.last, last.seq > after else { return nil }
+            after = last.seq
+        }
+    }
+
+    /// The new task's id on the server.
+    public func importTask(_ task: NiruxCloud.ImportTask) async throws -> String {
+        struct Created: Decodable {
+            struct Task: Decodable { let id: String }
+            let task: Task
+        }
+        let created: Created = try await send("POST", "tasks/import", body: task)
+        return created.task.id
+    }
+
+    /// Asks for the task: its owner stops its agent, then hands it over.
+    public func request(_ taskID: String, side: NiruxCloud.Side) async throws {
+        struct Recorded: Decodable {}
+        let _: Recorded = try await send("POST", "tasks/\(taskID)/request", body: ["side": side])
+    }
+
+    /// The conversation `side` holds once the task is its own; the server
+    /// answers 409 before.
+    public func session(_ taskID: String, side: NiruxCloud.Side) async throws -> NiruxCloud.Session? {
+        struct Held: Decodable { let session: NiruxCloud.Session? }
+        let held: Held = try await send("GET", "tasks/\(taskID)/session", query: [URLQueryItem(name: "side", value: side.rawValue)])
+        return held.session
+    }
+
+    private func send<Answer: Decodable>(
+        _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil, timeout: TimeInterval = 60
+    ) async throws -> Answer {
+        let url = server.appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
         let (data, response) = try await transport(request)
@@ -64,6 +117,15 @@ public struct NiruxCloudClient: Sendable {
                 self = .refused
             } else {
                 self = .answered(status: status, reason: reason)
+            }
+        }
+
+        /// Access denied entry, or the import route rejected the body before creating the task.
+        public var saysTheTaskWasNotTaken: Bool {
+            switch self {
+            case .signInAsked, .refused: true
+            case .answered(let status, let reason): status == 400 && reason != nil
+            case .unreadable, .notHTTP: false
             }
         }
 

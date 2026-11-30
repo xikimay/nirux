@@ -234,12 +234,13 @@ extension NiruxShellView {
         completion: @escaping @MainActor @Sendable (NewTaskPanel.Outcome) -> Void,
         opened: (@MainActor (_ workspaceID: String, _ created: CreatedTask) -> Void)? = nil
     ) {
-        // Its planned session taken or being made meanwhile: nothing starts. Without the plan (off, unreadable) it
+        // Its line taken or being made a task meanwhile: nothing starts. Without the plan (off, unreadable) it
         // starts without the line.
         let line = request.planLine.flatMap { planLine($0, inSpace: request.projectID) }
         let planned = line.map { PlannedLine(spaceID: request.projectID, id: $0.id) }
         if let line, let planned {
-            guard line.isPlanned, !startingPlanLines.contains(planned) else { return completion(.failed("This planned session started meanwhile.")) }
+            guard line.canBecomeTask, !startingPlanLines.contains(planned) else { return completion(.failed("A task started from this line meanwhile.")) }
+            guard !line.isChecked else { return completion(.failed("“\(line.title)” was checked meanwhile: uncheck it to make it a task.")) }
             startingPlanLines.insert(planned)
         }
         createTask(request, names: names) { [weak self] named, result in

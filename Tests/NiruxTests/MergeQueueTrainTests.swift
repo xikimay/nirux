@@ -449,7 +449,7 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertFalse(squashed.mutations.contains(.closePullRequest(number: 900)), "it is merged")
         XCTAssertEqual(squashed.engine.entries.map(\.step), [.stopped(reason), .stopped(reason)])
 
-        // GitHub shows it merged before it gives the merge commit; auto-merge armed but not fired is the backstop's.
+        // GitHub shows it merged before it gives the merge commit; a person's auto-merge, not fired, doesn't stop it.
         var late = TrainGitHub(world: world())
         var third = queue()
         third.run(&late) { $0.pendingReads?.contains(.checks(head)) == true }
@@ -473,7 +473,7 @@ final class MergeQueueTrainTests: XCTestCase {
             var github = TrainGitHub(world: world())
             var queue = queue()
             queue.run(&github) { $0.pendingReads?.contains(moment) == true }
-            // GitHub's auto-merge, armed as a backstop, merges it before the queue does.
+            // GitHub's auto-merge, armed by a person, merges it before the queue does.
             _ = github.apply(.merge(number: 900, head: head, method: .merge))
             queue.drive(&github)
             XCTAssertEqual(queue.phase, .finished, String(describing: queue.stopReason))
@@ -1073,7 +1073,7 @@ private struct TrainGitHub {
                 world.pullRequests[part] = MQ.pullRequest(part, head: pullRequest.headOid, state: .merged, mergeCommit: commit,
                                                           parents: [base, pullRequest.headOid])
             }
-        case .armAutoMerge, .disarmAutoMerge:
+        case .disarmAutoMerge:
             break
         case .closePullRequest(let number):
             if refusesClose { return .refused(status: 403, message: "Resource not accessible") }
