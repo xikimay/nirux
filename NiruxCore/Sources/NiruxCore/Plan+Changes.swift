@@ -85,6 +85,7 @@ extension Plan {
         guard line.kind != .feature else { throw Refusal.isFeature(id) }
         guard Self.may(author, .check, line, under: parent(at: path)) else { throw Refusal.notAllowed(.check) }
         lines[path: path].checkedAt = isChecked ? line.checkedAt ?? time : nil
+        if !isChecked { lines[path: path].archivedAt = nil }
     }
 
     /// Turns a to-do, a Lead line, a step or a planned session into the session of `workspaceID`, in its place. A
@@ -110,6 +111,7 @@ extension Plan {
         line.isForUser = false
         line.after = nil
         line.checkedAt = nil
+        line.archivedAt = nil
         lines[path: path] = line
     }
 

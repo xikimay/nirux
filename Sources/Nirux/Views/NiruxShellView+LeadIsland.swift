@@ -22,7 +22,7 @@ extension NiruxShellView {
     func showLeadIslandPanel() {
         if let popover = leadIslandPopover, popover.isShown { return popover.performClose(nil) }
         let spaceID = activeProfileID
-        guard let plan = dayPlans.plan(ofSpace: spaceID), let toolbar = commandBarToolbar else { return }
+        guard let plan = dayPlans.reading(ofSpace: spaceID)?.saved, let toolbar = commandBarToolbar else { return }
         let island = toolbar.island
         let onScreen = island.window != nil && !island.isHiddenOrHasHiddenAncestor
         let anchor: NSView = onScreen ? island : toolbar.bar

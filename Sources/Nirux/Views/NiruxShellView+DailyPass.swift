@@ -130,7 +130,8 @@ extension NiruxShellView {
             spaceName: space.name, window: window, findings: [], repositories: [], triagedRuns: [], flakyTests: [], waitWindow: waitWindow,
             missions: DailyPass.missionFacts(missions, window: window),
             proposals: RuleProposalStore(spaceID: space.id)?.load().proposals ?? [],
-            briefRules: LearnedRules.learnedRules(in: LearnedRules.briefText(at: briefURL))
+            briefRules: LearnedRules.learnedRules(in: LearnedRules.briefText(at: briefURL)),
+            planLines: dayPlans.reading(ofSpace: space.id)?.morningLines(limit: 6) ?? []
         )
         let folders = BoardSections.repositoryAnchors(space.anchors).compactMap(\.folder)
         let tasks = dailyPassTasks(in: space, lead: lead)

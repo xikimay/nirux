@@ -470,6 +470,7 @@ enum SidebarHitRegion {
     case history
     /// A day plan feature's row: folds and unfolds its lines.
     case featureFold(String)
+    case doneYesterday
     /// A planned session's Start: the New sheet with it.
     case planStart(String)
     /// A to-do's box or a step of the user's: checks or unchecks it.

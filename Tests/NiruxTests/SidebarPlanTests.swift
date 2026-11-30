@@ -39,6 +39,63 @@ final class SidebarPlanTests: XCTestCase {
         return plan
     }
 
+    func testFirstRefreshAfterFourRollsOnlyAnEnabledSpaceEvenWhenItsFileDidNotChange() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = DayPlanFiles(stateDirectory: folder)
+        let store = try XCTUnwrap(Plan.Store(spaceID: "export", stateDirectory: folder))
+        let day = Plan.Day(at: Date())
+        try store.update { plan in
+            try plan.add(.init(id: "a", kind: .todo, title: "Review PDF", by: .user, at: 0), to: .top)
+            try plan.check("a", by: .user, at: day.start - 2)
+        }
+        let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "export", stateDirectory: folder))
+        _ = try defaults.save(SpaceDefaults(dayPlan: true)).get()
+        func refresh(_ time: TimeInterval) -> Plan.DayReading? {
+            files.reading(ofSpace: "export", at: Date(timeIntervalSince1970: time))
+        }
+        XCTAssertEqual(refresh(day.start - 1)?.active.lines.map(\.id), ["a"])
+        XCTAssertEqual(refresh(day.start)?.yesterday.map(\.title), ["Review PDF"])
+        _ = try defaults.save(SpaceDefaults()).get()
+        XCTAssertNil(refresh(day.end))
+        XCTAssertNotNil(store.load().plan.line("a"))
+        _ = try defaults.save(SpaceDefaults(dayPlan: true)).get()
+        XCTAssertEqual(refresh(day.end)?.yesterday.count, 0)
+        XCTAssertNil(store.load().plan.line("a"))
+        XCTAssertEqual(try store.history().map(\.title), ["Review PDF"])
+    }
+
+    func testDoneYesterdayUnfoldsAtTheEndOfTasksWithTheFeatureAndSteps() throws {
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        let day = Plan.Day(at: Date())
+        var plan = try plan()
+        try plan.add(.init(id: "step", kind: .step, title: "Verify the PDF", by: .lead, at: 1), to: .under("l1"))
+        try plan.check("l1", by: .lead, at: day.start - 1)
+        let reading = plan.reading(on: day)
+        sidebar.showPlan(reading, inSpace: "export")
+        sidebar.update(profiles: [], workspaces: rows)
+        func texts() -> [String] { labels(sidebar).map(\.text) }
+        let header = "Done Yesterday · 1"
+        let completed = "Check the renders · Export PDF"
+        XCTAssertTrue(texts().contains(header))
+        XCTAssertFalse(texts().contains(completed))
+        let control = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarSectionToggleView }
+            .first { $0.accessibilityLabel() == header })
+        XCTAssertTrue(control.accessibilityPerformPress())
+        let shown = texts()
+        XCTAssertLessThan(try XCTUnwrap(shown.firstIndex(of: "Reply to the printer")), try XCTUnwrap(shown.firstIndex(of: header)))
+        XCTAssertLessThan(try XCTUnwrap(shown.firstIndex(of: completed)), try XCTUnwrap(shown.firstIndex(of: "Verify the PDF")))
+        XCTAssertFalse(shown.contains("Check the renders"))
+        sidebar.showPlan(nil, inSpace: "export")
+        sidebar.renderNow()
+        XCTAssertFalse(texts().contains(header))
+        sidebar.showPlan(reading, inSpace: "other")
+        sidebar.renderNow()
+        XCTAssertTrue(texts().contains(header))
+        XCTAssertFalse(texts().contains(completed))
+    }
+
     /// The labels from the top down, and where each starts.
     private func labels(_ sidebar: SidebarView) -> [(text: String, x: CGFloat)] {
         sidebar.contentDocumentView.subviews.compactMap { $0 as? NSTextField }

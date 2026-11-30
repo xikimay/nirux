@@ -947,7 +947,17 @@ final class LeadToolsFlowTests: XCTestCase {
             let choice = line.children[2].id
             XCTAssertEqual(try steps(["check": [choice]]).text, Plan.Refusal.notAllowed(.check).description, "the user's step")
             XCTAssertEqual(try call(PlanTools.checkPlanLine, ["line": choice], lead: lead, in: harness).text, "Checked “Pick the delimiter”.")
+            let day = Plan.Day(at: Date())
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            try store.update { plan in
+                try plan.add(.init(id: "y", kind: .lead, title: "Review CSV", by: .lead, at: 0), to: .top)
+                try plan.check("y", by: .lead, at: day.start - 1)
+                try plan.add(.init(id: "h", kind: .todo, title: "Pick columns", by: .user, at: 0), to: .top)
+                try plan.check("h", by: .user, at: day.yesterday - 1)
+            }
             let read = try call(PlanTools.readPlan, lead: lead, in: harness)
+            XCTAssertTrue(read.text.contains("Done Yesterday\n- [x] Review CSV"), read.text)
+            XCTAssertTrue(read.text.contains("Plan history (last 30 days)\n- [x] Pick columns"), read.text)
             XCTAssertTrue(read.text.contains("[x] Pick the delimiter (step \(choice), for the user)"), read.text)
         }
     }
@@ -1022,6 +1032,52 @@ final class LeadToolsFlowTests: XCTestCase {
             try Data("{ not json".utf8).write(to: store.fileURL)
             let unreadable = try call(LeadTools.startTask, ["description": "Draft", "repo": "none", "plan_line": reply], lead: lead, in: harness)
             XCTAssertTrue(unreadable.isError && unreadable.text.hasPrefix("Nirux can't read"), unreadable.text)
+        }
+    }
+
+    func testWaitingSessionKeepsItsStepInTheSidebarAcrossBothRollovers() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.dayPlan = true }
+            let sidebar = shell.sidebar
+            sidebar.isExpanded = true
+            let store = try XCTUnwrap(Plan.Store(spaceID: lead.space))
+            let today = Plan.Day(at: Date())
+            let checked = today.yesterday - 2
+            try store.update { plan in
+                try plan.add(.init(id: "todo", kind: .todo, title: "Review proofs", by: .user, at: checked), to: .top)
+                try plan.add(.init(id: "step", kind: .step, title: "Approve ink", by: .user, at: checked, isForUser: true), to: .under("todo"))
+                try plan.add(.init(id: "print", kind: .session, title: "Print proofs", by: .lead, at: checked, after: "step"), to: .top)
+                try plan.add(.init(id: "other", kind: .todo, title: "Pay invoice", by: .user, at: checked), to: .top)
+                try plan.check("todo", by: .user, at: checked)
+                try plan.check("other", by: .user, at: checked)
+            }
+            @MainActor func refresh(_ time: TimeInterval) {
+                shell.updateSidebar(at: Date(timeIntervalSince1970: time))
+                sidebar.renderNow()
+            }
+            @MainActor func prerequisite() throws -> SidebarSectionToggleView {
+                let views = sidebar.contentDocumentView.subviews
+                XCTAssertTrue(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "After “Approve ink” · " })
+                XCTAssertNil(store.load().plan.line("print")?.workspaceID)
+                return try XCTUnwrap(views.compactMap { $0 as? SidebarSectionToggleView }.first { $0.accessibilityLabel() == "Check “Approve ink”" })
+            }
+            refresh(today.yesterday - 1)
+            _ = try prerequisite()
+            refresh(today.yesterday)
+            _ = try prerequisite()
+            XCTAssertEqual(sidebar.doneYesterday.map(\.line.id), ["other"])
+            refresh(today.start)
+            XCTAssertTrue(sidebar.doneYesterday.isEmpty)
+            XCTAssertEqual(try store.history().map(\.line.id), ["other"])
+            XCTAssertTrue(try prerequisite().accessibilityPerformPress())
+            harness.waitUntil("the checked step starts its waiting session") { store.load().plan.line("print")?.workspaceID != nil }
+            shell.updateSidebar()
+            let history = try store.history()
+            XCTAssertEqual(history.filter { $0.line.id == "todo" }.first?.line.children.first?.isChecked, true)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.workspaces.filter { $0.title == "Print proofs" }.map(\.id), [try XCTUnwrap(store.load().plan.line("print")?.workspaceID)])
         }
     }
 

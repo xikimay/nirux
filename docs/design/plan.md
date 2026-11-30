@@ -1,8 +1,6 @@
 # Day plan
 
-> **Design record:** in progress. The model, the store, the agents' tools, the sidebar's feature folders, calm
-> rows, planned sessions, the Lead island and its triage are built, behind Space Settings › Lead › "Day plan (preview)",
-> off by default.
+> The day plan is available in Space Settings › Lead › "Day plan (preview)", off by default.
 
 Status: study approved by the user on 2026-11-27 ("on va tester puis si chiant
 on avisera plus tard"): directions 1 (calm rows) and 3 (the Lead island), with
@@ -192,6 +190,22 @@ have yet). Each says where the Lead read it, a link when it gave one, and why: �
 adds a planned session and opens the New sheet with it, ✕ drops it, Add All adds them all (or none when one can't be
 added); a planned session taken after a line already checked starts by itself, as one added after it does. The user can also tell the Lead, which sorts them
 with `sort_proposals`.
+
+## Done Yesterday
+
+The day starts at 04:00 local time. On the first refresh of the new day,
+checked to-dos and Lead lines appear under a folded “Done Yesterday · N” at
+the end of Tasks. Unfolding it shows each line with its feature and steps.
+A checked line stays in place while a planned session waits for one of its
+unchecked steps. Checking the step releases the session as usual.
+A session under a completed line keeps its place in the feature or loose list.
+
+The following morning, Nirux writes those lines to the space’s private
+`plan-history.jsonl` and keeps them for 30 days. It saves the history before
+removing a line from the plan. A proposal or waiting session can still refer
+to its original line. The Lead sees yesterday and recent history in
+`read_plan`. The daily pass lists yesterday’s completions and open lines
+carried over so the Lead can propose what to close. The user decides.
 
 ## Pull requests
 
