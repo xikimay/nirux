@@ -126,7 +126,7 @@ extension SidebarView {
                 guard info.inFeature == inFeature else { return nil }
                 // A sub-task with no line of its own: its task's, above it.
                 if let line = plan.line(ofWorkspace: info.id) { return line.id }
-            case .composer:
+            case .plan(.completed), .composer:
                 continue
             }
         }

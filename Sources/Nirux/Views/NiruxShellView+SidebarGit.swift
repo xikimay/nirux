@@ -3,12 +3,12 @@ import AppKit
 // MARK: - Sidebar, Git, PR, Terminal Redraw, Status Bar
 
 extension NiruxShellView {
-    func updateSidebar(snapshot: ProcessSnapshot? = nil) {
+    func updateSidebar(snapshot: ProcessSnapshot? = nil, at date: Date = Date()) {
         dropTurnEndsLeftBehind()
         let snapshot = snapshot ?? ProcessSnapshot()
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
-        let now = Date().timeIntervalSince1970
+        let now = date.timeIntervalSince1970
         let visibleIndices = visibleWorkspaceIndices
         let parents = workspaceStore.activeParents(in: activeProfileID)
         let (foregroundProcesses, invalidatedSessionBinding) = followForegroundProcesses(snapshot: snapshot, now: now)
@@ -94,7 +94,8 @@ extension NiruxShellView {
             infos: built, foregroundProcesses: foregroundProcesses, approvalHolds: approvalHolds, missionQuestions: missionQuestions
         ))
         // The day plan's steps: every reader of a row's summary sees the same state.
-        let plan = dayPlans.plan(ofSpace: activeProfileID)
+        let reading = dayPlans.reading(ofSpace: activeProfileID, at: date)
+        let plan = reading?.active
         let steps = plan.map(SidebarView.steps(in:)) ?? [:]
         let infos = built.map { info in
             var info = info
@@ -124,8 +125,8 @@ extension NiruxShellView {
         }
         sidebar.catchUp = sidebarCatchUp(infos: infos)
         sidebar.navigation = sidebarNavigation
-        sidebar.plan = plan
-        refreshLeadIsland(plan: plan)
+        sidebar.showPlan(reading, inSpace: activeProfileID)
+        refreshLeadIsland(plan: reading?.saved)
         sidebar.update(profiles: profileInfos, workspaces: infos)
         // The requests: what ⌘J would visit, through ⌘J's own queue, that
         // waits for the user's answer; the command bar counts them.

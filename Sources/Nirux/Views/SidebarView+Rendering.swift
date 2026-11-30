@@ -77,7 +77,7 @@ extension SidebarView {
             yOffset = buildCatchUpCard(catchUp, top: yOffset)
         }
         let tasks = buildPlanRows(planned.tasks, yOffset: yOffset)
-        yOffset = tasks.bottomY
+        yOffset = buildDoneYesterday(top: tasks.bottomY)
         builtTaskRows = Array(zip(planned.tasks, tasks.frames))
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
@@ -227,6 +227,9 @@ extension SidebarView {
         // The Board row under the header, History at the bottom.
         height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap
         height += Metrics.navigatorRowHeight + Metrics.navigatorGap
+        if !doneYesterday.isEmpty {
+            height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
+        }
         if let onboardingHeight { height += Metrics.onboardingCardGap + onboardingHeight }
         if let archivedHeight { height += Metrics.archivedGap + archivedHeight + Metrics.archivedRowHeight }
         return height + Metrics.bottomPadding
@@ -478,6 +481,23 @@ extension SidebarView {
         line.layer?.backgroundColor = Theme.Color.line.cgColor
         addExpandedView(line)
         _ = buildWorkspaceGroup(listed, yOffset: listTop - Metrics.workspaceGap)
+    }
+
+    private var completedRows: [PlanRow] {
+        showsDoneYesterday ? doneYesterday.map { .plan(.completed($0)) } : []
+    }
+
+    private func buildDoneYesterday(top: CGFloat) -> CGFloat {
+        guard !doneYesterday.isEmpty else { return top }
+        typealias Metrics = SidebarExpandedMetrics
+        let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
+                           width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
+        let title = "Done Yesterday · \(doneYesterday.count)"
+        let row = buildNavigatorRow(title: title, symbol: showsDoneYesterday ? "chevron.down" : "chevron.right", frame: frame,
+                                    region: .doneYesterday, color: Theme.Color.textSecondary, label: title,
+                                    press: { [weak self] in self?.toggleDoneYesterday() })
+        row.control.setAccessibilityExpanded(showsDoneYesterday)
+        return buildPlanRows(completedRows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 
     private func buildArchivedRow(count: Int, frame: NSRect) {

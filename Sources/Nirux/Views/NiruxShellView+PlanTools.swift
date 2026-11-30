@@ -11,8 +11,12 @@ extension NiruxShellView {
         do {
             switch tool {
             case PlanTools.readPlan:
-                let loaded = store.load()
-                answer(loaded.plan.text(tasks: planTaskName) + (loaded.readOnlyReason.map { "\n" + $0 } ?? ""), false)
+                let reading = store.read(on: Plan.Day(at: Date(timeIntervalSince1970: now)), trimHistory: true)
+                var notes = [reading.reason].compactMap { $0 }
+                var history: [Plan.DayLine] = []
+                do { history = try store.history() } catch { notes.append("Nirux couldn't read plan-history.jsonl.") }
+                let text = reading.active.text(yesterday: reading.yesterday, history: history, tasks: planTaskName)
+                answer(([text] + notes).joined(separator: "\n"), false)
             case PlanTools.addToPlan:
                 if let value = arguments["task"], !(value is NSNull), !(value is String) {
                     throw Plan.Problem("task must name a task of this space, as list_tasks shows it.")

@@ -36,8 +36,8 @@ extension NiruxShellView {
     /// `updatePlan` for what the user does in the sidebar, which shows it at once, not at the next refresh: the field
     /// goes on under a new line or into a new feature, a dropped row stays where it was dropped.
     func updatePlanShown<Result>(_ store: Plan.Store, inSpace spaceID: String, _ change: (inout Plan) throws -> Result) throws -> Result {
-        let (result, plan) = try updatePlan(store, inSpace: spaceID) { plan in (try change(&plan), plan) }
-        if spaceID == activeProfileID { sidebar.plan = plan }
+        let result = try updatePlan(store, inSpace: spaceID, change)
+        if spaceID == activeProfileID { sidebar.showPlan(dayPlans.reading(ofSpace: spaceID), inSpace: spaceID) }
         return result
     }
 
