@@ -309,11 +309,13 @@ final class SidebarCardStateTests: XCTestCase {
         let title = try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? NSTextField }.first { $0.stringValue == titled })
         XCTAssertEqual(badge.frame.maxX, time.frame.maxX, accuracy: 0.5, "over the time")
         XCTAssertEqual(title.frame.maxX, time.frame.minX - Theme.Space.sm, accuracy: 0.5, "the title runs up to the time")
+        XCTAssertTrue(title.toolTip?.contains("Last activity 10m ago") == true, "and says it")
         XCTAssertFalse(time.isHidden)
         sidebar.setHoverTarget(.workspaceCard(1))
         XCTAssertTrue(time.isHidden, "the ⋯ in its place")
         sidebar.setHoverTarget(nil)
         XCTAssertFalse(time.isHidden)
+
     }
 
     /// A first chip too wide for the space left of the PR links starts on

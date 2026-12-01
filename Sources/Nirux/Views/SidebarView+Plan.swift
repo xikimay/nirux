@@ -20,7 +20,7 @@ extension SidebarView {
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
         let (listing, families) = planListing(plan, activeInfos, leadLinesApart: leadRow)
-        let open = Dictionary(activeInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let tasks = Dictionary(lastInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
@@ -36,7 +36,7 @@ extension SidebarView {
                         waits = waits || asking > 0
                     }
                 }
-                let (done, total) = Self.featureProgress(feature, open: open)
+                let (done, total) = Self.featureProgress(feature, tasks: tasks)
                 return [.plan(.feature(feature, isFolded: isFolded, forUser: forUser, waits: waits, done: done, total: total))]
             case .task(let id, let inFeature):
                 return (families[id] ?? []).map { info in
@@ -90,14 +90,13 @@ extension SidebarView {
         return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown, leadLinesApart: leadLinesApart), families)
     }
 
-    /// A feature's lines done over those that count: a checked line, or a task's whose pull request merged; a line
-    /// whose task closed or was archived shows nowhere and leaves the count.
-    static func featureProgress(_ feature: Plan.Line, open: [String: WorkspaceInfo]) -> (done: Int, total: Int) {
-        let counted = feature.children.compactMap { line -> Bool? in
-            guard let id = line.workspaceID else { return line.isChecked }
-            return open[id].map { line.isChecked || $0.prInfo?.state == .merged }
+    /// A feature's lines done over all of them: a checked line, or a task's once its pull request merged or the task
+    /// closed. `tasks`: the space's open ones, archived included: an archived task that didn't merge isn't done.
+    static func featureProgress(_ feature: Plan.Line, tasks: [String: WorkspaceInfo]) -> (done: Int, total: Int) {
+        let done = feature.children.count { line in
+            line.isChecked || line.workspaceID.map { id in tasks[id].map { $0.prInfo?.state == .merged } ?? true } == true
         }
-        return (counted.count(where: \.self), counted.count)
+        return (done, feature.children.count)
     }
 
     /// Each task's steps, from one walk of the plan.

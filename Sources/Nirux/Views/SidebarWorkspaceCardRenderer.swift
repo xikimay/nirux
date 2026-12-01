@@ -183,7 +183,8 @@ final class SidebarWorkspaceCardRenderer {
         let titleEnd = badge == nil ? menuButton(frame: badgeFrame(maxX)).frame.minX - Theme.Space.sm : maxX
 
         let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
-        title.toolTip = titleToolTip()
+        // The time hides under the "⋯" while the pointer is over the row: the title says it too.
+        title.toolTip = [titleToolTip(), titleTrailing?.toolTip].compactMap { $0 }.joined(separator: "\n")
         if let subtask = workspace.subtaskText { title.setAccessibilityLabel("\(workspace.title), \(subtask)") }
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
