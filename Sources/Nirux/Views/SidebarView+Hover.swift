@@ -19,6 +19,7 @@ extension SidebarView {
             cardHoverViews[workspaceIndex]?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
             menuBadgeViews[workspaceIndex]?.isCardHovered = on
+            trailingLabels[workspaceIndex]?.isHidden = on
         }
         switch target {
         case .workspaceCard:

@@ -666,6 +666,36 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertTrue(labels(sidebar).map(\.text).contains("4 for you"))
     }
 
+    /// A feature's ring counts as done a checked line and a task whose pull request merged or that closed; an archived
+    /// task that didn't merge isn't done, so archiving the merged ones never takes the ring back.
+    func testAFeaturesRingCountsMergedAndClosedTasksAsDone() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "f", kind: .feature, title: "Export", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "a", kind: .todo, title: "Pick the paper", by: .user, at: 1), to: .under("f"))
+        try plan.add(Plan.Line(id: "b", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .under("f"))
+        try plan.add(Plan.Line(id: "c", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f"))
+        try plan.add(Plan.Line(id: "d", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f"))
+        try plan.add(Plan.Line(id: "e", kind: .session, title: "Gone", by: .lead, at: 1, workspaceID: "gone"), to: .under("f"))
+        try plan.check("a", by: .user, at: 2)
+        let feature = try XCTUnwrap(plan.line("f"))
+        let merged = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "u", additions: nil, deletions: nil, changedFiles: nil)
+        let tasks = ["checkout": row("checkout", index: 1, pr: merged), "last": row("last", index: 4)]
+        XCTAssertTrue(SidebarView.featureProgress(feature, tasks: tasks) == (3, 5), "the to-do, the merged task, the closed one")
+        var archived = tasks
+        archived["last"] = WorkspaceInfo(
+            id: "last", index: 4, title: "Last", profileID: WorkspaceProfile.defaultID, isInactive: true, columnCount: 0, focusedColumn: 0,
+            gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil,
+            blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        XCTAssertTrue(SidebarView.featureProgress(feature, tasks: archived) == (3, 5), "archived without a merge: not done")
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: [row("checkout", index: 1, pr: merged), archived["last"]!])
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("3/5"), "archived tasks count too")
+    }
+
     /// Any count of steps fits the bar: the gap narrows, then goes.
     func testTheBarFitsAnyCountOfSteps() throws {
         let three = SidebarSegmentBar.spans(count: 3, width: 30)

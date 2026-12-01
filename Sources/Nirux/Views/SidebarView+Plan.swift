@@ -20,6 +20,7 @@ extension SidebarView {
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
         let (listing, families) = planListing(plan, activeInfos, leadLinesApart: leadRow)
+        let tasks = Dictionary(lastInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
@@ -35,7 +36,8 @@ extension SidebarView {
                         waits = waits || asking > 0
                     }
                 }
-                return [.plan(.feature(feature, isFolded: isFolded, forUser: forUser, waits: waits))]
+                let (done, total) = Self.featureProgress(feature, tasks: tasks)
+                return [.plan(.feature(feature, isFolded: isFolded, forUser: forUser, waits: waits, done: done, total: total))]
             case .task(let id, let inFeature):
                 return (families[id] ?? []).map { info in
                     var info = info
@@ -88,6 +90,15 @@ extension SidebarView {
         return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown, leadLinesApart: leadLinesApart), families)
     }
 
+    /// A feature's lines done over all of them: a checked line, or a task's once its pull request merged or the task
+    /// closed. `tasks`: the space's open ones, archived included: an archived task that didn't merge isn't done.
+    static func featureProgress(_ feature: Plan.Line, tasks: [String: WorkspaceInfo]) -> (done: Int, total: Int) {
+        let done = feature.children.count { line in
+            line.isChecked || line.workspaceID.map { id in tasks[id].map { $0.prInfo?.state == .merged } ?? true } == true
+        }
+        return (done, feature.children.count)
+    }
+
     /// Each task's steps, from one walk of the plan.
     static func steps(in plan: Plan) -> [String: [SidebarPlanStep]] {
         let tasks = plan.lines.flatMap { [$0] + $0.descendants }.compactMap { line in
@@ -119,7 +130,7 @@ extension SidebarView {
                 currentY = buildWorkspaceSection(workspace: info, yOffset: currentY)
             case .plan(let plan):
                 var renderer = SidebarPlanRowRenderer(row: plan, sidebarWidth: listWidth, top: currentY)
-                if case .feature(let feature, _, _, _) = plan {
+                if case .feature(let feature, _, _, _, _, _) = plan {
                     renderer.onFold = { [weak self] in self?.toggleFeature(feature.id) }
                     renderer.onCompose = { [weak self] in self?.compose(PlanComposer(kind: .toDo, featureID: feature.id)) }
                 }
@@ -128,7 +139,7 @@ extension SidebarView {
                 let built = renderer.render()
                 built.views.forEach(addExpandedView)
                 hitAreas += built.hitAreas
-                if let plus = built.plus, case .feature(let feature, _, _, _) = plan { featurePlusViews[feature.id] = plus }
+                if let plus = built.plus, case .feature(let feature, _, _, _, _, _) = plan { featurePlusViews[feature.id] = plus }
                 currentY = built.bottomY
             case .composer(let composer, let inFeature):
                 currentY = placePlanField(composer, inFeature: inFeature, top: currentY)

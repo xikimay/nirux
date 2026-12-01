@@ -6,8 +6,9 @@ struct SidebarPlanRowRenderer {
     typealias Metrics = SidebarExpandedMetrics
 
     enum Row: Equatable {
-        /// `forUser`: its unchecked to-dos and tasks asking the user; `waits`: one of those tasks.
-        case feature(Plan.Line, isFolded: Bool, forUser: Int, waits: Bool)
+        /// `forUser`: its unchecked to-dos and tasks asking the user; `waits`: one of those tasks; `done` of `total`: its
+        /// lines done (`SidebarView.featureProgress`).
+        case feature(Plan.Line, isFolded: Bool, forUser: Int, waits: Bool, done: Int, total: Int)
         case line(Plan.Line, isNested: Bool)
         /// A Lead line under the Lead's row.
         case leadLine(Plan.Line)
@@ -51,7 +52,8 @@ struct SidebarPlanRowRenderer {
 
     func render() -> Built {
         switch row {
-        case .feature(let feature, let isFolded, let forUser, let waits): renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits)
+        case .feature(let feature, let isFolded, let forUser, let waits, let done, let total):
+            renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits, done: done, total: total)
         case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
         case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: true)
         case .leadLine(let line): renderLine(line, isNested: true)
@@ -59,7 +61,7 @@ struct SidebarPlanRowRenderer {
         }
     }
 
-    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, forUser: Int, waits: Bool) -> Built {
+    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, forUser: Int, waits: Bool, done: Int, total: Int) -> Built {
         let rowY = top - Self.featureHeight
         let frame = NSRect(x: Metrics.workspaceInsetX, y: rowY, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: Self.featureHeight)
         var views: [NSView] = []
@@ -70,11 +72,11 @@ struct SidebarPlanRowRenderer {
         views.append(chevron)
 
         var right = frame.maxX - Metrics.cardPaddingX
-        let ring = SidebarProgressRing(done: feature.progress.done, total: feature.progress.total)
+        let ring = SidebarProgressRing(done: done, total: total)
         ring.frame = NSRect(x: right - Self.ringSize, y: rowY + (Self.featureHeight - Self.ringSize) / 2, width: Self.ringSize, height: Self.ringSize)
         views.append(ring)
         right = ring.frame.minX - Theme.Space.xs
-        var trailing = ["\(feature.progress.done)/\(feature.progress.total)"]
+        var trailing = ["\(done)/\(total)"]
         if isFolded, forUser > 0 { trailing.insert("\(forUser) for you", at: 0) }
         // Amber only while an agent in it waits for the user.
         let forUserColor = waits ? Theme.Color.waiting : Theme.Color.textSecondary
@@ -106,7 +108,7 @@ struct SidebarPlanRowRenderer {
         views.append(title)
 
         let toggle = SidebarSectionToggleView(frame: frame)
-        toggle.setAccessibilityLabel("\(feature.title), feature, \(feature.progress.done) of \(feature.progress.total) done")
+        toggle.setAccessibilityLabel("\(feature.title), feature, \(done) of \(total) done")
         toggle.toolTip = isFolded ? "Unfold" : "Fold"
         toggle.setAccessibilityExpanded(!isFolded)
         toggle.onPress = onFold
