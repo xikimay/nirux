@@ -5,15 +5,9 @@ import AppKit
 /// why one failed, and what to do next. It takes the clicks and the keys:
 /// the shell under it would start a second copy of the task's agent.
 final class CloudTaskOverlay: NSView {
-    struct Facts: Equatable {
-        let line: SidebarCloudLine
-        /// "nirux.example.com".
-        let server: String
-    }
-
     var onAction: (() -> Void)?
     var onOpenPage: (() -> Void)?
-    private(set) var facts: Facts?
+    private(set) var line: SidebarCloudLine?
 
     private let heading = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
@@ -31,7 +25,8 @@ final class CloudTaskOverlay: NSView {
         for label in [detail, explanation] {
             label.alignment = .center
             label.maximumNumberOfLines = 4
-            label.lineBreakMode = .byTruncatingTail
+            label.lineBreakMode = .byWordWrapping
+            label.cell?.truncatesLastVisibleLine = true
         }
         detail.font = Theme.Font.body
         explanation.font = Theme.Font.caption
@@ -51,12 +46,12 @@ final class CloudTaskOverlay: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ facts: Facts) {
-        guard facts != self.facts else { return }
-        self.facts = facts
-        let line = facts.line
+    func configure(_ line: SidebarCloudLine) {
+        guard line != self.line else { return }
+        self.line = line
         heading.stringValue = line.headline
-        detail.stringValue = [facts.server, line.detail].compactMap { $0 }.joined(separator: " · ")
+        // A failure's reason names the server itself.
+        detail.stringValue = (line.tone == .error ? [line.detail] : [line.place, line.detail]).compactMap { $0 }.joined(separator: " · ")
         detail.textColor = switch line.tone {
         case .error: Theme.Color.error
         case .needsYou: Theme.Color.waiting
@@ -88,8 +83,9 @@ final class CloudTaskOverlay: NSView {
         layer?.roundCardCorners(top: false)
         let width = max(1, min(bounds.width - 48, 460))
         let x = (bounds.width - width) / 2
-        let fit = { (field: NSTextField) in
-            field.isHidden ? 0 : ceil(field.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let fit = { (field: NSTextField) -> CGFloat in
+            field.preferredMaxLayoutWidth = width
+            return field.isHidden ? 0 : ceil(field.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
         }
         let buttons = [actionButton, pageButton].filter { !$0.isHidden }
         buttons.forEach { $0.sizeToFit() }

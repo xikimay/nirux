@@ -97,7 +97,8 @@ extension NiruxShellView {
             let waited = now.timeIntervalSince(move.since)
             let clock = waited >= 10 ? " · " + Self.clock(waited) : ""
             let headline = move.sendingTo != nil ? "Going online" : "Coming back"
-            return SidebarCloudLine(mark: .working, headline: headline, detail: move.step + clock)
+            let place = (move.sendingTo ?? task.cloudTask?.server).map(CloudSettingsPane.name) ?? ""
+            return SidebarCloudLine(mark: .working, place: place, headline: headline, detail: move.step + clock)
         }
         guard let online = task.cloudTask else { return nil }
         let place = CloudSettingsPane.name(online.server)
@@ -112,14 +113,18 @@ extension NiruxShellView {
             ("Couldn’t come back", "Retry", "The task stays on \(place). Retrying is safe: Nirux checks where the task is before it moves anything.")
         }
         if let failure = online.failure {
-            return SidebarCloudLine(mark: .error, headline: headline, detail: failure, tone: .error, action: action, explanation: explanation)
+            return SidebarCloudLine(
+                mark: .error, place: place, headline: headline, detail: failure, tone: .error, action: action, explanation: explanation
+            )
         }
         if online.phase != nil {
-            return SidebarCloudLine(mark: .idle, headline: headline, detail: "Claude stopped here", action: action, explanation: explanation)
+            return SidebarCloudLine(
+                mark: .idle, place: place, headline: headline, detail: "Claude stopped here", action: action, explanation: explanation
+            )
         }
         if online.returning {
             return SidebarCloudLine(
-                mark: .error, headline: "Coming back", detail: "interrupted", tone: .error, action: "Resume Here",
+                mark: .error, place: place, headline: "Coming back", detail: "interrupted", tone: .error, action: "Resume Here",
                 explanation: "Nirux stopped while bringing it back. Resume Here goes on from where it stopped."
             )
         }
@@ -130,7 +135,7 @@ extension NiruxShellView {
         default: .idle
         }
         return SidebarCloudLine(
-            mark: mark, headline: "On Nirux Cloud", detail: status.map { $0 == "needs-you" ? "needs you" : $0 },
+            mark: mark, place: place, headline: "On Nirux Cloud", detail: status.map { $0 == "needs-you" ? "needs you" : $0 },
             tone: mark == .needsYou ? .needsYou : .neutral, action: "Resume Here",
             explanation: "It runs on \(place)\(status == "needs-you" ? ", where Claude waits for an answer in the server’s page" : ""). "
                 + "Its Claude stopped here so that only one copy runs. Resume Here brings it back; Open Nirux Cloud follows it."
@@ -151,7 +156,7 @@ extension NiruxShellView {
                 }
                 let server = online.server
                 column.showCloud(
-                    CloudTaskOverlay.Facts(line: line, server: CloudSettingsPane.name(server)),
+                    line,
                     onAction: { [weak self, weak task] in task.map { self?.resumeHere($0) } },
                     onOpenPage: { [weak self] in self?.openCloudPage(server) }
                 )
@@ -223,8 +228,7 @@ extension NiruxShellView {
         case .failure(let refusal): return showToast(refusal.errorDescription ?? "", tone: .error)
         case .success(let found): worker = found
         }
-        let place = CloudSettingsPane.name(client.server)
-        cloudMoves[task.id] = CloudMove(direction: .sending(client.server), step: "checking \(place)")
+        cloudMoves[task.id] = CloudMove(direction: .sending(client.server), step: "checking the server")
         updateSidebar()
         let (cwd, title, isFolder, limit) = (task.cwd, task.title, task.isFolderTask, sideEffects.cloudArchiveLimit)
         let memory = ProjectMemory.locate(folder: cwd, home: sideEffects.homeDirectory(), environment: ProcessInfo.processInfo.environment).directory
@@ -267,7 +271,7 @@ extension NiruxShellView {
                 sessionResume.forgetLaunch(in: worker.column)
                 sessionLedger.closeSessions(ofWorker: worker.uuid, at: Date().timeIntervalSince1970)
                 do {
-                    step(task, route.sending(to: place))
+                    step(task, route.sending)
                     let parcel = try await Self.detached {
                         let parcel = try Self.parcel(title: title, worker: worker, memory: memory, code: route.code(in: cwd))
                         try CloudTask.checkSize(parcel.task)
@@ -289,7 +293,7 @@ extension NiruxShellView {
                         try record(online, for: task)
                         throw refused
                     } catch {
-                        step(task, "checking what \(place) took")
+                        step(task, "checking what the server took")
                         online.id = try await Self.resolveImport(online, client: client)
                     }
                     online.phase = nil
@@ -330,7 +334,7 @@ extension NiruxShellView {
         let candidates = task.openColumns.filter { $0.agentUUID == workerID }
         guard let uuid = workerID, candidates.count == 1, let column = candidates.first, !column.isRestartingShell else { return showToast("The terminal that sent this task is no longer available.", tone: .error) }
         let place = CloudSettingsPane.name(online.server)
-        cloudMoves[task.id] = CloudMove(direction: .returning, step: "asking \(place)")
+        cloudMoves[task.id] = CloudMove(direction: .returning, step: "asking for it back")
         online.failure = nil
         task.cloudTask?.failure = nil
         updateSidebar()
@@ -354,7 +358,7 @@ extension NiruxShellView {
                     throw CloudTask.Failure("Connect a token for \(place) in Settings › Nirux Cloud.")
                 }
                 if online.id == nil {
-                    step(task, "checking what \(place) took")
+                    step(task, "checking what the server took")
                     online.id = try await Self.resolveImport(online, client: client)
                     online.phase = nil
                     online.priorTaskIDs = nil
@@ -483,7 +487,7 @@ extension NiruxShellView {
         let alert = NSAlert()
         alert.messageText = "Send “\(task.title)” through origin?"
         alert.informativeText = [
-            "Its code can’t go through \(place): \(oversize.localizedDescription) It can go through origin instead.",
+            "Its code is too large for \(place): \(oversize.sizes). It can go through origin instead.",
             "Pushed to \(origin), as the hidden branch \(branch): the commits not on origin yet, and every change git doesn’t ignore "
                 + "as one more commit. Anyone who can read that repository can read the branch, and workflows that run on any push "
                 + "start for it. Nirux deletes it once the task is back.",
@@ -675,11 +679,11 @@ extension NiruxShellView.CloudRoute {
     }
 
     /// The step the row says while it goes.
-    func sending(to place: String) -> String {
+    var sending: String {
         switch self {
-        case .folder(let bytes): "sending \(NiruxShellView.bytes(bytes)) to \(place)"
-        case .repository(let archive, _): "sending \(NiruxShellView.bytes(archive.count)) to \(place)"
-        case .hiddenBranch: "pushing to origin, then sending to \(place)"
+        case .folder(let bytes): "sending \(NiruxShellView.bytes(bytes))"
+        case .repository(let archive, _): "sending \(NiruxShellView.bytes(archive.count))"
+        case .hiddenBranch: "pushing to origin, then sending"
         }
     }
 

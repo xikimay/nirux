@@ -507,6 +507,8 @@ enum SidebarHitRegion {
     case contextOffer(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice)
     /// Continue, Fresh start or Close… under a task past its budget.
     case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
+    /// Resume Here (or Retry…) under a task Nirux Cloud holds.
+    case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -616,6 +618,10 @@ enum SidebarHoverTarget: Hashable {
 
     /// Key of a budget choice's button: its task and budget, wherever its
     /// row moves; another task's at that place arms again.
+    static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
+        "cloud|\(offer.workspaceID)|\(offer.action)"
+    }
+
     static func budgetChoiceButtonKey(offer: SidebarBudgetOffer, choice: BudgetChoice) -> String {
         "budget|\(offer.workspaceID)|\(offer.budget)|\(choice.rawValue)"
     }
@@ -695,6 +701,8 @@ struct SidebarNavigation: Hashable {
 /// its worker's terminal says it whole (`CloudTaskOverlay`).
 struct SidebarCloudLine: Hashable {
     let mark: SidebarRowMark
+    /// "nirux.example.com": where the task runs, or goes.
+    let place: String
     /// "On Nirux Cloud", "Coming back"…
     let headline: String
     /// What its agent does there, the step a move is at, or why it failed.
@@ -706,8 +714,17 @@ struct SidebarCloudLine: Hashable {
     /// What the line can't hold.
     var explanation: String?
 
-    /// "On Nirux Cloud · working · Resume Here".
-    var text: String { [headline, detail, action].compactMap { $0 }.joined(separator: " · ") }
+    /// "On Nirux Cloud · working".
+    var text: String { [headline, detail].compactMap { $0 }.joined(separator: " · ") }
+}
+
+/// The button under the row of a task Nirux Cloud holds (`SidebarCardAction.cloud`).
+struct SidebarCloudOffer: Hashable {
+    let workspaceID: String
+    /// Resume Here, Retry, Recheck, Restart Claude.
+    let action: String
+    /// "on nirux.example.com", beside it.
+    let place: String
 }
 
 /// A task past its space's budget, as its card offers it

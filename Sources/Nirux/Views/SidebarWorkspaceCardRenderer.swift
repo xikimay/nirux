@@ -561,8 +561,6 @@ final class SidebarWorkspaceCardRenderer {
             url = SidebarView.cleanupActionURL(workspaceIndex: workspace.index)
         case let .resume(columnIndex, columnID):
             url = SidebarView.resumeActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex, columnID: columnID)
-        case .cloud:
-            url = SidebarView.cloudActionURL(workspaceIndex: workspace.index)
         }
         // Several lines: all of them.
         guard layout.statusLineCount == 1 else {
@@ -625,8 +623,6 @@ final class SidebarWorkspaceCardRenderer {
         case .cleanUp?:
             return "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
                 + "local branch and closing the workspaces open in it. The remote branch is kept."
-        case .cloud?:
-            return [status.text, status.detail].compactMap { $0 }.joined(separator: "\n")
         case nil:
             let asking = workspace.columns.first { $0.attention == .waiting } ?? workspace.columns.first { $0.attention == .error }
             return [status.text, status.detail ?? asking?.attentionToolTip].compactMap { $0 }.joined(separator: "\n")
@@ -779,6 +775,17 @@ final class SidebarWorkspaceCardRenderer {
             ).render())
         case let .budget(offer):
             add(SidebarBudgetBlockRenderer(offer: offer, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
+        case let .cloud(offer):
+            add(SidebarButtonRow.render(
+                SidebarActionButton.secondary(offer.action, symbol: "icloud.and.arrow.down", label: "\(offer.action): \(workspace.title), \(offer.place)"),
+                key: SidebarHoverTarget.cloudButtonKey(offer: offer), region: .cloudAction(workspaceIndex: workspace.index, offer: offer),
+                workspaceIndex: workspace.index, x: x, width: width, top: top
+            ) { y, width in
+                let place = textLabel(offer.place, font: Theme.Font.caption, color: Theme.Color.textSecondary)
+                place.lineBreakMode = .byTruncatingMiddle
+                place.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
+                return place
+            })
         case let .contextOffer(columnIndex, offer):
             add(SidebarContextOfferBlockRenderer(
                 offer: offer, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top

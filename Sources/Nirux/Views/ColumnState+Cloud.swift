@@ -5,8 +5,8 @@ import AppKit
 extension ColumnState {
     /// Covers the terminal with where its task stands on Nirux Cloud; nil
     /// takes the cover down.
-    func showCloud(_ facts: CloudTaskOverlay.Facts?, onAction: @escaping () -> Void, onOpenPage: @escaping () -> Void) {
-        guard let facts else {
+    func showCloud(_ line: SidebarCloudLine?, onAction: @escaping () -> Void, onOpenPage: @escaping () -> Void) {
+        guard let line else {
             guard let overlay = cloudOverlay else { return }
             if let window = view.window, window.firstResponder === overlay { window.makeFirstResponder(terminalView) }
             overlay.removeFromSuperview()
@@ -23,6 +23,6 @@ extension ColumnState {
         }
         cloudOverlay?.onAction = onAction
         cloudOverlay?.onOpenPage = onOpenPage
-        cloudOverlay?.configure(facts)
+        cloudOverlay?.configure(line)
     }
 }

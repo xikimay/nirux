@@ -30,7 +30,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(session["id"] as? String, task.cloudTask?.sessionID)
             XCTAssertEqual(session["transcript"] as? String, "{\"turn\":1}\n")
             XCTAssertNotNil((session["archive"] as? String).flatMap { Data(base64Encoded: $0) })
-            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "On Nirux Cloud · Resume Here")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "On Nirux Cloud")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.action, "Resume Here")
             XCTAssertEqual(task.columns.first?.cloudOverlay?.actionButton.title, "Resume Here", "the terminal says it too")
             let lead = try XCTUnwrap(harness.shell.workspaces.first { $0.isLead })
             let closed = try harness.callLeadTool(
@@ -62,7 +63,14 @@ final class CloudHandoffFlowTests: XCTestCase {
             let otherPTY = other.pty
             XCTAssertEqual(task.cloudTask?.workerID, original.agentUUID)
             harness.restartedAgent = worker.command(named: "claude")
-            harness.shell.resumeHere(task)
+            // Resume Here, a button on the task's row.
+            harness.shell.isSidebarExpanded = true
+            harness.shell.sidebar.isExpanded = true
+            harness.shell.updateSidebar()
+            let index = try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task })
+            let offer = SidebarCloudOffer(workspaceID: task.id, action: "Resume Here", place: "on nirux.example.com")
+            harness.waitUntil("Resume Here armed on the row") { harness.shell.sidebar.isApprovalButtonArmed(SidebarHoverTarget.cloudButtonKey(offer: offer)) }
+            XCTAssertTrue(harness.shell.sidebar.pressApprovalButton(.cloudAction(workspaceIndex: index, offer: offer)))
             harness.waitUntil("the task back") { task.cloudTask == nil }
             XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n{\"turn\":2}\n")
             XCTAssertEqual(try String(contentsOfFile: task.cwd + "/result.md", encoding: .utf8), "done online\n")
@@ -96,7 +104,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.reachable = false
             let toasts = harness.shell.toastGeneration
             harness.shell.sendOnline(task)
-            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "Going online · checking nirux.example.com")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "Going online · checking the server")
             harness.shell.sendOnline(task)
             XCTAssertEqual(harness.shell.toast?.message, "This task is already on its way.", "a second Send Online")
             harness.waitUntil("the refusal") { harness.shell.toastGeneration > toasts + 1 }
@@ -295,7 +303,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             }
             // Nirux quit while bringing it back: the row says so.
             task.cloudTask?.returning = true
-            XCTAssertEqual(shell.cloudLine(task)?.text, "Coming back · interrupted · Resume Here")
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Coming back · interrupted")
+            XCTAssertEqual(shell.cloudLine(task)?.action, "Resume Here")
             cloud.loseSessionOnce = true
             shell.resumeHere(task)
             harness.waitUntil("the lost answer") { shell.cloudMoves[task.id] == nil }
