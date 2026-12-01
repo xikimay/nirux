@@ -9,6 +9,8 @@ struct SidebarWorkspaceCardRenderResult {
     let cardHoverView: NSView
     /// The "⋯" action badge — brightens while directly hovered.
     let menuBadge: SidebarBadgeView?
+    /// The title row's time, which the "⋯" takes the place of while the pointer is over the row.
+    let trailingLabel: NSTextField?
     /// Initially-clear backing view per column chip (keyed by column index)
     /// for the chip hover highlight.
     let columnHoverViews: [Int: NSView]
@@ -42,6 +44,7 @@ final class SidebarWorkspaceCardRenderer {
     private var views: [NSView] = []
     private var hitAreas: [SidebarHitArea] = []
     private var menuBadge: SidebarBadgeView?
+    private var titleTrailing: NSTextField?
     private var columnHoverViews: [Int: NSView] = [:]
     private var approvalButtons: [String: SidebarBadgeView] = [:]
 
@@ -92,6 +95,7 @@ final class SidebarWorkspaceCardRenderer {
             hitAreas: hitAreas,
             cardHoverView: cardHover,
             menuBadge: menuBadge,
+            trailingLabel: titleTrailing,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons
         )
@@ -152,12 +156,22 @@ final class SidebarWorkspaceCardRenderer {
         }
 
         var maxX = layout.contentMaxX
+        let badgeFrame = { (maxX: CGFloat) in
+            NSRect(
+                x: maxX - Metrics.menuButtonWidth, y: rowY + (Metrics.titleRowHeight - Metrics.menuButtonHeight) / 2,
+                width: Metrics.menuButtonWidth, height: Metrics.menuButtonHeight
+            )
+        }
+        // The "⋯" shows over the time while the pointer is over the row, so the title keeps that room.
+        var badge: SidebarBadgeView?
         if let trailing = trailingLabel() {
             trailing.frame = NSRect(
                 x: maxX - trailing.fittingSize.width, y: rowY,
                 width: trailing.fittingSize.width, height: Metrics.titleRowHeight
             )
             append(trailing)
+            titleTrailing = trailing
+            badge = menuButton(frame: badgeFrame(maxX))
             maxX = trailing.frame.minX - Theme.Space.sm
         }
         if let usage = usageLabel() {
@@ -166,17 +180,14 @@ final class SidebarWorkspaceCardRenderer {
             append(usage)
             maxX = usage.frame.minX - Theme.Space.sm
         }
-        let badge = menuButton(frame: NSRect(
-            x: maxX - Metrics.menuButtonWidth, y: rowY + (Metrics.titleRowHeight - Metrics.menuButtonHeight) / 2,
-            width: Metrics.menuButtonWidth, height: Metrics.menuButtonHeight
-        ))
+        let titleEnd = badge == nil ? menuButton(frame: badgeFrame(maxX)).frame.minX - Theme.Space.sm : maxX
 
         let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
         title.toolTip = titleToolTip()
         if let subtask = workspace.subtaskText { title.setAccessibilityLabel("\(workspace.title), \(subtask)") }
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
-            width: max(0, badge.frame.minX - Theme.Space.sm - layout.indentX), height: Metrics.titleRowHeight + 1
+            width: max(0, titleEnd - layout.indentX), height: Metrics.titleRowHeight + 1
         )
         append(title)
     }

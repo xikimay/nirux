@@ -666,6 +666,29 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertTrue(labels(sidebar).map(\.text).contains("4 for you"))
     }
 
+    /// A feature's ring counts a checked line and a task whose pull request merged as done; a line whose task closed
+    /// leaves the count.
+    func testAFeaturesRingCountsMergedTasksAndLeavesClosedOnesOut() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "f", kind: .feature, title: "Export", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "a", kind: .todo, title: "Pick the paper", by: .user, at: 1), to: .under("f"))
+        try plan.add(Plan.Line(id: "b", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .under("f"))
+        try plan.add(Plan.Line(id: "c", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f"))
+        try plan.add(Plan.Line(id: "d", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f"))
+        try plan.add(Plan.Line(id: "e", kind: .session, title: "Gone", by: .lead, at: 1, workspaceID: "gone"), to: .under("f"))
+        try plan.check("a", by: .user, at: 2)
+        let feature = try XCTUnwrap(plan.line("f"))
+        let merged = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "u", additions: nil, deletions: nil, changedFiles: nil)
+        let open = ["checkout": row("checkout", index: 1, pr: merged), "last": row("last", index: 4)]
+        XCTAssertTrue(SidebarView.featureProgress(feature, open: open) == (2, 4))
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: [row("checkout", index: 1, pr: merged), row("last", index: 4)])
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("2/4"))
+    }
+
     /// Any count of steps fits the bar: the gap narrows, then goes.
     func testTheBarFitsAnyCountOfSteps() throws {
         let three = SidebarSegmentBar.spans(count: 3, width: 30)

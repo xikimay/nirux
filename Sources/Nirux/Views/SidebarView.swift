@@ -336,6 +336,8 @@ final class SidebarView: NSView {
     // so no rebuild is needed as the pointer moves.
     var cardHoverViews: [Int: NSView] = [:]
     var menuBadgeViews: [Int: SidebarBadgeView] = [:]
+    /// Each row's time, hidden while its "⋯" shows in its place.
+    var trailingLabels: [Int: NSView] = [:]
     var columnHoverViews: [Int: [Int: NSView]] = [:]
     var approvalButtonViews: [String: SidebarBadgeView] = [:]
     /// Kept across rebuilds: see `refreshApprovalArming`.

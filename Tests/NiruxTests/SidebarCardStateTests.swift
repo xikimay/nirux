@@ -292,6 +292,30 @@ final class SidebarCardStateTests: XCTestCase {
         XCTAssertFalse(badge.isCardHovered)
     }
 
+    /// The "⋯" takes the place of the row's time while the pointer is over the row, so the title runs up to the time.
+    func testMenuButtonShowsInPlaceOfTheTime() throws {
+        let titled = "Export the invoices as PDF for the printer"
+        let info = WorkspaceInfo(
+            id: "ws", index: 1, title: titled, profileID: WorkspaceProfile.defaultID, isInactive: false,
+            columnCount: 1, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [column()],
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active,
+            lastSummary: nil, lastActivityAt: Date().timeIntervalSince1970 - 600
+        )
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
+        sidebar.isExpanded = true
+        sidebar.update(profiles: [], workspaces: [info])
+        let badge = try XCTUnwrap(sidebar.menuBadgeViews[1])
+        let time = try XCTUnwrap(sidebar.trailingLabels[1])
+        let title = try XCTUnwrap(sidebar.expandedViews.compactMap { $0 as? NSTextField }.first { $0.stringValue == titled })
+        XCTAssertEqual(badge.frame.maxX, time.frame.maxX, accuracy: 0.5, "over the time")
+        XCTAssertEqual(title.frame.maxX, time.frame.minX - Theme.Space.sm, accuracy: 0.5, "the title runs up to the time")
+        XCTAssertFalse(time.isHidden)
+        sidebar.setHoverTarget(.workspaceCard(1))
+        XCTAssertTrue(time.isHidden, "the ⋯ in its place")
+        sidebar.setHoverTarget(nil)
+        XCTAssertFalse(time.isHidden)
+    }
+
     /// A first chip too wide for the space left of the PR links starts on
     /// the next line: never under them, never losing clicks to them.
     func testChipsNeverRunUnderThePullRequestLinks() {

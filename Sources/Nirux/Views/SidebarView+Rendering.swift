@@ -269,6 +269,7 @@ extension SidebarView {
         hitAreas.removeAll()
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
+        trailingLabels.removeAll()
         columnHoverViews.removeAll()
         approvalButtonViews.removeAll()
         spacePickerHoverView = nil
@@ -714,6 +715,7 @@ extension SidebarView {
         result.views.forEach(addExpandedView)
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
+        trailingLabels[workspace.index] = result.trailingLabel
         if let badge = result.menuBadge {
             menuBadgeViews[workspace.index] = badge
             // VoiceOver's press: the menu a click on it opens.

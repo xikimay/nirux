@@ -90,8 +90,9 @@ descriptions.
 ## In the sidebar
 
 While the space's day plan is on, the sidebar has two sections. Plan lists the
-plan in its own order: each feature (a fold row with its done lines over all of
-them and a small ring, then its tasks' rows, nested as sub-tasks are, its
+plan in its own order: each feature (a fold row with its lines done over those
+listed and a small ring, a task's line done once its pull request merged, then
+its tasks' rows, nested as sub-tasks are, its
 to-dos, its Lead lines ("Lead") and its planned sessions), and outside any
 feature the to-dos, planned sessions and tasks with a line, each in its line's
 place: a planned session lights up where it was planned, and a line under
