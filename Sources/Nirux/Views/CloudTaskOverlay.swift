@@ -37,7 +37,6 @@ final class CloudTaskOverlay: NSView {
             button.target = self
             button.action = action
         }
-        actionButton.keyEquivalent = "\r"
         for view in [heading, detail, explanation, pageButton, actionButton] as [NSView] { addSubview(view) }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -67,10 +66,8 @@ final class CloudTaskOverlay: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Return does what its button says; other keys go nowhere.
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36, !actionButton.isHidden { onAction?() }
-    }
+    /// Keys go nowhere: a habit's Return must not move the task.
+    override func keyDown(with event: NSEvent) {}
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
