@@ -231,7 +231,7 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(try CloudSnapshot.encoded(Data(count: 48), limit: 64).count, 64)
         XCTAssertThrowsError(try CloudSnapshot.encoded(Data(count: 100), limit: 64)) {
             XCTAssertEqual(
-                $0.localizedDescription, "The folder is too large to send: its archive comes to 100 bytes, and Nirux Cloud takes at most 48 bytes."
+                $0.localizedDescription, "Too large to send: its archive comes to 100 bytes, and Nirux Cloud takes at most 48 bytes."
             )
         }
     }
@@ -251,7 +251,162 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(CloudSnapshot.branch(title: "Fix the login page!", taskID: "1A2B3C4D-5E6F"), "nirux/online/fix-the-login-page-1a2b3c4d")
     }
 
+    // MARK: - Through the server
+
+    /// No origin, no GitHub: the task's folder goes with a `.git` made for
+    /// the trip, and the commits and changes made online come back.
+    func testARepositoryWithoutOriginGoesThroughTheServerAndComesBack() throws {
+        try git(["remote", "remove", "origin"], at: work)
+        for (key, value) in [("user.name", "Ada"), ("user.email", "ada@example.com"), ("credential.helper", "store"), ("core.hooksPath", "hooks")] {
+            try git(["config", key, value], at: work)
+        }
+        try write("second\n", to: "CHANGELOG.md")
+        try git(["add", "--all"], at: work)
+        try git(["commit", "--quiet", "-m", "second"], at: work)
+        try write("changed here\n", to: "README.md")
+        try write("draft\n", to: "notes.md")
+        try write("TOKEN=secret\n", to: ".env")
+        let taken = try CloudSnapshot.take(in: work)
+        let (archive, depth) = try CloudSnapshot.repositoryArchive(taken, in: work)
+        XCTAssertNil(depth, "a small history goes whole")
+
+        let server = try unpackLikeTheRunner(archive, into: "server")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: server + "/.env"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: server + "/.git/hooks"))
+        let config = try String(contentsOfFile: server + "/.git/config", encoding: .utf8)
+        XCTAssertTrue(config.contains("Ada") && !config.contains("credential") && !config.contains("hooks") && !config.contains("remote"), config)
+        XCTAssertEqual(try git(["status", "--porcelain"], at: server), " M README.md\n?? notes.md\n", "the work in progress, uncommitted")
+        XCTAssertEqual(try git(["log", "--format=%s"], at: server), "second\nfirst\n")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], at: server), "main\n")
+
+        try git(["commit", "--quiet", "-am", "Work done online"], at: server)
+        try Data("draft\ndone online\n".utf8).write(to: URL(fileURLWithPath: server + "/notes.md"))
+        try Data("new\n".utf8).write(to: URL(fileURLWithPath: server + "/online.txt"))
+        let online = try git(["rev-parse", "HEAD"], at: server).trimmingCharacters(in: .newlines)
+        let ran = root + "/ran"
+        try git(["config", "core.fsmonitor", "touch \(ran); false"], at: server)
+        try FileManager.default.createDirectory(atPath: server + "/.git/hooks", withIntermediateDirectories: true)
+        try Data("#!/bin/sh\ntouch \(ran)\n".utf8).write(to: URL(fileURLWithPath: server + "/.git/hooks/post-checkout"))
+        XCTAssertEqual(chmod(server + "/.git/hooks/post-checkout", 0o755), 0)
+
+        try CloudSnapshot.keep(taken, sessionID: "session", in: work)
+        let stage = try unpackLikeTheRunner(packLikeTheRunner(server), into: "stage")
+        let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "session", in: work)
+        XCTAssertEqual(returned.head, online)
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: false)
+
+        XCTAssertEqual(try git(["log", "--format=%s"], at: work), "Work done online\nsecond\nfirst\n")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "?? notes.md\n?? online.txt\n", "still uncommitted")
+        XCTAssertEqual(try String(contentsOfFile: work + "/notes.md", encoding: .utf8), "draft\ndone online\n")
+        XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "TOKEN=secret\n", "ignored, so kept")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran), "nothing of the archive's .git ran")
+        XCTAssertEqual(try git(["for-each-ref", "--format=%(refname)", "refs/nirux"], at: work).split(separator: "\n").count, 2)
+        CloudSnapshot.release(sessionID: "session", in: work)
+        XCTAssertEqual(try git(["for-each-ref", "refs/nirux"], at: work), "")
+    }
+
+    /// Git reads the returned `.git` as objects only, and only objects that
+    /// pass its checks.
+    func testAReturnedRepositoryMustBePlainAndSound() throws {
+        let taken = try CloudSnapshot.take(in: work)
+        let server = try unpackLikeTheRunner(CloudSnapshot.repositoryArchive(taken, in: work).archive, into: "server")
+        let head = try git(["rev-parse", "HEAD"], at: work)
+
+        let blob = try git(["hash-object", "-w", "--stdin"], at: server, input: "[core]\n\tfsmonitor = touch /tmp/x\n")
+        let tree = try git(["mktree"], at: server, input: "100644 blob \(blob.trimmingCharacters(in: .newlines))\t.git\n")
+        let commit = try git(["commit-tree", tree.trimmingCharacters(in: .newlines), "-p", "HEAD", "-m", "A .git of its own"], at: server)
+        try git(["update-ref", "HEAD", commit.trimmingCharacters(in: .newlines)], at: server)
+        let unsound = try unpackLikeTheRunner(packLikeTheRunner(server), into: "unsound")
+        XCTAssertThrowsError(try CloudSnapshot.returnedRepository(URL(fileURLWithPath: unsound), taken: taken, sessionID: "s", in: work))
+
+        let linked = root + "/linked"
+        try FileManager.default.createDirectory(atPath: linked, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: linked + "/.git", withDestinationPath: work + "/.git")
+        XCTAssertThrowsError(try CloudSnapshot.returnedRepository(URL(fileURLWithPath: linked), taken: taken, sessionID: "s", in: work))
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), head)
+        XCTAssertEqual(try git(["for-each-ref", "refs/nirux"], at: work), "")
+    }
+
+    /// A HEAD that doesn't descend from the one sent can't move the branch:
+    /// the files come back, the online commits stay under a ref.
+    func testHistoryRewrittenOnlineLeavesTheBranchAndKeepsTheOnlineCommits() throws {
+        try write("draft\n", to: "notes.md")
+        let taken = try CloudSnapshot.take(in: work)
+        let server = try unpackLikeTheRunner(CloudSnapshot.repositoryArchive(taken, in: work).archive, into: "server")
+        try git(["add", "--all"], at: server)
+        try git(["commit", "--quiet", "--amend", "-m", "first, rewritten online"], at: server)
+        let stage = try unpackLikeTheRunner(packLikeTheRunner(server), into: "stage")
+        let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "rewritten", in: work)
+        XCTAssertEqual(returned.head, taken.head)
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: false)
+        XCTAssertEqual(try git(["log", "--format=%s"], at: work), "first\n")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "?? notes.md\n")
+        CloudSnapshot.release(sessionID: "rewritten", in: work)
+        XCTAssertEqual(try git(["log", "--format=%s", "-1", CloudSnapshot.returnedRef("rewritten")], at: work), "first, rewritten online\n")
+    }
+
+    /// Files installed before a crash: a retry finishes, a fresh start refuses.
+    func testAnInterruptedRepositoryReturnFinishesOnRetry() throws {
+        try write("draft\n", to: "notes.md")
+        let taken = try CloudSnapshot.take(in: work)
+        let server = try unpackLikeTheRunner(CloudSnapshot.repositoryArchive(taken, in: work).archive, into: "server")
+        try Data("done online\n".utf8).write(to: URL(fileURLWithPath: server + "/README.md"))
+        try git(["commit", "--quiet", "-am", "Work done online"], at: server)
+        let stage = try unpackLikeTheRunner(packLikeTheRunner(server), into: "stage")
+        let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "retry", in: work)
+        try write("done online\n", to: "README.md")
+        XCTAssertThrowsError(try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: false))
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: true)
+        XCTAssertEqual(try git(["log", "--format=%s", "-1"], at: work), "Work done online\n")
+        XCTAssertEqual(try git(["status", "--porcelain"], at: work), "?? notes.md\n")
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: true)
+    }
+
+    /// The archive is measured in base64, as the server counts it: history
+    /// goes first, then the task can't go at all.
+    func testTheArchiveIsMeasuredAsSent() throws {
+        let noise = Data((0..<200_000).map { _ in UInt8.random(in: 0...255) })
+        try noise.write(to: URL(fileURLWithPath: work + "/noise.bin"))
+        try git(["add", "--all"], at: work)
+        try git(["commit", "--quiet", "-m", "noise"], at: work)
+        try git(["rm", "--quiet", "noise.bin"], at: work)
+        try git(["commit", "--quiet", "-m", "no noise"], at: work)
+        let taken = try CloudSnapshot.take(in: work)
+        let whole = try CloudSnapshot.repositoryArchive(taken, in: work)
+        XCTAssertNil(whole.depth)
+        let limit = CloudSnapshot.base64Length(whole.archive.count) - 4
+        let short = try CloudSnapshot.repositoryArchive(taken, in: work, limit: limit)
+        XCTAssertEqual(short.depth, 1)
+        XCTAssertLessThanOrEqual(CloudSnapshot.base64Length(short.archive.count), limit)
+        XCTAssertThrowsError(try CloudSnapshot.repositoryArchive(taken, in: work, limit: 100)) {
+            XCTAssertTrue($0 is CloudSnapshot.Oversize)
+        }
+    }
+
     // MARK: - Helpers
+
+    /// nirux-cloud's runner unpacks a folder task's archive as it came.
+    private func unpackLikeTheRunner(_ archive: Data, into name: String) throws -> String {
+        let folder = root + "/" + name
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try run("/usr/bin/tar", ["-xzf", "-", "-C", folder], input: archive)
+        return folder
+    }
+
+    /// And packs the whole folder back, `.git` and all.
+    private func packLikeTheRunner(_ folder: String) throws -> Data {
+        try run("/usr/bin/tar", ["-czf", "-", "-C", folder, "."])
+    }
+
+    @discardableResult
+    private func run(_ tool: String, _ arguments: [String], input: Data? = nil) throws -> Data {
+        let result = try XCTUnwrap(BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: tool), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: root),
+            standardInput: input, timeout: 60, captureStandardError: true
+        ))
+        XCTAssertEqual(result.terminationStatus, 0, String(decoding: result.standardError, as: UTF8.self))
+        return result.standardOutput
+    }
 
     /// The server's runner: a commit on the hidden branch, pushed. Its sha.
     private func workOnline(on branch: String) throws -> String {
@@ -271,7 +426,13 @@ final class CloudSnapshotTests: XCTestCase {
     }
 
     @discardableResult
-    private func git(_ arguments: [String], at directory: String) throws -> String {
-        try BoardConfigSuggestionsTests.git(arguments, at: directory)
+    private func git(_ arguments: [String], at directory: String, input: String? = nil) throws -> String {
+        guard let input else { return try BoardConfigSuggestionsTests.git(arguments, at: directory) }
+        let result = try XCTUnwrap(BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: directory),
+            standardInput: Data(input.utf8), timeout: 60, captureStandardError: true
+        ))
+        XCTAssertEqual(result.terminationStatus, 0, String(decoding: result.standardError, as: UTF8.self))
+        return String(decoding: result.standardOutput, as: UTF8.self)
     }
 }

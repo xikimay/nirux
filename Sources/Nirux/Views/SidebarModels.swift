@@ -384,6 +384,9 @@ struct WorkspaceInfo: Hashable {
     var frontPill: String?
     /// Its context and its week's spend (`UsageMonitor`).
     var usage: SidebarTaskUsage?
+    /// Where it stands while Nirux Cloud holds it, or it moves: said before
+    /// anything else.
+    var cloud: SidebarCloudLine?
     /// Its line sits in a feature of the day plan (SidebarView+Plan).
     var inFeature = false
     /// Its steps in the day plan, in order.
@@ -685,6 +688,26 @@ struct SidebarNavigation: Hashable {
     var boardTip: String {
         boardAvailable ? "Board (\(NiruxShortcuts.board.chord.display))" : "Open a task to show its space’s Board"
     }
+}
+
+/// Where a task Nirux Cloud holds, or that moves, stands
+/// (NiruxShellView+CloudHandoff): its row says it before anything else, and
+/// its worker's terminal says it whole (`CloudTaskOverlay`).
+struct SidebarCloudLine: Hashable {
+    let mark: SidebarRowMark
+    /// "On Nirux Cloud", "Coming back"…
+    let headline: String
+    /// What its agent does there, the step a move is at, or why it failed.
+    var detail: String?
+    var tone: SidebarStatusLine.Tone = .neutral
+    /// What a click does (Resume Here, Retry, Recheck, Restart Claude); nil
+    /// while it moves.
+    var action: String?
+    /// What the line can't hold.
+    var explanation: String?
+
+    /// "On Nirux Cloud · working · Resume Here".
+    var text: String { [headline, detail, action].compactMap { $0 }.joined(separator: " · ") }
 }
 
 /// A task past its space's budget, as its card offers it

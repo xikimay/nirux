@@ -5,6 +5,7 @@ import AppKit
 extension NiruxShellView {
     func updateSidebar(snapshot: ProcessSnapshot? = nil, at date: Date = Date()) {
         dropTurnEndsLeftBehind()
+        showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
@@ -237,13 +238,14 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: cloudLine(workspace) ?? (turnStatusEnabled ? workspace.statusLine : nil),
+                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
                       ruleProposalCount: workspace.isLead ? pendingRuleProposals(inSpace: workspace.profileID).count : 0,
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
                       followUp: followUpRow(of: workspace),
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
+        info.cloud = cloudLine(workspace)
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in
             pullRequest.state == .merged

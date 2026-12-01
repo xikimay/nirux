@@ -9,7 +9,7 @@ struct CloudTask: Codable, Equatable {
     let server: URL
     /// The Claude conversation it took along.
     let sessionID: String
-    /// The hidden branch holding its code; nil for a folder task.
+    /// The hidden branch on origin holding its code, when it went that way.
     let branch: String?
     let taken: CloudSnapshot.Taken
     /// Each memory note's digest as it went online (`CloudTask.digest`).
@@ -21,6 +21,24 @@ struct CloudTask: Codable, Equatable {
     var priorTaskIDs: Set<String>?
     var restoreTarget: String?
     var repositoryURL: String?
+    /// Why its last move failed, until the next one starts.
+    var failure: String?
+
+    /// How its code travels.
+    enum Transport: Equatable {
+        /// A folder with a `.git` of its own, through the server
+        /// (`CloudSnapshot.repositoryArchive`).
+        case repository
+        /// Pushed to origin on a hidden branch, which the server clones.
+        case hiddenBranch(String)
+        /// The task's folder, without git.
+        case folder
+    }
+
+    var transport: Transport {
+        if let branch { return .hiddenBranch(branch) }
+        return taken.head == nil ? .folder : .repository
+    }
 
     enum Phase: String, Codable {
         /// No import can still take effect, or the returned files have been installed.

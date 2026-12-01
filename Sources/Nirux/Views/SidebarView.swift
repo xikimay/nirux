@@ -897,6 +897,8 @@ final class SidebarView: NSView {
                 onDiffStatsClicked?(workspaceIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.cleanupActionPrefix) {
                 onWorkspaceAction?(.cleanUpWorktree, workspaceIndex)
+            } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.cloudActionPrefix) {
+                onWorkspaceAction?(.resumeHere, workspaceIndex)
             } else if url.hasPrefix(Self.ruleProposalsActionPrefix) {
                 onRuleProposalsClicked?(String(url.dropFirst(Self.ruleProposalsActionPrefix.count)))
             } else if let target = Self.resumeTarget(url) {
@@ -1193,6 +1195,7 @@ final class SidebarView: NSView {
 
     private static let diffActionPrefix = "action:diff:"
     private static let cleanupActionPrefix = "action:cleanup:"
+    private static let cloudActionPrefix = "action:cloud:"
     private static let missionQuestionActionPrefix = "action:mission-question:"
     private static let ruleProposalsActionPrefix = "action:rule-proposals:"
 
@@ -1236,6 +1239,11 @@ final class SidebarView: NSView {
     /// The card's "Clean up", shown next to a merged pull request.
     static func cleanupActionURL(workspaceIndex: Int) -> String {
         cleanupActionPrefix + String(workspaceIndex)
+    }
+
+    /// A Nirux Cloud row's Resume Here, Retry, Recheck or Restart Claude.
+    static func cloudActionURL(workspaceIndex: Int) -> String {
+        cloudActionPrefix + String(workspaceIndex)
     }
 
     static func prFeedbackActionURL(workspaceID: String) -> String {

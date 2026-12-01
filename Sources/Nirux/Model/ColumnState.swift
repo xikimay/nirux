@@ -90,6 +90,8 @@ final class ColumnState {
     /// The user asked the column to resume its agent (its notice).
     var onResumeDeferredAgent: (() -> Void)?
     var deferredAgentOverlay: ShellExitedOverlay?
+    /// Over the terminal while Nirux Cloud holds its task (ColumnState+Cloud.swift).
+    var cloudOverlay: CloudTaskOverlay?
 
     /// Terminal title from OSC 0/2 (agent context, vim filename, etc.)
     var terminalTitle: String? {
@@ -260,6 +262,7 @@ final class ColumnState {
             shellExitedOverlay?.frame = terminal.frame
             agentExitOverlay?.frame = terminal.frame
             deferredAgentOverlay?.frame = terminal.frame
+            cloudOverlay?.frame = terminal.frame
         }
         roundTerminal()
         layoutFindBar()

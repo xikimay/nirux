@@ -213,6 +213,9 @@ final class NiruxShellView: NSView {
     /// Tasks on their way to Nirux Cloud or back: one move at a time.
     var cloudMoves: [String: CloudMove] = [:]
     var pendingCloudCleanups: [CloudBranchCleanup] = []
+    /// What each task online does on its server, by its id there (`refreshCloudStatuses`).
+    var cloudStatuses: [String: NiruxCloud.TaskSummary] = [:]
+    var cloudStatusesRefreshing = false
     var cloudCleanupRunning = false
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).
@@ -603,6 +606,7 @@ final class NiruxShellView: NSView {
                 self.refreshMetadata(snapshot: snapshot)
                 self.refreshPinnedTaskThread()
                 if self.heartbeatTick % 30 == 1 { self.retryCloudCleanups() }
+                if self.heartbeatTick % 15 == 2 { self.refreshCloudStatuses() }
                 // Save state every ~10s (every 5th tick)
                 if self.heartbeatTick % 5 == 0 {
                     self.saveState(snapshot: snapshot)
@@ -1296,7 +1300,7 @@ extension NiruxShellView {
         } else if let review = col.branchReview {
             review.view.takeKeyboard()
         } else if let terminal = col.terminalView {
-            window.makeFirstResponder(terminal)
+            window.makeFirstResponder(col.cloudOverlay ?? terminal)
         }
     }
 

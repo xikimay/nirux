@@ -24,6 +24,8 @@ struct SidebarStatusLine: Hashable {
         case cleanUp
         /// "Resume" a restored agent here, without switching rows.
         case resume(columnIndex: Int, columnID: UUID)
+        /// Resume Here, Retry… of a task Nirux Cloud holds.
+        case cloud
     }
 
     let text: String
@@ -114,7 +116,7 @@ struct SidebarRowSummary: Hashable {
     /// two. A branch, a line that ends on a link ("Merged · Clean up") and
     /// a line its block repeats keep to one.
     func statusLineLimit(isSelected: Bool) -> Int {
-        if status.tone == .branch || status.linkText != nil || saidBelow != nil { return 1 }
+        if status.tone == .branch || (status.linkText != nil && status.tone != .error) || saidBelow != nil { return 1 }
         return isSelected || [.needsYou, .error, .blocked].contains(mark) ? 4 : 2
     }
 }
@@ -139,6 +141,16 @@ extension WorkspaceInfo {
         if let waitingTask {
             if case .needsYou = waitingTask { return row(.needsYou, waitingTask.line, .needsYou) }
             return row(.blocked, waitingTask.line, .neutral)
+        }
+        if let cloud {
+            return SidebarRowSummary(
+                mark: cloud.mark,
+                status: SidebarStatusLine(
+                    text: cloud.text, tone: cloud.tone, action: cloud.action.map { _ in .cloud }, linkText: cloud.action,
+                    detail: cloud.explanation
+                ),
+                trailing: age
+            )
         }
         let step = agentStep
         if case .needsYou(let waiting, let words, let isHandedOff)? = step {

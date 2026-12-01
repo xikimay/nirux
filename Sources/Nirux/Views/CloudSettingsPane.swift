@@ -14,6 +14,7 @@ final class CloudSettingsPane: NSObject {
     let clientSecretField = NSSecureTextField()
     let statusLabel = SettingsForm.hint("")
     let connectButton = NSButton(title: "Connect", target: nil, action: nil)
+    let testButton = NSButton(title: "Test Connection", target: nil, action: nil)
     let openButton = NSButton(title: "Open Nirux Cloud", target: nil, action: nil)
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
     private(set) lazy var view = build()
@@ -58,7 +59,7 @@ final class CloudSettingsPane: NSObject {
 
     /// "nirux.example.com": the address without its scheme.
     static func name(_ server: URL) -> String {
-        String(server.absoluteString.dropFirst((server.scheme?.count ?? 0) + 3))
+        NiruxCloud.name(server)
     }
 
     // MARK: - Actions
@@ -130,8 +131,26 @@ final class CloudSettingsPane: NSObject {
         }
     }
 
+    /// Checks the saved address and token again, saving nothing: after a
+    /// change on Cloudflare's side, say.
+    func test() {
+        guard let server = readServer() else { return show("Enter the server’s address and its token, then Connect.") }
+        let found: NiruxCloud.ServiceToken?
+        do {
+            found = try keychain.token(for: server)
+        } catch {
+            return keychainFailed(error, "read")
+        }
+        guard let token = found else { return show("No service token for \(Self.name(server)) in the Keychain: enter it, then Connect.") }
+        startCheck(server, token, note: "")
+    }
+
     @objc func connectAction(_ sender: Any?) {
         connect()
+    }
+
+    @objc func testAction(_ sender: Any?) {
+        test()
     }
 
     @objc func openAction(_ sender: Any?) {
@@ -154,7 +173,7 @@ final class CloudSettingsPane: NSObject {
                 outcome = "Connected to \(Self.name(server)): "
                     + (count == 0 ? "no task there yet." : count == 1 ? "1 task there." : "\(count) tasks there.")
             } catch {
-                outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. \(error.localizedDescription)"
+                outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. " + NiruxCloud.diagnosis(of: error, server: server)
             }
             guard !Task.isCancelled else { return }
             noteCheck(CloudCheck(server: server, outcome: note + outcome))
@@ -210,6 +229,7 @@ final class CloudSettingsPane: NSObject {
         clientIDField.placeholderString = saved ? "Saved in the Keychain" : "1a2b3c4d5e.access"
         clientSecretField.placeholderString = saved ? "Saved in the Keychain" : nil
         openButton.isEnabled = server != nil
+        testButton.isEnabled = saved
         disconnectButton.isEnabled = server != nil
     }
 
@@ -230,8 +250,8 @@ final class CloudSettingsPane: NSObject {
         grid.columnSpacing = 8
         grid.rowSpacing = 8
         let actions: [(NSButton, Selector)] = [
-            (connectButton, #selector(connectAction(_:))), (openButton, #selector(openAction(_:))),
-            (disconnectButton, #selector(disconnectAction(_:)))
+            (connectButton, #selector(connectAction(_:))), (testButton, #selector(testAction(_:))),
+            (openButton, #selector(openAction(_:))), (disconnectButton, #selector(disconnectAction(_:)))
         ]
         for (button, action) in actions {
             button.bezelStyle = .rounded
@@ -250,19 +270,30 @@ final class CloudSettingsPane: NSObject {
             [
                 SettingsForm.header("Nirux Cloud"),
                 SettingsForm.hint(
-                    "Run tasks on your own nirux-cloud server while your Mac is closed. Nirux reaches it through "
-                        + "Cloudflare Access with a service token: make one in Zero Trust › Access › Service credentials, "
-                        + "and let it in with a Service Auth policy of the server’s Access application."
+                    "Run tasks on your own nirux-cloud server while your Mac is closed. Cloudflare Access stands in front "
+                        + "of it and lets in two kinds of visitors:"
+                ),
+                SettingsForm.hint(
+                    "• You, in a browser: Open Nirux Cloud shows the server’s page, where you sign in as the Access "
+                        + "application’s policy for people asks (your email, for instance)."
+                ),
+                SettingsForm.hint(
+                    "• Nirux, from this Mac: with a service token. Make one in Zero Trust › Access › Service credentials, "
+                        + "add a policy with the Service Auth action that includes it to the server’s Access application, "
+                        + "then enter its Client ID and Client Secret here."
                 )
             ],
             [grid, buttons, statusLabel],
             [
                 SettingsForm.hint(
                     "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "
-                        + "HTTPS unless it runs on this Mac. Connect asks the server for its list of tasks, to check the "
-                        + "token: nothing else leaves "
-                        + "your Mac. Open Nirux Cloud shows the server’s page in a browser column, where you sign in "
-                        + "with Access."
+                        + "HTTPS unless it runs on this Mac. Connect saves them and asks the server for its list of tasks; "
+                        + "Test Connection asks again. Nothing else leaves your Mac until you send a task."
+                ),
+                SettingsForm.hint(
+                    "Send a Claude task online from its row’s menu (right-click, or ⋯) or ⌘P › Send Task Online…. Its code "
+                        + "and conversation go straight to the server: no GitHub token is needed. While it is online, its "
+                        + "row and its terminal say so, with Resume Here."
                 )
             ]
         ])

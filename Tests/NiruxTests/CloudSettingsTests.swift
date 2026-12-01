@@ -47,6 +47,19 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
+    /// Test Connection checks the saved address and token again, and saves nothing.
+    @MainActor
+    func testTestConnectionChecksTheSavedTokenAgain() throws {
+        try withCloudSettings(saved: server) { _, pane, asked in
+            XCTAssertTrue(pane.testButton.isEnabled)
+            pane.testButton.performClick(nil)
+            waitUntil("the check, now “\(pane.statusLabel.stringValue)”") {
+                pane.statusLabel.stringValue == "Connected to nirux.example.com: 2 tasks there."
+            }
+            XCTAssertEqual(asked.tokens, [token])
+        }
+    }
+
     /// The token belongs to its server: a new address takes the one in use
     /// along, over any other the Keychain still had for it.
     @MainActor
@@ -162,7 +175,10 @@ final class CloudSettingsTests: XCTestCase {
             app.settingsController?.select(.app("cloud"))
             let reopened = try XCTUnwrap(app.settingsCloudPane)
             XCTAssertFalse(reopened === pane)
-            XCTAssertEqual(reopened.statusLabel.stringValue, "Saved, but nirux.example.com didn’t list its tasks. Cloudflare Access refused the service token.")
+            XCTAssertEqual(
+                reopened.statusLabel.stringValue,
+                "Saved, but nirux.example.com didn’t list its tasks. " + NiruxCloud.diagnosis(of: NiruxCloudClient.Failure.refused, server: server)
+            )
         }
     }
 
@@ -198,7 +214,7 @@ final class CloudSettingsTests: XCTestCase {
             type("nirux.example.com", token, in: pane)
             pane.connectButton.performClick(nil)
             let failure = "Saved, but nirux.example.com didn’t list its tasks. "
-                + (NiruxCloudClient.Failure.signInAsked.errorDescription ?? "")
+                + NiruxCloud.diagnosis(of: NiruxCloudClient.Failure.signInAsked, server: server)
             waitUntil("the check, now “\(pane.statusLabel.stringValue)”") { pane.statusLabel.stringValue == failure }
             XCTAssertEqual(NiruxShellView.currentCloudServer(), server)
             XCTAssertEqual(try keychain.token(for: server), token)

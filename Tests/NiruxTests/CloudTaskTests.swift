@@ -42,4 +42,19 @@ final class CloudTaskTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "nothing written")
     }
+
+    /// Resume Here waits for the hand-back as long as the server's runner
+    /// moves, and says why once it doesn't, or once the outcome is unknown.
+    func testTheReturnWaitsWhileTheServerMovesAndSaysWhyItStopped() {
+        let verdict = CloudReturnWait.verdict
+        XCTAssertNil(verdict("working", 599, 599), "a long turn ends first")
+        XCTAssertNil(verdict("idle", 119, 119))
+        XCTAssertNil(verdict("stopped", 299, 299))
+        XCTAssertNil(verdict(nil, 599, 599), "an older server says no status")
+        XCTAssertTrue(verdict("idle", 120, 120)?.contains("runner may not be running") == true)
+        XCTAssertTrue(verdict("needs-you", 130, 120)?.contains("answer it in Nirux Cloud’s page") == true)
+        XCTAssertTrue(verdict("stopped", 400, 300)?.contains("may have refused it") == true)
+        XCTAssertTrue(verdict(nil, 600, 600)?.contains("where it stands is unknown") == true)
+        XCTAssertTrue(verdict("working", 600, 10)?.contains("where it stands is unknown") == true)
+    }
 }
