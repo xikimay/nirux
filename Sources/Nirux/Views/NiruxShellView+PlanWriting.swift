@@ -3,7 +3,7 @@ import AppKit
 // MARK: - Writing in the day plan (docs/design/plan.md)
 
 extension NiruxShellView {
-    /// A line the user wrote in the sidebar: a to-do at the end of Tasks or of a feature, a step (the user's under a
+    /// A line the user wrote in the sidebar: a to-do at the end of the plan or of a feature, a step (the user's under a
     /// to-do), or a feature. Its id; nil when Nirux refused it, which it says.
     func addPlanLine(_ draft: SidebarView.PlanComposer, title: String, inSpace spaceID: String) -> String? {
         guard let store = planStore(ofSpace: spaceID) else {
@@ -72,6 +72,39 @@ extension NiruxShellView {
             showTransientHint(String(describing: error))
             return false
         }
+    }
+
+    /// The user drags a task's row among the tasks the plan doesn't hold: its line leaves the plan, unless it holds
+    /// more than itself (its steps, lines under it, lines waiting for it), which a Delete names first. Whether it left;
+    /// refused, it says why.
+    func takeTaskOutOfPlan(_ workspaceID: String, inSpace spaceID: String) -> Bool {
+        guard let store = planStore(ofSpace: spaceID) else {
+            showTransientHint(Self.dayPlanIsOff)
+            return false
+        }
+        do {
+            try updatePlanShown(store, inSpace: spaceID) { plan in
+                guard let line = plan.line(ofWorkspace: workspaceID) else { return }
+                guard let taken = plan.removal(of: line.id) else { return }
+                if let why = Self.keepsLine(taken) { throw Plan.Problem("“\(line.title)” stays in the plan: \(why).") }
+                try plan.remove(line.id, by: .user)
+            }
+            return true
+        } catch {
+            showTransientHint(String(describing: error))
+            return false
+        }
+    }
+
+    /// Why a task's line can't leave the plan with a drag: what would go with it, which only a Delete takes.
+    static func keepsLine(_ taken: (under: [Plan.Line], proposals: [Plan.Proposal], waiting: [Plan.Line])) -> String? {
+        if !taken.under.isEmpty {
+            let steps = taken.under.allSatisfy { $0.kind == .step }
+            return taken.under.count == 1 ? (steps ? "it has a step" : "a line sits under it") : "it holds \(taken.under.count) \(steps ? "steps" : "lines")"
+        }
+        if !taken.proposals.isEmpty { return "the Lead proposed lines under it" }
+        guard let first = taken.waiting.first else { return nil }
+        return taken.waiting.count == 1 ? "“\(first.title)” waits for it" : "\(taken.waiting.count) lines wait for it"
     }
 
     /// The user deletes a line with what is under it. When it takes more than the line (the lines under it, the

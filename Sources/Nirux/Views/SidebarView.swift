@@ -201,6 +201,8 @@ final class SidebarView: NSView {
     var onDeletePlanLine: ((String) -> Void)?
     /// A line, or a task's row, dropped in another place of the plan: right after the line given there, or first.
     var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
+    /// A task's row dropped among the tasks the plan doesn't hold: its line leaves the plan.
+    var onTaskLeavesPlan: ((String) -> Bool)?
     /// Features the user folded, kept until the app quits.
     var foldedFeatures: Set<String> = []
     var doneYesterday: [Plan.DayLine] = []
@@ -220,8 +222,8 @@ final class SidebarView: NSView {
         showsDoneYesterday.toggle()
         renderNow()
     }
-    /// Tasks whose rows sit in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
-    var inFeatureIDs: Set<String> = []
+    /// Tasks whose rows sit in the Plan section: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
+    var inPlanIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
     /// The workspace each row of the last build stands for, by the index
     /// its hit area carries: `lastInfos` is already the next build's when
@@ -294,8 +296,12 @@ final class SidebarView: NSView {
     var planDrag: SidebarPlanDrag?
     /// Updates and rebuilds wait while a row drags: its drop is measured on the rows as built.
     var isDraggingRow: Bool { workspaceDrag != nil || planDrag != nil }
-    /// The rows of Tasks as last built, top down, with their frames: what a drag in the day plan measures.
+    /// The rows of Plan and of Tasks as last built, top down, with their frames: what a drag in the day plan measures.
+    var builtPlanRows: [(row: PlanRow, frame: NSRect)] = []
     var builtTaskRows: [(row: PlanRow, frame: NSRect)] = []
+    /// Where the Plan section's rows and Tasks' start, as last built: what goes first there.
+    var planTop: CGFloat = 0
+    var tasksTop: CGFloat = 0
     var builtLeadLines: [(id: String, frame: NSRect)] = []
     var dragGhostView: NSView?
     var dragDimView: NSView?
@@ -336,6 +342,7 @@ final class SidebarView: NSView {
     var approvalButtonArming: [String: SidebarApprovalButtonArming] = [:]
     var spacePickerHoverView: NSView?
     var newTaskButton: SidebarBadgeView?
+    var planAddButton: SidebarBadgeView?
     var archivedRowHoverView: NSView?
     var boardRowHoverView: NSView?
     var historyRowHoverView: NSView?
@@ -674,7 +681,7 @@ final class SidebarView: NSView {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
     }
 
-    /// The space's Lead, above the Tasks header (docs/design/spaces.md).
+    /// The space's Lead, above the Plan and Tasks headers (docs/design/spaces.md).
     var leadInfos: [WorkspaceInfo] {
         displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }
@@ -784,7 +791,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
@@ -853,6 +860,8 @@ final class SidebarView: NSView {
             showSpacePicker()
         case .newTask:
             newTaskPressed()
+        case .planAdd:
+            addToPlanPressed()
         case .archivedToggle:
             toggleInactiveSection()
         case .doneYesterday:
@@ -1133,8 +1142,8 @@ final class SidebarView: NSView {
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart, .planCheck, .planCompose,
-                 .planLine:
+            case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart,
+                 .planCheck, .planCompose, .planLine:
                 continue
             }
         }

@@ -2,23 +2,24 @@ import AppKit
 
 // MARK: - The day plan (docs/design/plan.md)
 
-/// While the space's day plan is on, the Tasks section lists each feature with its lines (its tasks' rows nested
-/// under it, its to-dos and Lead lines), then the tasks in no feature as before, then the loose to-dos; the Lead's
-/// own lines go under its row. The user writes in it (SidebarView+PlanWriting).
+/// While the space's day plan is on, the Plan section lists the plan in its own order (each feature with its lines and
+/// its tasks' rows nested under it, the to-dos, planned sessions and tasks outside any feature), then Tasks lists the
+/// tasks the plan doesn't hold, as before; the Lead's own lines go under its row. The user writes in it
+/// (SidebarView+PlanWriting).
 extension SidebarView {
     enum PlanRow: Equatable {
         case workspace(WorkspaceInfo)
         case plan(SidebarPlanRowRenderer.Row)
-        /// The field a line is written in, at the end of its feature or of Tasks.
+        /// The field a line is written in, at the end of its feature or of the plan.
         case composer(PlanComposer, inFeature: Bool)
     }
 
-    /// `activeInfos` as rows, the Lead's lines for under its row (`leadRow`, else they end Tasks), and the tasks
-    /// listed in a feature; without a plan, the rows as they always were.
-    func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>) {
-        guard let plan else { return (activeInfos.map(PlanRow.workspace), [], []) }
-        let (listing, families) = planListing(plan, activeInfos)
-        let inFeature = Set(listing.entries.compactMap { if case .task(let id, true) = $0 { id } else { nil } })
+    /// `activeInfos` as the Plan section's rows and the Tasks section's, the Lead's lines for under its row
+    /// (`leadRow`, else they keep their place in the plan), and the tasks the plan holds; without a plan, the rows as
+    /// they always were.
+    func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
+        guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
+        let (listing, families) = planListing(plan, activeInfos, leadLinesApart: leadRow)
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
@@ -60,18 +61,18 @@ extension SidebarView {
             rows += entryRows(entry)
             if let feature { featureEnds[feature] = rows.count }
         }
-        // The island lists the open ones; a checked line stays until the morning.
-        let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.line($0, isNested: false)) }
-        if !leadRow { rows += leadLines }
         if let composer = shownComposer {
             let end = composer.featureID.flatMap { featureEnds[$0] }
             rows.insert(.composer(composer, inFeature: end != nil), at: end ?? rows.endIndex)
         }
-        return (rows, leadRow ? leadLines : [], inFeature)
+        // The island lists the open ones; a checked line stays until the morning.
+        let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
+        let others = listing.otherTasks.flatMap { families[$0] ?? [] }.map(PlanRow.workspace)
+        return (rows, others, leadLines, Set(families.keys).subtracting(listing.otherTasks))
     }
 
-    /// How Tasks lists `activeInfos` with the plan, and each listed task's rows: its own, then its sub-tasks'.
-    func planListing(_ plan: Plan, _ activeInfos: [WorkspaceInfo]) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
+    /// How the plan and Tasks list `activeInfos`, and each listed task's rows: its own, then its sub-tasks'.
+    func planListing(_ plan: Plan, _ activeInfos: [WorkspaceInfo], leadLinesApart: Bool) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
         var families: [String: [WorkspaceInfo]] = [:]
         var order: [String] = []
         for info in activeInfos {
@@ -84,7 +85,7 @@ extension SidebarView {
         }
         // A fold keeps a task asking the user or on screen, with its sub-tasks, as the Archived fold does.
         let shown = Set(order.filter { families[$0]?.contains { $0.asksUser || $0.isActive } == true })
-        return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown), families)
+        return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown, leadLinesApart: leadLinesApart), families)
     }
 
     /// Each task's steps, from one walk of the plan.

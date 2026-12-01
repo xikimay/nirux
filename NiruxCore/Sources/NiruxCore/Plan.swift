@@ -124,6 +124,11 @@ public struct Plan: Codable, Hashable, Sendable {
         lines.flattened.first { $0.workspaceID == workspaceID }
     }
 
+    /// The lines from the top of the plan down to the line, the line last.
+    public func lineage(of id: String) -> [Line]? {
+        lines.path(to: id).map { path in path.indices.map { lines[path: Array(path[...$0])] } }
+    }
+
     /// Planned sessions whose `after` line is checked: theirs to start now.
     public var released: [Line] {
         let all = lines.flattened

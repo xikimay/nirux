@@ -461,6 +461,8 @@ enum SidebarHitRegion {
     case spacePicker
     /// The "+" of the Tasks header.
     case newTask
+    /// The "+" of the Plan header: a to-do or a feature.
+    case planAdd
     /// The Archived row: folds and unfolds the archived list.
     case archivedToggle
     /// The Board row, under the space's header: opens or brings up the
@@ -566,6 +568,7 @@ enum SidebarHoverTarget: Hashable {
     /// A feature's row: its "+" shows, lit with the pointer on it.
     case feature(String, onPlus: Bool)
     case newTask
+    case planAdd
     case archivedToggle
     case board
     case history
@@ -578,7 +581,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .archivedToggle, .board, .history: return nil
+        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .board, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }

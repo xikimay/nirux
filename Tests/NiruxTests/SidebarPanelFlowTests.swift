@@ -997,7 +997,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// What the user writes in the sidebar goes into the space's plan as theirs: a to-do at the end of Tasks or of a
+    /// What the user writes in the sidebar goes into the space's plan as theirs: a to-do at the end of the plan or of a
     /// feature, a step of the line above (theirs under a to-do), a feature; nothing above to nest under is refused; a
     /// check toggles. While the field has the keyboard, the terminal doesn't take the keys.
     func testWhatTheUserWritesGoesIntoThePlan() throws {
@@ -1073,7 +1073,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
     }
 
     /// A row dropped in another place moves in the plan, and the sidebar shows it at once: a to-do into a feature after
-    /// a line, a task with no line into a feature with a line made for it, then out again.
+    /// a line, a task with no line into a feature with a line made for it, out of the feature, then out of the plan.
     func testADroppedLineOrTaskMovesInThePlan() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1097,6 +1097,16 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(line.origin.by, .user)
             shell.movePlanItem(.task(workspaceID: task.id), to: .top, after: nil, inSpace: space)
             XCTAssertEqual(store.load().plan.lines.first?.id, line.id, "out of the feature")
+
+            // Dropped among the tasks, it leaves the plan, unless its line holds steps.
+            try store.update { try $0.add(Plan.Line(id: "step", kind: .step, title: "Read the trace", by: .user, at: 1), to: .under(line.id)) }
+            XCTAssertFalse(shell.takeTaskOutOfPlan(task.id, inSpace: space))
+            XCTAssertEqual(shell.quickSwitch.hint?.text, "“\(line.title)” stays in the plan: it has a step.")
+            XCTAssertNotNil(store.load().plan.line("step"))
+            try store.update { try $0.remove("step", by: .user) }
+            XCTAssertTrue(shell.takeTaskOutOfPlan(task.id, inSpace: space))
+            XCTAssertNil(store.load().plan.line(ofWorkspace: task.id))
+            XCTAssertNil(shell.sidebar.plan?.line(ofWorkspace: task.id), "shown at once")
         }
     }
 
