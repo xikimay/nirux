@@ -65,7 +65,7 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(try store.history().map(\.title), ["Review PDF"])
     }
 
-    func testDoneYesterdayUnfoldsAtTheEndOfTasksWithTheFeatureAndSteps() throws {
+    func testDoneYesterdayUnfoldsAtTheEndOfThePlanWithTheFeatureAndSteps() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         let day = Plan.Day(at: Date())
@@ -104,28 +104,28 @@ final class SidebarPlanTests: XCTestCase {
             .map { ($0.stringValue, $0.frame.minX) }
     }
 
-    /// With the day plan on, "+" offers New Task, New To-Do and New Feature; off, it is New Task as before.
-    func testThePlusOffersATaskAToDoOrAFeatureWithTheDayPlan() throws {
+    /// With the day plan on, the Plan header's "+" offers New To-Do and New Feature, and Tasks' "+" stays New Task.
+    func testThePlansPlusOffersAToDoOrAFeatureAndTasksPlusANewTask() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
         var tasks = 0
         sidebar.onNewWorkspace = { tasks += 1 }
         sidebar.update(profiles: [], workspaces: rows)
-        sidebar.newTaskPressed()
-        XCTAssertEqual(tasks, 1, "no day plan: New Task at once")
+        XCTAssertNil(sidebar.planAddButton, "no Plan section without the day plan")
         sidebar.plan = try plan()
-        let menu = sidebar.newTaskMenu()
-        XCTAssertEqual(menu.items.map(\.title), ["New Task…", "New To-Do", "New Feature"])
-        XCTAssertEqual(menu.items.first?.keyEquivalent, "n")
-        menu.performActionForItem(at: 0)
-        XCTAssertEqual(tasks, 2)
-        menu.performActionForItem(at: 2)
-        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertTrue(try XCTUnwrap(sidebar.newTaskButton).accessibilityPerformPress())
+        XCTAssertEqual(tasks, 1, "New Task at once")
+        XCTAssertTrue(sidebar.hitAreas.contains { if case .planAdd = $0.region { true } else { false } })
+        let menu = sidebar.addToPlanMenu()
+        XCTAssertEqual(menu.items.map(\.title), ["New To-Do", "New Feature"])
         menu.performActionForItem(at: 1)
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        menu.performActionForItem(at: 0)
         XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo))
     }
 
-    /// The field, at the end of Tasks: Return adds a to-do and stays for the next one, Tab makes the next a step of the
+    /// The field, at the end of the plan: Return adds a to-do and stays for the next one, Tab makes the next a step of the
     /// line above and Shift-Tab a to-do again; a refused line keeps its text, through another "+" too; a new feature
     /// takes the next to-do; an empty Return or Escape ends, with the keyboard back where the user types.
     func testTheFieldAddsToDosAndStepsThenEnds() throws {
@@ -147,7 +147,7 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
         XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
         let toDo = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Reply to the printer" })
-        XCTAssertLessThan(sidebar.planField.frame.maxY, toDo.frame.minY, "under the loose to-do, at the end of Tasks")
+        XCTAssertLessThan(sidebar.planField.frame.maxY, toDo.frame.minY, "under the loose to-do, at the end of the plan")
         let topX = sidebar.planField.frame.minX
         sidebar.planField.stringValue = "Call the printer"
         press(#selector(NSResponder.insertNewline(_:)))
@@ -272,12 +272,12 @@ final class SidebarPlanTests: XCTestCase {
         try plan.remove("f2", by: .user)
         sidebar.plan = plan
         sidebar.update(profiles: [space("a")], workspaces: rows)
-        XCTAssertNil(sidebar.shownComposer?.featureID, "its feature went: at the end of Tasks")
+        XCTAssertNil(sidebar.shownComposer?.featureID, "its feature went: at the end of the plan")
         XCTAssertTrue(sidebar.planField.superview === sidebar.contentDocumentView)
     }
 
     /// Tab takes the nearest row above the field that has a line: a sub-task with none gives its task's. Without a Lead
-    /// row, the Lead's lines end Tasks, and the field comes after them.
+    /// row, the Lead's lines keep their place in the plan, and the field comes after them.
     func testTabTakesTheNearestRowWithALineAfterTheLeadsLines() throws {
         var plan = Plan()
         try plan.add(Plan.Line(id: "f1", kind: .feature, title: "Export PDF", by: .user, at: 1), to: .top)
@@ -453,23 +453,38 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(NiruxShellView.removalText(taken), "The Lead's proposal under it goes too. “Print the flyers” waits for it: then for your Start instead.")
     }
 
-    /// A dragged line can go first or after any block of a feature or of the loose lines, a task first or after any
-    /// block of a feature or of the tasks; where it already is isn't offered.
-    func testADraggedLineOrTaskIsOfferedEveryOtherPlace() throws {
+    /// A dragged line can go first or after any block of a feature or of the plan's own lines, a feature among the
+    /// plan's own lines only, a task there too or among the tasks; where it already is isn't offered.
+    func testADraggedLineFeatureOrTaskIsOfferedEveryOtherPlace() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         let plan = try plan()
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
-        let places = { (item: SidebarPlanDrag.Item) in
-            SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines).drops.map { "\($0.place) \($0.after ?? "first")" }
+        let measured = { (item: SidebarPlanDrag.Item) in
+            SidebarPlanDrop.drops(
+                for: item, plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows, tasksTop: sidebar.tasksTop,
+                in: plan, underLead: sidebar.builtLeadLines
+            )
         }
-        XCTAssertEqual(places(.line("t1")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1"], "its own place has no other slot")
-        XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "feature(\"f1\") first", "top first", "top t1"])
-        XCTAssertEqual(places(.task(workspaceID: "checkout")), ["feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"])
-        let drops = SidebarPlanDrop.drops(for: .line("t1"), among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines)
-        XCTAssertEqual(drops.drops.map(\.y), drops.drops.map(\.y).sorted(by: >), "top down")
-        XCTAssertGreaterThan(drops.drops[0].x, SidebarExpandedMetrics.workspaceInsetX, "in a feature: indented")
+        let places = { (item: SidebarPlanDrag.Item) in Set(measured(item).drops.map { "\($0.place) \($0.after ?? "first")" }) }
+        XCTAssertEqual(places(.line("t1")), ["top first", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1"], "its own place has no other slot")
+        XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "top first", "feature(\"f1\") first", "top f1"])
+        XCTAssertEqual(places(.line("f1")), ["top t1"], "a feature goes among the plan's own lines")
+        XCTAssertEqual(places(.task(workspaceID: "checkout")), [
+            "top first", "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
+        ])
+        XCTAssertEqual(places(.task(workspaceID: "export")), [
+            "top first", "top f1", "top t1", "feature(\"f1\") l1", "tasks first", "tasks checkout", "tasks last"
+        ])
+        let drops = measured(.task(workspaceID: "checkout")).drops
+        XCTAssertEqual(drops.map(\.y), drops.map(\.y).sorted(by: >), "top down")
+        let inFeature = try XCTUnwrap(drops.first { $0.place == .feature("f1") })
+        XCTAssertGreaterThan(inFeature.x, SidebarExpandedMetrics.workspaceInsetX, "in a feature: indented")
+        let tasks = try XCTUnwrap(drops.first { $0.place == .tasks })
+        XCTAssertLessThan(tasks.y, try XCTUnwrap(drops.first { $0.place == .top && $0.after == "t1" }).y, "under the plan")
+        let feature = sidebar.builtPlanRows.prefix(4).map(\.frame).reduce(NSRect.null) { $0.union($1) }
+        XCTAssertEqual(measured(.line("f1")).frame, feature, "a feature drags with its lines and tasks")
     }
 
     /// Dragged and dropped, a line moves where the drop line showed, a task's row into a feature and back out among the
@@ -490,10 +505,9 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.layoutSubtreeIfNeeded()
         sidebar.rowPressHolds = { _ in true }
         var moves: [String] = []
-        var moved = true
         sidebar.onMovePlanItem = { item, place, after in
             moves.append("\(item) \(place) \(after ?? "first")")
-            return moved
+            return true
         }
         var reordered: [[Int]] = []
         sidebar.onWorkspaceReordered = { reordered.append([$0, $1]) }
@@ -518,31 +532,54 @@ final class SidebarPlanTests: XCTestCase {
             NSApp.postEvent(try event(.leftMouseUp, at: to), atStart: false)
             sidebar.mouseDown(with: try event(.leftMouseDown, at: from))
         }
-        let drops = { (item: SidebarPlanDrag.Item) in SidebarPlanDrop.drops(for: item, among: sidebar.builtTaskRows, plan: plan, underLead: sidebar.builtLeadLines).drops }
+        var left: [String] = []
+        var leaves = true
+        sidebar.onTaskLeavesPlan = {
+            left.append($0)
+            return leaves
+        }
+        let drops = { (item: SidebarPlanDrag.Item) in
+            SidebarPlanDrop.drops(
+                for: item, plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows, tasksTop: sidebar.tasksTop,
+                in: plan, underLead: sidebar.builtLeadLines
+            ).drops
+        }
         let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
         try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: afterRenders.y)
         XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
         XCTAssertNil(sidebar.planDrag)
 
-        let first = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first)
+        let first = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first { $0.place == .feature("f1") })
         try drag({ if case .workspace(1) = $0 { true } else { false } }, to: first.y)
         XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") under(\"f1\") first")
+        let afterToDo = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first { $0.place == .top && $0.after == "t1" })
+        try drag({ if case .workspace(1) = $0 { true } else { false } }, to: afterToDo.y)
+        XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") top t1", "into the plan, after the to-do")
         try drag({ if case .workspace(1) = $0 { true } else { false } }, to: nil)
         XCTAssertEqual(clicked, [1], "a press that doesn't drag clicks the task")
         let checkout = try XCTUnwrap(sidebar.hitAreas.first { if case .workspace(1) = $0.region { true } else { false } }).frame
         try drag({ if case .workspace(1) = $0 { true } else { false } }, to: checkout.midY - 3)
-        XCTAssertEqual(moves.count, 2, "let go over its own row: it stays")
+        XCTAssertEqual(moves.count, 3, "let go over its own row: it stays")
         XCTAssertEqual(clicked, [1])
 
-        // Export is in the feature: dropped first among the tasks, left of the feature's indent, it leaves it.
+        // Export is in the plan: dropped first among the tasks, it leaves it.
         let out = try XCTUnwrap(drops(.task(workspaceID: "export")).first { $0.place == .tasks && $0.after == nil })
-        let left = SidebarExpandedMetrics.workspaceInsetX + 2
-        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y, x: left)
-        XCTAssertEqual(moves.last, "task(workspaceID: \"export\") top first")
+        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y)
+        XCTAssertEqual(left, ["export"])
         XCTAssertEqual(reordered, [[2, 0]], "first among the tasks")
-        moved = false
-        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y, x: left)
+        leaves = false
+        try drag({ if case .workspace(2) = $0 { true } else { false } }, to: out.y)
         XCTAssertEqual(reordered.count, 1, "its line couldn't leave: no reorder either")
+        XCTAssertEqual(moves.count, 3, "nor a move")
+
+        // A feature drags among the plan's own lines; pressed without a drag, it folds.
+        let afterReply = try XCTUnwrap(drops(.line("f1")).first { $0.after == "t1" })
+        try drag({ if case .featureFold("f1") = $0 { true } else { false } }, to: afterReply.y)
+        XCTAssertEqual(moves.last, "line(\"f1\") top t1")
+        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"))
+        try drag({ if case .featureFold("f1") = $0 { true } else { false } }, to: nil)
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        sidebar.toggleFeature("f1")
 
         var ordered = plan
         try ordered.add(.init(id: "between", kind: .todo, title: "Choose paper", by: .user, at: 1), to: .top)
@@ -681,12 +718,13 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.plan = try plan()
         sidebar.update(profiles: [], workspaces: rows)
         let shown = labels(sidebar)
-        let order = ["Lead", "Run the noon train", "Tasks", "Export PDF", "Export", "Check the renders", "Checkout", "Reply to the printer"]
+        let order = ["Lead", "Run the noon train", "Plan", "Export PDF", "Export", "Check the renders", "Reply to the printer", "Tasks", "Checkout", "Last"]
         XCTAssertEqual(shown.map(\.text).filter(order.contains), order)
         let x = { (text: String) in shown.first { $0.text == text }?.x ?? 0 }
         XCTAssertEqual(x("Export") - x("Checkout"), SidebarExpandedMetrics.nestIndent, "the feature's task sits under it")
         XCTAssertEqual(x("Fonts") - x("Checkout"), SidebarExpandedMetrics.nestIndent * 2, "and its sub-task under that")
-        XCTAssertTrue(sidebar.inFeatureIDs == ["export"], "it doesn't drag")
+        XCTAssertEqual(x("Run the noon train") - x("Lead"), SidebarExpandedMetrics.nestIndent, "the Lead's line under its row")
+        XCTAssertTrue(sidebar.inPlanIDs == ["export"], "it doesn't drag among the tasks")
         // Checkout dropped below Last, the last of the tasks that drag, lands below it in the store too: past Export.
         XCTAssertEqual(sidebar.storePosition(1, draggedID: "checkout"), 2)
 

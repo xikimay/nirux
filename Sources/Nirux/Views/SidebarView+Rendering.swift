@@ -29,11 +29,10 @@ extension SidebarView {
             return
         }
 
-        // The space's Lead goes above the Tasks header (docs/design/spaces.md).
+        // The space's Lead goes above the Plan and Tasks headers (docs/design/spaces.md).
         let leadInfos = self.leadInfos
-        let rows = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
-        inFeatureIDs = rows.inFeature
-        let planned = (tasks: rows.tasks, lead: rows.lead)
+        let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
+        inPlanIDs = planned.inPlan
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
         let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
@@ -67,17 +66,26 @@ extension SidebarView {
         if !leadInfos.isEmpty {
             let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
             builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
-                guard case .plan(.line(let line, _)) = row else { return nil }
+                guard case .plan(.leadLine(let line)) = row else { return nil }
                 return (line.id, frame)
             }
             yOffset = lead.bottomY + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
         }
-        yOffset = buildTasksHeader(top: yOffset)
-        if let catchUp {
+        if plan != nil {
+            yOffset = buildSectionHeader(.plan, top: yOffset)
+            if let catchUp { yOffset = buildCatchUpCard(catchUp, top: yOffset) }
+            planTop = yOffset
+            let rows = buildPlanRows(planned.plan, yOffset: yOffset)
+            builtPlanRows = Array(zip(planned.plan, rows.frames))
+            yOffset = buildDoneYesterday(top: rows.bottomY) + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
+        }
+        yOffset = buildSectionHeader(.tasks, top: yOffset)
+        if plan == nil, let catchUp {
             yOffset = buildCatchUpCard(catchUp, top: yOffset)
         }
+        tasksTop = yOffset
         let tasks = buildPlanRows(planned.tasks, yOffset: yOffset)
-        yOffset = buildDoneYesterday(top: tasks.bottomY)
+        yOffset = tasks.bottomY
         builtTaskRows = Array(zip(planned.tasks, tasks.frames))
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
@@ -213,12 +221,15 @@ extension SidebarView {
     /// `archivedHeight`: the archived list's (`archivedListHeight`), nil
     /// without an Archived row.
     private func expandedContentHeight(
-        hasPicker: Bool, leadInfos: [WorkspaceInfo], planned: (tasks: [PlanRow], lead: [PlanRow]), archivedHeight: CGFloat?,
-        onboardingHeight: CGFloat?, width: CGFloat
+        hasPicker: Bool, leadInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>),
+        archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         var height = Metrics.topPadding + Metrics.tasksHeaderHeight
             + planRowsHeight(planned.tasks, width: width)
+        if plan != nil {
+            height += Metrics.tasksHeaderHeight + planRowsHeight(planned.plan, width: width) - Metrics.workspaceGap + Metrics.leadGap
+        }
         if !leadInfos.isEmpty {
             height += Metrics.groupHeight(for: leadInfos, sidebarWidth: width) + planRowsHeight(planned.lead, width: width)
                 - Metrics.workspaceGap + Metrics.leadGap
@@ -251,6 +262,7 @@ extension SidebarView {
         expandedViews.forEach { $0.removeFromSuperview() }
         expandedViews.removeAll()
         builtLeadLines.removeAll()
+        builtPlanRows.removeAll()
         featurePlusViews.removeAll()
         // The field stays while it shows: its keyboard with it.
         if shownComposer == nil { planField.removeFromSuperview() }
@@ -261,6 +273,7 @@ extension SidebarView {
         approvalButtonViews.removeAll()
         spacePickerHoverView = nil
         newTaskButton = nil
+        planAddButton = nil
         archivedRowHoverView = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
@@ -385,14 +398,16 @@ extension SidebarView {
         NSColor.niruxColor(hex: hex) ?? Theme.Color.accent
     }
 
-    // MARK: - Tasks
+    // MARK: - Plan and Tasks
 
-    /// "Tasks", and "+" for a new one, under the Lead's row.
-    private func buildTasksHeader(top: CGFloat) -> CGFloat {
+    enum Section { case plan, tasks }
+
+    /// "Plan" with its "+" for a to-do or a feature, or "Tasks" with its "+" for a new task, under the Lead's row.
+    private func buildSectionHeader(_ section: Section, top: CGFloat) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         let rowY = top - Metrics.tasksHeaderHeight
         let x = Metrics.workspaceInsetX + Metrics.cardPaddingX
-        let label = textLabel("Tasks", font: Theme.Font.captionEmphasized, color: Theme.Color.textTertiary)
+        let label = textLabel(section == .plan ? "Plan" : "Tasks", font: Theme.Font.captionEmphasized, color: Theme.Color.textTertiary)
         let labelHeight = ceil(label.fittingSize.height)
         label.frame = NSRect(x: x, y: rowY + (Metrics.tasksHeaderHeight - labelHeight) / 2, width: 120, height: labelHeight)
         label.setAccessibilityRole(.staticText)
@@ -408,19 +423,33 @@ extension SidebarView {
         button.hoverTextColor = Theme.Color.textPrimary
         button.hoverFillColor = Theme.Color.fillPressed
         button.frame = buttonFrame
-        button.toolTip = "\(Self.newTaskTitle) (\(NiruxShortcuts.newWorkspaceDisplay))"
         button.setAccessibilityElement(true)
         button.setAccessibilityRole(.button)
-        button.setAccessibilityLabel(Self.newTaskTitle)
-        button.onPress = { [weak self] in
-            self?.newTaskPressed()
-            return true
+        switch section {
+        case .plan:
+            button.toolTip = Self.addToPlanTitle
+            button.setAccessibilityLabel(Self.addToPlanTitle)
+            button.onPress = { [weak self] in
+                self?.addToPlanPressed()
+                return true
+            }
+            planAddButton = button
+        case .tasks:
+            button.toolTip = "\(Self.newTaskTitle) (\(NiruxShortcuts.newWorkspaceDisplay))"
+            button.setAccessibilityLabel(Self.newTaskTitle)
+            button.onPress = { [weak self] in
+                self?.newTaskPressed()
+                return true
+            }
+            newTaskButton = button
         }
         addExpandedView(button)
-        newTaskButton = button
-        hitAreas.append(SidebarHitArea(frame: buttonFrame.insetBy(dx: -4, dy: -3), region: .newTask))
+        hitAreas.append(SidebarHitArea(frame: buttonFrame.insetBy(dx: -4, dy: -3), region: section == .plan ? .planAdd : .newTask))
         return rowY
     }
+
+    /// What the Plan header's "+" offers.
+    static let addToPlanTitle = "Add to the Plan"
 
     /// The catch-up card under the Tasks header, in the flow: the rows
     /// start under it.

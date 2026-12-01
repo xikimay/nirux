@@ -9,6 +9,8 @@ struct SidebarPlanRowRenderer {
         /// `forUser`: its unchecked to-dos and tasks asking the user; `waits`: one of those tasks.
         case feature(Plan.Line, isFolded: Bool, forUser: Int, waits: Bool)
         case line(Plan.Line, isNested: Bool)
+        /// A Lead line under the Lead's row.
+        case leadLine(Plan.Line)
         case completed(Plan.DayLine)
         /// `after`: the title of the line it waits for, while unchecked.
         case planned(Plan.Line, isNested: Bool, after: String?)
@@ -37,7 +39,7 @@ struct SidebarPlanRowRenderer {
         switch row {
         case .feature: featureHeight
         case .completed(let entry): lineHeight + CGFloat(steps(of: entry.line).count) * stepHeight
-        case .line(let line, _): lineHeight + CGFloat(steps(of: line).count) * stepHeight
+        case .line(let line, _), .leadLine(let line): lineHeight + CGFloat(steps(of: line).count) * stepHeight
         case .planned(let line, _, _): plannedHeight + CGFloat(steps(of: line).count) * stepHeight
         }
     }
@@ -51,7 +53,8 @@ struct SidebarPlanRowRenderer {
         switch row {
         case .feature(let feature, let isFolded, let forUser, let waits): renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits)
         case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
-        case .line(let line, let isNested): renderLine(line, isNested: isNested)
+        case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: isNested)
+        case .leadLine(let line): renderLine(line, isNested: true)
         case .planned(let line, let isNested, let after): renderPlanned(line, isNested: isNested, after: after)
         }
     }
@@ -112,7 +115,8 @@ struct SidebarPlanRowRenderer {
         return (views, [plusArea, SidebarHitArea(frame: frame, region: .featureFold(feature.id))], rowY, plus)
     }
 
-    private func renderLine(_ line: Plan.Line, isNested: Bool, completed: Plan.DayLine? = nil) -> Built {
+    /// `namesLead`: a Lead line among other kinds of lines says whose it is.
+    private func renderLine(_ line: Plan.Line, isNested: Bool, namesLead: Bool = false, completed: Plan.DayLine? = nil) -> Built {
         let rowY = top - Self.lineHeight
         let indent = isNested ? Metrics.nestIndent : 0
         var views: [NSView] = []
@@ -126,7 +130,9 @@ struct SidebarPlanRowRenderer {
             hitAreas.append(check.area)
         }
         var right = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
-        if completed == nil, let chip = chip(for: line, isNested: isNested) {
+        if namesLead, line.kind == .lead {
+            let chip = SidebarBadgeView(text: "Lead", textColor: Theme.Color.accent, fillColor: Theme.Color.tint(Theme.Color.accent, 0.16), font: Theme.Font.caption)
+            chip.cornerRadius = Theme.Radius.card
             let width = ceil(chip.fittingWidth)
             chip.frame = NSRect(x: right - width, y: rowY + (Self.lineHeight - 16) / 2, width: width, height: 16)
             views.append(chip)
@@ -222,18 +228,6 @@ struct SidebarPlanRowRenderer {
     /// A line's row, under its buttons: its right-click menu.
     private func lineArea(_ line: Plan.Line, y: CGFloat, height: CGFloat) -> SidebarHitArea {
         SidebarHitArea(frame: NSRect(x: Metrics.workspaceInsetX, y: y, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: height), region: .planLine(line.id))
-    }
-
-    private func chip(for line: Plan.Line, isNested: Bool) -> SidebarBadgeView? {
-        let (text, color): (String, NSColor)
-        switch line.kind {
-        case .todo where !line.isChecked: (text, color) = ("you", Theme.Color.textSecondary)
-        case .lead where isNested: (text, color) = ("Lead", Theme.Color.accent)
-        default: return nil
-        }
-        let chip = SidebarBadgeView(text: text, textColor: color, fillColor: Theme.Color.tint(color, 0.16), font: Theme.Font.caption)
-        chip.cornerRadius = Theme.Radius.card
-        return chip
     }
 
     /// "Added by the Lead · 10:31 · Slack: a mention at 08:12".

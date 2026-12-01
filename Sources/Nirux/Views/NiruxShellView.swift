@@ -501,6 +501,10 @@ final class NiruxShellView: NSView {
             guard let self else { return false }
             return movePlanItem(item, to: place, after: after, inSpace: activeProfileID)
         }
+        sidebar.onTaskLeavesPlan = { [weak self] workspaceID in
+            guard let self else { return false }
+            return takeTaskOutOfPlan(workspaceID, inSpace: activeProfileID)
+        }
         sidebar.onShowArchived = { [weak self] in self?.showArchivedTasks() }
         sidebar.onOpenBoard = { [weak self] in self?.openProjectBoard() }
         sidebar.onShowHistory = { [weak self] in self?.showSessionHistory() }

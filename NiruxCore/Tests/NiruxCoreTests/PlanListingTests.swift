@@ -3,7 +3,7 @@ import NiruxCore
 import Testing
 
 struct PlanListingTests {
-    @Test func featuresComeFirstWithTheirLinesThenTheOtherTasksInTheirOrderThenLooseLines() throws {
+    @Test func thePlanListsInItsOwnOrderThenTheOtherTasksInTheirs() throws {
         var plan = Plan()
         var count = 0
         let make = { () -> String in count += 1; return "l\(count)" }
@@ -30,13 +30,34 @@ struct PlanListingTests {
             .feature(export, isFolded: false),
             .task(workspaceID: "pages", inFeature: true),
             .line(lead, inFeature: true),
-            .feature(pricing, isFolded: true),
-            .task(workspaceID: "other", inFeature: false),
-            .task(workspaceID: "fix", inFeature: false),
             .line(todo, inFeature: false),
-            .line(fonts, inFeature: false)
+            .line(fonts, inFeature: false),
+            .feature(pricing, isFolded: true),
+            .task(workspaceID: "fix", inFeature: false)
         ])
+        #expect(listing.otherTasks == ["other"], "grid stays in its folded feature")
         #expect(listing.leadLines.map(\.title) == ["Run the noon train"])
+        let noLeadRow = plan.listing(tasks: ["other", "fix", "grid", "pages"], folded: [pricing.id], leadLinesApart: false)
+        #expect(noLeadRow.leadLines.isEmpty)
+        #expect(noLeadRow.entries[4] == .line(try #require(plan.line("l6")), inFeature: false), "in its place, after the to-do")
+    }
+
+    /// A planned session started outside any feature lights up in its place, and a task under a to-do lists after it.
+    @Test func aTaskOutsideAnyFeatureTakesItsLinesPlace() throws {
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "a", kind: .todo, title: "Reply to Marc", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "b", kind: .session, title: "Release notes", by: .lead, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "c", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "d", kind: .session, title: "Quote", by: .lead, at: 1, workspaceID: "quote"), to: .under("c"))
+        try plan.link("b", toWorkspace: "notes", by: .nirux)
+        let listing = plan.listing(tasks: ["checkout", "quote", "notes"], folded: [])
+        #expect(listing.entries == [
+            .line(try #require(plan.line("a")), inFeature: false),
+            .task(workspaceID: "notes", inFeature: false),
+            .line(try #require(plan.line("c")), inFeature: false),
+            .task(workspaceID: "quote", inFeature: false)
+        ])
+        #expect(listing.otherTasks == ["checkout"])
     }
 
     @Test func linesUnderLinesListWithTheirFeatureAndAFoldKeepsTheTasksShown() throws {
@@ -53,9 +74,10 @@ struct PlanListingTests {
         let open = plan.listing(tasks: ["embed", "other"], folded: [])
         #expect(open.entries == [
             .feature(feature, isFolded: false), .line(todo, inFeature: true), .task(workspaceID: "embed", inFeature: true),
-            .line(try #require(plan.line("p")), inFeature: true), .task(workspaceID: "other", inFeature: false),
-            .line(reply, inFeature: false), .line(try #require(plan.line("q")), inFeature: false)
+            .line(try #require(plan.line("p")), inFeature: true), .line(reply, inFeature: false),
+            .line(try #require(plan.line("q")), inFeature: false)
         ])
+        #expect(open.otherTasks == ["other"])
         let folded = plan.listing(tasks: ["embed", "other"], folded: ["f"], shown: ["embed"])
         #expect(folded.entries.prefix(2) == [.feature(feature, isFolded: true), .task(workspaceID: "embed", inFeature: true)])
     }

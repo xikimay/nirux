@@ -3,13 +3,13 @@ import AppKit
 // MARK: - Writing in the day plan (docs/design/plan.md)
 
 extension SidebarView {
-    /// A line being written into the plan: a to-do at the end of Tasks or of a feature, a step of the line above, or
+    /// A line being written into the plan: a to-do at the end of the plan or of a feature, a step of the line above, or
     /// a feature.
     struct PlanComposer: Hashable {
         enum Kind: Hashable { case toDo, feature }
 
         var kind: Kind
-        /// Nil: at the end of Tasks.
+        /// Nil: at the end of the plan.
         var featureID: String?
         /// The line it is a step of.
         var under: String?
@@ -20,26 +20,25 @@ extension SidebarView {
     /// What the field held: nothing, a line now in the plan, or a line Nirux refused, still in the field.
     enum Typed { case nothing, added(String), refused }
 
-    /// The "+" of the Tasks header: New Task, or with the day plan on, a menu of New Task, New To-Do and New Feature.
+    /// The "+" of the Tasks header.
     func newTaskPressed() {
-        guard plan != nil, let button = newTaskButton else {
-            onNewWorkspace?()
-            return
-        }
-        newTaskMenu().popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: button.frame.minY), in: contentDocumentView)
+        onNewWorkspace?()
     }
 
-    func newTaskMenu() -> NSMenu {
+    /// The "+" of the Plan header: a menu of New To-Do and New Feature.
+    func addToPlanPressed() {
+        guard let button = planAddButton else { return }
+        addToPlanMenu().popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: button.frame.minY), in: contentDocumentView)
+    }
+
+    func addToPlanMenu() -> NSMenu {
         let menu = NSMenu()
-        let task = menu.addItem(withTitle: "New Task…", action: #selector(newTaskFromMenu), keyEquivalent: "n")
-        task.keyEquivalentModifierMask = .command
         menu.addItem(withTitle: "New To-Do", action: #selector(newToDoFromMenu), keyEquivalent: "")
         menu.addItem(withTitle: "New Feature", action: #selector(newFeatureFromMenu), keyEquivalent: "")
         menu.items.forEach { $0.target = self }
         return menu
     }
 
-    @objc private func newTaskFromMenu() { onNewWorkspace?() }
     @objc private func newToDoFromMenu() { compose(PlanComposer(kind: .toDo)) }
     @objc private func newFeatureFromMenu() { compose(PlanComposer(kind: .feature)) }
 
@@ -64,7 +63,7 @@ extension SidebarView {
     var shownSpaceID: String? { lastProfiles.first(where: \.isActive)?.id }
 
     /// The composer the field shows: in the space on screen, the list open on its plan, at its place as the plan has
-    /// it now (a feature or a line that went leaves it at the end of Tasks, or a to-do).
+    /// it now (a feature or a line that went leaves it at the end of the plan, or a to-do).
     var shownComposer: PlanComposer? {
         guard isExpanded, let plan, var composer = planComposer, composer.spaceID == shownSpaceID else { return nil }
         if let id = composer.featureID, plan.line(id) == nil { composer.featureID = nil }
@@ -112,7 +111,7 @@ extension SidebarView {
     /// The line a step written in the field goes under: the nearest row above the field, in its place, that has one.
     func lineAbove() -> String? {
         guard let plan else { return nil }
-        let rows = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty).tasks
+        let rows = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty).plan
         guard let field = rows.firstIndex(where: { if case .composer = $0 { true } else { false } }),
               case .composer(_, let inFeature) = rows[field]
         else { return nil }
@@ -126,7 +125,7 @@ extension SidebarView {
                 guard info.inFeature == inFeature else { return nil }
                 // A sub-task with no line of its own: its task's, above it.
                 if let line = plan.line(ofWorkspace: info.id) { return line.id }
-            case .plan(.completed), .composer:
+            case .plan(.completed), .plan(.leadLine), .composer:
                 continue
             }
         }

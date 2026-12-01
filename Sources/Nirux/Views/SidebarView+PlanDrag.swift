@@ -6,6 +6,7 @@ import AppKit
 /// built: rebuilds wait while it is dragged.
 struct SidebarPlanDrag {
     enum Item: Equatable {
+        /// A feature, a to-do, a Lead line or a planned session.
         case line(String)
         case task(workspaceID: String)
     }
@@ -20,14 +21,14 @@ struct SidebarPlanDrag {
     var drop: SidebarPlanDrop?
 }
 
-/// Where a dragged line or task goes: after a block of its new place (a line with what is listed under it, a task with
-/// its sub-tasks), or first there.
+/// Where a dragged line or task goes: after a block of its new place (a line with what is listed under it, a feature
+/// with its lines, a task with its sub-tasks), or first there.
 struct SidebarPlanDrop: Equatable {
     enum Place: Equatable {
         case feature(String)
-        /// The loose lines, outside any feature.
+        /// The plan's own lines, features among them.
         case top
-        /// The tasks in no feature, in their own order.
+        /// The tasks the plan doesn't hold, in their own order.
         case tasks
     }
 
@@ -39,64 +40,73 @@ struct SidebarPlanDrop: Equatable {
     var x: CGFloat
 
     /// The drop nearest the pointer; between two at the same height (a feature's end, the place after it), the
-    /// pointer's side of the feature's indent. Nil over the dragged row and its own slots: it stays.
+    /// pointer's side of the feature's indent. Nil over the dragged row and its own slots: it stays, unless another
+    /// place's drop sits at its edge (the end of the feature right above it).
     static func nearest(_ drops: [SidebarPlanDrop], to point: NSPoint, staying frame: NSRect) -> SidebarPlanDrop? {
         let gap = SidebarExpandedMetrics.workspaceGap
-        guard point.y < frame.minY - gap || point.y > frame.maxY + gap else { return nil }
-        return drops.min { a, b in
+        let nearest = drops.min { a, b in
             let (da, db) = (abs(a.y - point.y), abs(b.y - point.y))
             guard abs(da - db) < 1 else { return da < db }
             return (point.x < a.x ? 1 : 0) < (point.x < b.x ? 1 : 0)
         }
+        guard point.y >= frame.minY - gap, point.y <= frame.maxY + gap else { return nearest }
+        let atEdge = (point.y > frame.maxY || point.y < frame.minY) && nearest.map { abs($0.y - point.y) <= gap } == true
+        return atEdge ? nearest : nil
     }
 
-    /// The places `item` can go among `rows` (Tasks as built, top down), its own left out, and the frame of what drags
-    /// with it.
+    /// One block of a place: what drags, or is dropped after, as one.
+    private struct Block {
+        var place: Place
+        var id: String
+        var frame: NSRect
+    }
+
+    /// The places `item` can go among the rows of the Plan section and of Tasks as built, top down, its own left out,
+    /// and the frame of what drags with it. `planTop` and `tasksTop`: where each section's rows start.
     static func drops(
-        for item: SidebarPlanDrag.Item, among rows: [(row: SidebarView.PlanRow, frame: NSRect)], plan: Plan,
+        for item: SidebarPlanDrag.Item, plan planRows: [(row: SidebarView.PlanRow, frame: NSRect)], planTop: CGFloat,
+        tasks taskRows: [(row: SidebarView.PlanRow, frame: NSRect)], tasksTop: CGFloat, in plan: Plan,
         underLead leadLines: [(id: String, frame: NSRect)]
     ) -> (drops: [SidebarPlanDrop], frame: NSRect?) {
-        struct Block { var place: Place; var id: String; var frame: NSRect }
-        var blocks: [Block] = []
-        // Where each place's first drop goes, in the order the places come.
-        var firsts: [(place: Place, y: CGFloat)] = []
-        var feature: Plan.Line?
-        var itemFrame: NSRect?
         let gap = SidebarExpandedMetrics.workspaceGap / 2
-        func add(_ place: Place, head: String?, frame: NSRect) {
-            if !firsts.contains(where: { $0.place == place }) { firsts.append((place, frame.maxY + gap)) }
-            if let head, blocks.last?.place != place || blocks.last?.id != head {
-                blocks.append(Block(place: place, id: head, frame: frame))
-            } else if blocks.last?.place == place {
-                blocks[blocks.count - 1].frame = blocks[blocks.count - 1].frame.union(frame)
+        var blocks: [Block] = []
+        // A row joins its place's last block when it's the same: a feature's rows are blocks of two places at once.
+        func add(_ place: Place, _ id: String, _ frame: NSRect) {
+            if let last = blocks.lastIndex(where: { $0.place == place }), blocks[last].id == id {
+                blocks[last].frame = blocks[last].frame.union(frame)
+            } else {
+                blocks.append(Block(place: place, id: id, frame: frame))
             }
         }
-        for (row, frame) in rows {
+        // Where a feature's first line goes: under its row.
+        var featureTops: [(id: String, y: CGFloat)] = []
+        // A sub-task's row (or a row whose line isn't found) goes with the row above it.
+        var above: (top: String, child: (feature: String, id: String)?)?
+        for (row, frame) in planRows {
+            let lineID: String?
             switch row {
+            case .workspace(let info) where info.parentTitle != nil: lineID = nil
+            case .workspace(let info): lineID = plan.line(ofWorkspace: info.id)?.id
             case .plan(.feature(let line, _, _, _)):
-                feature = line
-                firsts.append((.feature(line.id), frame.minY - gap))
-            case .workspace(let info):
-                if info.parentTitle == nil, item == .task(workspaceID: info.id) { itemFrame = frame }
-                if let feature, info.inFeature {
-                    let line = plan.line(ofWorkspace: info.id)
-                    add(.feature(feature.id), head: line.flatMap { line in feature.children.contains { $0.id == line.id } ? line.id : nil }, frame: frame)
-                } else {
-                    feature = nil
-                    add(.tasks, head: info.parentTitle == nil ? info.id : nil, frame: frame)
-                }
-            case .plan(.line(let line, let isNested)), .plan(.planned(let line, let isNested, _)):
-                if item == .line(line.id) { itemFrame = frame }
-                if let feature, isNested {
-                    add(.feature(feature.id), head: feature.children.contains { $0.id == line.id } ? line.id : nil, frame: frame)
-                } else {
-                    feature = nil
-                    add(.top, head: plan.lines.contains { $0.id == line.id } ? line.id : nil, frame: frame)
-                }
-            case .plan(.completed), .composer:
-                continue
+                featureTops.append((line.id, frame.minY - gap))
+                lineID = line.id
+            case .plan(.line(let line, _)), .plan(.planned(let line, _, _)): lineID = line.id
+            case .plan(.leadLine), .plan(.completed), .composer: continue
             }
+            if let lineID, let lineage = plan.lineage(of: lineID), let top = lineage.first {
+                above = (top.id, top.kind == .feature && lineage.count > 1 ? (top.id, lineage[1].id) : nil)
+            }
+            guard let above else { continue }
+            add(.top, above.top, frame)
+            if let child = above.child { add(.feature(child.feature), child.id, frame) }
         }
+        var root: String?
+        for (row, frame) in taskRows {
+            guard case .workspace(let info) = row else { continue }
+            if info.parentTitle == nil { root = info.id }
+            if let root { add(.tasks, root, frame) }
+        }
+
         var drops: [SidebarPlanDrop] = []
         if case .line(let id) = item, let first = leadLines.first, plan.line(id)?.kind == .lead,
            let firstIndex = plan.lines.firstIndex(where: { $0.id == first.id }) {
@@ -109,53 +119,48 @@ struct SidebarPlanDrop: Equatable {
             }
             offer(after: plan.lines[..<firstIndex].last?.id, y: first.frame.maxY + gap)
             for line in leadLines {
-                if line.id == id { itemFrame = line.frame }
                 offer(after: line.id, y: line.frame.minY - gap)
             }
         }
-        // A place with nothing in it yet takes its lines where it would start.
-        let end = (rows.last?.frame.minY ?? 0) - gap
-        if !firsts.contains(where: { $0.place == .tasks }) {
-            firsts.append((.tasks, firsts.first { $0.place == .top }?.y ?? end))
-        }
-        if !firsts.contains(where: { $0.place == .top }) { firsts.append((.top, end)) }
 
-        let own = blocks.firstIndex { block in
-            switch item {
-            case .line(let id): block.id == id
-            case .task(let id): block.id == id || block.id == plan.line(ofWorkspace: id)?.id
-            }
+        // The item's own block: its line's (a task's), or among the tasks its row's.
+        let ownID: String? = switch item {
+        case .line(let id): id
+        case .task(let id): plan.line(ofWorkspace: id)?.id ?? id
         }
-        let offered: (Place) -> Bool = { place in
+        let own = blocks.first { $0.id == ownID }
+        let isFeature = { if case .line(let id) = item { plan.line(id)?.kind == .feature } else { false } }()
+        let places: [(place: Place, first: CGFloat)] = [(.top, planTop - gap)] + featureTops.map { (.feature($0.id), $0.y) }
+            + [(.tasks, tasksTop - gap)]
+        for (place, first) in places {
             switch (item, place) {
-            case (_, .feature): true
-            case (.line, .top), (.task, .tasks): true
-            case (.line, .tasks), (.task, .top): false
+            case (.line, .tasks): continue
+            case (.line, .feature) where isFeature: continue
+            default: break
             }
-        }
-        for (place, y) in firsts where offered(place) {
-            let x = SidebarExpandedMetrics.workspaceInsetX + (place == .tasks || place == .top ? 0 : SidebarExpandedMetrics.nestIndent)
+            let x = SidebarExpandedMetrics.workspaceInsetX + (place == .top || place == .tasks ? 0 : SidebarExpandedMetrics.nestIndent)
             let placed = blocks.filter { $0.place == place }
+            let ownIndex = own.flatMap { own in own.place == place ? placed.firstIndex { $0.id == own.id } : nil }
             for (index, after) in ([nil] + placed.map(Optional.some)).enumerated() {
                 // Where it already is: right after the block before its own, or after its own.
-                if let own, blocks[own].place == place {
-                    let ownIndex = placed.firstIndex { $0.id == blocks[own].id }.map { $0 + 1 }
-                    if index == ownIndex || index == ownIndex.map({ $0 - 1 }) { continue }
-                }
-                drops.append(SidebarPlanDrop(place: place, after: after?.id, y: after.map { $0.frame.minY - gap } ?? y, x: x))
+                if let ownIndex, index == ownIndex || index == ownIndex + 1 { continue }
+                drops.append(SidebarPlanDrop(place: place, after: after?.id, y: after.map { $0.frame.minY - gap } ?? first, x: x))
             }
         }
-        return (drops, own.map { blocks[$0].frame } ?? itemFrame)
+        // Top down: a feature's drops sit among the plan's own.
+        drops.sort { $0.y > $1.y }
+        let frame = own?.frame ?? leadLines.first { $0.id == ownID }?.frame
+        return (drops, frame)
     }
 }
 
 extension SidebarView {
-    /// What a press on a row drags in the day plan: a to-do, a Lead line or a planned session, or a task's row (not a
-    /// sub-task's, nor the Lead's). Nil for the rest, a step.
+    /// What a press on a row drags in the day plan: a feature, a to-do, a Lead line or a planned session, or a task's
+    /// row (not a sub-task's, nor the Lead's). Nil for the rest, a step.
     func planDragItem(at region: SidebarHitRegion) -> (item: SidebarPlanDrag.Item, title: String)? {
         guard let plan else { return nil }
         switch region {
-        case .planLine(let id):
+        case .planLine(let id), .featureFold(let id):
             guard let line = plan.line(id), line.kind != .step else { return nil }
             return (.line(id), line.title)
         case .workspace(let index):
@@ -167,11 +172,14 @@ extension SidebarView {
         }
     }
 
-    /// Follows a press on a row of the day plan to its mouse-up (`HeldPress`): past the threshold it drags the line
-    /// or the task to the place the line shows; a press that doesn't drag clicks the task's row.
+    /// Follows a press on a row of the day plan to its mouse-up (`HeldPress`): past the threshold it drags the line,
+    /// the feature or the task to the place the line shows; a press that doesn't drag clicks the task's row, or folds
+    /// the feature.
     func trackPlanDrag(_ item: SidebarPlanDrag.Item, title: String, area: SidebarHitArea, startPoint: NSPoint) {
         guard let window, let plan else { return deliverPlanDrop(SidebarPlanDrag(item: item, title: title, frame: area.frame, drops: [], startPoint: startPoint)) }
-        let measured = SidebarPlanDrop.drops(for: item, among: builtTaskRows, plan: plan, underLead: builtLeadLines)
+        let measured = SidebarPlanDrop.drops(
+            for: item, plan: builtPlanRows, planTop: planTop, tasks: builtTaskRows, tasksTop: tasksTop, in: plan, underLead: builtLeadLines
+        )
         var drag = SidebarPlanDrag(item: item, title: title, frame: measured.frame ?? area.frame, drops: measured.drops, startPoint: startPoint)
         planDrag = drag
         HeldPress(window: window, holds: rowPressHolds).follow(
@@ -198,11 +206,15 @@ extension SidebarView {
         indicator.frame = NSRect(x: drop.x, y: drop.y - 1, width: max(0, listWidth - drop.x - SidebarExpandedMetrics.workspaceInsetX), height: 2)
     }
 
-    /// A drop moves the line, or the task's line, and a task dropped among the tasks takes its place in their order;
-    /// a press that didn't drag clicks the task's row.
+    /// A drop moves the line, the feature, or the task's line (one made for a task the plan doesn't hold yet); a task
+    /// dropped among the tasks leaves the plan and takes its place in their order. A press that didn't drag clicks the
+    /// task's row, or folds the feature.
     private func deliverPlanDrop(_ drag: SidebarPlanDrag) {
         guard drag.isDragging else {
-            if case .task(let id) = drag.item, let index = lastInfos.first(where: { $0.id == id })?.index { clickRow(index) }
+            switch drag.item {
+            case .task(let id): if let index = lastInfos.first(where: { $0.id == id })?.index { clickRow(index) }
+            case .line(let id): if plan?.line(id)?.kind == .feature { toggleFeature(id) }
+            }
             return
         }
         // A move is no first click of a double-click.
@@ -211,23 +223,23 @@ extension SidebarView {
         switch (drag.item, drop.place) {
         case (_, .feature(let feature)):
             onMovePlanItem?(drag.item, .under(feature), drop.after)
-        case (.line, .top):
+        case (_, .top):
             onMovePlanItem?(drag.item, .top, drop.after)
         case (.task(let id), .tasks):
-            // Out of its feature first: refused, it keeps its place in the tasks' order too.
-            if inFeatureIDs.contains(id), onMovePlanItem?(drag.item, .top, nil) != true { break }
+            // Out of the plan first: refused, it keeps its place in the plan.
+            if inPlanIDs.contains(id), onTaskLeavesPlan?(id) != true { break }
             if let index = lastInfos.first(where: { $0.id == id })?.index { onWorkspaceReordered?(index, taskPosition(id, after: drop.after)) }
-        case (.line, .tasks), (.task, .top):
+        case (.line, .tasks):
             return
         }
         renderNow()
     }
 
-    /// Where a task dropped among the tasks in no feature, after `after` (first for nil), goes in their store's order,
-    /// which counts the features' tasks too.
+    /// Where a task dropped among the tasks the plan doesn't hold, after `after` (first for nil), goes in their store's
+    /// order, which counts the plan's tasks too.
     func taskPosition(_ id: String, after: String?) -> Int {
         let others = activeTaskInfos.filter { !$0.isNested && $0.id != id }.map(\.id)
         if let after, let index = others.firstIndex(of: after) { return index + 1 }
-        return others.firstIndex { !inFeatureIDs.contains($0) } ?? others.count
+        return others.firstIndex { !inPlanIDs.contains($0) } ?? others.count
     }
 }

@@ -74,6 +74,29 @@ extension NiruxShellView {
         }
     }
 
+    /// The user drags a task's row among the tasks the plan doesn't hold: its line leaves the plan, unless it holds
+    /// more than itself (its steps, lines under it, lines waiting for it), which a Delete names first. Whether it left;
+    /// refused, it says why.
+    func takeTaskOutOfPlan(_ workspaceID: String, inSpace spaceID: String) -> Bool {
+        guard let store = planStore(ofSpace: spaceID) else {
+            showTransientHint(Self.dayPlanIsOff)
+            return false
+        }
+        do {
+            try updatePlanShown(store, inSpace: spaceID) { plan in
+                guard let line = plan.line(ofWorkspace: workspaceID) else { return }
+                guard let taken = plan.removal(of: line.id), taken.under.isEmpty, taken.proposals.isEmpty, taken.waiting.isEmpty else {
+                    throw Plan.Problem("“\(line.title)” keeps its place in the plan while it holds steps or lines wait for it.")
+                }
+                try plan.remove(line.id, by: .user)
+            }
+            return true
+        } catch {
+            showTransientHint(String(describing: error))
+            return false
+        }
+    }
+
     /// The user deletes a line with what is under it. When it takes more than the line (the lines under it, the
     /// Lead's proposals placed under them, the lines waiting for them), it asks first and names them; tasks keep
     /// their rows, only their lines leave the plan.

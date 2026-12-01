@@ -71,14 +71,14 @@ extension SidebarView {
         // The Lead stays on top, a Mission child under its parent: a press
         // on either is a click. A card drags among the cards with no parent.
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isLead, !dragged.isNested,
-              !inFeatureIDs.contains(dragged.id)
+              !inPlanIDs.contains(dragged.id)
         else { return nil }
-        // With the day plan, a feature's tasks and their sub-tasks are listed in it and drag in the plan.
+        // With the day plan, the plan's tasks and their sub-tasks are listed in it and drag in the plan.
         let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isLead }
-        var inFeature = false
+        var inPlan = false
         let listed = section.filter { info in
-            if !info.isNested { inFeature = inFeatureIDs.contains(info.id) }
-            return !inFeature
+            if !info.isNested { inPlan = inPlanIDs.contains(info.id) }
+            return !inPlan
         }
         let group = listed.filter { !$0.isNested }
         let frameOf = { (info: WorkspaceInfo) in
@@ -140,12 +140,11 @@ extension SidebarView {
         return y
     }
 
-    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, a day plan feature's
-    /// included.
+    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, the day plan's included.
     func storePosition(_ target: Int, draggedID: String) -> Int {
-        guard !inFeatureIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
+        guard !inPlanIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
         let tasks = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isLead && !$0.isNested }
-        let dragging = tasks.filter { !inFeatureIDs.contains($0.id) }
+        let dragging = tasks.filter { !inPlanIDs.contains($0.id) }
         guard dragging.indices.contains(target) else { return target }
         return tasks.firstIndex { $0.id == dragging[target].id } ?? target
     }
