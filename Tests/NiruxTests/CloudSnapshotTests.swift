@@ -278,6 +278,9 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(try git(["status", "--porcelain"], at: server), " M README.md\n?? notes.md\n", "the work in progress, uncommitted")
         XCTAssertEqual(try git(["log", "--format=%s"], at: server), "second\nfirst\n")
         XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], at: server), "main\n")
+        let metadata = (FileManager.default.enumerator(atPath: server + "/.git")?.allObjects as? [String] ?? [])
+            .filter { !$0.hasPrefix("objects") }.compactMap { FileManager.default.contents(atPath: server + "/.git/" + $0) }
+        XCTAssertFalse(metadata.contains { $0.range(of: Data(root.utf8)) != nil }, "nothing names this Mac's path")
 
         try git(["commit", "--quiet", "-am", "Work done online"], at: server)
         try Data("draft\ndone online\n".utf8).write(to: URL(fileURLWithPath: server + "/notes.md"))
@@ -323,8 +326,38 @@ final class CloudSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: linked, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: linked + "/.git", withDestinationPath: work + "/.git")
         XCTAssertThrowsError(try CloudSnapshot.returnedRepository(URL(fileURLWithPath: linked), taken: taken, sessionID: "s", in: work))
+
+        // Its objects' info folder leads elsewhere: nothing there is touched.
+        let elsewhere = root + "/elsewhere"
+        try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: URL(fileURLWithPath: elsewhere + "/alternates"))
+        let pointing = try unpackLikeTheRunner(packLikeTheRunner(server), into: "pointing")
+        try? FileManager.default.removeItem(atPath: pointing + "/.git/objects/info")
+        try FileManager.default.createSymbolicLink(atPath: pointing + "/.git/objects/info", withDestinationPath: elsewhere)
+        XCTAssertThrowsError(try CloudSnapshot.returnedRepository(URL(fileURLWithPath: pointing), taken: taken, sessionID: "s", in: work))
+        XCTAssertEqual(try String(contentsOfFile: elsewhere + "/alternates", encoding: .utf8), "kept")
+
+        // A HEAD that would never end is refused at once.
+        let fifo = try unpackLikeTheRunner(packLikeTheRunner(server), into: "fifo")
+        try FileManager.default.removeItem(atPath: fifo + "/.git/HEAD")
+        XCTAssertEqual(mkfifo(fifo + "/.git/HEAD", 0o644), 0)
+        XCTAssertThrowsError(try CloudSnapshot.returnedRepository(URL(fileURLWithPath: fifo), taken: taken, sessionID: "s", in: work))
         XCTAssertEqual(try git(["rev-parse", "HEAD"], at: work), head)
         XCTAssertEqual(try git(["for-each-ref", "refs/nirux"], at: work), "")
+    }
+
+    /// A file that went stays here when a .gitignore written online leaves it out.
+    func testAFileIgnoredOnlineStaysHere() throws {
+        try write("trace\n", to: "debug.log")
+        let taken = try CloudSnapshot.take(in: work)
+        let server = try unpackLikeTheRunner(CloudSnapshot.repositoryArchive(taken, in: work).archive, into: "server")
+        try Data(".env\nbuild/\ndebug.log\n".utf8).write(to: URL(fileURLWithPath: server + "/.gitignore"))
+        try git(["commit", "--quiet", "-am", "Ignore the log"], at: server)
+        let stage = try unpackLikeTheRunner(packLikeTheRunner(server), into: "stage")
+        let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "ignored", in: work)
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: false)
+        XCTAssertEqual(try String(contentsOfFile: work + "/debug.log", encoding: .utf8), "trace\n")
+        XCTAssertEqual(try git(["log", "-1", "--format=%s"], at: work), "Ignore the log\n")
     }
 
     /// A HEAD that doesn't descend from the one sent can't move the branch:

@@ -168,6 +168,8 @@ enum CloudSnapshot {
             try git(["checkout-index", "--all"], in: cwd, environment: index.merging(["GIT_WORK_TREE": stage.path]) { $1 })
         }
         try git(["read-tree", head], in: stage.path)
+        // They name this Mac's path to the repository.
+        for local in ["FETCH_HEAD", "logs"] { try? FileManager.default.removeItem(at: stage.appendingPathComponent(".git/" + local)) }
     }
 
     /// The trip's config: none of this checkout's but origin, when the server
@@ -238,7 +240,16 @@ enum CloudSnapshot {
         }
         try git(["update-ref", returnedRef(sessionID), online], in: cwd)
         let installed = (try? git(["merge-base", "--is-ancestor", head, online], in: cwd)) != nil ? online : head
-        return (installed, try tree(in: cwd, seededFrom: installed, workTree: folder.path))
+        // A file that went and is still there comes back, even if a .gitignore written online leaves it out.
+        let kept = try entries(in: taken.content, cwd: cwd).keys.filter { (try? fingerprintIfPresent(folder.appendingPathComponent($0))) != nil }
+        let tree = try withWorktreeIndex(in: cwd, seededFrom: installed, workTree: folder.path) { index in
+            if !kept.isEmpty {
+                try run("/usr/bin/git", ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], in: cwd,
+                        environment: index.merging(["GIT_LITERAL_PATHSPECS": "1"]) { $1 }, input: Data(kept.joined(separator: "\0").utf8))
+            }
+            return try git(["write-tree"], in: cwd, environment: index)
+        }
+        return (installed, tree)
     }
 
     /// The returned folder's objects, once its `.git` is plainly a folder of
@@ -248,20 +259,24 @@ enum CloudSnapshot {
         guard isDirectory(folder.appendingPathComponent(".git")), isDirectory(objects) else {
             throw Failure("The server sent the task’s folder without its repository.")
         }
-        for pointer in ["info/alternates", "info/http-alternates"] {
-            try? FileManager.default.removeItem(at: objects.appendingPathComponent(pointer))
-        }
         let linked = (FileManager.default.enumerator(at: objects, includingPropertiesForKeys: [.isSymbolicLinkKey])?.allObjects ?? [])
             .contains { ($0 as? URL).flatMap { try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink } != false }
         guard !linked else { throw Failure("The returned repository links to files outside it.") }
+        for pointer in ["info/alternates", "info/http-alternates"] {
+            try? FileManager.default.removeItem(at: objects.appendingPathComponent(pointer))
+        }
         return objects
     }
 
     /// The commit the returned `.git`'s HEAD names, read from its files.
     private static func returnedHead(_ gitDir: URL) throws -> String {
         let unreadable = Failure("Nirux couldn’t read the returned repository’s HEAD.")
+        // A regular file only: a link could lead anywhere, a FIFO would never end.
         func read(_ path: String) -> String? {
-            (try? String(contentsOf: gitDir.appendingPathComponent(path), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = gitDir.appendingPathComponent(path)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size < 1_000_000 else { return nil }
+            return (try? String(contentsOf: url, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard var value = read("HEAD") else { throw unreadable }
         if value.hasPrefix("ref: ") {
@@ -336,7 +351,7 @@ enum CloudSnapshot {
         if !indexInstalled { try requireUnstaged(in: cwd) }
         let before = try entries(in: taken.content, cwd: cwd)
         if retry {
-            try validatePartial(try entries(in: tree(in: cwd), cwd: cwd), before: before, after: returned)
+            try validatePartial(try entries(in: tree(in: cwd, seededFrom: taken.content), cwd: cwd), before: before, after: returned)
         }
         let ignored = try run("/usr/bin/git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], in: cwd)
         for path in String(decoding: ignored, as: UTF8.self).split(separator: "\0") {
@@ -353,7 +368,8 @@ enum CloudSnapshot {
             }
             try git(["read-tree", "--reset", "-u", target], in: cwd, environment: index)
         }
-        guard try tree(in: cwd, seededFrom: returnedHead) == target,
+        // Seeded from the trees compared: a file they hold counts even where a .gitignore leaves it out.
+        guard try tree(in: cwd, seededFrom: target) == target,
               try git(["symbolic-ref", "HEAD"], in: cwd) == localBranch else { throw changedHere }
         try git(["read-tree", returnedHead], in: cwd)
         try git(["update-ref", localBranch, returnedHead, head], in: cwd)
@@ -362,7 +378,7 @@ enum CloudSnapshot {
 
     private static func isInstalled(_ tip: String, tree target: String, branch: String, in cwd: String) throws -> Bool {
         try git(["symbolic-ref", "HEAD"], in: cwd) == branch && git(["rev-parse", "HEAD"], in: cwd) == tip
-            && git(["diff", "--cached", "--quiet", tip, "--"], in: cwd).isEmpty && tree(in: cwd) == target
+            && git(["diff", "--cached", "--quiet", tip, "--"], in: cwd).isEmpty && tree(in: cwd, seededFrom: target) == target
     }
 
     private static func entries(in tree: String, cwd: String) throws -> [String: String] {

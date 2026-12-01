@@ -428,7 +428,7 @@ final class ColumnState {
         pty = ptySession
 
         // File drop → paste escaped path(s) into PTY, once one runs.
-        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true }
+        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true && self?.cloudOverlay == nil }
         dropView.onFileDrop = { [weak ptySession] urls in
             let paths = urls.map { Self.shellEscape($0.path) }.joined(separator: " ")
             if let data = paths.data(using: .utf8) {

@@ -329,6 +329,33 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    /// Under the cover, no key reaches the terminal that sent the task: its
+    /// shell would start a second copy of the agent.
+    func testTheCoverKeepsKeysFromTheSendersTerminal() throws {
+        try withClaudeTask { harness, task, _, _, _ in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            harness.restartedAgent = standIn.command(named: "stand-in")
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            let column = try XCTUnwrap(task.columns.first)
+            harness.waitUntil("a reader in the sender's terminal") {
+                column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "stand-in"
+            }
+            harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }), column: 0)
+            harness.shell.updateSidebar()
+            XCTAssertNotNil(column.cloudOverlay)
+            try harness.withApp {
+                harness.press("x", keyCode: 0x07, [])
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                XCTAssertEqual(standIn.input, "", "the cover took it")
+                column.showCloud(nil, onAction: {}, onOpenPage: {})
+                harness.press("y", keyCode: 0x10, [])
+                harness.waitUntil("a key once the cover is down") { standIn.input == "y" }
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     /// The titles of the task row's menu.
