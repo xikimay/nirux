@@ -53,7 +53,7 @@ struct SidebarPlanRowRenderer {
         switch row {
         case .feature(let feature, let isFolded, let forUser, let waits): renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits)
         case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
-        case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: isNested)
+        case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: true)
         case .leadLine(let line): renderLine(line, isNested: true)
         case .planned(let line, let isNested, let after): renderPlanned(line, isNested: isNested, after: after)
         }
@@ -115,7 +115,7 @@ struct SidebarPlanRowRenderer {
         return (views, [plusArea, SidebarHitArea(frame: frame, region: .featureFold(feature.id))], rowY, plus)
     }
 
-    /// `namesLead`: a Lead line among other kinds of lines says whose it is.
+    /// `namesLead`: a Lead line among the plan's other lines says whose it is.
     private func renderLine(_ line: Plan.Line, isNested: Bool, namesLead: Bool = false, completed: Plan.DayLine? = nil) -> Built {
         let rowY = top - Self.lineHeight
         let indent = isNested ? Metrics.nestIndent : 0

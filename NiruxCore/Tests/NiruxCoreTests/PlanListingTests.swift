@@ -50,13 +50,17 @@ struct PlanListingTests {
         try plan.add(Plan.Line(id: "c", kind: .todo, title: "Call the printer", by: .user, at: 1), to: .top)
         try plan.add(Plan.Line(id: "d", kind: .session, title: "Quote", by: .lead, at: 1, workspaceID: "quote"), to: .under("c"))
         try plan.link("b", toWorkspace: "notes", by: .nirux)
-        let listing = plan.listing(tasks: ["checkout", "quote", "notes"], folded: [])
+        try plan.add(Plan.Line(id: "e", kind: .lead, title: "Run the train", by: .lead, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "f", kind: .session, title: "Train", by: .lead, at: 1, workspaceID: "train"), to: .under("e"))
+        let listing = plan.listing(tasks: ["checkout", "quote", "notes", "train"], folded: [])
         #expect(listing.entries == [
             .line(try #require(plan.line("a")), inFeature: false),
             .task(workspaceID: "notes", inFeature: false),
             .line(try #require(plan.line("c")), inFeature: false),
-            .task(workspaceID: "quote", inFeature: false)
+            .task(workspaceID: "quote", inFeature: false),
+            .task(workspaceID: "train", inFeature: false)
         ])
+        #expect(listing.leadLines.map(\.id) == ["e"], "under the Lead's row, its task in the line's place")
         #expect(listing.otherTasks == ["checkout"])
     }
 

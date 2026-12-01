@@ -464,12 +464,12 @@ final class SidebarPlanTests: XCTestCase {
         let measured = { (item: SidebarPlanDrag.Item) in
             SidebarPlanDrop.drops(
                 for: item, plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows, tasksTop: sidebar.tasksTop,
-                in: plan, underLead: sidebar.builtLeadLines
+                in: plan, leadRow: true, underLead: sidebar.builtLeadLines
             )
         }
         let places = { (item: SidebarPlanDrag.Item) in Set(measured(item).drops.map { "\($0.place) \($0.after ?? "first")" }) }
         XCTAssertEqual(places(.line("t1")), ["top first", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1"], "its own place has no other slot")
-        XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "top first", "feature(\"f1\") first", "top f1"])
+        XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "feature(\"f1\") first"], "a Lead line goes under the Lead's row or in a feature")
         XCTAssertEqual(places(.line("f1")), ["top t1"], "a feature goes among the plan's own lines")
         XCTAssertEqual(places(.task(workspaceID: "checkout")), [
             "top first", "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
@@ -541,7 +541,7 @@ final class SidebarPlanTests: XCTestCase {
         let drops = { (item: SidebarPlanDrag.Item) in
             SidebarPlanDrop.drops(
                 for: item, plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows, tasksTop: sidebar.tasksTop,
-                in: plan, underLead: sidebar.builtLeadLines
+                in: plan, leadRow: true, underLead: sidebar.builtLeadLines
             ).drops
         }
         let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
@@ -626,18 +626,26 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: inset + 2, y: 101), staying: away), tasks)
         XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: 150, y: 101), staying: away), inFeature)
         XCTAssertNil(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: 150, y: 410), staying: away))
+        // Just above the dragged row, the end of the feature right above it takes it on the indent's side; anywhere
+        // else at its edges it stays.
+        let own = NSRect(x: 0, y: 200, width: 200, height: 22)
+        let featureEnd = SidebarPlanDrop(place: .feature("f1"), after: "l1", y: 223, x: inset + SidebarExpandedMetrics.nestIndent)
+        let below = SidebarPlanDrop(place: .feature("f2"), after: nil, y: 199, x: inset + SidebarExpandedMetrics.nestIndent)
+        XCTAssertEqual(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: 150, y: 223), staying: own), featureEnd)
+        XCTAssertNil(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: inset + 2, y: 223), staying: own), "left of the indent")
+        XCTAssertNil(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: 150, y: 199), staying: own), "just under it")
 
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         sidebar.plan = try plan()
         sidebar.update(profiles: [], workspaces: rows)
-        XCTAssertEqual(sidebar.taskPosition("export", after: nil), 0, "before Checkout, the first task in no feature")
+        XCTAssertEqual(sidebar.taskPosition("export", after: nil), 0, "before Checkout, the first task the plan doesn't hold")
         XCTAssertEqual(sidebar.taskPosition("export", after: "checkout"), 1)
         XCTAssertEqual(sidebar.taskPosition("checkout", after: "last"), 2)
     }
 
     /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the
-    /// user's step in a session under a to-do. Without a Lead row, the Lead's lines end Tasks.
+    /// user's step in a session under a to-do. Without a Lead row, the Lead's lines keep their place in the plan.
     func testAFoldedFeatureCountsWhatWaitsAtAnyDepthAndLeadLinesStayWithoutALead() throws {
         var plan = try plan()
         try plan.add(Plan.Line(id: "t2", kind: .todo, title: "Pick the paper", by: .user, at: 1), to: .under("f1"))

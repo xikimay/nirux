@@ -451,8 +451,8 @@ extension SidebarView {
     /// What the Plan header's "+" offers.
     static let addToPlanTitle = "Add to the Plan"
 
-    /// The catch-up card under the Tasks header, in the flow: the rows
-    /// start under it.
+    /// The catch-up card under the first header (Plan's, else Tasks'), in
+    /// the flow: the rows start under it.
     private func buildCatchUpCard(_ catchUp: SidebarCatchUp, top: CGFloat) -> CGFloat {
         let card = SidebarCatchUpCardRenderer(
             catchUp: catchUp, sidebarWidth: listWidth, top: top,

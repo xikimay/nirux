@@ -40,8 +40,8 @@ struct SidebarPlanDrop: Equatable {
     var x: CGFloat
 
     /// The drop nearest the pointer; between two at the same height (a feature's end, the place after it), the
-    /// pointer's side of the feature's indent. Nil over the dragged row and its own slots: it stays, unless another
-    /// place's drop sits at its edge (the end of the feature right above it).
+    /// pointer's side of the feature's indent. Nil over the dragged row and its own slots: it stays, unless the pointer
+    /// is just above it on the indent's side of the end of the feature right above it.
     static func nearest(_ drops: [SidebarPlanDrop], to point: NSPoint, staying frame: NSRect) -> SidebarPlanDrop? {
         let gap = SidebarExpandedMetrics.workspaceGap
         let nearest = drops.min { a, b in
@@ -50,8 +50,10 @@ struct SidebarPlanDrop: Equatable {
             return (point.x < a.x ? 1 : 0) < (point.x < b.x ? 1 : 0)
         }
         guard point.y >= frame.minY - gap, point.y <= frame.maxY + gap else { return nearest }
-        let atEdge = (point.y > frame.maxY || point.y < frame.minY) && nearest.map { abs($0.y - point.y) <= gap } == true
-        return atEdge ? nearest : nil
+        guard point.y > frame.maxY, let nearest, case .feature = nearest.place, abs(nearest.y - point.y) <= gap, point.x >= nearest.x else {
+            return nil
+        }
+        return nearest
     }
 
     /// One block of a place: what drags, or is dropped after, as one.
@@ -62,11 +64,12 @@ struct SidebarPlanDrop: Equatable {
     }
 
     /// The places `item` can go among the rows of the Plan section and of Tasks as built, top down, its own left out,
-    /// and the frame of what drags with it. `planTop` and `tasksTop`: where each section's rows start.
+    /// and the frame of what drags with it. `planTop` and `tasksTop`: where each section's rows start; `leadRow`: the
+    /// Lead's lines outside any feature list under its row, so a Lead line goes there or into a feature.
     static func drops(
         for item: SidebarPlanDrag.Item, plan planRows: [(row: SidebarView.PlanRow, frame: NSRect)], planTop: CGFloat,
         tasks taskRows: [(row: SidebarView.PlanRow, frame: NSRect)], tasksTop: CGFloat, in plan: Plan,
-        underLead leadLines: [(id: String, frame: NSRect)]
+        leadRow: Bool, underLead leadLines: [(id: String, frame: NSRect)]
     ) -> (drops: [SidebarPlanDrop], frame: NSRect?) {
         let gap = SidebarExpandedMetrics.workspaceGap / 2
         var blocks: [Block] = []
@@ -129,13 +132,14 @@ struct SidebarPlanDrop: Equatable {
         case .task(let id): plan.line(ofWorkspace: id)?.id ?? id
         }
         let own = blocks.first { $0.id == ownID }
-        let isFeature = { if case .line(let id) = item { plan.line(id)?.kind == .feature } else { false } }()
+        let kind: Plan.Line.Kind? = if case .line(let id) = item { plan.line(id)?.kind } else { nil }
         let places: [(place: Place, first: CGFloat)] = [(.top, planTop - gap)] + featureTops.map { (.feature($0.id), $0.y) }
             + [(.tasks, tasksTop - gap)]
         for (place, first) in places {
             switch (item, place) {
             case (.line, .tasks): continue
-            case (.line, .feature) where isFeature: continue
+            case (.line, .feature) where kind == .feature: continue
+            case (.line, .top) where kind == .lead && leadRow: continue
             default: break
             }
             let x = SidebarExpandedMetrics.workspaceInsetX + (place == .top || place == .tasks ? 0 : SidebarExpandedMetrics.nestIndent)
@@ -178,7 +182,8 @@ extension SidebarView {
     func trackPlanDrag(_ item: SidebarPlanDrag.Item, title: String, area: SidebarHitArea, startPoint: NSPoint) {
         guard let window, let plan else { return deliverPlanDrop(SidebarPlanDrag(item: item, title: title, frame: area.frame, drops: [], startPoint: startPoint)) }
         let measured = SidebarPlanDrop.drops(
-            for: item, plan: builtPlanRows, planTop: planTop, tasks: builtTaskRows, tasksTop: tasksTop, in: plan, underLead: builtLeadLines
+            for: item, plan: builtPlanRows, planTop: planTop, tasks: builtTaskRows, tasksTop: tasksTop, in: plan,
+            leadRow: !leadInfos.isEmpty, underLead: builtLeadLines
         )
         var drag = SidebarPlanDrag(item: item, title: title, frame: measured.frame ?? area.frame, drops: measured.drops, startPoint: startPoint)
         planDrag = drag

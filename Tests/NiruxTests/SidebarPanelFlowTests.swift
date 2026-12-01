@@ -1101,7 +1101,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // Dropped among the tasks, it leaves the plan, unless its line holds steps.
             try store.update { try $0.add(Plan.Line(id: "step", kind: .step, title: "Read the trace", by: .user, at: 1), to: .under(line.id)) }
             XCTAssertFalse(shell.takeTaskOutOfPlan(task.id, inSpace: space))
-            XCTAssertEqual(shell.quickSwitch.hint?.text, "“\(line.title)” keeps its place in the plan while it holds steps or lines wait for it.")
+            XCTAssertEqual(shell.quickSwitch.hint?.text, "“\(line.title)” stays in the plan: it has a step.")
             XCTAssertNotNil(store.load().plan.line("step"))
             try store.update { try $0.remove("step", by: .user) }
             XCTAssertTrue(shell.takeTaskOutOfPlan(task.id, inSpace: space))

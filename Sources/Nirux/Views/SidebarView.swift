@@ -681,7 +681,7 @@ final class SidebarView: NSView {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
     }
 
-    /// The space's Lead, above the Tasks header (docs/design/spaces.md).
+    /// The space's Lead, above the Plan and Tasks headers (docs/design/spaces.md).
     var leadInfos: [WorkspaceInfo] {
         displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }

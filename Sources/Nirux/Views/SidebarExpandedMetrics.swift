@@ -1,7 +1,7 @@
 import AppKit
 
 enum SidebarExpandedMetrics {
-    // Top to bottom: the space picker, the Tasks header and the cards;
+    // Top to bottom: the space picker, the Plan and Tasks headers and the cards;
     // the Archived row at the bottom, its list above it.
     static let topPadding = Theme.Space.md
     static let pickerHeight: CGFloat = 32
@@ -55,7 +55,7 @@ enum SidebarExpandedMetrics {
 
     /// The Lead's row: its sign, its title, its state; one line.
     static let leadRowHeight: CGFloat = 32
-    /// Between the Lead's row and the Tasks header.
+    /// Between the Lead's row and the first header, and between the plan and Tasks.
     static let leadGap = Theme.Space.xs
 
     // An archived workspace that asks nothing: one line.
