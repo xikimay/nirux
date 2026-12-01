@@ -354,10 +354,15 @@ enum CloudSnapshot {
             try validatePartial(try entries(in: tree(in: cwd, seededFrom: taken.content), cwd: cwd), before: before, after: returned)
         }
         let ignored = try run("/usr/bin/git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], in: cwd)
-        for path in String(decoding: ignored, as: UTF8.self).split(separator: "\0") {
+        // A returned file lands on an ignored one here only where it went from here, or where it is
+        // already those very bytes (installed by an earlier try).
+        for path in String(decoding: ignored, as: UTF8.self).split(separator: "\0").map(String.init) {
             let parts = path.split(separator: "/")
-            if (1...parts.count).contains(where: { returned[parts.prefix($0).joined(separator: "/")] != nil })
-                || returned.keys.contains(where: { $0.hasPrefix(path + "/") }) { throw changedHere }
+            let landsOn = (1...parts.count).contains { returned[parts.prefix($0).joined(separator: "/")] != nil && before[parts.prefix($0).joined(separator: "/")] == nil }
+                || returned.keys.contains { $0.hasPrefix(path + "/") && before[$0] == nil }
+            guard landsOn else { continue }
+            guard let entry = returned[path], entry.hasPrefix("100"), try git(["hash-object", "--", path], in: cwd) == entry.split(separator: " ").last.map(String.init)
+            else { throw changedHere }
         }
         // Files that were untracked here belonged to the snapshot too. Its index lets checkout remove them.
         try withWorktreeIndex(in: cwd, seededFrom: taken.content) { index in

@@ -358,6 +358,25 @@ final class CloudSnapshotTests: XCTestCase {
         try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: false)
         XCTAssertEqual(try String(contentsOfFile: work + "/debug.log", encoding: .utf8), "trace\n")
         XCTAssertEqual(try git(["log", "-1", "--format=%s"], at: work), "Ignore the log\n")
+        try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: true)
+    }
+
+    /// An ignored file that never went is never overwritten by one made online.
+    func testAnIgnoredFileHereIsNeverOverwritten() throws {
+        try write("TOKEN=here\n", to: ".env")
+        let taken = try CloudSnapshot.take(in: work)
+        let server = try unpackLikeTheRunner(CloudSnapshot.repositoryArchive(taken, in: work).archive, into: "server")
+        try Data("TOKEN=online\n".utf8).write(to: URL(fileURLWithPath: server + "/.env"))
+        try git(["add", "--force", ".env"], at: server)
+        try git(["commit", "--quiet", "-m", "Commit a secret"], at: server)
+        let stage = try unpackLikeTheRunner(packLikeTheRunner(server), into: "stage")
+        let returned = try CloudSnapshot.returnedRepository(URL(fileURLWithPath: stage), taken: taken, sessionID: "secret", in: work)
+        for retry in [false, true] {
+            XCTAssertThrowsError(try CloudSnapshot.applyReturn(head: returned.head, tree: returned.tree, taken: taken, in: work, retry: retry)) {
+                XCTAssertEqual($0 as? CloudSnapshot.Failure, CloudSnapshot.changedHere)
+            }
+        }
+        XCTAssertEqual(try String(contentsOfFile: work + "/.env", encoding: .utf8), "TOKEN=here\n")
     }
 
     /// A HEAD that doesn't descend from the one sent can't move the branch:
