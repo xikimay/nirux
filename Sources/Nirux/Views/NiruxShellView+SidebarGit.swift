@@ -217,6 +217,8 @@ extension NiruxShellView {
     /// A task's row, from its columns' facts.
     func sidebarWorkspaceInfo(at index: Int, columns: [ColumnInfo], isActive: Bool, parentTitle: String?) -> WorkspaceInfo {
         let workspace = workspaces[index]
+        // The Board reads the status line: there too, the cloud says where the task is.
+        let cloud = cloudLine(workspace)
         if let wait = workspace.waitingStart, let start = wait.pendingStart, let state = wait.waitingState {
             workspace.columns.first?.waitingTask?.configure(.init(state: state, repository: start.repository, description: start.description))
         }
@@ -238,14 +240,14 @@ extension NiruxShellView {
                       mergedCleanup: mergedCleanupOffer(workspaceIndex: index),
                       isLead: workspace.isLead,
                       parentTitle: parentTitle,
-                      statusLine: turnStatusEnabled ? workspace.statusLine : nil,
+                      statusLine: cloud?.text ?? (turnStatusEnabled ? workspace.statusLine : nil),
                       turnStatusLine: turnStatusEnabled ? workspace.turnStatusLine : nil,
                       ruleProposalCount: workspace.isLead ? pendingRuleProposals(inSpace: workspace.profileID).count : 0,
                       dailyPassNote: workspace.isLead ? dailyPassNote(inSpace: workspace.profileID) : nil,
                       followUp: followUpRow(of: workspace),
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
-        info.cloud = cloudLine(workspace)
+        info.cloud = cloud
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in
             pullRequest.state == .merged

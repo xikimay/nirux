@@ -205,7 +205,7 @@ extension NiruxCloud {
             case .refused:
                 return "Cloudflare Access refused the service token: it may have expired or been revoked (Zero Trust › Access › "
                     + "Service credentials), or a policy of \(name)’s Access application blocks it."
-            case .answered(let status, _) where status == 404:
+            case .answered(let status, nil) where status == 404:
                 return "\(name) has no nirux-cloud API at this address (it answered 404): use the hostname your Cloudflare Tunnel "
                     + "sends to the server’s api service."
             case .answered(let status, _) where [502, 503, 504].contains(status) || (520...530).contains(status):

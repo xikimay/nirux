@@ -26,6 +26,7 @@ struct NiruxCloudTests {
         #expect(say(NiruxCloudClient.Failure.signInAsked).contains("Service Auth action"))
         #expect(say(NiruxCloudClient.Failure.refused).contains("expired or been revoked"))
         #expect(say(NiruxCloudClient.Failure.answered(status: 404, reason: nil)).contains("no nirux-cloud API at this address"))
+        #expect(say(NiruxCloudClient.Failure.answered(status: 404, reason: "task not found")) == "The server answered 404: task not found.")
         #expect(say(NiruxCloudClient.Failure.answered(status: 530, reason: nil)).contains("the tunnel or the server is down"))
         #expect(say(NiruxCloudClient.Failure.answered(status: 409, reason: "not the owner")) == "The server answered 409: not the owner.")
         #expect(say(NiruxCloudClient.Failure.unreadable("no id")).hasPrefix("nirux.example.com answered, but not as a nirux-cloud server"))

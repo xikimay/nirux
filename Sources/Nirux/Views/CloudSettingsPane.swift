@@ -101,7 +101,7 @@ final class CloudSettingsPane: NSObject {
         showControls()
         startCheck(server, token, note: leftBehind.map {
             "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
-        } ?? "")
+        } ?? "", failure: "Saved, but ")
     }
 
     /// Forgets the address, then deletes its token, once the user says so.
@@ -142,7 +142,7 @@ final class CloudSettingsPane: NSObject {
             return keychainFailed(error, "read")
         }
         guard let token = found else { return show("No service token for \(Self.name(server)) in the Keychain: enter it, then Connect.") }
-        startCheck(server, token, note: "")
+        startCheck(server, token, note: "", failure: "")
     }
 
     @objc func connectAction(_ sender: Any?) {
@@ -161,8 +161,8 @@ final class CloudSettingsPane: NSObject {
         disconnect()
     }
 
-    /// `note` comes first in what the check says.
-    private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String) {
+    /// `note` comes first in what the check says; `failure` begins a failed one.
+    private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String, failure: String) {
         check?.cancel()
         show(note + "Checking \(Self.name(server))…")
         let (listTasks, noteCheck) = (listTasks, noteCheck)
@@ -173,7 +173,7 @@ final class CloudSettingsPane: NSObject {
                 outcome = "Connected to \(Self.name(server)): "
                     + (count == 0 ? "no task there yet." : count == 1 ? "1 task there." : "\(count) tasks there.")
             } catch {
-                outcome = "Saved, but \(Self.name(server)) didn’t list its tasks. " + NiruxCloud.diagnosis(of: error, server: server)
+                outcome = failure + "\(Self.name(server)) didn’t list its tasks. " + NiruxCloud.diagnosis(of: error, server: server)
             }
             guard !Task.isCancelled else { return }
             noteCheck(CloudCheck(server: server, outcome: note + outcome))

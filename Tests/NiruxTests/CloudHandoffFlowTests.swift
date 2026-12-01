@@ -165,6 +165,10 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertNil(task.cloudTask?.id)
             XCTAssertEqual(cloud.requests, 0)
             cloud.duplicateSession = false
+            harness.shell.resumeHere(task)
+            harness.waitUntil("the import confirmed") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(cloud.requests, 0, "Recheck leaves the task online")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.headline, "On Nirux Cloud")
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
             harness.waitUntil("the original conversation returned") { task.cloudTask == nil }

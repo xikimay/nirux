@@ -149,8 +149,9 @@ extension NiruxShellView {
         for task in workspaces {
             let online = task.cloudTask
             let line = online == nil ? nil : cloudLine(task)
+            let workerID = online.flatMap { cloudWorkerID(of: task, online: $0) }
             for column in task.columns where column.terminalView != nil {
-                guard let online, let line, column.agentUUID == online.workerID else {
+                guard let online, let line, let workerID, column.agentUUID == workerID else {
                     column.showCloud(nil, onAction: {}, onOpenPage: {})
                     continue
                 }
@@ -162,6 +163,13 @@ extension NiruxShellView {
                 )
             }
         }
+    }
+
+    /// The terminal that sent the task, by its agent's id: an older record
+    /// has none, and the session ledger knows it.
+    func cloudWorkerID(of task: WorkspaceState, online: CloudTask) -> String? {
+        online.workerID ?? sessionLedger.sessions(inSpace: task.profileID)
+            .first { $0.workspaceID == task.id && $0.sessionID == online.sessionID }?.agentUUID
     }
 
     /// "1:05".
@@ -273,7 +281,7 @@ extension NiruxShellView {
                 do {
                     step(task, route.sending)
                     let parcel = try await Self.detached {
-                        let parcel = try Self.parcel(title: title, worker: worker, memory: memory, code: route.code(in: cwd))
+                        let parcel = try Self.parcel(title: title, worker: worker, memory: memory, code: route.code(in: cwd, limit: limit))
                         try CloudTask.checkSize(parcel.task)
                         guard try CloudSnapshot.isUnchanged(since: taken, in: cwd) else { throw CloudSnapshot.changedHere }
                         switch route {
@@ -329,8 +337,7 @@ extension NiruxShellView {
     func resumeHere(_ task: WorkspaceState) {
         guard var online = task.cloudTask else { return }
         guard cloudMoves[task.id] == nil else { return showToast("This task is already coming back.") }
-        let workerID = online.workerID ?? sessionLedger.sessions(inSpace: task.profileID)
-            .first { $0.workspaceID == task.id && $0.sessionID == online.sessionID }?.agentUUID
+        let workerID = cloudWorkerID(of: task, online: online)
         let candidates = task.openColumns.filter { $0.agentUUID == workerID }
         guard let uuid = workerID, candidates.count == 1, let column = candidates.first, !column.isRestartingShell else { return showToast("The terminal that sent this task is no longer available.", tone: .error) }
         let place = CloudSettingsPane.name(online.server)
@@ -357,12 +364,15 @@ extension NiruxShellView {
                 guard let client = try cloudClient(for: online.server) else {
                     throw CloudTask.Failure("Connect a token for \(place) in Settings › Nirux Cloud.")
                 }
+                // Recheck: an unconfirmed send is confirmed, and the task stays online.
                 if online.id == nil {
                     step(task, "checking what the server took")
                     online.id = try await Self.resolveImport(online, client: client)
                     online.phase = nil
                     online.priorTaskIDs = nil
                     try record(online, for: task)
+                    refreshCloudStatuses()
+                    return showToast("“\(task.title)” runs on Nirux Cloud: \(place) confirmed it took the task.")
                 }
                 guard let id = online.id else { throw Self.unconfirmedImport }
                 let original = online.taken
@@ -443,7 +453,7 @@ extension NiruxShellView {
                     held.forEach { cloudStatuses.removeValue(forKey: $0) }
                     continue
                 }
-                for summary in tasks where held.contains(summary.id) { cloudStatuses[summary.id] = summary }
+                for id in held { cloudStatuses[id] = tasks.first { $0.id == id } }
             }
         }
     }
@@ -687,10 +697,10 @@ extension NiruxShellView.CloudRoute {
         }
     }
 
-    /// Its code in the parcel; a folder's archive is made again.
-    func code(in cwd: String) throws -> NiruxShellView.ParcelCode {
+    /// Its code in the parcel; a folder's archive is made again, under the same limit.
+    func code(in cwd: String, limit: Int) throws -> NiruxShellView.ParcelCode {
         switch self {
-        case .folder: .archive(try CloudSnapshot.encoded(CloudSnapshot.archive(URL(fileURLWithPath: cwd))))
+        case .folder: .archive(try CloudSnapshot.encoded(CloudSnapshot.archive(URL(fileURLWithPath: cwd)), limit: limit))
         case .repository(let archive, _): .archive(archive.base64EncodedString())
         case .hiddenBranch(let origin, let branch): .repository(url: origin, branch: branch)
         }

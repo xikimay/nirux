@@ -616,12 +616,14 @@ enum SidebarHoverTarget: Hashable {
         "context-offer|\(workspaceIndex)|\(columnIndex)|\(offer.lastResponseAt)|\(choice.rawValue)"
     }
 
-    /// Key of a budget choice's button: its task and budget, wherever its
-    /// row moves; another task's at that place arms again.
+    /// Key of a Nirux Cloud button: its task and action, wherever its row
+    /// moves; another action (Retry after Resume Here) arms again.
     static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
         "cloud|\(offer.workspaceID)|\(offer.action)"
     }
 
+    /// Key of a budget choice's button: its task and budget, wherever its
+    /// row moves; another task's at that place arms again.
     static func budgetChoiceButtonKey(offer: SidebarBudgetOffer, choice: BudgetChoice) -> String {
         "budget|\(offer.workspaceID)|\(offer.budget)|\(choice.rawValue)"
     }
