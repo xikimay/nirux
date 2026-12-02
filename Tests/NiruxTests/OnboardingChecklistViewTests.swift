@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import Nirux
+import NiruxCore
 
 @MainActor
 final class OnboardingChecklistViewTests: XCTestCase {
@@ -167,5 +168,134 @@ enum SidebarTestData {
             prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
             phase: .active, lastSummary: nil, lastActivityAt: nil
         )
+    }
+}
+
+// MARK: - The first-run screen
+
+extension OnboardingChecklistViewTests {
+    private func scan(agents: [FirstRunScan.Agent] = [.claude, .codex], conversations: Int = 3, running: Int = 2) -> FirstRunScan {
+        let roots = ["/Users/me/code/app", "/Users/me/code/web"]
+        let found = (0..<conversations).map { index in
+            FirstRunScan.Conversation(
+                agent: .claude, sessionID: "s\(index)", transcriptPath: "/t/\(index).jsonl", folder: roots[index % 2],
+                folderExists: true, branch: nil, repository: roots[index % 2], title: nil, lastActivity: Date()
+            )
+        }
+        let repositories = conversations == 0 ? [] : roots.map { FirstRunScan.Repository(root: $0, worktrees: []) }
+        return FirstRunScan(installedAgents: agents, conversations: found, repositories: repositories, runningAgents: running)
+    }
+
+    private func hello(moving: Bool, steps: (@MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil) -> FirstRunHelloView {
+        let hello = FirstRunHelloView(moves: { moving }, afterCommit: steps ?? { _, step in step() })
+        hello.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        return hello
+    }
+
+    private func layers(of view: NSView) -> [CALayer] {
+        func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
+        return view.layer.map(all) ?? []
+    }
+
+    func testTheFirstRunScreenShowsWhatTheScanFound() throws {
+        let hello = hello(moving: false)
+        var continued = 0
+        hello.onContinue = { continued += 1 }
+        hello.arrive()
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .scanning, count: 4))
+        XCTAssertEqual(hello.rows.map(\.valueText), ["", "", "", ""], "nothing claimed before the scan answers")
+
+        hello.show(scan())
+
+        XCTAssertEqual(hello.rows.map(\.valueText), ["Claude Code · Codex", "3 in the last 7 days", "app web", "● ● 2 agents"])
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        XCTAssertEqual(hello.progress.fraction, 1)
+        XCTAssertFalse(hello.footer.isHidden)
+        for view in [hello.mark, hello.title, hello.subtitle, hello.progress, hello.footer] + hello.rows as [NSView] {
+            XCTAssertTrue(hello.bounds.contains(view.frame), "\(view) leaves the screen")
+        }
+        for row in hello.rows {
+            for chip in row.chips { XCTAssertGreaterThanOrEqual(chip.frame.minX, 0, "\(chip.title) overflows its row") }
+        }
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(continued, 1)
+    }
+
+    func testTheFirstRunScreenOnAnEmptyMac() {
+        let hello = hello(moving: false)
+        hello.arrive()
+        hello.show(scan(agents: [], conversations: 0, running: 0))
+        XCTAssertEqual(hello.rows.map(\.valueText), ["None yet", "None yet", "None yet", "None"])
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .empty, count: 4))
+        XCTAssertFalse(hello.footer.isHidden, "Continue leads on to Getting Started")
+    }
+
+    func testTheFirstRunScreenShowsAFewRepositoriesAndCountsTheRest() {
+        let hello = hello(moving: false)
+        hello.arrive()
+        var found = scan()
+        found.repositories = ["a", "b", "c", "d", "e"].map { FirstRunScan.Repository(root: "/code/\($0)", worktrees: []) }
+        hello.show(found)
+        XCTAssertEqual(hello.rows[FirstRunHelloView.Row.repositories.rawValue].valueText, "a b c +2")
+    }
+
+    func testTheFirstRunScreenMovesOnlyWithMotionAndEndsOnDeadlines() throws {
+        var steps: [(CFTimeInterval, @MainActor () -> Void)] = []
+        let moving = hello(moving: true) { steps.append(($0, $1)) }
+        moving.arrive()
+        XCTAssertNotNil(moving.title.layer?.animation(forKey: "arrive"))
+        XCTAssertTrue(moving.footer.isHidden, "Continue arrives after the rows")
+        moving.show(scan())
+        XCTAssertEqual(moving.rows.map(\.icon.state), Array(repeating: .scanning, count: 4), "each row answers on its deadline")
+
+        while !steps.isEmpty {
+            steps.sort { $0.0 < $1.0 }
+            steps.removeFirst().1()
+        }
+        XCTAssertEqual(moving.rows.map(\.valueText), ["Claude Code · Codex", "3 in the last 7 days", "app web", "● ● 2 agents"])
+        XCTAssertEqual(moving.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        XCTAssertFalse(moving.footer.isHidden)
+
+        let still = hello(moving: false)
+        still.arrive()
+        still.show(scan())
+        XCTAssertEqual(layers(of: still).flatMap { $0.animationKeys() ?? [] }, [], "nothing moves without motion")
+    }
+
+    func testAFreshInstallOpensOnTheFirstRunScreen() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        var scans = 0
+        shell.sideEffects.firstRunScan = { [unowned self] _, found in
+            scans += 1
+            found(scan())
+        }
+
+        let notClosed = PersistedState(
+            workspaces: [], activeWorkspaceIndex: 0, settings: PersistedSettings(onboardingChecklist: .pending)
+        )
+        shell.decideOnboardingChecklist(persisted: notClosed, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        XCTAssertNil(shell.firstRunHello, "a user who never closed Getting Started isn't new")
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: true)
+        shell.showFirstRunHelloIfDue()
+        XCTAssertNil(shell.firstRunHello, "state it can't read isn't a fresh install")
+
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+        XCTAssertTrue(hello.superview === shell)
+        XCTAssertTrue(shell.subviews.last === hello, "over everything")
+        XCTAssertEqual(hello.frame, shell.bounds)
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        shell.showFirstRunHelloIfDue()
+        XCTAssertEqual(scans, 1, "once per launch")
+
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertNil(shell.firstRunHello)
+        XCTAssertNil(hello.superview, "gone at once without motion")
+        XCTAssertEqual(shell.onboardingState, .pending, "Getting Started stays for what's left to set up")
+        XCTAssertTrue(shell.isSidebarExpanded)
     }
 }

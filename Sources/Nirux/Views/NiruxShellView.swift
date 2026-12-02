@@ -174,6 +174,9 @@ final class NiruxShellView: NSView {
     /// Nil for an install from before, which asks at launch (see
     /// PermissionsOnDemand.atLaunch).
     var permissionsOnDemand: PermissionsOnDemand?
+    /// A fresh install opens on the first-run screen, once launched.
+    var firstRunHelloDue = false
+    var firstRunHello: FirstRunHelloView?
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.

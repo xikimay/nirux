@@ -149,6 +149,9 @@ final class ProcessSnapshot {
         instanceMap[process.pid] == process
     }
 
+    /// How many processes have one of `names` (`p_comm`).
+    func count(named names: Set<String>) -> Int { commMap.values.filter(names.contains).count }
+
     /// The process-table sysctl failed and captured nothing — a caller
     /// gating a destructive action must not read that as "no agent".
     var isEmpty: Bool { commMap.isEmpty }
