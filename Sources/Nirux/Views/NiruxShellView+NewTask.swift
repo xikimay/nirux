@@ -43,9 +43,16 @@ extension NiruxShellView {
         // Capture lists in the inner closures too: they are @Sendable, and
         // Swift 6.1 rejects one reading a weak var it didn't capture itself.
         panel.onRepositorySelected = { [weak self, weak panel] repository in
-            let anchors = self?.profiles.first { $0.id == spaceID }?.anchors ?? []
+            // Another space's repository: that space's board and templates.
+            // A new one has no board yet.
+            var infoSpaceID = spaceID
+            if case .space(let id, _)? = repository?.elsewhere { infoSpaceID = id }
+            let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
+            var readsBoard = true
+            if case .newRepository? = repository?.elsewhere { readsBoard = false }
             Self.readNewTaskInfo(
-                spaceID: spaceID, folder: repository?.folder, anchors: anchors, stateDirectory: stateDirectory
+                spaceID: infoSpaceID, folder: repository?.folder, anchors: anchors, readsBoard: readsBoard,
+                stateDirectory: stateDirectory
             ) { [weak panel] info in
                 panel?.update(repositoryKey: repository?.key, info: info)
             }
@@ -74,6 +81,10 @@ extension NiruxShellView {
         panel.onAddRepository = { [weak self, weak panel] in
             self?.addRepository(toSpace: spaceID, sheet: panel?.panel)
         }
+        panel.onChooseRepository = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.chooseRepository(for: panel, spaceID: spaceID)
+        }
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
@@ -99,21 +110,86 @@ extension NiruxShellView {
             selected = [selectedKey, space.anchors.defaultAnchor?.key].compactMap { $0 }
                 .first { key in repositories.contains { $0.key == key } } ?? repositories.first?.key
         }
+        let isGeneral = space.id == WorkspaceProfile.defaultID
         panel.show(
             attachedTo: window,
-            space: NewTaskPanel.Space(id: space.id, name: space.name, isGeneral: space.id == WorkspaceProfile.defaultID),
+            space: NewTaskPanel.Space(id: space.id, name: space.name, isGeneral: isGeneral),
             repositories: repositories,
             selectedKey: selected,
             parentTask: parentTask,
             agent: defaultTaskAgent(forSpace: space.id),
             homeFolder: homeFolder,
             tasksFolder: tasksFolder(settings).path,
-            tasksFolderIsDefault: tasksFolder(settings).isDefault
+            tasksFolderIsDefault: tasksFolder(settings).isDefault,
+            joinableSpaces: profiles.filter { $0.id != WorkspaceProfile.defaultID && $0.anchors.contains(where: \.isKnown) }
+                .map { NewTaskPanel.Space(id: $0.id, name: $0.name, isGeneral: false) },
+            asksForRepository: isGeneral && parentTask == nil && !withoutRepository && selectedKey == nil
+                && isFirstTask(settings)
         )
         if repositories.isEmpty, space.id != WorkspaceProfile.defaultID {
             suggestRepository(to: panel)
         }
         return panel
+    }
+
+    /// No repository in any space and no task yet: the first task asks for
+    /// its repository instead of starting in a folder of its own.
+    func isFirstTask(_ settings: PersistedSettings?) -> Bool {
+        !profiles.contains { $0.anchors.contains(where: \.isKnown) } && settings?.startedFolderTask != true
+            && !workspaces.contains(where: \.isFolderTask)
+    }
+
+    /// "Choose Repository…": picks a folder over the sheet and selects its
+    /// repository: the space's, another space's (the task opens there), or
+    /// one no space has (a space is born from it at Start).
+    func chooseRepository(for panel: NewTaskPanel, spaceID: String) {
+        sideEffects.chooseFolder("Choose", panel.panel ?? window) { [weak self, weak panel] folder in
+            guard let folder else { return }
+            Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
+                guard let self, let panel else { return }
+                switch pick {
+                case .missing(let folder):
+                    panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
+                case .notARepository(let folder):
+                    panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
+                        + "pick a repository, or No Repository.")
+                case .anchor(let anchor):
+                    guard let key = anchor.key, let folder = anchor.folder else {
+                        return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
+                    }
+                    let elsewhere: NewTaskPanel.Elsewhere?
+                    if let owner = self.workspaceStore.profile(anchoring: key) {
+                        elsewhere = owner.id == spaceID ? nil : .space(id: owner.id, name: owner.name)
+                    } else if self.projectStore.availability == .writable {
+                        elsewhere = .newRepository(anchor)
+                    } else {
+                        return panel.pickFailed(Self.anchorsLockedMessage)
+                    }
+                    panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
+                }
+            }
+        }
+    }
+
+    /// A task whose repository no space had: a space is born from it, named
+    /// after it, or it joins the one chosen; the task opens there. One that
+    /// another space took meanwhile opens in that space.
+    private func placingNewRepository(_ request: NewTask.Request) -> NewTask.Request {
+        guard let new = request.newRepository, let key = new.anchor.key else { return request }
+        var placed = request
+        if let owner = workspaceStore.profile(anchoring: key) {
+            placed.projectID = owner.id
+        } else if projectStore.availability == .writable {
+            if let joining = new.joining, workspaceStore.addAnchor(new.anchor, toProfile: joining) {
+                placed.projectID = joining
+            } else {
+                placed.projectID = workspaceStore.createProfile(named: new.anchor.name, anchors: [new.anchor], select: false).id
+            }
+            spaceSettingsSpacesChanged()
+        }
+        // A plan line is its space's: one opened elsewhere stays planned.
+        if placed.projectID != request.projectID { placed.planLine = nil }
+        return placed
     }
 
     /// "New Sub-task…": the sheet in the task's space and repository (see
@@ -253,7 +329,7 @@ extension NiruxShellView {
                 completion(.fetchFailed(message))
             case .created(let created):
                 completion(.opened)
-                let workspaceID = self.openTaskWorkspace(named, created)
+                let workspaceID = self.openTaskWorkspace(self.placingNewRepository(named), created)
                 opened?(workspaceID, created)
             }
         }
@@ -394,15 +470,16 @@ extension NiruxShellView {
         spaceID: String,
         folder: String?,
         anchors: [SpaceAnchor],
+        readsBoard: Bool = true,
         stateDirectory: URL,
         completion: @escaping @MainActor @Sendable (NewTaskPanel.ProjectInfo) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             // Each repository's board base; one the board doesn't set up
             // starts from its origin's default branch.
-            let baseBranch = folder.flatMap {
+            let baseBranch = readsBoard ? folder.flatMap {
                 boardBaseBranch(for: $0, spaceID: spaceID, anchors: anchors, stateDirectory: stateDirectory)
-            }
+            } : nil
             let target = folder.flatMap { NewTask.resolveTarget(folder: $0, baseBranch: baseBranch) }
             let templates = TaskTemplates.load(spaceID: spaceID, stateDirectory: stateDirectory)
             let isOutsideGit = target == nil && folder.map(NewTask.isOutsideGit) == true

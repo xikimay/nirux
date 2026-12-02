@@ -135,9 +135,20 @@ A sheet titled "New in <space>":
 - A large description field. Return with text starts a task; Return with an
   empty field opens a plain workspace (a shell in the default anchor's main
   checkout, or `~` without anchors).
-- **Repository** popup, shown outside General, the default preselected: the
-  space's repositories and folders, then "No Repository" (a task in a folder
-  of its own). **Agent** (the space's default) and **Template** popups.
+- **Repository** popup, the default preselected: the space's repositories
+  and folders, then "No Repository" (a task in a folder of its own), then
+  "Choose Repository…". **Agent** (the space's default) and **Template**
+  popups.
+- **The space is born from the repository** (essentials plan, PR 4).
+  "Choose Repository…" picks a folder over the sheet. A repository another
+  space has takes the task there (the heading names that space). One no
+  space has gets a space of its own, named after it, once the task is made:
+  nothing is created before Start. From the second repository on (a space
+  already has one), a **Space** popup next to it offers "New Space “<name>”"
+  (the default) or "Add to “<space>”" for each space with a repository.
+  The first task asks: in General, while no space has a repository and no
+  task without one was started, "Choose Repository…" is selected and Start
+  waits for a repository or "No Repository".
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".
@@ -164,7 +175,8 @@ A sheet titled "New in <space>":
 - **A space without a repository**: the Repository popup shows "No
   Repository", where tasks start in folders of their own, and offers the
   focused terminal's repository and "Add Repository…". General never has a
-  repository: its tasks start in folders, with no popup.
+  repository: "No Repository" starts its tasks in folders, and "Choose
+  Repository…" sends a task to its repository's space.
 
 ## Tasks without a repository
 
