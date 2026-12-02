@@ -389,14 +389,14 @@ extension NiruxShellView {
         return parents
     }
 
-    /// The layout on screen, with the saved settings (defaults when none
-    /// load), the sidebar's state and the Getting Started checklist's.
-    /// Meant to be saved: a restored agent
+    /// The layout on screen, with the saved settings (a new install's when
+    /// none load, saved `now`), the sidebar's state and the Getting Started
+    /// checklist's. Meant to be saved: a restored agent
     /// column that has launched drops its restore state.
-    func persistedState(snapshot: ProcessSnapshot? = nil) -> PersistedState {
+    func persistedState(snapshot: ProcessSnapshot? = nil, now: Date = Date()) -> PersistedState {
         let snapshot = snapshot ?? ProcessSnapshot()
         var settings = OnboardingChecklist.settings(
-            Persistence.load()?.settings ?? PersistedSettings(), recording: onboardingState
+            Persistence.load()?.settings ?? .newInstall(now: now), recording: onboardingState
         )
         // The shell is the source of truth for sidebar state and the Board's order — carry the rest.
         settings.sidebarWidth = sidebarFold.preferredWidth

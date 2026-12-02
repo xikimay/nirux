@@ -2,10 +2,11 @@ import AppKit
 
 // MARK: - Settings window
 
-/// Nirux's panes of the Settings window (`SettingsWindow`): General,
-/// Appearance, Agents, Notifications, Nirux Cloud. Every control applies at
-/// once — no Save or Cancel — except Nirux Cloud's, which Connect saves. Each
-/// change writes only its own setting, so opening Settings, or touching one
+/// Nirux's panes of the Settings window (`SettingsWindow`): the essentials
+/// ⌘, opens on, then General, Appearance, Agents, Notifications, Nirux
+/// Cloud. Every control applies at once — no Save or Cancel — except Nirux
+/// Cloud's, which Connect saves. Each change writes only its own setting
+/// (the essentials' Sonnet checkbox, its two), so opening Settings, or touching one
 /// control, never saves another value nobody chose. A failed write puts the
 /// control back.
 extension NiruxApp {
@@ -35,6 +36,7 @@ extension NiruxApp {
     /// drops.
     func wireSettings(_ settings: SettingsWindow) {
         settings.makeAppPanes = { [weak self] in self?.settingsAppPanes() ?? [] }
+        settings.makeEssentials = { [weak self] in self?.essentialsPane() ?? NSView() }
         settings.onAppClose = { [weak self] in self?.clearSettingsWindowReferences() }
     }
 
@@ -50,13 +52,122 @@ extension NiruxApp {
 
     // MARK: - Panes
 
-    private func generalPane() -> NSView {
-        let keepAwake = SettingsForm.checkbox(
-            "Keep Mac awake while agents work or a merge queue runs",
-            target: self, action: #selector(settingsKeepAwakeChanged(_:))
+    /// The few settings ⌘, opens on, then All Settings…: what Claude Code
+    /// may do, where files open, the Mac's sleep, what goes to a model, the
+    /// window's look. Each is the same setting as in the panes behind.
+    private func essentialsPane() -> NSView {
+        let keepAwake = keepAwakeCheckbox("Keep the Mac awake while agents work")
+        let nameTasks = taskNamesCheckbox()
+        let turnReading = SettingsForm.checkbox(
+            "Smarter alerts with Sonnet", target: self, action: #selector(settingsTurnReadingChanged(_:))
         )
+        // Mixed: one of the two options behind it is on.
+        turnReading.allowsMixedState = true
+        turnReading.state = Self.turnReadingState(PersistedSettings.effective(Persistence.load()?.settings))
+        settingsTurnReadingCheckbox = turnReading
+        let allSettings = NSButton(title: "All Settings…", target: self, action: #selector(settingsShowAll(_:)))
+        allSettings.bezelStyle = .rounded
+
+        return SettingsForm.pane([
+            [
+                SettingsForm.row("Claude Code permissions", claudeLaunchModePopup()),
+                SettingsForm.row("Open files in", openFilesInPopup())
+            ],
+            [
+                keepAwake,
+                nameTasks,
+                SettingsForm.hint(
+                    "⌘N sends the task's description to Haiku, on your Claude subscription, for a short title.",
+                    under: nameTasks
+                ),
+                turnReading,
+                SettingsForm.hint(
+                    "Sonnet reads the last message of each Claude Code turn, on your Claude subscription: Nirux "
+                        + "alerts only when an agent needs you, and each task's row says where it stands.",
+                    under: turnReading
+                )
+            ],
+            [SettingsForm.header("Window"), transparencyPicker(summary: nil)],
+            [allSettings]
+        ])
+    }
+
+    /// Both options of Sonnet reading turn ends as one checkbox's state.
+    static func turnReadingState(_ settings: PersistedSettings) -> NSControl.StateValue {
+        switch (settings.alertOnlyWhenClaudeAsks, settings.showTurnStatus) {
+        case (true, true): return .on
+        case (false, false): return .off
+        default: return .mixed
+        }
+    }
+
+    private func keepAwakeCheckbox(_ title: String) -> NSButton {
+        let keepAwake = SettingsForm.checkbox(title, target: self, action: #selector(settingsKeepAwakeChanged(_:)))
         keepAwake.state = NiruxShellView.currentKeepMacAwakeEnabled() ? .on : .off
         settingsKeepAwakeCheckbox = keepAwake
+        return keepAwake
+    }
+
+    private func taskNamesCheckbox() -> NSButton {
+        let nameTasks = SettingsForm.checkbox(
+            "Name new tasks with Claude Haiku", target: self, action: #selector(settingsGenerateTaskNamesChanged(_:))
+        )
+        nameTasks.state = PersistedSettings.effective(Persistence.load()?.settings).generateTaskNames ? .on : .off
+        settingsTaskNamesCheckbox = nameTasks
+        return nameTasks
+    }
+
+    /// Nirux's editor, then the user's editors installed, then the one
+    /// picked if it has gone since (shown as such, not as Nirux's); "" is
+    /// Nirux's.
+    private func openFilesInPopup() -> NSPopUpButton {
+        let openFilesIn = SettingsForm.popup(target: self, action: #selector(settingsOpenFilesInChanged(_:)))
+        let installed = shell?.installedEditors ?? []
+        let picked = shell?.chosenEditor
+        let offered = [("Nirux", "")] + installed.map { ($0.name, $0.bundleID) }
+            + (picked.map { installed.contains($0) ? [] : [($0.name + " (not installed)", $0.bundleID)] } ?? [])
+        for (title, bundleID) in offered {
+            openFilesIn.addItem(withTitle: title)
+            openFilesIn.lastItem?.representedObject = bundleID
+        }
+        SettingsForm.select(picked?.bundleID ?? "", in: openFilesIn)
+        settingsOpenFilesInPopup = openFilesIn
+        return openFilesIn
+    }
+
+    /// The mode a launch would actually use, saved or not.
+    private func claudeLaunchModePopup() -> NSPopUpButton {
+        let claudeMode = SettingsForm.popup(target: self, action: #selector(settingsClaudeLaunchModeChanged(_:)))
+        let launchMode = NiruxShellView.currentClaudeLaunchMode()
+        for mode in ClaudeLaunchMode.choices(keeping: launchMode) {
+            claudeMode.addItem(withTitle: mode.displayName)
+            claudeMode.lastItem?.representedObject = mode.rawValue
+        }
+        SettingsForm.select(launchMode.rawValue, in: claudeMode)
+        claudeMode.setAccessibilityLabel("Claude Code launch mode")
+        settingsLaunchModePopup = claudeMode
+        return claudeMode
+    }
+
+    /// The interface's transparency; `summary` says the level picked.
+    private func transparencyPicker(summary: TransparencySummary?) -> TransparencyPicker {
+        let picker = TransparencyPicker(selection: shell?.interfaceTransparency ?? NiruxShellView.currentInterfaceTransparency())
+        picker.onPick = { [weak self, weak picker, weak summary] level, previous in
+            guard let self else { return }
+            summary?.show(level)
+            let putBack = {
+                picker?.show(previous)
+                summary?.show(previous)
+            }
+            guard self.saveSetting(revert: putBack, { $0.interfaceTransparency = level }) else { return }
+            self.shell?.interfaceTransparency = level
+        }
+        settingsTransparencyPicker = picker
+        return picker
+    }
+
+    private func generalPane() -> NSView {
+        let keepAwake = keepAwakeCheckbox("Keep Mac awake while agents work or a merge queue runs")
         let keepAwakeForChecks = SettingsForm.checkbox(
             "Keep Mac awake while pull request checks run, on the power adapter",
             target: self, action: #selector(settingsKeepAwakeForChecksChanged(_:))
@@ -71,25 +182,8 @@ extension NiruxApp {
         SettingsForm.select(NiruxShellView.currentAgentResumeOnLaunch().rawValue, in: resume)
         settingsAgentResumePopup = resume
 
-        // Nirux's, then the user's editors installed, then the one picked if
-        // it has gone since (shown as such, not as Nirux's); "" is Nirux's.
-        let openFilesIn = SettingsForm.popup(target: self, action: #selector(settingsOpenFilesInChanged(_:)))
-        let installed = shell?.installedEditors ?? []
-        let picked = shell?.chosenEditor
-        let offered = [("Nirux", "")] + installed.map { ($0.name, $0.bundleID) }
-            + (picked.map { installed.contains($0) ? [] : [($0.name + " (not installed)", $0.bundleID)] } ?? [])
-        for (title, bundleID) in offered {
-            openFilesIn.addItem(withTitle: title)
-            openFilesIn.lastItem?.representedObject = bundleID
-        }
-        SettingsForm.select(picked?.bundleID ?? "", in: openFilesIn)
-        settingsOpenFilesInPopup = openFilesIn
-
-        let nameTasks = SettingsForm.checkbox(
-            "Name new tasks with Claude Haiku", target: self, action: #selector(settingsGenerateTaskNamesChanged(_:))
-        )
-        nameTasks.state = PersistedSettings.effective(Persistence.load()?.settings).generateTaskNames ? .on : .off
-        settingsTaskNamesCheckbox = nameTasks
+        let openFilesIn = openFilesInPopup()
+        let nameTasks = taskNamesCheckbox()
         let tasksFolder = NSTextField(labelWithString: settingsTasksFolderText())
         tasksFolder.lineBreakMode = .byTruncatingMiddle
         tasksFolder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -152,20 +246,9 @@ extension NiruxApp {
     /// How Nirux looks and moves: the interface's transparency, the
     /// animations.
     private func appearancePane() -> NSView {
-        let picker = TransparencyPicker(selection: shell?.interfaceTransparency ?? NiruxShellView.currentInterfaceTransparency())
-        let summary = TransparencySummary(level: picker.selection)
+        let summary = TransparencySummary(level: shell?.interfaceTransparency ?? NiruxShellView.currentInterfaceTransparency())
         summary.onResize = { [weak self] in self?.settingsController?.fitToContent() }
-        picker.onPick = { [weak self, weak picker, weak summary] level, previous in
-            guard let self else { return }
-            summary?.show(level)
-            let putBack = {
-                picker?.show(previous)
-                summary?.show(previous)
-            }
-            guard self.saveSetting(revert: putBack, { $0.interfaceTransparency = level }) else { return }
-            self.shell?.interfaceTransparency = level
-        }
-        settingsTransparencyPicker = picker
+        let picker = transparencyPicker(summary: summary)
 
         let opacity = shell?.terminalOpacity ?? Persistence.load()?.settings?.terminalOpacity ?? 1
         let slider = NSSlider(
@@ -215,16 +298,7 @@ extension NiruxApp {
     }
 
     private func agentsPane() -> NSView {
-        let claudeMode = SettingsForm.popup(target: self, action: #selector(settingsClaudeLaunchModeChanged(_:)))
-        // The mode a launch would actually use, saved or not.
-        let launchMode = NiruxShellView.currentClaudeLaunchMode()
-        for mode in ClaudeLaunchMode.choices(keeping: launchMode) {
-            claudeMode.addItem(withTitle: mode.displayName)
-            claudeMode.lastItem?.representedObject = mode.rawValue
-        }
-        SettingsForm.select(launchMode.rawValue, in: claudeMode)
-        claudeMode.setAccessibilityLabel("Claude Code launch mode")
-        settingsLaunchModePopup = claudeMode
+        let claudeMode = claudeLaunchModePopup()
 
         let noFlicker = SettingsForm.checkbox("No-flicker mode", target: self, action: #selector(settingsNoFlickerChanged(_:)))
         noFlicker.state = Persistence.load()?.settings?.claudeNoFlicker != false ? .on : .off
@@ -743,13 +817,62 @@ extension NiruxApp {
         }
     }
 
+    /// Choosing here answers the offer of Sonnet reading turn ends.
     @objc func settingsAlertOnlyWhenClaudeAsksChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
-        guard saveSetting(revert: Self.toggledBack(sender), { $0.alertOnlyWhenClaudeAsks = enabled }) else { return }
-        AgentHookCenter.shared.turnEndClassifier = Self.turnEndClassifier(enabled: enabled)
-        Self.publishAccountMarker(
-            readsFinalMessages: AgentHookCenter.shared.readsFinalMessages, triagesCI: Self.currentTriageCIFailures()
+        guard saveSetting(revert: Self.toggledBack(sender), {
+            $0.alertOnlyWhenClaudeAsks = enabled
+            $0.turnReadingOfferDue = nil
+        }) else { return }
+        applyTurnReading(alerts: enabled, status: nil)
+    }
+
+    /// The essentials' checkbox: both options of Sonnet reading turn ends,
+    /// on from off or mixed.
+    @objc func settingsTurnReadingChanged(_ sender: NSButton) {
+        let previous = Self.turnReadingState(PersistedSettings.effective(Persistence.load()?.settings))
+        let enabled = previous != .on
+        sender.state = enabled ? .on : .off
+        guard setTurnReading(enabled) else {
+            sender.state = previous
+            return showSettingsError(Self.settingsWriteFailure)
+        }
+    }
+
+    /// Sonnet reading Claude Code's turn ends, both options at once (the
+    /// essentials' checkbox, the offer): saved, then applied where it
+    /// changed. False when the write failed.
+    @discardableResult
+    func setTurnReading(_ enabled: Bool) -> Bool {
+        let before = PersistedSettings.effective(Persistence.load()?.settings)
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), {
+            $0.alertOnlyWhenClaudeAsks = enabled
+            $0.showTurnStatus = enabled
+            $0.turnReadingOfferDue = nil
+        }) else { return false }
+        applyTurnReading(
+            alerts: before.alertOnlyWhenClaudeAsks == enabled ? nil : enabled,
+            status: before.showTurnStatus == enabled ? nil : enabled
         )
+        return true
+    }
+
+    /// The options as saved, to the hooks and the rows: `alerts`, a turn
+    /// end alerts only when it asks; `status`, the line on its row. Nil
+    /// leaves one as it is (back on, the rows forget their lines).
+    private func applyTurnReading(alerts: Bool?, status: Bool?) {
+        let hooks = AgentHookCenter.shared
+        if let alerts { hooks.turnEndClassifier = Self.turnEndClassifier(enabled: alerts) }
+        if let status {
+            hooks.turnStatusWriter = Self.turnStatusWriter(enabled: status)
+            shell?.setTurnStatus(enabled: status)
+        }
+        Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: Self.currentTriageCIFailures())
+    }
+
+    /// All Settings…, under the essentials.
+    @objc func settingsShowAll(_ sender: Any?) {
+        settingsController?.showAll()
     }
 
     static func currentAlertOnlyWhenClaudeAsks() -> Bool {
@@ -763,12 +886,11 @@ extension NiruxApp {
 
     @objc func settingsTurnStatusChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
-        guard saveSetting(revert: Self.toggledBack(sender), { $0.showTurnStatus = enabled }) else { return }
-        AgentHookCenter.shared.turnStatusWriter = Self.turnStatusWriter(enabled: enabled)
-        Self.publishAccountMarker(
-            readsFinalMessages: AgentHookCenter.shared.readsFinalMessages, triagesCI: Self.currentTriageCIFailures()
-        )
-        shell?.setTurnStatus(enabled: enabled)
+        guard saveSetting(revert: Self.toggledBack(sender), {
+            $0.showTurnStatus = enabled
+            $0.turnReadingOfferDue = nil
+        }) else { return }
+        applyTurnReading(alerts: nil, status: enabled)
     }
 
     @objc func settingsCatchUpChanged(_ sender: NSButton) {
@@ -888,6 +1010,7 @@ extension NiruxApp {
         settingsExplainEffortPopup = nil
         settingsAlertOnlyWhenClaudeAsksCheckbox = nil
         settingsTurnStatusCheckbox = nil
+        settingsTurnReadingCheckbox = nil
         settingsCatchUpCheckbox = nil
         settingsTriageCIFailuresCheckbox = nil
         settingsWarnQuotaForecastCheckbox = nil

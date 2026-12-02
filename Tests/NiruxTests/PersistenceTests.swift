@@ -615,16 +615,35 @@ final class PersistedStateCodingTests: XCTestCase {
 }
 
 extension PersistedStateCodingTests {
-    /// On for every install, the ones that predate it too; off survives.
-    func testAlertOnlyWhenClaudeAsksIsOnUnlessTurnedOff() throws {
+    /// Sonnet reading turn ends: on in an install from before, which saved
+    /// without it; off for a new one, offered a day after its first save
+    /// while both options stay off. Each choice survives.
+    func testTurnReadingIsOnForInstallsFromBeforeAndOfferedToNewOnes() throws {
         let legacy = try JSONDecoder().decode(PersistedSettings.self, from: Data(#"{"claudeNoFlicker":true}"#.utf8))
         XCTAssertTrue(legacy.alertOnlyWhenClaudeAsks)
-        XCTAssertTrue(PersistedSettings().alertOnlyWhenClaudeAsks)
+        XCTAssertTrue(legacy.showTurnStatus)
+        XCTAssertNil(legacy.turnReadingOfferDue)
+
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let dayLater = start.addingTimeInterval(PersistedSettings.turnReadingOfferDelay)
+        let fresh = try JSONDecoder().decode(
+            PersistedSettings.self, from: JSONEncoder().encode(PersistedSettings.newInstall(now: start))
+        )
+        XCTAssertFalse(fresh.alertOnlyWhenClaudeAsks)
+        XCTAssertFalse(fresh.showTurnStatus)
+        XCTAssertEqual(fresh.turnReadingOfferDue, dayLater.timeIntervalSince1970)
+        XCTAssertFalse(fresh.offersTurnReading(now: dayLater.addingTimeInterval(-1)))
+        XCTAssertTrue(fresh.offersTurnReading(now: dayLater))
+        var chosen = fresh
+        chosen.showTurnStatus = true
+        XCTAssertFalse(chosen.offersTurnReading(now: dayLater), "one option on")
+        XCTAssertFalse(legacy.offersTurnReading(now: dayLater))
 
         var settings = PersistedSettings()
-        settings.alertOnlyWhenClaudeAsks = false
+        settings.alertOnlyWhenClaudeAsks = true
         let decoded = try JSONDecoder().decode(PersistedSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertFalse(decoded.alertOnlyWhenClaudeAsks)
+        XCTAssertTrue(decoded.alertOnlyWhenClaudeAsks)
+        XCTAssertFalse(decoded.showTurnStatus)
     }
 
     /// The CI failure triage: on for every install, off survives.
@@ -635,6 +654,7 @@ extension PersistedStateCodingTests {
 
         var settings = PersistedSettings()
         settings.triageCIFailures = false
+        settings.alertOnlyWhenClaudeAsks = true
         let decoded = try JSONDecoder().decode(PersistedSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertFalse(decoded.triageCIFailures)
         XCTAssertTrue(decoded.alertOnlyWhenClaudeAsks, "its own key")

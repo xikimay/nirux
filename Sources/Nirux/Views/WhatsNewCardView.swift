@@ -2,8 +2,9 @@ import AppKit
 
 /// What some nightlies brought, by kind, with two actions: the card over the
 /// work after an update (`floats`, on its own background), which opening
-/// What's New puts away too, and the status bar's popover before one. It
-/// never takes the keyboard (docs/design/changelog.md).
+/// What's New puts away too, and the status bar's popover before one. With
+/// nothing shipped, a card that offers one thing (Sonnet reading turn
+/// ends). It never takes the keyboard (docs/design/changelog.md).
 final class WhatsNewCardView: NSView {
     static let width: CGFloat = 340
     static let fadeDuration: TimeInterval = 0.2
@@ -39,6 +40,11 @@ final class WhatsNewCardView: NSView {
         close.isHidden = !floats
         let header = NSStackView(views: [heading, NSView(), close])
         let since = Self.label(subtitle, font: Theme.Font.caption, color: Theme.Color.textSecondary)
+        // An offer's text takes several lines.
+        since.cell?.wraps = true
+        since.lineBreakMode = .byWordWrapping
+        since.maximumNumberOfLines = 0
+        since.preferredMaxLayoutWidth = Self.width - Theme.Space.lg * 2
         var rows: [NSView] = [header, since]
         for kind in [Changelog.Kind.new, .better, .fixed] {
             let entries = visible.filter { $0.kind == kind }

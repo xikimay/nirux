@@ -333,14 +333,19 @@ struct PersistedSettings: Codable {
     /// line. Missing decodes to false.
     var showClaudeUsageLimits: Bool = false
     /// A Claude turn end alerts (banner, Dock) only when its final message
-    /// asks something (see `ClaudeTurnEndClassifier`). On by default:
-    /// missing decodes to true.
-    var alertOnlyWhenClaudeAsks: Bool = true
+    /// asks something (see `ClaudeTurnEndClassifier`). Off for a new
+    /// install, which is offered it once (`turnReadingOfferDue`); missing
+    /// decodes to true, the default of the builds that saved without it.
+    var alertOnlyWhenClaudeAsks: Bool = false
     /// Each Claude turn end writes where its task stands on its row (see
-    /// `ClaudeTurnStatusWriter`). On by default; missing decodes to
-    /// `alertOnlyWhenClaudeAsks`: whoever turned that off kept final
-    /// messages away from a model.
-    var showTurnStatus: Bool = true
+    /// `ClaudeTurnStatusWriter`). Off for a new install, as
+    /// `alertOnlyWhenClaudeAsks`; missing decodes to that one: whoever
+    /// turned it off kept final messages away from a model.
+    var showTurnStatus: Bool = false
+    /// When the offer to let Sonnet read Claude's turn ends (both options
+    /// above) is due: a day after a new install's first save. Nil once
+    /// answered, chosen in Settings, or for an install from before.
+    var turnReadingOfferDue: Double?
     var generateTaskNames: Bool = true
     /// After an absence, a card lists the tasks whose turn ended meanwhile
     /// (see `SidebarCatchUp`). On by default: missing decodes to true.
@@ -436,6 +441,7 @@ struct PersistedSettings: Codable {
         case showClaudeUsageLimits
         case alertOnlyWhenClaudeAsks
         case showTurnStatus
+        case turnReadingOfferDue
         case generateTaskNames
         case showCatchUp
         case triageCIFailures
@@ -488,6 +494,7 @@ struct PersistedSettings: Codable {
         showClaudeUsageLimits = try container.decodeIfPresent(Bool.self, forKey: .showClaudeUsageLimits) ?? false
         alertOnlyWhenClaudeAsks = try container.decodeIfPresent(Bool.self, forKey: .alertOnlyWhenClaudeAsks) ?? true
         showTurnStatus = (try? container.decodeIfPresent(Bool.self, forKey: .showTurnStatus)) ?? alertOnlyWhenClaudeAsks
+        turnReadingOfferDue = (try? container.decodeIfPresent(Double.self, forKey: .turnReadingOfferDue)) ?? nil
         generateTaskNames = (try? container.decodeIfPresent(Bool.self, forKey: .generateTaskNames)) ?? true
         showCatchUp = (try? container.decodeIfPresent(Bool.self, forKey: .showCatchUp)) ?? true
         triageCIFailures = try container.decodeIfPresent(Bool.self, forKey: .triageCIFailures) ?? true
@@ -552,6 +559,7 @@ struct PersistedSettings: Codable {
         try container.encode(alertOnlyWhenClaudeAsks, forKey: .alertOnlyWhenClaudeAsks)
         try container.encode(generateTaskNames, forKey: .generateTaskNames)
         try container.encode(showTurnStatus, forKey: .showTurnStatus)
+        try container.encodeIfPresent(turnReadingOfferDue, forKey: .turnReadingOfferDue)
         try container.encode(showCatchUp, forKey: .showCatchUp)
         try container.encode(triageCIFailures, forKey: .triageCIFailures)
         try container.encode(warnQuotaForecast, forKey: .warnQuotaForecast)
@@ -581,6 +589,25 @@ struct PersistedSettings: Codable {
     /// yet, or the state file can't be read).
     static func effective(_ settings: PersistedSettings?) -> PersistedSettings {
         settings ?? PersistedSettings()
+    }
+
+    /// How long a new install goes without Sonnet reading turn ends before
+    /// it is offered.
+    static let turnReadingOfferDelay: TimeInterval = 86_400
+
+    /// A new install's first settings, saved `now`: the defaults, with the
+    /// offer of Sonnet reading turn ends a day later.
+    static func newInstall(now: Date) -> PersistedSettings {
+        var settings = PersistedSettings()
+        settings.turnReadingOfferDue = now.timeIntervalSince1970 + turnReadingOfferDelay
+        return settings
+    }
+
+    /// The offer of Sonnet reading turn ends shows: it is due, and both
+    /// options are still off.
+    func offersTurnReading(now: Date) -> Bool {
+        guard let due = turnReadingOfferDue else { return false }
+        return now.timeIntervalSince1970 >= due && !alertOnlyWhenClaudeAsks && !showTurnStatus
     }
 }
 

@@ -124,6 +124,155 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 
+    /// ⌘, opens on the essentials alone: six controls, the same settings as
+    /// the panes behind, each saving its own; the Sonnet one holds both
+    /// options of reading turn ends (mixed when they differ). All
+    /// Settings… brings the sidebar, each pane showing the value chosen.
+    @MainActor
+    func testSettingsOpenOnTheEssentialsThenAllSettings() throws {
+        try withIsolatedState {
+            var state = PersistedState(workspaces: [], activeWorkspaceIndex: 0)
+            state.settings = PersistedSettings()
+            state.settings?.alertOnlyWhenClaudeAsks = true
+            XCTAssertTrue(Persistence.save(state))
+            let app = NiruxApp()
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            app.showSettings(nil)
+            defer { close(app) }
+            let settings = try XCTUnwrap(app.settingsController)
+            let window = try XCTUnwrap(app.settingsPanel)
+            XCTAssertEqual(settings.selection, .essentials)
+            XCTAssertEqual(window.title, "Settings")
+            XCTAssertTrue(settings.sidebar.view.isHidden)
+            let pane = try XCTUnwrap(settings.selectedView)
+            let content = try XCTUnwrap(window.contentView)
+            let essentialsWidth = content.frame.width
+            XCTAssertEqual(essentialsWidth, pane.fittingSize.width, accuracy: 1, "no sidebar")
+            let essentials: [NSView?] = [
+                app.settingsLaunchModePopup, app.settingsOpenFilesInPopup, app.settingsKeepAwakeCheckbox,
+                app.settingsTaskNamesCheckbox, app.settingsTurnReadingCheckbox, app.settingsTransparencyPicker
+            ]
+            for control in essentials {
+                XCTAssertTrue(try XCTUnwrap(control).isDescendant(of: pane))
+            }
+            XCTAssertNil(app.settingsNoFlickerCheckbox, "the rest waits behind All Settings…")
+
+            try withTurnReadingDoubles {
+                let turnReading = try XCTUnwrap(app.settingsTurnReadingCheckbox)
+                XCTAssertEqual(turnReading.state, .mixed, "one of the two is on")
+                let steps: [(keys: Set<String>, change: () throws -> Void)] = [
+                    (["claudeLaunchMode"], { try self.choose(ClaudeLaunchMode.plan.rawValue, in: app.settingsLaunchModePopup) }),
+                    (["keepMacAwakeWhileAgentsWork"], { try self.click(app.settingsKeepAwakeCheckbox) }),
+                    (["generateTaskNames"], { try self.click(app.settingsTaskNamesCheckbox) }),
+                    (["showTurnStatus"], { try self.click(turnReading) }),
+                    (["alertOnlyWhenClaudeAsks", "showTurnStatus"], { try self.click(turnReading) }),
+                    (["interfaceTransparency"], {
+                        XCTAssertTrue(try XCTUnwrap(app.settingsTransparencyPicker).tiles[2].accessibilityPerformPress())
+                    })
+                ]
+                for step in steps {
+                    let before = try savedSettings()
+                    try step.change()
+                    XCTAssertEqual(changedKeys(before, try savedSettings()), step.keys)
+                }
+                XCTAssertEqual(turnReading.state, .off)
+                XCTAssertNil(AgentHookCenter.shared.turnEndClassifier, "every turn end alerts")
+                XCTAssertNil(AgentHookCenter.shared.turnStatusWriter)
+            }
+
+            let allSettings = try XCTUnwrap(
+                Self.descendants(of: pane).compactMap { $0 as? NSButton }.first { $0.title == "All Settings…" }
+            )
+            allSettings.performClick(nil)
+            XCTAssertEqual(settings.selection, .app("general"))
+            XCTAssertFalse(settings.sidebar.view.isHidden)
+            XCTAssertGreaterThan(content.frame.width, essentialsWidth + SettingsWindow.sidebarWidth)
+            XCTAssertEqual(app.settingsKeepAwakeCheckbox?.state, .off)
+            XCTAssertEqual(app.settingsTaskNamesCheckbox?.state, .off)
+            XCTAssertNil(pane.superview, "the essentials are gone")
+            settings.select(.app("agents"))
+            XCTAssertEqual(selectedRawValue(app.settingsLaunchModePopup), ClaudeLaunchMode.plan.rawValue)
+            settings.select(.app("appearance"))
+            XCTAssertEqual(app.settingsTransparencyPicker?.selection, .glass)
+            settings.select(.app("notifications"))
+            XCTAssertEqual(app.settingsAlertOnlyWhenClaudeAsksCheckbox?.state, .off)
+            XCTAssertEqual(app.settingsTurnStatusCheckbox?.state, .off)
+        }
+    }
+
+    /// A new install starts without Sonnet reading turn ends; a day after
+    /// its first save it is offered once, over the work. Turn On sets both
+    /// options, No Thanks neither; either way, or a choice in Settings, it
+    /// never shows again. An install from before is never offered it.
+    @MainActor
+    func testANewInstallIsOfferedSonnetReadingOnceAfterItsFirstDay() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let dayLater = start.addingTimeInterval(PersistedSettings.turnReadingOfferDelay)
+        try withIsolatedState {
+            let shell = makeShell()
+            let app = NiruxApp()
+            app.shell = shell
+            XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
+            XCTAssertFalse(NiruxApp.currentAlertOnlyWhenClaudeAsks())
+            XCTAssertFalse(NiruxApp.currentShowTurnStatus())
+            shell.showTurnReadingOfferIfDue(now: dayLater.addingTimeInterval(-1))
+            XCTAssertNil(shell.turnReadingOfferCard, "within its first day")
+
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            let card = try XCTUnwrap(shell.turnReadingOfferCard)
+            XCTAssertTrue(card.text.contains("Smarter alerts"))
+            XCTAssertIdentical(card.superview, shell)
+            try withTurnReadingDoubles {
+                card.primaryButton.performClick(nil)
+                XCTAssertNil(shell.turnReadingOfferCard)
+                let saved = try XCTUnwrap(Persistence.load()?.settings)
+                XCTAssertTrue(saved.alertOnlyWhenClaudeAsks)
+                XCTAssertTrue(saved.showTurnStatus)
+                XCTAssertNil(saved.turnReadingOfferDue)
+                XCTAssertNotNil(AgentHookCenter.shared.turnEndClassifier, "at once")
+                XCTAssertTrue(shell.turnStatusEnabled)
+            }
+        }
+        try withIsolatedState {
+            let shell = makeShell()
+            let app = NiruxApp()
+            app.shell = shell
+            XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            try XCTUnwrap(shell.turnReadingOfferCard).secondaryButton.performClick(nil)
+            XCTAssertNil(shell.turnReadingOfferCard)
+            let saved = try XCTUnwrap(Persistence.load()?.settings)
+            XCTAssertFalse(saved.alertOnlyWhenClaudeAsks)
+            XCTAssertFalse(saved.showTurnStatus)
+            shell.showTurnReadingOfferIfDue(now: dayLater.addingTimeInterval(PersistedSettings.turnReadingOfferDelay))
+            XCTAssertNil(shell.turnReadingOfferCard, "once")
+        }
+        try withIsolatedState {
+            let shell = makeShell()
+            XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
+            let app = try openSettings(shell: shell)
+            defer { close(app) }
+            try withTurnReadingDoubles {
+                try click(app.settingsTurnStatusCheckbox)
+                try click(app.settingsTurnStatusCheckbox)
+            }
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            XCTAssertNil(shell.turnReadingOfferCard, "chosen in Settings")
+        }
+        try withIsolatedState {
+            try saveInstallFromBefore()
+            let shell = makeShell()
+            let app = NiruxApp()
+            app.shell = shell
+            XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
+            XCTAssertTrue(NiruxApp.currentAlertOnlyWhenClaudeAsks(), "nothing changes for an install from before")
+            XCTAssertTrue(NiruxApp.currentShowTurnStatus())
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            XCTAssertNil(shell.turnReadingOfferCard)
+        }
+    }
+
     /// The hint's setting comes with the state the shell restores, read
     /// once at launch.
     @MainActor
@@ -132,16 +281,16 @@ final class SettingsWindowTests: XCTestCase {
             var state = PersistedState(workspaces: [], activeWorkspaceIndex: 0)
             state.settings = PersistedSettings()
             state.settings?.agentCirclingHint = false
-            state.settings?.showTurnStatus = false
+            state.settings?.showTurnStatus = true
             state.settings?.showCatchUp = false
             XCTAssertTrue(Persistence.save(state))
             let shell = makeShell()
             XCTAssertTrue(shell.circlingHintEnabled, "the default, before the state is read")
-            XCTAssertTrue(shell.turnStatusEnabled)
+            XCTAssertFalse(shell.turnStatusEnabled, "a new install's")
             XCTAssertTrue(shell.catchUpEnabled)
             shell.restoreState()
             XCTAssertFalse(shell.circlingHintEnabled)
-            XCTAssertFalse(shell.turnStatusEnabled)
+            XCTAssertTrue(shell.turnStatusEnabled)
             XCTAssertFalse(shell.catchUpEnabled)
         }
     }
@@ -149,6 +298,7 @@ final class SettingsWindowTests: XCTestCase {
     @MainActor
     func testChangesReachTheRunningAppAtOnce() throws {
         try withIsolatedState {
+            try saveInstallFromBefore()
             let shell = makeShell()
             let workspace = try XCTUnwrap(shell.workspaces.first)
             XCTAssertTrue(workspace.missionHandoffsEnabled, "on by default")
@@ -902,6 +1052,8 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(shell.workspaceStore.selectProfile(gamma.id))
             app.showSettings(nil)
             XCTAssertEqual(shell.spaceSettings?.spaceID, gamma.id)
+            XCTAssertEqual(settings.selection, .essentials)
+            settings.showAll()
             XCTAssertEqual(settings.selection, .app("notifications"), "Nirux's pane last shown")
 
             // Space Settings… opens with the sidebar's keyboard; Space Memory…
@@ -913,14 +1065,21 @@ final class SettingsWindowTests: XCTestCase {
             shell.showSpaceSettings(profileID: acme.id, tab: .memory)
             XCTAssertIdentical(reopened.firstResponder, settings.sidebar.table)
 
-            // Closed, ⌘, opens it again on the pane last shown.
+            // Closed, ⌘, opens it on the essentials, All Settings… on the
+            // pane last shown, with the sidebar's keyboard.
             settings.select(.app("agents"))
             app.settingsPanel?.performClose(nil)
             XCTAssertNil(app.settingsPanel)
             XCTAssertNil(shell.spaceSettings)
             app.showSettings(nil)
+            XCTAssertEqual(settings.selection, .essentials)
+            XCTAssertEqual(app.settingsPanel?.title, "Settings")
+            XCTAssertTrue(settings.sidebar.view.isHidden)
+            settings.showAll()
             XCTAssertEqual(settings.selection, .app("agents"))
             XCTAssertEqual(app.settingsPanel?.title, "Agents")
+            XCTAssertFalse(settings.sidebar.view.isHidden)
+            XCTAssertIdentical(app.settingsPanel?.firstResponder, settings.sidebar.table)
         }
     }
 
@@ -1047,7 +1206,35 @@ final class SettingsWindowTests: XCTestCase {
         app.claudeStatusLineInstaller = { _ in }
         app.showSettings(nil)
         _ = try XCTUnwrap(app.settingsPanel)
+        // All Settings…: every pane, past the essentials ⌘, opens on.
+        try XCTUnwrap(app.settingsController).showAll()
         return app
+    }
+
+    /// Settings a build before this one saved, without the options of
+    /// Sonnet reading turn ends: an install from before, where they stay on.
+    private func saveInstallFromBefore() throws {
+        var state = PersistedState(workspaces: [], activeWorkspaceIndex: 0)
+        state.settings = try JSONDecoder().decode(PersistedSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(Persistence.save(state))
+    }
+
+    /// Never the real `claude` behind the options of Sonnet reading turn
+    /// ends; the hooks' own back after `body`.
+    @MainActor
+    private func withTurnReadingDoubles(_ body: () throws -> Void) rethrows {
+        let hooks = AgentHookCenter.shared
+        let (classifier, writer) = (hooks.turnEndClassifier, hooks.turnStatusWriter)
+        let (makeClassifier, makeWriter) = (NiruxApp.makeTurnEndClassifier, NiruxApp.makeTurnStatusWriter)
+        NiruxApp.makeTurnEndClassifier = { ClaudeTurnEndClassifier(checkSetup: { .unavailable }, runProcess: { _, _, _ in nil }) }
+        NiruxApp.makeTurnStatusWriter = { ClaudeTurnStatusWriter(checkSetup: { .unavailable }, runProcess: { _, _, _ in nil }) }
+        defer {
+            hooks.turnEndClassifier = classifier
+            hooks.turnStatusWriter = writer
+            NiruxApp.makeTurnEndClassifier = makeClassifier
+            NiruxApp.makeTurnStatusWriter = makeWriter
+        }
+        try body()
     }
 
     @MainActor
