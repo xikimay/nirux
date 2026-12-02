@@ -335,7 +335,10 @@ extension NiruxShellView {
         let cwd = workspace.focusedWorkingDirectory
         Task { [weak self, weak workspace] in
             let found = await Task.detached(priority: .userInitiated) { () -> (root: String, paths: [String], mode: EditorDiffMode)? in
-                guard let root = GitWorktree.repoRoot(at: cwd) else { return nil }
+                guard let top = GitWorktree.repoRoot(at: cwd, timeout: GitCommand.defaultTimeout) else { return nil }
+                // The folder as the task names it, when it is the top: an
+                // editor already there stays.
+                let root = top.comparablePath == cwd.comparablePath ? cwd : top
                 let changes = EditorFileTree.taskChanges(cwd: root)
                 return (root, changes.paths, changes.mode)
             }.value

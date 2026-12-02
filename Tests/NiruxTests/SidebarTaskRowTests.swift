@@ -576,6 +576,10 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(label.stringValue, "Done · See changes")
         let prefixWidth = ceil(NSAttributedString(string: "Done · ", attributes: [.font: Theme.Font.body]).size().width)
         XCTAssertGreaterThan(link.frame.minX, label.frame.minX + prefixWidth - 4)
+
+        let merged = workspace([column()], pr: pullRequest(.merged), cleanup: .available).rowSummary
+        XCTAssertEqual(merged.status.text, "Merged · Clean up")
+        XCTAssertEqual(merged.statusAlone, "Merged", "any link's words")
     }
 
     /// A Mission question the status line doesn't show (another column
