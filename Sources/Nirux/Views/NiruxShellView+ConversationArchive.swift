@@ -1,10 +1,12 @@
 import Foundation
+import os
 
 // MARK: - Conversations kept (SpaceConversations)
 
 extension NiruxShellView {
     static let conversationArchiveInterval: TimeInterval = 3600
     nonisolated static let conversationArchiveQueue = DispatchQueue(label: "Nirux.ConversationArchive", qos: .utility)
+    nonisolated static let conversationArchiveLog = Logger(subsystem: "com.xikimay.nirux", category: "conversations")
 
     /// A pass at launch, then hourly: each copies what went quiet since.
     func startConversationArchive() {
@@ -18,9 +20,12 @@ extension NiruxShellView {
 
     nonisolated private static func keepConversations(stateDirectory: URL) {
         conversationArchiveQueue.async {
-            for (spaceID, pass) in SpaceConversations.keep(stateDirectory: stateDirectory, now: Date())
+            let retention = SpaceConversations.retention(home: NSHomeDirectory(), environment: ProcessInfo.processInfo.environment)
+            for (spaceID, pass) in SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
             where !pass.copied.isEmpty || !pass.failed.isEmpty || pass.deleted > 0 {
-                NiruxDebugLog.log("Conversations: \(spaceID) copied \(pass.copied.count), failed \(pass.failed.count), deleted \(pass.deleted)")
+                conversationArchiveLog.notice(
+                    "\(spaceID, privacy: .public): copied \(pass.copied.count), failed \(pass.failed, privacy: .public), deleted \(pass.deleted)"
+                )
             }
         }
     }

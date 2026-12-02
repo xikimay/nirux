@@ -1,34 +1,70 @@
 import Foundation
 
 /// The app's side of ConversationArchive: which conversations each space
-/// keeps. See "Conversations" in docs/design/projects.md.
+/// keeps. See "Conversations kept by Nirux" in docs/design/projects.md.
 enum SpaceConversations {
-    static func archive(spaceID: String, stateDirectory: URL) -> ConversationArchive? {
-        SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory).map(ConversationArchive.init(spaceFolder:))
+    static func archive(
+        spaceID: String, stateDirectory: URL, retention: TimeInterval = ConversationArchive.defaultRetention
+    ) -> ConversationArchive? {
+        SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory).map { ConversationArchive(spaceFolder: $0, retention: retention) }
+    }
+
+    /// A year, or less when Claude Code is told to keep its transcripts less
+    /// (`cleanupPeriodDays` in the user's or the managed settings): a copy
+    /// never outlives what the user asked for. Zero keeps none.
+    static func retention(
+        home: String, environment: [String: String],
+        managedSettings: String = "/Library/Application Support/ClaudeCode/managed-settings.json"
+    ) -> TimeInterval {
+        let files = [
+            (ProjectMemory.configDirectory(home: home, environment: environment) as NSString).appendingPathComponent("settings.json"),
+            managedSettings
+        ]
+        let days = files.compactMap { path -> Double? in
+            guard let data = RegularFileRead.read(URL(fileURLWithPath: path), maxBytes: 1 << 20).contents,
+                  let settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            else { return nil }
+            return (settings["cleanupPeriodDays"] as? NSNumber)?.doubleValue
+        }
+        return days.reduce(ConversationArchive.defaultRetention) { min($0, max(0, $1) * 86_400) }
     }
 
     /// One pass over every space: the prompted Claude sessions of its ledger
     /// are copied once quiet, and old copies go. A session in two spaces'
-    /// files (it moved with its workspace) is kept where it was last active.
-    static func keep(stateDirectory: URL, now: Date) -> [String: ConversationArchive.Pass] {
+    /// files (it moved with its workspace) is kept where it was last active
+    /// with a transcript known, and only there.
+    static func keep(stateDirectory: URL, retention: TimeInterval, now: Date) -> [String: ConversationArchive.Pass] {
         let projects = stateDirectory.appendingPathComponent("projects", isDirectory: true)
         let spaceIDs = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).sorted()
+        var listed: [String: [AgentSessionRecord]] = [:]
         var latest: [String: (spaceID: String, record: AgentSessionRecord)] = [:]
         for spaceID in spaceIDs {
-            for record in HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory) where record.hasConversation {
+            listed[spaceID] = HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory).filter {
+                $0.hasConversation && $0.transcriptPath?.hasSuffix(".jsonl") == true
+            }
+            for record in listed[spaceID] ?? [] {
                 if let kept = latest[record.sessionID], kept.record.lastActivityAt >= record.lastActivityAt { continue }
                 latest[record.sessionID] = (spaceID, record)
             }
         }
-        let bySpace = Dictionary(grouping: latest.values, by: \.spaceID)
         var passes: [String: ConversationArchive.Pass] = [:]
         for spaceID in spaceIDs {
-            guard let archive = archive(spaceID: spaceID, stateDirectory: stateDirectory) else { continue }
-            let transcripts = (bySpace[spaceID] ?? []).compactMap { entry -> ConversationArchive.Transcript? in
-                guard let path = entry.record.transcriptPath, path.hasSuffix(".jsonl") else { return nil }
-                return ConversationArchive.Transcript(sessionID: entry.record.sessionID, path: path)
+            guard let archive = archive(spaceID: spaceID, stateDirectory: stateDirectory, retention: retention) else { continue }
+            let transcripts = latest.values.filter { $0.spaceID == spaceID }.compactMap { entry in
+                entry.record.transcriptPath.map { ConversationArchive.Transcript(sessionID: entry.record.sessionID, path: $0) }
             }
             passes[spaceID] = archive.update(transcripts, now: now)
+        }
+        // A moved session's former copy goes once the space it is kept in has one.
+        for spaceID in spaceIDs {
+            let movedAway = (listed[spaceID] ?? []).map(\.sessionID).filter { sessionID in
+                guard let keptIn = latest[sessionID]?.spaceID, keptIn != spaceID,
+                      let copy = archive(spaceID: keptIn, stateDirectory: stateDirectory)?.copyURL(sessionID: sessionID)
+                else { return false }
+                return FileManager.default.fileExists(atPath: copy.path)
+            }
+            guard !movedAway.isEmpty, let archive = archive(spaceID: spaceID, stateDirectory: stateDirectory) else { continue }
+            passes[spaceID]?.deleted += archive.delete(sessionIDs: movedAway)
         }
         return passes
     }

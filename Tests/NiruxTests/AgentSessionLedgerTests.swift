@@ -441,14 +441,32 @@ final class AgentSessionLedgerTests: XCTestCase {
             try observe(.userPromptSubmit, session, at: 1001, in: "space-1")
         }
         try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
+        let retention = ConversationArchive.defaultRetention
+        XCTAssertEqual(Set(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied ?? []), [moved, stayed])
+
         try observe(.stop, moved, at: 2000, in: "space-2")
+        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
 
-        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, now: Date())
-
-        XCTAssertEqual(passes["space-1"]?.copied, [stayed])
         XCTAssertEqual(passes["space-2"]?.copied, [moved])
-        let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-2", stateDirectory: stateDirectory))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(archive.copyURL(sessionID: moved)).path))
+        XCTAssertEqual(passes["space-1"]?.deleted, 1)
+        let former = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: moved)).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
+    }
+
+    /// Copies never outlive a shorter `cleanupPeriodDays`; zero keeps none.
+    func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let claude = (home as NSString).appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(atPath: claude, withIntermediateDirectories: true)
+        let managed = (home as NSString).appendingPathComponent("managed-settings.json")
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), ConversationArchive.defaultRetention)
+        for (days, retention) in [(7, 7 * 86_400.0), (0, 0), (900, ConversationArchive.defaultRetention)] {
+            try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
+            XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
+        }
+        try Data(#"{"cleanupPeriodDays": 3}"#.utf8).write(to: URL(fileURLWithPath: managed))
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 3 * 86_400)
     }
 
     // MARK: - Context from the workspace

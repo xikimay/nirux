@@ -18,18 +18,21 @@ import Foundation
 public struct ConversationArchive: Sendable {
     public static let folderName = "conversations"
     public static let quietPeriod: TimeInterval = 3600
-    public static let retention: TimeInterval = 365 * 86_400
+    public static let defaultRetention: TimeInterval = 365 * 86_400
     static let fileExtension = ".jsonl.lzfse"
     /// Lines that aren't in the chain but say what the session was.
-    static let keptTypes: Set<String> = ["summary", "custom-title", "agent-name", "pr-link"]
+    static let keptTypes: Set<String> = ["summary", "custom-title", "ai-title", "agent-name", "pr-link"]
     /// A longer line (an image, a huge tool result) is left out, and with it
     /// what came before it in a resume.
     static let maxLineBytes = 64 << 20
 
     public let folder: URL
+    /// How long after its transcript's last write a copy is kept.
+    public let retention: TimeInterval
 
-    public init(spaceFolder: URL) {
+    public init(spaceFolder: URL, retention: TimeInterval = defaultRetention) {
         folder = spaceFolder.appendingPathComponent(Self.folderName, isDirectory: true)
+        self.retention = retention
     }
 
     public struct Transcript: Equatable, Sendable {
@@ -60,8 +63,9 @@ public struct ConversationArchive: Sendable {
         for transcript in transcripts {
             guard let url = copyURL(sessionID: transcript.sessionID),
                   let source = FileState(path: transcript.path),
-                  (Self.quietPeriod..<Self.retention).contains(now.timeIntervalSince(source.modifiedDate)),
-                  FileState(path: url.path)?.modified != source.modified
+                  now.timeIntervalSince(source.modifiedDate) >= Self.quietPeriod,
+                  now.timeIntervalSince(source.modifiedDate) < retention,
+                  FileState(path: url.path)?.modified.seconds != source.modified.seconds
             else { continue }
             do {
                 try FileManager.default.createDirectory(
@@ -77,22 +81,30 @@ public struct ConversationArchive: Sendable {
         return pass
     }
 
-    /// Copies past `retention`, and what a copy cut short left behind.
+    /// The copies of sessions now kept in another space. Returns how many
+    /// were deleted.
+    public func delete(sessionIDs: [String]) -> Int {
+        sessionIDs.compactMap(copyURL(sessionID:)).filter { unlink($0.path) == 0 }.count
+    }
+
+    /// Copies past `retention`, and what a copy cut short left behind (by
+    /// its creation: a copy under way already has its transcript's time).
     private func deleteExpired(now: Date) -> Int {
         var deleted = 0
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
             let path = folder.appendingPathComponent(name).path
             var info = stat()
             guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
-            let age = now.timeIntervalSince(FileState(info).modifiedDate)
-            let isExpired = name.hasSuffix(Self.fileExtension) ? age >= Self.retention
-                : name.hasPrefix(".") && name.hasSuffix(".tmp") && age >= Self.quietPeriod
+            let isExpired = name.hasSuffix(Self.fileExtension)
+                ? now.timeIntervalSince(FileState(info).modifiedDate) >= retention
+                : name.hasPrefix(".") && name.hasSuffix(".tmp")
+                    && now.timeIntervalSince1970 - TimeInterval(info.st_birthtimespec.tv_sec) >= Self.quietPeriod
             if isExpired, unlink(path) == 0 { deleted += 1 }
         }
         return deleted
     }
 
-    private struct ChangedWhileCopied: Error {}
+    private struct ReadShort: Error {}
 
     private static func copy(_ path: String, as source: FileState, to url: URL) throws {
         var reader = TranscriptLineReader(path: path, parser: ConversationLines(), maxLineBytes: maxLineBytes)
@@ -103,11 +115,15 @@ public struct ConversationArchive: Sendable {
             var isAtEnd = false
             while !isAtEnd {
                 isAtEnd = reader.readAppended()
+                // An empty write ends the stream.
+                guard !reader.parser.kept.isEmpty else { continue }
                 try filter.write(reader.parser.kept)
                 reader.parser.kept.removeAll(keepingCapacity: true)
             }
             try filter.finalize()
-            guard FileState(path: path) == source else { throw ChangedWhileCopied() }
+            // A read that failed midway stops short of the end, as does a
+            // transcript replaced or appended to meanwhile.
+            guard reader.readOffset == source.size, FileState(path: path) == source else { throw ReadShort() }
             var times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)), source.modified.timespec]
             guard futimens(handle.fileDescriptor, &times) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
@@ -151,10 +167,19 @@ public struct ConversationArchive: Sendable {
 /// What a copy keeps of each transcript line (see `ConversationArchive`).
 struct ConversationLines: TranscriptLineParser {
     var kept = Data()
+    private static let uuidKey = Data(#""uuid":"#.utf8)
 
     mutating func consume(line: Data) {
-        guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              object["uuid"] != nil || (object["type"] as? String).map(ConversationArchive.keptTypes.contains) == true
+        guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+            // Foundation refuses some JSON that Node writes (a lone surrogate
+            // where a cut went through an emoji): such a line stays whole.
+            if line.range(of: Self.uuidKey) != nil {
+                kept.append(line)
+                kept.append(0x0A)
+            }
+            return
+        }
+        guard object["uuid"] != nil || (object["type"] as? String).map(ConversationArchive.keptTypes.contains) == true
         else { return }
         if object.removeValue(forKey: "toolUseResult") == nil {
             kept.append(line)

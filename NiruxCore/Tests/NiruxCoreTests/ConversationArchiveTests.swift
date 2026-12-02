@@ -86,7 +86,7 @@ struct ConversationArchiveTests {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)
         let recent = try transcript(in: space, modified: Self.now - 3599)
-        let ancient = try transcript(in: space, modified: Self.now - ConversationArchive.retention - 1)
+        let ancient = try transcript(in: space, modified: Self.now - ConversationArchive.defaultRetention - 1)
         let pass = archive.update([recent, ancient], now: Self.now)
         #expect(pass.copied.isEmpty && pass.failed.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: archive.folder.path))
@@ -106,6 +106,65 @@ struct ConversationArchiveTests {
         #expect(archive.copyURL(sessionID: Self.sessionID.uppercased()) == archive.copyURL(sessionID: Self.sessionID))
     }
 
+    @Test func aChainLineFoundationCantParseIsKeptWhole() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let cut = #"{"parentUuid":"u1","uuid":"x1","type":"user","message":{"role":"user","content":"ab\ud83d"}}"#
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600, lines: [
+            Self.lines[1], cut, #"{"type":"queue-operation","content":"\ud83d"}"#
+        ])
+        #expect(archive.update([source], now: Self.now).copied == [Self.sessionID])
+        let url = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let data = try (Data(contentsOf: url) as NSData).decompressed(using: .lzfse) as Data
+        #expect(String(decoding: data, as: UTF8.self) == Self.lines[1] + "\n" + cut + "\n")
+    }
+
+    @Test func aReadThatKeepsNothingDoesNotEndTheCopy() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        // Longer than one read: the first keeps nothing.
+        let filler = #"{"type":"api-request-blob","blob":""# + String(repeating: "x", count: 17 << 20) + #""}"#
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600, lines: [filler, Self.lines[1]])
+
+        #expect(archive.update([source], now: Self.now).copied == [Self.sessionID])
+        let url = try #require(archive.copyURL(sessionID: Self.sessionID))
+        #expect(try copiedLines(url).map { $0["uuid"] as? String } == ["u1"])
+    }
+
+    @Test func aShorterRetentionKeepsCopiesLessAndNoneAtZero() throws {
+        let space = try spaceFolder()
+        let week = ConversationArchive(spaceFolder: space, retention: 7 * 86_400)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+        #expect(week.update([source], now: Self.now).copied == [Self.sessionID])
+        #expect(week.update([], now: Self.now - 2 * 3600 + 7 * 86_400).deleted == 1)
+
+        let none = ConversationArchive(spaceFolder: space, retention: 0)
+        let pass = none.update([source], now: Self.now)
+        #expect(pass.copied.isEmpty && pass.failed.isEmpty)
+    }
+
+    @Test func aCopyThatCantBeWrittenFailsAndLeavesNothing() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+        try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: archive.folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: archive.folder.path) }
+
+        let pass = archive.update([source], now: Self.now)
+
+        #expect(pass.failed == [Self.sessionID] && pass.copied.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
+    }
+
+    @Test func aMovedSessionsCopyIsDeletedById() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        _ = archive.update([try transcript(in: space, modified: Self.now - 2 * 3600)], now: Self.now)
+        #expect(archive.delete(sessionIDs: ["not-a-session", Self.sessionID]) == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
+    }
+
     @Test func copiesPastTheRetentionAndLeftoversOfACutCopyAreDeleted() throws {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)
@@ -116,13 +175,16 @@ struct ConversationArchiveTests {
         let fresh = archive.folder.appendingPathComponent(".\(copy.lastPathComponent).5e6f7a8b.tmp")
         try Data().write(to: leftover)
         try Data().write(to: fresh)
-        try setModified(leftover, Self.now - 2 * 3600)
-        try setModified(fresh, Self.now)
+        // A copy under way has its transcript's time already: its creation counts.
+        // An earlier modification time moves the creation back too: set it first.
+        try setModified(fresh, Self.now - 2 * 3600)
+        try FileManager.default.setAttributes([.creationDate: Self.now - 2 * 3600], ofItemAtPath: leftover.path)
+        try FileManager.default.setAttributes([.creationDate: Self.now], ofItemAtPath: fresh.path)
 
         #expect(archive.update([], now: Self.now).deleted == 1)
         #expect(FileManager.default.fileExists(atPath: copy.path))
         #expect(FileManager.default.fileExists(atPath: fresh.path))
-        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.retention).deleted == 2)
+        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention).deleted == 2)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
     }
 }

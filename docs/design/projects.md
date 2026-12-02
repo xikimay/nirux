@@ -664,8 +664,8 @@ below).
 Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
 and with it the why behind the code it wrote. Nirux keeps its own copy of each
 Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
-so a line can still be traced to the words that came with it, and the
-conversation resumed as of that moment, a year later.
+so a line can still be traced to the words that came with it a year later.
+Restoring a copy for `claude --resume` is not built yet.
 
 - **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
   LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
@@ -674,20 +674,30 @@ conversation resumed as of that moment, a year later.
   `uuid` (prompts, replies, tool calls and results, attachments: the
   conversation's chain), without `toolUseResult`, which repeats the tool
   result for Claude's interface; and the session's `summary`, `custom-title`,
-  `agent-name` and `pr-link` lines. Request logs, queue operations and file
-  snapshots are left out, and so is a line over 64 MB. A copy weighs about a
-  tenth of its transcript compressed: on a heavy space, 988 MB of transcripts
-  gave 61 MB (2026-12-02), about 0.8 GB a month.
+  `ai-title`, `agent-name` and `pr-link` lines. A chain line Foundation
+  can't parse (a lone surrogate where a cut went through an emoji) is kept
+  whole. Request logs, queue operations and file snapshots are left out, and
+  so is a line over 64 MB, which cuts a resume there. Subagent transcripts
+  (`<session>/subagents/`) and saved tool outputs (`<session>/tool-results/`)
+  aren't kept. A copy weighs about a tenth of its transcript compressed: on a
+  heavy space, 988 MB of transcripts gave 61 MB (2026-12-02), about 0.8 GB a
+  month.
 - **When:** a pass at launch, then hourly, on a utility queue. It reads each
-  space's ledger file, takes the prompted Claude sessions (a session in two
-  spaces' files is kept where it was last active), and copies a transcript
-  once it has been quiet for an hour and whenever it changed since its copy.
-  A copy takes its transcript's modification time; a transcript that changes
-  while being copied is left for the next pass.
-- **How long:** 365 days after the transcript's last write; each pass deletes
-  older copies, and what a cut copy left behind. A deleted space keeps its
-  ledger, and its copies with it. Claude's own `cleanupPeriodDays` is left
-  alone.
+  space's ledger file and takes the prompted Claude sessions with a
+  transcript. A session in two spaces' files (it moved with its workspace) is
+  kept where it was last active; its former copy goes once that space has
+  one. A transcript is copied once it has been quiet for an hour and whenever
+  it changed since its copy (to the second). A copy takes its transcript's
+  modification time; a read that stops short, or a transcript that changes
+  while being copied, leaves the previous copy for the next pass. Each pass
+  logs what it copied, failed and deleted (`com.xikimay.nirux`, category
+  `conversations`).
+- **How long:** 365 days after the transcript's last write, or
+  `cleanupPeriodDays` when the user's or the managed Claude settings set it
+  lower (0 keeps none): a copy never outlives what the user asked Claude for.
+  Each pass deletes older copies, and what a cut copy left behind. A deleted
+  space keeps its ledger, and its copies with it. Nirux never changes
+  `cleanupPeriodDays`.
 - **Codex** threads aren't copied yet.
 
 ### Resuming a session whose worktree is gone
