@@ -131,6 +131,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Shows `selection`'s pane, if the window has it.
     func select(_ selection: Selection) {
         guard selection != .essentials || makeEssentials != nil else { return }
+        if case .space = selection, space == nil { return }
         showSidebar(selection != .essentials)
         guard let pane = view(for: selection) else { return }
         let changed = selection != self.selection

@@ -12,7 +12,7 @@ import AppKit
 extension NiruxApp {
     private static let settingsWriteFailure = "Could not write the settings file. Check the disk and try again."
 
-    /// ⌘,: the Settings window, on the pane last shown.
+    /// ⌘,: the Settings window, on the essentials (an open one keeps its pane).
     @objc func showSettings(_ sender: Any?) {
         if shell == nil, standaloneSettings == nil {
             let standalone = SettingsWindow()
@@ -56,7 +56,7 @@ extension NiruxApp {
     /// may do, where files open, the Mac's sleep, what goes to a model, the
     /// window's look. Each is the same setting as in the panes behind.
     private func essentialsPane() -> NSView {
-        let keepAwake = keepAwakeCheckbox("Keep the Mac awake while agents work")
+        let keepAwake = keepAwakeCheckbox()
         let nameTasks = taskNamesCheckbox()
         let turnReading = SettingsForm.checkbox(
             "Smarter alerts with Sonnet", target: self, action: #selector(settingsTurnReadingChanged(_:))
@@ -101,8 +101,11 @@ extension NiruxApp {
         }
     }
 
-    private func keepAwakeCheckbox(_ title: String) -> NSButton {
-        let keepAwake = SettingsForm.checkbox(title, target: self, action: #selector(settingsKeepAwakeChanged(_:)))
+    private func keepAwakeCheckbox() -> NSButton {
+        let keepAwake = SettingsForm.checkbox(
+            "Keep Mac awake while agents work or a merge queue runs",
+            target: self, action: #selector(settingsKeepAwakeChanged(_:))
+        )
         keepAwake.state = NiruxShellView.currentKeepMacAwakeEnabled() ? .on : .off
         settingsKeepAwakeCheckbox = keepAwake
         return keepAwake
@@ -167,7 +170,7 @@ extension NiruxApp {
     }
 
     private func generalPane() -> NSView {
-        let keepAwake = keepAwakeCheckbox("Keep Mac awake while agents work or a merge queue runs")
+        let keepAwake = keepAwakeCheckbox()
         let keepAwakeForChecks = SettingsForm.checkbox(
             "Keep Mac awake while pull request checks run, on the power adapter",
             target: self, action: #selector(settingsKeepAwakeForChecksChanged(_:))
@@ -831,16 +834,14 @@ extension NiruxApp {
     /// on from off or mixed.
     @objc func settingsTurnReadingChanged(_ sender: NSButton) {
         let previous = Self.turnReadingState(PersistedSettings.effective(Persistence.load()?.settings))
-        let enabled = previous != .on
-        sender.state = enabled ? .on : .off
-        guard setTurnReading(enabled) else {
+        guard setTurnReading(previous != .on) else {
             sender.state = previous
             return showSettingsError(Self.settingsWriteFailure)
         }
     }
 
     /// Sonnet reading Claude Code's turn ends, both options at once (the
-    /// essentials' checkbox, the offer): saved, then applied where it
+    /// essentials' checkbox, the offer): saved, shown, then applied where it
     /// changed. False when the write failed.
     @discardableResult
     func setTurnReading(_ enabled: Bool) -> Bool {
@@ -850,6 +851,9 @@ extension NiruxApp {
             $0.showTurnStatus = enabled
             $0.turnReadingOfferDue = nil
         }) else { return false }
+        for checkbox in [settingsTurnReadingCheckbox, settingsAlertOnlyWhenClaudeAsksCheckbox, settingsTurnStatusCheckbox] {
+            checkbox?.state = enabled ? .on : .off
+        }
         applyTurnReading(
             alerts: before.alertOnlyWhenClaudeAsks == enabled ? nil : enabled,
             status: before.showTurnStatus == enabled ? nil : enabled
@@ -859,7 +863,8 @@ extension NiruxApp {
 
     /// The options as saved, to the hooks and the rows: `alerts`, a turn
     /// end alerts only when it asks; `status`, the line on its row. Nil
-    /// leaves one as it is (back on, the rows forget their lines).
+    /// leaves one as it is (back on, the rows forget their lines). Saved,
+    /// they answer the offer: its card goes.
     private func applyTurnReading(alerts: Bool?, status: Bool?) {
         let hooks = AgentHookCenter.shared
         if let alerts { hooks.turnEndClassifier = Self.turnEndClassifier(enabled: alerts) }
@@ -868,6 +873,7 @@ extension NiruxApp {
             shell?.setTurnStatus(enabled: status)
         }
         Self.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: Self.currentTriageCIFailures())
+        shell?.withdrawTurnReadingOffer()
     }
 
     /// All Settings…, under the essentials.

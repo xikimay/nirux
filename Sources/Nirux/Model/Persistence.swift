@@ -277,7 +277,7 @@ enum Persistence {
         _ update: (inout PersistedSettings) -> Void
     ) -> Bool {
         var state = load() ?? liveLayout() ?? PersistedState(workspaces: [], activeWorkspaceIndex: 0)
-        var settings = state.settings ?? PersistedSettings()
+        var settings = state.settings ?? .unsaved()
         update(&settings)
         state.settings = settings
         return save(state)
@@ -585,10 +585,19 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
     }
 
-    /// What applies: the saved settings, else the defaults (nothing saved
-    /// yet, or the state file can't be read).
+    /// What applies: the saved settings, else `unsaved()`.
     static func effective(_ settings: PersistedSettings?) -> PersistedSettings {
-        settings ?? PersistedSettings()
+        settings ?? unsaved()
+    }
+
+    /// What an install from before reads for a setting it never saved.
+    static let fromBefore = (try? JSONDecoder().decode(PersistedSettings.self, from: Data("{}".utf8))) ?? PersistedSettings()
+
+    /// Settings nobody saved: a new install's when no state was ever stored,
+    /// else an install from before's (its state unreadable, or saved without
+    /// settings), so it keeps Sonnet reading turn ends.
+    static func unsaved(now: Date = Date()) -> PersistedSettings {
+        Persistence.hasStoredState ? fromBefore : newInstall(now: now)
     }
 
     /// How long a new install goes without Sonnet reading turn ends before

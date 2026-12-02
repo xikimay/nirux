@@ -85,6 +85,7 @@ final class SettingsWindowTests: XCTestCase {
     @MainActor
     func testEachControlSavesOnlyItsOwnSetting() throws {
         try withIsolatedState {
+            try saveInstallFromBefore()
             let app = try openSettings()
             defer { close(app) }
             let steps: [(key: String, change: () throws -> Void)] = [
@@ -214,6 +215,11 @@ final class SettingsWindowTests: XCTestCase {
             let app = NiruxApp()
             app.shell = shell
             XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            app.showSettings(nil)
+            defer { close(app) }
+            XCTAssertEqual(app.settingsTurnReadingCheckbox?.state, .off)
             XCTAssertFalse(NiruxApp.currentAlertOnlyWhenClaudeAsks())
             XCTAssertFalse(NiruxApp.currentShowTurnStatus())
             shell.showTurnReadingOfferIfDue(now: dayLater.addingTimeInterval(-1))
@@ -232,6 +238,7 @@ final class SettingsWindowTests: XCTestCase {
                 XCTAssertNil(saved.turnReadingOfferDue)
                 XCTAssertNotNil(AgentHookCenter.shared.turnEndClassifier, "at once")
                 XCTAssertTrue(shell.turnStatusEnabled)
+                XCTAssertEqual(app.settingsTurnReadingCheckbox?.state, .on, "Settings shows it")
             }
         }
         try withIsolatedState {
@@ -240,7 +247,11 @@ final class SettingsWindowTests: XCTestCase {
             app.shell = shell
             XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
             shell.showTurnReadingOfferIfDue(now: dayLater)
-            try XCTUnwrap(shell.turnReadingOfferCard).secondaryButton.performClick(nil)
+            let card = try XCTUnwrap(shell.turnReadingOfferCard)
+            try withStateReadOnly { card.secondaryButton.performClick(nil) }
+            XCTAssertIdentical(shell.turnReadingOfferCard, card, "a failed save leaves it up")
+            XCTAssertNotNil(Persistence.load()?.settings?.turnReadingOfferDue)
+            card.secondaryButton.performClick(nil)
             XCTAssertNil(shell.turnReadingOfferCard)
             let saved = try XCTUnwrap(Persistence.load()?.settings)
             XCTAssertFalse(saved.alertOnlyWhenClaudeAsks)
@@ -253,12 +264,15 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
             let app = try openSettings(shell: shell)
             defer { close(app) }
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            XCTAssertNotNil(shell.turnReadingOfferCard)
             try withTurnReadingDoubles {
                 try click(app.settingsTurnStatusCheckbox)
                 try click(app.settingsTurnStatusCheckbox)
             }
-            shell.showTurnReadingOfferIfDue(now: dayLater)
             XCTAssertNil(shell.turnReadingOfferCard, "chosen in Settings")
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            XCTAssertNil(shell.turnReadingOfferCard)
         }
         try withIsolatedState {
             try saveInstallFromBefore()
@@ -270,6 +284,14 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(NiruxApp.currentShowTurnStatus())
             shell.showTurnReadingOfferIfDue(now: dayLater)
             XCTAssertNil(shell.turnReadingOfferCard)
+        }
+        try withIsolatedState {
+            try Data("not json".utf8).write(to: Persistence.stateDirectory.appendingPathComponent("state.json"))
+            XCTAssertTrue(NiruxApp.currentAlertOnlyWhenClaudeAsks(), "an unreadable state isn't a new install")
+            let settings = try XCTUnwrap(makeShell().persistedState(now: start).settings)
+            XCTAssertTrue(settings.alertOnlyWhenClaudeAsks)
+            XCTAssertTrue(settings.showTurnStatus)
+            XCTAssertNil(settings.turnReadingOfferDue)
         }
     }
 
@@ -422,6 +444,12 @@ final class SettingsWindowTests: XCTestCase {
 
             try click(app.settingsKeepAwakeCheckbox)
             XCTAssertEqual(app.settingsKeepAwakeCheckbox?.state, .on)
+            XCTAssertNotNil(app.settingsPanel?.attachedSheet)
+            dismissSheet(app)
+
+            try XCTUnwrap(app.settingsController).select(.essentials)
+            try click(app.settingsTurnReadingCheckbox)
+            XCTAssertEqual(app.settingsTurnReadingCheckbox?.state, .off)
             XCTAssertNotNil(app.settingsPanel?.attachedSheet)
             dismissSheet(app)
 
@@ -1215,8 +1243,16 @@ final class SettingsWindowTests: XCTestCase {
     /// Sonnet reading turn ends: an install from before, where they stay on.
     private func saveInstallFromBefore() throws {
         var state = PersistedState(workspaces: [], activeWorkspaceIndex: 0)
-        state.settings = try JSONDecoder().decode(PersistedSettings.self, from: Data("{}".utf8))
+        state.settings = .fromBefore
         XCTAssertTrue(Persistence.save(state))
+    }
+
+    /// Every state write fails while `body` runs.
+    private func withStateReadOnly(_ body: () throws -> Void) throws {
+        let folder = Persistence.stateDirectory.path
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        try body()
     }
 
     /// Never the real `claude` behind the options of Sonnet reading turn

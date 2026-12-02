@@ -27,11 +27,17 @@ extension NiruxShellView {
     /// Either answer is the last: the offer never shows again. A save that
     /// fails leaves the card up.
     func answerTurnReadingOffer(turnOn: Bool) {
-        guard let card = turnReadingOfferCard else { return }
+        guard turnReadingOfferCard != nil else { return }
         let saved = turnOn
             ? turnOnTurnReading?() == true
             : Persistence.updateSettings(liveLayout: persistedState()) { $0.turnReadingOfferDue = nil }
         guard saved else { return showToast("Could not write the settings file. Check the disk and try again.") }
+        withdrawTurnReadingOffer()
+    }
+
+    /// Answered, here or in Settings: the card goes.
+    func withdrawTurnReadingOffer() {
+        guard let card = turnReadingOfferCard else { return }
         turnReadingOfferCard = nil
         removeFloatingCard(card)
     }

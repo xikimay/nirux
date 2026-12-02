@@ -81,11 +81,17 @@ extension NiruxShellView {
         removeFloatingCard(card)
     }
 
-    /// Fades it out, then off the window on a deadline.
+    /// Fades it out, then off the window on a deadline, where the card left
+    /// takes its place.
     func removeFloatingCard(_ card: WhatsNewCardView) {
-        layOutFloatingCards()
-        guard animateFloatingCard(card, appearing: false) else { return card.removeFromSuperview() }
-        sideEffects.afterCommit(WhatsNewCardView.fadeDuration) { [weak card] in card?.removeFromSuperview() }
+        guard animateFloatingCard(card, appearing: false) else {
+            card.removeFromSuperview()
+            return layOutFloatingCards()
+        }
+        sideEffects.afterCommit(WhatsNewCardView.fadeDuration) { [weak self, weak card] in
+            card?.removeFromSuperview()
+            self?.layOutFloatingCards()
+        }
     }
 
     /// `build`: the running one, or the update the popover just listed.
@@ -97,14 +103,14 @@ extension NiruxShellView {
 
     /// What's New, then the offer above it, over the bottom right of the
     /// viewport, above the column dots; each hidden while the viewport is
-    /// too short to leave the work around it.
+    /// too short to leave the work around it, or to hold it above the other.
     func layOutFloatingCards(_ frames: ChromeFrames? = nil) {
         let viewport = frames?.viewport ?? viewportRestFrame
         var bottom = max(frames?.indicator.maxY ?? columnIndicator.frame.maxY, viewport.minY) + Theme.Space.sm
         for card in [whatsNewCard, turnReadingOfferCard].compactMap({ $0 }) {
             card.setFrameOrigin(NSPoint(x: (viewport.maxX - card.frame.width - Theme.Space.lg).rounded(), y: bottom.rounded()))
-            card.isHidden = card.frame.height * 2 > viewport.height
-            bottom += card.frame.height + Theme.Space.sm
+            card.isHidden = card.frame.height * 2 > viewport.height || bottom + card.frame.height > viewport.maxY
+            if !card.isHidden { bottom += card.frame.height + Theme.Space.sm }
         }
     }
 
