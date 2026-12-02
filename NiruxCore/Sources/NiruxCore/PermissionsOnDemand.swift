@@ -2,9 +2,9 @@ import Foundation
 
 /// What a fresh install asks of the Mac only once it serves, rather than at
 /// launch: the permission to notify, at the first notification Nirux has to
-/// show; its hooks in the agents' settings (~/.claude, ~/.codex), as it
-/// starts its first agent. An install from before this asks for both at
-/// launch, as it always did.
+/// show; its hooks in the agents' settings (~/.claude, ~/.codex, ~/.gemini),
+/// as the first agent starts in one of its terminals. An install from before
+/// this asks for both at launch, as it always did.
 public struct PermissionsOnDemand: Codable, Equatable, Sendable {
     /// The permission to notify waits for the first notification.
     public var notificationsWait: Bool

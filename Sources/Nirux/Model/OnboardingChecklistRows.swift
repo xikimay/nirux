@@ -117,7 +117,7 @@ extension OnboardingChecklist {
         let learnMore = OnboardingChecklistRow.Control.link("How status hooks work ↗", Self.hooksDocumentationURL)
         if !hooks.anyInstalled, hooks.installsHooks, hooks.waitsForFirstAgent {
             return OnboardingChecklistRow(
-                mark: .off, title: "Status hooks come with your first task",
+                mark: .off, title: "Status hooks come with your first agent",
                 detail: "When Nirux starts its first agent, it adds entries to \(files) so each column shows exact agent status.",
                 controls: [learnMore]
             )

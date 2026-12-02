@@ -27,8 +27,30 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// A fresh install's permission, asked at its first notification rather
     /// than at launch (`PermissionsOnDemand`): called then, once.
     var asksOnFirstNotification: (@MainActor () -> Void)?
-    /// The notification that asked, shown once the permission is given.
-    private var waitingForPermission: UNNotificationRequest?
+    /// While macOS asks: the notifications posted meanwhile, shown once the
+    /// permission is given.
+    private var waitingForPermission: [UNNotificationRequest]?
+    /// macOS's permission prompt and delivery. Tests answer and record
+    /// instead: xctest never reaches UNUserNotificationCenter.
+    var authorize: (_ answered: @escaping @MainActor @Sendable (Bool) -> Void) -> Void = { answered in
+        // @Sendable keeps the closure nonisolated: UNUserNotificationCenter
+        // invokes it on a background queue, and a MainActor-inferred closure
+        // would trap the runtime isolation check there.
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable granted, error in
+            if let error {
+                NSLog("[NiruxNotifier] authorization error: \(error.localizedDescription)")
+            }
+            DispatchQueue.main.async { @MainActor in answered(granted) }
+        }
+    }
+    var deliver: (UNNotificationRequest) -> Void = { request in
+        // Same background-queue callback as `authorize`'s.
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
+            if let error {
+                NSLog("[NiruxNotifier] post failed: \(error.localizedDescription)")
+            }
+        }
+    }
 
     /// The turn end a notification's Reply answers: that agent's, then.
     struct QuickReplyTarget: Equatable {
@@ -69,9 +91,7 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// UNUserNotificationCenter requires a signed bundle with an identifier;
     /// `swift run` debug binaries have neither and would raise.
-    private var isAvailable: Bool {
-        Bundle.main.bundleIdentifier != nil
-    }
+    var isAvailable = Bundle.main.bundleIdentifier != nil
 
     func setup() {
         guard isAvailable else { return }
@@ -97,17 +117,9 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// macOS asks the user once; later calls answer at once.
-    func requestAuthorization(then answered: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+    func requestAuthorization() {
         guard isAvailable else { return }
-        // @Sendable keeps the closure nonisolated: UNUserNotificationCenter
-        // invokes it on a background queue, and a MainActor-inferred closure
-        // would trap the runtime isolation check there.
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable granted, error in
-            if let error {
-                NSLog("[NiruxNotifier] authorization error: \(error.localizedDescription)")
-            }
-            DispatchQueue.main.async { @MainActor in answered(granted) }
-        }
+        authorize { _ in }
     }
 
     struct AttentionText: Equatable {
@@ -274,24 +286,18 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ content: UNMutableNotificationContent) {
         guard isAvailable else { return }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        guard let asks = asksOnFirstNotification else { return add(request) }
-        asksOnFirstNotification = nil
-        waitingForPermission = request
-        asks()
-        requestAuthorization { [weak self] granted in
-            guard let self, let request = waitingForPermission else { return }
-            waitingForPermission = nil
-            // Given once the user is back: Nirux shows it itself.
-            if granted, !NSApp.isActive { add(request) }
+        if waitingForPermission != nil {
+            waitingForPermission?.append(request)
+            return
         }
-    }
-
-    private func add(_ request: UNNotificationRequest) {
-        // Same background-queue callback as requestAuthorization above.
-        UNUserNotificationCenter.current().add(request) { @Sendable error in
-            if let error {
-                NSLog("[NiruxNotifier] post failed: \(error.localizedDescription)")
-            }
+        guard let asks = asksOnFirstNotification else { return deliver(request) }
+        asksOnFirstNotification = nil
+        waitingForPermission = [request]
+        asks()
+        authorize { [weak self] granted in
+            guard let self, let waiting = waitingForPermission else { return }
+            waitingForPermission = nil
+            if granted { waiting.forEach(deliver) }
         }
     }
 

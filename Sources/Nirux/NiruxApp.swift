@@ -227,7 +227,8 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // Agent lifecycle hooks: install into ~/.claude/settings.json and
         // ~/.codex/config.toml, then start routing events to columns. Must
         // run AFTER restoreState so queued events resolve to live columns.
-        // A fresh install asks for both once they serve (PermissionsOnDemand).
+        // A fresh install asks for both once they serve (PermissionsOnDemand):
+        // its hooks may come during the restore, with an agent it resumes.
         if shellView.permissionsOnDemand?.hooksWait != true { shellView.writeAgentHooks() }
         if shellView.permissionsOnDemand?.notificationsWait == true {
             NiruxNotifier.shared.asksOnFirstNotification = { [weak shellView] in shellView?.notificationsAsked() }

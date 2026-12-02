@@ -48,9 +48,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
     }
 
     /// A fresh install writes its hooks before its first agent's command,
-    /// once, and says why; an install from before wrote them at launch.
+    /// once, and says what it added; an install from before wrote them at
+    /// launch.
     func testAFreshInstallWritesItsHooksAtItsFirstAgentAndSaysWhy() throws {
         try UIFlowHarness.run { harness in
+            AgentHookInstaller.installClaudeHooks(
+                executablePath: "/Applications/Nirux.app/Contents/MacOS/Nirux", home: URL(fileURLWithPath: harness.home)
+            )
             var launchesAtWrite: [Int] = []
             harness.shell.sideEffects.writeAgentHooks = { [weak harness] in
                 launchesAtWrite.append(harness?.agentLaunches.count ?? -1)
@@ -69,8 +73,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(launchesAtWrite, [1], "before its command, once")
             XCTAssertEqual(
                 harness.shell.toast?.message,
-                "Nirux added its hooks to ~/.claude/settings.json and ~/.codex/config.toml: "
-                    + "they tell it when an agent works, finishes or needs you."
+                "Nirux added its hooks to ~/.codex/config.toml: they tell it when an agent works, finishes or needs you.",
+                "Claude Code's were there"
             )
             let asked = PermissionsOnDemand(notificationsWait: true, hooksWait: false)
             XCTAssertEqual(harness.shell.permissionsOnDemand, asked)

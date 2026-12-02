@@ -215,7 +215,7 @@ final class OnboardingChecklistTests: XCTestCase {
 
         let waiting = checklist(hooksClaude: false, hooksCodex: false, hooksWait: true).hooksRow
         XCTAssertEqual(waiting.mark, .off)
-        XCTAssertEqual(waiting.title, "Status hooks come with your first task")
+        XCTAssertEqual(waiting.title, "Status hooks come with your first agent")
         XCTAssertTrue(waiting.detail?.contains("~/.claude/settings.json") == true)
         XCTAssertEqual(checklist(hooksClaude: false, hooksCodex: false, installsHooks: false, hooksWait: true).hooksRow.title,
                        "Status hooks off in this build")
