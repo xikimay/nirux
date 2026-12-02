@@ -43,13 +43,18 @@ extension NiruxShellView {
         // Capture lists in the inner closures too: they are @Sendable, and
         // Swift 6.1 rejects one reading a weak var it didn't capture itself.
         panel.onRepositorySelected = { [weak self, weak panel] repository in
-            // Another space's repository: that space's board and templates.
-            // A new one has no board yet.
+            // Another space's repository: that space's board and templates;
+            // a new one: the templates of the space it joins, and no board.
             var infoSpaceID = spaceID
-            if case .space(let id, _)? = repository?.elsewhere { infoSpaceID = id }
-            let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
             var readsBoard = true
-            if case .newRepository? = repository?.elsewhere { readsBoard = false }
+            switch repository?.elsewhere {
+            case .space(let other)?: infoSpaceID = other.id
+            case .newRepository(_, _, let joining)?:
+                infoSpaceID = joining?.id ?? spaceID
+                readsBoard = false
+            case nil: break
+            }
+            let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
             Self.readNewTaskInfo(
                 spaceID: infoSpaceID, folder: repository?.folder, anchors: anchors, readsBoard: readsBoard,
                 stateDirectory: stateDirectory
@@ -73,7 +78,16 @@ extension NiruxShellView {
         let homeFolder = sideEffects.homeDirectory()
         let settings = Persistence.load()?.settings
         panel.onOpenShell = { [weak self] repository in
-            self?.openPlainWorkspace(spaceID: spaceID, folder: repository?.folder ?? homeFolder)
+            guard let self else { return }
+            // In the space the heading named.
+            var target = spaceID
+            switch repository?.elsewhere {
+            case .space(let other)?: target = other.id
+            case .newRepository(let anchor, let spaceName, let joining)?:
+                target = self.placeNewRepository(.init(anchor: anchor, spaceName: spaceName, joining: joining?.id)) ?? spaceID
+            case nil: break
+            }
+            self.openPlainWorkspace(spaceID: target, folder: repository?.folder ?? homeFolder)
         }
         panel.onAddSuggested = { [weak self] anchor in
             self?.runFromRunLoop { [weak self] in self?.addAnchor(anchor, toSpace: spaceID, pickedInSheet: true) }
@@ -133,10 +147,24 @@ extension NiruxShellView {
     }
 
     /// No repository in any space and no task yet: the first task asks for
-    /// its repository instead of starting in a folder of its own.
+    /// its repository instead of starting in a folder of its own. The tasks
+    /// folder's folders tell tasks started before `startedTask` existed.
     func isFirstTask(_ settings: PersistedSettings?) -> Bool {
-        !profiles.contains { $0.anchors.contains(where: \.isKnown) } && settings?.startedFolderTask != true
-            && !workspaces.contains(where: \.isFolderTask)
+        guard !hasAnchors, settings?.startedTask != true, settings?.startedFolderTask != true,
+              !workspaces.contains(where: \.isFolderTask)
+        else { return false }
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: tasksFolder(settings).path)) ?? []
+        return folders.allSatisfy { $0.hasPrefix(".") }
+    }
+
+    /// A space has a repository or a folder.
+    var hasAnchors: Bool { profiles.contains { $0.anchors.contains(where: \.isKnown) } }
+
+    /// Once a task started, no other asks for its repository first (see
+    /// `isFirstTask`). Read and written only while no space has one.
+    private func recordStartedTask() {
+        guard !hasAnchors, Persistence.load()?.settings?.startedTask != true else { return }
+        _ = Persistence.updateSettings(liveLayout: persistedState()) { $0.startedTask = true }
     }
 
     /// "Choose Repository…": picks a folder over the sheet and selects its
@@ -159,9 +187,10 @@ extension NiruxShellView {
                     }
                     let elsewhere: NewTaskPanel.Elsewhere?
                     if let owner = self.workspaceStore.profile(anchoring: key) {
-                        elsewhere = owner.id == spaceID ? nil : .space(id: owner.id, name: owner.name)
+                        elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
                     } else if self.projectStore.availability == .writable {
-                        elsewhere = .newRepository(anchor)
+                        let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
+                        elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
                     } else {
                         return panel.pickFailed(Self.anchorsLockedMessage)
                     }
@@ -171,25 +200,41 @@ extension NiruxShellView {
         }
     }
 
-    /// A task whose repository no space had: a space is born from it, named
-    /// after it, or it joins the one chosen; the task opens there. One that
-    /// another space took meanwhile opens in that space.
+    /// A task whose repository no space had opens where
+    /// `placeNewRepository` puts that repository.
     private func placingNewRepository(_ request: NewTask.Request) -> NewTask.Request {
-        guard let new = request.newRepository, let key = new.anchor.key else { return request }
+        guard let new = request.newRepository, let spaceID = placeNewRepository(new) else { return request }
         var placed = request
-        if let owner = workspaceStore.profile(anchoring: key) {
-            placed.projectID = owner.id
-        } else if projectStore.availability == .writable {
-            if let joining = new.joining, workspaceStore.addAnchor(new.anchor, toProfile: joining) {
-                placed.projectID = joining
-            } else {
-                placed.projectID = workspaceStore.createProfile(named: new.anchor.name, anchors: [new.anchor], select: false).id
-            }
-            spaceSettingsSpacesChanged()
-        }
+        placed.projectID = spaceID
         // A plan line is its space's: one opened elsewhere stays planned.
-        if placed.projectID != request.projectID { placed.planLine = nil }
+        if spaceID != request.projectID { placed.planLine = nil }
         return placed
+    }
+
+    /// The space of a repository the sheet picked that no space had, once
+    /// its task is made or its shell opens: the one that took it meanwhile,
+    /// the one it joins, else the space born from it (an empty one of that
+    /// name, as New Space… reuses). Nil, said, when anchors can't change.
+    func placeNewRepository(_ new: NewTask.NewRepository) -> String? {
+        guard let key = new.anchor.key else { return nil }
+        if let owner = workspaceStore.profile(anchoring: key) { return owner.id }
+        guard canChangeAnchors() else { return nil }
+        let spaceID: String
+        if let joining = new.joining, workspaceStore.addAnchor(new.anchor, toProfile: joining) {
+            spaceID = joining
+        } else if let empty = emptySpace(named: new.spaceName) {
+            workspaceStore.setAnchors([new.anchor], forProfile: empty.id)
+            spaceID = empty.id
+        } else {
+            spaceID = workspaceStore.createProfile(named: new.spaceName, anchors: [new.anchor], select: false).id
+        }
+        if let joining = new.joining, joining != spaceID {
+            showToast("The space picked is gone: “\(new.anchor.name)” has a space of its own", tone: .error)
+        }
+        updateSidebar()
+        spaceSettingsSpacesChanged()
+        refreshNewTaskPanelRepositories()
+        return spaceID
     }
 
     /// "New Sub-task…": the sheet in the task's space and repository (see
@@ -329,6 +374,7 @@ extension NiruxShellView {
                 completion(.fetchFailed(message))
             case .created(let created):
                 completion(.opened)
+                self.recordStartedTask()
                 let workspaceID = self.openTaskWorkspace(self.placingNewRepository(named), created)
                 opened?(workspaceID, created)
             }

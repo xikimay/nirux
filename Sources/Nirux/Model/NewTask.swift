@@ -105,9 +105,10 @@ enum NewTask {
     }
 
     /// A repository the sheet picked that no space has. `joining`: the
-    /// space it joins; nil: a space named after it.
+    /// space it joins; nil: a space named `spaceName` is born from it.
     struct NewRepository: Equatable, Sendable {
         let anchor: SpaceAnchor
+        let spaceName: String
         let joining: String?
     }
 

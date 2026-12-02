@@ -390,6 +390,9 @@ struct PersistedSettings: Codable {
     /// A task without a repository started once: the ⌘N sheet no longer
     /// says that Claude Code asks to trust each new folder.
     var startedFolderTask: Bool = false
+    /// A task started once: the ⌘N sheet no longer asks for the first
+    /// task's repository.
+    var startedTask: Bool = false
     /// The order of the Board's lines, the Board's switch's. Missing, or
     /// one this build doesn't know, reads as the sidebar's.
     var boardOrder = BoardStages.Order.sidebar
@@ -452,6 +455,7 @@ struct PersistedSettings: Codable {
         case tasksFolder
         case openFilesIn
         case startedFolderTask
+        case startedTask
         case boardOrder
         case cloudServer
         case claudeManualMode
@@ -518,6 +522,7 @@ struct PersistedSettings: Codable {
         }
         openFilesIn = (try? container.decodeIfPresent(String.self, forKey: .openFilesIn)).flatMap { $0 }
         startedFolderTask = (try? container.decodeIfPresent(Bool.self, forKey: .startedFolderTask)) ?? false
+        startedTask = (try? container.decodeIfPresent(Bool.self, forKey: .startedTask)) ?? false
         boardOrder = (try? container.decodeIfPresent(String.self, forKey: .boardOrder)).flatMap { $0 }
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
@@ -573,6 +578,7 @@ struct PersistedSettings: Codable {
         try container.encodeIfPresent(tasksFolder, forKey: .tasksFolder)
         try container.encodeIfPresent(openFilesIn, forKey: .openFilesIn)
         if startedFolderTask { try container.encode(true, forKey: .startedFolderTask) }
+        if startedTask { try container.encode(true, forKey: .startedTask) }
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
     }

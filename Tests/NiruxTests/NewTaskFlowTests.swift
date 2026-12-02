@@ -525,7 +525,15 @@ final class NewTaskFlowTests: UIFlowTestCase {
     func testTheFirstTaskAsksForItsRepositoryAndItsSpaceIsBornFromIt() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
+            // A folder a task made before: not the first task.
+            let old = harness.home + "/Nirux Tasks/Old notes"
+            try FileManager.default.createDirectory(atPath: old, withIntermediateDirectories: true)
             var sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
+            sheet.cancelButton.performClick(nil)
+            try FileManager.default.removeItem(atPath: old)
+
+            sheet = try openSheet(harness)
             XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…")
             describe("Fix the checkout rounding", in: sheet)
@@ -580,14 +588,19 @@ final class NewTaskFlowTests: UIFlowTestCase {
     func testASecondRepositoryChoosesItsSpace() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
-            let other = harness.root + "/other"
-            try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
-            try UIFlowHarness.git(["init", "-q", "-b", "main"], at: other)
-            try UIFlowHarness.git(
-                ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: other
-            )
+            @MainActor func makeRepository(_ name: String) throws -> String {
+                let path = harness.root + "/" + name
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+                try UIFlowHarness.git(["init", "-q", "-b", "main"], at: path)
+                try UIFlowHarness.git(
+                    ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: path
+                )
+                return path
+            }
+            let other = try makeRepository("other")
+            let third = try makeRepository("third")
             let space = try Self.anchoredSpace(harness)
-            var picks = [other, harness.repo]
+            var picks = [other, harness.repo, third, harness.repo]
             shell.sideEffects.chooseFolder = { _, _, completion in completion(picks.removeFirst()) }
 
             var sheet = try openSheet(harness)
@@ -627,6 +640,33 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Bump the parser" } }
             XCTAssertEqual(shell.workspaces.first { $0.title == "Bump the parser" }?.profileID, space.id)
             XCTAssertEqual(shell.profiles.count, 2)
+
+            // A space that took the new repository meanwhile gets its task:
+            // none is born.
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            describe("Tidy the fixtures", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "third" }
+            XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “third”")
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            let later = shell.workspaceStore.createProfile(
+                named: "Later", anchors: [try XCTUnwrap(FolderIdentity.identify(third, timeout: 10)).anchor], select: false
+            )
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Tidy the fixtures" } }
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Tidy the fixtures" }?.profileID, later.id)
+            XCTAssertEqual(shell.profiles.count, 3)
+
+            // Nothing typed: a shell, in the space the heading names.
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
+            sheet.startButton.performClick(nil)
+            let plain = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual(plain.cwd, harness.repo)
+            XCTAssertEqual(plain.profileID, space.id)
         }
     }
 
@@ -704,6 +744,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(shell.offersSubtask(task))
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: index))
             XCTAssertTrue(Persistence.load()?.settings?.startedFolderTask == true)
+            XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "the next sheets don't ask")
             // Saved with its folder, whatever folder its terminal is in.
             XCTAssertEqual(task.taskFolder, task.cwd)
             XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.taskFolder, task.taskFolder)

@@ -37,11 +37,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// Where a repository "Choose Repository…" picked takes its task.
     enum Elsewhere: Equatable {
-        /// No space has it: a space is born from it, unless it joins one
-        /// (`joiningSpaceID`).
-        case newRepository(SpaceAnchor)
+        /// No space has it: once the task is made it joins `joining`, or a
+        /// space named `spaceName` is born from it.
+        case newRepository(SpaceAnchor, spaceName: String, joining: Space?)
         /// Another space has it: the task opens there.
-        case space(id: String, name: String)
+        case space(Space)
     }
 
     /// The space the sheet creates in.
@@ -98,8 +98,6 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private(set) var asksForRepository = false
     /// The spaces with a repository, which a new one can join.
     private(set) var joinableSpaces: [Space] = []
-    /// The space a new repository joins; nil: one is born from it.
-    private(set) var joiningSpaceID: String?
     /// The focused terminal's repository, offered while the space has none.
     private(set) var suggestion: SpaceAnchor?
     /// Where a shell opens without a repository.
@@ -172,7 +170,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// "Report to the Lead" shows with a Lead, unless the sub-task a task's
     /// agent proposed is checked: that one reports to the agent.
     private func updateReportCheckbox() {
-        let hidden = lead == nil || (reportsToTaskAgent != nil && subtaskParentID != nil) || selectedRepository?.elsewhere != nil
+        let hidden = lead == nil || (reportsToTaskAgent != nil && subtaskParentID != nil) || !opensInSheetSpace
         reportCheckbox.isHidden = hidden
         reportHint.isHidden = hidden
     }
@@ -336,13 +334,27 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         headingLabel.stringValue = "\(subtaskParentID == nil ? "New" : "New Sub-task") in \(destinationSpaceName)"
     }
 
-    /// The space the task opens in: the sheet's, unless the repository
-    /// picked belongs elsewhere.
+    /// Where the selected repository takes a task of its own; nil for one
+    /// of the space's, and for a sub-task, which works where its task does.
+    private var selectedElsewhere: Elsewhere? {
+        subtaskParentID == nil ? selectedRepository?.elsewhere : nil
+    }
+
+    /// The space the task opens in.
     private var destinationSpaceName: String {
-        switch selectedRepository?.elsewhere {
-        case .space(_, let name)?: name
-        case .newRepository(let anchor)?: joinableSpaces.first { $0.id == joiningSpaceID }?.name ?? anchor.name
+        switch selectedElsewhere {
+        case .space(let other)?: other.name
+        case .newRepository(_, let spaceName, let joining)?: joining?.name ?? spaceName
         case nil: space.name
+        }
+    }
+
+    /// The task opens in the sheet's space: its Lead and day plan apply.
+    private var opensInSheetSpace: Bool {
+        switch selectedElsewhere {
+        case .space?: false
+        case .newRepository(_, _, let joining)?: joining?.id == space.id
+        case nil: true
         }
     }
 
@@ -441,13 +453,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// space's, or one it doesn't have (`Repository.elsewhere`), which
     /// gets a space of its own until the user picks one for it to join.
     func choose(_ repository: Repository) {
-        guard panel != nil else { return }
+        guard panel != nil, !isStarting else { return }
         if !repositories.contains(where: { $0.key == repository.key }) {
             pickedRepositories.removeAll { $0.key == repository.key }
             pickedRepositories.append(repository)
         }
         asksForRepository = false
-        joiningSpaceID = nil
         selectedRepositoryKey = repository.key
         rebuildRepositoryPopup()
         repositoryChanged()
@@ -641,10 +652,16 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
 
+    /// The new repository joins the space picked, or gets its own: its
+    /// templates and Lead are read again.
     @objc func spacePopupChanged(_ sender: Any?) {
         restoreReturnKey()
-        joiningSpaceID = spacePopup.selectedItem?.representedObject as? String
-        refresh()
+        guard let index = pickedRepositories.firstIndex(where: { $0.key == selectedRepositoryKey }),
+              case .newRepository(let anchor, let spaceName, _)? = pickedRepositories[index].elsewhere
+        else { return }
+        let id = spacePopup.selectedItem?.representedObject as? String
+        pickedRepositories[index].elsewhere = .newRepository(anchor, spaceName: spaceName, joining: joinableSpaces.first { $0.id == id })
+        repositoryChanged()
     }
 
     @objc func templateChanged(_ sender: Any?) {
@@ -778,23 +795,23 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         let agentParent = subtaskParentID == nil ? nil : reportsToTaskAgent
         var projectID = space.id
         var newRepository: NewTask.NewRepository?
-        switch selectedRepository?.elsewhere {
-        case .space(let id, _)?: projectID = id
-        case .newRepository(let anchor)?: newRepository = NewTask.NewRepository(anchor: anchor, joining: joiningSpaceID)
+        switch selectedElsewhere {
+        case .space(let other)?: projectID = other.id
+        case .newRepository(let anchor, let spaceName, let joining)?:
+            newRepository = NewTask.NewRepository(anchor: anchor, spaceName: spaceName, joining: joining?.id)
         case nil: break
         }
         var request = NewTask.Request(
             description: taskText, template: selectedTemplate, agent: selectedAgent, model: selectedModel,
             projectID: projectID, place: place, fetchesFirst: !startsWithoutFetch,
-            // The Lead's space only.
-            reportsTo: agentParent ?? (lead != nil && reportCheckbox.state == .on && selectedRepository?.elsewhere == nil
-                ? (reportsTo ?? lead) : nil),
+            reportsTo: agentParent ?? (lead != nil && reportCheckbox.state == .on && opensInSheetSpace ? (reportsTo ?? lead) : nil),
             parentWorkspaceID: subtaskParentID
         )
         request.newRepository = newRepository
         request.reportsToTask = agentParent != nil
         request.proposedByTaskAgent = reportsToTaskAgent
-        request.planLine = planLine
+        // A plan line is its space's: one opened elsewhere stays planned.
+        request.planLine = opensInSheetSpace ? planLine : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
@@ -1042,7 +1059,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         let none = NSMenuItem(title: Self.noRepositoryTitle, action: nil, keyEquivalent: "")
         none.tag = Self.noRepositoryTag
         none.toolTip = "A new folder in \(tildePath(tasksFolder)), no git"
-        if repositories.isEmpty, !space.isGeneral {
+        if allRepositories.isEmpty, !space.isGeneral {
             menu.addItem(none)
             menu.addItem(.separator())
             if let suggestion {
@@ -1084,11 +1101,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// A repository no space has gets a space of its own, or joins one with
     /// a repository: the choice shows once one has.
     private func updateSpacePopup() {
-        guard subtaskParentID == nil, !joinableSpaces.isEmpty,
-              case .newRepository(let anchor)? = selectedRepository?.elsewhere
+        guard !joinableSpaces.isEmpty, case .newRepository(_, let spaceName, let joining)? = selectedElsewhere
         else { return spacePopup.isHidden = true }
         spacePopup.removeAllItems()
-        let born = NSMenuItem(title: "New Space “\(anchor.name)”", action: nil, keyEquivalent: "")
+        let born = NSMenuItem(title: "New Space “\(spaceName)”", action: nil, keyEquivalent: "")
         spacePopup.menu?.addItem(born)
         spacePopup.menu?.addItem(.separator())
         for space in joinableSpaces {
@@ -1096,7 +1112,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             item.representedObject = space.id
             spacePopup.menu?.addItem(item)
         }
-        spacePopup.select(spacePopup.itemArray.first { ($0.representedObject as? String) == joiningSpaceID } ?? born)
+        spacePopup.select(spacePopup.itemArray.first { ($0.representedObject as? String) == joining?.id } ?? born)
         spacePopup.isHidden = false
     }
 
