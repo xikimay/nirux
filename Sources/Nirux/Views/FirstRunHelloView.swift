@@ -39,11 +39,14 @@ final class FirstRunHelloView: NSView {
     private var arrivedAt: CFTimeInterval?
 
     let mark = FirstRunMark()
+    /// The greeting and the line under it, rising together.
+    let heading: NSView = FlippedView()
     let title = FirstRunHelloView.label("Hello.", font: Theme.Font.hero, color: Theme.Color.textPrimary)
     let subtitle = FirstRunHelloView.label("Let’s see what you already have.", font: Theme.Font.heroLine, color: Theme.Color.textSecondary)
     let progress = FirstRunProgress()
     let rows = Row.allCases.map { FirstRunRow($0) }
     let footer = NSView()
+    private(set) var isLeaving = false
     let continueButton = NiruxButton(title: "Continue", kind: .primary, focusable: true)
     private let readOnly = FirstRunHelloView.label("Read only, nothing leaves your Mac", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()
@@ -66,10 +69,16 @@ final class FirstRunHelloView: NSView {
         continueButton.action = #selector(continuePressed)
         continueButton.keyEquivalent = "\r"
         for view in [lock, readOnly, continueButton] as [NSView] { footer.addSubview(view) }
+        heading.addSubview(title)
+        heading.addSubview(subtitle)
         footer.isHidden = true
-        for view in [mark, title, subtitle, progress] + rows + [footer] as [NSView] { addSubview(view) }
+        for view in content + [footer] { addSubview(view) }
+        content.forEach { $0.isHidden = true }
         layOut()
     }
+
+    /// What shows from `arrive()` on; Continue follows.
+    private var content: [NSView] { [mark, heading, progress] + rows }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -78,7 +87,11 @@ final class FirstRunHelloView: NSView {
 
     override func resizeSubviews(withOldSize oldSize: NSSize) { layOut() }
 
-    /// The window behind stays out of reach.
+    /// The window behind stays out of reach, its terminal's keyboard too,
+    /// until Continue; clicks pass while the screen fades away.
+    override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {}
     override func mouseDown(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
     override func scrollWheel(with event: NSEvent) {}
@@ -97,14 +110,15 @@ final class FirstRunHelloView: NSView {
     func arrive() {
         guard arrivedAt == nil else { return }
         arrivedAt = CACurrentMediaTime()
+        content.forEach { $0.isHidden = false }
         let animated = moves()
         rows.forEach { $0.icon.show(.scanning, animated: animated) }
         guard animated else { return showContinue() }
         mark.draw(after: 0)
-        for (view, delay) in [(title, 0.2), (subtitle, 0.32), (progress, 0.45)] as [(NSView, CFTimeInterval)] {
+        for (view, delay) in [(heading, 0.2), (progress, 0.4)] as [(NSView, CFTimeInterval)] {
             Self.rise(view, after: delay)
         }
-        for (index, row) in rows.enumerated() { Self.rise(row, after: 0.55 + Double(index) * 0.1) }
+        for (index, row) in rows.enumerated() { Self.rise(row, after: 0.5 + Double(index) * 0.1) }
         afterCommit(Self.continueDeadline) { [weak self] in self?.showContinue() }
     }
 
@@ -129,23 +143,46 @@ final class FirstRunHelloView: NSView {
         afterCommit(start + Double(rows.count) * Self.rowStep) { [weak self] in self?.showContinue() }
     }
 
+    /// Continue, after the rows or by its deadline. Rows still waiting stop
+    /// turning once motion is off.
     func showContinue() {
+        let animated = moves()
+        if !animated {
+            for row in rows where row.icon.state == .scanning { row.icon.show(.scanning, animated: false) }
+        }
         guard footer.isHidden else { return }
         footer.isHidden = false
-        if moves() { Self.rise(footer, after: 0) }
+        if animated { Self.rise(footer, after: 0) }
+    }
+
+    /// Clicks pass at once; it fades away, unless motion is off, and
+    /// leaves the window on its deadline.
+    func leave() {
+        isLeaving = true
+        guard moves(), let layer else { return removeFromSuperview() }
+        layer.allowsGroupOpacity = false
+        alphaValue = 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = Self.fadeOut
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        layer.add(fade, forKey: "leave")
+        afterCommit(Self.fadeOut) { [weak self] in self?.removeFromSuperview() }
     }
 
     @objc private func continuePressed() { onContinue?() }
 
-    /// Fades in from a little below, `delay` from now, on the view's layer:
-    /// its model stays where it rests.
+    /// Fades in, `delay` from now, what it holds rising from a little
+    /// below: the view's own transform stays AppKit's, the lift is its
+    /// sublayers'. Its model stays where it rests.
     static func rise(_ view: NSView, after delay: CFTimeInterval, by distance: CGFloat = 6) {
         view.wantsLayer = true
         guard let layer = view.layer else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
-        let lift = CABasicAnimation(keyPath: "transform.translation.y")
+        let lift = CABasicAnimation(keyPath: "sublayerTransform.translation.y")
         lift.fromValue = layer.contentsAreFlipped() ? distance : -distance
         lift.toValue = 0
         let group = CAAnimationGroup()
@@ -171,10 +208,10 @@ final class FirstRunHelloView: NSView {
         var y = max(Theme.Space.xl, ((bounds.height - height) / 2).rounded())
         mark.frame = NSRect(origin: NSPoint(x: (bounds.midX - FirstRunMark.size.width / 2).rounded(), y: y), size: FirstRunMark.size)
         y = mark.frame.maxY + Theme.Space.xl
-        title.setFrameOrigin(NSPoint(x: (bounds.midX - title.frame.width / 2).rounded(), y: y))
-        y = title.frame.maxY + Theme.Space.sm
-        subtitle.setFrameOrigin(NSPoint(x: (bounds.midX - subtitle.frame.width / 2).rounded(), y: y))
-        y = subtitle.frame.maxY + Theme.Space.xl
+        heading.frame = NSRect(x: x, y: y, width: width, height: title.frame.height + Theme.Space.sm + subtitle.frame.height)
+        title.setFrameOrigin(NSPoint(x: ((width - title.frame.width) / 2).rounded(), y: 0))
+        subtitle.setFrameOrigin(NSPoint(x: ((width - subtitle.frame.width) / 2).rounded(), y: title.frame.maxY + Theme.Space.sm))
+        y = heading.frame.maxY + Theme.Space.xl
         progress.frame = NSRect(x: x, y: y, width: width, height: FirstRunProgress.height)
         y = progress.frame.maxY + Theme.Space.md
         for row in rows {
@@ -265,8 +302,7 @@ final class FirstRunRow: NSView {
             let names = scan.repositories.map { ($0.root as NSString).lastPathComponent }
             found = !names.isEmpty
             guard found else { setValue("None yet", found: false); break }
-            let more = names.count - Self.shownRepositories
-            chips = (Array(names.prefix(Self.shownRepositories)) + (more > 0 ? ["+\(more)"] : [])).map { FirstRunChip($0) }
+            chips = Self.chips(for: names, in: bounds.width - name.frame.maxX - Theme.Space.md)
             chips.forEach { addSubview($0) }
             value.stringValue = ""
         case .running:
@@ -294,6 +330,20 @@ final class FirstRunRow: NSView {
 
     static func conversations(_ count: Int) -> String { "\(count) in the last 7 days" }
 
+    static let chipGap = Theme.Space.xs + 2
+
+    /// As many names as fit `width`, `shownRepositories` at most, then
+    /// "+N" for the rest.
+    static func chips(for names: [String], in width: CGFloat) -> [FirstRunChip] {
+        var shown: [FirstRunChip] = []
+        for count in stride(from: min(names.count, shownRepositories), through: 0, by: -1) {
+            let rest = names.count - count
+            shown = names.prefix(count).map { FirstRunChip($0) } + (rest > 0 ? [FirstRunChip("+\(rest)")] : [])
+            if shown.map(\.frame.width).reduce(0, +) + chipGap * CGFloat(shown.count - 1) <= width { break }
+        }
+        return shown
+    }
+
     private func setValue(_ text: String, found: Bool) {
         value.stringValue = text
         value.textColor = found ? Theme.Color.textPrimary : Theme.Color.textTertiary
@@ -303,14 +353,17 @@ final class FirstRunRow: NSView {
     private func countUp(to count: Int, afterCommit: @escaping @MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void) {
         let start = CACurrentMediaTime()
         value.stringValue = Self.conversations(0)
-        let timer = Timer(timeInterval: 1 / Self.countFrameRate, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let progress = min(1, (CACurrentMediaTime() - start) / Self.countDuration)
+        let duration = Self.countDuration
+        let timer = Timer(timeInterval: 1 / Self.countFrameRate, repeats: true) { [weak self] timer in
+            let progress = min(1, (CACurrentMediaTime() - start) / duration)
+            let counting = MainActor.assumeIsolated { () -> Bool in
+                guard let self, progress < 1 else { return false }
                 let eased = 1 - pow(1 - progress, 3)
                 self.value.stringValue = Self.conversations(Int((eased * Double(count)).rounded()))
                 self.layOut()
+                return true
             }
+            if !counting { timer.invalidate() }
         }
         RunLoop.main.add(timer, forMode: .common)
         counter = timer
@@ -335,7 +388,7 @@ final class FirstRunRow: NSView {
         for chip in chips.reversed() {
             x -= chip.frame.width
             chip.setFrameOrigin(NSPoint(x: x, y: ((bounds.height - chip.frame.height) / 2).rounded()))
-            x -= Theme.Space.xs + 2
+            x -= Self.chipGap
         }
     }
 
@@ -348,14 +401,19 @@ final class FirstRunRow: NSView {
 
 /// A repository's name, in a chip.
 final class FirstRunChip: NSView {
+    static let maxWidth: CGFloat = 160
     let title: String
-    private var attributes: [NSAttributedString.Key: Any] { [.font: Theme.Font.caption, .foregroundColor: Theme.Color.textPrimary] }
+    private var attributes: [NSAttributedString.Key: Any] {
+        let truncating = NSMutableParagraphStyle()
+        truncating.lineBreakMode = .byTruncatingTail
+        return [.font: Theme.Font.caption, .foregroundColor: Theme.Color.textPrimary, .paragraphStyle: truncating]
+    }
 
     init(_ title: String) {
         self.title = title
         super.init(frame: .zero)
         let text = (title as NSString).size(withAttributes: attributes)
-        setFrameSize(NSSize(width: (text.width + Theme.Space.sm * 2).rounded(.up), height: 20))
+        setFrameSize(NSSize(width: min(Self.maxWidth, (text.width + Theme.Space.sm * 2).rounded(.up)), height: 20))
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(title)
@@ -367,8 +425,9 @@ final class FirstRunChip: NSView {
     override func draw(_ dirtyRect: NSRect) {
         Theme.Color.raised.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Theme.Radius.chip, yRadius: Theme.Radius.chip).fill()
-        let text = (title as NSString).size(withAttributes: attributes)
-        (title as NSString).draw(at: NSPoint(x: Theme.Space.sm, y: ((bounds.height - text.height) / 2).rounded()), withAttributes: attributes)
+        let height = (title as NSString).size(withAttributes: attributes).height
+        let line = NSRect(x: Theme.Space.sm, y: ((bounds.height - height) / 2).rounded(), width: bounds.width - Theme.Space.sm * 2, height: height)
+        (title as NSString).draw(with: line, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 }
 
@@ -435,7 +494,7 @@ final class FirstRunStatusIcon: NSView {
             turn.toValue = -2 * Double.pi
             turn.duration = 0.9
             turn.repeatCount = .infinity
-            turn.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
+            turn.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 12)
             ring.add(turn, forKey: "turn")
         case .found:
             let pop = CABasicAnimation(keyPath: "transform.scale")
@@ -591,4 +650,9 @@ final class FirstRunProgress: NSView {
         bar.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
         CATransaction.commit()
     }
+}
+
+/// A container whose children lay out from the top.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

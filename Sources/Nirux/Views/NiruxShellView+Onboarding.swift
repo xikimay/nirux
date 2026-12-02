@@ -36,22 +36,21 @@ extension NiruxShellView {
         hello.onContinue = { [weak self] in self?.dismissFirstRunHello() }
         addSubview(hello, positioned: .above, relativeTo: nil)
         firstRunHello = hello
-        hello.arrive()
-        sideEffects.firstRunScan(sideEffects.homeDirectory()) { [weak hello] in hello?.show($0) }
+        window?.makeFirstResponder(hello)
+        // Once launch has committed its first frame: the motion starts on
+        // screen, and the scan with it.
+        sideEffects.afterCommit(0) { [weak self, weak hello] in
+            guard let self, let hello else { return }
+            hello.arrive()
+            sideEffects.firstRunScan(sideEffects.homeDirectory()) { [weak hello] in hello?.show($0) }
+        }
     }
 
     func dismissFirstRunHello() {
         guard let hello = firstRunHello else { return }
         firstRunHello = nil
-        guard interfaceMoves, let layer = hello.layer else { return hello.removeFromSuperview() }
-        hello.alphaValue = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = FirstRunHelloView.fadeOut
-        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        layer.add(fade, forKey: "leave")
-        sideEffects.afterCommit(FirstRunHelloView.fadeOut) { [weak hello] in hello?.removeFromSuperview() }
+        hello.leave()
+        focusActiveTerminal(in: window)
     }
 
     private var interfaceMoves: Bool { animatesInterface && !sideEffects.reducesMotion() }
@@ -101,13 +100,37 @@ extension NiruxShellView {
 
 extension FirstRunScan {
     /// This Mac's scan: the agent CLIs where a Nirux terminal finds them,
-    /// the agent processes running anywhere.
+    /// the user's agents running now.
     nonisolated static func onThisMac(home: String) -> FirstRunScan {
         let found = AgentCLILocator.locate(home: home)
         let paths: [(Agent, String?)] = [(.claude, found.claudePath), (.codex, found.codexPath), (.agy, found.agyPath), (.grok, found.grokPath)]
         return reading(
             home: home, now: Date(), files: .default, installedAgents: paths.compactMap { $0.1 == nil ? nil : $0.0 },
-            runningAgents: ProcessSnapshot().count(named: Set(Agent.allCases.map(\.rawValue)))
+            runningAgents: runningAgents()
         )
+    }
+
+    /// This account's agent conversations running now, in any terminal.
+    nonisolated static func runningAgents() -> Int {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
+        let table = ProcessSnapshot.readProcessTable { buffer, size in
+            sysctl(&mib, u_int(mib.count), buffer, &size, nil, 0) == 0 ? 0 : errno
+        }
+        let names = Set(CodingAgent.allCases.map(\.rawValue)).union(ProcessSnapshot.runtimeBinaries)
+        return table.filter { process in
+            var process = process
+            let name = withUnsafePointer(to: &process.kp_proc.p_comm) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) { String(cString: $0) }
+            }
+            guard Int32(process.kp_proc.p_stat) != SZOMB, names.contains(name) else { return false }
+            return isInteractiveAgent(name: name, arguments: ProcessSnapshot.arguments(of: process.kp_proc.p_pid, maxArgs: 32))
+        }.count
+    }
+
+    /// An agent CLI holding a conversation: not a scripted run (`claude -p`,
+    /// `codex exec`), and found under a runtime (`node …/codex`) too.
+    nonisolated static func isInteractiveAgent(name: String, arguments: [String]) -> Bool {
+        guard let agent = CodingAgent(rawValue: ProcessSnapshot.execName(from: arguments) ?? name) else { return false }
+        return !agent.isHeadless(arguments)
     }
 }

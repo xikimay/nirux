@@ -1292,6 +1292,7 @@ extension NiruxShellView {
     /// must not hand that editor the keys.
     func focusActiveTerminal(in window: NSWindow?, editorTakesKeyboard: Bool = false) {
         guard let window else { return }
+        if let hello = firstRunHello { return _ = window.makeFirstResponder(hello) }
         guard let col = activeWorkspace?.columns[safe: activeWorkspace?.focusedIndex ?? 0] else {
             // An empty space: its view takes the keyboard, so Return
             // presses New… and no key reaches a terminal hidden behind it.
