@@ -22,23 +22,26 @@ struct TaskSuggestionTests {
 
     @Test func fixmesThenTodosOfTheProjectOwnComments() {
         let output = [
-            "Sources/Cart.swift:12:    // TODO: Handle empty carts",
-            "Sources/Cart.swift:40:    /* TODO(ana): Cache the total */",
-            "Sources/Pay.swift:3:// FIXME: Round half up",
-            "Sources/Other.swift:1:// TODO: Handle empty carts",
-            "node_modules/x/index.js:1:// FIXME: not ours",
-            "web/app.min.js:1:// TODO: minified",
-            "web/bundle.js:1:" + String(repeating: "x", count: 300) + "// TODO: a minified line",
-            "Sources/Empty.swift:2:// TODO:",
-            "Sources/Open.swift:2:// TODO(nobody",
-        ].joined(separator: "\n")
+            "Sources/Cart.swift\u{0}12\u{0}    // TODO: Handle empty carts",
+            "Sources/Cart.swift\u{0}40\u{0}    /* TODO(ana): Cache the total */",
+            "Pay.cs\u{0}3\u{0}# FIXME: Round half up\r",
+            "é b:c.swift\u{0}9\u{0} * TODO: Name the colon file",
+            "Sources/Other.swift\u{0}1\u{0}// TODO: Handle empty carts",
+            "Tests/CartTests.swift\u{0}5\u{0}let line = \"// TODO: in a string\"",
+            "README.md\u{0}5\u{0}Say TODO: later, in a sentence",
+            "Sources/Empty.swift\u{0}2\u{0}// TODO:",
+            "Sources/Open.swift\u{0}2\u{0}// TODO(nobody",
+        ].joined(separator: "\r\n")
         #expect(TaskSuggestion.todos(gitGrep: output) == [
-            TaskSuggestion(title: "FIXME: Round half up", description: "Round half up\n\nResolve the FIXME at Sources/Pay.swift:3, then remove its comment."),
+            TaskSuggestion(title: "FIXME: Round half up", description: "Round half up\n\nResolve the FIXME at Pay.cs:3, then remove its comment."),
             TaskSuggestion(
                 title: "TODO: Handle empty carts", description: "Handle empty carts\n\nResolve the TODO at Sources/Cart.swift:12, then remove its comment."
             ),
             TaskSuggestion(
                 title: "TODO: Cache the total", description: "Cache the total\n\nResolve the TODO at Sources/Cart.swift:40, then remove its comment."
+            ),
+            TaskSuggestion(
+                title: "TODO: Name the colon file", description: "Name the colon file\n\nResolve the TODO at é b:c.swift:9, then remove its comment."
             ),
         ])
     }

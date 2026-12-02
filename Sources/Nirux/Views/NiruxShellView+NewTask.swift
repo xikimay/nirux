@@ -61,11 +61,11 @@ extension NiruxShellView {
             ) { [weak panel] info in
                 panel?.update(repository: repository, info: info)
             }
-            // Apart: gh may take seconds.
-            if let repository, !repository.isFolder, let listOpenIssues = self?.sideEffects.listOpenIssues {
-                Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues) { [weak panel] suggestions in
-                    panel?.update(suggestions: suggestions, for: repository)
-                }
+        }
+        panel.onReadSuggestions = { [weak self, weak panel] repository in
+            guard let listOpenIssues = self?.sideEffects.listOpenIssues else { return }
+            Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues) { [weak panel] suggestions in
+                panel?.update(suggestions: suggestions, for: repository)
             }
         }
         panel.onStart = { [weak self, weak panel] request in
@@ -548,16 +548,20 @@ extension NiruxShellView {
     }
 
     /// A repository's suggestions for the sheet (see `TaskSuggestion`), read
-    /// off the main thread: its open issues, else its FIXMEs and TODOs.
+    /// off the main thread: its open issues, else its FIXMEs and TODOs. The
+    /// grep stops at 200 matches: `head` closes the pipe on git.
     nonisolated static func readTaskSuggestions(
         folder: String, listOpenIssues: @escaping @Sendable (String) -> Data?,
         completion: @escaping @MainActor @Sendable ([TaskSuggestion]) -> Void
     ) {
         DispatchQueue.global(qos: .utility).async {
             let issues = listOpenIssues(folder).map(TaskSuggestion.issues(json:)) ?? []
-            let comments = issues.count < 2
-                ? GitCommand.output(["grep", "-n", "-I", "--no-color", "-m", "3", "-E", TaskSuggestion.todoPattern], cwd: folder, timeout: 5)
-                : nil
+            let grep = issues.count < 2 ? BoundedProcess.run(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", #"/usr/bin/git "$@" | head -n 200"#, "sh"] + TaskSuggestion.gitGrepArguments,
+                currentDirectoryURL: URL(fileURLWithPath: folder), environment: GitDetect.readOnlyEnvironment, timeout: 5
+            ) : nil
+            let comments = grep.map { String(decoding: $0.standardOutput, as: UTF8.self) }
             let suggestions = TaskSuggestion.offered(issues: issues, todos: comments.map(TaskSuggestion.todos(gitGrep:)) ?? [])
             DispatchQueue.main.async { @MainActor in completion(suggestions) }
         }

@@ -79,6 +79,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Picks a folder and anchors its repository to the space, then calls
     /// `updateRepositories(_:selecting:)`.
     var onAddRepository: (() -> Void)?
+    /// Reads a repository's suggestions off the main thread, then calls
+    /// `update(suggestions:for:)`.
+    var onReadSuggestions: ((Repository) -> Void)?
     /// Picks a folder over the sheet, then calls `choose(_:)` with its
     /// repository, or `pickFailed(_:)`.
     var onChooseRepository: (() -> Void)?
@@ -135,6 +138,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// this project" for a repository, then what the shell read in it.
     private(set) var suggestions: [TaskSuggestion] = []
     private(set) var suggestionButtons: [NSButton] = []
+    /// The repository they were read for: another space chosen for it
+    /// reads nothing again.
+    private var suggestionsKey: String?
     /// The template picked, kept while another repository's info is read:
     /// templates are the space's, the same for each.
     private var pickedTemplateName: String?
@@ -581,9 +587,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         textDidChange(Notification(name: NSText.didChangeNotification, object: descriptionView))
     }
 
-    /// "Explain this project", word for word: its agent only reads, and
-    /// has nothing to report to the Lead.
-    var isReadOnly: Bool { taskText == TaskSuggestion.explainProject.description }
+    /// "Explain this project", word for word, for an agent with a read-only
+    /// mode (Grok has none): it only reads, and has nothing to report to
+    /// the Lead.
+    var isReadOnly: Bool {
+        [.claude, .codex, .agy].contains(selectedAgent) && taskText == TaskSuggestion.explainProject.description
+    }
 
     /// Called by the shell once Start's work is over.
     func finishStarting(_ outcome: Outcome) {
@@ -783,9 +792,14 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         info = nil
         startsWithoutFetch = false
         templatePopup.isEnabled = false
-        setSuggestions(selectedRepository.map { $0.isFolder ? [] : [.explainProject] } ?? [])
+        let readsSuggestions = selectedRepositoryKey != suggestionsKey
+        if readsSuggestions {
+            suggestionsKey = selectedRepositoryKey
+            setSuggestions(selectedRepository.map { $0.isFolder ? [] : [.explainProject] } ?? [])
+        }
         refresh()
         onRepositorySelected?(selectedRepository)
+        if readsSuggestions, let repository = selectedRepository, !repository.isFolder { onReadSuggestions?(repository) }
     }
 
     /// Where Start makes the task from what is selected.

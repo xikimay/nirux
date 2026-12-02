@@ -582,9 +582,6 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
-    /// From the second repository on, one no space has can join a space
-    /// with a repository instead of getting its own; one another space has
-    /// takes its task there, General's sheet included.
     /// The empty description offers "Explain this project", then the
     /// repository's open issues and TODOs. Explain starts its agent
     /// read-only; a word more makes it a task like any other.
@@ -604,6 +601,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(sheet.descriptionView.string, TaskSuggestion.explainProject.description)
             XCTAssertTrue(sheet.suggestionButtons.allSatisfy(\.isHidden), "a description hides them")
             XCTAssertTrue(sheet.lineLabel.stringValue.hasSuffix("read-only"), sheet.lineLabel.stringValue)
+            select(CodingAgent.grok.productName, in: sheet.agentPopup)
+            XCTAssertFalse(sheet.lineLabel.stringValue.contains("read-only"), "Grok has no read-only mode")
+            select(CodingAgent.claude.productName, in: sheet.agentPopup)
             describe(TaskSuggestion.explainProject.description + " Mostly the parser.", in: sheet)
             XCTAssertFalse(sheet.lineLabel.stringValue.contains("read-only"), "edited, it may change files")
             describe(TaskSuggestion.explainProject.description, in: sheet)
@@ -615,6 +615,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// From the second repository on, one no space has can join a space
+    /// with a repository instead of getting its own; one another space has
+    /// takes its task there, General's sheet included.
     func testASecondRepositoryChoosesItsSpace() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

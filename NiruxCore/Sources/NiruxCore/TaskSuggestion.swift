@@ -40,40 +40,45 @@ public struct TaskSuggestion: Equatable, Sendable {
         }
     }
 
-    /// A FIXME or TODO that a colon or an owner's parenthesis follows: a
-    /// comment, not the word in a sentence. Extended syntax, for git grep -E
-    /// and Foundation alike.
-    public static let todoPattern = #"(FIXME|TODO)(:|\()"#
+    /// The `git grep` that finds FIXMEs and TODOs (`todos(gitGrep:)` reads
+    /// its output): each marker with a short run of its line around it, at
+    /// most three a file, outside vendored and minified files.
+    public static let gitGrepArguments = [
+        "grep", "-z", "-n", "-I", "-o", "--no-color", "-m", "3", "-E", #".{0,80}(FIXME|TODO)(:|\().{0,160}"#, "--", ".",
+    ] + ["vendor", "vendors", "node_modules", "third_party", "Pods", "Carthage"].map { ":(exclude,glob)**/\($0)/**" }
+        + [":(exclude,glob)**/*.min.*"]
 
-    /// The FIXMEs, then the TODOs, of `git grep -n -E todoPattern`'s output,
-    /// each text once. Vendored folders and minified lines aren't the
-    /// project's own.
+    /// The FIXMEs, then the TODOs, of `gitGrepArguments`'s output, each
+    /// text once.
     public static func todos(gitGrep output: String) -> [TaskSuggestion] {
         var fixmes: [TaskSuggestion] = []
         var todos: [TaskSuggestion] = []
         var seen: Set<String> = []
-        for line in output.split(separator: "\n") {
-            let parts = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-            guard parts.count == 3, let number = Int(parts[1]), parts[2].count <= 300 else { continue }
-            let path = String(parts[0])
-            guard !path.contains(".min."), !path.split(separator: "/").contains(where: { vendored.contains(String($0)) }),
-                  let (kind, text) = marker(in: String(parts[2])), seen.insert(text).inserted
+        for record in output.split(whereSeparator: \.isNewline) {
+            let fields = record.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3, let number = Int(fields[1]),
+                  let (kind, text) = marker(in: String(fields[2])), seen.insert(text).inserted
             else { continue }
             let suggestion = TaskSuggestion(
-                title: "\(kind): \(text)", description: "\(text)\n\nResolve the \(kind) at \(path):\(number), then remove its comment."
+                title: "\(kind): \(text)", description: "\(text)\n\nResolve the \(kind) at \(fields[0]):\(number), then remove its comment."
             )
             if kind == "FIXME" { fixmes.append(suggestion) } else { todos.append(suggestion) }
         }
         return fixmes + todos
     }
 
-    private static let vendored: Set<String> = ["vendor", "vendors", "node_modules", "third_party", "Pods", "Carthage"]
+    /// A comment that opens on FIXME or TODO, then a colon or an owner's
+    /// parenthesis: not the word in a sentence.
+    private static let commentMarker = #"(//|#|/\*|\*|<!--|--)[ \t]*(FIXME|TODO)(:|\()"#
 
     /// The marker of `line`'s comment and the words after it:
-    /// "/* TODO(ana): Cache it */" gives ("TODO", "Cache it").
+    /// "/* TODO(ana): Cache it */" gives ("TODO", "Cache it"). None inside
+    /// a string: an odd number of quotes before it.
     private static func marker(in line: String) -> (kind: String, text: String)? {
-        guard let range = line.range(of: todoPattern, options: .regularExpression) else { return nil }
-        let kind = String(line[range].dropLast())
+        guard let range = line.range(of: commentMarker, options: .regularExpression),
+              line[..<range.lowerBound].filter({ $0 == "\"" }).count.isMultiple(of: 2)
+        else { return nil }
+        let kind = line[range].contains("FIXME") ? "FIXME" : "TODO"
         var rest = line[range.upperBound...]
         if line[range].hasSuffix("(") {
             guard let close = rest.firstIndex(of: ")") else { return nil }
