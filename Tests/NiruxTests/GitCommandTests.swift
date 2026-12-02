@@ -139,6 +139,28 @@ final class GitCommandTests: XCTestCase {
         XCTAssertEqual(GitCommand.branchBaseRef(cwd: directory.path), forkPoint)
     }
 
+    /// After `git push -u`, the upstream is the branch's own copy: the base
+    /// stays where the branch left main.
+    func testBranchBaseRefSkipsTheBranchsOwnRemoteCopy() throws {
+        try git(["init", "-q", "-b", "main"])
+        try "base\n".write(to: directory.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try commit("file.txt", message: "base")
+        let forkPoint = try git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(["checkout", "-q", "-b", "feat/x"])
+        try "feature\n".write(to: directory.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try commit("file.txt", message: "feature")
+        try git(["remote", "add", "origin", "https://example.test/acme/app.git"])
+        try git(["update-ref", "refs/remotes/origin/feat/x", "HEAD"])
+        try git(["branch", "-q", "--set-upstream-to=origin/feat/x"])
+
+        XCTAssertEqual(GitCommand.branchBaseRef(cwd: directory.path), forkPoint)
+
+        try git(["checkout", "-q", "-b", "feat/y"])
+        try git(["branch", "-q", "--set-upstream-to=feat/x"])
+        let featureTip = try git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(GitCommand.branchBaseRef(cwd: directory.path), featureTip, "another branch it tracks stays its base")
+    }
+
     func testBranchBaseRefIsNilWithoutUpstreamOrDefaultBranch() throws {
         try git(["init", "-q", "-b", "trunk"])
         try "base\n".write(to: directory.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
