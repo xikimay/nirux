@@ -397,6 +397,9 @@ struct PersistedSettings: Codable {
     /// Keychain only (`CloudTokenKeychain`). Nil: nothing goes to a server,
     /// and the palette doesn't offer Open Nirux Cloud.
     var cloudServer: String?
+    /// A fresh install's permissions that wait until they serve; nil for an
+    /// install from before, which asks at launch.
+    var permissionsOnDemand: PermissionsOnDemand?
 
     init(
         claudeLaunchMode: ClaudeLaunchMode? = nil,
@@ -454,6 +457,7 @@ struct PersistedSettings: Codable {
         case startedFolderTask
         case boardOrder
         case cloudServer
+        case permissionsOnDemand
         case claudeManualMode
         case claudeBypassPermissions // legacy
     }
@@ -521,6 +525,7 @@ struct PersistedSettings: Codable {
         boardOrder = (try? container.decodeIfPresent(String.self, forKey: .boardOrder)).flatMap { $0 }
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
+        permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
     }
 
     /// Custom encoder is required because `CodingKeys` carries the legacy
@@ -575,6 +580,7 @@ struct PersistedSettings: Codable {
         if startedFolderTask { try container.encode(true, forKey: .startedFolderTask) }
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
+        try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
     }
 
     /// What applies: the saved settings, else the defaults (nothing saved

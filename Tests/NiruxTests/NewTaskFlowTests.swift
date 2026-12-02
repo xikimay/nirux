@@ -47,6 +47,41 @@ final class NewTaskFlowTests: UIFlowTestCase {
         ))
     }
 
+    /// A fresh install writes its hooks before its first agent's command,
+    /// once, and says what it added; an install from before wrote them at
+    /// launch.
+    func testAFreshInstallWritesItsHooksAtItsFirstAgentAndSaysWhy() throws {
+        try UIFlowHarness.run { harness in
+            AgentHookInstaller.installClaudeHooks(
+                executablePath: "/Applications/Nirux.app/Contents/MacOS/Nirux", home: URL(fileURLWithPath: harness.home)
+            )
+            var launchesAtWrite: [Int] = []
+            harness.shell.sideEffects.writeAgentHooks = { [weak harness] in
+                launchesAtWrite.append(harness?.agentLaunches.count ?? -1)
+                return AgentHooksStatus(claude: true, codex: true, installsHooks: true)
+            }
+            harness.shell.permissionsOnDemand = nil
+            harness.shell.addWorkspace(cwd: harness.repo, agent: .claude)
+            harness.waitUntil("the first agent") { harness.agentLaunches.count == 1 }
+            XCTAssertEqual(launchesAtWrite, [])
+
+            harness.shell.permissionsOnDemand = .fresh
+            harness.shell.addWorkspace(cwd: harness.repo, agent: .claude)
+            harness.waitUntil("the second agent") { harness.agentLaunches.count == 2 }
+            harness.shell.addWorkspace(cwd: harness.repo, agent: .codex)
+            harness.waitUntil("the third agent") { harness.agentLaunches.count == 3 }
+            XCTAssertEqual(launchesAtWrite, [1], "before its command, once")
+            XCTAssertEqual(
+                harness.shell.toast?.message,
+                "Nirux added its hooks to ~/.codex/config.toml: they tell it when an agent works, finishes or needs you.",
+                "Claude Code's were there"
+            )
+            let asked = PermissionsOnDemand(notificationsWait: true, hooksWait: false)
+            XCTAssertEqual(harness.shell.permissionsOnDemand, asked)
+            XCTAssertEqual(Persistence.load()?.settings?.permissionsOnDemand, asked)
+        }
+    }
+
     func testSwitchingAgentsDiscardsALateModelListAndDefaultStartsWithoutAModel() throws {
         try UIFlowHarness.run { harness in
             var loads: [CheckedContinuation<[AgentModels.Choice], Error>] = []

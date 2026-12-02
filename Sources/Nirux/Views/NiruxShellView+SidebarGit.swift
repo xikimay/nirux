@@ -659,6 +659,7 @@ extension NiruxShellView {
         // A window that came back in view (occlusion, the app's return).
         refreshStaleBranchReviewsOnScreen()
         let snapshot = snapshot ?? ProcessSnapshot()
+        writeHooksForAgentTypedByHand(snapshot: snapshot)
         reviewSendPanel?.onRefresh?(snapshot)
         (window?.attachedSheet as? MergeQueueJournalPanel)?.refreshResolution(snapshot: snapshot)
         for workspace in workspaces { for column in workspace.columns { column.pty?.settlePromptWatchers(snapshot: snapshot) } }
