@@ -689,13 +689,17 @@ Restoring a copy for `claude --resume` is not built yet.
   one. A transcript is copied once it has been quiet for an hour and whenever
   it changed since its copy (to the second). A copy takes its transcript's
   modification time; a read that stops short, or a transcript that changes
-  while being copied, leaves the previous copy for the next pass. Each pass
+  while being copied, leaves the previous copy for the next pass. What a cut
+  copy left is deleted an hour after its last status change. Each pass
   logs what it copied, failed and deleted (`com.xikimay.nirux`, category
   `conversations`).
 - **How long:** 365 days after the transcript's last write, or
-  `cleanupPeriodDays` when the user's or the managed Claude settings set it
-  lower (0 keeps none): a copy never outlives what the user asked Claude for.
-  Each pass deletes older copies, and what a cut copy left behind. A deleted
+  `cleanupPeriodDays` when the user's `settings.json` or
+  `managed-settings.json` sets it below Claude's default of 30 days. Values
+  Claude rejects (0, a fraction, a boolean) are ignored, as Claude ignores
+  them. Project settings, `managed-settings.d/` and configuration profiles
+  aren't read.
+  Each pass deletes older copies. A deleted
   space keeps its ledger, and its copies with it. Nirux never changes
   `cleanupPeriodDays`.
 - **Codex** threads aren't copied yet.

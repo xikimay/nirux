@@ -165,26 +165,25 @@ struct ConversationArchiveTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
     }
 
-    @Test func copiesPastTheRetentionAndLeftoversOfACutCopyAreDeleted() throws {
+    @Test func copiesPastTheRetentionAreDeleted() throws {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)
-        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
-        _ = archive.update([source], now: Self.now)
+        _ = archive.update([try transcript(in: space, modified: Self.now - 2 * 3600)], now: Self.now)
         let copy = try #require(archive.copyURL(sessionID: Self.sessionID))
-        let leftover = archive.folder.appendingPathComponent(".\(copy.lastPathComponent).1a2b3c4d.tmp")
-        let fresh = archive.folder.appendingPathComponent(".\(copy.lastPathComponent).5e6f7a8b.tmp")
-        try Data().write(to: leftover)
-        try Data().write(to: fresh)
-        // A copy under way has its transcript's time already: its creation counts.
-        // An earlier modification time moves the creation back too: set it first.
-        try setModified(fresh, Self.now - 2 * 3600)
-        try FileManager.default.setAttributes([.creationDate: Self.now - 2 * 3600], ofItemAtPath: leftover.path)
-        try FileManager.default.setAttributes([.creationDate: Self.now], ofItemAtPath: fresh.path)
-
-        #expect(archive.update([], now: Self.now).deleted == 1)
-        #expect(FileManager.default.fileExists(atPath: copy.path))
-        #expect(FileManager.default.fileExists(atPath: fresh.path))
-        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention).deleted == 2)
+        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention - 1).deleted == 0)
+        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.defaultRetention).deleted == 1)
         #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func whatACutCopyLeftIsDeletedAnHourAfterItsLastChange() throws {
+        let archive = ConversationArchive(spaceFolder: try spaceFolder())
+        try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+        let leftover = archive.folder.appendingPathComponent(".5d0c2a52.jsonl.lzfse.1a2b3c4d.tmp")
+        try Data().write(to: leftover)
+        // A copy under way already has its transcript's time, and with it its creation.
+        try setModified(leftover, Date() - 2 * 3600)
+        #expect(archive.update([], now: Date()).deleted == 0)
+        #expect(archive.update([], now: Date() + 3601).deleted == 1)
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
     }
 }

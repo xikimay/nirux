@@ -88,7 +88,8 @@ public struct ConversationArchive: Sendable {
     }
 
     /// Copies past `retention`, and what a copy cut short left behind (by
-    /// its creation: a copy under way already has its transcript's time).
+    /// its status change: a copy under way already has its transcript's
+    /// modification time, and with it its creation).
     private func deleteExpired(now: Date) -> Int {
         var deleted = 0
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
@@ -98,7 +99,7 @@ public struct ConversationArchive: Sendable {
             let isExpired = name.hasSuffix(Self.fileExtension)
                 ? now.timeIntervalSince(FileState(info).modifiedDate) >= retention
                 : name.hasPrefix(".") && name.hasSuffix(".tmp")
-                    && now.timeIntervalSince1970 - TimeInterval(info.st_birthtimespec.tv_sec) >= Self.quietPeriod
+                    && now.timeIntervalSince1970 - TimeInterval(info.st_ctimespec.tv_sec) >= Self.quietPeriod
             if isExpired, unlink(path) == 0 { deleted += 1 }
         }
         return deleted

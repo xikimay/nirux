@@ -454,14 +454,16 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
     }
 
-    /// Copies never outlive a shorter `cleanupPeriodDays`; zero keeps none.
+    /// Copies never outlive a `cleanupPeriodDays` under Claude's default;
+    /// values Claude rejects change nothing.
     func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
         let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
         let claude = (home as NSString).appendingPathComponent(".claude")
         try FileManager.default.createDirectory(atPath: claude, withIntermediateDirectories: true)
         let managed = (home as NSString).appendingPathComponent("managed-settings.json")
         XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), ConversationArchive.defaultRetention)
-        for (days, retention) in [(7, 7 * 86_400.0), (0, 0), (900, ConversationArchive.defaultRetention)] {
+        let year = ConversationArchive.defaultRetention
+        for (days, retention) in [("7", 7 * 86_400.0), ("0", year), ("false", year), ("2.5", year), ("90", year)] {
             try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
             XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
         }

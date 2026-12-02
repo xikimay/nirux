@@ -3,15 +3,19 @@ import Foundation
 /// The app's side of ConversationArchive: which conversations each space
 /// keeps. See "Conversations kept by Nirux" in docs/design/projects.md.
 enum SpaceConversations {
+    /// Claude Code's `cleanupPeriodDays` when unset.
+    static let claudeDefaultDays: Double = 30
+
     static func archive(
         spaceID: String, stateDirectory: URL, retention: TimeInterval = ConversationArchive.defaultRetention
     ) -> ConversationArchive? {
         SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory).map { ConversationArchive(spaceFolder: $0, retention: retention) }
     }
 
-    /// A year, or less when Claude Code is told to keep its transcripts less
-    /// (`cleanupPeriodDays` in the user's or the managed settings): a copy
-    /// never outlives what the user asked for. Zero keeps none.
+    /// A year, or less when the user's or the managed settings.json tell
+    /// Claude Code to keep transcripts less than its default 30 days
+    /// (`cleanupPeriodDays`). Claude ignores anything but a whole number of
+    /// days from 1, and so does this.
     static func retention(
         home: String, environment: [String: String],
         managedSettings: String = "/Library/Application Support/ClaudeCode/managed-settings.json"
@@ -24,9 +28,11 @@ enum SpaceConversations {
             guard let data = RegularFileRead.read(URL(fileURLWithPath: path), maxBytes: 1 << 20).contents,
                   let settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { return nil }
-            return (settings["cleanupPeriodDays"] as? NSNumber)?.doubleValue
+            guard let days = settings["cleanupPeriodDays"] as? NSNumber, CFGetTypeID(days) != CFBooleanGetTypeID(),
+                  days.doubleValue >= 1, days.doubleValue == days.doubleValue.rounded() else { return nil }
+            return days.doubleValue
         }
-        return days.reduce(ConversationArchive.defaultRetention) { min($0, max(0, $1) * 86_400) }
+        return days.filter { $0 < claudeDefaultDays }.map { $0 * 86_400 }.min() ?? ConversationArchive.defaultRetention
     }
 
     /// One pass over every space: the prompted Claude sessions of its ledger
