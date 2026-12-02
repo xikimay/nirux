@@ -268,12 +268,15 @@ final class PersistedStateCodingTests: XCTestCase {
         var settings = PersistedSettings()
         settings.tasksFolder = "/Users/me/Work/Tasks"
         settings.startedFolderTask = true
+        settings.startedTask = true
         let decoded = try JSONDecoder().decode(PersistedSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(decoded.tasksFolder, "/Users/me/Work/Tasks")
         XCTAssertTrue(decoded.startedFolderTask)
+        XCTAssertTrue(decoded.startedTask)
         let relative = try JSONDecoder().decode(PersistedSettings.self, from: Data(#"{ "tasksFolder": "Tasks" }"#.utf8))
         XCTAssertNil(relative.tasksFolder, "a relative path would land in the app's working directory")
         XCTAssertFalse(relative.startedFolderTask)
+        XCTAssertFalse(relative.startedTask)
     }
 
     /// The Board's order is saved only once it isn't the sidebar's; one

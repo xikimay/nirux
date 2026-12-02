@@ -1852,6 +1852,36 @@ final class LeadToolsFlowTests: XCTestCase {
             let alone = try start("Reports to nobody", reporting: false)
             XCTAssertNil(MissionStore.shared.missions.first { $0.childWorkspaceID == alone.id })
 
+            // A repository no space has: in a space of its own, no Lead; joining
+            // the Lead's, reported. One another space took meanwhile opens
+            // there, reporting to no one.
+            let third = harness.root + "/third"
+            try FileManager.default.createDirectory(atPath: third, withIntermediateDirectories: true)
+            try UIFlowHarness.git(["init", "-q", "-b", "main"], at: third)
+            try UIFlowHarness.git(
+                ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: third
+            )
+            shell.sideEffects.chooseFolder = { _, _, choose in choose(third) }
+            let joining = try XCTUnwrap(shell.showNewPanel(spaceID: lead.space))
+            joining.repositoryPopup.selectItem(withTitle: NewTaskPanel.chooseRepositoryTitle)
+            joining.repositoryPopup.sendAction(joining.repositoryPopup.action, to: joining.repositoryPopup.target)
+            harness.waitUntil("the repository picked") { joining.selectedRepository?.name == "third" }
+            XCTAssertTrue(joining.reportCheckbox.isHidden, "a space of its own has no Lead")
+            joining.spacePopup.selectItem(withTitle: "Add to “Tools”")
+            joining.spacePopup.sendAction(joining.spacePopup.action, to: joining.spacePopup.target)
+            XCTAssertFalse(joining.reportCheckbox.isHidden, "the Lead's space")
+            joining.descriptionView.string = "Taken meanwhile"
+            joining.textDidChange(Notification(name: NSText.didChangeNotification, object: joining.descriptionView))
+            harness.waitUntil("the repository's info") { joining.info?.target != nil }
+            let later = shell.workspaceStore.createProfile(
+                named: "Later", anchors: [try XCTUnwrap(FolderIdentity.identify(third, timeout: 10)).anchor], select: false
+            )
+            joining.startButton.performClick(nil)
+            harness.waitUntil("the task to open") { shell.workspaces.contains { $0.title == "Taken meanwhile" } }
+            let taken = try XCTUnwrap(shell.workspaces.first { $0.title == "Taken meanwhile" })
+            XCTAssertEqual(taken.profileID, later.id)
+            XCTAssertNil(MissionStore.shared.missions.first { $0.childWorkspaceID == taken.id }, "Later has no Lead")
+
             let plain = shell.workspaceStore.createProfile(named: "No Lead", select: true).id
             let sheet = try XCTUnwrap(shell.showNewPanel(spaceID: plain))
             XCTAssertTrue(sheet.reportCheckbox.isHidden)

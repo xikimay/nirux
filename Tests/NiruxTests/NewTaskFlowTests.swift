@@ -39,6 +39,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
         popup.sendAction(popup.action, to: popup.target)
     }
 
+    /// The first task asks for its repository: No Repository, a folder of
+    /// its own, as before.
+    private func pickNoRepository(in sheet: NewTaskPanel, _ harness: UIFlowHarness) {
+        select(NewTaskPanel.noRepositoryTitle, in: sheet.repositoryPopup)
+        harness.waitUntil("the space's templates") { sheet.info != nil }
+    }
+
     private func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow?) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -107,6 +114,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(sheet.modelPopup.itemTitles, ["Default", "Sonnet"])
             XCTAssertFalse(sheet.modelPopup.toolTip?.contains("offline") == true)
             select("Default", in: sheet.modelPopup)
+            pickNoRepository(in: sheet, harness)
             describe("Use the default", in: sheet)
             sheet.startButton.performClick(nil)
             harness.waitUntil("the agent launch") { !harness.agentLaunches.isEmpty }
@@ -223,6 +231,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             var sheet = try openSheet(harness)
+            pickNoRepository(in: sheet, harness)
             describe("Comparer les deux versions", in: sheet)
             shell.sideEffects.generateTaskNames = { _, _ in
                 TaskNameSuggestion(title: "Version comparison", goal: "Compare parser versions")
@@ -408,7 +417,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             _ = try XCTUnwrap(SpaceDefaultsStore(spaceID: space.id)).save(SpaceDefaults(codexLaunchMode: .bypass)).get()
             let sheet = try openSheet(harness)
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "docs", "notes", "", "No Repository"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "docs", "notes", "", "No Repository", "", "Choose Repository…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             XCTAssertEqual(sheet.info?.target?.repository, harness.repo)
             describe("Why is the cache cold?", in: sheet)
@@ -474,7 +483,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let shell = harness.shell
             var sheet = try openSheet(harness, waitingForInfo: false)
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in \(WorkspaceProfile.defaultProfile.name)")
-            XCTAssertTrue(sheet.repositoryPopup.isHidden, "General has no repository to pick")
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…", "the first task asks for one")
             XCTAssertEqual(sheet.lineLabel.stringValue, "Nothing typed: Start opens a shell in ~.")
             XCTAssertTrue(sheet.startButton.isEnabled)
             sheet.startButton.performClick(nil)
@@ -532,7 +541,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("Add “repo”", in: sheet.repositoryPopup)
             harness.waitUntil("the repository to join the space") { !sheet.repositories.isEmpty }
             XCTAssertEqual(shell.profiles.first { $0.id == space.id }?.anchors.map(\.name), ["repo"])
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository"], "the one added, selected")
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"], "the one added, selected")
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             XCTAssertEqual(sheet.info?.target?.repository, harness.repo)
@@ -544,12 +553,166 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// The first task asks for its repository instead of starting in
+    /// ~/Nirux Tasks. The one picked gets a space of its own, named after
+    /// it, without a step: the task opens there, and ⌘N there selects it
+    /// again. Nothing picked, or a folder outside git, keeps asking.
+    func testTheFirstTaskAsksForItsRepositoryAndItsSpaceIsBornFromIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            // A folder a task made before: not the first task.
+            let old = harness.home + "/Nirux Tasks/Old notes"
+            try FileManager.default.createDirectory(atPath: old, withIntermediateDirectories: true)
+            var sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
+            sheet.cancelButton.performClick(nil)
+            try FileManager.default.removeItem(atPath: old)
+
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…")
+            describe("Fix the checkout rounding", in: sheet)
+            XCTAssertNil(sheet.destination)
+            XCTAssertEqual(sheet.lineLabel.stringValue, NewTaskPanel.asksText)
+            XCTAssertFalse(sheet.startButton.isEnabled)
+
+            var picks: [String?] = [nil, harness.home, harness.repo]
+            var pickedOver: NSWindow?
+            shell.sideEffects.chooseFolder = { _, window, completion in
+                pickedOver = window
+                completion(picks.removeFirst())
+            }
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            XCTAssertIdentical(pickedOver, sheet.panel, "over the sheet")
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…", "cancelled: it still asks")
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the refusal") { !sheet.errorLabel.isHidden }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "“home” isn’t in a git repository: pick a repository, or No Repository.")
+            XCTAssertFalse(sheet.startButton.isEnabled)
+
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository != nil }
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in repo")
+            XCTAssertTrue(sheet.spacePopup.isHidden, "the first repository: no space to choose")
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            XCTAssertEqual(shell.profiles.count, 1, "nothing made before Start")
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Fix the checkout rounding" } }
+
+            let space = try XCTUnwrap(shell.profiles.first { $0.id != WorkspaceProfile.defaultID })
+            XCTAssertEqual(space.name, "repo")
+            XCTAssertEqual(space.anchors.compactMap(\.folder).map(\.comparablePath), [harness.repo.comparablePath])
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual(task.title, "Fix the checkout rounding")
+            XCTAssertEqual(task.profileID, space.id)
+            XCTAssertEqual(shell.activeProfileID, space.id)
+            XCTAssertTrue(task.cwd.comparablePath.hasPrefix((harness.root + "/repo.").comparablePath), task.cwd)
+
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in repo")
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo", "the sheet remembers the repository")
+            sheet.cancelButton.performClick(nil)
+        }
+    }
+
+    /// From the second repository on, one no space has can join a space
+    /// with a repository instead of getting its own; one another space has
+    /// takes its task there, General's sheet included.
+    func testASecondRepositoryChoosesItsSpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            @MainActor func makeRepository(_ name: String) throws -> String {
+                let path = harness.root + "/" + name
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+                try UIFlowHarness.git(["init", "-q", "-b", "main"], at: path)
+                try UIFlowHarness.git(
+                    ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: path
+                )
+                return path
+            }
+            let other = try makeRepository("other")
+            let third = try makeRepository("third")
+            let space = try Self.anchoredSpace(harness)
+            var picks = [other, harness.repo, third, harness.repo]
+            shell.sideEffects.chooseFolder = { _, _, completion in completion(picks.removeFirst()) }
+
+            var sheet = try openSheet(harness)
+            describe("Share the date helpers", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "other" }
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "other", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertFalse(sheet.spacePopup.isHidden)
+            XCTAssertEqual(sheet.spacePopup.itemTitles, ["New Space “other”", "", "Add to “Repo”"])
+            XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “other”")
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in other")
+            select("Add to “Repo”", in: sheet.spacePopup)
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in Repo")
+            select("repo", in: sheet.repositoryPopup)
+            XCTAssertTrue(sheet.spacePopup.isHidden, "the space's own")
+            select("other", in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "Add to “Repo”", "the choice stays")
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Share the date helpers" } }
+            XCTAssertEqual(shell.activeWorkspace?.profileID, space.id)
+            XCTAssertEqual(shell.profiles.count, 2, "no space born")
+            XCTAssertEqual(shell.profiles.first { $0.id == space.id }?.anchors.map(\.name), ["repo", "other"])
+
+            // General's sheet: No Repository, as before; a repository
+            // another space has takes the task there.
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
+            describe("Bump the parser", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in Repo")
+            XCTAssertTrue(sheet.spacePopup.isHidden)
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Bump the parser" } }
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Bump the parser" }?.profileID, space.id)
+            XCTAssertEqual(shell.profiles.count, 2)
+
+            // A space that took the new repository meanwhile gets its task:
+            // none is born.
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            describe("Tidy the fixtures", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "third" }
+            XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “third”")
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            let later = shell.workspaceStore.createProfile(
+                named: "Later", anchors: [try XCTUnwrap(FolderIdentity.identify(third, timeout: 10)).anchor], select: false
+            )
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Tidy the fixtures" } }
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Tidy the fixtures" }?.profileID, later.id)
+            XCTAssertEqual(shell.profiles.count, 3)
+
+            // Nothing typed: a shell, in the space the heading names.
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
+            sheet.startButton.performClick(nil)
+            let plain = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual(plain.cwd, harness.repo)
+            XCTAssertEqual(plain.profileID, space.id)
+            XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "even with repositories: a space that loses them doesn't ask")
+        }
+    }
+
     /// Use Chrome is Claude Code's: the task's Claude starts with Chrome and
     /// Code Mode off, and so does every Claude the task starts later.
     func testUseChromeStartsEveryClaudeOfTheTaskWithChrome() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let sheet = try openSheet(harness)
+            pickNoRepository(in: sheet, harness)
             XCTAssertTrue(sheet.chromeCheckbox.isHidden, "nothing typed opens a shell")
             describe("Upload the next video", in: sheet)
             XCTAssertFalse(sheet.chromeCheckbox.isHidden)
@@ -581,7 +744,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let shell = harness.shell
             let tasks = harness.home + "/Nirux Tasks"
             var sheet = try openSheet(harness)
-            XCTAssertTrue(sheet.repositoryPopup.isHidden, "General has no repository to pick")
+            // The first task asks; No Repository keeps General's folder.
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…"])
+            pickNoRepository(in: sheet, harness)
             XCTAssertFalse(sheet.existingBranchButton.isHidden, "the focused terminal's worktrees, as before")
             describe("Compare: two parsers\n\nWhich one is faster on 1 GB?", in: sheet)
             XCTAssertEqual(sheet.destination, .folder(parent: tasks))
@@ -615,6 +780,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertTrue(shell.offersSubtask(task))
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: index))
             XCTAssertTrue(Persistence.load()?.settings?.startedFolderTask == true)
+            XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "the next sheets don't ask")
             // Saved with its folder, whatever folder its terminal is in.
             XCTAssertEqual(task.taskFolder, task.cwd)
             XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.taskFolder, task.taskFolder)
@@ -677,7 +843,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("Add Repository…", in: sheet.repositoryPopup)
             let anchor = try XCTUnwrap(FolderIdentity.identify(harness.repo, timeout: 10)).anchor
             shell.addAnchor(anchor, toSpace: space.id)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
             XCTAssertNil(sheet.selectedRepositoryKey)
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
             XCTAssertEqual(sheet.destination, .folder(parent: harness.home + "/Nirux Tasks"))
@@ -721,7 +887,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let space = try Self.anchoredSpace(harness)
             var sheet = try openSheet(harness)
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo", "the default, as before")
             describe("Draft the release notes", in: sheet)
             sheet.editBranchButton.performClick(nil)
