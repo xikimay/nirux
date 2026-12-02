@@ -2,11 +2,18 @@ import Foundation
 
 /// A return is prepared before its target is checkpointed. Every write after that checkpoint can be replayed.
 struct CloudReturn: Sendable {
+    private enum Code: Sendable {
+        case tip(String)
+        case repository(head: String, tree: String)
+        case folder(URL)
+    }
+
     private let folder: URL
     private let taken: CloudSnapshot.Taken
-    private let extracted: URL?
+    private let code: Code
     private let conversation: [CloudTask.Write]
     private let retry: Bool
+    /// What is installed, the same on a retry: a commit, a HEAD and a tree, a folder's digest.
     let target: String
 
     init(session: NiruxCloud.Session, online: CloudTask, cwd: String, home: String) throws {
@@ -16,39 +23,96 @@ struct CloudReturn: Sendable {
         let memory = ProjectMemory.locate(folder: cwd, home: home, environment: ProcessInfo.processInfo.environment).directory
         conversation = try CloudTask.conversationWrites(session, projectFolder: CloudTask.claudeProjectFolder(cwd: cwd, home: home),
                                                         memory: memory, sent: online.memorySent)
-        if let branch = online.branch {
-            extracted = nil
-            target = try online.restoreTarget ?? CloudSnapshot.returnTip(branch, taken: online.taken, in: cwd)
-        } else {
-            guard let archive = session.archive.flatMap({ Data(base64Encoded: $0) }) else {
-                throw CloudTask.Failure("The server sent no files for this folder task.")
+        switch online.transport {
+        case .hiddenBranch(let branch):
+            let tip = try online.restoreTarget ?? CloudSnapshot.returnTip(branch, taken: online.taken, in: cwd)
+            (code, target) = (.tip(tip), tip)
+        case .repository:
+            let returned = try Self.unpacked(session) { stage in
+                try CloudSnapshot.returnedRepository(stage, taken: online.taken, sessionID: online.sessionID, in: cwd)
             }
-            let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+            (code, target) = (.repository(head: returned.head, tree: returned.tree), returned.head + " " + returned.tree)
+        case .folder:
+            let stage = try Self.unpacked(session, keep: true) { $0 }
             do {
-                try CloudSnapshot.extract(archive, to: stage)
                 target = try CloudSnapshot.digest(of: stage)
-                guard online.restoreTarget == nil || online.restoreTarget == target else {
-                    throw CloudTask.Failure("The returned archive changed during recovery.")
-                }
             } catch {
                 try? FileManager.default.removeItem(at: stage)
                 throw error
             }
-            extracted = stage
+            code = .folder(stage)
         }
+        guard online.restoreTarget == nil || online.restoreTarget == target else {
+            discard()
+            throw CloudTask.Failure("The returned files changed during recovery.")
+        }
+    }
+
+    /// The session's archive extracted to a folder of its own, removed
+    /// after `body` unless `keep`.
+    private static func unpacked<T>(_ session: NiruxCloud.Session, keep: Bool = false, _ body: (URL) throws -> T) throws -> T {
+        guard let archive = session.archive.flatMap({ Data(base64Encoded: $0) }) else {
+            throw CloudTask.Failure("The server sent no files for this task.")
+        }
+        let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        var kept = false
+        defer { if !kept { try? FileManager.default.removeItem(at: stage) } }
+        try CloudSnapshot.extract(archive, to: stage)
+        let result = try body(stage)
+        kept = keep
+        return result
     }
 
     func discard() {
-        if let extracted { try? FileManager.default.removeItem(at: extracted) }
+        if case .folder(let stage) = code { try? FileManager.default.removeItem(at: stage) }
     }
 
     func apply() throws {
-        if let extracted {
-            try CloudSnapshot.installFolder(extracted, into: folder, taken: taken, retry: retry)
-        } else {
-            try CloudSnapshot.applyTip(target, taken: taken, in: folder.path, retry: retry)
+        switch code {
+        case .tip(let tip): try CloudSnapshot.applyTip(tip, taken: taken, in: folder.path, retry: retry)
+        case .repository(let head, let tree): try CloudSnapshot.applyReturn(head: head, tree: tree, taken: taken, in: folder.path, retry: retry)
+        case .folder(let stage): try CloudSnapshot.installFolder(stage, into: folder, taken: taken, retry: retry)
         }
         for write in conversation { try write.install() }
+    }
+}
+
+/// How long Resume Here waits for the server to hand a task back, and what
+/// the row says meanwhile, from the status the server gives its agent. A
+/// runner asked for the task stops Claude, says "stopped" and hands over; a
+/// status that stays where it was says why nothing comes.
+enum CloudReturnWait {
+    /// The most it waits in all. Asking again is safe.
+    static let limit: TimeInterval = 600
+    /// How long a status may stay put before the wait says why.
+    static let quiet: TimeInterval = 120
+    static let handOver: TimeInterval = 300
+
+    static func step(status: String?) -> String {
+        switch status {
+        case "working": "Claude ends its turn on the server"
+        case "stopped": "the server hands it back"
+        default: "Claude stops on the server"
+        }
+    }
+
+    /// Why to stop waiting, `waited` seconds in, the server saying
+    /// `status` for the last `unchanged`; nil: wait on.
+    static func verdict(status: String?, waited: TimeInterval, unchanged: TimeInterval) -> String? {
+        switch status {
+        case "idle" where unchanged >= quiet:
+            return "Claude didn’t stop on the server within 2 minutes: its runner may not be running. Check it on the server "
+                + "(docker compose logs runner), then retry."
+        case "needs-you" where unchanged >= quiet:
+            return "Claude waits for an answer on the server and didn’t stop: answer it in Nirux Cloud’s page, then retry."
+        case "stopped" where unchanged >= handOver:
+            return "Claude stopped on the server, but the hand-back didn’t come within 5 minutes: the server may have refused it "
+                + "(an archive past its size limit). Check its runner’s log, then retry."
+        default:
+            guard waited >= limit else { return nil }
+            return "The server hasn’t handed the task back within 10 minutes, so where it stands is unknown. "
+                + "Retrying asks again: nothing moves twice."
+        }
     }
 }

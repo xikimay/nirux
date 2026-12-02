@@ -826,7 +826,7 @@ final class SidebarView: NSView {
              .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _):
+             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _):
             clearHover()
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
@@ -918,7 +918,7 @@ final class SidebarView: NSView {
             workspaceActionMenu(workspaceIndex: workspaceIndex, columnIndex: nil)
                 .popUp(positioning: nil, at: point, in: self)
         case .permissionDecision, .agentResume, .agentInterrupt, .missionTypeNow, .deferredAgentResume, .turnAnswer, .missionAnswer,
-             .contextOffer, .budgetChoice, .actionBlock, .inert:
+             .contextOffer, .budgetChoice, .cloudAction, .actionBlock, .inert:
             break // buttons go through trackApprovalClick; the block is inert
         }
     }
@@ -1142,7 +1142,7 @@ final class SidebarView: NSView {
                  .contextOffer(let workspaceIndex, let columnIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
-                 .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _):
+                 .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
             case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:

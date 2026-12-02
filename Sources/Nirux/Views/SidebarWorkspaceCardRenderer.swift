@@ -787,6 +787,17 @@ final class SidebarWorkspaceCardRenderer {
             ).render())
         case let .budget(offer):
             add(SidebarBudgetBlockRenderer(offer: offer, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
+        case let .cloud(offer):
+            add(SidebarButtonRow.render(
+                SidebarActionButton.secondary(offer.action, symbol: "icloud.and.arrow.down", label: "\(offer.action): \(workspace.title), \(offer.place)"),
+                key: SidebarHoverTarget.cloudButtonKey(offer: offer), region: .cloudAction(workspaceIndex: workspace.index, offer: offer),
+                workspaceIndex: workspace.index, x: x, width: width, top: top
+            ) { y, width in
+                let place = textLabel(offer.place, font: Theme.Font.caption, color: Theme.Color.textSecondary)
+                place.lineBreakMode = .byTruncatingMiddle
+                place.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
+                return place
+            })
         case let .contextOffer(columnIndex, offer):
             add(SidebarContextOfferBlockRenderer(
                 offer: offer, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top

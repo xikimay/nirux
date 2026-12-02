@@ -126,6 +126,8 @@ extension SidebarView {
             return SidebarHoverTarget.contextOfferButtonKey(workspaceIndex: workspaceIndex, columnIndex: columnIndex, offer: offer, choice: choice)
         case let .budgetChoice(_, offer, choice):
             return SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: choice)
+        case let .cloudAction(_, offer):
+            return SidebarHoverTarget.cloudButtonKey(offer: offer)
         case let .missionTypeNow(workspaceIndex, columnIndex, since):
             return SidebarHoverTarget.typeNowButtonKey(workspaceIndex: workspaceIndex, columnIndex: columnIndex, since: since)
         case let .deferredAgentResume(_, _, columnID):
@@ -232,6 +234,17 @@ extension SidebarView {
               case let .budgetChoice(_, releasedOffer, releasedChoice)? = released,
               releasedOffer == pressedOffer, releasedChoice == pressedChoice else { return nil }
         return SidebarBudgetClick(workspaceID: releasedOffer.workspaceID, choice: releasedChoice)
+    }
+
+    /// The row whose Nirux Cloud button a click presses, if any: the same
+    /// rules, for the same task and action, where the row is now.
+    static func cloudActionClick(
+        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
+    ) -> Int? {
+        guard clickCount == 1, armedAtPress, armedAtRelease,
+              case let .cloudAction(_, pressedOffer) = pressed,
+              case let .cloudAction(workspaceIndex, releasedOffer)? = released, releasedOffer == pressedOffer else { return nil }
+        return workspaceIndex
     }
 
     /// The Type it now a click makes, if any: the same rules, for the same
@@ -394,6 +407,12 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onBudgetChoice?(budget.workspaceID, budget.choice)
+        } else if let workspaceIndex = Self.cloudActionClick(
+            pressed: pressed, released: released, clickCount: clickCount,
+            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
+        ) {
+            lastButtonActionAt = time
+            onWorkspaceAction?(.resumeHere, workspaceIndex)
         } else if let typeNow = Self.typeNowClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease

@@ -1,14 +1,27 @@
 # Nirux Cloud
 
-Nirux Cloud runs tasks on your own nirux-cloud server, so they keep going while your Mac is closed. Nirux reaches the server's API through Cloudflare Access with a service token. With no server set, Nirux sends nothing to any server, and the command palette doesn't list Open Nirux Cloud.
+Nirux Cloud runs tasks on your own nirux-cloud server, so they keep going while your Mac is closed. With no server set, Nirux sends nothing to any server, and the command palette doesn't list Open Nirux Cloud.
 
 ## Connect
+
+Cloudflare Access stands in front of the server and lets in two kinds of visitors:
+
+- **You, in a browser.** Open Nirux Cloud shows the server's page, where you sign in as the Access application's policy for people asks (your email, for instance).
+- **Nirux, from your Mac.** Nirux reaches the server's API with a service token, never with your browser sign-in.
+
+To connect Nirux:
 
 1. In Cloudflare Zero Trust, open Access › Service credentials and make a service token. Copy its Client ID and Client Secret: Cloudflare shows the secret only once.
 2. In the Access application in front of the server, add a policy with the **Service Auth** action that includes this token.
 3. In Nirux, open **Settings › Nirux Cloud**, type the server's address, the Client ID and the Client Secret, then click **Connect**.
 
-Connect saves the address and the token, then asks the server for its list of tasks. The line under the buttons says how many tasks the server has, or why it couldn't list them. For example, "Cloudflare Access asked for a sign-in" means no Service Auth policy lets this token in.
+Connect saves the address and the token, then asks the server for its list of tasks. **Test Connection** asks again with what is saved, after a change on Cloudflare's side, for instance. The line under the buttons says how many tasks the server has, or what to check:
+
+- "Cloudflare Access asked for a sign-in": the Client ID or the Client Secret is wrong, or no Service Auth policy of the server's application includes the token.
+- "Cloudflare Access refused the service token": it expired, was revoked, or a policy blocks it.
+- "no nirux-cloud API at this address": the address isn't the hostname your tunnel sends to the server's api service.
+- "Cloudflare reached no server": the tunnel or the server is down.
+- "No server answers to …", "… didn't answer": the address, the network, or the server.
 
 The address must start with `https://`. Plain `http://` is accepted only for a server on your Mac (`localhost`, `127.0.0.1`).
 
@@ -18,29 +31,51 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting sends one request, for the list of tasks. Nothing else is sent.
+- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task.
 
 ## The server's page
 
-**Open Nirux Cloud**, in Settings › Nirux Cloud or in the command palette (`Cmd+P`), shows the server's page in a browser column of the current task. You sign in there through Cloudflare Access, as in any browser. The command palette lists the action only once a server is set.
+**Open Nirux Cloud**, in Settings › Nirux Cloud, in the command palette (`Cmd+P`) or over a task online, shows the server's page in a browser column of the current task. You sign in there through Cloudflare Access, as in any browser.
 
 ## Send Online and Resume Here
 
-Once a server is set, the menu of a task whose worker is Claude Code (right-click its row, or **⋯**) offers **Send Online…**. The task then runs on the server, and you can close your Mac. **Resume Here** brings it back. Only one copy of a task runs at a time: Claude stops here before the server takes the task, and starts here again only after the server gives the conversation back.
+Once a server is set, a task whose worker is Claude Code offers **Send Online…** in its row's menu (right-click its row, or **⋯**) and in the command palette (**Send Task Online…**). The task then runs on the server, and you can close your Mac. **Resume Here** brings it back. Only one copy of a task runs at a time: Claude stops here before the server takes the task, and starts here again only after the server gives the conversation back.
 
-Send Online first checks that the server answers. It then asks before anything leaves your Mac, and names what goes where:
+Send Online first checks that the server answers. It then measures what it would send, as it would send it, and asks before anything leaves your Mac, naming what goes where:
 
-- **Code, for a task in a repository:** the commits not yet on `origin`, plus every change that git doesn't ignore as one more commit, pushed to `origin` on a hidden branch `nirux/online/<task>`. Anyone who can read that repository can read this branch, and workflows that run on any push start for it. Your branch, index and files stay as they are, and what git ignores (`.env`, build output, credentials) never leaves. `origin` must be on GitHub or use https, so the server can clone it.
-- **Files, for a task without a repository:** the task's folder, as an archive sent to the server. What a `.gitignore` in the folder leaves out (and your own git excludes) stays on the Mac, as for a repository. The confirmation gives the archive's size.
-- **Conversation:** the Claude conversation, and Claude's memory notes for the project, sent to the server.
+- **Code, for a task in a repository:** the task's folder with a `.git` made for the trip: the branch, as much of its history as fits (all of it, else its newest 100 commits, else its last one), and every change git doesn't ignore, left uncommitted as here. It goes straight to the server: no GitHub token, push or origin is needed, and a repository without a remote goes too. This checkout's `.git` doesn't go: no local config, credentials, hooks or other branches. Only origin's address, without credentials, and your git name and email go along, so that commits made online are yours. What git ignores (`.env`, build output, credentials) stays here.
+- **Files, for a task without a repository:** the task's folder, as an archive. What a `.gitignore` in the folder leaves out (and your own git excludes) stays on the Mac, as for a repository.
+- **Conversation:** the Claude conversation, and Claude's memory notes for the project.
 
-Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. A folder's archive can't exceed 24 MB, because the server takes at most 32 MiB of it in base64. The archive, the conversation and the notes together, as sent, can't exceed 90 MB, because Cloudflare accepts at most 100 MB in one request (Free and Pro plans). Past either limit, Send Online refuses before anything leaves your Mac, says the size and the limit, and the task stays here. GitHub refuses any file over 100 MB in a push: the push then fails, and the task runs here again.
+Claude must be waiting at its prompt with nothing typed, otherwise Send Online says so and does nothing. For repository tasks, commit or unstage staged changes before sending.
 
-If the server refuses the import, Nirux restarts the original Claude conversation here. If the reply is lost, the row can show **Awaiting cloud reply**. Choose **Resume Here** to check again, including after reopening Nirux. Claude stays stopped until Nirux can identify the imported session and confirm ownership. While the server owns the task, its row says **Online on Nirux Cloud**.
+The server takes an archive of at most 24 MB (32 MiB in base64), and Cloudflare at most 100 MB in one request (Free and Pro plans): Nirux keeps the whole request under 90 MB. Past either limit, Send Online refuses before anything leaves your Mac and says the size and the limit. A repository too large for the server can go through origin instead, only once you choose it in a second question that names the destination and what is pushed: the commits not on origin yet, plus every change git doesn't ignore as one more commit, on a hidden branch `nirux/online/<task>`. Anyone who can read that repository can read this branch, workflows that run on any push start for it, and the server needs a GitHub token for a private repository (`NIRUX_GIT_TOKEN`). Nirux deletes the branch once the task is back.
 
-For repository tasks, commit or unstage staged changes before sending. Keep the worktree on its original branch while the task is online. Your uncommitted changes come back as a commit named "Nirux Cloud: the work in progress as the task went online", under the commits made online. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
+### Where the task stands
 
-Resume Here asks the server for the task back, and the row says "Coming back…" while its Claude stops there. Nirux checks the returned session and prepares its files. It brings the code back into the original branch or folder, installs the conversation and notes, and restarts Claude in the terminal that sent it. If the branch, index or worktree changed here, put your changes aside and switch back to the original branch before trying again. If a restore is interrupted, use **Resume Here** to finish it. **Resume Here to restart** means the Mac owns the task and the original terminal still needs to restart. Files included in the snapshot and deleted online are removed here too. Once the returned files are installed, Claude can restart even if origin is offline. Nirux keeps the hidden branch and its expected commit in a cleanup list and retries deletion in the background. A branch that someone moved to another commit is preserved.
+While the server holds the task, its row says so before anything else, with a **Resume Here** button under it: "On Nirux Cloud", and what its Claude does there (working, needs you, idle, stopped), read from the server every 30 seconds. Its terminal is covered with the same, and Resume Here and Open Nirux Cloud: typing there would start a second copy. While a task moves, the row and the terminal say the step: packing, stopping Claude here, sending, asking for it back, what the server's Claude does meanwhile, bringing back the files, restarting Claude.
+
+If a move fails, the row and the terminal say why, and offer what is safe now:
+
+- **Retry**: the task is still on the server. Retrying checks where it is before it moves anything.
+- **Recheck**: the server may have taken the task, but hasn't confirmed it, so Claude stays stopped here.
+- **Restart Claude**: the files and the conversation are here, or the send was refused; Claude starts in the terminal that sent it.
+
+Resume Here waits while the server's Claude ends its turn, up to 10 minutes. It stops waiting sooner and says why when the server's status stays put: still idle after 2 minutes (its runner may not be running), waiting for an answer (answer it in the server's page), or stopped without handing the task back after 5 minutes (the server may have refused the hand-back). With a server that gives no status, it says after 10 minutes that where the task stands is unknown. Asking again is always safe.
+
+### Coming back
+
+Resume Here asks the server for the task back, waits while its Claude stops there, checks the returned session and prepares its files. Git reads the `.git` the server sends only as objects to copy, after its own checks, and its HEAD: none of its config, hooks or other files run or reach your repository. The commits made online land on your branch; what wasn't committed online comes back uncommitted, untracked files untracked. If history was rewritten online, your branch stays where it was, the files still come back, and the online commits stay under `refs/nirux/cloud/returned/<session>`. Memory notes come back only where they changed online. If a note also changed here meanwhile, yours stays, and the server's copy is written beside it with `.from-nirux-cloud` added to its name.
+
+If the branch, index or worktree changed here while the task was online, Nirux leaves them alone and says so: put your changes aside and switch back to the original branch before trying again. Until the task is back, a ref keeps the snapshot that went (`refs/nirux/cloud/sent/<session>`). If Nirux quits or a return is interrupted, the row says so, and Resume Here finishes from where it stopped. Files included in the snapshot and deleted online are removed here too.
+
+## Server
+
+The direct transfer needs a nirux-cloud server that keeps a folder task's archive across hand-overs (nirux-cloud de8d460, #13, or later). Its runner unpacks the folder as it came and packs the whole folder back, `.git` included. Known gaps on the server's side, to fix there:
+
+- The runner packs everything when it hands a task back, including what git ignores (`node_modules`, build output): past the archive limit, the hand-back fails and the task stays on the server. It should leave out what git ignores and keep tracked edits.
+- A hand-back that fails leaves no trace a client can read: the runner should journal it (`handover.failed`, with its reason).
+- Before raising the archive limit, measure the encoded request and answer sizes against Cloudflare's 100 MB.
 
 ## Disconnect
 

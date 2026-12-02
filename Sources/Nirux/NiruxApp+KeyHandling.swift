@@ -254,6 +254,12 @@ extension NiruxApp {
         // A column without a PTY (a Board) hands its keys back to AppKit,
         // which sends Cmd-chords to the menu.
         guard let pty = col.pty else { return Self.isHeldNavigation(event) ? nil : event }
+        // A task on Nirux Cloud: its terminal's cover takes the keys, menu
+        // shortcuts aside. The shell under it would start a second copy.
+        if col.cloudOverlay != nil {
+            guard event.modifierFlags.contains(.command) else { return nil }
+            return Self.performMenuKeyEquivalent(event) ? nil : event
+        }
         Self.dismissAgentExitIfTyping(event, in: col)
 
         // Cmd+key: some go to PTY (Cmd+Backspace), rest to menu system
