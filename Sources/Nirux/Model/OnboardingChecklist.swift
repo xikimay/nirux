@@ -64,7 +64,7 @@ struct OnboardingChecklist: Hashable {
     /// The steps the user can act on from the checklist. Hooks install
     /// themselves at launch (or can't be fixed from here) and shortcuts are
     /// only for reading, so neither holds completion back.
-    var isComplete: Bool { agents.anyFound && skills == .installed }
+    var isComplete: Bool { agents.anyFound && skills == .installed && tools.commandLineTools }
 
     /// State recorded when the user closes the checklist.
     var closedState: OnboardingChecklistState { isComplete ? .completed : .dismissed }

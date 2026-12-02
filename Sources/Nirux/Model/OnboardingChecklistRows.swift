@@ -13,19 +13,33 @@ enum OnboardingChecklistAction: Equatable, Sendable {
 /// installer that needs nothing preinstalled (Claude Code's native one) or
 /// only Homebrew, then the agent itself, to sign in. The project links
 /// cover the other methods (npm needs Node.js).
-enum OnboardingInstaller: Equatable, Sendable {
+enum OnboardingInstaller: String, CaseIterable, Sendable {
     case claude
     case codex
     case commandLineTools
 
     var command: String {
         switch self {
-        // Where the native installer puts it, before PATH has it.
-        case .claude: "curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude"
+        // Where the native installer puts it, before PATH has it; nothing
+        // after a failed download.
+        case .claude:
+            "curl -fsSL https://claude.ai/install.sh | bash && [ -x ~/.local/bin/claude ] && ~/.local/bin/claude"
         case .codex: "brew install --cask codex && codex"
         case .commandLineTools: "xcode-select --install"
         }
     }
+
+    /// The agent that starts once installed.
+    var agent: CodingAgent? {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .commandLineTools: nil
+        }
+    }
+
+    /// Its terminal's workspace.
+    var title: String { agent?.productName ?? "Command line tools" }
 }
 
 /// One step of the checklist as the card renders it. Kept free of AppKit so

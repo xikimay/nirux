@@ -133,24 +133,29 @@ final class OnboardingChecklistViewTests: XCTestCase {
         XCTAssertFalse(sidebar.revealsOnboardingCardOnNextBuild)
     }
 
-    func testAnInstallRunsInAFrontTerminalUntilItsAgentStarts() throws {
+    func testAnInstallRunsInATerminalOfItsOwnUntilItsAgentStarts() throws {
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
         var typed: [(ColumnState, String)] = []
         shell.sideEffects.launchAgent = { typed.append(($0, $1)) }
-        let workspace = try XCTUnwrap(shell.activeWorkspace)
-        let columns = workspace.columns.count
+        let first = try XCTUnwrap(shell.activeWorkspace)
 
         shell.handleOnboardingAction(.install(.commandLineTools))
         XCTAssertEqual(typed.last?.1, "xcode-select --install")
-        XCTAssertNil(shell.agentInstall, "no agent to wait for")
+        XCTAssertEqual(shell.activeWorkspace?.title, "Command line tools")
 
         shell.handleOnboardingAction(.install(.claude))
+        let install = try XCTUnwrap(shell.activeWorkspace)
         let column = try XCTUnwrap(typed.last?.0)
         XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
-        XCTAssertEqual(workspace.columns.count, columns + 2)
-        XCTAssertTrue(workspace.columns[workspace.focusedIndex] === column, "in front")
-        XCTAssertTrue(shell.agentInstall === column)
+        XCTAssertEqual(install.title, "Claude Code")
+        XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
+        XCTAssertTrue(install.columns[install.focusedIndex] === column, "in front")
+
+        shell.openWorkspace(id: first.id)
+        shell.handleOnboardingAction(.install(.claude))
+        XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
+        XCTAssertEqual(typed.count, 2, "and runs nothing more")
 
         waitUntil("the install terminal's shell") { column.pty?.shellPID != nil }
         let shellPID = try XCTUnwrap(column.pty?.shellPID)
@@ -175,7 +180,7 @@ final class OnboardingChecklistViewTests: XCTestCase {
         // A native Claude Code's process is named after its version.
         shell.noticeInstalledAgent(snapshot: snapshot(front: "2.1.334"))
         XCTAssertNotEqual(shell.sidebar.onboardingChecklist, stale, "Getting Started looked again")
-        XCTAssertNil(shell.agentInstall)
+        XCTAssertNil(shell.installTerminals.object(forKey: "claude"))
     }
 }
 

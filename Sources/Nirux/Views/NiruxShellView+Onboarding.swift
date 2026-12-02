@@ -63,40 +63,49 @@ extension NiruxShellView {
         sidebar.revealOnboardingCard()
     }
 
-    /// Runs `installer` in a new terminal, in front. An agent starts there
-    /// once installed, to sign in, and Getting Started finds it then
-    /// (`noticeInstalledAgent`).
+    /// Runs `installer` in a workspace of its own at the home folder, in
+    /// front; pressed again while its agent hasn't started, goes back there.
+    /// The agent starts there once installed, to sign in, and Getting
+    /// Started looks again then (`noticeInstalledAgent`).
     func install(_ installer: OnboardingInstaller) {
-        if activeWorkspace.map({ !$0.isWaitingTask }) == true {
-            addColumn()
-        } else {
-            addWorkspace(cwd: sideEffects.homeDirectory())
+        let key = installer.rawValue as NSString
+        if let column = installTerminals.object(forKey: key),
+           let workspace = workspaces.first(where: { $0.columns.contains { $0 === column } }),
+           let index = workspace.columns.firstIndex(where: { $0 === column }) {
+            openWorkspace(id: workspace.id)
+            return focusColumnByIndex(index)
         }
+        addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory())
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex] else { return }
-        if installer != .commandLineTools { agentInstall = column }
+        if installer.agent != nil { installTerminals.setObject(column, forKey: key) }
         sideEffects.launchAgent(column, installer.command)
     }
 
-    /// The installer's terminal runs its agent: Getting Started finds it.
+    /// An installer's terminal runs its agent: Getting Started looks again.
     func noticeInstalledAgent(snapshot: ProcessSnapshot) {
-        guard let column = agentInstall, column.pty?.runningAgent(snapshot: snapshot) != nil else { return }
-        agentInstall = nil
+        let started = OnboardingInstaller.allCases.filter {
+            installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil
+        }
+        guard !started.isEmpty else { return }
+        for installer in started { installTerminals.removeObject(forKey: installer.rawValue as NSString) }
         refreshOnboardingChecklist()
     }
 }
 
 extension InstallTools {
-    /// Where xcode-select looks for the developer folder, in order.
-    static var developerFolders: [String] {
-        [try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")].compactMap { $0 }
-            + ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]
+    /// The developer folder `xcode-select -p` names: the one chosen, else
+    /// Xcode's, else the command line tools'.
+    static var selectedDeveloperFolder: String {
+        if let chosen = try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") { return chosen }
+        let xcode = "/Applications/Xcode.app/Contents/Developer"
+        return FileManager.default.fileExists(atPath: xcode) ? xcode : "/Library/Developer/CommandLineTools"
     }
 
     /// This Mac's, read from the file system as `AgentCLILocator` reads the
     /// agents.
-    static func locate(home: String, path: String = Shell.effectivePath, developerFolders: [String] = developerFolders) -> InstallTools {
+    static func locate(home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder) -> InstallTools {
         InstallTools(
-            commandLineTools: developerFolders.contains { AgentCLILocator.isExecutableFile($0 + "/usr/bin/git") },
+            commandLineTools: AgentCLILocator.isExecutableFile(developerFolder + "/usr/bin/git"),
             homebrew: AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home)) != nil
         )
     }

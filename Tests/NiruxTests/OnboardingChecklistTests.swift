@@ -177,14 +177,14 @@ final class OnboardingChecklistTests: XCTestCase {
         let missing = checklist(tools: InstallTools(commandLineTools: false))
         XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
         XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))
-        XCTAssertTrue(missing.isComplete, "agents start without git: the step never holds completion back")
+        XCTAssertFalse(missing.isComplete, "no \"You're all set\" over an open step")
     }
 
     func testInstallToolsAreReadFromTheFileSystem() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         defer { try? FileManager.default.removeItem(atPath: root) }
         func locate() -> InstallTools {
-            InstallTools.locate(home: root + "/home", path: root + "/bin", developerFolders: [root + "/Xcode", root + "/CommandLineTools"])
+            InstallTools.locate(home: root + "/home", path: root + "/bin", developerFolder: root + "/CommandLineTools")
         }
         XCTAssertEqual(locate(), InstallTools(commandLineTools: false, homebrew: false))
         for file in ["/CommandLineTools/usr/bin/git", "/bin/brew"] {

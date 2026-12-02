@@ -164,8 +164,7 @@ final class OnboardingChecklistView: NSView {
                 self.onAction?(action)
                 // A re-check that changes anything rebuilds the card, which
                 // then speaks for itself; an unchanged one still answers.
-                guard action == .checkAgain, let button, button.superview === self,
-                      self.checklist?.agents.anyFound == false else { return }
+                guard action == .checkAgain, let button, button.superview === self else { return }
                 button.flash("Not found")
             }
             return button
