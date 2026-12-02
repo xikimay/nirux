@@ -309,6 +309,7 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// Drop delivered notifications once the user is back — stale banners
     /// for already-seen workspaces are noise.
     func clearDelivered() {
+        waitingForPermission = waitingForPermission.map { _ in [] }
         guard isAvailable else { return }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
