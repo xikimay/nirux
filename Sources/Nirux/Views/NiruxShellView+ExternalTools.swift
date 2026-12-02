@@ -976,6 +976,12 @@ extension NiruxShellView {
             self.editorEscaped(editor)
         }
         editor.onOpenLink = { [weak self] in self?.sideEffects.openURL($0) }
+        editor.lineCardsSource = { [weak self, weak editor] in
+            guard let self, let editor,
+                  let workspace = self.workspaces.first(where: { $0.columns.contains { $0.editorColumn === editor } })
+            else { return nil }
+            return (workspace.profileID, Persistence.stateDirectory)
+        }
         editor.onOpenBranchReview = { [weak self, weak editor] in
             guard let self, let editor else { return }
             // The editor's folder: its Full Branch Diff is that branch's.

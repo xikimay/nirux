@@ -1,0 +1,164 @@
+import Foundation
+import NiruxCore
+import Testing
+
+struct LineMomentTests {
+    static let file = "/repo/Sources/Util/Keychain.swift"
+    static let written = "        if let state = Persistence.stateDirectoryOverride(in: environment) {"
+    static let at = "2026-11-29T03:05:12.345Z"
+    // swiftlint:disable:next force_try
+    static let time = try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(at)
+
+    static func line(_ object: [String: Any]) -> String {
+        // swiftlint:disable:next force_try
+        String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    static func prompt(_ text: String) -> String {
+        line(["type": "user", "uuid": UUID().uuidString, "message": ["role": "user", "content": text]])
+    }
+
+    static func toolResult() -> String {
+        line([
+            "type": "user", "uuid": UUID().uuidString,
+            "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t", "content": "ok"]]]
+        ])
+    }
+
+    static func reply(_ block: [String: Any], uuid: String = UUID().uuidString, at time: String = at, sidechain: Bool = false) -> String {
+        line([
+            "type": "assistant", "uuid": uuid, "timestamp": time, "isSidechain": sidechain,
+            "message": ["role": "assistant", "content": [block]]
+        ])
+    }
+
+    static func said(_ text: String) -> [String: Any] { ["type": "text", "text": text] }
+    static func thought(_ text: String) -> [String: Any] { ["type": "thinking", "thinking": text, "signature": "s"] }
+    static func call(_ name: String, _ input: [String: Any]) -> [String: Any] { ["type": "tool_use", "id": "t", "name": name, "input": input] }
+    static func edit(_ new: String, old: String = "let a = 1") -> [String: Any] {
+        call("Edit", ["file_path": file, "old_string": old, "new_string": new])
+    }
+
+    /// A command that holds the line without writing it.
+    static var mention: [String: Any] { call("Bash", ["command": "grep -n -F '\(written)' Keychain.swift"]) }
+
+    func search(_ lines: [String], target: String = Self.written, before: Date? = Self.time + 3600) -> LineMomentSearch {
+        var search = LineMomentSearch(fileName: "Keychain.swift", targets: [.init(line: 23, text: target, before: before)])
+        for line in lines { search.consume(line: Data(line.utf8)) }
+        return search
+    }
+
+    @Test func aLineIsFoundAtTheEditThatWroteItWithTheWordsJustBefore() {
+        let found = search([
+            Self.prompt("Address the Lead's review"),
+            Self.reply(Self.thought("Tests may not set NIRUX_STATE_DIR, so the item gets keyed on the state folder.")),
+            Self.reply(Self.said("Keying the Keychain item on the state folder.")),
+            Self.reply(Self.edit(Self.written.trimmingCharacters(in: .whitespaces)), uuid: "w1"),
+            Self.toolResult()
+        ]).found
+        #expect(found[23] == LineMoment(
+            messageID: "w1", time: Self.time, quote: "Keying the Keychain item on the state folder.", quoteIsThinking: false
+        ))
+    }
+
+    @Test func wordsBelongToTheirTurnAndThinkingCountsWhenItCameLast() {
+        let silent = search([
+            Self.prompt("one"), Self.reply(Self.said("Words of the first turn.")), Self.toolResult(),
+            Self.prompt("two"), Self.reply(Self.call("Write", ["file_path": Self.file, "content": "import Foundation\n" + Self.written]))
+        ]).found[23]
+        #expect(silent?.quote == nil)
+        let thinking = search([
+            Self.prompt("one"), Self.reply(Self.said("Looking.")), Self.reply(Self.thought("The state folder keys it.")),
+            Self.reply(Self.edit(Self.written))
+        ]).found[23]
+        #expect(thinking?.quote == "The state folder keys it." && thinking?.quoteIsThinking == true)
+    }
+
+    @Test func aWriteAfterTheCommitOrAnEditThatKeptTheLineDoesNotCount() {
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], before: Self.time - 3600).found.isEmpty)
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written + " // kept", old: Self.written))]).found.isEmpty)
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], before: nil).found[23] != nil)
+    }
+
+    @Test func aWriteWinsOverAMentionAndTheFirstWriteIsKept() {
+        let found = search([
+            Self.prompt("one"), Self.reply(Self.edit(Self.written), uuid: "first", at: "2026-11-29T01:00:00.000Z"), Self.toolResult(),
+            Self.prompt("two"), Self.reply(Self.edit(Self.written), uuid: "second", at: "2026-11-29T02:00:00.000Z"), Self.toolResult(),
+            Self.prompt("three"), Self.reply(Self.mention, uuid: "grep")
+        ]).found[23]
+        #expect(found?.messageID == "first" && found?.turns == 2)
+        let mentioned = search([
+            Self.prompt("one"), Self.reply(Self.mention, uuid: "grep"),
+            Self.prompt("two"), Self.reply(Self.edit(Self.written), uuid: "write")
+        ]).found[23]
+        #expect(mentioned?.messageID == "write" && mentioned?.turns == 1 && mentioned?.wrote == true)
+        let mention = search([Self.prompt("one"), Self.reply(Self.mention, uuid: "grep")]).found[23]
+        #expect(mention?.messageID == "grep" && mention?.wrote == false)
+    }
+
+    @Test func aScriptQuotingTheLineWithEscapesFindsIt() {
+        let target = #"let name = "a\nb" + suffix"#
+        let code = #"await edit('Sources/Util/Keychain.swift', 'x', 'let name = \"a\\nb\" + suffix')"#
+        let found = search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]), uuid: "script")], target: target).found[23]
+        #expect(found?.messageID == "script")
+    }
+
+    @Test func onlyCallsNamingTheFileLongEnoughLinesAndTheMainConversationAreRead() {
+        let elsewhere = Self.call("Write", ["file_path": "/repo/Other.swift", "content": Self.written])
+        #expect(search([Self.prompt("p"), Self.reply(elsewhere)]).found.isEmpty)
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit("    return nil"))], target: "    return nil").found.isEmpty)
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written), sidechain: true)]).found.isEmpty)
+    }
+
+    @Test func aMomentKeepsThePullRequestLinkedBeforeIt() {
+        let link = { (number: Int) in
+            Self.line(["type": "pr-link", "prNumber": number, "prUrl": "https://github.com/o/r/pull/\(number)", "sessionId": "s"])
+        }
+        let found = search([link(970), Self.prompt("review"), Self.reply(Self.edit(Self.written)), link(983)])
+        #expect(found.found[23]?.pullRequest?.number == 970 && found.pullRequest?.number == 983)
+    }
+
+    @Test func theSessionsTitlesAndPullRequestAreRead() {
+        let found = search([
+            Self.line(["type": "ai-title", "aiTitle": "Cloud token", "sessionId": "s"]),
+            Self.line(["type": "pr-link", "prNumber": 970, "prUrl": "https://github.com/o/r/pull/970", "sessionId": "s"])
+        ])
+        #expect(found.title == "Cloud token" && found.pullRequest?.number == 970)
+        var named = found
+        named.consume(line: Data(Self.line(["type": "custom-title", "customTitle": "Cloud connect", "sessionId": "s"]).utf8))
+        #expect(named.title == "Cloud connect" && named.pullRequest?.url == "https://github.com/o/r/pull/970")
+    }
+
+    @Test func aKeptCopyIsReadLikeItsTranscript() throws {
+        let space = FileManager.default.temporaryDirectory.appendingPathComponent("moment-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: space, withIntermediateDirectories: true)
+        let transcript = space.appendingPathComponent("t.jsonl")
+        let lines = [Self.prompt("p"), Self.reply(Self.said("Why.")), Self.reply(Self.edit(Self.written), uuid: "w1")]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: transcript)
+        try FileManager.default.setAttributes([.modificationDate: Date() - 7200], ofItemAtPath: transcript.path)
+        let archive = ConversationArchive(spaceFolder: space)
+        let sessionID = "5d0c2a52-7a8e-4b5f-9a43-1f2e3d4c5b6a"
+        _ = archive.update([.init(sessionID: sessionID, path: transcript.path)], now: Date())
+
+        let read = archive.read(sessionID: sessionID, into: LineMomentSearch(fileName: "Keychain.swift", targets: [
+            .init(line: 23, text: Self.written, before: nil)
+        ]))
+        #expect(read?.found[23]?.quote == "Why.")
+        #expect(archive.read(sessionID: UUID().uuidString, into: LineMomentSearch()) == nil)
+
+        // The transcript once it changed since its copy; the copy once it's gone.
+        let later = "let later = Persistence.stateDirectoryOverride(in: other)"
+        let search = LineMomentSearch(fileName: "Keychain.swift", targets: [
+            .init(line: 23, text: Self.written, before: nil), .init(line: 30, text: later, before: nil)
+        ])
+        #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
+        let handle = try FileHandle(forWritingTo: transcript)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((Self.prompt("again") + "\n" + Self.reply(Self.edit(later)) + "\n").utf8))
+        try handle.close()
+        #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23, 30])
+        try FileManager.default.removeItem(at: transcript)
+        #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
+        #expect(archive.read(sessionID: UUID().uuidString, transcriptPath: transcript.path, into: search) == nil)
+    }
+}

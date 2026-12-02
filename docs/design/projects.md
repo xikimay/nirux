@@ -664,8 +664,9 @@ below).
 Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
 and with it the why behind the code it wrote. Nirux keeps its own copy of each
 Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
-so a line can still be traced to the words that came with it a year later.
-Restoring a copy for `claude --resume` is not built yet.
+so a line can still be traced to the words that came with it a year later
+(see "Why This Line?" below). Restoring a copy for `claude --resume` is not
+built yet.
 
 - **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
   LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
@@ -703,6 +704,47 @@ Restoring a copy for `claude --resume` is not built yet.
   space keeps its ledger, and its copies with it. Nirux never changes
   `cleanupPeriodDays`.
 - **Codex** threads aren't copied yet.
+
+### Why This Line?
+
+The editor's card under a line (`WhyThisLine`, `LineMomentSearch`,
+`GitBlame`): the moment an agent of the space wrote the line, with its own
+words then. No model: `git blame`, the ledger and one read of each
+conversation.
+
+- **Which sessions:** `git blame --porcelain` of the file on disk gives each
+  line's commit and author time. The space's prompted Claude sessions of that
+  repository (its worktree, or another worktree of the same main checkout)
+  are ranked by how far the commit falls from their work (start to end, or to
+  the last activity), then by length: a task's before a Lead's that runs all
+  day. The 4 closest within 14 days are read for a commit, 12 at most for a
+  file. A line not committed yet is looked for in the 4 latest sessions of
+  its worktree active in the last 24 hours.
+- **Which conversation:** Nirux's copy while it holds the transcript as it is
+  (a tenth of the bytes) or once the transcript is gone, else the transcript.
+- **Finding the line:** only tool calls naming the file are read. A line of
+  at least 12 characters, blanks and backslashes ignored (scripts quote code
+  with escapes), is found where a call's text holds it: an `Edit`'s new text
+  and not its old one, a `Write`'s content, a `MultiEdit`'s edits, any
+  string of another call (a script, a command). A call more than a minute
+  after the commit belongs to a later one. A call that writes (an edit, a
+  write, a script with a write in it) wins over one that only holds the line,
+  then the first: later writes of the same text (a revert, a mutation check)
+  keep a line, they don't make it. Across sessions, a write wins too.
+  Subagent calls aren't read.
+- **The card:** the task (the workspace's title, else the session's), the
+  time of the reply that wrote the line, the pull request (a squash merge's
+  "(#N)", else the last one the session linked before the write, else the
+  session's), and the agent's last text or thinking in that turn before the
+  write, quoted whole: 8 lines, a click shows the rest. "Written at N
+  moments" when several turns wrote it. A line whose text in the editor
+  differs from the line as blamed says "You changed this line after the agent
+  wrote it (not saved yet)."
+- **When:** on open, save and reload from disk, a second after the last of
+  them, on a utility queue. Monaco keeps each card on its line as edits move
+  it.
+- **Not traced:** lines under 12 characters, Codex sessions, subagent
+  transcripts, sessions of other spaces.
 
 ### Resuming a session whose worktree is gone
 

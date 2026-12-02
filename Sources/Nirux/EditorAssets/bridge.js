@@ -588,6 +588,8 @@
       viewStates[currentPath] = editor.saveViewState();
       keepReadingTop();
     }
+    closeLineCard();
+    hoverLineCard(0);
     currentPath = path;
     editor.setModel(entry.model);
     applyTabOptions();
@@ -1328,9 +1330,185 @@
     });
   }
 
+  // "Why This Line?" (WhyThisLine.swift): the lines agents wrote, each
+  // with its moment, from Swift. Hovering such a line puts ✻ before its
+  // number; a click on ✻, or the context menu, shows its card under it.
+  var lineCardHover = { model: null, line: 0, ids: [] };
+  var openLineCard = null;
+  var lineCardKey = null;
+  var lineCardMarkWidth = 16;
+
+  function setLineCards(path, cards) {
+    var entry = models[path];
+    if (!entry) return;
+    if (openLineCard && openLineCard.model === entry.model) closeLineCard();
+    if (lineCardHover.model === entry.model) hoverLineCard(0);
+    var model = entry.model;
+    var kept = cards.filter(function (card) { return card.line <= model.getLineCount(); });
+    var ids = model.deltaDecorations(Object.keys(entry.lineCards || {}), kept.map(function (card) {
+      return {
+        range: new monaco.Range(card.line, 1, card.line, model.getLineMaxColumn(card.line)),
+        options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges }
+      };
+    }));
+    entry.lineCards = {};
+    ids.forEach(function (id, index) { entry.lineCards[id] = kept[index]; });
+    if (path === currentPath) updateLineCardKey();
+  }
+
+  // The card of a line of the current file, while that line is still there.
+  function lineCardAt(line) {
+    var entry = currentPath && models[currentPath];
+    if (!entry || !entry.lineCards || !line) return null;
+    var found = null;
+    entry.model.getLineDecorations(line).forEach(function (decoration) {
+      var card = entry.lineCards[decoration.id];
+      if (card && decoration.range.startLineNumber === line && !decoration.range.isEmpty()) found = card;
+    });
+    return found;
+  }
+
+  function updateLineCardKey() {
+    var position = editor.getPosition();
+    lineCardKey.set(!!position && !!lineCardAt(position.lineNumber));
+  }
+
+  // 0: none.
+  function hoverLineCard(line) {
+    var model = editor.getModel();
+    if (lineCardHover.model === model && lineCardHover.line === line) return;
+    if (lineCardHover.model && !lineCardHover.model.isDisposed()) lineCardHover.model.deltaDecorations(lineCardHover.ids, []);
+    lineCardHover = { model: model, line: line, ids: [] };
+    if (!line || !model) return;
+    lineCardHover.ids = model.deltaDecorations([], [{
+      range: new monaco.Range(line, 1, line, 1),
+      options: { isWholeLine: true, lineNumberClassName: "nirux-line-card-mark" }
+    }]);
+  }
+
+  function closeLineCard() {
+    if (!openLineCard) return;
+    var zone = openLineCard.zone;
+    openLineCard = null;
+    editor.changeViewZones(function (zones) { zones.removeZone(zone); });
+  }
+
+  function toggleLineCard(line) {
+    var card = lineCardAt(line);
+    var wasOpen = !!openLineCard && openLineCard.card === card;
+    closeLineCard();
+    if (card && !wasOpen) showLineCard(card, line, false);
+  }
+
+  // `whole`: the quote unclamped.
+  function showLineCard(card, line, whole) {
+    var layout = editor.getLayoutInfo();
+    var node = lineCardNode(card, editor.getModel().getLineContent(line), whole, function () {
+      closeLineCard();
+      showLineCard(card, line, true);
+    });
+    node.style.width = Math.max(240, layout.contentWidth - layout.verticalScrollbarWidth - 24) + "px";
+    var zone = document.createElement("div");
+    zone.className = "nirux-line-card-zone";
+    zone.appendChild(node);
+    // Monaco's own handling of a click would move the caret out of the card.
+    zone.addEventListener("mousedown", function (event) { event.stopPropagation(); });
+    zone.style.visibility = "hidden";
+    document.body.appendChild(zone);
+    var height = zone.offsetHeight;
+    document.body.removeChild(zone);
+    zone.style.visibility = "";
+    editor.changeViewZones(function (zones) {
+      openLineCard = { card: card, model: editor.getModel(), zone: zones.addZone({ afterLineNumber: line, heightInPx: height, domNode: zone }) };
+    });
+  }
+
+  function lineCardNode(card, text, whole, showWhole) {
+    var node = document.createElement("div");
+    node.className = "nirux-line-card";
+    var head = node.appendChild(document.createElement("div"));
+    head.className = "nirux-line-card-head";
+    head.appendChild(document.createElement("span")).textContent = "✻";
+    var task = head.appendChild(document.createElement("span"));
+    task.className = "nirux-line-card-task";
+    task.textContent = card.task || "An agent";
+    if (card.time) {
+      head.appendChild(document.createElement("span")).textContent =
+        new Date(card.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    }
+    if (card.pullRequest) {
+      var pullRequest = head.appendChild(document.createElement(card.pullRequestURL ? "a" : "span"));
+      pullRequest.textContent = "#" + card.pullRequest;
+      if (card.pullRequestURL) pullRequest.addEventListener("click", function () { openLink(card.pullRequestURL); });
+    }
+    var close = head.appendChild(document.createElement("button"));
+    close.className = "nirux-line-card-close";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", closeLineCard);
+
+    var quote = node.appendChild(document.createElement("div"));
+    quote.className = "nirux-line-card-quote" + (card.quoteIsThinking ? " thinking" : "") + (whole ? "" : " clamped");
+    if (card.quote) {
+      quote.textContent = card.quote;
+      quote.addEventListener("click", function () { if (quote.scrollHeight > quote.clientHeight) showWhole(); });
+    } else {
+      quote.className = "nirux-line-card-note";
+      quote.textContent = "No words from the agent before this edit.";
+    }
+    function note(words) {
+      var line = node.appendChild(document.createElement("div"));
+      line.className = "nirux-line-card-note";
+      line.textContent = words;
+    }
+    if (card.turns > 1) note("Written at " + card.turns + " moments; this is the first.");
+    if (text !== card.text.replace(/\r$/, "")) note("You changed this line after the agent wrote it (not saved yet).");
+    return node;
+  }
+
+  function bindLineCards(target) {
+    lineCardKey = target.createContextKey("niruxLineCard", false);
+    target.onDidChangeCursorPosition(updateLineCardKey);
+    target.onDidChangeModel(updateLineCardKey);
+    target.addAction({
+      id: "nirux.whyThisLine",
+      label: "Why This Line?",
+      precondition: "niruxLineCard",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 0,
+      run: function () { toggleLineCard(target.getPosition().lineNumber); }
+    });
+    target.onMouseMove(function (event) {
+      var position = event.target.position;
+      hoverLineCard(position && lineCardAt(position.lineNumber) ? position.lineNumber : 0);
+    });
+    target.onMouseLeave(function () { hoverLineCard(0); });
+    // A press on a line's number selects the line: one on ✻ only shows the
+    // card, caught on its way down to Monaco's handlers.
+    ["pointerdown", "mousedown"].forEach(function (type) {
+      target.getContainerDomNode().addEventListener(type, function (event) {
+        var mark = event.target;
+        if (event.button !== 0 || !mark.classList || !mark.classList.contains("nirux-line-card-mark")
+          || event.offsetX > lineCardMarkWidth) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (type !== "pointerdown") return;
+        toggleLineCard(lineCardHover.line);
+        target.focus();
+      }, true);
+    });
+    target.onKeyDown(function (event) {
+      if (event.keyCode !== monaco.KeyCode.Escape || !openLineCard) return;
+      closeLineCard();
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+
   function handleMessage(msg) {
     switch (msg.type) {
       case "openFile": applyOpen(msg); break;
+      case "lineCards": setLineCards(msg.path, msg.cards); break;
       case "switchTab":
         if (models[msg.path]) adoptTabFlags(models[msg.path], msg);
         switchToPath(msg.path, msg.focus, msg.viewKey);
@@ -1509,6 +1687,7 @@
 
     bindZoomCommands(editor);
     bindTextEdgeKeys(editor);
+    bindLineCards(editor);
 
     // Explicit go-to-line binding — same rationale as the Cmd+F binding
     // above. addCommand registers page-globally, so route through

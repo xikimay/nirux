@@ -205,6 +205,13 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     var onOpenBranchReview: (() -> Void)?
     private let loadFailureOverlay = EditorLoadFailureOverlay()
     private var monacoReady = false
+    /// "Why This Line?" (WhyThisLine): the space whose conversations a
+    /// file's cards come from; nil, no cards.
+    var lineCardsSource: () -> (spaceID: String, stateDirectory: URL)? = { nil }
+    private var lineCardsGeneration: [String: Int] = [:]
+    nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
+    /// An agent's writes reload a file often: its cards wait for a pause.
+    static let lineCardsDelay: TimeInterval = 1
     /// Fires once if `monacoReady` doesn't arrive shortly after loading —
     /// without it a failed Monaco load is a silent blank surface.
     private var monacoLoadWatchdog: Timer?
@@ -622,6 +629,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         Self.applyNavFlags(&payload, endLine: endLine, range: shownRanges[absolute], takeFocus: takeFocus)
         sendBridge(payload)
         startFileWatch()
+        if !forDiff { refreshLineCards(of: absolute) }
     }
 
     /// Gives Monaco the keyboard, as a click in it would: its column got
@@ -1181,6 +1189,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         draftPaths.remove(path)
         shownRanges.removeValue(forKey: path)
         diffGroupTabs.removeValue(forKey: path)
+        lineCardsGeneration.removeValue(forKey: path)
         if diffActivePath == path {
             diffLoadGeneration += 1
             diffActivePath = nil
@@ -1219,6 +1228,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         ]
         payload.merge(tabFlags(of: path)) { $1 }
         sendBridge(payload)
+        refreshLineCards(of: path)
         return true
     }
 
@@ -1392,8 +1402,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         reply["path"] = path
         reply["saveID"] = body["saveID"]
         sendBridge(reply)
-        if written {
+        if written, let path {
             scheduleGitReload()
+            refreshLineCards(of: path)
         } else if let requestID = body["requestID"] as? Int {
             saveRequests[requestID]?.allWritten = false
         }
@@ -1486,6 +1497,26 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// Coalesce git-status refreshes: Save All lands one save per dirty file
     /// in quick succession, and each would otherwise spawn its own burst of
     /// git subprocesses whose results all but the last get discarded.
+    /// Reads the cards of `path` once it has been quiet a moment, then
+    /// hands them to the page.
+    private func refreshLineCards(of path: String) {
+        guard let source = lineCardsSource(), !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
+        let generation = (lineCardsGeneration[path] ?? 0) + 1
+        lineCardsGeneration[path] = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineCardsDelay) { @MainActor [weak self] in
+            guard self?.lineCardsGeneration[path] == generation else { return }
+            Self.lineCardsQueue.async {
+                let cards = WhyThisLine.cards(file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date())
+                Task { @MainActor [weak self] in
+                    guard let self, self.lineCardsGeneration[path] == generation,
+                          let json = (try? JSONEncoder().encode(cards)).flatMap({ try? JSONSerialization.jsonObject(with: $0) })
+                    else { return }
+                    self.sendBridge(["type": "lineCards", "path": path, "cards": json])
+                }
+            }
+        }
+    }
+
     private func scheduleGitReload() {
         gitReloadWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in

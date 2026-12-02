@@ -51,6 +51,49 @@ public struct ConversationArchive: Sendable {
         public var deleted = 0
     }
 
+    /// A session's conversation: this copy while it holds the transcript as
+    /// it is (a tenth of its bytes) or once the transcript is gone, else the
+    /// transcript. Nil when neither can be read.
+    public func read<Parser: TranscriptLineParser>(sessionID: String, transcriptPath: String?, into parser: Parser) -> Parser? {
+        let source = transcriptPath.flatMap(FileState.init(path:))
+        if let url = copyURL(sessionID: sessionID), let copy = FileState(path: url.path),
+           source == nil || copy.modified.seconds == source?.modified.seconds {
+            return read(sessionID: sessionID, into: parser)
+        }
+        guard let transcriptPath, source != nil else { return nil }
+        var reader = TranscriptLineReader(path: transcriptPath, parser: parser, maxLineBytes: Self.maxLineBytes)
+        while !reader.readAppended() {}
+        return reader.parser
+    }
+
+    /// Hands each line of a session's copy to `parser`; nil without a
+    /// readable copy.
+    public func read<Parser: TranscriptLineParser>(sessionID: String, into parser: Parser) -> Parser? {
+        guard let url = copyURL(sessionID: sessionID) else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var parser = parser
+        do {
+            let filter = try InputFilter(.decompress, using: .lzfse) { try handle.read(upToCount: $0) }
+            var pending = Data()
+            while let chunk = try filter.readData(ofLength: 1 << 20), !chunk.isEmpty {
+                autoreleasepool {
+                    pending.append(chunk)
+                    var start = pending.startIndex
+                    while let newline = pending[start...].firstIndex(of: 0x0A) {
+                        parser.consume(line: pending[start..<newline])
+                        start = pending.index(after: newline)
+                    }
+                    pending.removeSubrange(..<start)
+                }
+            }
+        } catch {
+            return nil
+        }
+        return parser
+    }
+
     /// Nil for anything but a session id, which names the file.
     public func copyURL(sessionID: String) -> URL? {
         UUID(uuidString: sessionID).map { folder.appendingPathComponent($0.uuidString.lowercased() + Self.fileExtension) }
