@@ -63,6 +63,8 @@ struct ShellSideEffects {
 
     /// How Nirux Cloud's API is reached, and the token kept for a server.
     var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
+    /// The longest archive the server takes, in base64 (`NiruxCloud.maxArchiveLength`).
+    var cloudArchiveLimit = NiruxCloud.maxArchiveLength
     var cloudToken: @MainActor (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.

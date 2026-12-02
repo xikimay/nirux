@@ -19,6 +19,22 @@ struct NiruxCloudTests {
         #expect(read("") == nil && read("https://") == nil)
     }
 
+    // A failed request reads as what to check, credential first.
+    @Test func aFailureSaysWhatToCheck() {
+        let say = { NiruxCloud.diagnosis(of: $0, server: Self.server) }
+        #expect(say(NiruxCloudClient.Failure.signInAsked).contains("Check the Client ID and the Client Secret"))
+        #expect(say(NiruxCloudClient.Failure.signInAsked).contains("Service Auth action"))
+        #expect(say(NiruxCloudClient.Failure.refused).contains("expired or been revoked"))
+        #expect(say(NiruxCloudClient.Failure.answered(status: 404, reason: nil)).contains("no nirux-cloud API at this address"))
+        #expect(say(NiruxCloudClient.Failure.answered(status: 404, reason: "task not found")) == "The server answered 404: task not found.")
+        #expect(say(NiruxCloudClient.Failure.answered(status: 530, reason: nil)).contains("the tunnel or the server is down"))
+        #expect(say(NiruxCloudClient.Failure.answered(status: 409, reason: "not the owner")) == "The server answered 409: not the owner.")
+        #expect(say(NiruxCloudClient.Failure.unreadable("no id")).hasPrefix("nirux.example.com answered, but not as a nirux-cloud server"))
+        #expect(say(URLError(.cannotFindHost)) == "No server answers to nirux.example.com: check the address.")
+        #expect(say(URLError(.timedOut)).contains("didn’t answer"))
+        #expect(say(URLError(.notConnectedToInternet)) == "This Mac is offline.")
+    }
+
     @Test func everyRequestCarriesTheServiceToken() async throws {
         let sent = Seen()
         let client = NiruxCloudClient(server: Self.server.appending(path: "api"), token: Self.token) { request in

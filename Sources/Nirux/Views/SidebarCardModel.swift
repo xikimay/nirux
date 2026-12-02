@@ -204,6 +204,9 @@ extension WorkspaceInfo {
 
     var cardActions: [SidebarCardAction] {
         var actions: [SidebarCardAction] = []
+        if let cloud, let action = cloud.action {
+            actions.append(.cloud(SidebarCloudOffer(workspaceID: id, action: action, place: "on " + cloud.place)))
+        }
         let names = columns.map(SidebarRenderer.columnName)
         let summary = rowSummary
         // The Lead's row has no status line: its question gets a line here.
@@ -329,6 +332,8 @@ enum SidebarCardAction: Hashable {
     /// A Claude column at rest whose context costs to go on with: Compact
     /// or Fresh start, never imposed.
     case contextOffer(columnIndex: Int, ContextOffer)
+    /// A task Nirux Cloud holds: Resume Here, or what its failure leaves to do.
+    case cloud(SidebarCloudOffer)
     /// A task past its space's budget (D4): Continue, Fresh start or
     /// Close…; its follow-ups wait meanwhile.
     case budget(SidebarBudgetOffer)
@@ -344,7 +349,7 @@ enum SidebarCardAction: Hashable {
     /// proposed rule waits on nothing: it stays as quiet.
     var isQuiet: Bool {
         switch self {
-        case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget: return true
+        case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud: return true
         case .missionQuestion(_, let question): return question.handOff == nil
         case .approval, .resume, .interrupt, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation: return false
         }

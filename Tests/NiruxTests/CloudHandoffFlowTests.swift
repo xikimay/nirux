@@ -30,7 +30,9 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(session["id"] as? String, task.cloudTask?.sessionID)
             XCTAssertEqual(session["transcript"] as? String, "{\"turn\":1}\n")
             XCTAssertNotNil((session["archive"] as? String).flatMap { Data(base64Encoded: $0) })
-            XCTAssertEqual(harness.shell.cloudLine(task), "Online on Nirux Cloud")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "On Nirux Cloud")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.action, "Resume Here")
+            XCTAssertEqual(task.columns.first?.cloudOverlay?.actionButton.title, "Resume Here", "the terminal says it too")
             let lead = try XCTUnwrap(harness.shell.workspaces.first { $0.isLead })
             let closed = try harness.callLeadTool(
                 LeadTools.closeTask, ["task": task.title], from: lead, agentUUID: try XCTUnwrap(lead.leadAgentUUID)
@@ -61,7 +63,14 @@ final class CloudHandoffFlowTests: XCTestCase {
             let otherPTY = other.pty
             XCTAssertEqual(task.cloudTask?.workerID, original.agentUUID)
             harness.restartedAgent = worker.command(named: "claude")
-            harness.shell.resumeHere(task)
+            // Resume Here, a button on the task's row.
+            harness.shell.isSidebarExpanded = true
+            harness.shell.sidebar.isExpanded = true
+            harness.shell.updateSidebar()
+            let index = try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task })
+            let offer = SidebarCloudOffer(workspaceID: task.id, action: "Resume Here", place: "on nirux.example.com")
+            harness.waitUntil("Resume Here armed on the row") { harness.shell.sidebar.isApprovalButtonArmed(SidebarHoverTarget.cloudButtonKey(offer: offer)) }
+            XCTAssertTrue(harness.shell.sidebar.pressApprovalButton(.cloudAction(workspaceIndex: index, offer: offer)))
             harness.waitUntil("the task back") { task.cloudTask == nil }
             XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n{\"turn\":2}\n")
             XCTAssertEqual(try String(contentsOfFile: task.cwd + "/result.md", encoding: .utf8), "done online\n")
@@ -73,6 +82,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
             XCTAssertTrue(other.pty === otherPTY)
             XCTAssertNil(harness.shell.cloudLine(task))
+            XCTAssertNil(original.cloudOverlay)
         }
     }
 
@@ -94,7 +104,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.reachable = false
             let toasts = harness.shell.toastGeneration
             harness.shell.sendOnline(task)
-            XCTAssertEqual(harness.shell.cloudLine(task), "Going online…")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.text, "Going online · checking the server")
             harness.shell.sendOnline(task)
             XCTAssertEqual(harness.shell.toast?.message, "This task is already on its way.", "a second Send Online")
             harness.waitUntil("the refusal") { harness.shell.toastGeneration > toasts + 1 }
@@ -142,7 +152,8 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("the undecided import") { task.cloudTask?.phase == .importing && harness.shell.cloudMoves[task.id] == nil }
             task.cloudTask = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudTask)
             XCTAssertNil(task.cloudTask?.id)
-            XCTAssertEqual(harness.shell.cloudLine(task), "Awaiting cloud reply")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.headline, "Sent, unconfirmed")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.action, "Recheck")
             harness.shell.resumeHere(task)
             harness.waitUntil("still waiting for this import") { harness.shell.cloudMoves[task.id] == nil }
             XCTAssertEqual(cloud.requests, 0)
@@ -154,6 +165,10 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertNil(task.cloudTask?.id)
             XCTAssertEqual(cloud.requests, 0)
             cloud.duplicateSession = false
+            harness.shell.resumeHere(task)
+            harness.waitUntil("the import confirmed") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(cloud.requests, 0, "Recheck leaves the task online")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.headline, "On Nirux Cloud")
             harness.restartedAgent = worker.command(named: "claude")
             harness.shell.resumeHere(task)
             harness.waitUntil("the original conversation returned") { task.cloudTask == nil }
@@ -191,9 +206,13 @@ final class CloudHandoffFlowTests: XCTestCase {
             let origin = "https://example.invalid/team/project.git"
             _ = try git(["config", "remote.origin.url", origin])
             _ = try git(["config", "url.\(bare.path).insteadOf", origin])
+            shell.sideEffects.cloudArchiveLimit = 100
             shell.sendOnline(task)
             harness.waitUntil("the repository online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
             let branch = try XCTUnwrap(task.cloudTask?.branch)
+            XCTAssertEqual(harness.alerts, ["Send “Review invoices” through origin?"], "too large for the server: asked apart")
+            let details = try XCTUnwrap(harness.alertDetails.first)
+            XCTAssertTrue(details.contains("Pushed to \(origin), as the hidden branch \(branch)"), details)
             let ref = "refs/heads/" + branch
             let restart = shell.sideEffects.restartTaskTerminal
             shell.sideEffects.restartTaskTerminal = { _, _, _, _ in }
@@ -239,11 +258,101 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(harness.shell.toast?.message, "This task is already coming back.")
             harness.waitUntil("asked back") { task.cloudTask?.returning == true }
             XCTAssertEqual(cloud.requests, 1)
-            XCTAssertEqual(harness.shell.cloudLine(task), "Coming back…")
+            XCTAssertEqual(harness.shell.cloudLine(task)?.headline, "Coming back")
             cloud.holdsOn = false
             harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        }
+    }
+
+    /// No origin and no GitHub token: the code goes through the server and
+    /// comes back with the commits made online, after a lost answer too.
+    func testARepositoryWithoutOriginGoesThroughTheServerAndComesBack() throws {
+        try withClaudeTask(repo: "repo") { harness, task, cloud, transcript, worker in
+            let shell = harness.shell
+            let git = { (args: [String]) in try BoardConfigSuggestionsTests.git(args, at: task.cwd) }
+            _ = try? git(["remote", "remove", "origin"])
+            let exclude = URL(fileURLWithPath: try git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]).trimmingCharacters(in: .newlines))
+            try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(".env\n".utf8).write(to: exclude)
+            try Data("TOKEN=1\n".utf8).write(to: URL(fileURLWithPath: task.cwd + "/.env"))
+            let head = try git(["rev-parse", "HEAD"])
+            shell.sendOnline(task)
+            harness.waitUntil("the repository online") { task.cloudTask?.id != nil && shell.cloudMoves[task.id] == nil }
+            let details = try XCTUnwrap(harness.alertDetails.last)
+            XCTAssertTrue(details.contains("Nothing goes to GitHub or origin"), details)
+            XCTAssertEqual(task.cloudTask?.transport, .repository)
+            let sent = try XCTUnwrap(cloud.imports.first)
+            XCTAssertEqual(sent["workspace"] as? [String: String], ["kind": "folder"])
+            XCTAssertEqual(try git(["rev-parse", "HEAD"]), head, "nothing committed here")
+            shell.workspaceStore.selectWorkspace(id: task.id)
+            XCTAssertTrue(shell.cloudPaletteActions().contains { $0.title == "Resume Task Here" && $0.subtitle == task.title })
+
+            // Online, as nirux-cloud's runner does: the folder unpacked, worked on, packed whole.
+            cloud.handBack = { session in
+                let online = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+                let tar = { (arguments: [String], input: Data?) -> Data in
+                    BoundedProcess.run(executableURL: URL(fileURLWithPath: "/usr/bin/tar"), arguments: arguments,
+                                       currentDirectoryURL: URL(fileURLWithPath: NSTemporaryDirectory()), standardInput: input,
+                                       timeout: 60, captureStandardError: true)?.standardOutput ?? Data()
+                }
+                try? FileManager.default.createDirectory(atPath: online, withIntermediateDirectories: true)
+                _ = tar(["-xzf", "-", "-C", online], (session["archive"] as? String).flatMap { Data(base64Encoded: $0) })
+                _ = try? BoardConfigSuggestionsTests.git(["add", "notes.md"], at: online)
+                _ = try? BoardConfigSuggestionsTests.git(["commit", "--quiet", "-m", "Work done online"], at: online)
+                try? Data("done online\n".utf8).write(to: URL(fileURLWithPath: online + "/result.md"))
+                session["transcript"] = "{\"turn\":1}\n{\"turn\":2}\n"
+                session["archive"] = tar(["-czf", "-", "-C", online, "."], nil).base64EncodedString()
+            }
+            // Nirux quit while bringing it back: the row says so.
+            task.cloudTask?.returning = true
+            XCTAssertEqual(shell.cloudLine(task)?.text, "Coming back · interrupted")
+            XCTAssertEqual(shell.cloudLine(task)?.action, "Resume Here")
+            cloud.loseSessionOnce = true
+            shell.resumeHere(task)
+            harness.waitUntil("the lost answer") { shell.cloudMoves[task.id] == nil }
+            XCTAssertEqual(shell.cloudLine(task)?.headline, "Couldn’t come back")
+            XCTAssertEqual(shell.cloudLine(task)?.action, "Retry")
+            XCTAssertEqual(task.columns.first?.cloudOverlay?.actionButton.title, "Retry")
+            XCTAssertEqual(try git(["rev-parse", "HEAD"]), head, "nothing changed here")
+
+            harness.restartedAgent = worker.command(named: "claude")
+            shell.resumeHere(task)
+            harness.waitUntil("the task back") { task.cloudTask == nil }
+            XCTAssertEqual(try git(["log", "-1", "--format=%s"]), "Work done online\n")
+            XCTAssertEqual(try git(["status", "--porcelain"]), "?? .claude-handover.md\n?? result.md\n", "untracked as it was")
+            XCTAssertEqual(try String(contentsOfFile: task.cwd + "/.env", encoding: .utf8), "TOKEN=1\n")
+            XCTAssertEqual(try String(contentsOf: transcript, encoding: .utf8), "{\"turn\":1}\n{\"turn\":2}\n")
+            XCTAssertNil(task.columns.first?.cloudOverlay)
+            harness.waitUntil("the snapshot released") { (try? git(["for-each-ref", "refs/nirux"])) == "" }
+        }
+    }
+
+    /// Under the cover, no key reaches the terminal that sent the task: its
+    /// shell would start a second copy of the agent.
+    func testTheCoverKeepsKeysFromTheSendersTerminal() throws {
+        try withClaudeTask { harness, task, _, _, _ in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            harness.restartedAgent = standIn.command(named: "stand-in")
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            let column = try XCTUnwrap(task.columns.first)
+            harness.waitUntil("a reader in the sender's terminal") {
+                column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "stand-in"
+            }
+            harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }), column: 0)
+            harness.shell.updateSidebar()
+            XCTAssertNotNil(column.cloudOverlay)
+            try harness.withApp {
+                harness.press("x", keyCode: 0x07, [])
+                RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                XCTAssertEqual(standIn.input, "", "the cover took it")
+                column.showCloud(nil, onAction: {}, onOpenPage: {})
+                harness.press("y", keyCode: 0x10, [])
+                harness.waitUntil("a key once the cover is down") { standIn.input == "y" }
+            }
         }
     }
 
@@ -313,6 +422,8 @@ private final class FakeCloud {
     var requestedIDs: [String] = []
     /// The server takes the import, and its answer is lost.
     var loseAnswers = false
+    /// The next conversation sent back is lost on the way.
+    var loseSessionOnce = false
     var holdsOn = false
     /// What Claude did online, before the session goes back.
     var handBack: ((inout [String: Any]) -> Void)?
@@ -359,6 +470,10 @@ private final class FakeCloud {
         }
         guard method == "GET", parts[2] == "session", let task = tasks[id], task.owner == "mac" else {
             return try reply(["error": "not the owner"], status: 409)
+        }
+        if loseSessionOnce {
+            loseSessionOnce = false
+            throw URLError(.networkConnectionLost)
         }
         return try reply(["session": task.session])
     }

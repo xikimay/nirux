@@ -16,10 +16,22 @@ extension NiruxShellView {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Open Nirux Cloud, once Settings › Nirux Cloud has a server.
+    /// Open Nirux Cloud, once Settings › Nirux Cloud has a server; Send
+    /// Task Online… or Resume Task Here for the task shown, as its row offers.
     func cloudPaletteActions() -> [PaletteAction] {
-        guard let server = Self.currentCloudServer() else { return [] }
-        return [
+        let held = activeWorkspace.flatMap { task in cloudOffer(for: task).map { (task, $0) } }
+        let move = held.map { task, offer in
+            let sending = if case .sendOnline = offer { true } else { false }
+            return PaletteAction(
+                icon: .symbol(sending ? "icloud.and.arrow.up" : "icloud.and.arrow.down"),
+                title: sending ? "Send Task Online…" : "Resume Task Here", subtitle: task.title, shortcut: nil
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                sending ? sendOnline(task) : resumeHere(task)
+            }
+        }
+        guard let server = Self.currentCloudServer() else { return move.map { [$0] } ?? [] }
+        return (move.map { [$0] } ?? []) + [
             PaletteAction(
                 icon: .symbol("cloud"), title: "Open Nirux Cloud", subtitle: CloudSettingsPane.name(server), shortcut: nil
             ) { [weak self] in

@@ -90,6 +90,8 @@ final class ColumnState {
     /// The user asked the column to resume its agent (its notice).
     var onResumeDeferredAgent: (() -> Void)?
     var deferredAgentOverlay: ShellExitedOverlay?
+    /// Over the terminal while Nirux Cloud holds its task (ColumnState+Cloud.swift).
+    var cloudOverlay: CloudTaskOverlay?
 
     /// Terminal title from OSC 0/2 (agent context, vim filename, etc.)
     var terminalTitle: String? {
@@ -260,6 +262,7 @@ final class ColumnState {
             shellExitedOverlay?.frame = terminal.frame
             agentExitOverlay?.frame = terminal.frame
             deferredAgentOverlay?.frame = terminal.frame
+            cloudOverlay?.frame = terminal.frame
         }
         roundTerminal()
         layoutFindBar()
@@ -425,7 +428,7 @@ final class ColumnState {
         pty = ptySession
 
         // File drop → paste escaped path(s) into PTY, once one runs.
-        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true }
+        dropView.acceptsFileDrops = { [weak self] in self?.isAwaitingResume != true && self?.cloudOverlay == nil }
         dropView.onFileDrop = { [weak ptySession] urls in
             let paths = urls.map { Self.shellEscape($0.path) }.joined(separator: " ")
             if let data = paths.data(using: .utf8) {

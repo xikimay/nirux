@@ -140,6 +140,11 @@ extension WorkspaceInfo {
             if case .needsYou = waitingTask { return row(.needsYou, waitingTask.line, .needsYou) }
             return row(.blocked, waitingTask.line, .neutral)
         }
+        if let cloud {
+            return SidebarRowSummary(
+                mark: cloud.mark, status: SidebarStatusLine(text: cloud.text, tone: cloud.tone, detail: cloud.explanation), trailing: age
+            )
+        }
         let step = agentStep
         if case .needsYou(let waiting, let words, let isHandedOff)? = step {
             let problem = prInfo?.problem

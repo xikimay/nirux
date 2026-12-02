@@ -384,6 +384,9 @@ struct WorkspaceInfo: Hashable {
     var frontPill: String?
     /// Its context and its week's spend (`UsageMonitor`).
     var usage: SidebarTaskUsage?
+    /// Where it stands while Nirux Cloud holds it, or it moves: said before
+    /// anything else.
+    var cloud: SidebarCloudLine?
     /// Its line sits in a feature of the day plan (SidebarView+Plan).
     var inFeature = false
     /// Its steps in the day plan, in order.
@@ -504,6 +507,8 @@ enum SidebarHitRegion {
     case contextOffer(workspaceIndex: Int, columnIndex: Int, offer: ContextOffer, choice: ContextOffer.Choice)
     /// Continue, Fresh start or Close… under a task past its budget.
     case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
+    /// Resume Here (or Retry…) under a task Nirux Cloud holds.
+    case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -611,6 +616,12 @@ enum SidebarHoverTarget: Hashable {
         "context-offer|\(workspaceIndex)|\(columnIndex)|\(offer.lastResponseAt)|\(choice.rawValue)"
     }
 
+    /// Key of a Nirux Cloud button: its task and action, wherever its row
+    /// moves; another action (Retry after Resume Here) arms again.
+    static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
+        "cloud|\(offer.workspaceID)|\(offer.action)"
+    }
+
     /// Key of a budget choice's button: its task and budget, wherever its
     /// row moves; another task's at that place arms again.
     static func budgetChoiceButtonKey(offer: SidebarBudgetOffer, choice: BudgetChoice) -> String {
@@ -685,6 +696,37 @@ struct SidebarNavigation: Hashable {
     var boardTip: String {
         boardAvailable ? "Board (\(NiruxShortcuts.board.chord.display))" : "Open a task to show its space’s Board"
     }
+}
+
+/// Where a task Nirux Cloud holds, or that moves, stands
+/// (NiruxShellView+CloudHandoff): its row says it before anything else, and
+/// its worker's terminal says it whole (`CloudTaskOverlay`).
+struct SidebarCloudLine: Hashable {
+    let mark: SidebarRowMark
+    /// "nirux.example.com": where the task runs, or goes.
+    let place: String
+    /// "On Nirux Cloud", "Coming back"…
+    let headline: String
+    /// What its agent does there, the step a move is at, or why it failed.
+    var detail: String?
+    var tone: SidebarStatusLine.Tone = .neutral
+    /// What a click does (Resume Here, Retry, Recheck, Restart Claude); nil
+    /// while it moves.
+    var action: String?
+    /// What the line can't hold.
+    var explanation: String?
+
+    /// "On Nirux Cloud · working".
+    var text: String { [headline, detail].compactMap { $0 }.joined(separator: " · ") }
+}
+
+/// The button under the row of a task Nirux Cloud holds (`SidebarCardAction.cloud`).
+struct SidebarCloudOffer: Hashable {
+    let workspaceID: String
+    /// Resume Here, Retry, Recheck, Restart Claude.
+    let action: String
+    /// "on nirux.example.com", beside it.
+    let place: String
 }
 
 /// A task past its space's budget, as its card offers it

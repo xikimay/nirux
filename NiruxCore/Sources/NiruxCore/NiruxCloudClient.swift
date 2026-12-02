@@ -187,6 +187,53 @@ public struct NiruxCloudClient: Sendable {
     public static let network = transport(over: URLSession(configuration: stateless))
 }
 
+extension NiruxCloud {
+    /// "nirux.example.com": the address without its scheme.
+    public static func name(_ server: URL) -> String {
+        String(server.absoluteString.dropFirst((server.scheme?.count ?? 0) + 3))
+    }
+
+    /// What `error`, from a request to `server`, means, and what to check.
+    public static func diagnosis(of error: Error, server: URL) -> String {
+        let name = name(server)
+        if let failure = error as? NiruxCloudClient.Failure {
+            switch failure {
+            case .signInAsked:
+                return "Cloudflare Access asked for a sign-in instead of taking the service token. Check the Client ID and the "
+                    + "Client Secret (Cloudflare shows a secret only once: make a new token if in doubt), and that \(name)’s Access "
+                    + "application has a policy with the Service Auth action that includes this token."
+            case .refused:
+                return "Cloudflare Access refused the service token: it may have expired or been revoked (Zero Trust › Access › "
+                    + "Service credentials), or a policy of \(name)’s Access application blocks it."
+            case .answered(let status, nil) where status == 404:
+                return "\(name) has no nirux-cloud API at this address (it answered 404): use the hostname your Cloudflare Tunnel "
+                    + "sends to the server’s api service."
+            case .answered(let status, _) where [502, 503, 504].contains(status) || (520...530).contains(status):
+                return "Cloudflare reached no server behind \(name) (HTTP \(status)): the tunnel or the server is down. On the "
+                    + "server, check that its containers run (docker compose ps)."
+            case .unreadable, .notHTTP:
+                return "\(name) answered, but not as a nirux-cloud server: check the address. " + (failure.errorDescription ?? "")
+            case .answered:
+                return failure.errorDescription ?? ""
+            }
+        }
+        guard let url = error as? URLError else { return error.localizedDescription }
+        switch url.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            return "No server answers to \(server.host ?? name): check the address."
+        case .notConnectedToInternet:
+            return "This Mac is offline."
+        case .cannotConnectToHost, .timedOut, .networkConnectionLost:
+            return "\(name) didn’t answer: check the address and the network, and that the server runs."
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot, .clientCertificateRejected:
+            return "The secure connection to \(name) failed: \(url.localizedDescription)"
+        default:
+            return url.localizedDescription
+        }
+    }
+}
+
 private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
