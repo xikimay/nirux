@@ -80,8 +80,8 @@ public struct FirstRunScan: Equatable, Sendable {
 
     /// The scan of `home`. `installedAgents` and `runningAgents` come from
     /// the caller, which knows where a terminal finds the CLIs. Reads the
-    /// edges of each recent transcript (a few hundred milliseconds for a
-    /// hundred): call it off the main thread.
+    /// edges of each recent transcript, usually a few kilobytes and at most
+    /// `headLimit` from its start: call it off the main thread.
     public static func reading(
         home: String, now: Date = Date(), installedAgents: [Agent] = [], runningAgents: Int = 0
     ) -> FirstRunScan {
@@ -121,21 +121,25 @@ extension FirstRunScan {
 
     /// The bytes read from each end of a transcript for its titles.
     static let edgeBytes = 64 * 1024
-    /// How far into a transcript its first line naming a folder may start:
-    /// a first prompt holding an image is megabytes long.
+    /// Where a transcript's line naming its folder must end: a first prompt
+    /// holding images is megabytes long. A conversation whose line ends
+    /// past this isn't listed.
     static let headLimit = 16 * 1024 * 1024
 
     /// `~/.claude/projects/<folder>/<session>.jsonl`, changed since `since`.
     static func claudeConversations(home: String, since: Date) -> [Found] {
         let projects = home + "/.claude/projects"
         return recentFiles(in: subfolders(of: projects), since: since, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
-            guard let first = firstJSONLine(of: path, containing: "\"cwd\"", where: { $0["cwd"] is String }),
+            // A resumed conversation's file starts with lines copied from
+            // the one it resumed, which keep that one's `sessionId`: its
+            // own lines say how it runs.
+            let sessionID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let named = "\"cwd\""
+            guard let first = firstJSONLine(of: path, containing: named, where: { $0["cwd"] is String && $0["sessionId"] as? String == sessionID })
+                    ?? firstJSONLine(of: path, containing: named, where: { $0["cwd"] is String }),
                   let folder = first["cwd"] as? String, first["isSidechain"] as? Bool != true,
                   (first["entrypoint"] as? String)?.hasPrefix("sdk-") != true
             else { return nil }
-            // A resumed conversation's file starts with lines copied from
-            // the one it resumed, which keep that one's `sessionId`.
-            let sessionID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
             let lines = [false, true].flatMap { jsonLines(read(path, fromEnd: $0), containing: "-title\"") }
             let title = lines.compactMap { $0["customTitle"] as? String }.last ?? lines.compactMap { $0["aiTitle"] as? String }.last
             return Found(
@@ -164,11 +168,19 @@ extension FirstRunScan {
             guard let meta = firstJSONLine(of: path, containing: "\"session_meta\"", where: { $0["type"] as? String == "session_meta" }),
                   let payload = meta["payload"] as? [String: Any],
                   let folder = payload["cwd"] as? String, let sessionID = payload["id"] as? String,
-                  ["cli", "vscode"].contains(payload["source"] as? String)
+                  isInteractive(codexSource: payload["source"])
             else { return nil }
             let branch = (payload["git"] as? [String: Any])?["branch"] as? String
             return Found(agent: .codex, sessionID: sessionID, path: path, folder: folder, branch: branch, title: nil, modified: modified)
         }
+    }
+
+    /// Codex reads a missing source as an editor's; `exec`, `mcp` and
+    /// objects (`{"subagent": …}`) are scripted.
+    static func isInteractive(codexSource source: Any?) -> Bool {
+        guard let source else { return true }
+        guard let name = source as? String else { return false }
+        return !["exec", "mcp"].contains(name)
     }
 
     static func subfolders(of folder: String) -> [String] {
@@ -287,13 +299,14 @@ struct RepositoryLocator {
     /// A linked worktree's `.git` file names its folder in the main
     /// repository's `.git/worktrees`, whose `commondir` leads back to
     /// that `.git`. Without one (a submodule, a separate git dir), the
-    /// checkout is its own main one. Nil for a bare repository.
+    /// checkout is its own main one. Nil when its git dir is gone (a moved
+    /// repository, a removed submodule) and for a bare repository.
     func mainCheckout(linkedBy dotGitFile: String) -> String? {
         guard let text = try? String(contentsOfFile: dotGitFile, encoding: .utf8),
               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") })
         else { return nil }
         let checkout = (dotGitFile as NSString).deletingLastPathComponent
-        let gitDir = resolve(line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces), from: checkout)
+        let gitDir = resolve(line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines), from: checkout)
         guard isDirectory(gitDir) else { return nil }
         guard let common = try? String(contentsOfFile: gitDir + "/commondir", encoding: .utf8) else { return checkout }
         let commonDir = resolve(common.trimmingCharacters(in: .whitespacesAndNewlines), from: gitDir)

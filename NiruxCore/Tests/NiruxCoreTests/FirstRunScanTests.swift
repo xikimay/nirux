@@ -49,14 +49,16 @@ struct FirstRunScanTests {
             try write(".claude/projects/-code/\(id).jsonl", text, daysAgo: daysAgo)
         }
 
-        func codex(_ id: String, cwd: String, source: Any = "cli", branch: String? = nil, daysAgo: Double) throws {
+        func codex(_ id: String, cwd: String, source: Any? = "cli", branch: String? = nil, daysAgo: Double) throws {
             let day = DateFormatter()
             day.calendar = Calendar(identifier: .gregorian)
             day.locale = Locale(identifier: "en_US_POSIX")
             day.dateFormat = "yyyy/MM/dd"
             let date = now.addingTimeInterval(-daysAgo * 86400)
             let git: [String: Any] = branch.map { ["branch": $0] } ?? [:]
-            let meta = json(["type": "session_meta", "payload": ["id": id, "cwd": cwd, "source": source, "git": git]])
+            var payload: [String: Any] = ["id": id, "cwd": cwd, "git": git]
+            payload["source"] = source
+            let meta = json(["type": "session_meta", "payload": payload])
             try write(".codex/sessions/\(day.string(from: date))/rollout-\(id).jsonl", meta, daysAgo: daysAgo)
         }
 
@@ -115,10 +117,26 @@ struct FirstRunScanTests {
         try home.codex("mcp", cwd: home.path + "/notes", source: "mcp", daysAgo: 0)
         try home.codex("review", cwd: home.path + "/notes", source: ["subagent": "review"], daysAgo: 0)
         try home.codex("vscode", cwd: home.path + "/notes", source: "vscode", daysAgo: 0.1)
+        try home.codex("no-source", cwd: home.path + "/notes", source: nil, daysAgo: 0.2)
         try home.codex("old-codex", cwd: home.path + "/notes", daysAgo: 8)
         try home.write(".claude/projects/-code/no-folder.jsonl", home.json(["type": "summary"]))
 
-        #expect(home.scan().conversations.map(\.sessionID) == ["vscode", "recent"])
+        #expect(home.scan().conversations.map(\.sessionID) == ["vscode", "no-source", "recent"])
+    }
+
+    @Test func aResumedConversationRunsAsItsOwnLinesSay() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        let folder = home.path + "/code/app"
+        let copied = ["type": "user", "cwd": folder, "sessionId": "earlier", "entrypoint": "cli", "gitBranch": "old"]
+        try home.write(".claude/projects/-code/scripted.jsonl", home.json(copied)
+            + home.json(["type": "user", "cwd": folder, "sessionId": "scripted", "entrypoint": "sdk-cli"]))
+        try home.write(".claude/projects/-code/typed.jsonl", home.json(copied.merging(["entrypoint": "sdk-cli"]) { $1 })
+            + home.json(["type": "user", "cwd": folder, "sessionId": "typed", "entrypoint": "cli", "gitBranch": "new"]))
+
+        let scan = home.scan()
+        #expect(scan.conversations.map(\.sessionID) == ["typed"])
+        #expect(scan.conversations.map(\.branch) == ["new"])
     }
 
     @Test func readsTheLatestTitleFromALongTranscript() throws {
