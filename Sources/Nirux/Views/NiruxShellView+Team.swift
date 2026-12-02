@@ -35,6 +35,7 @@ extension NiruxShellView {
         }
         refreshSpaceSettingsLead()
         updateSidebar()
+        updateMergeQueueStatusBar()
     }
 
     private func keepsTeamForItsQueue(spaceID: String) -> Bool {

@@ -184,6 +184,27 @@ final class MergeQueueShellTests: XCTestCase {
         XCTAssertFalse(shell.statusBar.hasContent)
     }
 
+    /// The team doesn't go off under a running queue, and takes the notice of one that ended: its click would find no
+    /// Board.
+    @MainActor
+    func testTheTeamSwitchWaitsForTheQueueAndTakesItsNotice() throws {
+        let shell = makeShell(FakeQueueClient(world: readyWorld(), isDryRun: true))
+        let space = shell.workspaceStore.createProfile(named: "Widgets")
+        shell.addWorkspace(title: "Lead", cwd: NSTemporaryDirectory(), profileID: space.id, isLead: true)
+        let queue = start(shell, projectID: space.id)
+        shell.setTeam(false, spaceID: space.id)
+        XCTAssertTrue(shell.hasTeam(inSpace: space.id))
+        XCTAssertNotNil(shell.leadWorkspace(inSpace: space.id), "refused before its Lead closes")
+        XCTAssertTrue(queue.isRunning)
+
+        queue.stop()
+        XCTAssertNotNil(shell.statusBar.queueNotice)
+        shell.setTeam(false, spaceID: space.id)
+        XCTAssertNil(shell.leadWorkspace(inSpace: space.id))
+        XCTAssertFalse(shell.hasTeam(inSpace: space.id))
+        XCTAssertNil(shell.statusBar.queueNotice)
+    }
+
     /// The sheet's Start finds its settings among several repositories'
     /// (schema 2) and starts that repository's queue only.
     @MainActor
