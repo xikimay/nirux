@@ -40,15 +40,19 @@ struct FirstRunScanTests {
             String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self) + "\n"
         }
 
-        /// A Claude Code transcript: a snapshot line, then a prompt in `cwd`.
+        /// A Claude Code transcript: a snapshot line, then a prompt in `cwd`
+        /// copied from the conversation it resumed.
         func claude(_ id: String, cwd: String, extra: [String: Any] = [:], lines: [[String: Any]] = [], daysAgo: Double) throws {
-            let prompt = ["type": "user", "cwd": cwd, "sessionId": id, "isSidechain": false, "entrypoint": "cli"].merging(extra) { $1 }
+            let prompt = ["type": "user", "cwd": cwd, "sessionId": "resumed-\(id)", "isSidechain": false, "entrypoint": "cli"]
+                .merging(extra) { $1 }
             let text = json(["type": "file-history-snapshot"]) + json(prompt) + lines.map(json).joined()
             try write(".claude/projects/-code/\(id).jsonl", text, daysAgo: daysAgo)
         }
 
-        func codex(_ id: String, cwd: String, source: String = "cli", branch: String? = nil, daysAgo: Double) throws {
+        func codex(_ id: String, cwd: String, source: Any = "cli", branch: String? = nil, daysAgo: Double) throws {
             let day = DateFormatter()
+            day.calendar = Calendar(identifier: .gregorian)
+            day.locale = Locale(identifier: "en_US_POSIX")
             day.dateFormat = "yyyy/MM/dd"
             let date = now.addingTimeInterval(-daysAgo * 86400)
             let git: [String: Any] = branch.map { ["branch": $0] } ?? [:]
@@ -105,12 +109,16 @@ struct FirstRunScanTests {
         try home.claude("recent", cwd: home.path + "/notes", daysAgo: 6.5)
         try home.claude("old", cwd: home.path + "/notes", daysAgo: 7.5)
         try home.claude("print-mode", cwd: home.path + "/notes", extra: ["entrypoint": "sdk-cli"], daysAgo: 0)
+        try home.claude("agent-sdk", cwd: home.path + "/notes", extra: ["entrypoint": "sdk-ts"], daysAgo: 0)
         try home.claude("subagent", cwd: home.path + "/notes", extra: ["isSidechain": true], daysAgo: 0)
         try home.codex("exec", cwd: home.path + "/notes", source: "exec", daysAgo: 0)
+        try home.codex("mcp", cwd: home.path + "/notes", source: "mcp", daysAgo: 0)
+        try home.codex("review", cwd: home.path + "/notes", source: ["subagent": "review"], daysAgo: 0)
+        try home.codex("vscode", cwd: home.path + "/notes", source: "vscode", daysAgo: 0.1)
         try home.codex("old-codex", cwd: home.path + "/notes", daysAgo: 8)
         try home.write(".claude/projects/-code/no-folder.jsonl", home.json(["type": "summary"]))
 
-        #expect(home.scan().conversations.map(\.sessionID) == ["recent"])
+        #expect(home.scan().conversations.map(\.sessionID) == ["vscode", "recent"])
     }
 
     @Test func readsTheLatestTitleFromALongTranscript() throws {
@@ -126,6 +134,30 @@ struct FirstRunScanTests {
         try handle.close()
 
         #expect(home.scan().conversations.first?.title == "Renamed")
+    }
+
+    @Test func findsTheFolderPastAFirstPromptLongerThanARead() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        let image = String(repeating: "A", count: 300_000)
+        try home.claude("pasted", cwd: home.path + "/notes", extra: ["message": ["content": image]], daysAgo: 0)
+        try home.codex("big-meta", cwd: home.path + "/notes", source: "cli", daysAgo: 0)
+        let rollout = try #require(FileManager.default.enumerator(atPath: home.path + "/.codex/sessions")?.allObjects
+            .compactMap { $0 as? String }.first { $0.hasSuffix(".jsonl") })
+        let meta = home.json(["type": "session_meta", "payload": ["id": "big-meta", "cwd": home.path + "/notes", "source": "cli", "base_instructions": image]])
+        try home.write(".codex/sessions/" + rollout, meta)
+
+        #expect(Set(home.scan().conversations.map(\.sessionID)) == ["pasted", "big-meta"])
+    }
+
+    @Test func aWorktreeWhoseRepositoryMovedHasNone() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.folder("code/orphan")
+        try home.write("code/orphan/.git", "gitdir: /nowhere/.git/worktrees/orphan\n")
+        try home.claude("orphan", cwd: home.path + "/code/orphan", daysAgo: 0)
+
+        #expect(home.scan().conversations.map(\.repository) == [nil])
     }
 
     @Test func aHomeWithoutAgentsFindsNothing() throws {

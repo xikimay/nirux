@@ -10,7 +10,8 @@ public struct FirstRunScan: Equatable, Sendable {
     }
 
     /// A conversation the user had with an agent, kept on disk. Scripted
-    /// runs (`claude -p`, `codex exec`) and subagents aren't listed.
+    /// runs (`claude -p`, the Agent SDK, `codex exec`, Codex as an MCP
+    /// server) and subagents aren't listed.
     public struct Conversation: Equatable, Sendable {
         public var agent: Agent
         public var sessionID: String
@@ -23,7 +24,10 @@ public struct FirstRunScan: Equatable, Sendable {
         /// The main checkout of the repository the folder is in, or was in
         /// (`RepositoryLocator`). Never the home folder.
         public var repository: String?
-        /// Claude Code's title: the one the user gave, else its own.
+        /// Claude Code's title: the one the user gave, else its own, as the
+        /// latest found at either end of the transcript. Claude Code writes
+        /// its titles again as a conversation goes on (none of 98 real
+        /// transcripts had another in the middle).
         public var title: String?
         public var lastActivity: Date
 
@@ -75,8 +79,9 @@ public struct FirstRunScan: Equatable, Sendable {
     public static let recentWindow: TimeInterval = 7 * 24 * 3600
 
     /// The scan of `home`. `installedAgents` and `runningAgents` come from
-    /// the caller, which knows where a terminal finds the CLIs. Reads a few
-    /// hundred kilobytes per recent transcript: call it off the main thread.
+    /// the caller, which knows where a terminal finds the CLIs. Reads the
+    /// edges of each recent transcript (a few hundred milliseconds for a
+    /// hundred): call it off the main thread.
     public static func reading(
         home: String, now: Date = Date(), installedAgents: [Agent] = [], runningAgents: Int = 0
     ) -> FirstRunScan {
@@ -114,22 +119,24 @@ extension FirstRunScan {
         var modified: Date
     }
 
-    /// The bytes read from each end of a transcript: its first lines hold
-    /// the folder, its last ones the latest title.
+    /// The bytes read from each end of a transcript for its titles.
     static let edgeBytes = 64 * 1024
+    /// How far into a transcript its first line naming a folder may start:
+    /// a first prompt holding an image is megabytes long.
+    static let headLimit = 16 * 1024 * 1024
 
     /// `~/.claude/projects/<folder>/<session>.jsonl`, changed since `since`.
     static func claudeConversations(home: String, since: Date) -> [Found] {
         let projects = home + "/.claude/projects"
         return recentFiles(in: subfolders(of: projects), since: since, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
-            let head = read(path, fromEnd: false)
-            guard let first = jsonLines(head, containing: "\"cwd\"").first(where: { $0["cwd"] is String }),
-                  let folder = first["cwd"] as? String,
-                  first["isSidechain"] as? Bool != true, first["entrypoint"] as? String != "sdk-cli"
+            guard let first = firstJSONLine(of: path, containing: "\"cwd\"", where: { $0["cwd"] is String }),
+                  let folder = first["cwd"] as? String, first["isSidechain"] as? Bool != true,
+                  (first["entrypoint"] as? String)?.hasPrefix("sdk-") != true
             else { return nil }
-            let fileID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            let sessionID = first["sessionId"] as? String ?? fileID
-            let lines = Array(jsonLines(head, containing: "-title\"")) + Array(jsonLines(read(path, fromEnd: true), containing: "-title\""))
+            // A resumed conversation's file starts with lines copied from
+            // the one it resumed, which keep that one's `sessionId`.
+            let sessionID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let lines = [false, true].flatMap { jsonLines(read(path, fromEnd: $0), containing: "-title\"") }
             let title = lines.compactMap { $0["customTitle"] as? String }.last ?? lines.compactMap { $0["aiTitle"] as? String }.last
             return Found(
                 agent: .claude, sessionID: sessionID, path: path, folder: folder,
@@ -139,10 +146,10 @@ extension FirstRunScan {
     }
 
     /// `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` changed since `since`;
-    /// the first line holds the session. A day either side of the window,
-    /// whatever time zone named the folders.
+    /// the first line holds the session. Gregorian dates, a day either side
+    /// of the window, whatever time zone named the folders.
     static func codexConversations(home: String, since: Date, now: Date) -> [Found] {
-        let calendar = Calendar.current
+        let calendar = Calendar(identifier: .gregorian)
         var days: [String] = []
         var day = calendar.startOfDay(for: since.addingTimeInterval(-86400))
         while day <= now.addingTimeInterval(86400) {
@@ -154,10 +161,10 @@ extension FirstRunScan {
             day = next
         }
         return recentFiles(in: days, since: since, named: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }).compactMap { path, modified in
-            guard let meta = jsonLines(read(path, fromEnd: false), containing: "\"session_meta\"").first(where: { $0["type"] as? String == "session_meta" }),
+            guard let meta = firstJSONLine(of: path, containing: "\"session_meta\"", where: { $0["type"] as? String == "session_meta" }),
                   let payload = meta["payload"] as? [String: Any],
                   let folder = payload["cwd"] as? String, let sessionID = payload["id"] as? String,
-                  payload["source"] as? String != "exec"
+                  ["cli", "vscode"].contains(payload["source"] as? String)
             else { return nil }
             let branch = (payload["git"] as? [String: Any])?["branch"] as? String
             return Found(agent: .codex, sessionID: sessionID, path: path, folder: folder, branch: branch, title: nil, modified: modified)
@@ -193,6 +200,29 @@ extension FirstRunScan {
             try? handle.seek(toOffset: size - UInt64(edgeBytes))
         }
         return (try? handle.read(upToCount: edgeBytes)) ?? Data()
+    }
+
+    /// The first whole line of the file holding `needle` that parses to an
+    /// object `accept` takes, within `headLimit` bytes.
+    static func firstJSONLine(of path: String, containing needle: String, where accept: ([String: Any]) -> Bool) -> [String: Any]? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let marker = Data(needle.utf8)
+        var pending = Data()
+        var consumed = 0
+        while consumed < headLimit {
+            let chunk = (try? handle.read(upToCount: edgeBytes)) ?? Data()
+            consumed += chunk.count
+            pending.append(chunk)
+            guard chunk.isEmpty || chunk.contains(UInt8(ascii: "\n")) else { continue }
+            var lines = pending.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+            if !chunk.isEmpty { pending = Data(lines.removeLast()) }
+            for line in lines where line.range(of: marker) != nil {
+                if let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], accept(object) { return object }
+            }
+            if chunk.isEmpty { return nil }
+        }
+        return nil
     }
 
     /// The whole lines of `data` holding `needle`, as JSON objects, parsed
@@ -264,6 +294,7 @@ struct RepositoryLocator {
         else { return nil }
         let checkout = (dotGitFile as NSString).deletingLastPathComponent
         let gitDir = resolve(line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces), from: checkout)
+        guard isDirectory(gitDir) else { return nil }
         guard let common = try? String(contentsOfFile: gitDir + "/commondir", encoding: .utf8) else { return checkout }
         let commonDir = resolve(common.trimmingCharacters(in: .whitespacesAndNewlines), from: gitDir)
         guard (commonDir as NSString).lastPathComponent == ".git" else { return nil }
