@@ -1,0 +1,137 @@
+import Foundation
+import NiruxCore
+import Testing
+
+struct FirstRunScanTests {
+    /// A home with a repository, one of its worktrees, a folder outside any
+    /// repository, and the home itself under git (dotfiles).
+    private struct Home {
+        let path: String
+        let now = Date()
+
+        init() throws {
+            path = FileManager.default.temporaryDirectory.appendingPathComponent("first-run-\(UUID().uuidString)").path
+            try folder(".git")
+            try folder("code/app/.git/worktrees/app-feature")
+            try folder("code/app/.git/worktrees/gone")
+            try folder("code/app/src")
+            try folder("code/app-feature")
+            try folder("notes")
+            try write("code/app-feature/.git", "gitdir: ../app/.git/worktrees/app-feature\n")
+            try write("code/app/.git/worktrees/app-feature/commondir", "../..\n")
+            try write("code/app/.git/worktrees/app-feature/gitdir", path + "/code/app-feature/.git\n")
+            try write("code/app/.git/worktrees/gone/gitdir", path + "/code/app-gone/.git\n")
+        }
+
+        func folder(_ relative: String) throws {
+            try FileManager.default.createDirectory(atPath: path + "/" + relative, withIntermediateDirectories: true)
+        }
+
+        func write(_ relative: String, _ text: String, daysAgo: Double = 0) throws {
+            let file = path + "/" + relative
+            try folder((relative as NSString).deletingLastPathComponent)
+            try Data(text.utf8).write(to: URL(fileURLWithPath: file))
+            try FileManager.default.setAttributes(
+                [.modificationDate: now.addingTimeInterval(-daysAgo * 86400)], ofItemAtPath: file
+            )
+        }
+
+        func json(_ object: [String: Any]) -> String {
+            String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self) + "\n"
+        }
+
+        /// A Claude Code transcript: a snapshot line, then a prompt in `cwd`.
+        func claude(_ id: String, cwd: String, extra: [String: Any] = [:], lines: [[String: Any]] = [], daysAgo: Double) throws {
+            let prompt = ["type": "user", "cwd": cwd, "sessionId": id, "isSidechain": false, "entrypoint": "cli"].merging(extra) { $1 }
+            let text = json(["type": "file-history-snapshot"]) + json(prompt) + lines.map(json).joined()
+            try write(".claude/projects/-code/\(id).jsonl", text, daysAgo: daysAgo)
+        }
+
+        func codex(_ id: String, cwd: String, source: String = "cli", branch: String? = nil, daysAgo: Double) throws {
+            let day = DateFormatter()
+            day.dateFormat = "yyyy/MM/dd"
+            let date = now.addingTimeInterval(-daysAgo * 86400)
+            let git: [String: Any] = branch.map { ["branch": $0] } ?? [:]
+            let meta = json(["type": "session_meta", "payload": ["id": id, "cwd": cwd, "source": source, "git": git]])
+            try write(".codex/sessions/\(day.string(from: date))/rollout-\(id).jsonl", meta, daysAgo: daysAgo)
+        }
+
+        func scan() -> FirstRunScan { FirstRunScan.reading(home: path, now: now) }
+    }
+
+    @Test func listsRecentConversationsWithTheirRepository() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.claude("in-repo", cwd: home.path + "/code/app/src", lines: [
+            ["type": "ai-title", "aiTitle": "Fix the login"], ["type": "custom-title", "customTitle": "Login bug"],
+            ["type": "ai-title", "aiTitle": "Fix the login page"],
+        ], daysAgo: 0.1)
+        try home.claude("in-worktree", cwd: home.path + "/code/app-feature", lines: [["type": "ai-title", "aiTitle": "Feature"]], daysAgo: 0.2)
+        try home.claude("deleted-in-repo", cwd: home.path + "/code/app/deleted/inner", daysAgo: 0.3)
+        try home.claude("deleted-worktree", cwd: home.path + "/code/app.feat-login", extra: ["gitBranch": "feat/login"], daysAgo: 0.35)
+        try home.claude("deleted-elsewhere", cwd: home.path + "/code/app-gone", extra: ["gitBranch": "app-gone"], daysAgo: 0.4)
+        try home.claude("outside-git", cwd: home.path + "/notes", daysAgo: 0.5)
+        try home.codex("codex-1", cwd: home.path + "/code/app", branch: "main", daysAgo: 1.5)
+
+        let scan = home.scan()
+
+        #expect(scan.conversations.map(\.sessionID) == [
+            "in-repo", "in-worktree", "deleted-in-repo", "deleted-worktree", "deleted-elsewhere", "outside-git", "codex-1",
+        ])
+        let app = home.path + "/code/app"
+        #expect(scan.conversations.map(\.repository) == [app, app, app, app, nil, nil, app])
+        #expect(scan.conversations.map(\.folderExists) == [true, true, false, false, false, true, true])
+        #expect(scan.conversations.map(\.agent) == [.claude, .claude, .claude, .claude, .claude, .claude, .codex])
+        #expect(scan.conversations.map(\.branch) == [nil, nil, nil, "feat/login", "app-gone", nil, "main"])
+        #expect(scan.conversations[0].title == "Login bug", "the title the user gave wins over Claude's")
+        #expect(scan.conversations[1].title == "Feature")
+        #expect(scan.conversations[0].transcriptPath == home.path + "/.claude/projects/-code/in-repo.jsonl")
+        #expect(scan.repositories == [FirstRunScan.Repository(root: app, worktrees: [home.path + "/code/app-feature"])])
+    }
+
+    @Test func aSubmoduleIsItsOwnRepository() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.folder("code/app/.git/modules/lib")
+        try home.write("code/app/vendor/lib/.git", "gitdir: ../../.git/modules/lib\n")
+        try home.claude("in-submodule", cwd: home.path + "/code/app/vendor/lib", daysAgo: 0)
+
+        #expect(home.scan().conversations.map(\.repository) == [home.path + "/code/app/vendor/lib"])
+    }
+
+    @Test func leavesOutOldScriptedAndSubagentRuns() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.claude("recent", cwd: home.path + "/notes", daysAgo: 6.5)
+        try home.claude("old", cwd: home.path + "/notes", daysAgo: 7.5)
+        try home.claude("print-mode", cwd: home.path + "/notes", extra: ["entrypoint": "sdk-cli"], daysAgo: 0)
+        try home.claude("subagent", cwd: home.path + "/notes", extra: ["isSidechain": true], daysAgo: 0)
+        try home.codex("exec", cwd: home.path + "/notes", source: "exec", daysAgo: 0)
+        try home.codex("old-codex", cwd: home.path + "/notes", daysAgo: 8)
+        try home.write(".claude/projects/-code/no-folder.jsonl", home.json(["type": "summary"]))
+
+        #expect(home.scan().conversations.map(\.sessionID) == ["recent"])
+    }
+
+    @Test func readsTheLatestTitleFromALongTranscript() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        let filler = home.json(["type": "assistant", "message": String(repeating: "x", count: 1000)])
+        let lines = [["type": "custom-title", "customTitle": "First name"]]
+        try home.claude("long", cwd: home.path + "/notes", lines: lines, daysAgo: 0)
+        let path = home.path + "/.claude/projects/-code/long.jsonl"
+        let handle = try #require(FileHandle(forWritingAtPath: path))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((String(repeating: filler, count: 200) + home.json(["type": "custom-title", "customTitle": "Renamed"])).utf8))
+        try handle.close()
+
+        #expect(home.scan().conversations.first?.title == "Renamed")
+    }
+
+    @Test func aHomeWithoutAgentsFindsNothing() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        let scan = FirstRunScan.reading(home: home.path, installedAgents: [], runningAgents: 0)
+        #expect(scan == FirstRunScan(installedAgents: [], conversations: [], repositories: [], runningAgents: 0))
+    }
+}
