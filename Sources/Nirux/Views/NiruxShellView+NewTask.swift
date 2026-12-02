@@ -49,8 +49,8 @@ extension NiruxShellView {
             var readsBoard = true
             switch repository?.elsewhere {
             case .space(let other)?: infoSpaceID = other.id
-            case .newRepository(_, _, let joining)?:
-                infoSpaceID = joining?.id ?? spaceID
+            case .newRepository(_, let spaceName, let joining)?:
+                infoSpaceID = joining?.id ?? self?.emptySpace(named: spaceName)?.id ?? spaceID
                 readsBoard = false
             case nil: break
             }
@@ -59,7 +59,7 @@ extension NiruxShellView {
                 spaceID: infoSpaceID, folder: repository?.folder, anchors: anchors, readsBoard: readsBoard,
                 stateDirectory: stateDirectory
             ) { [weak panel] info in
-                panel?.update(repositoryKey: repository?.key, info: info)
+                panel?.update(repository: repository, info: info)
             }
         }
         panel.onStart = { [weak self, weak panel] request in
@@ -161,9 +161,9 @@ extension NiruxShellView {
     var hasAnchors: Bool { profiles.contains { $0.anchors.contains(where: \.isKnown) } }
 
     /// Once a task started, no other asks for its repository first (see
-    /// `isFirstTask`). Read and written only while no space has one.
+    /// `isFirstTask`), even once the spaces lose theirs.
     private func recordStartedTask() {
-        guard !hasAnchors, Persistence.load()?.settings?.startedTask != true else { return }
+        guard Persistence.load()?.settings?.startedTask != true else { return }
         _ = Persistence.updateSettings(liveLayout: persistedState()) { $0.startedTask = true }
     }
 
@@ -206,8 +206,12 @@ extension NiruxShellView {
         guard let new = request.newRepository, let spaceID = placeNewRepository(new) else { return request }
         var placed = request
         placed.projectID = spaceID
-        // A plan line is its space's: one opened elsewhere stays planned.
-        if spaceID != request.projectID { placed.planLine = nil }
+        // A plan line and a Lead are their space's: one opened elsewhere
+        // stays planned, and reports to no one.
+        if spaceID != request.projectID {
+            placed.planLine = nil
+            placed.reportsTo = nil
+        }
         return placed
     }
 

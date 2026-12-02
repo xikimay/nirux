@@ -667,6 +667,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let plain = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertEqual(plain.cwd, harness.repo)
             XCTAssertEqual(plain.profileID, space.id)
+            XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "even with repositories: a space that loses them doesn't ask")
         }
     }
 

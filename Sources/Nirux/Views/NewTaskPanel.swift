@@ -67,7 +67,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// Asks the shell to read the repository's info off the main thread,
-    /// then call `update(repositoryKey:info:)`.
+    /// then call `update(repository:info:)`.
     var onRepositorySelected: ((Repository?) -> Void)?
     /// Creates the task, then calls `finishStarting(_:)`.
     var onStart: ((NewTask.Request) -> Void)?
@@ -426,6 +426,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         self.repositories = repositories
         if !repositories.isEmpty { suggestion = nil }
         let previous = selectedRepositoryKey
+        let previousElsewhere = selectedRepository?.elsewhere
         let listed = allRepositories
         let isListed = { (candidate: String) in listed.contains { $0.key == candidate } }
         if subtaskParentID != nil, let parentKey = parentTask?.repositoryKey {
@@ -437,7 +438,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             selectedRepositoryKey = fallback.flatMap { isListed($0) ? $0 : nil } ?? repositories.first?.key
         }
         rebuildRepositoryPopup()
-        if selectedRepositoryKey != previous || info == nil { repositoryChanged() } else { refresh() }
+        // A picked repository a space took meanwhile: that space's info.
+        if selectedRepositoryKey != previous || selectedRepository?.elsewhere != previousElsewhere || info == nil {
+            repositoryChanged()
+        } else {
+            refresh()
+        }
     }
 
     /// The focused terminal's repository, once git has named it: offered
@@ -515,9 +521,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// The repository's info, read by the shell. Ignored when another
-    /// repository was selected since.
-    func update(repositoryKey: String?, info: ProjectInfo) {
-        guard panel != nil, repositoryKey == selectedRepositoryKey else { return }
+    /// repository was selected since, or another space chosen for it.
+    func update(repository: Repository?, info: ProjectInfo) {
+        guard panel != nil, repository?.key == selectedRepositoryKey, repository?.elsewhere == selectedRepository?.elsewhere
+        else { return }
         let previousTemplate = selectedTemplate?.name ?? pickedTemplateName
         self.info = info
         hideError()
