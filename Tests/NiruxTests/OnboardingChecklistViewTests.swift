@@ -257,6 +257,16 @@ extension OnboardingChecklistViewTests {
         XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "claude", arguments: ["claude", "-p", "name this"]))
         XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "codex", arguments: ["codex", "exec", "review"]))
         XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "node", arguments: ["node", "/srv/app.js"]))
+        XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "gemini", arguments: ["gemini"]), "an agent the screen doesn't name")
+
+        let codex = ["node", "/opt/homebrew/bin/codex"]
+        XCTAssertEqual(FirstRunScan.runningAgents(in: [
+            (3, "node", codex), (3, "codex", ["codex"]),
+            (5, "2.1.334", ["claude"]),
+            (-1, "claude", ["claude", "--input-format", "stream-json"]),
+            (-1, "codex", ["codex", "app-server"]),
+            (7, "claude", ["claude", "-p", "name this"])
+        ]), 2, "a wrapper and its agent are one; no terminal, no conversation")
     }
 
     func testTheFirstRunScreenMovesOnlyWithMotionAndEndsOnDeadlines() throws {
@@ -314,10 +324,31 @@ extension OnboardingChecklistViewTests {
         XCTAssertEqual(scans, 1, "once per launch")
 
         XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(hello.continueButton.keyEquivalent, "", "a second Return reaches the terminal")
         XCTAssertNil(shell.firstRunHello)
         XCTAssertNil(hello.superview, "gone at once without motion")
         XCTAssertEqual(shell.onboardingState, .pending, "Getting Started stays for what's left to set up")
         XCTAssertTrue(shell.isSidebarExpanded)
+    }
+
+    func testTheFirstRunScreenHoldsTheKeyboardUntilContinue() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        shell.sideEffects.afterCommit = { _, step in step() }
+        shell.sideEffects.firstRunScan = { _, _ in }
+        let window = NSWindow(contentRect: shell.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = shell
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "Continue shows at once without motion, with the keyboard")
+        shell.focusActiveTerminal(in: window)
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "nothing behind takes it back")
+
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        let terminal = try XCTUnwrap(shell.activeWorkspace?.columns.first?.terminalView)
+        XCTAssertTrue(window.firstResponder === terminal, "the terminal behind has it again")
     }
 
     func testTheFirstRunScreenFadesAwayOnItsDeadlineAndLetsClicksThrough() throws {

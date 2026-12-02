@@ -143,8 +143,8 @@ final class FirstRunHelloView: NSView {
         afterCommit(start + Double(rows.count) * Self.rowStep) { [weak self] in self?.showContinue() }
     }
 
-    /// Continue, after the rows or by its deadline. Rows still waiting stop
-    /// turning once motion is off.
+    /// Continue, after the rows or by its deadline, with the keyboard. Rows
+    /// still waiting stop turning if motion is off by then.
     func showContinue() {
         let animated = moves()
         if !animated {
@@ -152,6 +152,7 @@ final class FirstRunHelloView: NSView {
         }
         guard footer.isHidden else { return }
         footer.isHidden = false
+        if window?.firstResponder === self { window?.makeFirstResponder(continueButton) }
         if animated { Self.rise(footer, after: 0) }
     }
 
@@ -159,6 +160,7 @@ final class FirstRunHelloView: NSView {
     /// leaves the window on its deadline.
     func leave() {
         isLeaving = true
+        continueButton.keyEquivalent = ""
         guard moves(), let layer else { return removeFromSuperview() }
         layer.allowsGroupOpacity = false
         alphaValue = 0
@@ -267,13 +269,16 @@ final class FirstRunRow: NSView {
     private let name: NSTextField
     private let value = FirstRunHelloView.label("", font: Theme.Font.body, color: Theme.Color.textPrimary)
     private(set) var chips: [FirstRunChip] = []
+    /// The value and the chips, rising together when the scan answers.
+    let answerView: NSView = FlippedView()
     private var counter: Timer?
 
     init(_ kind: FirstRunHelloView.Row) {
         self.kind = kind
         name = FirstRunHelloView.label(kind.title, font: Theme.Font.body, color: Theme.Color.textSecondary)
         super.init(frame: .zero)
-        for view in [icon, name, value] as [NSView] { addSubview(view) }
+        for view in [icon, name, answerView] as [NSView] { addSubview(view) }
+        answerView.addSubview(value)
     }
 
     @available(*, unavailable)
@@ -303,7 +308,7 @@ final class FirstRunRow: NSView {
             found = !names.isEmpty
             guard found else { setValue("None yet", found: false); break }
             chips = Self.chips(for: names, in: bounds.width - name.frame.maxX - Theme.Space.md)
-            chips.forEach { addSubview($0) }
+            chips.forEach { answerView.addSubview($0) }
             value.stringValue = ""
         case .running:
             let count = scan.runningAgents
@@ -322,10 +327,7 @@ final class FirstRunRow: NSView {
         }
         icon.show(found ? .found : .empty, animated: animated)
         layOut()
-        guard animated else { return }
-        for (index, view) in ([value] + chips as [NSView]).enumerated() {
-            FirstRunHelloView.rise(view, after: Double(index) * 0.06, by: 4)
-        }
+        if animated { FirstRunHelloView.rise(answerView, after: 0, by: 4) }
     }
 
     static func conversations(_ count: Int) -> String { "\(count) in the last 7 days" }
@@ -382,6 +384,7 @@ final class FirstRunRow: NSView {
         let size = FirstRunStatusIcon.size
         icon.frame = NSRect(x: 0, y: ((bounds.height - size) / 2).rounded(), width: size, height: size)
         name.setFrameOrigin(NSPoint(x: size + Theme.Space.md, y: ((bounds.height - name.frame.height) / 2).rounded()))
+        answerView.frame = bounds
         value.sizeToFit()
         value.setFrameOrigin(NSPoint(x: bounds.width - value.frame.width, y: ((bounds.height - value.frame.height) / 2).rounded()))
         var x = bounds.width

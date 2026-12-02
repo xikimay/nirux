@@ -110,27 +110,41 @@ extension FirstRunScan {
         )
     }
 
-    /// This account's agent conversations running now, in any terminal.
+    /// A process as the running count reads it: its controlling terminal
+    /// (-1 for none), its name and its arguments.
+    typealias RunningProcess = (terminal: Int32, name: String, arguments: [String])
+
+    /// This account's agent conversations open now: the terminals an agent
+    /// runs in.
     nonisolated static func runningAgents() -> Int {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
         let table = ProcessSnapshot.readProcessTable { buffer, size in
             sysctl(&mib, u_int(mib.count), buffer, &size, nil, 0) == 0 ? 0 : errno
         }
-        let names = Set(CodingAgent.allCases.map(\.rawValue)).union(ProcessSnapshot.runtimeBinaries)
-        return table.filter { process in
+        return runningAgents(in: table.compactMap { process -> RunningProcess? in
             var process = process
+            guard process.kp_eproc.e_tdev != -1, Int32(process.kp_proc.p_stat) != SZOMB else { return nil }
             let name = withUnsafePointer(to: &process.kp_proc.p_comm) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) { String(cString: $0) }
             }
-            guard Int32(process.kp_proc.p_stat) != SZOMB, names.contains(name) else { return false }
-            return isInteractiveAgent(name: name, arguments: ProcessSnapshot.arguments(of: process.kp_proc.p_pid, maxArgs: 32))
-        }.count
+            return (process.kp_eproc.e_tdev, name, ProcessSnapshot.arguments(of: process.kp_proc.p_pid, maxArgs: 32))
+        })
     }
 
-    /// An agent CLI holding a conversation: not a scripted run (`claude -p`,
-    /// `codex exec`), and found under a runtime (`node …/codex`) too.
+    /// One per terminal holding a conversation: a runtime and the agent it
+    /// starts are one, an app's agent without a terminal (an SDK host, a
+    /// server) none.
+    nonisolated static func runningAgents(in processes: [RunningProcess]) -> Int {
+        Set(processes.filter { $0.terminal != -1 && isInteractiveAgent(name: $0.name, arguments: $0.arguments) }.map(\.terminal)).count
+    }
+
+    /// An agent the screen names, holding a conversation: not a scripted
+    /// run (`claude -p`, `codex exec`). Named by its arguments first, as
+    /// Nirux names a terminal's process: a native Claude Code's `p_comm` is
+    /// its version, a runtime's is `node`.
     nonisolated static func isInteractiveAgent(name: String, arguments: [String]) -> Bool {
-        guard let agent = CodingAgent(rawValue: ProcessSnapshot.execName(from: arguments) ?? name) else { return false }
-        return !agent.isHeadless(arguments)
+        guard let agent = Agent(rawValue: ProcessSnapshot.execName(from: arguments) ?? name),
+              let cli = CodingAgent(rawValue: agent.rawValue) else { return false }
+        return !cli.isHeadless(arguments)
     }
 }
