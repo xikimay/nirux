@@ -62,7 +62,7 @@ struct FirstRunScanTests {
             try write(".codex/sessions/\(day.string(from: date))/rollout-\(id).jsonl", meta, daysAgo: daysAgo)
         }
 
-        func scan() -> FirstRunScan { FirstRunScan.reading(home: path, now: now) }
+        func scan() -> FirstRunScan { FirstRunScan.reading(home: path, now: now, files: .default) }
     }
 
     @Test func listsRecentConversationsWithTheirRepository() throws {
@@ -181,7 +181,7 @@ struct FirstRunScanTests {
     @Test func aHomeWithoutAgentsFindsNothing() throws {
         let home = try Home()
         defer { try? FileManager.default.removeItem(atPath: home.path) }
-        let scan = FirstRunScan.reading(home: home.path, installedAgents: [], runningAgents: 0)
+        let scan = FirstRunScan.reading(home: home.path, now: Date(), files: .default, installedAgents: [], runningAgents: 0)
         #expect(scan == FirstRunScan(installedAgents: [], conversations: [], repositories: [], runningAgents: 0))
     }
 }

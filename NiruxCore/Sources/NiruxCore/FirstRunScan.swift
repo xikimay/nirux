@@ -78,16 +78,18 @@ public struct FirstRunScan: Equatable, Sendable {
     /// How far back a conversation counts as recent.
     public static let recentWindow: TimeInterval = 7 * 24 * 3600
 
-    /// The scan of `home`. `installedAgents` and `runningAgents` come from
-    /// the caller, which knows where a terminal finds the CLIs. Reads the
+    /// The scan of `home` through `files`, as of `now`. `installedAgents`
+    /// and `runningAgents` come from the caller, which knows where a
+    /// terminal finds the CLIs. Reads the
     /// edges of each recent transcript, usually a few kilobytes and at most
     /// `headLimit` from its start: call it off the main thread.
     public static func reading(
-        home: String, now: Date = Date(), installedAgents: [Agent] = [], runningAgents: Int = 0
+        home: String, now: Date, files: FileManager, installedAgents: [Agent] = [], runningAgents: Int = 0
     ) -> FirstRunScan {
         let since = now.addingTimeInterval(-recentWindow)
-        let locator = RepositoryLocator(home: home)
-        let found = claudeConversations(home: home, since: since) + codexConversations(home: home, since: since, now: now)
+        let locator = RepositoryLocator(home: home, files: files)
+        let found = claudeConversations(home: home, since: since, files: files)
+            + codexConversations(home: home, since: since, now: now, files: files)
         let conversations = found.map { found in
             Conversation(
                 agent: found.agent, sessionID: found.sessionID, transcriptPath: found.path, folder: found.folder,
@@ -127,9 +129,10 @@ extension FirstRunScan {
     static let headLimit = 16 * 1024 * 1024
 
     /// `~/.claude/projects/<folder>/<session>.jsonl`, changed since `since`.
-    static func claudeConversations(home: String, since: Date) -> [Found] {
+    static func claudeConversations(home: String, since: Date, files: FileManager) -> [Found] {
         let projects = home + "/.claude/projects"
-        return recentFiles(in: subfolders(of: projects), since: since, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
+        let folders = ((try? files.contentsOfDirectory(atPath: projects)) ?? []).map { projects + "/" + $0 }
+        return recentFiles(in: folders, since: since, files: files, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
             // A resumed conversation's file starts with lines copied from
             // the one it resumed, which keep that one's `sessionId`: its
             // own lines say how it runs.
@@ -152,7 +155,7 @@ extension FirstRunScan {
     /// `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` changed since `since`;
     /// the first line holds the session. Gregorian dates, a day either side
     /// of the window, whatever time zone named the folders.
-    static func codexConversations(home: String, since: Date, now: Date) -> [Found] {
+    static func codexConversations(home: String, since: Date, now: Date, files: FileManager) -> [Found] {
         let calendar = Calendar(identifier: .gregorian)
         var days: [String] = []
         var day = calendar.startOfDay(for: since.addingTimeInterval(-86400))
@@ -164,7 +167,7 @@ extension FirstRunScan {
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
             day = next
         }
-        return recentFiles(in: days, since: since, named: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }).compactMap { path, modified in
+        return recentFiles(in: days, since: since, files: files, named: { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }).compactMap { path, modified in
             guard let meta = firstJSONLine(of: path, containing: "\"session_meta\"", where: { $0["type"] as? String == "session_meta" }),
                   let payload = meta["payload"] as? [String: Any],
                   let folder = payload["cwd"] as? String, let sessionID = payload["id"] as? String,
@@ -183,17 +186,13 @@ extension FirstRunScan {
         return !["exec", "mcp"].contains(name)
     }
 
-    static func subfolders(of folder: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { folder + "/" + $0 }
-    }
-
     /// Regular files directly in `folders` whose name passes, changed since
     /// `since`.
-    static func recentFiles(in folders: [String], since: Date, named: (String) -> Bool) -> [(String, Date)] {
+    static func recentFiles(in folders: [String], since: Date, files: FileManager, named: (String) -> Bool) -> [(String, Date)] {
         folders.flatMap { folder in
-            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter(named).compactMap { name in
+            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter(named).compactMap { name in
                 let path = folder + "/" + name
-                guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+                guard let attributes = try? files.attributesOfItem(atPath: path),
                       attributes[.type] as? FileAttributeType == .typeRegular,
                       let modified = attributes[.modificationDate] as? Date, modified >= since
                 else { return nil }
@@ -254,14 +253,16 @@ extension FirstRunScan {
 /// running git.
 struct RepositoryLocator {
     let home: String
+    let files: FileManager
 
-    init(home: String) {
+    init(home: String, files: FileManager) {
         self.home = (home as NSString).standardizingPath
+        self.files = files
     }
 
     func isDirectory(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        return files.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     /// The main checkout holding `folder`, looked up from its nearest
@@ -279,7 +280,7 @@ struct RepositoryLocator {
         while path != home, path != "/" {
             let dotGit = path + "/.git"
             if isDirectory(dotGit) { return path }
-            if FileManager.default.fileExists(atPath: dotGit) { return mainCheckout(linkedBy: dotGit) }
+            if files.fileExists(atPath: dotGit) { return mainCheckout(linkedBy: dotGit) }
             let parent = (path as NSString).deletingLastPathComponent
             guard parent != path else { return nil }
             path = parent
@@ -317,7 +318,7 @@ struct RepositoryLocator {
     /// The linked worktrees still on disk, from `.git/worktrees/*/gitdir`.
     func worktrees(of root: String) -> [String] {
         let admin = root + "/.git/worktrees"
-        return ((try? FileManager.default.contentsOfDirectory(atPath: admin)) ?? []).compactMap { name in
+        return ((try? files.contentsOfDirectory(atPath: admin)) ?? []).compactMap { name in
             guard let text = try? String(contentsOfFile: admin + "/" + name + "/gitdir", encoding: .utf8) else { return nil }
             let dotGit = resolve(text.trimmingCharacters(in: .whitespacesAndNewlines), from: admin + "/" + name)
             let worktree = (dotGit as NSString).deletingLastPathComponent
