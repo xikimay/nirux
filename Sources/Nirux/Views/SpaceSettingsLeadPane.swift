@@ -127,7 +127,8 @@ final class SpaceSettingsLeadPane: NSObject {
         teamSwitch.state = model.team ? .on : .off
         teamSwitch.isEnabled = model.canChangeDefaults
         teamRow.isHidden = model.isGeneral
-        leadRow.isHidden = !model.team && !model.isGeneral
+        // A running Lead can always be turned off.
+        leadRow.isHidden = !model.team && !model.isGeneral && !model.hasLead
         leadSwitch.state = model.hasLead ? .on : .off
         leadSwitch.isEnabled = !model.isGeneral
         descriptionLabel.stringValue = model.isGeneral ? Self.generalDescription

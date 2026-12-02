@@ -32,6 +32,8 @@ extension NiruxShellView {
         guard Self.spaceCanHaveLead(spaceID), profiles.contains(where: { $0.id == spaceID }) else { return }
         if let lead = leadWorkspace(inSpace: spaceID) { return focusLead(lead) }
         if !hasTeam(inSpace: spaceID) { changeSpaceDefaults(spaceID: spaceID) { $0.team = true } }
+        // A file it can't write keeps the team off: no Lead the menus would hide.
+        guard hasTeam(inSpace: spaceID) else { return }
         let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
         addWorkspace(
             title: Self.leadTitle,
@@ -64,11 +66,11 @@ extension NiruxShellView {
     /// runs there, as Close Workspace does: nothing else closes it. The
     /// tasks it followed stay; their questions come to the user once their
     /// parent is gone.
-    func stopLead(spaceID: String) {
+    func stopLead(spaceID: String, then closed: @escaping @MainActor () -> Void = {}) {
         guard let lead = leadWorkspace(inSpace: spaceID),
               let index = workspaces.firstIndex(where: { $0 === lead })
         else { return }
-        requestCloseWorkspace(at: index, turningLeadOff: true)
+        requestCloseWorkspace(at: index, turningLeadOff: true, then: closed)
         refreshSpaceSettingsLead()
     }
 

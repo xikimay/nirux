@@ -112,7 +112,7 @@ extension NiruxShellView {
             let space = moved.workspace.profileID
             // As the Boards are now: one moved before this one may have taken the space.
             if let existing = projectBoardLocation(projectID: space) {
-                closeMovedBoard(moved)
+                closeBoard(moved)
                 guard change == .moved else { continue }
                 focusProjectBoard(existing)
                 showToast("\(profiles.first { $0.id == space }?.name ?? "This space") has its Board already")
@@ -125,7 +125,7 @@ extension NiruxShellView {
 
     /// A workspace has a column at least: a Board alone in its own leaves a
     /// shell in its folder.
-    private func closeMovedBoard(_ location: ProjectBoardLocation) {
+    func closeBoard(_ location: ProjectBoardLocation) {
         let workspace = location.workspace
         let isBoard = { (column: ColumnState) in column === location.column }
         guard workspace.columns.contains(where: isBoard) else { return }

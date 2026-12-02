@@ -337,6 +337,7 @@ extension MenuBarFlowTests {
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
             XCTAssertTrue(shell.activeWorkspace === lead)
             XCTAssertEqual(shell.workspaceStore.visibleWorkspaceIndices(in: space).count, 1)
+            XCTAssertTrue(shell.hasTeam(inSpace: space), "starting a Lead turns its team on")
         }
     }
 
@@ -350,14 +351,14 @@ extension MenuBarFlowTests {
             let spaceMenu = try XCTUnwrap(bar.menu.items.first { $0.submenu?.title == "Space" }?.submenu)
             @MainActor func teamItems() -> [NSMenuItem] {
                 spaceMenu.delegate?.menuNeedsUpdate?(spaceMenu)
-                return spaceMenu.items.filter { $0.action.map(NiruxApp.teamActions.contains) == true }
+                return spaceMenu.items.filter { item in item.action.map { NiruxApp.teamActions.contains($0) } == true }
             }
             @MainActor func checkBoard(_ on: Bool, _ note: String) {
                 shell.updateSidebar()
                 let items = teamItems()
                 XCTAssertEqual(items.count, 3)
                 XCTAssertEqual(items.map(\.isHidden), [!on, !on, !on], note)
-                XCTAssertEqual(items.first.map(bar.app.validateMenuItem), on, "Board, \(note)")
+                XCTAssertEqual(items.first.map { bar.app.validateMenuItem($0) }, on, "Board, \(note)")
                 XCTAssertEqual(shell.columnPaletteActions().contains { $0.title == "Open Board" }, on, note)
                 XCTAssertEqual(shell.sidebar.navigation.hasBoard, on, note)
                 XCTAssertEqual(shell.sidebar.iconRail.boardButton.isHidden, !on, note)
@@ -373,7 +374,7 @@ extension MenuBarFlowTests {
             shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
             @MainActor func check(_ on: Bool, _ note: String) {
                 checkBoard(on, note)
-                XCTAssertEqual(teamItems()[safe: 1].map(bar.app.validateMenuItem), on, "Lead, \(note)")
+                XCTAssertEqual(teamItems()[safe: 1].map { bar.app.validateMenuItem($0) }, on, "Lead, \(note)")
                 XCTAssertEqual(shell.offersLeadPromotion(task), on, note)
                 XCTAssertEqual(shell.dayPlans.reading(ofSpace: space) != nil, on, "the day plan, \(note)")
             }
@@ -394,9 +395,13 @@ extension MenuBarFlowTests {
             XCTAssertFalse(pane.leadSwitch.isHiddenOrHasHiddenAncestor)
             check(true, "turned on")
 
-            // Off with a Lead running asks first: cancelled, the Lead and its team stay.
+            // Off with a Lead running asks first: cancelled, the Lead and its team stay; confirmed, the space's Board
+            // goes with them.
+            task.addProjectBoardColumn(shell.makeProjectBoard(projectID: space, offersSettings: false))
+            XCTAssertTrue(shell.projectBoardLocation(projectID: space)?.workspace === task)
             shell.startLead(spaceID: space)
-            XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
+            // Two columns: closing it asks.
+            try XCTUnwrap(shell.leadWorkspace(inSpace: space)).addColumn()
             try flip(.off)
             XCTAssertEqual(harness.alerts.last, "Close workspace “Lead”?")
             XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
@@ -406,6 +411,7 @@ extension MenuBarFlowTests {
             try flip(.off)
             XCTAssertNil(shell.leadWorkspace(inSpace: space))
             XCTAssertEqual(pane.teamSwitch.state, .off)
+            XCTAssertNil(shell.projectBoardLocation(projectID: space))
             shell.spaceSettings?.close()
             shell.focusWorkspace(id: task.id, column: nil)
             check(false, "turned off")
