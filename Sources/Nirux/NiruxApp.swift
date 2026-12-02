@@ -13,7 +13,11 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     var canaryObservers: [NSObjectProtocol] = []
     var shell: NiruxShellView? {
         // Its Settings window holds Nirux's panes too.
-        didSet { if let shell, shell !== oldValue { wireSettings(shell.settingsWindow) } }
+        didSet {
+            guard let shell, shell !== oldValue else { return }
+            wireSettings(shell.settingsWindow)
+            shell.turnOnTurnReading = { [weak self] in self?.setTurnReading(true) ?? false }
+        }
     }
     var updaterController: SPUStandardUpdaterController?
     /// A quit is the user's unless an update relaunches the app or the Mac
@@ -53,6 +57,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     weak var settingsExplainEffortPopup: NSPopUpButton?
     weak var settingsAlertOnlyWhenClaudeAsksCheckbox: NSButton?
     weak var settingsTurnStatusCheckbox: NSButton?
+    weak var settingsTurnReadingCheckbox: NSButton?
     weak var settingsCatchUpCheckbox: NSButton?
     weak var settingsTriageCIFailuresCheckbox: NSButton?
     weak var settingsWarnQuotaForecastCheckbox: NSButton?
