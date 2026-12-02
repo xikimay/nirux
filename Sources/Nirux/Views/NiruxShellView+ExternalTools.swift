@@ -328,6 +328,27 @@ extension NiruxShellView {
         }
     }
 
+    /// "Done · See changes": what the task changed since its branch left
+    /// the base branch, committed or not (under the banner that offers
+    /// Branch Review), else its uncommitted changes.
+    func openChangesInEditor(for workspace: WorkspaceState) {
+        let cwd = workspace.focusedWorkingDirectory
+        Task { [weak self, weak workspace] in
+            let found = await Task.detached(priority: .userInitiated) { () -> (root: String, paths: [String], mode: EditorDiffMode)? in
+                guard let root = GitWorktree.repoRoot(at: cwd) else { return nil }
+                let changes = EditorFileTree.taskChanges(cwd: root)
+                return (root, changes.paths, changes.mode)
+            }.value
+            guard let self, let workspace else { return }
+            guard let found else { return showToast("Not in a git repository: \(cwd.abbreviatedPath())") }
+            guard !found.paths.isEmpty else { return showToast("No changes on this branch yet") }
+            guard let editor = editorColumn(in: workspace, cwd: found.root) else { return }
+            let title = found.mode == .branch ? "Full Branch Diff" : "Uncommitted Changes"
+            editor.showDiffCollection(title: "\(title) (\(found.paths.count))", paths: found.paths, mode: found.mode)
+            focusEditor(editor, in: workspace)
+        }
+    }
+
     func focusEditor(_ editor: EditorColumn, in workspace: WorkspaceState) {
         guard let index = workspaces.firstIndex(where: { $0 === workspace }) else { return }
         activeWSIndex = index
