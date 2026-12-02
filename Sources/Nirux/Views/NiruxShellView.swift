@@ -263,6 +263,7 @@ final class NiruxShellView: NSView {
     var dailyPassWokeAt: TimeInterval = 0
     var dailyPassTimer: Timer?
     var knowledgeTimer: Timer?
+    var conversationArchiveTimer: Timer?
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []

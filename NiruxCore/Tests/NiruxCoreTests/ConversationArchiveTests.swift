@@ -1,0 +1,128 @@
+import Foundation
+import NiruxCore
+import Testing
+
+struct ConversationArchiveTests {
+    static let sessionID = "5d0c2a52-7a8e-4b5f-9a43-1f2e3d4c5b6a"
+    static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static let lines = [
+        #"{"type":"custom-title","customTitle":"Cloud connect","sessionId":"s"}"#,
+        #"{"parentUuid":null,"uuid":"u1","type":"user","message":{"role":"user","content":"Keep the token in the Keychain."}}"#,
+        #"{"type":"api-request-blob","blob":"\#(String(repeating: "x", count: 4096))"}"#,
+        #"{"parentUuid":"u1","uuid":"a1","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The token goes to the Keychain/login item."}]}}"#,
+        #"{"parentUuid":"a1","uuid":"t1","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"ok"}]},"toolUseResult":{"stdout":"\#(String(repeating: "y", count: 4096))"}}"#,
+        #"{"type":"queue-operation","operation":"enqueue"}"#,
+        #"{"parentUuid":"t1","uuid":"at1","type":"attachment","attachment":{"type":"hook"}}"#,
+        #"{"type":"pr-link","prNumber":970,"sessionId":"s"}"#,
+        "not json"
+    ]
+
+    func spaceFolder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("archive-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func transcript(in folder: URL, modified: Date, lines: [String] = Self.lines) throws -> ConversationArchive.Transcript {
+        let url = folder.appendingPathComponent("transcript-\(UUID().uuidString).jsonl")
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        try setModified(url, modified)
+        return .init(sessionID: Self.sessionID, path: url.path)
+    }
+
+    func setModified(_ url: URL, _ date: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+
+    func modified(_ url: URL) throws -> Date {
+        try #require(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+    }
+
+    func copiedLines(_ url: URL) throws -> [[String: Any]] {
+        let data = try (Data(contentsOf: url) as NSData).decompressed(using: .lzfse) as Data
+        return try String(decoding: data, as: UTF8.self).split(separator: "\n").map {
+            try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])
+        }
+    }
+
+    @Test func aQuietTranscriptIsCopiedWithItsChainTitlesAndPullRequestOnly() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+
+        let pass = archive.update([source], now: Self.now)
+
+        #expect(pass.copied == [Self.sessionID])
+        let url = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let lines = try copiedLines(url)
+        #expect(lines.map { $0["type"] as? String } == ["custom-title", "user", "assistant", "user", "attachment", "pr-link"])
+        #expect(lines.allSatisfy { $0["toolUseResult"] == nil })
+        let reply = try #require((lines[2]["message"] as? [String: Any])?["content"] as? [[String: Any]])
+        #expect(reply.first?["text"] as? String == "The token goes to the Keychain/login item.")
+        #expect(try modified(url) == modified(URL(fileURLWithPath: source.path)))
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
+        let folderAttributes = try FileManager.default.attributesOfItem(atPath: archive.folder.path)
+        #expect(folderAttributes[.posixPermissions] as? Int == 0o700)
+    }
+
+    @Test func aCopyIsMadeAgainOnlyWhenItsTranscriptChanged() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+        #expect(archive.update([source], now: Self.now).copied == [Self.sessionID])
+        #expect(archive.update([source], now: Self.now + 3600).copied.isEmpty)
+
+        try transcript(in: space, modified: Self.now, lines: Array(Self.lines.prefix(2))).path
+            .withCString { _ = rename($0, source.path) }
+        #expect(archive.update([source], now: Self.now + 1800).copied.isEmpty)
+        #expect(archive.update([source], now: Self.now + 3600).copied == [Self.sessionID])
+        let url = try #require(archive.copyURL(sessionID: Self.sessionID))
+        #expect(try copiedLines(url).count == 2)
+    }
+
+    @Test func aTranscriptStillWrittenOrPastTheRetentionIsNotCopied() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let recent = try transcript(in: space, modified: Self.now - 3599)
+        let ancient = try transcript(in: space, modified: Self.now - ConversationArchive.retention - 1)
+        let pass = archive.update([recent, ancient], now: Self.now)
+        #expect(pass.copied.isEmpty && pass.failed.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: archive.folder.path))
+    }
+
+    @Test func onlySessionIdsNameCopiesAndLinksAreNeverRead() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+        let link = space.appendingPathComponent("link.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: source.path)
+        let pass = archive.update([
+            .init(sessionID: "../escape", path: source.path),
+            .init(sessionID: Self.sessionID, path: link.path)
+        ], now: Self.now)
+        #expect(pass.copied.isEmpty && pass.failed.isEmpty)
+        #expect(archive.copyURL(sessionID: Self.sessionID.uppercased()) == archive.copyURL(sessionID: Self.sessionID))
+    }
+
+    @Test func copiesPastTheRetentionAndLeftoversOfACutCopyAreDeleted() throws {
+        let space = try spaceFolder()
+        let archive = ConversationArchive(spaceFolder: space)
+        let source = try transcript(in: space, modified: Self.now - 2 * 3600)
+        _ = archive.update([source], now: Self.now)
+        let copy = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let leftover = archive.folder.appendingPathComponent(".\(copy.lastPathComponent).1a2b3c4d.tmp")
+        let fresh = archive.folder.appendingPathComponent(".\(copy.lastPathComponent).5e6f7a8b.tmp")
+        try Data().write(to: leftover)
+        try Data().write(to: fresh)
+        try setModified(leftover, Self.now - 2 * 3600)
+        try setModified(fresh, Self.now)
+
+        #expect(archive.update([], now: Self.now).deleted == 1)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        #expect(FileManager.default.fileExists(atPath: fresh.path))
+        #expect(archive.update([], now: Self.now - 2 * 3600 + ConversationArchive.retention).deleted == 2)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+}

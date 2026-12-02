@@ -412,6 +412,45 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(reloaded.pullRequestURLs(workspaceID: "ws-2").isEmpty)
     }
 
+    // MARK: - Conversations kept
+
+    /// SpaceConversations: the prompted Claude sessions of each space's file
+    /// are copied, one that moved with its workspace in the space it was
+    /// last active in.
+    @MainActor
+    func testConversationsAreCopiedForPromptedSessionsInTheSpaceLastActiveIn() throws {
+        let claude = stateDirectory.appendingPathComponent("claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        let ledger = makeLedger()
+        let (moved, unprompted, stayed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        @MainActor
+        func observe(_ event: AgentHookEvent.Name, _ session: String, at timestamp: TimeInterval, in space: String) throws {
+            let path = claude.appendingPathComponent(session + ".jsonl")
+            if !FileManager.default.fileExists(atPath: path.path) {
+                try Data(#"{"parentUuid":null,"uuid":"u1","type":"user","message":{"role":"user","content":"hi"}}"#.utf8 + [0x0A]).write(to: path)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: path.path)
+            }
+            ledger.record(AgentSessionObservation(
+                agent: .claude, sessionID: session, event: event, source: "startup", timestamp: timestamp,
+                agentProcess: process, name: nil, cwd: "/repo", transcriptPath: path.path, checkout: nil, pullRequest: nil,
+                workspaceID: "ws-" + session, workspaceTitle: "feat/x", agentUUID: "column-" + session, columnIndex: 0
+            ), spaceID: space)
+        }
+        for session in [moved, stayed] {
+            try observe(.sessionStart, session, at: 1000, in: "space-1")
+            try observe(.userPromptSubmit, session, at: 1001, in: "space-1")
+        }
+        try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
+        try observe(.stop, moved, at: 2000, in: "space-2")
+
+        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, now: Date())
+
+        XCTAssertEqual(passes["space-1"]?.copied, [stayed])
+        XCTAssertEqual(passes["space-2"]?.copied, [moved])
+        let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-2", stateDirectory: stateDirectory))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(archive.copyURL(sessionID: moved)).path))
+    }
+
     // MARK: - Context from the workspace
 
     @MainActor

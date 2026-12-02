@@ -232,6 +232,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         shellView.wireCatchUp()
         shellView.startDailyPassWatch()
         shellView.startKnowledgeWatch()
+        shellView.startConversationArchive()
         shellView.followSystemForSidebarStaleLog()
         // Message ids, kinds, reasons and counts: public.
         shellView.sideEffects.logMissionWait = { MissionWaitLog.logger.notice("\($0, privacy: .public)") }
