@@ -26,7 +26,8 @@ extension NiruxShellView {
         return OnboardingChecklist(
             agents: AgentCLILocator.locate(home: home),
             skills: AgentSkillsInstaller.status(of: Self.agentSkills, home: home),
-            hooks: AgentHookInstaller.status(home: URL(fileURLWithPath: home))
+            hooks: AgentHookInstaller.status(home: URL(fileURLWithPath: home)),
+            tools: InstallTools.locate(home: home)
         )
     }
 
@@ -40,6 +41,8 @@ extension NiruxShellView {
         switch action {
         case .installSkills:
             installAgentSkills(confirmsSuccess: false)
+        case .install(let installer):
+            install(installer)
         case .checkAgain:
             refreshOnboardingChecklist()
         case .close:
@@ -58,5 +61,43 @@ extension NiruxShellView {
         refreshOnboardingChecklist()
         if !isSidebarExpanded { toggleSidebar() }
         sidebar.revealOnboardingCard()
+    }
+
+    /// Runs `installer` in a new terminal, in front. An agent starts there
+    /// once installed, to sign in, and Getting Started finds it then
+    /// (`noticeInstalledAgent`).
+    func install(_ installer: OnboardingInstaller) {
+        if activeWorkspace.map({ !$0.isWaitingTask }) == true {
+            addColumn()
+        } else {
+            addWorkspace(cwd: sideEffects.homeDirectory())
+        }
+        guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex] else { return }
+        if installer != .commandLineTools { agentInstall = column }
+        sideEffects.launchAgent(column, installer.command)
+    }
+
+    /// The installer's terminal runs its agent: Getting Started finds it.
+    func noticeInstalledAgent(snapshot: ProcessSnapshot) {
+        guard let column = agentInstall, column.pty?.runningAgent(snapshot: snapshot) != nil else { return }
+        agentInstall = nil
+        refreshOnboardingChecklist()
+    }
+}
+
+extension InstallTools {
+    /// Where xcode-select looks for the developer folder, in order.
+    static var developerFolders: [String] {
+        [try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")].compactMap { $0 }
+            + ["/Applications/Xcode.app/Contents/Developer", "/Library/Developer/CommandLineTools"]
+    }
+
+    /// This Mac's, read from the file system as `AgentCLILocator` reads the
+    /// agents.
+    static func locate(home: String, path: String = Shell.effectivePath, developerFolders: [String] = developerFolders) -> InstallTools {
+        InstallTools(
+            commandLineTools: developerFolders.contains { AgentCLILocator.isExecutableFile($0 + "/usr/bin/git") },
+            homebrew: AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home)) != nil
+        )
     }
 }

@@ -3,8 +3,29 @@ import Foundation
 /// What the checklist card asks its owner to do.
 enum OnboardingChecklistAction: Equatable, Sendable {
     case installSkills
+    /// Runs the installer in a terminal.
+    case install(OnboardingInstaller)
     case checkAgain
     case close
+}
+
+/// What an Install button runs in a Nirux terminal: the documented
+/// installer that needs nothing preinstalled (Claude Code's native one) or
+/// only Homebrew, then the agent itself, to sign in. The project links
+/// cover the other methods (npm needs Node.js).
+enum OnboardingInstaller: Equatable, Sendable {
+    case claude
+    case codex
+    case commandLineTools
+
+    var command: String {
+        switch self {
+        // Where the native installer puts it, before PATH has it.
+        case .claude: "curl -fsSL https://claude.ai/install.sh | bash && ~/.local/bin/claude"
+        case .codex: "brew install --cask codex && codex"
+        case .commandLineTools: "xcode-select --install"
+        }
+    }
 }
 
 /// One step of the checklist as the card renders it. Kept free of AppKit so
@@ -22,8 +43,6 @@ struct OnboardingChecklistRow: Equatable {
         case button(String, OnboardingChecklistAction)
         /// Link-styled action.
         case action(String, OnboardingChecklistAction)
-        /// Monospaced command; clicking copies it.
-        case copyCommand(String)
         /// Opens in the default browser.
         case link(String, URL)
     }
@@ -35,16 +54,11 @@ struct OnboardingChecklistRow: Equatable {
 }
 
 extension OnboardingChecklist {
-    /// The documented installers that need nothing preinstalled (Claude
-    /// Code's native installer) or only Homebrew. The project links cover
-    /// the other methods (npm needs Node.js).
-    static let claudeInstallCommand = "curl -fsSL https://claude.ai/install.sh | bash"
-    static let codexInstallCommand = "brew install --cask codex"
     static let claudeProjectURL = URL(string: "https://github.com/anthropics/claude-code")!
     static let codexProjectURL = URL(string: "https://github.com/openai/codex")!
     static let hooksDocumentationURL = URL(string: "https://github.com/xikimay/nirux#agent-status-hooks")!
 
-    var rows: [OnboardingChecklistRow] { [agentRow, skillsRow, hooksRow] }
+    var rows: [OnboardingChecklistRow] { [agentRow] + [commandLineToolsRow].compactMap { $0 } + [skillsRow, hooksRow] }
 
     var agentRow: OnboardingChecklistRow {
         switch (agents.claudePath, agents.codexPath) {
@@ -76,19 +90,30 @@ extension OnboardingChecklist {
                     controls: []
                 )
             }
+            // Codex installs with Homebrew; without it, its link says how.
+            let installs: [OnboardingChecklistRow.Control] = [.button("Install Claude Code", .install(.claude))]
+                + (tools.homebrew ? [.button("Install Codex", .install(.codex))] : [])
             return OnboardingChecklistRow(
                 mark: .todo, title: "Install Claude Code or Codex",
-                detail: "Nirux didn't find claude or codex in the usual places. Install one (click to copy), "
-                    + "or close this if you already have it.",
-                controls: [
-                    .copyCommand(Self.claudeInstallCommand),
-                    .copyCommand(Self.codexInstallCommand),
+                detail: "Nirux didn't find claude or codex in the usual places. Install runs the official installer "
+                    + "in a terminal, then the agent, to sign in. Or close this if you already have it.",
+                controls: installs + [
                     .link("Claude Code ↗", Self.claudeProjectURL),
                     .link("Codex ↗", Self.codexProjectURL),
                     .action("Check again", .checkAgain)
                 ]
             )
         }
+    }
+
+    /// Only while git is missing: macOS's own dialog installs it.
+    var commandLineToolsRow: OnboardingChecklistRow? {
+        guard !tools.commandLineTools else { return nil }
+        return OnboardingChecklistRow(
+            mark: .todo, title: "Install Apple's command line tools",
+            detail: "Tasks need git, which comes with them. macOS asks before installing.",
+            controls: [.button("Install Tools", .install(.commandLineTools)), .action("Check again", .checkAgain)]
+        )
     }
 
     var skillsRow: OnboardingChecklistRow {

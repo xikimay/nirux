@@ -662,6 +662,7 @@ extension NiruxShellView {
         reviewSendPanel?.onRefresh?(snapshot)
         (window?.attachedSheet as? MergeQueueJournalPanel)?.refreshResolution(snapshot: snapshot)
         for workspace in workspaces { for column in workspace.columns { column.pty?.settlePromptWatchers(snapshot: snapshot) } }
+        noticeInstalledAgent(snapshot: snapshot)
         refreshHeaderTitles(snapshot: snapshot)
         updateSidebar(snapshot: snapshot)
     }

@@ -177,16 +177,6 @@ final class OnboardingChecklistView: NSView {
             button.setAccessibilityLabel(title.replacingOccurrences(of: " ↗", with: ""))
             button.setAccessibilityHelp("Opens in your browser")
             return button
-        case .copyCommand(let command):
-            let button = OnboardingChecklistButton(title: command, style: .command) {}
-            button.onPress = { [weak button] in
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
-                button?.flash("Copied to clipboard")
-            }
-            button.toolTip = "Copy “\(command)”"
-            button.setAccessibilityLabel("Copy \(command)")
-            return button
         }
     }
 
@@ -301,8 +291,6 @@ final class OnboardingChecklistButton: NSView {
         case primary
         /// Accent text, underlined while hovered.
         case link
-        /// Monospaced chip.
-        case command
         /// Small "×".
         case close
     }
@@ -334,43 +322,19 @@ final class OnboardingChecklistButton: NSView {
     private var font: NSFont {
         switch style {
         case .primary, .link: return Theme.Font.buttonSmall
-        case .command: return Theme.Font.monoBadge
         case .close: return Theme.Font.listTitle
         }
     }
 
-    private static let commandInsets = NSSize(width: 6, height: 4)
-
     /// Size for the title in this style, at most `maxWidth` wide; the card
-    /// lays buttons out by hand. A command wider than that wraps onto more
-    /// lines instead of being truncated, so what is copied is what shows.
+    /// lays buttons out by hand.
     func preferredSize(maxWidth: CGFloat) -> NSSize {
         let text = title.size(withAttributes: [.font: font])
         switch style {
         case .primary: return NSSize(width: min(maxWidth, ceil(text.width) + 20), height: 20)
         case .link: return NSSize(width: min(maxWidth, ceil(text.width) + 2), height: 16)
         case .close: return NSSize(width: 18, height: 18)
-        case .command:
-            let insets = Self.commandInsets
-            let singleLine = ceil(text.width) + insets.width * 2
-            guard singleLine > maxWidth else { return NSSize(width: singleLine, height: 20) }
-            let textHeight = wrappedHeight(title, width: maxWidth - insets.width * 2)
-            return NSSize(width: maxWidth, height: max(20, textHeight + insets.height * 2))
         }
-    }
-
-    private var commandAttributes: [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byCharWrapping
-        return [.font: font, .paragraphStyle: paragraph]
-    }
-
-    private func wrappedHeight(_ text: String, width: CGFloat) -> CGFloat {
-        ceil((text as NSString).boundingRect(
-            with: NSSize(width: width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin],
-            attributes: commandAttributes
-        ).height)
     }
 
     /// Shows `message` in place of the title for a moment.
@@ -398,12 +362,6 @@ final class OnboardingChecklistButton: NSView {
         case .primary:
             Theme.Color.accent.withAlphaComponent(isPressed ? 0.65 : (isHovered ? 1.0 : 0.85)).setFill()
             NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.control, yRadius: Theme.Radius.control).fill()
-        case .command:
-            NSColor.white.withAlphaComponent(isHovered ? 0.11 : 0.06).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.control, yRadius: Theme.Radius.control).fill()
-            NSColor.white.withAlphaComponent(0.13).setStroke()
-            NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.control, yRadius: Theme.Radius.control).stroke()
-            textColor = NSColor.white.withAlphaComponent(0.80)
         case .link:
             textColor = Theme.Color.accent.withAlphaComponent(isPressed ? 0.7 : 1.0)
         case .close:
@@ -414,16 +372,6 @@ final class OnboardingChecklistButton: NSView {
             textColor = NSColor.white.withAlphaComponent(isHovered ? 0.90 : 0.50)
         }
 
-        if style == .command {
-            var attributes = commandAttributes
-            attributes[.foregroundColor] = textColor
-            let insets = Self.commandInsets
-            let width = bounds.width - insets.width * 2
-            let height = min(wrappedHeight(displayedTitle, width: width), bounds.height)
-            let textRect = NSRect(x: insets.width, y: (bounds.height - height) / 2, width: width, height: height)
-            (displayedTitle as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin], attributes: attributes)
-            return
-        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingMiddle
