@@ -141,14 +141,15 @@ A sheet titled "New in <space>":
   popups.
 - **The space is born from the repository** (essentials plan, PR 4).
   "Choose Repository…" picks a folder over the sheet. A repository another
-  space has takes the task there (the heading names that space). One no
+  space has takes the task there (the heading names that space; the
+  sheet's Lead and plan line stay behind). One no
   space has gets a space of its own, named after it, once the task is made:
   nothing is created before Start. From the second repository on (a space
   already has one), a **Space** popup next to it offers "New Space “<name>”"
   (the default) or "Add to “<space>”" for each space with a repository.
   The first task asks: in General, while no space has a repository and no
-  task without one was started, "Choose Repository…" is selected and Start
-  waits for a repository or "No Repository".
+  task was ever started, "Choose Repository…" is selected and Start waits
+  for a repository or "No Repository".
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".
