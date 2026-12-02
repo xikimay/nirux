@@ -29,9 +29,10 @@ extension NiruxShellView {
 
     /// The palette's "Open Board": the board of the current
     /// workspace's project, next to its focused column. A project has one
-    /// board: if it has one already, that one comes to the front.
+    /// board: if it has one already, that one comes to the front. None in a
+    /// space without its team.
     func openProjectBoard() {
-        guard let workspace = activeWorkspace, !workspace.isClosing else { return }
+        guard let workspace = activeWorkspace, !workspace.isClosing, hasTeam(inSpace: workspace.profileID) else { return }
         let projectID = workspace.profileID
         if let existing = projectBoardLocation(projectID: projectID) {
             focusProjectBoard(existing)

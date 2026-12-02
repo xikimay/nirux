@@ -415,6 +415,8 @@ extension MenuBarFlowTests {
             shell.spaceSettings?.close()
             shell.focusWorkspace(id: task.id, column: nil)
             check(false, "turned off")
+            shell.openProjectBoard()
+            XCTAssertNil(shell.projectBoardLocation(projectID: space), "no Board opens without the team")
         }
     }
 

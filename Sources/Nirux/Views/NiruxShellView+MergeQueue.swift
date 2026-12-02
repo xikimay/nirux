@@ -362,6 +362,9 @@ extension NiruxShellView {
         guard profiles.contains(where: { $0.id == panel.projectID }) else {
             return panel.showError("This space was deleted.")
         }
+        guard hasTeam(inSpace: panel.projectID) else {
+            return panel.showError("This space’s Lead and team are off: turn them on in Space Settings › Lead.")
+        }
         let loaded = BoardConfigStore(spaceID: panel.projectID)?.load()
         let holdsSettings = loaded.map { loaded in
             loaded.entries.contains { loaded.view(for: $0.slot).queueSettings == confirmation.settings }
