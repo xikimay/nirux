@@ -7,11 +7,17 @@ extension NiruxShellView {
         + "subscription: Nirux then alerts only when an agent needs you, and each task's row says where it stands."
 
     /// A new install's one offer, a day after its first save, while both
-    /// options are still off (`PersistedSettings.offersTurnReading`).
+    /// options are still off (`PersistedSettings.offersTurnReading`). Once
+    /// saved settings have no offer due, it never reads them again.
     func showTurnReadingOfferIfDue(now: Date = Date()) {
-        guard turnReadingOfferCard == nil, turnOnTurnReading != nil,
-              Persistence.load()?.settings?.offersTurnReading(now: now) == true
+        guard turnReadingOfferCard == nil, !turnReadingOfferIsOver, turnOnTurnReading != nil,
+              let settings = Persistence.load()?.settings
         else { return }
+        guard settings.turnReadingOfferDue != nil else {
+            turnReadingOfferIsOver = true
+            return
+        }
+        guard settings.offersTurnReading(now: now) else { return }
         let card = WhatsNewCardView(
             shipped: [], title: "Smarter alerts", subtitle: Self.turnReadingOfferText,
             linesPerKind: 0, actions: ("No Thanks", "Turn On"), floats: true
