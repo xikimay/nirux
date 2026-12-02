@@ -512,6 +512,9 @@ extension NiruxShellView {
         case .cleanUpWorktree:
             requestWorktreeCleanup(workspaceIndex: workspaceIndex)
             return
+        case .seeChanges:
+            openChangesInEditor(for: workspaces[workspaceIndex])
+            return
         case .askWhyCIFailed:
             askAgentWhyCIFailed(workspaces[workspaceIndex])
             return
