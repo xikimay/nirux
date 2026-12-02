@@ -225,6 +225,7 @@ final class UIFlowHarness {
             restart(column, command, { true }, starts)
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
+        shell.sideEffects.listOpenIssues = { _ in nil }
         shell.sideEffects.homeDirectory = { [home] in home }
         shell.sideEffects.taskExecutable = { [root] agent, _ in
             agent == .grok ? nil : try? Self.installArgumentRecorder(for: agent, in: root)

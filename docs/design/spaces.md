@@ -150,6 +150,12 @@ A sheet titled "New in <space>":
   The first task asks: in General, while no space has a repository and no
   task was ever started, "Choose Repository…" is selected and Start waits
   for a repository or "No Repository".
+- **Suggestions** (essentials plan, PR 10) along the empty description's
+  bottom edge, for a repository: "Explain this project" always, then up to
+  two from it, its open issues when gh is signed in, else its FIXMEs and
+  TODOs. A click fills the description in. "Explain this project", word for
+  word, starts its agent read-only (Claude Code's and Antigravity's plan
+  mode, Codex's read-only sandbox) and reports to no Lead.
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".

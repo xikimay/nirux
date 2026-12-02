@@ -585,6 +585,36 @@ final class NewTaskFlowTests: UIFlowTestCase {
     /// From the second repository on, one no space has can join a space
     /// with a repository instead of getting its own; one another space has
     /// takes its task there, General's sheet included.
+    /// The empty description offers "Explain this project", then the
+    /// repository's open issues and TODOs. Explain starts its agent
+    /// read-only; a word more makes it a task like any other.
+    func testTheEmptyDescriptionSuggestsTasks() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            _ = try Self.anchoredSpace(harness)
+            try "let total = 0 // TODO: Handle empty carts\n".write(toFile: harness.repo + "/Cart.swift", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "Cart.swift"], at: harness.repo)
+            shell.sideEffects.listOpenIssues = { _ in Data(#"[{"number":7,"title":"Login fails on Safari"}]"#.utf8) }
+            let sheet = try openSheet(harness)
+            harness.waitUntil("the repository's suggestions") { sheet.suggestions.count == 3 }
+            XCTAssertEqual(sheet.suggestionButtons.map(\.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
+            XCTAssertFalse(sheet.suggestionButtons.contains(where: \.isHidden))
+
+            sheet.suggestionButtons[0].performClick(nil)
+            XCTAssertEqual(sheet.descriptionView.string, TaskSuggestion.explainProject.description)
+            XCTAssertTrue(sheet.suggestionButtons.allSatisfy(\.isHidden), "a description hides them")
+            XCTAssertTrue(sheet.lineLabel.stringValue.hasSuffix("read-only"), sheet.lineLabel.stringValue)
+            describe(TaskSuggestion.explainProject.description + " Mostly the parser.", in: sheet)
+            XCTAssertFalse(sheet.lineLabel.stringValue.contains("read-only"), "edited, it may change files")
+            describe(TaskSuggestion.explainProject.description, in: sheet)
+            let launches = harness.agentLaunches.count
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's agent") { harness.agentLaunches.count > launches }
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--permission-mode plan"))
+            XCTAssertTrue(shell.workspaces.contains { $0.title == "Explain this project" })
+        }
+    }
+
     func testASecondRepositoryChoosesItsSpace() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

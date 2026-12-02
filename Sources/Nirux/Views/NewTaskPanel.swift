@@ -131,6 +131,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// The fetch failed and the user was told: the next Start goes from
     /// origin's branch as last fetched.
     private(set) var startsWithoutFetch = false
+    /// What the empty description offers (see `TaskSuggestion`): "Explain
+    /// this project" for a repository, then what the shell read in it.
+    private(set) var suggestions: [TaskSuggestion] = []
+    private(set) var suggestionButtons: [NSButton] = []
     /// The template picked, kept while another repository's info is read:
     /// templates are the space's, the same for each.
     private var pickedTemplateName: String?
@@ -170,7 +174,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// "Report to the Lead" shows with a Lead, unless the sub-task a task's
     /// agent proposed is checked: that one reports to the agent.
     private func updateReportCheckbox() {
-        let hidden = lead == nil || (reportsToTaskAgent != nil && subtaskParentID != nil) || !opensInSheetSpace
+        let hidden = lead == nil || (reportsToTaskAgent != nil && subtaskParentID != nil) || !opensInSheetSpace || isReadOnly
         reportCheckbox.isHidden = hidden
         reportHint.isHidden = hidden
     }
@@ -543,6 +547,44 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         refresh()
     }
 
+    /// The repository's suggestions, read by the shell. Ignored when another
+    /// repository was selected since.
+    func update(suggestions: [TaskSuggestion], for repository: Repository) {
+        guard panel != nil, repository.key == selectedRepositoryKey else { return }
+        setSuggestions(suggestions)
+        refresh()
+    }
+
+    private func setSuggestions(_ suggestions: [TaskSuggestion]) {
+        self.suggestions = suggestions
+        suggestionButtons.forEach { $0.removeFromSuperview() }
+        suggestionButtons = suggestions.enumerated().map { index, suggestion in
+            let button = NSButton(title: suggestion.title, target: self, action: #selector(suggestionClicked(_:)))
+            button.bezelStyle = .push
+            button.controlSize = .small
+            button.font = Theme.Font.caption
+            button.lineBreakMode = .byTruncatingTail
+            button.tag = index
+            button.toolTip = suggestion.description
+            button.setAccessibilityLabel("Suggested task: \(suggestion.title)")
+            descriptionBox.addSubview(button)
+            return button
+        }
+    }
+
+    /// The suggestion's description, ready to start or edit.
+    @objc func suggestionClicked(_ sender: NSButton) {
+        guard let suggestion = suggestions[safe: sender.tag], !isStarting else { return }
+        descriptionView.string = suggestion.description
+        descriptionView.setSelectedRange(NSRange(location: (suggestion.description as NSString).length, length: 0))
+        panel?.makeFirstResponder(descriptionView)
+        textDidChange(Notification(name: NSText.didChangeNotification, object: descriptionView))
+    }
+
+    /// "Explain this project", word for word: its agent only reads, and
+    /// has nothing to report to the Lead.
+    var isReadOnly: Bool { taskText == TaskSuggestion.explainProject.description }
+
     /// Called by the shell once Start's work is over.
     func finishStarting(_ outcome: Outcome) {
         isStarting = false
@@ -741,6 +783,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         info = nil
         startsWithoutFetch = false
         templatePopup.isEnabled = false
+        setSuggestions(selectedRepository.map { $0.isFolder ? [] : [.explainProject] } ?? [])
         refresh()
         onRepositorySelected?(selectedRepository)
     }
@@ -811,7 +854,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         var request = NewTask.Request(
             description: taskText, template: selectedTemplate, agent: selectedAgent, model: selectedModel,
             projectID: projectID, place: place, fetchesFirst: !startsWithoutFetch,
-            reportsTo: agentParent ?? (lead != nil && reportCheckbox.state == .on && opensInSheetSpace ? (reportsTo ?? lead) : nil),
+            reportsTo: agentParent ?? (lead != nil && reportCheckbox.state == .on && opensInSheetSpace && !isReadOnly ? (reportsTo ?? lead) : nil),
             parentWorkspaceID: subtaskParentID
         )
         request.newRepository = newRepository
@@ -820,6 +863,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         // A plan line is its space's: one opened elsewhere stays planned.
         request.planLine = opensInSheetSpace ? planLine : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
+        request.readOnly = isReadOnly
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
             request.goal = proposal.options.goal
@@ -929,6 +973,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         updateBranchSuggestion()
         let destination = destination
         placeholderLabel.isHidden = !descriptionView.string.isEmpty
+        let offers = descriptionView.string.isEmpty && subtaskParentID == nil && !isStarting
+        suggestionButtons.forEach { $0.isHidden = !offers }
         updateForSubtask()
         updateReportCheckbox()
         repositoryPopup.isHidden = subtaskParentID != nil
@@ -993,6 +1039,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                     attributes: [.font: Theme.Font.code, .foregroundColor: branch.isEmpty ? Theme.Color.error : Theme.Color.textPrimary]
                 )
                 line.append(NSAttributedString(string: "  ·  \(start)", attributes: [.font: Theme.Font.body, .foregroundColor: color]))
+                if isReadOnly {
+                    line.append(NSAttributedString(string: "  ·  read-only", attributes: [.font: Theme.Font.body, .foregroundColor: color]))
+                }
                 lineLabel.attributedStringValue = line
             }
         } else {
@@ -1174,6 +1223,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         descriptionBox.frame = NSRect(x: margin, y: y, width: inner, height: 108)
         descriptionScroll.frame = descriptionBox.bounds
         placeholderLabel.frame = NSRect(x: 14, y: 10, width: inner - 28, height: 20)
+        // Along the description's bottom edge, a third of it at most each.
+        var chipX: CGFloat = 10
+        for button in suggestionButtons {
+            let width = min(ceil(button.fittingSize.width), (inner - 32) / 3)
+            button.frame = NSRect(x: chipX, y: 108 - 8 - 20, width: width, height: 20)
+            chipX += width + 6
+        }
         y += 108 + 14
 
         for row in [[repositoryPopup, spacePopup, templatePopup], [agentPopup, modelPopup]] {

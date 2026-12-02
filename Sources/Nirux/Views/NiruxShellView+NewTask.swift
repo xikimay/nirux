@@ -61,6 +61,12 @@ extension NiruxShellView {
             ) { [weak panel] info in
                 panel?.update(repository: repository, info: info)
             }
+            // Apart: gh may take seconds.
+            if let repository, !repository.isFolder, let listOpenIssues = self?.sideEffects.listOpenIssues {
+                Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues) { [weak panel] suggestions in
+                    panel?.update(suggestions: suggestions, for: repository)
+                }
+            }
         }
         panel.onStart = { [weak self, weak panel] request in
             guard let self, let panel else { return }
@@ -435,6 +441,7 @@ extension NiruxShellView {
             // A folder's name is as stable as a branch: it names the
             // session too (see `SessionName`).
             worktreeBranch: created.checkedOutBranch ?? created.folderName,
+            readOnly: request.readOnly,
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
             setupScript: setupScript(for: decision),
@@ -537,6 +544,22 @@ extension NiruxShellView {
             DispatchQueue.main.async { @MainActor in
                 completion(NewTaskPanel.ProjectInfo(target: target, templates: templates, isOutsideGit: isOutsideGit, isGone: isGone))
             }
+        }
+    }
+
+    /// A repository's suggestions for the sheet (see `TaskSuggestion`), read
+    /// off the main thread: its open issues, else its FIXMEs and TODOs.
+    nonisolated static func readTaskSuggestions(
+        folder: String, listOpenIssues: @escaping @Sendable (String) -> Data?,
+        completion: @escaping @MainActor @Sendable ([TaskSuggestion]) -> Void
+    ) {
+        DispatchQueue.global(qos: .utility).async {
+            let issues = listOpenIssues(folder).map(TaskSuggestion.issues(json:)) ?? []
+            let comments = issues.count < 2
+                ? GitCommand.output(["grep", "-n", "-I", "--no-color", "-m", "3", "-E", TaskSuggestion.todoPattern], cwd: folder, timeout: 5)
+                : nil
+            let suggestions = TaskSuggestion.offered(issues: issues, todos: comments.map(TaskSuggestion.todos(gitGrep:)) ?? [])
+            DispatchQueue.main.async { @MainActor in completion(suggestions) }
         }
     }
 
