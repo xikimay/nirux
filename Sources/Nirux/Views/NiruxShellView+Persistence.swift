@@ -25,6 +25,9 @@ extension NiruxShellView {
             persisted: persisted,
             hasUnreadableState: persisted == nil && Persistence.hasStoredState
         )
+        permissionsOnDemand = PermissionsOnDemand.atLaunch(
+            saved: persisted?.settings?.permissionsOnDemand, hasStoredState: persisted != nil || Persistence.hasStoredState
+        )
         let loadedProfiles = projectStore.load(
             mirror: persisted?.workspaceProfiles,
             markerPresent: persisted?.projectsFileVersion != nil
@@ -402,6 +405,7 @@ extension NiruxShellView {
         settings.sidebarWidth = sidebarFold.preferredWidth
         settings.sidebarExpanded = sidebarFold.chosenExpanded
         settings.boardOrder = boardOrder
+        if let permissionsOnDemand { settings.permissionsOnDemand = permissionsOnDemand }
         let keptWorkspaces = workspaces.filter { !$0.isClosing }
         return PersistedState(
             workspaces: keptWorkspaces.map { workspace in

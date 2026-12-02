@@ -24,6 +24,11 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// The quota alert's Compact at turn end: its task and column; false
     /// when it no longer applies.
     var onQuotaCompact: ((String, UUID) -> Bool)?
+    /// A fresh install's permission, asked at its first notification rather
+    /// than at launch (`PermissionsOnDemand`): called then, once.
+    var asksOnFirstNotification: (@MainActor () -> Void)?
+    /// The notification that asked, shown once the permission is given.
+    private var waitingForPermission: UNNotificationRequest?
 
     /// The turn end a notification's Reply answers: that agent's, then.
     struct QuickReplyTarget: Equatable {
@@ -89,13 +94,19 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
             UNNotificationCategory(identifier: Self.ciFailureCategory, actions: [whyFailed, rerunFailed], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.flakyCIFailureCategory, actions: [rerunFailed, whyFailed], intentIdentifiers: [])
         ])
+    }
+
+    /// macOS asks the user once; later calls answer at once.
+    func requestAuthorization(then answered: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+        guard isAvailable else { return }
         // @Sendable keeps the closure nonisolated: UNUserNotificationCenter
         // invokes it on a background queue, and a MainActor-inferred closure
         // would trap the runtime isolation check there.
-        center.requestAuthorization(options: [.alert, .sound]) { @Sendable _, error in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable granted, error in
             if let error {
                 NSLog("[NiruxNotifier] authorization error: \(error.localizedDescription)")
             }
+            DispatchQueue.main.async { @MainActor in answered(granted) }
         }
     }
 
@@ -263,6 +274,19 @@ final class NiruxNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ content: UNMutableNotificationContent) {
         guard isAvailable else { return }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        guard let asks = asksOnFirstNotification else { return add(request) }
+        asksOnFirstNotification = nil
+        waitingForPermission = request
+        asks()
+        requestAuthorization { [weak self] granted in
+            guard let self, let request = waitingForPermission else { return }
+            waitingForPermission = nil
+            // Given once the user is back: Nirux shows it itself.
+            if granted, !NSApp.isActive { add(request) }
+        }
+    }
+
+    private func add(_ request: UNNotificationRequest) {
         // Same background-queue callback as requestAuthorization above.
         UNUserNotificationCenter.current().add(request) { @Sendable error in
             if let error {

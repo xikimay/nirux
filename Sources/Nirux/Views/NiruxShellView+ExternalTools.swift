@@ -255,6 +255,7 @@ extension NiruxShellView {
         _ launch: AgentLaunch, in workspace: WorkspaceState, column: ColumnState? = nil, launchDirectory: String, resumeDirectory: String? = nil,
         sessionName: String? = nil, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil, executablePath: String? = nil
     ) -> String {
+        writeHooksForFirstAgent()
         switch launch {
         case .claude(let resume, let mode, let model):
             let file = claudeSpaceSettingsFile(for: workspace, prepared: settingsFiles)

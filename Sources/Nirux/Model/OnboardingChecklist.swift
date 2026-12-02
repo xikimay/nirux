@@ -41,6 +41,9 @@ struct AgentHooksStatus: Hashable, Sendable {
     /// False when this build never writes the hooks (development builds,
     /// NIRUX_SKIP_HOOK_INSTALL).
     var installsHooks: Bool
+    /// A fresh install writes them as it starts its first agent
+    /// (`PermissionsOnDemand`).
+    var waitsForFirstAgent = false
 
     var anyInstalled: Bool { claude || codex }
 }
