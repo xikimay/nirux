@@ -110,7 +110,7 @@ extension OnboardingChecklist {
             return OnboardingChecklistRow(
                 mark: .todo, title: "Install Claude Code or Codex",
                 detail: "Nirux didn't find claude or codex in the usual places. Install runs the official installer "
-                    + "in a terminal, then the agent, to sign in. Or close this if you already have it.",
+                    + "in a workspace of its own, then the agent, to sign in. Or close this if you already have it.",
                 controls: installs + [
                     .link("Claude Code ↗", Self.claudeProjectURL),
                     .link("Codex ↗", Self.codexProjectURL),

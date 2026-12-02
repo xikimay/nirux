@@ -64,27 +64,33 @@ extension NiruxShellView {
     }
 
     /// Runs `installer` in a workspace of its own at the home folder, in
-    /// front; pressed again while its agent hasn't started, goes back there.
-    /// The agent starts there once installed, to sign in, and Getting
+    /// General (no repository), in front. Pressed again, goes back to that
+    /// terminal, and runs it again there if it ended (a failed download).
+    /// An agent starts there once installed, to sign in, and Getting
     /// Started looks again then (`noticeInstalledAgent`).
-    func install(_ installer: OnboardingInstaller) {
+    func install(_ installer: OnboardingInstaller, snapshot: @autoclosure () -> ProcessSnapshot = ProcessSnapshot()) {
         let key = installer.rawValue as NSString
-        if let column = installTerminals.object(forKey: key),
-           let workspace = workspaces.first(where: { $0.columns.contains { $0 === column } }),
+        if let column = installTerminals.object(forKey: key), !column.isClosing,
+           let workspace = workspaces.first(where: { !$0.isClosing && $0.columns.contains { $0 === column } }),
            let index = workspace.columns.firstIndex(where: { $0 === column }) {
             openWorkspace(id: workspace.id)
-            return focusColumnByIndex(index)
+            focusColumnByIndex(index)
+            // Its shell at its prompt: nothing runs in front of it.
+            if let shellPID = column.pty?.shellPID, snapshot().foregroundInstance(shellPID: shellPID)?.pid == shellPID {
+                sideEffects.launchAgent(column, installer.command)
+            }
+            return
         }
-        addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory())
+        addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory(), profileID: WorkspaceProfile.defaultID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex] else { return }
-        if installer.agent != nil { installTerminals.setObject(column, forKey: key) }
+        installTerminals.setObject(column, forKey: key)
         sideEffects.launchAgent(column, installer.command)
     }
 
     /// An installer's terminal runs its agent: Getting Started looks again.
     func noticeInstalledAgent(snapshot: ProcessSnapshot) {
         let started = OnboardingInstaller.allCases.filter {
-            installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil
+            $0.agent != nil && installTerminals.object(forKey: $0.rawValue as NSString)?.pty?.runningAgent(snapshot: snapshot) != nil
         }
         guard !started.isEmpty else { return }
         for installer in started { installTerminals.removeObject(forKey: installer.rawValue as NSString) }

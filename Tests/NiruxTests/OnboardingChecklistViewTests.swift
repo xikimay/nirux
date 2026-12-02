@@ -152,11 +152,6 @@ final class OnboardingChecklistViewTests: XCTestCase {
         XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
         XCTAssertTrue(install.columns[install.focusedIndex] === column, "in front")
 
-        shell.openWorkspace(id: first.id)
-        shell.handleOnboardingAction(.install(.claude))
-        XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
-        XCTAssertEqual(typed.count, 2, "and runs nothing more")
-
         waitUntil("the install terminal's shell") { column.pty?.shellPID != nil }
         let shellPID = try XCTUnwrap(column.pty?.shellPID)
         func snapshot(front name: String) -> ProcessSnapshot {
@@ -165,9 +160,17 @@ final class OnboardingChecklistViewTests: XCTestCase {
                 .init(pid: shellPID, parentPID: 1, processGroupID: shellPID, terminalForegroundProcessGroupID: front,
                       name: "zsh", startedAt: 0, arguments: ["-zsh"]),
                 .init(pid: 999_999, parentPID: shellPID, processGroupID: 999_999, terminalForegroundProcessGroupID: front,
-                      name: name, startedAt: 0, arguments: name == "zsh" ? [] : ["claude"])
+                      name: name, startedAt: 0, arguments: name == "2.1.334" ? ["claude"] : [name])
             ])
         }
+        shell.openWorkspace(id: first.id)
+        shell.install(.claude, snapshot: snapshot(front: "curl"))
+        XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
+        XCTAssertEqual(typed.count, 2, "and leaves the running installer alone")
+        shell.install(.claude, snapshot: snapshot(front: "zsh"))
+        XCTAssertTrue(typed.count == 3 && typed.last?.0 === column, "an installer that ended runs again there")
+        XCTAssertEqual(shell.workspaces.filter { $0.title == "Claude Code" }.count, 1)
+
         shell.onboardingState = .pending
         let stale = OnboardingChecklist(
             agents: AgentCLIAvailability(claudePath: "/stale/claude"), skills: .installed,
