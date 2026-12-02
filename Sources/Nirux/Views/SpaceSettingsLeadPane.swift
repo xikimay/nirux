@@ -1,8 +1,8 @@
 import AppKit
 
-/// Space Settings › Lead (docs/design/spaces.md, "The Lead"): the switch that
-/// starts or stops the space's Lead, where it works, and what it always
-/// hands to the user. The switch applies at once; the shell starts or
+/// Space Settings › Lead (docs/design/spaces.md, "The Lead"): "Lead and team"
+/// (off, nothing else shows), the switch that starts or stops the space's
+/// Lead, where it works, and what it always hands to the user. The switch applies at once; the shell starts or
 /// closes the Lead (closing asks first when Claude runs there) and sends
 /// the new state back with `update(_:)`.
 @MainActor
@@ -11,6 +11,8 @@ final class SpaceSettingsLeadPane: NSObject {
         var spaceName: String
         /// General has no Lead.
         var isGeneral: Bool
+        /// "Lead and team" (`SpaceDefaults.team`): off, nothing else shows.
+        var team = true
         var hasLead: Bool
         /// Where the Lead works, or would start.
         var place: Place
@@ -54,6 +56,7 @@ final class SpaceSettingsLeadPane: NSObject {
     }
 
     struct Actions {
+        var setTeam: @MainActor (Bool) -> Void = { _ in }
         var setLead: @MainActor (Bool) -> Void = { _ in }
         var setAgent: @MainActor (CodingAgent) -> Void = { _ in }
         var restartLead: @MainActor () -> Void = {}
@@ -78,6 +81,9 @@ final class SpaceSettingsLeadPane: NSObject {
     ]
 
     let view = NSView()
+    let teamSwitch = NSSwitch()
+    private let teamRow = NSStackView()
+    private let leadRow = NSStackView()
     let leadSwitch = NSSwitch()
     let titleLabel = NSTextField(labelWithString: "Lead workspace")
     let descriptionLabel = NSTextField(wrappingLabelWithString: "")
@@ -118,44 +124,52 @@ final class SpaceSettingsLeadPane: NSObject {
 
     func update(_ model: Model) {
         self.model = model
+        teamSwitch.state = model.team ? .on : .off
+        teamSwitch.isEnabled = model.canChangeDefaults
+        teamRow.isHidden = model.isGeneral
+        leadRow.isHidden = !model.team && !model.isGeneral
         leadSwitch.state = model.hasLead ? .on : .off
         leadSwitch.isEnabled = !model.isGeneral
         descriptionLabel.stringValue = model.isGeneral ? Self.generalDescription
             : Self.description(place: model.place, spaceName: model.spaceName)
         leadSwitch.setAccessibilityHelp(descriptionLabel.stringValue)
         agentPopup.selectItem(withTitle: model.agent.productName)
-        agentRow.isHidden = model.isGeneral
+        // The Lead's own rows.
+        let hidesLead = model.isGeneral || !model.team
+        agentRow.isHidden = hidesLead
         agentPopup.isEnabled = model.canChangeDefaults
         restartButton.isHidden = !model.hasLead
         startsTasksSwitch.state = model.startsTasks ? .on : .off
         startsTasksSwitch.isEnabled = model.canChangeDefaults
-        startsTasksRow.isHidden = model.isGeneral
+        startsTasksRow.isHidden = hidesLead
         startsMergeQueueSwitch.state = model.startsMergeQueue ? .on : .off
         startsMergeQueueSwitch.isEnabled = model.canChangeDefaults
         startsMergeQueueWithoutLocalReviewSwitch.state = model.startsMergeQueueWithoutLocalReview ? .on : .off
         startsMergeQueueWithoutLocalReviewSwitch.isEnabled = model.canChangeDefaults && model.startsMergeQueue
-        mergeQueueSection.isHidden = model.isGeneral
+        mergeQueueSection.isHidden = hidesLead
         manualMergeRow.isHidden = model.startsMergeQueue
         dailyPassSwitch.state = model.dailyPass ? .on : .off
         dailyPassSwitch.isEnabled = model.canChangeDefaults
         dailyPassHourPopup.selectItem(at: model.dailyPassHour)
         dailyPassHourPopup.isEnabled = model.canChangeDefaults && model.dailyPass
         lastPassLabel.stringValue = model.lastPass ?? "No pass yet."
-        dailyPassRow.isHidden = model.isGeneral
+        dailyPassRow.isHidden = hidesLead
         reviewChecklistSwitch.state = model.reviewChecklist ? .on : .off
         reviewChecklistSwitch.isEnabled = model.canChangeDefaults
-        reviewChecklistRow.isHidden = model.isGeneral
+        reviewChecklistRow.isHidden = hidesLead
         groupResultsSwitch.state = model.groupsResults ? .on : .off
         groupResultsSwitch.isEnabled = model.canChangeDefaults
-        groupResultsRow.isHidden = model.isGeneral
+        groupResultsRow.isHidden = hidesLead
         freshStartSwitch.state = model.freshStart ? .on : .off
         freshStartSwitch.isEnabled = model.canChangeDefaults
-        freshStartRow.isHidden = model.isGeneral
+        freshStartRow.isHidden = hidesLead
         dayPlanSwitch.state = model.dayPlan ? .on : .off
         dayPlanSwitch.isEnabled = model.canChangeDefaults
-        dayPlanRow.isHidden = model.isGeneral
-        alwaysSection.isHidden = model.isGeneral
+        dayPlanRow.isHidden = hidesLead
+        alwaysSection.isHidden = hidesLead
     }
+
+    static let teamTitle = "Lead and team"
 
     static let generalDescription = "General has no Lead: it takes the workspaces no other space claims, from every repository."
 
@@ -266,6 +280,14 @@ final class SpaceSettingsLeadPane: NSObject {
         actions.restartLead()
     }
 
+    @objc func teamChanged(_ sender: NSSwitch) {
+        let wanted = sender.state == .on
+        // Back to what holds until the shell says otherwise: closing the Lead may be cancelled.
+        sender.state = model.team ? .on : .off
+        guard !model.isGeneral, model.canChangeDefaults, wanted != model.team else { return }
+        actions.setTeam(wanted)
+    }
+
     @objc func switchChanged(_ sender: NSSwitch) {
         let wanted = sender.state == .on
         // Back to what holds until the shell says otherwise: closing the
@@ -301,10 +323,13 @@ final class SpaceSettingsLeadPane: NSObject {
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 3
-        let switchRow = NSStackView(views: [leadSwitch, texts])
-        switchRow.orientation = .horizontal
-        switchRow.alignment = .top
-        switchRow.spacing = 12
+        leadRow.setViews([leadSwitch, texts], in: .leading)
+        leadRow.orientation = .horizontal
+        leadRow.alignment = .top
+        leadRow.spacing = 12
+
+        buildSwitchRow(teamRow, control: teamSwitch, action: #selector(teamChanged(_:)), title: Self.teamTitle,
+                       hint: "An agent that starts and follows your tasks, with the Board and the merge queue. Per space.")
 
         buildSwitchRow(startsTasksRow, control: startsTasksSwitch, action: #selector(startsTasksChanged(_:)),
                        title: "Starts tasks without asking", hint: "Off: it proposes each task and you click Start in a sheet like ⌘N.")
@@ -347,7 +372,7 @@ final class SpaceSettingsLeadPane: NSObject {
         agentPopup.toolTip = "Default agent when the Lead is stopped"
         agentRow.setViews([NSTextField(labelWithString: "Agent"), agentPopup], in: .leading)
         let switches = NSStackView(views: [
-            switchRow, agentRow, startsTasksRow, mergeQueueSection, dailyPassRow, reviewChecklistRow, freshStartRow, groupResultsRow,
+            teamRow, leadRow, agentRow, startsTasksRow, mergeQueueSection, dailyPassRow, reviewChecklistRow, freshStartRow, groupResultsRow,
             dayPlanRow
         ])
         switches.orientation = .vertical

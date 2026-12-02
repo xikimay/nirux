@@ -829,12 +829,15 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        guard let workspace = activeWorkspace, !workspace.isClosing else { return SidebarNavigation(boardShown: false, boardAvailable: false) }
+        let hasBoard = hasTeam(inSpace: activeProfileID)
+        guard let workspace = activeWorkspace, !workspace.isClosing else {
+            return SidebarNavigation(boardShown: false, boardAvailable: false, hasBoard: hasBoard)
+        }
         let shown = workspace.columns.indices.contains { index in
             let column = workspace.columns[index]
             return column.projectBoard != nil && !column.isClosing && workspace.showsColumn(at: index)
         }
-        return SidebarNavigation(boardShown: shown, boardAvailable: true)
+        return SidebarNavigation(boardShown: shown, boardAvailable: true, hasBoard: hasBoard)
     }
 
     /// The navigator rows follow the columns in view: a Board column

@@ -137,6 +137,7 @@ extension NiruxShellView {
             guard let self else { return }
             if on { self.startLead(spaceID: spaceID) } else { self.stopLead(spaceID: spaceID) }
         }
+        lead.actions.setTeam = { [weak self] on in self?.setTeam(on, spaceID: spaceID) }
         lead.actions.restartLead = { [weak self] in self?.requestRestartLead(spaceID: spaceID) }
         lead.actions.setAgent = { [weak self] agent in
             self?.changeSpaceDefaults(spaceID: spaceID) { $0.leadAgent = agent == .claude ? nil : agent }

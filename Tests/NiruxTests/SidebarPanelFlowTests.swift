@@ -50,6 +50,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.waitUntil("the new space on screen") {
                 shell.profiles.first { $0.id == shell.activeProfileID }?.name == "flow"
             }
+            // Its day plan and Promote to Lead.
+            shell.setTeam(true, spaceID: shell.activeProfileID)
             shell.addWorkspace(title: "inactive", cwd: harness.repo)
             let inactiveIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "inactive" })
             shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: inactiveIndex)

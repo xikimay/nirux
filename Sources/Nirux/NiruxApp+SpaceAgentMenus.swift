@@ -44,6 +44,14 @@ extension NiruxApp {
         return true
     }
 
+    static let teamActions = [#selector(openBoard(_:)), #selector(focusLead(_:)), #selector(restartLead(_:))]
+
+    /// Without a window, the menus look as they always did.
+    @MainActor
+    var activeSpaceHasTeam: Bool {
+        shell.map { $0.hasTeam(inSpace: $0.activeProfileID) } ?? true
+    }
+
     static let leadItemTitle = "Lead"
     static let startLeadItemTitle = "Start a Lead"
 
@@ -114,13 +122,19 @@ extension NiruxApp {
     /// Space Settings acts on the space in front (docs/design/spaces.md, S8).
     @MainActor
     func spaceMenuItem() -> NSMenuItem {
-        let menu = SpaceListMenu(title: "Space") { [weak self] in self?.shell?.sidebar.lastProfiles ?? [] }
+        let menu = SpaceListMenu(
+            title: "Space",
+            profiles: { [weak self] in self?.shell?.sidebar.lastProfiles ?? [] },
+            hasTeam: { [weak self] in self?.activeSpaceHasTeam ?? true }
+        )
         menu.addItem(withTitle: SidebarView.newSpaceTitle, action: #selector(newSpace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: SidebarView.spaceSettingsTitle, action: #selector(showActiveSpaceSettings(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Board", action: #selector(openBoard(_:)), shortcut: .board)
-        menu.addItem(withTitle: Self.leadItemTitle, action: #selector(focusLead(_:)), shortcut: .lead)
-        menu.addItem(withTitle: NiruxShellView.restartLeadTitle, action: #selector(restartLead(_:)), keyEquivalent: "")
+        menu.teamItems = [
+            menu.addItem(withTitle: "Board", action: #selector(openBoard(_:)), shortcut: .board),
+            menu.addItem(withTitle: Self.leadItemTitle, action: #selector(focusLead(_:)), shortcut: .lead),
+            menu.addItem(withTitle: NiruxShellView.restartLeadTitle, action: #selector(restartLead(_:)), keyEquivalent: "")
+        ]
         menu.addItem(withTitle: "Session History…", action: #selector(showSessionHistory(_:)), keyEquivalent: "")
         menu.addItem(.separator())
 
@@ -199,15 +213,21 @@ extension NiruxApp {
 /// The menu bar's Space menu. Its spaces (⌥⌘1…⌥⌘9) are nine fixed items
 /// that follow the picker's list whenever it changes (AppKit doesn't update
 /// a menu before matching its key equivalents) and when the menu opens;
-/// those past the last space hide.
+/// those past the last space hide. Board, Lead and Restart Lead hide while
+/// the active space has no team, their shortcuts still validated.
 @MainActor
 final class SpaceListMenu: NSMenu, NSMenuDelegate {
     private let profiles: @MainActor () -> [ProfileInfo]
+    private let hasTeam: @MainActor () -> Bool
     private(set) var spaceItems: [NSMenuItem] = []
+    var teamItems: [NSMenuItem] = [] {
+        didSet { for item in teamItems { item.allowsKeyEquivalentWhenHidden = true } }
+    }
     private var describedProfiles: [ProfileInfo]?
 
-    init(title: String, profiles: @escaping @MainActor () -> [ProfileInfo]) {
+    init(title: String, profiles: @escaping @MainActor () -> [ProfileInfo], hasTeam: @escaping @MainActor () -> Bool) {
         self.profiles = profiles
+        self.hasTeam = hasTeam
         super.init(title: title)
         delegate = self
         NotificationCenter.default.addObserver(
@@ -235,6 +255,8 @@ final class SpaceListMenu: NSMenu, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        let hidesTeam = !hasTeam()
+        for item in teamItems { item.isHidden = hidesTeam }
         refresh()
     }
 

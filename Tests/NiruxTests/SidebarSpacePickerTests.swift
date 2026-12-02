@@ -122,7 +122,7 @@ final class SidebarSpacePickerTests: XCTestCase {
     /// focus columns).
     func testMenuBarSpaceItemsFollowSpacesWithFreeChords() throws {
         var profiles = spaces
-        let menu = SpaceListMenu(title: "Space") { profiles }
+        let menu = SpaceListMenu(title: "Space", profiles: { profiles }, hasTeam: { true })
         menu.addSpaceItems()
         menu.refresh()
         XCTAssertEqual(menu.spaceItems.filter { !$0.isHidden }.map(\.title), ["General", "client", "perso"])

@@ -125,7 +125,7 @@ extension NiruxShellView {
                 return answer(conflict, true)
             }
         }
-        let created = workspaceStore.createProfile(named: name, colorHex: colorHex, anchors: anchors, select: false)
+        let created = makeSpace(named: name, colorHex: colorHex, anchors: anchors)
         refreshAfterLeadSpaceChange(anchors: !anchors.isEmpty)
         let with = anchors.isEmpty ? "" : " with " + anchors.map(Self.anchorPhrase).joined(separator: ", ")
         answer("Created space “\(MissionPromptText.quoted(created.name))” (\(created.leadSpaceReference), \(created.colorHex))\(with).", false)
