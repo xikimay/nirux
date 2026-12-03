@@ -33,29 +33,12 @@ final class OnboardingChecklistViewTests: XCTestCase {
             XCTAssertLessThanOrEqual(subview.frame.maxY, card.height, "\(subview) overflows the card")
         }
 
+        XCTAssertTrue(try button("Install Claude Code", in: card).accessibilityPerformPress())
         XCTAssertTrue(try button("Install", in: card).accessibilityPerformPress())
         XCTAssertTrue(try button("Check again", in: card).accessibilityPerformPress())
         XCTAssertTrue(try button("Hide Getting Started", in: card).accessibilityPerformPress())
-        XCTAssertEqual(actions, [.installSkills, .checkAgain, .close])
-        XCTAssertNotNil(try button("Copy brew install --cask codex", in: card))
+        XCTAssertEqual(actions, [.install(.claude), .installSkills, .checkAgain, .close])
         XCTAssertNil(buttons(in: card).first { $0.accessibilityLabel() == "Done" })
-    }
-
-    func testLongCommandsWrapInsteadOfTruncating() throws {
-        let card = OnboardingChecklistView()
-        card.update(checklist: checklist(agents: false, skills: .installed), width: 244)
-        let long = try button("Copy curl -fsSL https://claude.ai/install.sh | bash", in: card)
-        let short = try button("Copy brew install --cask codex", in: card)
-
-        // The text column: card width minus the row indent and insets.
-        let textColumn = long.frame.minX...(244 - 12)
-        XCTAssertEqual(long.frame.maxX, textColumn.upperBound, accuracy: 0.5, "a long command takes the column")
-        XCTAssertGreaterThan(long.frame.height, short.frame.height, "and wraps onto more lines")
-        XCTAssertEqual(short.frame.height, 20)
-        XCTAssertLessThan(short.frame.maxX, textColumn.upperBound)
-
-        let unbounded = long.preferredSize(maxWidth: 1000)
-        XCTAssertEqual(unbounded.height, 20, "one line when there is room")
     }
 
     func testCheckAgainAnswersWhenNothingChanged() throws {
@@ -148,6 +131,59 @@ final class OnboardingChecklistViewTests: XCTestCase {
         sidebar.revealOnboardingCard()
         sidebar.onboardingChecklist = nil
         XCTAssertFalse(sidebar.revealsOnboardingCardOnNextBuild)
+    }
+
+    func testAnInstallRunsInATerminalOfItsOwnUntilItsAgentStarts() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        var typed: [(ColumnState, String)] = []
+        shell.sideEffects.launchAgent = { typed.append(($0, $1)) }
+        let first = try XCTUnwrap(shell.activeWorkspace)
+
+        shell.handleOnboardingAction(.install(.commandLineTools))
+        XCTAssertEqual(typed.last?.1, "xcode-select --install")
+        XCTAssertEqual(shell.activeWorkspace?.title, "Command line tools")
+
+        shell.handleOnboardingAction(.install(.claude))
+        let install = try XCTUnwrap(shell.activeWorkspace)
+        let column = try XCTUnwrap(typed.last?.0)
+        XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
+        XCTAssertEqual(install.title, "Claude Code")
+        XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
+        XCTAssertTrue(install.columns[install.focusedIndex] === column, "in front")
+
+        waitUntil("the install terminal's shell") { column.pty?.shellPID != nil }
+        let shellPID = try XCTUnwrap(column.pty?.shellPID)
+        func snapshot(front name: String) -> ProcessSnapshot {
+            let front: pid_t = name == "zsh" ? shellPID : 999_999
+            return ProcessSnapshot(entries: [
+                .init(pid: shellPID, parentPID: 1, processGroupID: shellPID, terminalForegroundProcessGroupID: front,
+                      name: "zsh", startedAt: 0, arguments: ["-zsh"]),
+                .init(pid: 999_999, parentPID: shellPID, processGroupID: 999_999, terminalForegroundProcessGroupID: front,
+                      name: name, startedAt: 0, arguments: name == "2.1.334" ? ["claude"] : [name])
+            ])
+        }
+        shell.openWorkspace(id: first.id)
+        shell.install(.claude, snapshot: snapshot(front: "curl"))
+        XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
+        XCTAssertEqual(typed.count, 2, "and leaves the running installer alone")
+        shell.install(.claude, snapshot: snapshot(front: "zsh"))
+        XCTAssertTrue(typed.count == 3 && typed.last?.0 === column, "an installer that ended runs again there")
+        XCTAssertEqual(shell.workspaces.filter { $0.title == "Claude Code" }.count, 1)
+
+        shell.onboardingState = .pending
+        let stale = OnboardingChecklist(
+            agents: AgentCLIAvailability(claudePath: "/stale/claude"), skills: .installed,
+            hooks: AgentHooksStatus(claude: true, codex: true, installsHooks: true)
+        )
+        shell.sidebar.onboardingChecklist = stale
+        shell.noticeInstalledAgent(snapshot: snapshot(front: "zsh"))
+        XCTAssertEqual(shell.sidebar.onboardingChecklist, stale, "still installing")
+
+        // A native Claude Code's process is named after its version.
+        shell.noticeInstalledAgent(snapshot: snapshot(front: "2.1.334"))
+        XCTAssertNotEqual(shell.sidebar.onboardingChecklist, stale, "Getting Started looked again")
+        XCTAssertNil(shell.installTerminals.object(forKey: "claude"))
     }
 }
 
