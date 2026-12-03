@@ -107,6 +107,11 @@ final class NiruxShellView: NSView {
     var turnReadingOfferCard: WhatsNewCardView?
     /// No offer is due in the saved settings: none comes back.
     var turnReadingOfferIsOver = false
+    /// "Try the team in this space?" and the space it asks about.
+    var teamOffer: (card: WhatsNewCardView, spaceID: String)?
+    /// The offer's answers, read from the settings once, and the spaces
+    /// found with their team, not asked until Nirux quits.
+    var teamOfferAfter: [String: Double]?
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
@@ -241,6 +246,9 @@ final class NiruxShellView: NSView {
     var mergeWaitTracking = MergeWaitTracking()
     /// How a merge wait asks GitHub about a pull request; tests answer for it.
     var taskWorktreesBeingCreated = Set<String>()
+    /// The folders "Clone from GitHub…" and "New Project…" are making
+    /// (lowercased), and for what.
+    var projectsBeingMade: [String: ProjectBeingMade] = [:]
     var mergeWaitLookUp: @Sendable (String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> = MergeWait.lookUp
     /// How a workspace's pull request is read; tests answer for it.
     var fetchPullRequest: @MainActor (
@@ -634,6 +642,7 @@ final class NiruxShellView: NSView {
                 // Save state every ~10s (every 5th tick)
                 if self.heartbeatTick % 5 == 0 {
                     self.saveState(snapshot: snapshot)
+                    self.offerTeamIfDue()
                     // Picks up an agent CLI installed from a terminal, while
                     // the card can be seen (opening the sidebar refreshes too).
                     if self.onboardingState == .pending, self.isSidebarExpanded {

@@ -97,11 +97,24 @@ extension NiruxShellView {
             guard let self, let panel else { return }
             self.chooseRepository(for: panel, spaceID: spaceID)
         }
+        panel.onCloneProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askGitHubLink(for: panel)
+        }
+        panel.onNewProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askProjectName(for: panel)
+        }
+        panel.onDropProject = { [weak self, weak panel] source in
+            guard let self, let panel else { return }
+            self.pickProject(source, for: panel)
+        }
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
+            if let panel { self.stopProject(awaitedBy: panel) }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
             self.startingTaskPanels.removeAll { $0 === panel }
             self.focusActiveTerminal(in: self.window)
@@ -170,16 +183,27 @@ extension NiruxShellView {
     /// one no space has (a space is born from it at Start).
     func chooseRepository(for panel: NewTaskPanel, spaceID: String) {
         sideEffects.chooseFolder("Choose", panel.panel ?? window) { [weak self, weak panel] folder in
-            guard let folder else { return }
-            self?.pickRepository(folder, fromSpace: spaceID) { [weak panel] pick in
-                switch pick {
-                case .picked(let repository):
-                    panel?.choose(repository)
-                case .notARepository(let name):
-                    panel?.pickFailed("“\(name)” isn’t in a git repository: pick a repository, or No Repository.")
-                case .failed(let message):
-                    panel?.pickFailed(message)
-                }
+            guard let self, let panel, let folder else { return }
+            self.pickRepository(folder, for: panel, spaceID: spaceID)
+        }
+    }
+
+    /// Selects `folder`'s repository in the sheet, as "Choose Repository…";
+    /// `awaited`: only while the sheet still waits for that project.
+    func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String, awaited: Bool = false) {
+        pickRepository(folder, fromSpace: spaceID) { [weak self, weak panel] pick in
+            guard let self else { return }
+            // The sheet stopped waiting while the folder was read.
+            if awaited, panel.map({ $0.panel == nil || $0.isStarting || $0.awaitedProject != folder }) ?? true {
+                return projectReady(folder)
+            }
+            switch pick {
+            case .picked(let repository):
+                panel?.choose(repository)
+            case .notARepository(let name):
+                panel?.pickFailed("“\(name)” isn’t in a git repository: pick a repository, or No Repository.")
+            case .failed(let message):
+                panel?.pickFailed(message)
             }
         }
     }

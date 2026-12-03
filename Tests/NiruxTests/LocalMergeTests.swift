@@ -108,8 +108,47 @@ final class LocalMergeTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: project + "/.vscode/settings.json", encoding: .utf8), "theirs\n")
     }
 
+    /// The task renames Readme.md to README.md and Docs to docs, and turns
+    /// the file guide into a folder and the folder assets into a file. On a
+    /// disk that ignores case, as macOS's does by default, what the merge
+    /// adds stands where what it removes is. A file of the user's under
+    /// another case still stops it.
+    func testKeepTakesRenamesThatOnlyChangeCase() throws {
+        try FileManager.default.createDirectory(atPath: project + "/Docs", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: project + "/assets", withIntermediateDirectories: true)
+        for (name, text) in ["Readme.md": "read me\n", "Docs/a.md": "a\n", "guide": "guide\n", "assets/logo.txt": "logo\n", ".gitignore": "/todo.md\n"] {
+            try text.write(toFile: project + "/" + name, atomically: true, encoding: .utf8)
+        }
+        try git(["add", "."], at: project)
+        try git(["commit", "-q", "-m", "files"], at: project)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: project + "/README.MD"), "this disk tells case apart")
+        try git(["merge", "-q", "main"], at: task)
+        try git(["mv", "Readme.md", "README.md"], at: task)
+        try git(["mv", "Docs", "Docs-"], at: task)
+        try git(["mv", "Docs-", "docs"], at: task)
+        try git(["rm", "-q", "guide", "assets/logo.txt"], at: task)
+        try FileManager.default.createDirectory(atPath: task + "/guide", withIntermediateDirectories: true)
+        for (name, text) in ["guide/index.md": "guide\n", "assets": "assets\n", "TODO.md": "to do\n"] {
+            try text.write(toFile: task + "/" + name, atomically: true, encoding: .utf8)
+        }
+        try git(["add", "-f", "guide/index.md", "assets", "TODO.md"], at: task)
+        try git(["commit", "-q", "-m", "reshape"], at: task)
+        try "mine\n".write(toFile: project + "/todo.md", atomically: true, encoding: .utf8)
+
+        try assertRefused(containing: "that git doesn’t track: TODO.md. Move them away")
+        XCTAssertEqual(try String(contentsOfFile: project + "/todo.md", encoding: .utf8), "mine\n")
+
+        try FileManager.default.removeItem(atPath: project + "/todo.md")
+        XCTAssertEqual(LocalMerge.keep(worktree: task, branch: "feat/x", into: "main", tools: tools), .kept(branch: "feat/x", into: "main"))
+        XCTAssertEqual(
+            Set(try FileManager.default.contentsOfDirectory(atPath: project)),
+            [".git", ".gitignore", "notes.txt", "README.md", "TODO.md", "assets", "docs", "guide"]
+        )
+        XCTAssertEqual(try git(["status", "--porcelain"], at: project), "")
+    }
+
     /// The project moves between the checks and the merge: a commit lands,
-    /// or the user starts a merge of their own. Keep refuses and leaves it
+    /// the user switches branch or starts a merge of their own. Keep refuses and leaves it
     /// all as it is.
     func testAProjectThatMovesMeanwhileIsLeftAsItIs() throws {
         try commit("one\ndeux\n", in: task)
@@ -131,6 +170,7 @@ final class LocalMergeTests: XCTestCase {
             merge) /usr/bin/git -c core.hooksPath=/dev/null merge -q side > /dev/null 2>&1 ;;
           esac
         fi
+        if [ "$1" = commit-tree ] && [ "$RACE" = switch ]; then /usr/bin/git switch -q -c other; fi
         exec /usr/bin/git "$@"
         """.write(toFile: wrapper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper)
@@ -146,6 +186,12 @@ final class LocalMergeTests: XCTestCase {
         XCTAssertEqual(try git(["log", "-1", "--format=%s"], at: project), "race")
         XCTAssertFalse(isMerging())
         XCTAssertEqual(try git(["status", "--porcelain", "--untracked-files=no"], at: project), "")
+
+        let main = try git(["rev-parse", "main"], at: project)
+        XCTAssertEqual(keep("switch"), .refused("The project is on other now, not main. Nothing was merged."))
+        XCTAssertEqual(try git(["rev-parse", "other"], at: project), main, "git fast-forwards the branch checked out")
+        XCTAssertEqual(try git(["rev-parse", "main"], at: project), main)
+        try git(["switch", "-q", "main"], at: project)
 
         guard case .refused = keep("merge") else { return XCTFail("kept") }
         XCTAssertEqual(try git(["rev-parse", "MERGE_HEAD"], at: project), try git(["rev-parse", "side"], at: project), "the user's merge")
@@ -163,6 +209,7 @@ final class LocalMergeTests: XCTestCase {
         XCTAssertTrue(offered(false), "gh missing or signed out")
         XCTAssertFalse(NiruxShellView.hasGitHubRemote(config: "[submodule \"lib\"]\n\turl = https://github.com/acme/lib.git\n"))
         XCTAssertTrue(NiruxShellView.hasGitHubRemote(config: "[remote \"o\"]\n\tpushurl = https://github.com/acme/w.git\n"))
+        XCTAssertTrue(NiruxShellView.hasGitHubRemote(config: "[Remote \"o\"]\n\turl = \"git@github.com:acme/w.git\"\n"))
 
         XCTAssertEqual(NiruxShellView.headBranch(gitDir: gitDir), "feat/x")
         XCTAssertEqual(NiruxShellView.headBranch(gitDir: NiruxShellView.commonDirectory(of: gitDir)), "main")
@@ -196,13 +243,15 @@ final class LocalMergeTests: XCTestCase {
 
         let plan = try LocalMerge.discardPlan(worktree: task, tools: tools).get()
         XCTAssertFalse(plan.isMerged)
+        try "written after the question\n".write(toFile: task + "/late.txt", atomically: true, encoding: .utf8)
         let lines = NiruxShellView.discardLines(plan, candidate: WorktreeCleanupCandidate(
             path: task, workspaces: [], agents: [], unsavedEditors: [], inspection: nil
         ))
         XCTAssertTrue(lines[0].hasPrefix("Its folder goes to the Trash with its uncommitted changes (draft.txt"), lines[0])
         XCTAssertEqual(lines.dropFirst(), ["Branch feat/x stays: main doesn’t hold all of it. Delete it yourself once you don’t need it."])
-        XCTAssertEqual(LocalMerge.discard(plan, tools: tools), .discarded(trashed: trash + "/widgets.feat-x", branchDeleted: false))
+        XCTAssertEqual(LocalMerge.discard(plan, tools: tools), .discarded(trashed: trash + "/widgets.feat-x", branchDeleted: false, problem: nil))
         XCTAssertEqual(try String(contentsOfFile: trash + "/widgets.feat-x/draft.txt", encoding: .utf8), "draft\n")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/widgets.feat-x/late.txt"))
         XCTAssertEqual(try worktreeCount(), 1)
         XCTAssertEqual(try git(["rev-parse", "feat/x"], at: project), tip)
     }
@@ -219,10 +268,40 @@ final class LocalMergeTests: XCTestCase {
 
         let plan = try LocalMerge.discardPlan(worktree: task, tools: tools).get()
         XCTAssertTrue(plan.isMerged)
-        guard case .discarded(_, branchDeleted: true) = LocalMerge.discard(plan, tools: tools) else { return XCTFail("branch kept") }
+        tools.reviewStateDirectory = URL(fileURLWithPath: root + "/state")
+        let review = try XCTUnwrap(BranchReview.Store(
+            repository: plan.worktree.commonDirectory, branch: "feat/x", stateDirectory: URL(fileURLWithPath: root + "/state")
+        )).fileURL
+        try FileManager.default.createDirectory(at: review.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: review)
+        guard case .discarded(_, branchDeleted: true, problem: nil) = LocalMerge.discard(plan, tools: tools) else { return XCTFail("branch kept") }
         XCTAssertNotEqual(WorktreeCleanup.git(["rev-parse", "-q", "--verify", "refs/heads/feat/x"], in: project, tools: tools).status, 0)
         XCTAssertEqual(try worktreeCount(), 2)
         XCTAssertTrue(try git(["worktree", "list", "--porcelain"], at: project).contains("worktree \(away)\n"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: review.path), "its Branch Review")
+    }
+
+    /// git refuses to forget the worktree: the folder is in the Trash, and
+    /// Discard says why the branch the question named stays.
+    func testDiscardSaysWhatGitDidntDo() throws {
+        try commit("one\ndeux\n", in: task)
+        XCTAssertEqual(LocalMerge.keep(worktree: task, branch: "feat/x", into: "main", tools: tools), .kept(branch: "feat/x", into: "main"))
+        _ = try useTestTrash()
+        let wrapper = root + "/git"
+        try """
+        #!/bin/sh
+        [ "$1 $2" = "worktree remove" ] && { echo "fatal: refused" >&2; exit 128; }
+        exec /usr/bin/git "$@"
+        """.write(toFile: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper)
+        tools.gitPath = wrapper
+
+        let plan = try LocalMerge.discardPlan(worktree: task, tools: tools).get()
+        XCTAssertTrue(plan.isMerged)
+        guard case .discarded(_, false, let problem?) = LocalMerge.discard(plan, tools: tools) else { return XCTFail("no problem told") }
+        XCTAssertEqual(problem, "git still lists its worktree: fatal: refused")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: task))
+        XCTAssertEqual(WorktreeCleanup.git(["rev-parse", "-q", "--verify", "refs/heads/feat/x"], in: project, tools: tools).status, 0)
     }
 
     /// The folder couldn't go to the Trash, the task changed after the
