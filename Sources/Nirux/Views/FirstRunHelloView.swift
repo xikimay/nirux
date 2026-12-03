@@ -48,7 +48,7 @@ final class FirstRunHelloView: NSView {
     let footer = NSView()
     private(set) var isLeaving = false
     let continueButton = NiruxButton(title: "Continue", kind: .primary, focusable: true)
-    private let readOnly = FirstRunHelloView.label("Read only, nothing leaves your Mac", font: Theme.Font.caption, color: Theme.Color.textTertiary)
+    private let readOnly = FirstRunHelloView.label("Only read, never sent", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()
 
     init(
@@ -85,13 +85,24 @@ final class FirstRunHelloView: NSView {
 
     override var isFlipped: Bool { true }
 
-    override func resizeSubviews(withOldSize oldSize: NSSize) { layOut() }
+    override func resizeSubviews(withOldSize oldSize: NSSize) { needsLayout = true }
+    override func viewDidMoveToWindow() { needsLayout = true }
+    /// In AppKit's layout pass: once the window has its size, the toolbar
+    /// its height.
+    override func layout() {
+        super.layout()
+        layOut()
+    }
 
     /// The window behind stays out of reach, its terminal's keyboard too,
     /// until Continue; clicks pass while the screen fades away.
     override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
     override var acceptsFirstResponder: Bool { true }
-    override func keyDown(with event: NSEvent) {}
+    /// Return is Continue once it shows.
+    override func keyDown(with event: NSEvent) {
+        guard [0x24, 0x4C].contains(event.keyCode), !footer.isHidden, !isLeaving else { return }
+        continueButton.performClick(nil)
+    }
     override func mouseDown(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
     override func scrollWheel(with event: NSEvent) {}
@@ -203,24 +214,28 @@ final class FirstRunHelloView: NSView {
         subtitle.sizeToFit()
         let width = Self.width
         let rowHeight = FirstRunRow.height
-        let height = FirstRunMark.size.height + Theme.Space.xl + title.frame.height + Theme.Space.sm + subtitle.frame.height
-            + Theme.Space.xl + FirstRunProgress.height + Theme.Space.md + rowHeight * CGFloat(rows.count)
-            + Theme.Space.xl + NiruxButton.Size.regular.height
+        // Under the toolbar. In a short window the mark goes and the gaps
+        // tighten, Continue on screen.
+        let room = safeAreaRect
+        let roomy = blockHeight(gap: Theme.Space.xl, mark: true) + 2 * Theme.Space.xl <= room.height
+        let gap = roomy ? Theme.Space.xl : Theme.Space.md
+        mark.alphaValue = roomy ? 1 : 0
+        let height = blockHeight(gap: gap, mark: roomy)
         let x = ((bounds.width - width) / 2).rounded()
-        var y = max(Theme.Space.xl, ((bounds.height - height) / 2).rounded())
+        var y = room.minY + max(gap, ((room.height - height) / 2).rounded())
         mark.frame = NSRect(origin: NSPoint(x: (bounds.midX - FirstRunMark.size.width / 2).rounded(), y: y), size: FirstRunMark.size)
-        y = mark.frame.maxY + Theme.Space.xl
+        if roomy { y = mark.frame.maxY + gap }
         heading.frame = NSRect(x: x, y: y, width: width, height: title.frame.height + Theme.Space.sm + subtitle.frame.height)
         title.setFrameOrigin(NSPoint(x: ((width - title.frame.width) / 2).rounded(), y: 0))
         subtitle.setFrameOrigin(NSPoint(x: ((width - subtitle.frame.width) / 2).rounded(), y: title.frame.maxY + Theme.Space.sm))
-        y = heading.frame.maxY + Theme.Space.xl
+        y = heading.frame.maxY + gap
         progress.frame = NSRect(x: x, y: y, width: width, height: FirstRunProgress.height)
         y = progress.frame.maxY + Theme.Space.md
         for row in rows {
             row.frame = NSRect(x: x, y: y, width: width, height: rowHeight)
             y += rowHeight
         }
-        y += Theme.Space.xl
+        y += gap
         let buttonSize = continueButton.intrinsicContentSize
         footer.frame = NSRect(x: x, y: y, width: width, height: max(buttonSize.height, NiruxButton.Size.regular.height))
         continueButton.frame = NSRect(
@@ -230,6 +245,12 @@ final class FirstRunHelloView: NSView {
         let lockSize = lock.image?.size ?? .zero
         lock.frame = NSRect(x: 0, y: ((footer.frame.height - lockSize.height) / 2).rounded(), width: lockSize.width, height: lockSize.height)
         readOnly.setFrameOrigin(NSPoint(x: lock.frame.maxX + Theme.Space.xs + 2, y: ((footer.frame.height - readOnly.frame.height) / 2).rounded()))
+    }
+
+    private func blockHeight(gap: CGFloat, mark: Bool) -> CGFloat {
+        (mark ? FirstRunMark.size.height + gap : 0) + title.frame.height + Theme.Space.sm + subtitle.frame.height
+            + gap + FirstRunProgress.height + Theme.Space.md + FirstRunRow.height * CGFloat(rows.count)
+            + gap + NiruxButton.Size.regular.height
     }
 
     static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {

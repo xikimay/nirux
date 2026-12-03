@@ -176,7 +176,10 @@ final class NiruxShellView: NSView {
     var permissionsOnDemand: PermissionsOnDemand?
     /// A fresh install opens on the first-run screen, once launched.
     var firstRunHelloDue = false
-    var firstRunHello: FirstRunHelloView?
+    var firstRunHello: FirstRunHelloView? {
+        // The screen is one page; the command bar comes back with the app.
+        didSet { commandBarToolbar?.bar.isHidden = firstRunHello != nil }
+    }
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
@@ -1394,6 +1397,7 @@ extension NiruxShellView {
     var activeWorkspaceForKeyIntercept: WorkspaceState? { activeWorkspace }
 
     var isOverlayActive: Bool {
+        if firstRunHello != nil { return true }
         if commandPalette?.isVisible == true { return true }
         // The space's plan takes the keys over hidden terminals; diving, it
         // leaves them to the workspace it goes to, which shows under it.

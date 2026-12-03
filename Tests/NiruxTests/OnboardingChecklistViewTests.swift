@@ -189,6 +189,7 @@ extension OnboardingChecklistViewTests {
     private func hello(moving: Bool, steps: (@MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil) -> FirstRunHelloView {
         let hello = FirstRunHelloView(moves: { moving }, afterCommit: steps ?? { _, step in step() })
         hello.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        hello.layoutSubtreeIfNeeded()
         return hello
     }
 
@@ -219,6 +220,38 @@ extension OnboardingChecklistViewTests {
         }
         XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
         XCTAssertEqual(continued, 1)
+    }
+
+    /// Under a toolbar, in the shortest window and a tall one: Continue
+    /// and the rows stay in sight, the mark only where there is room.
+    func testTheFirstRunScreenKeepsContinueInSightAtAnySize() {
+        let hello = hello(moving: false)
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "test")
+        window.toolbarStyle = .unified
+        window.contentView = hello
+        hello.arrive()
+        hello.show(scan())
+        for (size, showsMark) in [(NSSize(width: 600, height: 400), false), (NSSize(width: 1200, height: 800), true)] {
+            window.setFrame(NSRect(origin: .zero, size: size), display: false)
+            hello.layoutSubtreeIfNeeded()
+            let visible = hello.convert(window.contentLayoutRect, from: nil)
+            XCTAssertLessThan(visible.height, size.height, "a title bar above")
+            let button = hello.continueButton.convert(hello.continueButton.bounds, to: hello)
+            XCTAssertTrue(visible.contains(button), "Continue out of sight at \(size)")
+            XCTAssertTrue(visible.contains(hello.heading.frame), "the heading under the toolbar at \(size)")
+            XCTAssertLessThanOrEqual(hello.rows.last?.frame.maxY ?? .infinity, hello.footer.frame.minY, "rows over Continue at \(size)")
+            XCTAssertEqual(hello.mark.alphaValue, showsMark ? 1 : 0, "the mark at \(size)")
+            if showsMark { XCTAssertLessThanOrEqual(hello.mark.frame.maxY, hello.heading.frame.minY) }
+        }
+    }
+
+    private static func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        ))
     }
 
     func testTheFirstRunScreenOnAnEmptyMac() {
@@ -345,8 +378,15 @@ extension OnboardingChecklistViewTests {
         XCTAssertTrue(window.firstResponder === hello.continueButton, "Continue shows at once without motion, with the keyboard")
         shell.focusActiveTerminal(in: window)
         XCTAssertTrue(window.firstResponder === hello.continueButton, "nothing behind takes it back")
+        let app = NiruxApp()
+        app.shell = shell
+        app.mainWindow = window
+        let letter = try Self.key("a", code: 0x00, in: window)
+        XCTAssertTrue(app.routeMainWindowKey(letter) === letter, "the app's key monitor sent a key to the terminal behind")
 
-        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        window.firstResponder?.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertNil(shell.firstRunHello, "Return is Continue")
+        XCTAssertFalse(shell.isOverlayActive, "keys go to the terminal again")
         let terminal = try XCTUnwrap(shell.activeWorkspace?.columns.first?.terminalView)
         XCTAssertTrue(window.firstResponder === terminal, "the terminal behind has it again")
     }
@@ -368,6 +408,8 @@ extension OnboardingChecklistViewTests {
         shell.showFirstRunHelloIfDue()
         let hello = try XCTUnwrap(shell.firstRunHello)
         XCTAssertTrue(hello.rows.allSatisfy { $0.isHidden }, "nothing shows before the first frame")
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: NSWindow()))
+        XCTAssertNotNil(shell.firstRunHello, "Return waits for Continue")
         runSteps()
         XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
         let middle = NSPoint(x: hello.bounds.midX, y: hello.bounds.midY)
