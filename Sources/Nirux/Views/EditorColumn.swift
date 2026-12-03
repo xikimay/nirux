@@ -1512,7 +1512,6 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// hands them to the page.
     private func refreshLineCards(of path: String) {
         guard !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
-        stopLineCardRead(of: path)
         let generation = (lineCardsGeneration[path] ?? 0) + 1
         lineCardsGeneration[path] = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineCardsDelay) { @MainActor [weak self] in
@@ -1530,13 +1529,17 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             let marks = WhyThisLine.marks(
                 file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date(), cancellation: cancellation
             )
-            let message = try? JSONEncoder().encode(WhyThisLine.MarksMessage(path: path, lines: marks))
+            let message = marks.flatMap { try? JSONEncoder().encode(WhyThisLine.MarksMessage(path: path, lines: $0)) }
             Task { @MainActor [weak self] in
                 guard let self, self.lineCardsReading[path] === cancellation else { return }
                 self.lineCardsReading[path] = nil
                 guard let current = self.lineCardsGeneration[path] else { return }
                 if current != generation { return self.refreshLineCards(of: path) }
-                if let message { self.sendBridge(json: message) }
+                // A failed git blame (a timeout) leaves the marks and the card
+                // being read; new marks replace both on the page.
+                guard let message else { return }
+                self.stopLineCardRead(of: path)
+                self.sendBridge(json: message)
             }
         }
     }

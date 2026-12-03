@@ -729,7 +729,9 @@ quotes, or shows nothing.
   once, from a commit a session of the space was at work around (below),
   shows ✻ in the line-decorations margin on hover; line numbers keep their
   clicks and drags, and a press on ✻ only opens the card (Monaco would also
-  fold a region starting on its line). No conversation is read for it.
+  fold a region starting on its line). No conversation is read for it. A
+  failed `git blame` (a timeout) leaves the marks and the card being read
+  as they were.
 - **Which sessions:** `git -c core.quotePath=false blame --porcelain` of the
   file on disk (no lazy fetch) gives each line's commit, its path then and
   its author and committer times. The space's prompted Claude sessions of
@@ -742,17 +744,18 @@ quotes, or shows nothing.
   worktree that worked in the last 24 hours. Paths are compared as git gives
   them (`realpath`: `/tmp` is `/private/tmp`).
 - **The card's read:** a click on ✻ or the menu shows "Reading the
-  conversation…" and reads the conversations of that line's commit's
-  sessions, each looking for all the commit's lines; one card read at a
-  time. One session gets the commit: the one that wrote most of its lines
-  before it was first made (its author time, a minute's slack), then most
-  of them, then the likeliest. Its moments come back for every line of the
+  conversation…" and reads the conversations of that line's commit's sessions,
+  each looking for all the commit's lines; one card read at a time. One
+  session gets the commit: one that wrote that line, then the one that wrote
+  most of its lines before it was first made (its author time, a minute's
+  slack), then most of them, then the likeliest: lines not committed yet are
+  often several sessions' work. Its moments come back for every line of the
   commit it wrote, so their cards open at once. Nirux's copy is read while it
-  holds the transcript as it is (a tenth of the bytes) or once the
-  transcript is gone, else the transcript, a megabyte at a time. A newer
-  card's read, the file's next marks, its tab's close or the column's stops
-  it: between conversations and between megabytes. Nothing found: "No
-  conversation of this space shows an agent writing this line."
+  holds the transcript as it is (a tenth of the bytes) or once the transcript
+  is gone, else the transcript, a megabyte at a time. A newer card's read, the
+  file's next marks, its tab's close or the column's stops it: between
+  conversations and between megabytes. Nothing found: "No conversation of this
+  space shows an agent writing this line.", until the line's text changes.
 - **Finding the line:** only calls that write the file, named by its path
   from the top of one of the repository's checkouts (the ledger's worktrees,
   as the agents named them and resolved): an `Edit`, `Write` or `MultiEdit`

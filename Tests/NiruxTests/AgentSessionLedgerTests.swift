@@ -493,6 +493,7 @@ final class AgentSessionLedgerTests: XCTestCase {
         let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
         try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
         let (committed, pending) = (#"let token = Keychain.read(service: "nirux")"#, "let cached = TokenCache(token: token)")
+        let (expiry, aside) = ("let expiry = cached.expiry ?? .distantPast", "TokenCache.shared.store(cached)")
         let file = repo + "/Token.swift"
         try Data("import Foundation\n\(committed)\n".utf8).write(to: URL(fileURLWithPath: file))
         let start: TimeInterval = 1_795_000_000
@@ -502,7 +503,7 @@ final class AgentSessionLedgerTests: XCTestCase {
         for arguments in [["init", "-q", "-b", "main"], ["add", "Token.swift"], ["commit", "-q", "-m", "Read the token (#42)"]] {
             try BranchReviewRepositoryTestCase.git(arguments, at: repo, environment: environment)
         }
-        try Data("import Foundation\n\(committed)\n\(pending)\n".utf8).write(to: URL(fileURLWithPath: file))
+        try Data("import Foundation\n\(committed)\n\(pending)\n\(expiry)\n\(aside)\n".utf8).write(to: URL(fileURLWithPath: file))
 
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -519,12 +520,14 @@ final class AgentSessionLedgerTests: XCTestCase {
             writer: [
                 prompt, reply("words", at: 9, ["type": "text", "text": "Reading the token from the Keychain."]),
                 reply("w1", at: 10, edit("import Foundation", committed)),
-                prompt, reply("later", at: 700, ["type": "text", "text": "Caching it."]), reply("w2", at: 701, edit(committed, pending))
+                prompt, reply("later", at: 700, ["type": "text", "text": "Caching it."]),
+                reply("w2", at: 701, edit(committed, pending + "\n" + expiry))
             ],
             reader: [
                 prompt,
                 reply("r1", at: 20, ["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": "grep -n -F '\(committed)' Token.swift"]]),
-                prompt, reply("r2", at: 500, edit("import Foundation", committed))
+                prompt, reply("r2", at: 500, edit("import Foundation", committed)),
+                prompt, reply("aside", at: 589, ["type": "text", "text": "Storing it."]), reply("r3", at: 590, edit(committed, aside))
             ]
         ]
         let ledger = makeLedger()
@@ -553,7 +556,7 @@ final class AgentSessionLedgerTests: XCTestCase {
         // No conversation is read for the marks.
         XCTAssertEqual(WhyThisLine.marks(
             file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
-        ).map(\.line), [1, 2, 3])
+        )?.map(\.line), [1, 2, 3, 4, 5])
         // The reader edited it too, after the commit was first made.
         XCTAssertEqual(cards(committed), WhyThisLine.Cards(
             moments: [.init(
@@ -567,13 +570,29 @@ final class AgentSessionLedgerTests: XCTestCase {
                 task: "Token", time: start + 701, quote: "Caching it.", quoteIsThinking: false,
                 pullRequest: nil, pullRequestURL: nil, sessionID: writer, messageID: "w2"
             )],
-            lines: [.init(line: 3, text: pending, moment: 0, turns: 1)]
+            lines: [.init(line: 3, text: pending, moment: 0, turns: 1), .init(line: 4, text: expiry, moment: 0, turns: 1)]
+        ))
+        // Not committed yet: the writer wrote more of those lines, the reader
+        // wrote this one.
+        XCTAssertEqual(cards(aside), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Reader", time: start + 590, quote: "Storing it.", quoteIsThinking: false,
+                pullRequest: nil, pullRequestURL: nil, sessionID: reader, messageID: "r3"
+            )],
+            lines: [.init(line: 5, text: aside, moment: 0, turns: 1)]
         ))
         let cancelled = BoundedProcess.Cancellation()
         cancelled.cancel()
         XCTAssertEqual(WhyThisLine.cards(
             file: file, text: committed, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: cancelled
         ), WhyThisLine.Cards())
+        // A blame that fails isn't a file without marks.
+        let head = try BranchReviewRepositoryTestCase.git(["rev-parse", "HEAD"], at: repo, environment: environment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.removeItem(atPath: repo + "/.git/objects/\(head.prefix(2))/\(head.dropFirst(2))")
+        XCTAssertNil(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        ))
     }
 
     // MARK: - Context from the workspace
