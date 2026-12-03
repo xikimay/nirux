@@ -163,7 +163,7 @@ extension NiruxShellView {
                 let chosen = Set(ids.filter(ready.contains))
                 if chosen.count < ids.count {
                     let left = ids.count - chosen.count
-                    showToast((left == 1 ? "1 row" : "\(left) rows") + " checked can’t come in now: left out")
+                    showToast((left == 1 ? "1 conversation or worktree" : "\(left) conversations or worktrees") + " checked can’t come in now: left out")
                 }
                 let records = conversations.filter { chosen.contains(Self.importID(of: $0)) }
                     + worktrees.filter { chosen.contains(Self.importID(of: $0)) }.compactMap(\.conversation)
@@ -185,7 +185,8 @@ extension NiruxShellView {
         "worktree:" + worktree.path + (worktree.conversation.map { ":" + $0.sessionID } ?? "")
     }
 
-    /// "Worktree · 12 days ago · Claude “Plan” · ~/code/web.feat-x", or why
+    /// "Worktree · 12 days ago · Claude “Plan” · ~/code/web.feat-x" (the
+    /// conversation's branch when it isn't the worktree's), or why
     /// it can't come in; "No activity for 40 days" first when quiet.
     private static func importRow(_ row: ConversationImport.WorktreeRow, now: Date) -> ConversationImportPanel.Row {
         let worktree = row.worktree
@@ -194,7 +195,8 @@ extension NiruxShellView {
         let when = row.isQuiet ? [] : worktree.lastActivity.map { [SessionHistory.ago(now.timeIntervalSince($0))] } ?? []
         let conversation = worktree.conversation.map { conversation in
             conversation.agent.rawValue.capitalized + (conversation.title.map { " “\($0)”" } ?? " conversation")
-        } ?? "no conversation"
+                + (conversation.branch.map { $0 == worktree.branch ? "" : " on \($0)" } ?? "")
+        } ?? "no conversation found"
         let unavailable = row.availability == .ready ? nil : "Its conversation is open in another terminal: quit it there, then open this list again"
         let detail = [unavailable].compactMap { $0 } + quiet + ["Worktree"] + when + [conversation, worktree.path.abbreviatedPath()]
         return ConversationImportPanel.Row(
@@ -243,8 +245,9 @@ extension NiruxShellView {
     func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
         for worktree in folders {
             // Another import, or ⌘N, may have opened it meanwhile.
+            let place = worktree.path.comparablePath
             let isOpen: @MainActor @Sendable () -> Bool = { [weak self] in
-                self?.workspaces.contains { !$0.isClosing && $0.cwd.comparablePath == worktree.path.comparablePath } ?? true
+                self?.workspaces.contains { !$0.isClosing && ProjectBoard.contains(place, $0.cwd.comparablePath) } ?? true
             }
             importSpace(for: worktree.repository, unless: isOpen) { [weak self] spaceID in
                 self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
