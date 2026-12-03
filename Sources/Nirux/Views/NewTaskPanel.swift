@@ -636,6 +636,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             return
         }
         guard let request = draftRequest() else { return }
+        // Started with what is selected: a project still coming goes to a toast.
+        awaitedProject = nil
         restoreReturnKey()
         hideError()
         isStarting = true
@@ -699,13 +701,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             onNewProject?()
         default:
             let key = item.tag == Self.noRepositoryTag ? nil : item.representedObject as? String
-            if awaitedProject != nil {
-                awaitedProject = nil
-                hideError()
-            }
             let wasAsking = asksForRepository
             asksForRepository = false
             guard key != selectedRepositoryKey || wasAsking else { return }
+            awaitedProject = nil
             selectedRepositoryKey = key
             repositoryChanged()
         }

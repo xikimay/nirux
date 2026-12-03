@@ -29,7 +29,7 @@ struct NewProjectTests {
             "", "https://gitlab.com/owner/repo", "https://github.com/owner", "https://github.com/",
             "/Users/me/repo", "~/repo", "owner/repo/extra", "https://notgithub.com/owner/repo",
             "owner/..", "owner name/repo", "https://github.com/owner/re po", "fix the parser", "-owner/repo",
-            "https://github.com/orgs/acme/repositories", "https://github.com/settings/profile",
+            "https://github.com/orgs/acme/repositories", "https://github.com/settings/profile", "https://github.com/issues/assigned",
         ]
         for text in others { #expect(NewProject.GitHubLink(text) == nil, "\(text)") }
     }
@@ -52,6 +52,8 @@ struct NewProjectTests {
         #expect(NewProject.CloneFailure(output: offline) == .unreachable)
         let overSSH = "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository."
         #expect(NewProject.CloneFailure(output: overSSH) == .noAccess)
+        let port22 = "ssh: connect to host github.com port 22: Connection refused\nfatal: Could not read from remote repository."
+        #expect(NewProject.CloneFailure(output: port22) == .unreachable)
         let disk = "Cloning into 'repo'...\nerror: unable to write file x: No space left on device\nfatal: cannot create directory"
         #expect(NewProject.CloneFailure(output: disk) == .other("cannot create directory"))
 

@@ -189,10 +189,12 @@ extension NiruxShellView {
         }
     }
 
-    /// Selects `folder`'s repository in the sheet, as "Choose Repository…".
-    func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String) {
+    /// Selects `folder`'s repository in the sheet, as "Choose Repository…";
+    /// `awaited`: only while the sheet still waits for that project.
+    func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String, awaited: Bool = false) {
         Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
             guard let self, let panel else { return }
+            guard !awaited || panel.awaitedProject == folder else { return self.projectReady(folder) }
             switch pick {
             case .missing(let folder):
                 panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")

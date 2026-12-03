@@ -720,6 +720,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             for name in ["Widget", "Secret"] {
                 _ = try UIFlowHarness.git(["clone", "-q", "--bare", harness.repo, "\(remotes)/acme/\(name).git"], at: harness.root)
             }
+            _ = try UIFlowHarness.git(["init", "-q", "--bare", "\(remotes)/acme/Empty.git"], at: harness.root)
             let git = harness.root + "/git-stub", gh = harness.root + "/gh-stub"
             try """
             #!/bin/sh
@@ -809,6 +810,19 @@ final class NewTaskFlowTests: UIFlowTestCase {
             clone("acme/Secret", in: sheet)
             harness.waitUntil("the private clone picked") { sheet.selectedRepository?.name == "Secret" }
 
+            // One project per folder at a time; an empty repository has no
+            // commit a task can branch from, the first time as the next.
+            let noCommit = "acme/Empty has no commit in ~/Developer/Empty yet, and a task branches from one: "
+                + "commit or pull there, then pick it with Choose Repository…."
+            clone("acme/Empty", in: sheet)
+            typed = ["Empty"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "~/Developer/Empty is still being made for acme/Empty: try again once it’s done.")
+            harness.waitUntil("the clone's toast") { shell.toast?.message == noCommit }
+            clone("acme/Empty", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue == noCommit }
+            XCTAssertEqual(sheet.selectedRepository?.name, "Secret")
+
             // New Project…: a folder with git and a first commit, which a task
             // branches from; its space is born at Start.
             typed = ["Notes App"]
@@ -859,9 +873,15 @@ final class NewTaskFlowTests: UIFlowTestCase {
             sheet.drop(.folder(harness.repo))
             harness.waitUntil("the dropped folder picked") { sheet.selectedRepository?.name == "repo" }
 
-            // The Bonjour screen's tiles: the sheet, on the project made.
+            // A project done once the sheet is closed: a toast.
+            let toasts = shell.toastGeneration
+            clone("acme/Widget", in: sheet)
             sheet.cancelButton.performClick(nil)
-            harness.waitUntil("the sheet closed") { shell.newTaskPanel == nil }
+            harness.waitUntil("the clone's toast") { shell.toastGeneration > toasts }
+            XCTAssertEqual(shell.toast?.message, "Widget is ready in ~/Developer")
+            XCTAssertNil(shell.newTaskPanel)
+
+            // Outside the sheet: it opens on the project made.
             shell.newTask(in: .named("Sketch"))
             sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the project picked") { sheet.selectedRepository?.name == "Sketch" }

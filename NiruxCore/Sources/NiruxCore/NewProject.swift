@@ -24,8 +24,9 @@ public enum NewProject {
 
         /// github.com's own pages, never an owner.
         static let reservedOwners: Set<String> = [
-            "apps", "collections", "enterprise", "explore", "features", "login", "marketplace", "notifications", "orgs",
-            "pricing", "search", "settings", "sponsors", "topics", "trending"
+            "about", "account", "apps", "codespaces", "collections", "copilot", "customer-stories", "dashboard", "enterprise",
+            "explore", "features", "issues", "login", "marketplace", "new", "notifications", "orgs", "pricing", "pulls",
+            "readme", "search", "security", "settings", "sponsors", "topics", "trending", "users"
         ]
 
         public init?(_ text: String, ownerAndNameAlone: Bool = true) {
@@ -92,12 +93,13 @@ public enum NewProject {
             let has = { (needles: [String]) in needles.contains { lowered.contains($0) } }
             if has(["gh auth login"]) {
                 self = .signedOut
-            } else if has(["could not resolve host", "failed to connect", "couldn't connect", "network is unreachable", "timed out"]) {
+            } else if has(["could not resolve host", "failed to connect", "couldn't connect", "network is unreachable", "timed out",
+                           "connection refused", "connection closed", "connection reset"]) {
                 self = .unreachable
             } else if has(["repository not found", "could not read username", "authentication failed",
                            "could not resolve to a repository", "returned error: 401", "returned error: 403",
                            // A git config sending github.com over SSH.
-                           "could not read from remote repository", "permission denied (publickey)", "host key verification failed"]) {
+                           "permission denied (publickey)"]) {
                 self = .noAccess
             } else {
                 self = .other(NewProject.lastError(in: output))
