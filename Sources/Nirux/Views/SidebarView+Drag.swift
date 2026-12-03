@@ -68,13 +68,14 @@ extension SidebarView {
     }
 
     private func makeWorkspaceDrag(workspaceIndex: Int, rowFrame: NSRect, startPoint: NSPoint) -> SidebarWorkspaceDrag? {
-        // The Lead stays on top, a Mission child under its parent: a press
-        // on either is a click. A card drags among the cards with no parent.
-        guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isLead, !dragged.isNested,
+        // The pinned rows stay on top, a Mission child under its parent: a
+        // press on either is a click. A card drags among the cards with no
+        // parent.
+        guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isPinned, !dragged.isNested,
               !inPlanIDs.contains(dragged.id)
         else { return nil }
         // With the day plan, the plan's tasks and their sub-tasks are listed in it and drag in the plan.
-        let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isLead }
+        let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned }
         var inPlan = false
         let listed = section.filter { info in
             if !info.isNested { inPlan = inPlanIDs.contains(info.id) }
@@ -143,7 +144,7 @@ extension SidebarView {
     /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, the day plan's included.
     func storePosition(_ target: Int, draggedID: String) -> Int {
         guard !inPlanIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
-        let tasks = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isLead && !$0.isNested }
+        let tasks = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned && !$0.isNested }
         let dragging = tasks.filter { !inPlanIDs.contains($0.id) }
         guard dragging.indices.contains(target) else { return target }
         return tasks.firstIndex { $0.id == dragging[target].id } ?? target
@@ -223,11 +224,7 @@ extension SidebarView {
 
         let ghost = SidebarBackgroundView(frame: frame)
         ghost.wantsLayer = true
-        ghost.layer?.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
-        ghost.layer?.cornerRadius = 8
-        ghost.layer?.borderWidth = 1
-        ghost.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        addGhostShadow(ghost)
+        ghost.layer.map(Self.liftCard)
 
         let title = NSTextField(labelWithString: text)
         title.font = Theme.Font.title
@@ -256,11 +253,17 @@ extension SidebarView {
         dragDimView = dim
     }
 
-    private func addGhostShadow(_ ghost: NSView) {
-        ghost.layer?.shadowColor = NSColor.black.cgColor
-        ghost.layer?.shadowOpacity = 0.5
-        ghost.layer?.shadowRadius = 8
-        ghost.layer?.shadowOffset = .zero
+    /// A card picked up off the list: raised, outlined, its shadow all
+    /// around; it hides what it passes over.
+    static func liftCard(_ layer: CALayer) {
+        layer.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
+        layer.cornerRadius = 8
+        layer.borderWidth = 1
+        layer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = 0.5
+        layer.shadowRadius = 8
+        layer.shadowOffset = .zero
     }
 
     private func updateInsertionIndicator(slot: Int, drag: SidebarWorkspaceDrag) {

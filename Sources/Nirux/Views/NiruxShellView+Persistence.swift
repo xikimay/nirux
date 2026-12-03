@@ -87,8 +87,9 @@ extension NiruxShellView {
                 taskFolder: isLead ? nil : persistedWS.taskFolder,
                 firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil
             )
-            // A Lead is never parked.
-            workspace.isInactive = persistedWS.isInactive && !isLead
+            workspace.isResident = persistedWS.isResident && !isLead
+            // A Lead, or a resident, is never parked.
+            workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
             workspace.usesChrome = persistedWS.usesChrome
             workspace.readOnly = persistedWS.readOnly
@@ -440,6 +441,7 @@ extension NiruxShellView {
                     startedOutsideNirux: workspace.startedOutsideNirux,
                     startedByAgent: workspace.startedByAgent,
                     isImported: workspace.isImported,
+                    isResident: workspace.isResident,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

@@ -217,37 +217,51 @@ final class WorkspaceStore {
     /// A workspace's same-group neighbours in its space's sidebar list,
     /// plus its position among them: the space on screen or not (the Lead
     /// moves its tasks while the user is elsewhere). The Lead is a group of
-    /// its own: it stays on top, and nothing moves above it.
+    /// its own: it stays on top, and nothing moves above it. Its residents
+    /// are the next group.
     func siblingGroup(of index: Int) -> (candidates: [Int], position: Int)? {
         guard workspaces.indices.contains(index) else { return nil }
         let isInactive = workspaces[index].isInactive
-        let isLead = workspaces[index].isLead
+        let (isLead, isResident) = (workspaces[index].isLead, workspaces[index].isResident)
         // Among its siblings: a child moves under its parent, a card with
         // children among the cards with none above them.
         let parents = activeParents(in: workspaces[index].profileID)
         let candidates = visibleWorkspaceIndices(in: workspaces[index].profileID).filter {
-            workspaces[$0].isInactive == isInactive && workspaces[$0].isLead == isLead && parents[$0] == parents[index]
+            workspaces[$0].isInactive == isInactive && workspaces[$0].isLead == isLead && workspaces[$0].isResident == isResident
+                && parents[$0] == parents[index]
         }
         guard let position = candidates.firstIndex(of: index) else { return nil }
         return (candidates, position)
     }
 
-    /// The Lead is never parked.
+    /// The Lead and its residents are never parked.
     @discardableResult
     func setWorkspaceInactive(at index: Int, _ isInactive: Bool) -> Bool {
-        guard workspaces.indices.contains(index), !(isInactive && workspaces[index].isLead) else { return false }
+        guard workspaces.indices.contains(index), !(isInactive && workspaces[index].isPinned) else { return false }
         workspaces[index].isInactive = isInactive
-        // The top card takes over, not the Lead above the cards: keys typed
+        // The top card takes over, not a row above the cards: keys typed
         // next would go into its prompt.
         let isActiveCard = { (candidate: Int) in !self.workspaces[candidate].isInactive && self.isOpen(candidate) }
         keepTreeOrder(in: workspaces[index].profileID)
         if activeWorkspaceIndex == index,
            isInactive,
-           let firstActive = visibleWorkspaceIndices.first(where: { isActiveCard($0) && !self.workspaces[$0].isLead })
+           let firstActive = visibleWorkspaceIndices.first(where: { isActiveCard($0) && !self.workspaces[$0].isPinned })
                ?? visibleWorkspaceIndices.first(where: isActiveCard) {
             activeWorkspaceID = workspaces[firstActive].id
         }
         reconcileSelection(preferActiveProfile: true)
+        return true
+    }
+
+    /// Keeps a task as an agent, under the Lead, or lists it among the
+    /// tasks again (Promote to Agent…, Demote to Task). Never the Lead, nor
+    /// an archived task. False when nothing changes.
+    @discardableResult
+    func setResident(at index: Int, _ isResident: Bool) -> Bool {
+        guard workspaces.indices.contains(index), !workspaces[index].isLead, !workspaces[index].isInactive,
+              workspaces[index].isResident != isResident else { return false }
+        workspaces[index].isResident = isResident
+        keepTreeOrder(in: workspaces[index].profileID)
         return true
     }
 
@@ -432,24 +446,24 @@ final class WorkspaceStore {
         return true
     }
 
-    /// The sidebar's order: the Lead, the active workspaces, each followed
-    /// by its sub-tasks (depth first), the inactive ones.
+    /// The sidebar's order: the Lead, its residents, the active workspaces,
+    /// each followed by its sub-tasks (depth first), the inactive ones.
     func visibleWorkspaceIndices(in profileID: String) -> [Int] {
         let matching = workspaces.indices.filter { workspaces[$0].profileID == profileID }
-        let active = matching.filter { !workspaces[$0].isLead && !workspaces[$0].isInactive }
-        return matching.filter { workspaces[$0].isLead }
+        let active = matching.filter { !workspaces[$0].isPinned && !workspaces[$0].isInactive }
+        return matching.filter { workspaces[$0].isLead } + matching.filter { workspaces[$0].isResident }
             + treeOrder(active, parents: activeParents(in: profileID)).map(\.index)
-            + matching.filter { !workspaces[$0].isLead && workspaces[$0].isInactive }
+            + matching.filter { !workspaces[$0].isPinned && workspaces[$0].isInactive }
     }
 
     /// Each active workspace listed under a parent (drawn indented), and
     /// that parent, by index: the task it is a sub-task of
     /// (`WorkspaceState.parentWorkspaceID`) when that one is open in the
-    /// same space, active, and not the Lead (the Lead's tasks are the
-    /// space's list itself).
+    /// same space, active, and not pinned (the Lead's tasks are the space's
+    /// list itself; a resident's sub-tasks list among the tasks).
     func activeParents(in profileID: String) -> [Int: Int] {
         let active = workspaces.indices.filter {
-            workspaces[$0].profileID == profileID && !workspaces[$0].isLead && !workspaces[$0].isInactive
+            workspaces[$0].profileID == profileID && !workspaces[$0].isPinned && !workspaces[$0].isInactive
         }
         let byID = Dictionary(active.map { (workspaces[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         var parents: [Int: Int] = [:]
@@ -469,7 +483,7 @@ final class WorkspaceStore {
     /// archived, moved away) stays where it was listed.
     private func keepTreeOrder(in profileID: String) {
         let active = workspaces.indices.filter {
-            workspaces[$0].profileID == profileID && !workspaces[$0].isLead && !workspaces[$0].isInactive
+            workspaces[$0].profileID == profileID && !workspaces[$0].isPinned && !workspaces[$0].isInactive
         }
         let order = treeOrder(active, parents: activeParents(in: profileID)).map(\.index)
         guard order != active else { return }

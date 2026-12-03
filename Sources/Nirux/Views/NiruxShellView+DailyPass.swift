@@ -190,6 +190,7 @@ extension NiruxShellView {
                 id: task.id, title: task.title, branch: task.gitBranch, parentTitle: parentTitles[task.id],
                 notYours: leads.isEmpty ? Self.notYours(startedByAgent: task.startedByAgent) : nil, isFolderTask: task.isFolderTask,
                 isImported: task.isImported,
+                isResident: task.isResident,
                 waitsOnUser: waiting.map { $0.dialog ?? "in its terminal" },
                 question: question.map { DailyPass.TaskActivity.Question(id: $0.id, handedToUser: $0.handedToUserBecause != nil) },
                 pullRequest: task.prInfo, pullRequestReadAt: task.pullRequestReadAt, lastTurnAt: task.lastActivityAt,

@@ -38,6 +38,9 @@ final class SidebarWorkspaceCardRenderer {
     /// merged, while the row still shows it (see SidebarView+Merge).
     private let readyAt: CFTimeInterval?
     private let mergedAt: CFTimeInterval?
+    /// When the task was kept as an agent, while its face still draws
+    /// itself (see SidebarView+Residents).
+    private let promotedAt: CFTimeInterval?
     /// The clock the row's movements are timed from (`CACurrentMediaTime`).
     private let now: CFTimeInterval
 
@@ -56,7 +59,7 @@ final class SidebarWorkspaceCardRenderer {
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
-        now: CFTimeInterval = CACurrentMediaTime(), onCheckStep: ((String) -> Void)? = nil
+        promotedAt: CFTimeInterval? = nil, now: CFTimeInterval = CACurrentMediaTime(), onCheckStep: ((String) -> Void)? = nil
     ) {
         self.onCheckStep = onCheckStep
         layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth)
@@ -65,6 +68,7 @@ final class SidebarWorkspaceCardRenderer {
         self.turnEndedAt = turnEndedAt
         self.readyAt = readyAt
         self.mergedAt = mergedAt
+        self.promotedAt = promotedAt
         self.now = now
     }
 
@@ -271,8 +275,9 @@ final class SidebarWorkspaceCardRenderer {
         // Only the row's own mark waits for the user: a compact row's is
         // merged or grey. The status line says it to VoiceOver.
         let icon = mark == .needsYou ? workspace.stateIcon(summary: layout.summary) : StateIcon(mark: mark, station: workspace.station)
-        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center)
+        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center, face: workspace.isResident)
         append(host)
+        if workspace.isResident { buildFaceArrival(over: host, icon: icon) }
         // Drawn once, when the checks pass in front of the user.
         if mark == .readyToMerge { buildCheck(over: host, startedAt: readyAt, holds: false) }
         return Self.drawsTurnEnd(over: mark) ? host : nil
@@ -281,10 +286,11 @@ final class SidebarWorkspaceCardRenderer {
     /// A state icon centred on `center`, in a host that takes no click (as
     /// the dot didn't) and has a layer of its own: a check drawn over it
     /// fades it meanwhile. The rows, the Lead's row and the catch-up card.
-    static func stateIconView(_ icon: StateIcon, size: CGFloat, center: NSPoint) -> SidebarBackgroundView {
+    static func stateIconView(_ icon: StateIcon, size: CGFloat, center: NSPoint, face: Bool = false) -> SidebarBackgroundView {
         let host = SidebarBackgroundView(frame: NSRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
         host.wantsLayer = true
         let view = StateIconView(icon, size: size)
+        view.showsFace = face
         view.frame = host.bounds
         view.setAccessibilityElement(false)
         host.addSubview(view)
@@ -339,6 +345,12 @@ final class SidebarWorkspaceCardRenderer {
 
     static let workingLineID = NSUserInterfaceItemIdentifier("nirux.sidebar.workingLine")
     static let turnEndCheckID = NSUserInterfaceItemIdentifier("nirux.sidebar.turnEndCheck")
+    static let faceArrivalID = NSUserInterfaceItemIdentifier("nirux.sidebar.faceArrival")
+    static let faceDrawKey = "faceDraw"
+    static let faceGrowKey = "faceGrow"
+    static let faceWaitKey = "faceWait"
+    /// The ring's stroke, from its start a little after the face grows.
+    static let faceArrivalDuration: CFTimeInterval = 0.9
     static let checksRingID = NSUserInterfaceItemIdentifier("nirux.sidebar.checksRing")
     static let mergeSweepID = NSUserInterfaceItemIdentifier("nirux.sidebar.mergeSweep")
     static let workingLineKey = "run"
@@ -463,6 +475,54 @@ final class SidebarWorkspaceCardRenderer {
         sweep.beginTime = mergedAt
         sweep.fillMode = .backwards
         band.add(sweep, forKey: Self.mergeSweepKey)
+        append(host)
+    }
+
+    /// The face of a task just kept as an agent draws itself over its
+    /// mark: it grows out of the dot with the birth's spring while its ring
+    /// is stroked from the top, the mark under it showing once it is done.
+    /// Timed from `promotedAt`, so a rebuild in the middle carries on; once
+    /// it is over the face alone is built. Not over a glyph (amber, red).
+    private func buildFaceArrival(over face: NSView, icon: StateIcon) {
+        guard animates, let promotedAt, now - promotedAt < Self.faceArrivalDuration, icon.admitsLabel else { return }
+        let side = face.frame.width
+        let host = SidebarBackgroundView(frame: face.frame)
+        host.identifier = Self.faceArrivalID
+        host.wantsLayer = true
+        let drawn = CALayer()
+        drawn.frame = host.bounds
+        let ring = icon.ringLayer(side: side, fromTop: true)
+        ring.lineCap = .round
+        drawn.addSublayer(ring)
+        drawn.addSublayer(icon.eyesLayer(side: side))
+        // Gone once its time is over, whether or not the animations ran.
+        drawn.opacity = 0
+        host.layer?.addSublayer(drawn)
+
+        let stroke = CABasicAnimation(keyPath: "strokeEnd")
+        stroke.fromValue = 0
+        stroke.toValue = 1
+        stroke.beginTime = promotedAt + 0.12
+        stroke.duration = 0.7
+        stroke.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1)
+        stroke.fillMode = .backwards
+        ring.add(stroke, forKey: Self.faceDrawKey)
+        let grow = SidebarView.birthSpring("transform.scale", from: 0.35, to: 1, at: promotedAt, damping: 16)
+        let show = CAKeyframeAnimation(keyPath: "opacity")
+        show.values = [0, 1, 1]
+        show.keyTimes = [0, 0.2, 1]
+        // The face under it waits for it to end.
+        let wait = CABasicAnimation(keyPath: "opacity")
+        wait.fromValue = 0
+        wait.toValue = 0
+        for animation in [show, wait] {
+            animation.duration = Self.faceArrivalDuration
+            animation.beginTime = promotedAt
+            animation.fillMode = .backwards
+        }
+        drawn.add(grow, forKey: Self.faceGrowKey)
+        drawn.add(show, forKey: "show")
+        face.layer?.add(wait, forKey: Self.faceWaitKey)
         append(host)
     }
 

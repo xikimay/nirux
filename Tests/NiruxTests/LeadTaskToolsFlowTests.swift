@@ -27,6 +27,55 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         return (pty, hook)
     }
 
+    /// A task the user keeps as an agent is theirs: close_task refuses it,
+    /// list_tasks says so, set_task_parent lists it under no task and no
+    /// task under it, and the daily pass never counts it among the
+    /// forgotten tasks.
+    func testATaskKeptAsAnAgentIsLeftAlone() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            // Should the refusal go, the folder goes to the test's Trash.
+            _ = try harness.stubCleanupTools()
+            let folder = harness.home + "/Nirux Tasks/Notes"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Notes", cwd: folder, profileID: lead.space, taskFolder: folder)
+            shell.addWorkspace(title: "Work", cwd: harness.worktree, profileID: lead.space)
+            shell.sideEffects.appIsActive = { false }
+            let notes = try XCTUnwrap(shell.workspaces.first { $0.title == "Notes" })
+            // Quiet for four days: forgotten, were it not kept.
+            notes.lastActivityAt = Date().timeIntervalSince1970 - 4 * 86_400
+            @MainActor func keep(_ kept: Bool) throws {
+                XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === notes }), kept))
+            }
+            try keep(true)
+
+            let close = try harness.callLeadTool(LeadTools.closeTask, ["task": "Notes"], lead: lead)
+            XCTAssertTrue(close.isError, close.text)
+            XCTAssertEqual(close.text, NiruxShellView.residentCloseRefusal("Notes"))
+            XCTAssertFalse(notes.isClosing)
+            let list = try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.components(separatedBy: "\n")
+            XCTAssertTrue(try XCTUnwrap(list.first { $0.contains("“Notes”") }).contains(NiruxShellView.residentListing), "\(list)")
+            XCTAssertFalse(try XCTUnwrap(list.first { $0.contains("“Work”") }).contains(NiruxShellView.residentListing))
+            for (task, parent) in [("Notes", "Work"), ("Work", "Notes")] {
+                let refused = try harness.callLeadTool(LeadTools.setTaskParent, ["task": task, "parent": parent], lead: lead)
+                XCTAssertTrue(refused.isError, refused.text)
+                XCTAssertTrue(refused.text.contains("kept by the user as an agent"), refused.text)
+            }
+            XCTAssertNil(notes.parentWorkspaceID)
+
+            @MainActor func forgotten() throws -> Bool {
+                shell.dailyPassStates.removeValue(forKey: lead.space)
+                let day = try harness.callLeadTool(LeadTools.dailyPass, lead: lead)
+                XCTAssertFalse(day.isError, day.text)
+                return day.text.contains("- “Notes” ·")
+            }
+            XCTAssertFalse(try forgotten(), "kept")
+            try keep(false)
+            XCTAssertTrue(try forgotten(), "a task again")
+        }
+    }
+
     /// close_task never closes the Lead, another space's workspace, a main
     /// checkout, a task with sub-tasks, a name two workspaces answer, nor
     /// one whose terminals still work: a program, its agent's turn, an

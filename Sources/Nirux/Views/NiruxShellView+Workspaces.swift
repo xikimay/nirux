@@ -500,6 +500,12 @@ extension NiruxShellView {
         case .promoteToLead:
             requestLeadPromotion(of: workspaces[workspaceIndex])
             return
+        case .promoteToResident:
+            requestResidentPromotion(of: workspaces[workspaceIndex])
+            return
+        case .demoteResident:
+            demoteResident(workspaces[workspaceIndex])
+            return
         case .startWaitingTask:
             startWaitingTask(workspaces[workspaceIndex])
             return

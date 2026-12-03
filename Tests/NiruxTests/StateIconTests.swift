@@ -114,6 +114,31 @@ final class StateIconTests: XCTestCase {
         XCTAssertEqual(view.intrinsicContentSize, NSSize(width: 14, height: 14))
     }
 
+    /// A task kept as an agent shows its face where a label goes: two eyes
+    /// in the ring; an icon with a glyph to show draws the glyph instead.
+    func testAFaceTakesTheLabelsPlace() throws {
+        let view = StateIconView(StateIcon(.idle), size: 32)
+        view.label = "NT"
+        view.showsFace = true
+        XCTAssertNil(view.shownLabel, "the eyes instead")
+        func pixels(_ icon: StateIcon, face: Bool) throws -> Data {
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep)?.cgContext)
+            let rect = CGRect(x: 0, y: 0, width: 32, height: 32)
+            if face { icon.drawFace(in: context, rect: rect) } else { icon.draw(in: context, rect: rect, labelled: true) }
+            return try XCTUnwrap(rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerRow * 32) })
+        }
+        for kind: StateIcon.Kind in [.idle, .working, .merged] {
+            XCTAssertNotEqual(try pixels(StateIcon(kind), face: true), try pixels(StateIcon(kind), face: false), "\(kind): its eyes")
+        }
+        for kind: StateIcon.Kind in [.needsYou(.question), .error] {
+            XCTAssertEqual(try pixels(StateIcon(kind), face: true), try pixels(StateIcon(kind), face: false), "\(kind): its glyph")
+        }
+    }
+
     /// A label (the rail's initials) takes the centre of every icon but the
     /// amber and red ones, whose glyph says why; there the glyph stays. With
     /// a label, the glyph and the inner fill go: the station runs along the

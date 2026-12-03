@@ -27,6 +27,10 @@ extension NiruxShellView {
         return named.count == 1 ? named[0] : nil
     }
 
+    static func residentCloseRefusal(_ title: String) -> String {
+        "The user keeps “\(title)” as an agent: only they close it."
+    }
+
     func noSpaceTask(_ name: String, in space: WorkspaceProfile) -> String {
         "No task in \(space.name) is named “\(name)”, or several share that name: use its task:<id> from list_tasks."
     }
@@ -37,6 +41,7 @@ extension NiruxShellView {
         let name = LeadTools.string(arguments, "task") ?? ""
         guard let task = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         let title = MissionPromptText.quoted(task.title)
+        guard !task.isResident else { return answer(Self.residentCloseRefusal(title), true) }
         // A task whose folder is gone only closes (see finishLeadClose).
         guard task.isWaitingTask || Self.isTask(task) || !FileManager.default.fileExists(atPath: task.cwd) else {
             return answer("“\(title)” isn't a task (a worktree of one of the space's repositories, or a task's folder): "
@@ -602,6 +607,11 @@ extension NiruxShellView {
         // Archived, it isn't drawn under the parent: un-archived, it could
         // be a seventh, or a third level.
         guard !task.isInactive else { return "“\(title)” is archived: the user un-archives it first." }
+        // Kept apart, under the Lead: never listed under another task.
+        guard !task.isResident else { return "“\(title)” is kept by the user as an agent: it can't be a sub-task." }
+        guard !parent.isResident else {
+            return "“\(parentTitle)” is kept by the user as an agent: no task is listed under it."
+        }
         guard Self.isTask(task) else {
             return "“\(title)” can't be a sub-task: it isn't a task (a worktree of one of the space's repositories, or a task's folder)."
         }

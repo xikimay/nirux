@@ -127,7 +127,7 @@ extension NiruxShellView {
                 self.requestLeadPromotion(of: task)
             }]
         } ?? []
-        return restartLead + promote + CodingAgent.launchable.map { agent in
+        return restartLead + promote + residentPaletteActions() + CodingAgent.launchable.map { agent in
             PaletteAction(
                 icon: .agent(agent), title: "Open \(agent.productName)",
                 subtitle: "Launch \(agent.fullName) in a new terminal", shortcut: nil

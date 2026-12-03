@@ -86,6 +86,9 @@ final class SidebarView: NSView {
     /// What the menu offers about Nirux Cloud, if anything.
     var cloudOffer: ((Int) -> WorkspaceSidebarAction?)?
     var offersLeadPromotion: ((Int) -> Bool)?
+    /// Promote to Agent… or Demote to Task, if anything. Asked on each
+    /// menu.
+    var residentOffer: ((Int) -> NiruxShellView.ResidentOffer?)?
     var offersSubtask: ((Int) -> Bool)?
     /// The store index of the open workspace with this id, nil once it is
     /// gone: a menu's items act on the workspace it was built for.
@@ -479,6 +482,7 @@ final class SidebarView: NSView {
             forgetRowMoments()
         } else if !lastProfiles.isEmpty || !lastInfos.isEmpty {
             noteRowMoments(from: lastInfos, to: workspaces)
+            noteResidentMoves(from: lastInfos, to: workspaces)
         }
         lastProfiles = profiles
         lastInfos = workspaces
@@ -517,6 +521,9 @@ final class SidebarView: NSView {
     var readyAt: [String: CFTimeInterval] = [:]
     var mergedAt: [String: CFTimeInterval] = [:]
     var folds: [Fold] = []
+    /// The rows that just joined the pinned ones or left them (see
+    /// SidebarView+Residents).
+    var residentMoves: [ResidentMove] = []
     var archivedBumpAt: CFTimeInterval?
     weak var archivedCountLabel: NSTextField?
 
@@ -693,9 +700,14 @@ final class SidebarView: NSView {
         displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }
 
-    /// The rows of Tasks, the Lead's aside.
+    /// The tasks kept as agents, under the Lead.
+    var residentInfos: [WorkspaceInfo] {
+        displayedWorkspaceInfos.filter { !$0.isInactive && $0.isResident }
+    }
+
+    /// The rows of Tasks, the pinned ones aside.
     var activeTaskInfos: [WorkspaceInfo] {
-        displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isLead }
+        displayedWorkspaceInfos.filter { !$0.isInactive && !$0.isPinned }
     }
 
     // MARK: - Click handling
@@ -1054,6 +1066,18 @@ final class SidebarView: NSView {
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
+            switch residentOffer?(workspaceIndex) {
+            case .promote?:
+                menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) { act(.promoteToResident) }
+            case .refused(let reason)?:
+                let item = menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) {}
+                item.isEnabled = false
+                item.toolTip = reason
+            case .demote?:
+                menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
+            case nil:
+                break
+            }
             if offersSubtask?(workspaceIndex) == true {
                 menu.addClosureItem(title: Self.newSubtaskTitle) { act(.newSubtask) }
             }
@@ -1114,7 +1138,7 @@ final class SidebarView: NSView {
         submenu.addItem(.separator())
         if workspace?.isInactive == true {
             submenu.addClosureItem(title: "Unarchive") { act(.markActive) }
-        } else {
+        } else if workspace?.isResident != true {
             submenu.addClosureItem(title: "Archive") { act(.markInactive) }
         }
         let item = NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")

@@ -54,6 +54,7 @@ extension SidebarView {
         readyAt = [:]
         mergedAt = [:]
         folds = []
+        residentMoves = []
         archivedBumpAt = nil
         // The checklist card outlives rebuilds: its pull goes now.
         onboardingCardView?.layer?.removeAnimation(forKey: Self.foldPullKey)
@@ -182,13 +183,8 @@ extension SidebarView {
             // About its centre: an AppKit view's layer is anchored at its
             // bottom-left corner.
             let centre = CGPoint(x: label.bounds.midX, y: label.bounds.midY)
-            let scaled = { (scale: CGFloat) -> NSValue in
-                var transform = CATransform3DMakeTranslation(centre.x, centre.y, 0)
-                transform = CATransform3DScale(transform, scale, scale, 1)
-                return NSValue(caTransform3D: CATransform3DTranslate(transform, -centre.x, -centre.y, 0))
-            }
             let bump = CAKeyframeAnimation(keyPath: "transform")
-            bump.values = [scaled(1), scaled(1.45), scaled(1)]
+            bump.values = [1, 1.45, 1].map { Self.scaled($0, about: centre) }
             bump.keyTimes = [0, 0.4, 1]
             bump.duration = Self.bumpDuration
             bump.beginTime = archivedBumpAt
