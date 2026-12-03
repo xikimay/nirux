@@ -225,6 +225,7 @@ final class UIFlowHarness {
             restart(column, command, { true }, starts)
         }
         shell.sideEffects.generateTaskNames = { _, _ in nil }
+        shell.sideEffects.listOpenIssues = { _ in nil }
         shell.sideEffects.writeAgentHooks = { AgentHooksStatus(claude: false, codex: false, installsHooks: false) }
         shell.sideEffects.homeDirectory = { [home] in home }
         shell.sideEffects.taskExecutable = { [root] agent, _ in

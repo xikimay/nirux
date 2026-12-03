@@ -618,6 +618,48 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// The empty description offers "Explain this project", then the
+    /// repository's open issues and TODOs. Explain starts its agent
+    /// read-only; a word more makes it a task like any other.
+    func testTheEmptyDescriptionSuggestsTasks() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            _ = try Self.anchoredSpace(harness)
+            try """
+            let hint = '// TODO: Not a task'
+            let help = "Say // TODO: Not this either"
+            let total = 0 // TODO: Handle empty carts
+
+            """.write(toFile: harness.repo + "/Cart.swift", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "Cart.swift"], at: harness.repo)
+            shell.sideEffects.listOpenIssues = { _ in Data(#"[{"number":7,"title":"Login fails on Safari"}]"#.utf8) }
+            let sheet = try openSheet(harness)
+            harness.waitUntil("the repository's suggestions") { sheet.suggestions.count == 3 }
+            XCTAssertEqual(sheet.suggestionButtons.map(\.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
+            XCTAssertFalse(sheet.suggestionButtons.contains(where: \.isHidden))
+
+            sheet.suggestionButtons[0].performClick(nil)
+            XCTAssertEqual(sheet.descriptionView.string, TaskSuggestion.explainProject.description)
+            XCTAssertTrue(sheet.suggestionButtons.allSatisfy(\.isHidden), "a description hides them")
+            XCTAssertTrue(sheet.lineLabel.stringValue.hasSuffix("plan mode"), sheet.lineLabel.stringValue)
+            select(CodingAgent.codex.productName, in: sheet.agentPopup)
+            XCTAssertTrue(sheet.lineLabel.stringValue.hasSuffix("read-only sandbox"), sheet.lineLabel.stringValue)
+            select(CodingAgent.grok.productName, in: sheet.agentPopup)
+            XCTAssertFalse(sheet.lineLabel.stringValue.contains("  ·  plan mode"), "Grok has no read-only mode")
+            select(CodingAgent.claude.productName, in: sheet.agentPopup)
+            describe(TaskSuggestion.explainProject.description + " Mostly the parser.", in: sheet)
+            XCTAssertFalse(sheet.lineLabel.stringValue.contains("plan mode"), "edited, it may change files")
+            describe(TaskSuggestion.explainProject.description, in: sheet)
+            let launches = harness.agentLaunches.count
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's agent") { harness.agentLaunches.count > launches }
+            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--permission-mode plan"))
+            let explain = try XCTUnwrap(shell.workspaces.first { $0.title == "Explain this project" })
+            XCTAssertEqual(NiruxShellView.launch(of: .codex, resume: nil, in: explain), .codex(resume: nil, mode: .readOnly, model: nil), "every launch")
+            XCTAssertEqual(NiruxShellView.launch(of: .agy, resume: nil, in: explain), .agy(resume: nil, mode: .plan, model: nil))
+        }
+    }
+
     /// From the second repository on, one no space has can join a space
     /// with a repository instead of getting its own; one another space has
     /// takes its task there, General's sheet included.
@@ -662,7 +704,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.profiles.first { $0.id == space.id }?.anchors.map(\.name), ["repo", "other"])
 
             // General's sheet: No Repository, as before; a repository
-            // another space has takes the task there.
+            // another space has takes the task there, with that space's
+            // agent until the user picks one.
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.agent = .codex }
             shell.selectProfile(WorkspaceProfile.defaultID)
             sheet = try openSheet(harness)
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
@@ -671,6 +715,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in Repo")
             XCTAssertTrue(sheet.spacePopup.isHidden)
+            XCTAssertEqual(sheet.selectedAgent, .codex, "Repo's agent")
+            select(NewTaskPanel.noRepositoryTitle, in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.selectedAgent, .claude, "General's")
+            select("Claude Code", in: sheet.agentPopup)
+            select("repo", in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.selectedAgent, .claude, "the user's choice stays")
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.startButton.performClick(nil)
             harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Bump the parser" } }
@@ -704,6 +754,26 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(plain.cwd, harness.repo)
             XCTAssertEqual(plain.profileID, space.id)
             XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "even with repositories: a space that loses them doesn't ask")
+
+            // A repository inside a space's folder is that space's, as
+            // routing has it: none is born.
+            let acme = try makeRepository("clients/acme")
+            let clients = shell.workspaceStore.createProfile(
+                named: "Clients", anchors: [.folder(try XCTUnwrap((harness.root + "/clients").realPath))], select: false
+            )
+            picks.append(acme)
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            describe("Bill the acme hours", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "acme" }
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in Clients")
+            XCTAssertTrue(sheet.spacePopup.isHidden)
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Bill the acme hours" } }
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Bill the acme hours" }?.profileID, clients.id)
+            XCTAssertEqual(shell.profiles.count, 4)
         }
     }
 

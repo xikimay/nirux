@@ -2204,6 +2204,10 @@ final class LeadToolsFlowTests: XCTestCase {
             let lead = try makeLead(harness)
             shell.setLeadStartsTasks(false, spaceID: lead.space)
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsTasks, false)
+            shell.sideEffects.listOpenIssues = { _ in
+                XCTFail("a proposal's sheet reads no suggestions")
+                return nil
+            }
             let tasksBefore = shell.workspaces.count
             shell.sideEffects.validateTaskAgent = { selection, _ in selection }
             shell.sideEffects.listTaskModels = { agent, _ in
@@ -2224,6 +2228,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(shell.workspaces.count, tasksBefore, "nothing starts by itself")
             XCTAssertEqual(sheet.startButton.keyEquivalent, "", "a stray Return doesn't start it")
             XCTAssertFalse(sheet.panel?.firstResponder === sheet.descriptionView, "nor do stray keys reach it")
+            XCTAssertFalse(sheet.repositoryPopup.itemTitles.contains(NewTaskPanel.chooseRepositoryTitle), "the Lead hears of its space's tasks only")
 
             // One sheet at a time: the next waits for this one to close. Its
             // title heads the description; the branch start_task would make
@@ -2236,6 +2241,8 @@ final class LeadToolsFlowTests: XCTestCase {
             )
             XCTAssertFalse(queued.isError)
             XCTAssertTrue(queued.text.hasPrefix("Queued for the user"), queued.text)
+            sheet.descriptionView.string = TaskSuggestion.explainProject.description
+            XCTAssertFalse(sheet.isReadOnly, "the Lead waits on its report")
             let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
             var defaults = store.load().defaults
             defaults.agent = .agy
