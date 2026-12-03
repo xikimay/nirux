@@ -15,6 +15,9 @@ final class SessionHistoryFlowTests: XCTestCase {
     private static let siblingID = "d4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80"
     private static let lostID = "e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091"
     private static let forgottenID = "f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2"
+    private static let importedGoneID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    private static let importedRepoID = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
+    private static let importedLostID = "2c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"
 
     static func session(
         _ sessionID: String, title: String, folder: String, agent: CodingAgent = .claude,
@@ -331,6 +334,65 @@ final class SessionHistoryFlowTests: XCTestCase {
             harness.waitUntil("the resume") { harness.agentLaunches.count == 1 }
             XCTAssertEqual(harness.shell.toast?.message, "The worktree is back, but git reported: hook-refused")
             XCTAssertEqual(harness.shell.activeWorkspace?.cwd, gone)
+        }
+    }
+
+    /// Conversations had outside Nirux come back as tasks, in the space born
+    /// from their repository: one from a worktree removed since, which its
+    /// branch brings back, and one in the main checkout, in a workspace of
+    /// its own beside the one open there. One the history has stays out;
+    /// one whose folder and repository are gone can't be checked.
+    func testImportedConversationsBecomeTasks() throws {
+        try UIFlowHarness.run { harness in
+            let gone = harness.root + "/repo.feat-gone"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/gone", gone], at: harness.repo)
+            try UIFlowHarness.git(["worktree", "remove", gone], at: harness.repo)
+            let transcript: @MainActor (String, String, String?, String, Double) throws -> Void = { id, cwd, branch, title, hoursAgo in
+                var prompt: [String: Any] = ["type": "user", "cwd": cwd, "sessionId": id, "entrypoint": "cli"]
+                prompt["gitBranch"] = branch
+                let lines = try [prompt, ["type": "ai-title", "aiTitle": title]].map {
+                    String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) + "\n"
+                }
+                let url = URL(fileURLWithPath: harness.home + "/.claude/projects/-demo/\(id).jsonl")
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try lines.joined().write(to: url, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -hoursAgo * 3600)], ofItemAtPath: url.path)
+            }
+            try transcript(Self.importedGoneID, gone, "feat/gone", "Gone feature", 1)
+            try transcript(Self.importedRepoID, harness.repo, nil, "Repo chat", 2)
+            try transcript(Self.flowID, harness.repo, nil, "Known chat", 3)
+            try transcript(Self.importedLostID, harness.root + "/vanished/sub", nil, "Lost chat", 4)
+            try Self.seed([Self.session(Self.flowID, title: "flow-task", folder: harness.repo, hoursAgo: 3)], in: harness)
+            let workspacesBefore = Set(harness.shell.workspaces.map(\.id))
+
+            harness.shell.showConversationImport()
+            let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
+            harness.waitUntil("the list") { panel.isLoaded }
+            XCTAssertEqual(panel.sections.map(\.title), ["repo", "No Repository"])
+            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", "Repo chat"], ["Lost chat"]])
+            XCTAssertEqual(panel.sections[1].rows[0].unavailable, "Its folder is gone, and no repository holds it")
+            XCTAssertEqual(panel.checkedIDs, ["claude:\(Self.importedGoneID)", "claude:\(Self.importedRepoID)"])
+            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 2 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
+            open.performClick(nil)
+            XCTAssertNil(harness.shell.conversationImportPanel)
+
+            harness.waitUntil("the two resumes") { harness.agentLaunches.count == 2 }
+            XCTAssertEqual(harness.alerts, [])
+            XCTAssertEqual(GitWorktree.currentBranch(at: gone), "feat/gone")
+            for id in [Self.importedGoneID, Self.importedRepoID] {
+                XCTAssertTrue(harness.agentLaunches.contains { $0.hasPrefix("command claude --resume '\(id)'") }, id)
+            }
+            let added = harness.shell.workspaces.filter { !workspacesBefore.contains($0.id) }
+            XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", "Repo chat"])
+            XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, harness.repo])
+            let spaceID = try XCTUnwrap(added.first?.profileID)
+            XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])
+            XCTAssertNotEqual(spaceID, WorkspaceProfile.defaultID)
+            XCTAssertEqual(harness.shell.profiles.first { $0.id == spaceID }?.name, "repo")
+            let recorded = harness.shell.sessionLedger.sessions(inSpace: spaceID)
+            XCTAssertEqual(Set(recorded.map(\.sessionID)), [Self.importedGoneID, Self.importedRepoID])
+            let checkout = try XCTUnwrap(recorded.first { $0.sessionID == Self.importedGoneID }?.checkout)
+            XCTAssertEqual([checkout.branch, checkout.worktreeRoot, checkout.mainCheckout?.realPath], ["feat/gone", gone, harness.repo])
         }
     }
 

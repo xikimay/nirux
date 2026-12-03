@@ -140,8 +140,9 @@ extension NiruxShellView {
     /// folder, off the main thread; a plan with a warning asks first; a
     /// removed worktree comes back; then the agent resumes in a new column
     /// of the session's workspace, else of a workspace open on that folder,
-    /// else of a new workspace.
-    func resumeSession(_ record: AgentSessionRecord, spaceID: String) {
+    /// else of a new workspace. `asTask`: always in a new workspace, as a
+    /// task of its own (an imported conversation).
+    func resumeSession(_ record: AgentSessionRecord, spaceID: String, asTask: Bool = false) {
         // A row may have been listed a while ago.
         let record = sessionLedger.session(agent: record.agent, sessionID: record.sessionID) ?? record
         guard record.isResumable else { return showToast("This session’s id can’t be resumed", tone: .error) }
@@ -149,14 +150,14 @@ extension NiruxShellView {
         guard sessionResume.inFlight.insert(record.key).inserted else {
             return showToast("Already resuming “\(SessionHistory.title(of: record))”…")
         }
-        planResume(record, spaceID: spaceID)
+        planResume(record, spaceID: spaceID, asTask: asTask)
     }
 
-    private func planResume(_ record: AgentSessionRecord, spaceID: String) {
+    private func planResume(_ record: AgentSessionRecord, spaceID: String, asTask: Bool) {
         sessionResume.queue(for: record).async {
             let plan = AgentSessionResume.planOnDisk(for: record, now: Date().timeIntervalSince1970)
             DispatchQueue.main.async { [weak self] in
-                self?.continueResume(record, spaceID: spaceID, plan: plan)
+                self?.continueResume(record, spaceID: spaceID, asTask: asTask, plan: plan)
             }
         }
     }
@@ -164,6 +165,7 @@ extension NiruxShellView {
     private func continueResume(
         _ record: AgentSessionRecord,
         spaceID: String,
+        asTask: Bool,
         plan: Result<AgentSessionResume.Plan, AgentSessionResume.Unavailable>
     ) {
         switch plan {
@@ -171,21 +173,21 @@ extension NiruxShellView {
             sessionResume.inFlight.remove(record.key)
             showToast(SessionHistory.message(reason, agent: record.agent), tone: .error)
         case .success(let plan):
-            guard let warning = plan.warning else { return performResume(record, spaceID: spaceID, plan: plan) }
+            guard let warning = plan.warning else { return performResume(record, spaceID: spaceID, asTask: asTask, plan: plan) }
             // An app-modal alert, from the run loop rather than from this
             // main-queue block: the main queue would run no other block
             // until the alert is answered.
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
                 // On the main thread, which Swift 6.1 doesn't infer for this block.
                 MainActor.assumeIsolated {
-                    self?.confirmResume(record, spaceID: spaceID, plan: plan, warning: warning)
+                    self?.confirmResume(record, spaceID: spaceID, asTask: asTask, plan: plan, warning: warning)
                 }
             }
         }
     }
 
     private func confirmResume(
-        _ record: AgentSessionRecord, spaceID: String, plan: AgentSessionResume.Plan, warning: String
+        _ record: AgentSessionRecord, spaceID: String, asTask: Bool, plan: AgentSessionResume.Plan, warning: String
     ) {
         // Return and Escape cancel: the alert comes after the git reads,
         // under keys meant for a terminal.
@@ -195,13 +197,13 @@ extension NiruxShellView {
             sessionResume.inFlight.remove(record.key)
             return
         }
-        performResume(record, spaceID: spaceID, plan: plan)
+        performResume(record, spaceID: spaceID, asTask: asTask, plan: plan)
     }
 
-    private func performResume(_ record: AgentSessionRecord, spaceID: String, plan: AgentSessionResume.Plan) {
+    private func performResume(_ record: AgentSessionRecord, spaceID: String, asTask: Bool, plan: AgentSessionResume.Plan) {
         guard case .recreatedWorktree(let mainCheckout, let ref) = plan.place else {
             sessionResume.inFlight.remove(record.key)
-            return openResumedSession(record, spaceID: spaceID, directory: plan.directory)
+            return openResumedSession(record, spaceID: spaceID, asTask: asTask, directory: plan.directory)
         }
         let path = plan.directory
         // Checkout hooks and large repositories can take a while.
@@ -216,7 +218,7 @@ extension NiruxShellView {
                 case .alreadyBack:
                     // It appeared after the plan, while the question was up:
                     // plan from what is there now (its branch may differ).
-                    return planResume(record, spaceID: spaceID)
+                    return planResume(record, spaceID: spaceID, asTask: asTask)
                 case .done:
                     showToast("The worktree is back at \(path.abbreviatedPath())")
                 case .failed(let error):
@@ -227,7 +229,7 @@ extension NiruxShellView {
                     showToast("The worktree is back, but git reported: \(error)", tone: .error)
                 }
                 sessionResume.inFlight.remove(record.key)
-                openResumedSession(record, spaceID: spaceID, directory: path)
+                openResumedSession(record, spaceID: spaceID, asTask: asTask, directory: path)
             }
         }
     }
@@ -235,11 +237,12 @@ extension NiruxShellView {
     /// The agent resumes in `directory`: in a new column of the workspace
     /// it ran in, else of a workspace of `spaceID` open on that folder,
     /// else of a new workspace, in the space its folder belongs to, else
-    /// `spaceID` (docs/design/spaces.md, "Routing").
-    private func openResumedSession(_ record: AgentSessionRecord, spaceID: String, directory: String) {
+    /// `spaceID` (docs/design/spaces.md, "Routing"). `asTask`: always in a
+    /// new workspace.
+    private func openResumedSession(_ record: AgentSessionRecord, spaceID: String, asTask: Bool, directory: String) {
         // Resumed meanwhile, by a restored column or another Resume.
         if goToHeldSession(record) { return }
-        let open = workspaces.filter { !$0.isClosing }
+        let open = asTask ? [] : workspaces.filter { !$0.isClosing }
         if let existing = open.first(where: { $0.id == record.workspaceID })
             ?? open.first(where: { $0.profileID == spaceID && AgentSessionResume.isSamePath($0.cwd, directory) }) {
             existing.addColumn(cwd: directory)
@@ -256,7 +259,7 @@ extension NiruxShellView {
             if self.goToHeldSession(record) { return }
             // A workspace already there in the space it goes to (its
             // repository's, or one opened during the hop).
-            if let existing = self.workspaces.first(where: {
+            if !asTask, let existing = self.workspaces.first(where: {
                 !$0.isClosing && $0.profileID == decision.spaceID && AgentSessionResume.isSamePath($0.cwd, directory)
             }) {
                 existing.addColumn(cwd: directory)

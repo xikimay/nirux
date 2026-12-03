@@ -153,6 +153,10 @@ final class ProcessSnapshot {
     /// gating a destructive action must not read that as "no agent".
     var isEmpty: Bool { commMap.isEmpty }
 
+    func hasProcess(named name: String) -> Bool {
+        commMap.values.contains(name)
+    }
+
     /// `rootPID` and its descendants, with their names: what its terminal
     /// runs, `limit` of them at most.
     func tree(of rootPID: pid_t, limit: Int = 256) -> [(process: ProcessInstance, name: String)] {

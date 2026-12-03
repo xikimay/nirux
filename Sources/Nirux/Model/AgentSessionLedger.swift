@@ -126,6 +126,16 @@ final class AgentSessionLedger {
         store(updated, in: target)
     }
 
+    /// A conversation started outside Nirux, brought in by the import list,
+    /// in `spaceID`. A session the history has already keeps its record.
+    func importSession(_ record: AgentSessionRecord, spaceID: String) {
+        loadIfNeeded()
+        let key = record.key
+        guard locate(key) == nil, !spaces.values.contains(where: { $0.foreignLines[key] != nil }), prepareSpace(spaceID)
+        else { return }
+        store(record, in: spaceID)
+    }
+
     /// End every open session whose agent no longer runs in its column.
     /// `live` maps each column's `NIRUX_AGENT_UUID` to the agent process in
     /// its foreground.

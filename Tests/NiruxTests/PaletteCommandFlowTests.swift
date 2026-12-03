@@ -25,6 +25,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testImportBrowserCookies": ["Import Browser Cookies"],
             "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Open Grok Build", "Next Waiting Agent"],
             "testSessionHistoryCommand": ["Session History…"],
+            "testImportConversationsCommand": ["Import Conversations…"],
             "testTokenUsageCommand": ["Token Usage"],
             "testWhatsNewCommand": ["What’s New"],
             "testRestartLeadCommand": [NiruxShellView.restartLeadTitle],
@@ -461,6 +462,20 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
     /// The project's sessions, the one a restored column holds first; the
     /// switches; under the list, what Return does: going to the restored
     /// column resumes its agent there, Return on an ended one resumes it.
+    /// With nothing to bring back, the list says so; Cancel puts it away.
+    func testImportConversationsCommand() throws {
+        try UIFlowHarness.run { harness in
+            harness.runPaletteCommand("Import Conversations…")
+            let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
+            harness.waitUntil("the list") { panel.isLoaded }
+            XCTAssertEqual(panel.sections, [])
+            let content = try XCTUnwrap(panel.panel?.contentView)
+            XCTAssertEqual(UIFlowHarness.button(titled: "Open Tasks", in: content)?.isEnabled, false)
+            try XCTUnwrap(UIFlowHarness.button(titled: "Cancel", in: content)).performClick(nil)
+            XCTAssertNil(harness.shell.conversationImportPanel)
+        }
+    }
+
     func testSessionHistoryCommand() throws {
         try UIFlowHarness.run { harness in
             let workspace = try XCTUnwrap(harness.shell.activeWorkspace)

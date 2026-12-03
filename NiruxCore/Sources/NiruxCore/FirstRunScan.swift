@@ -294,7 +294,7 @@ struct RepositoryLocator {
         let suffix = "." + branch.replacingOccurrences(of: "/", with: "-")
         guard folder.hasSuffix(suffix), folder.count > suffix.count else { return nil }
         let main = String(folder.dropLast(suffix.count))
-        return isDirectory(main + "/.git") ? main : nil
+        return isDirectory(main + "/.git") ? (main as NSString).standardizingPath : nil
     }
 
     /// A linked worktree's `.git` file names its folder in the main

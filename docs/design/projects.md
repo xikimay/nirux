@@ -805,6 +805,30 @@ the main thread:
   session (Resume above), or goes to the column that runs it. The rows go when
   the panel closes.
 
+### Importing conversations from outside Nirux
+
+**Import Conversations…** (⌘P; later the first launch's "See what I found")
+lists the Claude Code and Codex conversations of the last 7 days that
+`FirstRunScan` reads from `~/.claude` and `~/.codex`, by repository, the
+ones without one last under "No Repository". Sessions the history has, or a
+column holds, are left out. The newest ready ones of the last two days are
+checked, six at most.
+
+Each checked conversation goes into the history of its repository's space
+(born from the repository when no space has it, as ⌘N does; the default
+space without one), the one record not made from a hook. Then Resume runs as
+from ⌘P, in a new workspace of its own: a removed worktree comes back from
+the branch the conversation started on, a folder gone from inside its
+repository resumes in the main checkout. Nothing in `~/.claude` or
+`~/.codex` is written.
+
+A conversation can't be checked when its folder and repository are both
+gone, or while another agent may hold it: resuming a conversation still open
+in another terminal forks it silently (`docs/design/outside-agents-probe.md`).
+Claude names the session each live `claude` runs in
+`~/.claude/sessions/<pid>.json`; Codex leaves no such record, so a Codex
+conversation written in the last 15 minutes waits while any `codex` runs.
+
 ### Agent history search
 
 Every `claude` Nirux launches gets a read-only tool, `history_search`, to
