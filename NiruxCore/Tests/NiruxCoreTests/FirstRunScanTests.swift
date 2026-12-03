@@ -65,6 +65,68 @@ struct FirstRunScanTests {
         func scan() -> FirstRunScan { FirstRunScan.reading(home: path, now: now, files: .default) }
     }
 
+    /// Records the paths the scan asks the file system about.
+    private final class RecordingFiles: FileManager, @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = []
+        var paths: [String] { lock.withLock { asked } }
+
+        private func note(_ path: String) { lock.withLock { asked.append(path) } }
+
+        override func fileExists(atPath path: String) -> Bool {
+            note(path)
+            return super.fileExists(atPath: path)
+        }
+
+        override func fileExists(atPath path: String, isDirectory: UnsafeMutablePointer<ObjCBool>?) -> Bool {
+            note(path)
+            return super.fileExists(atPath: path, isDirectory: isDirectory)
+        }
+
+        override func contentsOfDirectory(atPath path: String) throws -> [String] {
+            note(path)
+            return try super.contentsOfDirectory(atPath: path)
+        }
+
+        override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+            note(path)
+            return try super.attributesOfItem(atPath: path)
+        }
+
+        override func contents(atPath path: String) -> Data? {
+            note(path)
+            return super.contents(atPath: path)
+        }
+    }
+
+    /// Opening anything in Documents, Desktop, Downloads or iCloud Drive
+    /// would have macOS ask the user for access: those are named from their
+    /// paths. None of them exists here, so only the paths can name them.
+    @Test func namesRepositoriesInGuardedFoldersWithoutOpeningThem() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.claude("documents", cwd: home.path + "/Documents/site", extra: ["gitBranch": "main"], daysAgo: 0.1)
+        try home.claude("documents-worktree", cwd: home.path + "/Documents/site.feat-nav", extra: ["gitBranch": "feat/nav"], daysAgo: 0.2)
+        try home.claude("downloads", cwd: home.path + "/Downloads/unpacked", daysAgo: 0.3)
+        let icloud = home.path + "/Library/Mobile Documents/com~apple~CloudDocs/notes"
+        try home.codex("icloud", cwd: icloud, branch: "main", daysAgo: 0.4)
+        try home.write("code/desk-wt/.git", "gitdir: \(home.path)/Desktop/desk/.git/worktrees/desk-wt\n")
+        try home.claude("desktop-worktree", cwd: home.path + "/code/desk-wt", daysAgo: 0.5)
+
+        let files = RecordingFiles()
+        let scan = FirstRunScan.reading(home: home.path, now: home.now, files: files)
+        let site = home.path + "/Documents/site"
+        #expect(scan.conversations.map(\.repository) == [site, site, nil, icloud, home.path + "/Desktop/desk"])
+        let allThere = scan.conversations.allSatisfy(\.folderExists)
+        #expect(allThere, "a guarded folder isn't checked")
+        let siteWorktrees = scan.repositories.first { $0.root == site }?.worktrees
+        #expect(siteWorktrees == [])
+        let guarded = ["/Desktop", "/Documents", "/Downloads", "/Library/Mobile Documents"].map { home.path + $0 }
+        #expect(!files.paths.isEmpty)
+        let opened = files.paths.filter { path in guarded.contains { path.hasPrefix($0) } }
+        #expect(opened == [])
+    }
+
     @Test func listsRecentConversationsWithTheirRepository() throws {
         let home = try Home()
         defer { try? FileManager.default.removeItem(atPath: home.path) }

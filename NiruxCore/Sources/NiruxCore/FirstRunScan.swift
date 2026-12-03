@@ -18,6 +18,8 @@ public struct FirstRunScan: Equatable, Sendable {
         public var transcriptPath: String
         /// The folder it ran in.
         public var folder: String
+        /// False once the folder is gone; true for one in a folder macOS
+        /// guards, which the scan doesn't open.
         public var folderExists: Bool
         /// The branch it started on, when the folder was a checkout.
         public var branch: String?
@@ -91,10 +93,15 @@ public struct FirstRunScan: Equatable, Sendable {
         let found = claudeConversations(home: home, since: since, files: files)
             + codexConversations(home: home, since: since, now: now, files: files)
         let conversations = found.map { found in
-            Conversation(
+            // A folder macOS guards is named from its path: opening it
+            // would ask the user for access.
+            let guarded = locator.isGuarded(found.folder)
+            return Conversation(
                 agent: found.agent, sessionID: found.sessionID, transcriptPath: found.path, folder: found.folder,
-                folderExists: locator.isDirectory(found.folder), branch: found.branch,
-                repository: locator.repository(of: found.folder, branch: found.branch),
+                folderExists: guarded || locator.isDirectory(found.folder), branch: found.branch,
+                repository: guarded
+                    ? locator.namedRepository(of: found.folder, branch: found.branch)
+                    : locator.repository(of: found.folder, branch: found.branch),
                 title: found.title, lastActivity: found.modified
             )
         }.sorted { $0.lastActivity > $1.lastActivity }
@@ -102,7 +109,7 @@ public struct FirstRunScan: Equatable, Sendable {
         for root in conversations.compactMap(\.repository) where !roots.contains(root) { roots.append(root) }
         return FirstRunScan(
             installedAgents: installedAgents, conversations: conversations,
-            repositories: roots.map { Repository(root: $0, worktrees: locator.worktrees(of: $0)) },
+            repositories: roots.map { Repository(root: $0, worktrees: locator.isGuarded($0) ? [] : locator.worktrees(of: $0)) },
             runningAgents: runningAgents
         )
     }
@@ -254,10 +261,32 @@ extension FirstRunScan {
 struct RepositoryLocator {
     let home: String
     let files: FileManager
+    /// What macOS asks the user about before an app opens anything there:
+    /// Desktop, Documents, Downloads, iCloud Drive, cloud providers' folders
+    /// and other volumes. The locator never touches them.
+    let guardedFolders: [String]
 
     init(home: String, files: FileManager) {
-        self.home = (home as NSString).standardizingPath
+        let home = (home as NSString).standardizingPath
+        self.home = home
         self.files = files
+        guardedFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
+            .map { home + "/" + $0 } + ["/Volumes"]
+    }
+
+    func isGuarded(_ path: String) -> Bool {
+        let path = (path as NSString).standardizingPath
+        return guardedFolders.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// A guarded folder's repository from its path alone: a folder an
+    /// agent ran on a branch is a checkout, a Nirux worktree's name leads
+    /// to its main checkout. Nil without a branch.
+    func namedRepository(of folder: String, branch: String?) -> String? {
+        guard let branch else { return nil }
+        let folder = (folder as NSString).standardizingPath
+        let suffix = "." + branch.replacingOccurrences(of: "/", with: "-")
+        return folder.hasSuffix(suffix) && folder.count > suffix.count ? String(folder.dropLast(suffix.count)) : folder
     }
 
     func isDirectory(_ path: String) -> Bool {
@@ -303,13 +332,18 @@ struct RepositoryLocator {
     /// checkout is its own main one. Nil when its git dir is gone (a moved
     /// repository, a removed submodule) and for a bare repository.
     func mainCheckout(linkedBy dotGitFile: String) -> String? {
-        guard let text = try? String(contentsOfFile: dotGitFile, encoding: .utf8),
+        guard let text = read(dotGitFile),
               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") })
         else { return nil }
         let checkout = (dotGitFile as NSString).deletingLastPathComponent
         let gitDir = resolve(line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines), from: checkout)
+        // A git dir in a guarded folder, named from its path.
+        if isGuarded(gitDir) {
+            guard let admin = gitDir.range(of: "/.git/worktrees/") else { return checkout }
+            return String(gitDir[..<admin.lowerBound])
+        }
         guard isDirectory(gitDir) else { return nil }
-        guard let common = try? String(contentsOfFile: gitDir + "/commondir", encoding: .utf8) else { return checkout }
+        guard let common = read(gitDir + "/commondir") else { return checkout }
         let commonDir = resolve(common.trimmingCharacters(in: .whitespacesAndNewlines), from: gitDir)
         guard (commonDir as NSString).lastPathComponent == ".git" else { return nil }
         return (commonDir as NSString).deletingLastPathComponent
@@ -319,11 +353,15 @@ struct RepositoryLocator {
     func worktrees(of root: String) -> [String] {
         let admin = root + "/.git/worktrees"
         return ((try? files.contentsOfDirectory(atPath: admin)) ?? []).compactMap { name in
-            guard let text = try? String(contentsOfFile: admin + "/" + name + "/gitdir", encoding: .utf8) else { return nil }
+            guard let text = read(admin + "/" + name + "/gitdir") else { return nil }
             let dotGit = resolve(text.trimmingCharacters(in: .whitespacesAndNewlines), from: admin + "/" + name)
             let worktree = (dotGit as NSString).deletingLastPathComponent
-            return isDirectory(worktree) ? worktree : nil
+            return isGuarded(worktree) || isDirectory(worktree) ? worktree : nil
         }.sorted()
+    }
+
+    private func read(_ path: String) -> String? {
+        files.contents(atPath: path).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     private func resolve(_ path: String, from folder: String) -> String {

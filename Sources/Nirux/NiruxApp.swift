@@ -225,6 +225,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         MissionStore.shared.load()
         // Restore previous session if available
         shellView.restoreState()
+        if !drivenByCanary { shellView.showFirstRunHelloIfDue() }
         // After the restore: its first read, seconds long, credits the
         // restored tasks.
         shellView.startUsageMonitor { [weak self] _ in self?.showCodexLimits() }

@@ -176,6 +176,12 @@ final class NiruxShellView: NSView {
     /// Nil for an install from before, which asks at launch (see
     /// PermissionsOnDemand.atLaunch).
     var permissionsOnDemand: PermissionsOnDemand?
+    /// A fresh install opens on the first-run screen, once launched.
+    var firstRunHelloDue = false
+    var firstRunHello: FirstRunHelloView? {
+        // The screen is one page; the command bar comes back with the app.
+        didSet { commandBarToolbar?.bar.isHidden = firstRunHello != nil }
+    }
     /// The terminals Getting Started's Installs run in, by installer, until
     /// their agent starts.
     let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
@@ -1299,6 +1305,10 @@ extension NiruxShellView {
     /// must not hand that editor the keys.
     func focusActiveTerminal(in window: NSWindow?, editorTakesKeyboard: Bool = false) {
         guard let window else { return }
+        if let hello = firstRunHello {
+            if (window.firstResponder as? NSView)?.isDescendant(of: hello) != true { window.makeFirstResponder(hello) }
+            return
+        }
         guard let col = activeWorkspace?.columns[safe: activeWorkspace?.focusedIndex ?? 0] else {
             // An empty space: its view takes the keyboard, so Return
             // presses New… and no key reaches a terminal hidden behind it.
@@ -1397,6 +1407,7 @@ extension NiruxShellView {
     var activeWorkspaceForKeyIntercept: WorkspaceState? { activeWorkspace }
 
     var isOverlayActive: Bool {
+        if firstRunHello != nil { return true }
         if commandPalette?.isVisible == true { return true }
         // The space's plan takes the keys over hidden terminals; diving, it
         // leaves them to the workspace it goes to, which shows under it.
