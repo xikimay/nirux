@@ -73,7 +73,7 @@ extension NiruxShellView {
 
     /// Selects `source`'s repository in the sheet, cloned or made first.
     func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
-        switch startProject(source) {
+        switch startProject(source, picker: NewTaskPanel.chooseRepositoryTitle) {
         case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id)
         case .making(let folder, let doing, _): panel.awaitProject(folder, doing: doing)
         case .refused(let reason): panel.pickFailed(reason)
@@ -81,8 +81,9 @@ extension NiruxShellView {
     }
 
     /// Clones or makes `source`'s project off the main thread, one at a
-    /// time per folder.
-    func startProject(_ source: NewProject.Source) -> ProjectStart {
+    /// time per folder. `picker`: the button that picks a folder there, for
+    /// what's in the way.
+    func startProject(_ source: NewProject.Source, picker: String) -> ProjectStart {
         let parent = sideEffects.homeDirectory() + "/" + NewProject.parentFolderName
         let tools = worktreeCleanupTools()
         let cancellation = BoundedProcess.Cancellation()
@@ -95,11 +96,11 @@ extension NiruxShellView {
         case .gitHub(let link):
             folder = parent + "/" + link.folderName
             doing = "cloning \(link.ownerAndName) into \(Self.projectsFolderTitle)"
-            make = { Self.clone(link, into: parent, tools: tools, cancellation: cancellation) }
+            make = { Self.clone(link, into: parent, tools: tools, picker: picker, cancellation: cancellation) }
         case .named(let name):
             folder = parent + "/" + name
             doing = "making \(name) in \(Self.projectsFolderTitle)"
-            make = { Self.makeProject(named: name, in: parent, tools: tools) }
+            make = { Self.makeProject(named: name, in: parent, tools: tools, picker: picker) }
         }
         // Before anything is made: its space couldn't be.
         guard projectStore.availability == .writable else { return .refused(Self.anchorsLockedMessage) }
@@ -168,7 +169,7 @@ extension NiruxShellView {
     /// existing folder is picked when it is a clone of the same repository,
     /// else left as it is; a clone that didn't finish goes to the Trash.
     nonisolated static func clone(
-        _ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools,
+        _ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools, picker: String,
         cancellation: BoundedProcess.Cancellation = .init()
     ) -> MadeProject {
         let folder = parent + "/" + link.folderName
@@ -177,8 +178,8 @@ extension NiruxShellView {
             let origin = WorktreeCleanup.git(["remote", "get-url", "origin"], in: folder, tools: tools)
             let isClone = FileManager.default.fileExists(atPath: folder + "/.git") && origin.status == 0
                 && GitHubRepository(remoteURL: origin.stdout)?.hasOwnerAndName(of: GitHubRepository(owner: link.owner, name: link.name)) == true
-            return isClone ? withCommit(folder, link: link, tools: tools) : .failed("\(shown) already exists and isn’t a clone of "
-                + "\(link.ownerAndName): Nirux leaves it as it is. Rename it, or pick it with Choose Repository….")
+            return isClone ? withCommit(folder, link: link, tools: tools, picker: picker) : .failed("\(shown) already exists and isn’t a clone of "
+                + "\(link.ownerAndName): Nirux leaves it as it is. Rename it, or pick it with \(picker).")
         }
         do {
             try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
@@ -202,7 +203,7 @@ extension NiruxShellView {
             tools.environment.merge(GitHub.CLI.environment) { _, neutral in neutral }
             cloned = run(gh, ["repo", "clone", link.ownerAndName, folder, "--", "--quiet"])
         }
-        if cloned?.terminationStatus == 0 { return withCommit(folder, link: link, tools: tools) }
+        if cloned?.terminationStatus == 0 { return withCommit(folder, link: link, tools: tools, picker: picker) }
         // Not left half made (a checkout that failed, a clone stopped): the
         // next try would take it for the clone.
         let trashed = FileManager.default.fileExists(atPath: folder) && (try? tools.trash(URL(fileURLWithPath: folder))) != nil
@@ -217,22 +218,24 @@ extension NiruxShellView {
 
     /// The clone, once it has a commit a task can branch from: not an empty
     /// repository, nor a clone stopped midway.
-    private nonisolated static func withCommit(_ folder: String, link: NewProject.GitHubLink, tools: WorktreeCleanup.Tools) -> MadeProject {
+    private nonisolated static func withCommit(
+        _ folder: String, link: NewProject.GitHubLink, tools: WorktreeCleanup.Tools, picker: String
+    ) -> MadeProject {
         guard WorktreeCleanup.git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: folder, tools: tools).status != 0 else {
             return .folder(folder)
         }
         return .failed("\(link.ownerAndName) has no commit in \(projectsFolderTitle)/\(link.folderName) yet, and a task branches from one: "
-            + "commit or pull there, then pick it with Choose Repository….")
+            + "commit or pull there, then pick it with \(picker).")
     }
 
     /// A new folder in `parent`, never one that exists, with git and an
     /// empty first commit: a task branches from a commit. Trashed if git
     /// fails, so the same name can be tried again.
-    nonisolated static func makeProject(named name: String, in parent: String, tools: WorktreeCleanup.Tools) -> MadeProject {
+    nonisolated static func makeProject(named name: String, in parent: String, tools: WorktreeCleanup.Tools, picker: String) -> MadeProject {
         let folder = parent + "/" + name
         let shown = projectsFolderTitle + "/" + name
         guard !FileManager.default.fileExists(atPath: folder) else {
-            return .failed("\(shown) already exists: pick another name, or pick it with Choose Repository….")
+            return .failed("\(shown) already exists: pick another name, or pick it with \(picker).")
         }
         do {
             try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)

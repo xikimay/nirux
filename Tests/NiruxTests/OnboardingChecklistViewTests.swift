@@ -288,11 +288,11 @@ extension OnboardingChecklistViewTests {
         }
     }
 
-    private static func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+    private static func key(_ characters: String, code: UInt16, in window: NSWindow, isARepeat: Bool = false) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code
         ))
     }
 
@@ -431,11 +431,19 @@ extension OnboardingChecklistViewTests {
         XCTAssertEqual(hello.tiles.map { $0.accessibilityLabel() }, ["Open a Folder…", "Clone from GitHub…", "New Project…"])
         XCTAssertTrue(hello.defaultButton === hello.tiles[0])
         XCTAssertEqual(hello.continueButton.kind, .secondary)
-        let window = NSWindow()
+        // A held Return presses nothing, through keyDown or a key
+        // equivalent; a fresh one does, through either.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hello
+        let held = try Self.key("\r", code: 0x24, in: window, isARepeat: true)
+        hello.keyDown(with: held)
+        XCTAssertTrue(hello.performKeyEquivalent(with: held))
+        XCTAssertEqual(picked, [])
+        XCTAssertTrue(hello.performKeyEquivalent(with: try Self.key("\r", code: 0x24, in: window)))
         hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
         hello.tiles[2].performClick(nil)
         hello.tiles[1].performClick(nil)
-        XCTAssertEqual(picked, [.folder, .newProject, .gitHub])
+        XCTAssertEqual(picked, [.folder, .folder, .newProject, .gitHub])
 
         let cloning = BoundedProcess.Cancellation()
         hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
@@ -471,6 +479,9 @@ extension OnboardingChecklistViewTests {
 
         hello.taskRows[0].checkbox.performClick(nil)
         hello.taskRows[2].checkbox.performClick(nil)
+        hello.keyDown(with: held)
+        XCTAssertTrue(hello.performKeyEquivalent(with: held))
+        XCTAssertEqual(launched, [], "a held Return starts nothing")
         hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
         XCTAssertEqual(launched, [["Explain this project", "TODO: Empty carts"]], "the checked ones, in order")
         XCTAssertEqual(hello.launchButton.title, "Starting…")
@@ -497,8 +508,7 @@ extension OnboardingChecklistViewTests {
 
         // The keyboard follows: from a pressed tile to the screen while
         // Launch waits, then to Launch.
-        let keyWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
-        keyWindow.contentView = hello
+        let keyWindow = window
         XCTAssertTrue(keyWindow.makeFirstResponder(hello.tiles[2]))
         hello.readingProject(named: "notes", reading: BoundedProcess.Cancellation())
         XCTAssertTrue(keyWindow.firstResponder === hello)

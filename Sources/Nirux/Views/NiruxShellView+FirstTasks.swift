@@ -33,7 +33,7 @@ extension NiruxShellView {
         guard let hello = firstRunHello else { return }
         switch asked {
         case .source(let source)?:
-            switch startProject(source) {
+            switch startProject(source, picker: FirstRunHelloView.Way.folder.title) {
             case .folder(let folder): openFirstProject(folder)
             case .making(let folder, let doing, let cancellation): hello.awaitProject(folder, doing: doing, making: cancellation)
             case .refused(let reason): hello.projectFailed(reason)
@@ -108,26 +108,31 @@ extension NiruxShellView {
         }
     }
 
-    /// ⌘N's Start for `task`: its branch from its description (the first
-    /// free one), its read-only mode for Explain, its name from the model
-    /// when the setting asks.
+    /// ⌘N's Start for `task`: its read-only mode for Explain, its name from
+    /// the model when the setting asks, then the first free branch of the
+    /// one its name gives: the screen has no branch field to fix one taken.
     private func startFirstTask(
         _ task: TaskSuggestion, of project: FirstProject, fetchesFirst: Bool,
         completion: @escaping @MainActor @Sendable (NewTaskPanel.Outcome) -> Void
     ) {
         let suggested = NewTask.suggestedBranch(description: task.description, templateName: nil)
         guard !suggested.isEmpty else { return completion(.failed("No branch name comes out of “\(task.title)”.")) }
-        Self.unusedBranch(suggested, repository: project.target.repository) { [weak self] branch in
-            guard let self else { return }
-            var request = NewTask.Request(
-                description: task.description, template: nil, agent: project.agent, model: nil,
-                projectID: project.spaceID, place: .worktree(project.target, branch: branch), fetchesFirst: fetchesFirst
-            )
-            request.route(to: project.repository.elsewhere)
-            request.readOnly = Self.startsReadOnly(project.agent, description: task.description)
-            let generate = PersistedSettings.effective(Persistence.load()?.settings).generateTaskNames ? sideEffects.generateTaskNames : nil
-            let names = generate.map { generate in Task { await generate(task.description, LeadTools.maxTaskTitleLength) } }
-            startTask(request, names: names, completion: completion)
+        var request = NewTask.Request(
+            description: task.description, template: nil, agent: project.agent, model: nil,
+            projectID: project.spaceID, place: .worktree(project.target, branch: suggested), fetchesFirst: fetchesFirst
+        )
+        request.route(to: project.repository.elsewhere)
+        request.readOnly = Self.startsReadOnly(project.agent, description: task.description)
+        let unnamed = request
+        let generate = PersistedSettings.effective(Persistence.load()?.settings).generateTaskNames ? sideEffects.generateTaskNames : nil
+        Task {
+            let named = unnamed.applying(await generate?(task.description, LeadTools.maxTaskTitleLength))
+            let branch = if case .worktree(_, let branch) = named.place { branch } else { suggested }
+            Self.unusedBranch(branch, repository: project.target.repository) { [weak self] free in
+                var request = named
+                request.place = .worktree(project.target, branch: free)
+                self?.startTask(request, completion: completion)
+            }
         }
     }
 }

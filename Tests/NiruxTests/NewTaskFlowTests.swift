@@ -741,8 +741,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             clone.performClick(nil)
             XCTAssertEqual(hello.subtitle.stringValue, "Cloning acme/Gadget into ~/Developer…")
             harness.waitUntil("why not") { !hello.message.isHidden }
-            XCTAssertTrue(hello.message.stringValue.hasPrefix("~/Developer/Gadget already exists and isn’t a clone of acme/Gadget"),
-                          hello.message.stringValue)
+            XCTAssertEqual(hello.message.stringValue, "~/Developer/Gadget already exists and isn’t a clone of acme/Gadget: "
+                + "Nirux leaves it as it is. Rename it, or pick it with Open a Folder….", "the screen's own button")
             XCTAssertTrue(hello.defaultButton === hello.tiles[0], "the ways again, the screen up")
 
             typed = ["Notes"]
@@ -751,12 +751,18 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(hello.subtitle.stringValue, "A first task for Notes")
             XCTAssertEqual(hello.taskRows.map(\.suggestion), [.explainProject], "nothing else in an empty project")
             XCTAssertEqual(harness.agentLaunches, [])
+            // The model's name gives a branch already there: the first free one.
+            shell.sideEffects.generateTaskNames = { _, _ in TaskNameSuggestion(title: "Notes tour", goal: "Explain the notes") }
+            let named = NewTask.suggestedBranch(description: TaskSuggestion.explainProject.description, title: "Notes tour", templateName: nil)
+            let notes = harness.home + "/Developer/Notes"
+            try UIFlowHarness.git(["branch", named], at: notes)
             hello.launchButton.performClick(nil)
             harness.waitUntil("its agent", timeout: .gitWork) { harness.agentLaunches.count == 1 }
             harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
             XCTAssertTrue(harness.agentLaunches[0].contains("--permission-mode plan"), "Explain only reads")
             let space = try XCTUnwrap(shell.profiles.first { $0.name == "Notes" }, "a space born from the project")
-            XCTAssertEqual(shell.workspaces.filter { $0.profileID == space.id }.map(\.title), ["Explain this project"])
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == space.id }.map(\.title), ["Notes tour"])
+            XCTAssertTrue(try UIFlowHarness.git(["branch", "--list", named + "-2"], at: notes).contains(named + "-2"))
         }
     }
 
