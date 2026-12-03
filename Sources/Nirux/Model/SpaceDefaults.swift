@@ -68,7 +68,7 @@ struct SpaceDefaults: Equatable, Sendable {
     var dayPlan: Bool?
     /// Space Settings › Lead, "Lead and team": off, the space has no Lead, Board, merge queue, day plan or daily
     /// pass. Nil: on, as every space had them before the switch; a space created since starts with false
-    /// (`NiruxShellView.makeSpace(named:colorHex:anchors:)`).
+    /// (`WorkspaceStore.createProfile`).
     var team: Bool?
     /// Space Settings › Safety, one per `ClaudeSpaceSettings.Part`. Nil:
     /// its default.

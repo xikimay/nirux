@@ -594,7 +594,9 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
         let client = makeClient()
         try withShell(client: client) { shell, space in
             let other = shell.workspaceStore.createProfile(named: "Gadgets")
+            shell.setTeam(true, spaceID: other.id)
             let third = shell.workspaceStore.createProfile(named: "Tools")
+            shell.setTeam(true, spaceID: third.id)
             // Configured: no Board Settings sheet opens by itself.
             for configured in [space, other, third] { try writeConfig(for: configured, workflow: "nightly.yml") }
             shell.addWorkspace(title: "gadgets", cwd: root, profileID: other.id)
@@ -642,6 +644,7 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
 
             // Another space deleted from Space Settings, General on screen: its Board closes quietly, the user stays.
             let extra = shell.workspaceStore.createProfile(named: "Extra")
+            shell.setTeam(true, spaceID: extra.id)
             try writeConfig(for: extra, workflow: "nightly.yml")
             shell.addWorkspace(title: "extra", cwd: root, profileID: extra.id)
             try runPaletteAction("Open Board", in: shell)
@@ -1211,7 +1214,9 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
             try body(shell, shell.profiles[0])
         } else {
             // Its own space: the first workspace, in the home folder, stays out.
-            try body(shell, shell.workspaceStore.createProfile(named: "Board"))
+            let space = shell.workspaceStore.createProfile(named: "Board")
+            shell.setTeam(true, spaceID: space.id)
+            try body(shell, space)
         }
     }
 

@@ -8,14 +8,6 @@ extension NiruxShellView {
         SpaceDefaultsStore.defaults(forSpace: spaceID).hasTeam
     }
 
-    /// Every space made from nothing comes from here: its team off, until a Lead starts in it or the user turns it on.
-    @discardableResult
-    func makeSpace(named name: String, colorHex: String?, anchors: [SpaceAnchor]) -> WorkspaceProfile {
-        let space = workspaceStore.createProfile(named: name, colorHex: colorHex, anchors: anchors, select: false)
-        changeSpaceDefaults(spaceID: space.id) { $0.team = false }
-        return space
-    }
-
     /// Space Settings › Lead, "Lead and team". Off waits for a running merge queue to be stopped, and closes the Lead
     /// first, asking as its own switch does: a close the user cancels keeps the team.
     func setTeam(_ on: Bool, spaceID: String) {
