@@ -342,7 +342,7 @@ final class TaskBirthTests: UIFlowTestCase {
             sheet.descriptionView.string = "Born with a fold"
             sheet.descriptionView.didChangeText()
             sheet.startAction(nil)
-            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Born with a fold" } }
+            harness.waitUntil("the task's workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Born with a fold" } }
             let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "Born with a fold" })
 
             XCTAssertNil(shell.newTaskPanel, "the sheet itself is closed")
