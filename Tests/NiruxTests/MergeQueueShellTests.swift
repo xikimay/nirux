@@ -200,6 +200,12 @@ final class MergeQueueShellTests: XCTestCase {
 
         queue.stop()
         XCTAssertNotNil(shell.statusBar.queueNotice)
+        shell.changeSpaceDefaults(spaceID: space.id) { $0.team = false }
+        shell.updateMergeQueueStatusBar()
+        XCTAssertNil(shell.statusBar.queueNotice, "off without the switch (another build, the file edited)")
+        shell.changeSpaceDefaults(spaceID: space.id) { $0.team = nil }
+        shell.updateMergeQueueStatusBar()
+        XCTAssertNotNil(shell.statusBar.queueNotice)
         shell.setTeam(false, spaceID: space.id)
         XCTAssertNil(shell.leadWorkspace(inSpace: space.id))
         XCTAssertFalse(shell.hasTeam(inSpace: space.id))

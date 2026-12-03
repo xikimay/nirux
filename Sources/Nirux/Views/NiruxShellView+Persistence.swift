@@ -235,11 +235,12 @@ extension NiruxShellView {
             }
         case .projectBoard:
             // Its workspace's space, whatever an older build saved (it could
-            // show another). One Board per space: a second one comes back as a
-            // terminal, as in an older build.
+            // show another). One Board per space, none in a space without its
+            // team: the other comes back as a terminal, as in an older build.
             let projectID = workspace.profileID
             let wasSwitched = persistedColumn.boardProjectID.map { $0 != projectID } ?? false
-            if projectBoardLocation(projectID: projectID) != nil
+            if !hasTeam(inSpace: projectID)
+                || projectBoardLocation(projectID: projectID) != nil
                 || workspace.columns.contains(where: { $0.projectBoard?.projectID == projectID })
                 || wasSwitched && spacesWithTheirOwnBoard.contains(projectID) {
                 workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)

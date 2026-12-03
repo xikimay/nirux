@@ -697,6 +697,16 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
             XCTAssertNotNil(workspace.columns[1].pty, "the switched one came back as a terminal")
             XCTAssertEqual(shell.projectBoardLocations.map(\.board.projectID), [spaceID], "its workspace's space")
         }
+
+        try withShell(client: client, restoring: try XCTUnwrap(state), before: { _ in
+            var defaults = SpaceDefaults()
+            defaults.team = false
+            if case .failure(let error) = try XCTUnwrap(SpaceDefaultsStore(spaceID: spaceID)).save(defaults) { XCTFail(error.message) }
+        }) { shell, _ in
+            XCTAssertTrue(shell.projectBoardLocations.isEmpty, "none in a space without its team")
+            let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
+            XCTAssertNotNil(workspace.columns.last?.pty, "it came back as a terminal")
+        }
     }
 
     /// A space with two repositories (docs/design/spaces.md, S12): a section
