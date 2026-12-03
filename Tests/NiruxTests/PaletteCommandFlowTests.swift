@@ -36,7 +36,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testNewCommand": ["New…"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testReviewBranchCommand": ["Review Branch"],
-            "testSetupCommands": ["Show Getting Started", "Install Agent Skills", "Open Settings"]
+            "testSetupCommands": [
+                "Show Getting Started", "Install Agent Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
+            ]
         ],
         exemptions: [:]
     )
@@ -1061,6 +1063,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
                 }
             }
             XCTAssertEqual(shell.sidebar.onboardingChecklist?.skills, .installed)
+
+            harness.runPaletteCommand(NiruxShellView.installNiruxCommandTitle)
+            XCTAssertEqual(harness.alerts.last, NiruxShellView.niruxCommandInstalled)
+            XCTAssertTrue(FileManager.default.isExecutableFile(atPath: NiruxCommand.file(home: harness.home).path))
 
             // The palette sends the action up the responder chain to the
             // app delegate.

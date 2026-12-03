@@ -8,6 +8,10 @@ Any app or web page can open a `nirux://` URL. A link therefore runs without ask
 
 Without it, or with a value from before Nirux last restarted, Nirux shows a confirmation that spells out the folder or file, the branch, the agent and the permission mode. A request confirmed this way ignores `profile`, `parentWorkspace`, `parentAgent` and `workspace`. Its workspace opens in the space that has its repository or folder, else in General.
 
+## The `nirux` command
+
+**Install “nirux” Command** (⌘P, or the Agent menu) puts a short script at `~/.local/bin/nirux`. Then `nirux .` in a terminal opens its folder as a workspace in Nirux, in the space that has its repository or folder, else in General; `nirux <folder>` opens another folder. The script only sends `nirux://new-workspace`, never runs Nirux's binary, so in a terminal outside Nirux, Nirux asks first; in Nirux's own terminals it passes `NIRUX_LAUNCH_ID` and `NIRUX_PROFILE_ID`: the workspace opens at once, in the terminal's space when no space has its folder. Terminals outside Nirux need `~/.local/bin` on their `PATH`, as for Claude Code. Nirux never replaces a `nirux` that isn't its own.
+
 ## `nirux://new-workspace`
 
 ```text
