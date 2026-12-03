@@ -21,17 +21,18 @@ extension NiruxShellView {
     static let subtaskResidentRefusal = "A sub-task can’t become an agent: its task waits for it. Promote its task instead."
 
     /// Nil: nothing to offer (the Lead, a task in a repository, an archived
-    /// or closing one).
-    static func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
+    /// or closing one). Refused while the row is listed under its task: once
+    /// that task is closed or kept itself, it is a task like the others.
+    func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isInactive else { return nil }
         if workspace.isResident { return .demote }
-        guard !workspace.isLead, workspace.isFolderTask else { return nil }
-        return workspace.parentWorkspaceID != nil || workspace.reportsToTask ? .refused(subtaskResidentRefusal) : .promote
+        guard !workspace.isLead, workspace.isFolderTask, let index = workspaces.firstIndex(where: { $0 === workspace }) else { return nil }
+        return workspaceStore.activeParents(in: workspace.profileID)[index] == nil ? .promote : .refused(Self.subtaskResidentRefusal)
     }
 
     /// Promote to Agent, once the user confirms.
     func requestResidentPromotion(of task: WorkspaceState) {
-        guard Self.residentOffer(task) == .promote else { return }
+        guard residentOffer(task) == .promote else { return }
         let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
         let alert = NSAlert()
         alert.messageText = "Keep “\(task.title)” as an agent?"
@@ -41,12 +42,12 @@ extension NiruxShellView {
         alert.addButton(withTitle: "Cancel")
         guard runModal(alert) == .alertFirstButtonReturn else { return }
         // Read again: the task may have closed or moved under the modal.
-        guard Self.residentOffer(task) == .promote else { return }
+        guard residentOffer(task) == .promote else { return }
         setResident(task, true)
     }
 
     func demoteResident(_ task: WorkspaceState) {
-        guard Self.residentOffer(task) == .demote else { return }
+        guard residentOffer(task) == .demote else { return }
         setResident(task, false)
     }
 
@@ -62,7 +63,7 @@ extension NiruxShellView {
     /// ⌘P's Promote to Agent… or Demote to Task, for the task on screen.
     func residentPaletteActions() -> [PaletteAction] {
         guard let task = activeWorkspace else { return [] }
-        switch Self.residentOffer(task) {
+        switch residentOffer(task) {
         case .promote?:
             return [PaletteAction(
                 icon: Self.residentPaletteIcon, title: Self.promoteToAgentTitle,

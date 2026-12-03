@@ -31,6 +31,10 @@ extension NiruxShellView {
         "The user keeps “\(title)” as an agent: only they close it."
     }
 
+    static func residentMoveRefusal(_ title: String) -> String {
+        "The user keeps “\(title)” as an agent: only they move it to another space."
+    }
+
     func noSpaceTask(_ name: String, in space: WorkspaceProfile) -> String {
         "No task in \(space.name) is named “\(name)”, or several share that name: use its task:<id> from list_tasks."
     }
@@ -545,7 +549,9 @@ extension NiruxShellView {
         guard let now = workspaces.firstIndex(where: { $0 === task }), let (siblings, place) = workspaceStore.siblingGroup(of: now)
         else { return answer("Nirux lost “\(MissionPromptText.quoted(task.title))” in the sidebar: call list_tasks.", true) }
         let parent = workspaceStore.activeParents(in: space.id)[now].map { MissionPromptText.quoted(workspaces[$0].title) }
-        let group = task.isInactive ? "the archived tasks" : parent.map { "the sub-tasks of “\($0)”" } ?? "the tasks of \(space.name)"
+        let group = task.isInactive ? "the archived tasks"
+            : task.isResident ? "the tasks the user keeps as agents in \(space.name)"
+            : parent.map { "the sub-tasks of “\($0)”" } ?? "the tasks of \(space.name)"
         answer("“\(MissionPromptText.quoted(task.title))” is \(place + 1) of \(siblings.count) among \(group)"
             + (moved ? "." : ", as it was."), false)
     }

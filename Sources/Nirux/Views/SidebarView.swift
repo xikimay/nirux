@@ -1138,7 +1138,7 @@ final class SidebarView: NSView {
         submenu.addItem(.separator())
         if workspace?.isInactive == true {
             submenu.addClosureItem(title: "Unarchive") { act(.markActive) }
-        } else if workspace?.isResident != true {
+        } else if residentOffer?(workspaceIndex) != .demote {
             submenu.addClosureItem(title: "Archive") { act(.markInactive) }
         }
         let item = NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")

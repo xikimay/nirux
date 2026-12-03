@@ -27,10 +27,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         return (pty, hook)
     }
 
-    /// A task the user keeps as an agent is theirs: close_task refuses it,
-    /// list_tasks says so, set_task_parent lists it under no task and no
-    /// task under it, and the daily pass never counts it among the
-    /// forgotten tasks.
+    /// A task the user keeps as an agent is theirs: close_task and
+    /// move_task_to_space refuse it, list_tasks and move_task say so,
+    /// set_task_parent lists it under no task and no task under it, and the
+    /// daily pass never counts it among the forgotten tasks.
     func testATaskKeptAsAnAgentIsLeftAlone() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -54,6 +54,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(close.isError, close.text)
             XCTAssertEqual(close.text, NiruxShellView.residentCloseRefusal("Notes"))
             XCTAssertFalse(notes.isClosing)
+            let move = try harness.callLeadTool(LeadTools.moveTaskToSpace, ["task": "Notes", "to_space": "General"], lead: lead)
+            XCTAssertTrue(move.isError, move.text)
+            XCTAssertEqual(move.text, NiruxShellView.residentMoveRefusal("Notes"))
+            XCTAssertEqual(notes.profileID, lead.space)
+            let order = try harness.callLeadTool(LeadTools.moveTask, ["task": "Notes", "position": 1], lead: lead)
+            XCTAssertTrue(order.text.contains("1 of 1 among the tasks the user keeps as agents"), order.text)
             let list = try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.components(separatedBy: "\n")
             XCTAssertTrue(try XCTUnwrap(list.first { $0.contains("“Notes”") }).contains(NiruxShellView.residentListing), "\(list)")
             XCTAssertFalse(try XCTUnwrap(list.first { $0.contains("“Work”") }).contains(NiruxShellView.residentListing))
