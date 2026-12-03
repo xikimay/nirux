@@ -31,7 +31,7 @@ extension NiruxShellView {
     /// The task row's ⋯ menu and ⌘P.
     func offersLeadPromotion(_ workspace: WorkspaceState) -> Bool {
         !workspace.isClosing && !workspace.isInactive && !workspace.startedOutsideNirux
-            && Self.spaceCanHaveLead(workspace.profileID) && Self.isTask(workspace)
+            && Self.spaceCanHaveLead(workspace.profileID) && hasTeam(inSpace: workspace.profileID) && Self.isTask(workspace)
     }
 
     /// Promote to Lead, once the user confirms.

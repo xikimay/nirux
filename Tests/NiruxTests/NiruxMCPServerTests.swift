@@ -107,6 +107,48 @@ final class NiruxMCPServerTests: XCTestCase {
         }
     }
 
+    /// "Lead and team" off: a task's agent gets what it has in its terminal, the searches and their instructions. One
+    /// started while the team was on keeps following its sub-tasks, and is told why the tools that start new work do
+    /// nothing. On, the same bytes as a space without the key.
+    func testATaskInASpaceWithoutItsTeamGetsNeitherItsToolsNorItsInstructions() throws {
+        var task = context
+        task.environment["NIRUX_WORKSPACE_ID"] = "workspace"
+        task.environment["NIRUX_LAUNCH_ID"] = "launch"
+        task.leadTimeout = 0.1
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: task.stateDirectory))
+        try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let initialize: [String: Any] = ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [:]]
+        let list: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/list"]
+        func payload() throws -> Data {
+            try [initialize, list].map { try XCTUnwrap(NiruxMCPServer.reply(to: JSONSerialization.data(withJSONObject: $0), context: task)) }
+                .reduce(Data(), +)
+        }
+        let everything = #""tasksManageSpaces": true, "dayPlan": true"#
+        try Data("{\(everything)}".utf8).write(to: store.fileURL)
+        let withoutKey = try payload()
+        for name in [LeadTools.startTask, LeadTools.createSpace, PlanTools.taskSteps] {
+            XCTAssertTrue(String(decoding: withoutKey, as: UTF8.self).contains("\"\(name)\""), name)
+        }
+        try Data(#"{"team": true, \#(everything)}"#.utf8).write(to: store.fileURL)
+        XCTAssertEqual(try payload(), withoutKey)
+
+        try Data(#"{"team": false, \#(everything)}"#.utf8).write(to: store.fileURL)
+        XCTAssertEqual(result(try send(initialize, context: task))?["instructions"] as? String, NiruxMCPServer.instructions)
+        let tools = try XCTUnwrap(result(try send(list, context: task))?["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools.map { $0["name"] as? String }, [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name])
+        func answer(_ name: String, _ arguments: [String: Any] = [:]) -> String? {
+            let call: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": name, "arguments": arguments]]
+            return ((try? result(send(call, context: task)))?["content"] as? [[String: String]])?.first?["text"]
+        }
+        for name in [LeadTools.startTask] + LeadTools.spaceNames + PlanTools.taskNames {
+            XCTAssertEqual(answer(name), NiruxMCPServer.teamOffAnswer(name))
+        }
+        XCTAssertEqual(answer(LeadTools.listTasks, ["space": "other"]), NiruxMCPServer.teamOffAnswer(LeadTools.listTasks))
+        for name in TaskTools.followUpNames {
+            XCTAssertNotEqual(answer(name), NiruxMCPServer.teamOffAnswer(name), "the app answers it")
+        }
+    }
+
     func testHandshakeListsTheReadOnlyTools() throws {
         // Claude probes a newer protocol first and falls back on this error.
         let probe = try send(["jsonrpc": "2.0", "id": "probe", "method": "server/discover"])

@@ -79,6 +79,10 @@ enum NewTask {
         /// The sheet's Use Chrome, for a Claude Code task (see
         /// `WorkspaceState.usesChrome`).
         var usesChrome = false
+        /// Its agent starts in its read-only mode: Claude Code's and
+        /// Antigravity's plan mode, Codex's read-only sandbox. Grok has none:
+        /// only the description asks it.
+        var readOnly = false
         /// A repository no space had, picked in the sheet: once the task is
         /// made, a space is born from it, or it joins the one chosen.
         var newRepository: NewRepository?

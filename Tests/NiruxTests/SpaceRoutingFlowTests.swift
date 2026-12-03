@@ -22,7 +22,7 @@ final class SpaceRoutingFlowTests: XCTestCase {
             XCTAssertEqual(parent.profileID, other.id)
             shell.selectProfile(WorkspaceProfile.defaultID)
             shell.createWorktreeWorkspace(branch: "feat/child", repoRoot: harness.repo, agent: nil, parentWorkspaceID: parent.id)
-            harness.waitUntil("the worktree's workspace") { workspace("feat/child") != nil }
+            harness.waitUntil("the worktree's workspace", timeout: .gitWork) { workspace("feat/child") != nil }
             XCTAssertEqual(workspace("feat/child")?.profileID, other.id)
             XCTAssertNil(shell.spaceArrivalBanner)
 

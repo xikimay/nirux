@@ -137,6 +137,9 @@ final class WorkspaceState {
     /// Its Claude sessions drive the user's Chrome (the ⌘N sheet's Use
     /// Chrome): every Claude launched here, fresh or resumed, gets it.
     var usesChrome = false
+    /// Started from "Explain this project" (`NewTask.Request.readOnly`):
+    /// every agent launched here, fresh or resumed, only reads.
+    var readOnly = false
     private(set) var gitContext: GitContext?
     private var gitContextObservationGeneration: UInt64 = 0
     private var gitContextObservation: GitContextObservation?
