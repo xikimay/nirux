@@ -193,8 +193,12 @@ extension NiruxShellView {
     /// `awaited`: only while the sheet still waits for that project.
     func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String, awaited: Bool = false) {
         Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
-            guard let self, let panel else { return }
-            guard !awaited || panel.awaitedProject == folder else { return self.projectReady(folder) }
+            guard let self else { return }
+            // The sheet stopped waiting while the folder was read.
+            if awaited, panel.map({ $0.panel == nil || $0.isStarting || $0.awaitedProject != folder }) ?? true {
+                return self.projectReady(folder)
+            }
+            guard let panel else { return }
             switch pick {
             case .missing(let folder):
                 panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")

@@ -61,17 +61,19 @@ extension NiruxShellView {
             panel.awaitProject(folder, saying: "Making \(name) in \(Self.projectsFolderTitle)…")
             make = { Self.makeProject(named: name, in: parent, tools: tools) }
         }
-        switch projectsBeingMade[folder] {
+        // Case ignored, as the disk ignores it.
+        let key = folder.lowercased()
+        switch projectsBeingMade[key] {
         case source?:
             return  // Already under way: the sheet waits for that one.
         case let other?:
             return panel.pickFailed("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
                 + "\(Self.title(of: other)): try again once it’s done.")
         case nil:
-            projectsBeingMade[folder] = source
+            projectsBeingMade[key] = source
         }
         Self.offMain(make) { [weak self] made in
-            self?.projectsBeingMade[folder] = nil
+            self?.projectsBeingMade[key] = nil
             self?.deliverProject(made, folder: folder)
         }
     }

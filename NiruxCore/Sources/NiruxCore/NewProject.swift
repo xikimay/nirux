@@ -93,13 +93,16 @@ public enum NewProject {
             let has = { (needles: [String]) in needles.contains { lowered.contains($0) } }
             if has(["gh auth login"]) {
                 self = .signedOut
-            } else if has(["could not resolve host", "failed to connect", "couldn't connect", "network is unreachable", "timed out",
-                           "connection refused", "connection closed", "connection reset"]) {
-                self = .unreachable
             } else if has(["repository not found", "could not read username", "authentication failed",
                            "could not resolve to a repository", "returned error: 401", "returned error: 403",
-                           // A git config sending github.com over SSH.
-                           "permission denied (publickey)"]) {
+                           "permission denied (publickey)", "host key verification failed"]) {
+                self = .noAccess
+            } else if has(["could not resolve host", "failed to connect", "couldn't connect", "network is unreachable", "timed out",
+                           "connection refused"]) {
+                self = .unreachable
+            } else if has(["could not read from remote repository"]) {
+                // Another SSH failure (a git config sending github.com over
+                // SSH): gh may still reach it.
                 self = .noAccess
             } else {
                 self = .other(NewProject.lastError(in: output))
