@@ -423,13 +423,13 @@ extension NiruxShellView {
         // The plan goes, a crossing on its way ends, and a pass under the
         // rail or the bar: what shows now, at rest, is what leaves.
         closeSpacePlan(going: nil, animated: false)
-        withdrawStaleTeamOffer(activeSpaceID: profileID)
         endSpaceCrossing()
         endUnderGlass()
         endUnderBar()
         let leaving = crosses && agentLightsMayMove ? FrozenView.freeze(viewport) : nil
         guard profileAlreadySelected || workspaceStore.selectProfile(profileID) else { return }
         guard profileAlreadySelected || previousProfileID != activeProfileID else { return }
+        withdrawStaleTeamOffer(activeSpaceID: activeProfileID)
 
         // An empty space (spaces persist) says what to do instead of
         // opening a workspace.

@@ -53,6 +53,13 @@ final class SpaceSettingsFlowTests: XCTestCase {
             shell.setTeam(false, spaceID: space.id)
             shell.offerTeamIfDue(now: now)
             XCTAssertTrue(try XCTUnwrap(shell.teamOffer?.card).text.contains("“Team” has 7 open tasks"))
+            let seventh = try XCTUnwrap(workspace(harness, "task 7"))
+            seventh.isClosing = true
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "back under 7 open tasks")
+            seventh.isClosing = false
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNotNil(shell.teamOffer?.card)
             // Unanswered, it goes with its space off screen or with its team.
             shell.selectProfile(WorkspaceProfile.defaultID)
             XCTAssertNil(shell.teamOffer?.card, "its space left the screen")

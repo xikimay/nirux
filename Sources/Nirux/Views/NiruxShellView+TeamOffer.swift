@@ -26,12 +26,8 @@ extension NiruxShellView {
         let spaceID = activeProfileID
         withdrawStaleTeamOffer(activeSpaceID: spaceID)
         guard teamOffer == nil, spaceID != WorkspaceProfile.defaultID,
-              let space = profiles.first(where: { $0.id == spaceID })
-        else { return }
-        let tasks = workspaces.filter { $0.profileID == spaceID && !$0.isLead && !$0.isClosing && !$0.isInactive }
-        guard let reason = Self.teamOfferReason(
-                  openTasks: tasks.count, greenPullRequests: tasks.filter { $0.prInfo.map(Self.isGreen) == true }.count
-              ),
+              let space = profiles.first(where: { $0.id == spaceID }),
+              let reason = teamOfferReason(inSpace: spaceID),
               !hasTeam(inSpace: spaceID),
               (PersistedSettings.effective(Persistence.load()?.settings).teamOfferAfter[spaceID] ?? 0) <= now.timeIntervalSince1970
         else { return }
@@ -42,8 +38,8 @@ extension NiruxShellView {
             linesPerKind: 0, actions: ("Later", "Try the Team"), refusal: "Don’t Ask Again", floats: true
         )
         // A week from the answer, never before the card's own time.
-        card.onSecondary = { [weak self] in self?.answerTeamOffer(askAfter: max(now, Date()).addingTimeInterval(Self.teamOfferLater)) }
-        card.onRefusal = { [weak self] in self?.answerTeamOffer(askAfter: .distantFuture) }
+        card.onSecondary = { [weak self] in self?.declineTeamOffer(askAfter: max(now, Date()).addingTimeInterval(Self.teamOfferLater)) }
+        card.onRefusal = { [weak self] in self?.declineTeamOffer(askAfter: .distantFuture) }
         card.onPrimary = { [weak self] in self?.tryTheTeam() }
         teamOffer = (card, spaceID)
         addSubview(card, positioned: .above, relativeTo: nil)
@@ -51,15 +47,27 @@ extension NiruxShellView {
         animateFloatingCard(card, appearing: true)
     }
 
-    /// The card goes, unanswered, once its space is off screen, deleted or
-    /// has its team.
+    private func teamOfferReason(inSpace spaceID: String) -> String? {
+        let tasks = workspaces.filter { $0.profileID == spaceID && !$0.isLead && !$0.isClosing && !$0.isInactive }
+        return Self.teamOfferReason(
+            openTasks: tasks.count, greenPullRequests: tasks.filter { $0.prInfo.map(Self.isGreen) == true }.count
+        )
+    }
+
+    /// The card goes, unanswered, once its space is off screen, deleted, no
+    /// longer calls for its team, or has it.
     func withdrawStaleTeamOffer(activeSpaceID: String) {
         guard let offer = teamOffer,
               offer.spaceID != activeSpaceID || !profiles.contains(where: { $0.id == offer.spaceID })
-                || hasTeam(inSpace: offer.spaceID)
+                || teamOfferReason(inSpace: offer.spaceID) == nil || hasTeam(inSpace: offer.spaceID)
         else { return }
         teamOffer = nil
         removeFloatingCard(offer.card)
+    }
+
+    private func declineTeamOffer(askAfter: Date) {
+        withdrawStaleTeamOffer(activeSpaceID: activeProfileID)
+        saveTeamOfferAnswer(askAfter: askAfter)
     }
 
     /// Through the switch's own path; a team that couldn't be saved (the
@@ -69,15 +77,18 @@ extension NiruxShellView {
         guard let spaceID = teamOffer?.spaceID else { return }
         setTeam(true, spaceID: spaceID)
         guard hasTeam(inSpace: spaceID) else { return }
-        answerTeamOffer(askAfter: .distantFuture)
+        saveTeamOfferAnswer(askAfter: .distantFuture)
         showSpaceSettings(profileID: spaceID, tab: .lead)
     }
 
-    /// Saved, the card goes; a save that fails leaves it up, except once the
-    /// space has its team: it is never asked then.
-    private func answerTeamOffer(askAfter: Date) {
+    /// Saved (deleted spaces' answers dropped), the card goes. A save that
+    /// fails leaves it up, unless the space has its team: no space is asked
+    /// while its team is on.
+    private func saveTeamOfferAnswer(askAfter: Date) {
         guard let offer = teamOffer else { return }
+        let spaceIDs = Set(profiles.map(\.id))
         let saved = Persistence.updateSettings(liveLayout: persistedState()) {
+            $0.teamOfferAfter = $0.teamOfferAfter.filter { spaceIDs.contains($0.key) }
             $0.teamOfferAfter[offer.spaceID] = askAfter.timeIntervalSince1970
         }
         guard saved || hasTeam(inSpace: offer.spaceID) else {
