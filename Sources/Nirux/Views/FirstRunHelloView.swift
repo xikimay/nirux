@@ -208,17 +208,12 @@ final class FirstRunHelloView: NSView {
     /// Return presses the default button once it shows; a held one never
     /// does: it would go from a tile to agents started.
     override func keyDown(with event: NSEvent) {
-        guard Self.isReturn(event), !event.isARepeat, !footer.isHidden, !isLeaving else { return }
+        guard event.isReturn, !event.isARepeat, !footer.isHidden, !isLeaving else { return }
         defaultButton.performClick(nil)
     }
 
     /// Nor through a button's key equivalent.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, event.isARepeat, Self.isReturn(event) { return true }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    private static func isReturn(_ event: NSEvent) -> Bool { [0x24, 0x4C].contains(event.keyCode) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { event.isHeldReturn || super.performKeyEquivalent(with: event) }
     override func mouseDown(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
     override func scrollWheel(with event: NSEvent) {}

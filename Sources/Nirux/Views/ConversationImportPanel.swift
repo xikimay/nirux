@@ -86,7 +86,7 @@ final class ConversationImportPanel: NSObject {
 
     private func buildPanel() -> NSPanel {
         let size = Self.size
-        let panel = NSPanel(
+        let panel = ImportSheet(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView],
             backing: .buffered, defer: false
         )
@@ -217,4 +217,11 @@ final class ConversationImportPanel: NSObject {
 
 private final class FlippedListView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// A Return held since the first-run screen's See What I Found never
+/// presses Open, the default button: the preselected conversations would
+/// resume unchosen. The window's own sendEvent asks here first too.
+private final class ImportSheet: NSPanel {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { event.isHeldReturn || super.performKeyEquivalent(with: event) }
 }

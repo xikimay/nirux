@@ -541,7 +541,20 @@ extension OnboardingChecklistViewTests {
         let panel = try XCTUnwrap(shell.conversationImportPanel)
         waitUntil("the list") { panel.isLoaded }
         XCTAssertEqual(panel.sections.flatMap(\.rows).count, 3, "an empty home scanned again would list none")
-        panel.dismiss()
+
+        // A Return held from the screen opens nothing; a fresh one opens.
+        // Made key, the sheet's default button takes Return, as on screen.
+        var opened: [[String]] = []
+        panel.onImport = { opened.append($0) }
+        XCTAssertFalse(panel.checkedIDs.isEmpty, "preselected")
+        let sheet = try XCTUnwrap(panel.panel)
+        sheet.makeKeyAndOrderFront(nil)
+        let held = try Self.key("\r", code: 0x24, in: sheet, isARepeat: true)
+        XCTAssertTrue(sheet.performKeyEquivalent(with: held))
+        XCTAssertEqual(opened, [])
+        XCTAssertNotNil(shell.conversationImportPanel)
+        XCTAssertTrue(sheet.performKeyEquivalent(with: try Self.key("\r", code: 0x24, in: sheet)))
+        XCTAssertEqual(opened.count, 1)
         XCTAssertNil(shell.conversationImportPanel)
     }
 
