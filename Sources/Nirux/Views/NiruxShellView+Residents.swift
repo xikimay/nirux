@@ -19,15 +19,17 @@ extension NiruxShellView {
     }
 
     static let subtaskResidentRefusal = "A sub-task can’t become an agent: its task waits for it. Promote its task instead."
+    static let subtaskOfAgentRefusal = "A sub-task can’t become an agent: its task, kept as an agent, waits for it."
 
     /// Nil: nothing to offer (the Lead, a task in a repository, an archived
-    /// or closing one). Refused while the row is listed under its task: once
-    /// that task is closed or kept itself, it is a task like the others.
+    /// or closing one). A sub-task is refused while its task is open, kept or
+    /// archived as it may be; its task closed, it is a task like the others.
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isInactive else { return nil }
         if workspace.isResident { return .demote }
-        guard !workspace.isLead, workspace.isFolderTask, let index = workspaces.firstIndex(where: { $0 === workspace }) else { return nil }
-        return workspaceStore.activeParents(in: workspace.profileID)[index] == nil ? .promote : .refused(Self.subtaskResidentRefusal)
+        guard !workspace.isLead, workspace.isFolderTask else { return nil }
+        guard let parent = workspaces.first(where: { $0.id == workspace.parentWorkspaceID && !$0.isClosing }) else { return .promote }
+        return .refused(parent.isResident ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
     }
 
     /// Promote to Agent, once the user confirms.
@@ -36,7 +38,7 @@ extension NiruxShellView {
         let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
         let alert = NSAlert()
         alert.messageText = "Keep “\(task.title)” as an agent?"
-        alert.informativeText = "Its row stays at the top of “\(space)”, apart from the tasks: nothing archives or closes it but you. "
+        alert.informativeText = "Its row stays at the top of “\(space)”, apart from the tasks. It is never archived; only you close it or move it. "
             + "Same folder, same conversation, same terminal. Demote to Task undoes it."
         alert.addButton(withTitle: "Promote to Agent")
         alert.addButton(withTitle: "Cancel")

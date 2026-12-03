@@ -1136,9 +1136,11 @@ final class SidebarView: NSView {
         }
         if let item = moveToSpaceItem(workspaceIndex: workspaceIndex) { submenu.addItem(item) }
         submenu.addItem(.separator())
+        // Never archived; a closing one has no offer, but its row says.
+        let isKept = workspace?.isResident ?? (residentOffer?(workspaceIndex) == .demote)
         if workspace?.isInactive == true {
             submenu.addClosureItem(title: "Unarchive") { act(.markActive) }
-        } else if residentOffer?(workspaceIndex) != .demote {
+        } else if !isKept {
             submenu.addClosureItem(title: "Archive") { act(.markInactive) }
         }
         let item = NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")
