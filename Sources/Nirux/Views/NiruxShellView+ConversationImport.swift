@@ -71,12 +71,19 @@ extension NiruxShellView {
     /// 0.171 app-servers idle for 12 days). Nil when the process table, or
     /// a Codex of this account or root still running, can't be read.
     nonisolated static func filesCodexHolds() -> Set<String>? {
+        // An npm install runs the native `codex` under node; older ones
+        // named it after the platform (`codex-aarch64-apple-darwin`).
+        filesHeld(byProcessesNamed: { $0.lowercased().hasPrefix(CodingAgent.codex.rawValue) })
+    }
+
+    /// What the processes `named` matches hold open; nil when the process
+    /// table, or one of them of this account or root still running, can't
+    /// be read.
+    nonisolated static func filesHeld(byProcessesNamed named: (String) -> Bool) -> Set<String>? {
         let snapshot = ProcessSnapshot()
         guard !snapshot.isEmpty else { return nil }
         var held: Set<String> = []
-        // An npm install runs the native `codex` under node; older ones
-        // named it after the platform (`codex-aarch64-apple-darwin`).
-        for pid in snapshot.pids(named: { $0.lowercased().hasPrefix(CodingAgent.codex.rawValue) }) {
+        for pid in snapshot.pids(named: named) {
             if let paths = OpenFiles.paths(of: pid) {
                 held.formUnion(paths)
             } else if kill(pid, 0) == 0 || errno == EPERM, !runsAsAnotherAccount(pid) {
@@ -89,7 +96,7 @@ extension NiruxShellView {
     /// Run by another account than this one and root: it can't write this
     /// account's rollouts (the home folder is the account's own, the files
     /// its own and 0644). Not when the kernel won't say.
-    nonisolated static func runsAsAnotherAccount(_ pid: pid_t) -> Bool {
+    nonisolated private static func runsAsAnotherAccount(_ pid: pid_t) -> Bool {
         guard let uid = LocalListeners.bsdInfo(of: pid)?.pbsi_uid else { return false }
         return uid != 0 && uid != getuid()
     }
@@ -98,8 +105,8 @@ extension NiruxShellView {
     /// of, and whether each can come in.
     private func importList(_ found: FoundConversations) -> ConversationImport {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
-        let folders = workspaces.filter { !$0.isClosing }.map(\.cwd)
-            + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd)
+        let folders = Set(workspaces.filter { !$0.isClosing }.map(\.cwd)
+            + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd))
         let knownFolders = folders.map(\.comparablePath)
         return ConversationImport.list(
             found.scan, worktrees: found.worktrees,
@@ -108,7 +115,10 @@ extension NiruxShellView {
                 return agent.map { sessionLedger.session(agent: $0, sessionID: conversation.sessionID) != nil } == true
                     || HeldAgentSession.find(conversation.sessionID, in: holders) != nil
             },
-            isKnownFolder: { worktree in knownFolders.contains { ProjectBoard.contains(worktree.comparablePath, $0) } },
+            isKnownFolder: { worktree in
+                let place = worktree.comparablePath
+                return knownFolders.contains { ProjectBoard.contains(place, $0) }
+            },
             openClaudeSessions: found.openClaudeSessions, codexHeldFiles: found.codexHeldFiles, now: found.now
         )
     }
@@ -131,7 +141,7 @@ extension NiruxShellView {
         let open = list.rows.filter { $0.availability == .openElsewhere }.count + worktrees.filter { $0.availability == .openElsewhere }.count
         let gone = list.rows.filter { $0.availability == .noFolder }.count
         let quiet = worktrees.filter(\.isQuiet).count
-        let status = [(count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"]
+        let status = (count == 0 && !worktrees.isEmpty ? [] : [(count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"])
             + (worktrees.isEmpty ? [] : [worktrees.count == 1 ? "1 worktree" : "\(worktrees.count) worktrees"])
             + (open > 0 ? ["\(open) open elsewhere"] : []) + (gone > 0 ? ["\(gone) with no folder left"] : [])
             + (quiet > 0 ? ["\(quiet) without activity for 30 days"] : [])
@@ -139,7 +149,7 @@ extension NiruxShellView {
             sections, status: status.joined(separator: " · "),
             emptyText: found.scan.conversations.isEmpty
                 ? "No Claude Code or Codex conversation in the last 7 days."
-                : "Every conversation of the last 7 days is in Nirux already."
+                : "Every conversation of the last 7 days, and every worktree of their repositories, is in Nirux already."
         )
         let home = sideEffects.homeDirectory()
         panel.onImport = { [weak self] ids in
@@ -232,10 +242,12 @@ extension NiruxShellView {
     /// of `folders` (a worktree without a conversation) opens there as it is.
     func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
         for worktree in folders {
-            importSpace(for: worktree.repository) { [weak self] spaceID in
-                // An import of the same worktree may have opened it meanwhile.
-                guard let self, !workspaces.contains(where: { !$0.isClosing && $0.cwd.comparablePath == worktree.path.comparablePath }) else { return }
-                addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
+            // Another import, or ⌘N, may have opened it meanwhile.
+            let isOpen: @MainActor @Sendable () -> Bool = { [weak self] in
+                self?.workspaces.contains { !$0.isClosing && $0.cwd.comparablePath == worktree.path.comparablePath } ?? true
+            }
+            importSpace(for: worktree.repository, unless: isOpen) { [weak self] spaceID in
+                self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
             }
         }
         for record in records {
@@ -245,10 +257,19 @@ extension NiruxShellView {
         }
     }
 
-    private func importSpace(for repository: String?, completion: @escaping @MainActor @Sendable (String) -> Void) {
-        guard let repository else { return completion(WorkspaceProfile.defaultID) }
+    /// Neither space nor `completion` when `isOpen` says, as the space is
+    /// picked, that what it would open is open already.
+    private func importSpace(
+        for repository: String?, unless isOpen: @escaping @MainActor @Sendable () -> Bool = { false },
+        completion: @escaping @MainActor @Sendable (String) -> Void
+    ) {
+        guard let repository else {
+            if !isOpen() { completion(WorkspaceProfile.defaultID) }
+            return
+        }
         Self.pickAnchor(repository, asRepository: true) { [weak self] pick in
-            guard let self, case .anchor(let anchor) = pick, let key = anchor.key else { return completion(WorkspaceProfile.defaultID) }
+            guard let self, !isOpen() else { return }
+            guard case .anchor(let anchor) = pick, let key = anchor.key else { return completion(WorkspaceProfile.defaultID) }
             if let owner = workspaceStore.profile(anchoring: key) { return completion(owner.id) }
             let name = emptySpace(named: anchor.name)?.name ?? workspaceStore.uniqueProfileName(anchor.name)
             completion(placeNewRepository(NewTask.NewRepository(anchor: anchor, spaceName: name, joining: nil)) ?? WorkspaceProfile.defaultID)

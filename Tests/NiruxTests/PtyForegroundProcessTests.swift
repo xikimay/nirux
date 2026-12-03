@@ -23,13 +23,10 @@ final class PtyForegroundProcessTests: XCTestCase {
         process.terminate()
         process.waitUntilExit()
         XCTAssertEqual(NiruxShellView.filesCodexHolds()?.contains(path), false)
-        // Another account's Codex can't write this account's rollouts; root can.
-        XCTAssertFalse(NiruxShellView.runsAsAnotherAccount(1))
-        XCTAssertFalse(NiruxShellView.runsAsAnotherAccount(getpid()))
-        let daemon = ProcessSnapshot().pids { _ in true }.first { pid in
-            LocalListeners.bsdInfo(of: pid).map { $0.pbsi_uid != 0 && $0.pbsi_uid != getuid() } == true
-        }
-        XCTAssertEqual(daemon.map(NiruxShellView.runsAsAnotherAccount), true, "a daemon's own account (_mdnsresponder…)")
+        // Unreadable both: another account's process holds none of this
+        // account's files (mDNSResponder runs as _mdnsresponder), root's may.
+        XCTAssertEqual(NiruxShellView.filesHeld(byProcessesNamed: { $0 == "mDNSResponder" }), [])
+        XCTAssertNil(NiruxShellView.filesHeld(byProcessesNamed: { $0 == "launchd" }))
     }
 
     func testForegroundGroupSelectsCodexAfterBackgroundSibling() {
