@@ -49,3 +49,4 @@ A design record holds the decisions behind one feature, as they were taken. Reco
 | [Second opinion](design/second-opinion.md) | Shipped as the `nirux-second-opinion` skill |
 | [Project memory](design/project-memory.md) | Shipped in part, as Space Memory |
 | [Project memory tree](design/project-memory-tree.md) | Removed in #180 |
+| [Agents from other terminals](design/outside-agents-probe.md) | Probe only: nothing built |

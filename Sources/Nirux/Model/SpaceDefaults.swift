@@ -66,6 +66,10 @@ struct SpaceDefaults: Equatable, Sendable {
     /// The day plan (docs/design/plan.md), while it is built: on, the space's agents get the plan's tools
     /// (PlanTools). Nil: off.
     var dayPlan: Bool?
+    /// Space Settings › Lead, "Lead and team": off, the space has no Lead, Board, merge queue, day plan or daily
+    /// pass. Nil: on, as every space had them before the switch; a space created since starts with false
+    /// (`WorkspaceStore.createProfile`).
+    var team: Bool?
     /// Space Settings › Safety, one per `ClaudeSpaceSettings.Part`. Nil:
     /// its default.
     var claudeTrustsRepositories: Bool?
@@ -74,11 +78,17 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Lines the user added from the recap (`ClaudeSpaceSettings.Line`).
     var claudeAllow: [String] = []
     var claudeEnvironment: [String] = []
+    /// Space Settings › General, "Keep conversations" (`SpaceConversations`).
+    /// Nil: on; only false turns it off.
+    var keepsConversations: Bool?
+
+    var keepsConversationCopies: Bool { keepsConversations ?? true }
 
     /// Whether the space's Lead starts its tasks itself.
     var leadStartsTasksWithoutAsking: Bool { leadStartsTasks ?? true }
 
-    var dailyPassIsOn: Bool { leadDailyPass ?? true }
+    var hasTeam: Bool { team ?? true }
+    var dailyPassIsOn: Bool { hasTeam && (leadDailyPass ?? true) }
     var reviewChecklistIsOn: Bool { reviewChecklist ?? true }
     var groupsResults: Bool { leadGroupsResults ?? true }
     /// Whether a cold Lead with a heavy context starts a new conversation
@@ -89,7 +99,7 @@ struct SpaceDefaults: Equatable, Sendable {
     var followsUpPullRequests: Bool { prFollowUp ?? true }
     var resumesWorkOnRelaunch: Bool { resumeWorkOnRelaunch ?? true }
     var splitsClaudeModels: Bool { claudeModelSplit ?? true }
-    var plansTheDay: Bool { dayPlan ?? false }
+    var plansTheDay: Bool { hasTeam && (dayPlan ?? false) }
     var servesKnowledge: Bool { knowledgeBricks ?? true }
 
     /// About the 90th percentile of what a Nirux task spent in 7 days
@@ -180,9 +190,12 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.knowledgeBricks, .knowledgeBricks, false),
             (\.tasksManageSpaces, .tasksManageSpaces, false),
             (\.dayPlan, .dayPlan, false),
+            // Today's look.
+            (\.team, .team, true),
             (\.claudeTrustsRepositories, .claudeTrustsRepositories, false),
             (\.claudeDeniesIrreversible, .claudeDeniesIrreversible, true),
-            (\.claudeSandbox, .claudeSandbox, true)
+            (\.claudeSandbox, .claudeSandbox, true),
+            (\.keepsConversations, .keepsConversations, false)
         ]
     }
 
@@ -294,9 +307,10 @@ extension SpaceDefaults: Codable {
         case schemaVersion, agent, leadAgent, claudeLaunchMode, codexLaunchMode, agyLaunchMode, environment
         case leadStartsTasks, leadStartsMergeQueue, leadStartsMergeQueueWithoutLocalReview, leadDailyPass, leadDailyPassHour, prFollowUp, resumeWorkOnRelaunch
         case leadGroupsResults, reviewChecklist
-        case leadFreshStart, tasksManageSpaces, dayPlan
+        case leadFreshStart, tasksManageSpaces, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
+        case keepsConversations
     }
 
     private struct StoredVariable: Codable {
@@ -330,11 +344,13 @@ extension SpaceDefaults: Codable {
         taskBudget = ((try? container.decodeIfPresent(Int.self, forKey: .taskBudget)) ?? nil).flatMap { $0 >= 0 ? $0 : nil }
         tasksManageSpaces = (try? container.decodeIfPresent(Bool.self, forKey: .tasksManageSpaces)) ?? nil
         dayPlan = (try? container.decodeIfPresent(Bool.self, forKey: .dayPlan)) ?? nil
+        team = (try? container.decodeIfPresent(Bool.self, forKey: .team)) ?? nil
         claudeTrustsRepositories = (try? container.decodeIfPresent(Bool.self, forKey: .claudeTrustsRepositories)) ?? nil
         claudeDeniesIrreversible = (try? container.decodeIfPresent(Bool.self, forKey: .claudeDeniesIrreversible)) ?? nil
         claudeSandbox = (try? container.decodeIfPresent(Bool.self, forKey: .claudeSandbox)) ?? nil
         claudeAllow = ((try? container.decodeIfPresent([String].self, forKey: .claudeAllow)) ?? nil) ?? []
         claudeEnvironment = ((try? container.decodeIfPresent([String].self, forKey: .claudeEnvironment)) ?? nil) ?? []
+        keepsConversations = (try? container.decodeIfPresent(Bool.self, forKey: .keepsConversations)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -365,10 +381,12 @@ extension SpaceDefaults: Codable {
         try container.encodeIfPresent(taskBudget, forKey: .taskBudget)
         try container.encodeIfPresent(tasksManageSpaces, forKey: .tasksManageSpaces)
         try container.encodeIfPresent(dayPlan, forKey: .dayPlan)
+        try container.encodeIfPresent(team, forKey: .team)
         try container.encodeIfPresent(claudeTrustsRepositories, forKey: .claudeTrustsRepositories)
         try container.encodeIfPresent(claudeDeniesIrreversible, forKey: .claudeDeniesIrreversible)
         try container.encodeIfPresent(claudeSandbox, forKey: .claudeSandbox)
         if !claudeAllow.isEmpty { try container.encode(claudeAllow, forKey: .claudeAllow) }
         if !claudeEnvironment.isEmpty { try container.encode(claudeEnvironment, forKey: .claudeEnvironment) }
+        try container.encodeIfPresent(keepsConversations, forKey: .keepsConversations)
     }
 }

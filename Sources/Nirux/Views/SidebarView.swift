@@ -77,6 +77,9 @@ final class SidebarView: NSView {
     /// Where the workspace's menu offers "Clean Up Worktree…", nil outside
     /// a linked worktree. Asked on each menu.
     var worktreeCleanupOffer: ((Int) -> WorktreeCleanupMenuOffer?)?
+    /// Whether the workspace's menu offers Keep and Discard: a task without
+    /// GitHub. Asked on each menu.
+    var offersLocalMerge: ((Int) -> Bool)?
     /// Whether the workspace's menu offers "New Sub-task…". Asked on each
     /// menu.
     var offersTaskResume: ((Int) -> Bool)?
@@ -124,6 +127,8 @@ final class SidebarView: NSView {
             iconRail.boardButton.isSelected = navigation.boardShown
             iconRail.boardButton.isEnabled = navigation.boardAvailable
             iconRail.boardButton.toolTip = navigation.boardTip
+            iconRail.boardButton.isHidden = !navigation.hasBoard
+            iconRail.needsLayout = true
         }
     }
     /// Folded, the sidebar is this rail (see SidebarView+IconRail).
@@ -1031,6 +1036,10 @@ final class SidebarView: NSView {
             }
         }
         if cleanup == .suggested { addWorktreeCleanupItem(to: menu, act: act) }
+        if workspace?.isLead != true, offersLocalMerge?(workspaceIndex) == true {
+            menu.addClosureItem(title: NiruxShellView.keepTitle) { act(.keepInProject) }
+            menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) }
+        }
         menu.addItem(.separator())
         // The Lead stays on top of its space, and in it.
         if workspace?.isLead != true {

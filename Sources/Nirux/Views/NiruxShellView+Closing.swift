@@ -80,8 +80,9 @@ extension NiruxShellView {
     /// workspace's last column: confirm before killing live agent sessions
     /// or multi-column workspaces. `turningLeadOff` (Space Settings › Lead)
     /// is the one way a Lead closes; it closes even the last workspace of
-    /// all, once confirmed: a plain one opens in its space first.
-    func requestCloseWorkspace(at index: Int, turningLeadOff: Bool = false) {
+    /// all, once confirmed: a plain one opens in its space first. `closed`:
+    /// once it closes, never when the user cancels.
+    func requestCloseWorkspace(at index: Int, turningLeadOff: Bool = false, then closed: @escaping @MainActor () -> Void = {}) {
         let remaining = workspaceStore.remainingWorkspaceCount + (turningLeadOff ? 1 : 0)
         guard let workspace = workspaces[safe: index], !workspace.isClosing else { return }
         guard !workspace.isLead || turningLeadOff else { return refuseClosingLead() }
@@ -93,6 +94,7 @@ extension NiruxShellView {
                 self.saveState()
             }
             self.closeWorkspace(at: index, turningLeadOff: turningLeadOff)
+            closed()
         }
         let columns = workspace.openColumns
         let snapshot = ProcessSnapshot()

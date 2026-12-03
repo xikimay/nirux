@@ -239,13 +239,15 @@ final class PersistedStateCodingTests: XCTestCase {
         XCTAssertFalse(decoded.blockerIsFromLead)
     }
 
-    /// Use Chrome is written only for a task that has it; a file without it
-    /// reads off.
+    /// Use Chrome and read-only are written only for a task that has them; a
+    /// file without them reads off.
     func testUseChromeIsSavedOnlyWhenOn() throws {
-        let chrome = PersistedWorkspace(title: "Upload the next video", cwd: "/tmp", columns: [], focusedColumnIndex: 0, usesChrome: true)
-        XCTAssertTrue(try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(chrome)).usesChrome)
+        let chrome = PersistedWorkspace(title: "Upload the next video", cwd: "/tmp", columns: [], focusedColumnIndex: 0, usesChrome: true, readOnly: true)
+        let decoded = try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(chrome))
+        XCTAssertTrue(decoded.usesChrome && decoded.readOnly)
         let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
         XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("usesChrome"))
+        XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("readOnly"))
         XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).usesChrome)
     }
 

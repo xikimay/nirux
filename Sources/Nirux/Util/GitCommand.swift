@@ -37,7 +37,8 @@ enum GitCommand {
     }
 
     /// The merge-base of HEAD with its upstream, else with the first
-    /// default branch that shares history with HEAD: the base "branch"
+    /// default branch that shares history with HEAD (origin's, as
+    /// origin/HEAD names it, then main or master): the base "branch"
     /// diffs compare against. Not with the branch's own copy on its remote
     /// (pushed with -u, or checked out from it): that diff would hold only
     /// what isn't pushed.
@@ -48,7 +49,7 @@ enum GitCommand {
         let ownCopy = refs.count == 2 && refs[0].hasPrefix("refs/heads/") && refs[1].hasPrefix("refs/remotes/")
             && refs[1].split(separator: "/", maxSplits: 3).last.map(String.init) == String(refs[0].dropFirst("refs/heads/".count))
         let upstream = refs.count == 2 && !ownCopy ? ["@{upstream}"] : []
-        for candidate in upstream + ["origin/main", "origin/master", "main", "master"] {
+        for candidate in upstream + ["origin/HEAD", "origin/main", "origin/master", "main", "master"] {
             guard let output = output(["merge-base", "HEAD", candidate], cwd: cwd, gitPath: gitPath)
             else { continue }
             let sha = output.trimmingCharacters(in: .whitespacesAndNewlines)
