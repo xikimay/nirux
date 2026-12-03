@@ -412,6 +412,75 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(reloaded.pullRequestURLs(workspaceID: "ws-2").isEmpty)
     }
 
+    // MARK: - Conversations kept
+
+    /// SpaceConversations: the prompted Claude sessions of each space's file
+    /// are copied, one that moved with its workspace in the space it was
+    /// last active in.
+    @MainActor
+    func testConversationsAreCopiedForPromptedSessionsInTheSpaceLastActiveIn() throws {
+        let claude = stateDirectory.appendingPathComponent("claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        let ledger = makeLedger()
+        let (moved, unprompted, stayed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        @MainActor
+        func observe(_ event: AgentHookEvent.Name, _ session: String, at timestamp: TimeInterval, in space: String) throws {
+            let path = claude.appendingPathComponent(session + ".jsonl")
+            if !FileManager.default.fileExists(atPath: path.path) {
+                try Data(#"{"parentUuid":null,"uuid":"u1","type":"user","message":{"role":"user","content":"hi"}}"#.utf8 + [0x0A]).write(to: path)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: path.path)
+            }
+            ledger.record(AgentSessionObservation(
+                agent: .claude, sessionID: session, event: event, source: "startup", timestamp: timestamp,
+                agentProcess: process, name: nil, cwd: "/repo", transcriptPath: path.path, checkout: nil, pullRequest: nil,
+                workspaceID: "ws-" + session, workspaceTitle: "feat/x", agentUUID: "column-" + session, columnIndex: 0
+            ), spaceID: space)
+        }
+        for session in [moved, stayed] {
+            try observe(.sessionStart, session, at: 1000, in: "space-1")
+            try observe(.userPromptSubmit, session, at: 1001, in: "space-1")
+        }
+        try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
+        let retention = ConversationArchive.defaultRetention
+        let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space-1", stateDirectory: stateDirectory))
+        _ = try defaults.save(SpaceDefaults(keepsConversations: false)).get()
+        XCTAssertEqual(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied, [])
+        _ = try defaults.save(SpaceDefaults()).get()
+        XCTAssertEqual(Set(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied ?? []), [moved, stayed])
+
+        try observe(.stop, moved, at: 2000, in: "space-2")
+        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
+
+        XCTAssertEqual(passes["space-2"]?.copied, [moved])
+        XCTAssertEqual(passes["space-1"]?.deleted, 1)
+        let former = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: moved)).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
+    }
+
+    /// Copies never outlive a `cleanupPeriodDays` under Claude's default,
+    /// in a settings.json linked from elsewhere too; values Claude rejects
+    /// change nothing.
+    func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let claude = (home as NSString).appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(atPath: claude, withIntermediateDirectories: true)
+        let managed = (home as NSString).appendingPathComponent("managed-settings.json")
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), ConversationArchive.defaultRetention)
+        let year = ConversationArchive.defaultRetention
+        for (days, retention) in [("7", 7 * 86_400.0), ("0", year), ("false", year), ("2.5", year), ("90", year)] {
+            try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
+            XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
+        }
+        let dotfiles = (home as NSString).appendingPathComponent("dotfiles-settings.json")
+        try Data(#"{"cleanupPeriodDays": 7}"#.utf8).write(to: URL(fileURLWithPath: dotfiles))
+        try FileManager.default.removeItem(atPath: claude + "/settings.json")
+        try FileManager.default.createSymbolicLink(atPath: claude + "/settings.json", withDestinationPath: dotfiles)
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 7 * 86_400)
+        try Data(#"{"cleanupPeriodDays": 3}"#.utf8).write(to: URL(fileURLWithPath: managed))
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 3 * 86_400)
+    }
+
     // MARK: - Context from the workspace
 
     @MainActor

@@ -1,0 +1,229 @@
+import Compression
+import Foundation
+
+/// Nirux's own copy of a space's Claude conversations, in
+/// `<space dir>/conversations/`, one LZFSE file per session named by its
+/// id: the why behind a line outlives Claude's cleanup of its transcripts
+/// (30 days by default). A copy keeps what `claude --resume` reads: the
+/// conversation's chain (every line with a `uuid`: prompts, replies, tool
+/// calls and results, attachments) without `toolUseResult`, the result
+/// again in the form Claude's interface draws, and the session's titles
+/// and pull request. Request logs and file snapshots are left out: a copy
+/// weighs about a tenth of its transcript.
+///
+/// A transcript is copied once it has been quiet for `quietPeriod`, and
+/// again whenever it changed since. A copy carries its transcript's
+/// modification time and is deleted `retention` after it. Folder 0700,
+/// files 0600; nothing leaves the Mac.
+public struct ConversationArchive: Sendable {
+    public static let folderName = "conversations"
+    public static let quietPeriod: TimeInterval = 3600
+    public static let defaultRetention: TimeInterval = 365 * 86_400
+    static let fileExtension = ".jsonl.lzfse"
+    /// Lines that aren't in the chain but say what the session was.
+    static let keptTypes: Set<String> = ["summary", "custom-title", "ai-title", "agent-name", "pr-link"]
+    /// A longer line (an image, a huge tool result) is left out, and with it
+    /// what came before it in a resume.
+    static let maxLineBytes = 64 << 20
+
+    public let folder: URL
+    /// How long after its transcript's last write a copy is kept.
+    public let retention: TimeInterval
+
+    public init(spaceFolder: URL, retention: TimeInterval = defaultRetention) {
+        folder = spaceFolder.appendingPathComponent(Self.folderName, isDirectory: true)
+        self.retention = retention
+    }
+
+    public struct Transcript: Equatable, Sendable {
+        public let sessionID: String
+        public let path: String
+
+        public init(sessionID: String, path: String) {
+            self.sessionID = sessionID
+            self.path = path
+        }
+    }
+
+    public struct Pass: Equatable, Sendable {
+        public var copied: [String] = []
+        public var failed: [String] = []
+        public var deleted = 0
+    }
+
+    public struct Usage: Equatable, Sendable {
+        public var copies = 0
+        public var bytes: Int64 = 0
+
+        public init(copies: Int = 0, bytes: Int64 = 0) {
+            self.copies = copies
+            self.bytes = bytes
+        }
+    }
+
+    /// Nil for anything but a session id, which names the file.
+    public func copyURL(sessionID: String) -> URL? {
+        UUID(uuidString: sessionID).map { folder.appendingPathComponent($0.uuidString.lowercased() + Self.fileExtension) }
+    }
+
+    /// Copies each quiet transcript whose copy is missing or older, then
+    /// deletes the copies past `retention`.
+    public func update(_ transcripts: [Transcript], now: Date) -> Pass {
+        var pass = Pass()
+        for transcript in transcripts {
+            guard let url = copyURL(sessionID: transcript.sessionID),
+                  let source = FileState(path: transcript.path),
+                  now.timeIntervalSince(source.modifiedDate) >= Self.quietPeriod,
+                  now.timeIntervalSince(source.modifiedDate) < retention,
+                  FileState(path: url.path)?.modified.seconds != source.modified.seconds
+            else { continue }
+            do {
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                )
+                try Self.copy(transcript.path, as: source, to: url)
+                pass.copied.append(transcript.sessionID)
+            } catch {
+                pass.failed.append(transcript.sessionID)
+            }
+        }
+        pass.deleted = deleteExpired(now: now)
+        return pass
+    }
+
+    /// The copies of sessions now kept in another space. Returns how many
+    /// were deleted.
+    public func delete(sessionIDs: [String]) -> Int {
+        sessionIDs.compactMap(copyURL(sessionID:)).filter { unlink($0.path) == 0 }.count
+    }
+
+    /// The copies and what they take on disk.
+    public func usage() -> Usage {
+        files().filter { $0.name.hasSuffix(Self.fileExtension) }.reduce(into: Usage()) { usage, file in
+            usage.copies += 1
+            usage.bytes += Int64(file.info.st_size)
+        }
+    }
+
+    /// Every copy, what a copy cut short left, then the folder once empty.
+    /// Returns how many copies were deleted.
+    public func deleteAll() -> Int {
+        let deleted = files().filter { file in
+            unlink(folder.appendingPathComponent(file.name).path) == 0 && file.name.hasSuffix(Self.fileExtension)
+        }.count
+        rmdir(folder.path)
+        return deleted
+    }
+
+    /// The folder's regular files.
+    private func files() -> [(name: String, info: stat)] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { name in
+            var info = stat()
+            guard lstat(folder.appendingPathComponent(name).path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            return (name, info)
+        }
+    }
+
+    /// Copies past `retention`, and what a copy cut short left behind (by
+    /// its status change: a copy under way already has its transcript's
+    /// modification time, and with it its creation).
+    private func deleteExpired(now: Date) -> Int {
+        var deleted = 0
+        for (name, info) in files() {
+            let path = folder.appendingPathComponent(name).path
+            let isExpired = name.hasSuffix(Self.fileExtension)
+                ? now.timeIntervalSince(FileState(info).modifiedDate) >= retention
+                : name.hasPrefix(".") && name.hasSuffix(".tmp")
+                    && now.timeIntervalSince1970 - TimeInterval(info.st_ctimespec.tv_sec) >= Self.quietPeriod
+            if isExpired, unlink(path) == 0 { deleted += 1 }
+        }
+        return deleted
+    }
+
+    private struct ReadShort: Error {}
+
+    private static func copy(_ path: String, as source: FileState, to url: URL) throws {
+        var reader = TranscriptLineReader(path: path, parser: ConversationLines(), maxLineBytes: maxLineBytes)
+        try PrivateFileWrite.write(to: url) { handle in
+            let filter = try OutputFilter(.compress, using: .lzfse) { data in
+                if let data { try handle.write(contentsOf: data) }
+            }
+            var isAtEnd = false
+            while !isAtEnd {
+                isAtEnd = reader.readAppended()
+                // An empty write ends the stream.
+                guard !reader.parser.kept.isEmpty else { continue }
+                try filter.write(reader.parser.kept)
+                reader.parser.kept.removeAll(keepingCapacity: true)
+            }
+            try filter.finalize()
+            // A read that failed midway stops short of the end, as does a
+            // transcript replaced or appended to meanwhile.
+            guard reader.readOffset == source.size, FileState(path: path) == source else { throw ReadShort() }
+            var times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)), source.modified.timespec]
+            guard futimens(handle.fileDescriptor, &times) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+    }
+
+    struct FileState: Equatable {
+        struct Time: Equatable {
+            let seconds: Int
+            let nanoseconds: Int
+            var timespec: Darwin.timespec { Darwin.timespec(tv_sec: seconds, tv_nsec: nanoseconds) }
+        }
+
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modified: Time
+
+        var modifiedDate: Date {
+            Date(timeIntervalSince1970: TimeInterval(modified.seconds) + TimeInterval(modified.nanoseconds) / 1e9)
+        }
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modified = Time(seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+        }
+
+        /// A regular file that opens for reading, never through a link.
+        init?(path: String) {
+            let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard descriptor >= 0 else { return nil }
+            defer { close(descriptor) }
+            var info = stat()
+            guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            self.init(info)
+        }
+    }
+}
+
+/// What a copy keeps of each transcript line (see `ConversationArchive`).
+struct ConversationLines: TranscriptLineParser {
+    var kept = Data()
+    private static let uuidKey = Data(#""uuid":"#.utf8)
+
+    mutating func consume(line: Data) {
+        guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+            // Foundation refuses some JSON that Node writes (a lone surrogate
+            // where a cut went through an emoji): such a line stays whole.
+            if line.range(of: Self.uuidKey) != nil {
+                kept.append(line)
+                kept.append(0x0A)
+            }
+            return
+        }
+        guard object["uuid"] != nil || (object["type"] as? String).map(ConversationArchive.keptTypes.contains) == true
+        else { return }
+        if object.removeValue(forKey: "toolUseResult") == nil {
+            kept.append(line)
+        } else if let slim = try? JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes) {
+            kept.append(slim)
+        } else {
+            return
+        }
+        kept.append(0x0A)
+    }
+}
