@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import Nirux
+import NiruxCore
 
 @MainActor
 final class OnboardingChecklistViewTests: XCTestCase {
@@ -138,16 +139,24 @@ final class OnboardingChecklistViewTests: XCTestCase {
         shell.stopHeartbeat()
         var typed: [(ColumnState, String)] = []
         shell.sideEffects.launchAgent = { typed.append(($0, $1)) }
+        var hooksWritten = 0
+        shell.sideEffects.writeAgentHooks = {
+            hooksWritten += 1
+            return AgentHooksStatus(claude: true, codex: true, installsHooks: true)
+        }
+        shell.permissionsOnDemand = .fresh
         let first = try XCTUnwrap(shell.activeWorkspace)
 
         shell.handleOnboardingAction(.install(.commandLineTools))
         XCTAssertEqual(typed.last?.1, "xcode-select --install")
+        XCTAssertEqual(hooksWritten, 0, "no agent starts there")
         XCTAssertEqual(shell.activeWorkspace?.title, "Command line tools")
 
         shell.handleOnboardingAction(.install(.claude))
         let install = try XCTUnwrap(shell.activeWorkspace)
         let column = try XCTUnwrap(typed.last?.0)
         XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
+        XCTAssertEqual(hooksWritten, 1, "the hooks are there before its agent first runs")
         XCTAssertEqual(install.title, "Claude Code")
         XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
         XCTAssertTrue(install.columns[install.focusedIndex] === column, "in front")
@@ -164,11 +173,9 @@ final class OnboardingChecklistViewTests: XCTestCase {
             ])
         }
         shell.openWorkspace(id: first.id)
-        shell.install(.claude, snapshot: snapshot(front: "curl"))
+        shell.install(.claude)
         XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
-        XCTAssertEqual(typed.count, 2, "and leaves the running installer alone")
-        shell.install(.claude, snapshot: snapshot(front: "zsh"))
-        XCTAssertTrue(typed.count == 3 && typed.last?.0 === column, "an installer that ended runs again there")
+        XCTAssertEqual(typed.count, 2, "without typing: the line may still wait for the shell, or follow a draft")
         XCTAssertEqual(shell.workspaces.filter { $0.title == "Claude Code" }.count, 1)
 
         shell.onboardingState = .pending
@@ -203,5 +210,258 @@ enum SidebarTestData {
             prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
             phase: .active, lastSummary: nil, lastActivityAt: nil
         )
+    }
+}
+
+// MARK: - The first-run screen
+
+extension OnboardingChecklistViewTests {
+    private func scan(agents: [FirstRunScan.Agent] = [.claude, .codex], conversations: Int = 3, running: Int = 2) -> FirstRunScan {
+        let roots = ["/Users/me/code/app", "/Users/me/code/web"]
+        let found = (0..<conversations).map { index in
+            FirstRunScan.Conversation(
+                agent: .claude, sessionID: "s\(index)", transcriptPath: "/t/\(index).jsonl", folder: roots[index % 2],
+                folderExists: true, branch: nil, repository: roots[index % 2], title: nil, lastActivity: Date()
+            )
+        }
+        let repositories = conversations == 0 ? [] : roots.map { FirstRunScan.Repository(root: $0, worktrees: []) }
+        return FirstRunScan(installedAgents: agents, conversations: found, repositories: repositories, runningAgents: running)
+    }
+
+    private func hello(moving: Bool, steps: (@MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil) -> FirstRunHelloView {
+        let hello = FirstRunHelloView(moves: { moving }, afterCommit: steps ?? { _, step in step() })
+        hello.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        hello.layoutSubtreeIfNeeded()
+        return hello
+    }
+
+    private func layers(of view: NSView) -> [CALayer] {
+        func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
+        return view.layer.map(all) ?? []
+    }
+
+    func testTheFirstRunScreenShowsWhatTheScanFound() throws {
+        let hello = hello(moving: false)
+        var continued = 0
+        hello.onContinue = { continued += 1 }
+        hello.arrive()
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .scanning, count: 4))
+        XCTAssertEqual(hello.rows.map(\.valueText), ["", "", "", ""], "nothing claimed before the scan answers")
+
+        hello.show(scan())
+
+        XCTAssertEqual(hello.rows.map(\.valueText), ["Claude Code · Codex", "3 in the last 7 days", "app web", "● ● 2 agents"])
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        XCTAssertEqual(hello.progress.fraction, 1)
+        XCTAssertFalse(hello.footer.isHidden)
+        for view in [hello.mark, hello.heading, hello.progress, hello.footer] + hello.rows as [NSView] {
+            XCTAssertTrue(hello.bounds.contains(view.frame), "\(view) leaves the screen")
+        }
+        for row in hello.rows {
+            for chip in row.chips { XCTAssertGreaterThanOrEqual(chip.frame.minX, 0, "\(chip.title) overflows its row") }
+        }
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(continued, 1)
+    }
+
+    /// Under a toolbar, in the shortest window and a tall one: Continue
+    /// and the rows stay in sight, the mark only where there is room.
+    func testTheFirstRunScreenKeepsContinueInSightAtAnySize() {
+        let hello = hello(moving: false)
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar(identifier: "test")
+        window.toolbarStyle = .unified
+        window.contentView = hello
+        hello.arrive()
+        hello.show(scan())
+        for (size, showsMark) in [(NSSize(width: 600, height: 400), false), (NSSize(width: 1200, height: 800), true)] {
+            window.setFrame(NSRect(origin: .zero, size: size), display: false)
+            hello.layoutSubtreeIfNeeded()
+            let visible = hello.convert(window.contentLayoutRect, from: nil)
+            XCTAssertLessThan(visible.height, size.height, "a title bar above")
+            let button = hello.continueButton.convert(hello.continueButton.bounds, to: hello)
+            XCTAssertTrue(visible.contains(button), "Continue out of sight at \(size)")
+            XCTAssertTrue(visible.contains(hello.heading.frame), "the heading under the toolbar at \(size)")
+            XCTAssertLessThanOrEqual(hello.rows.last?.frame.maxY ?? .infinity, hello.footer.frame.minY, "rows over Continue at \(size)")
+            XCTAssertEqual(hello.mark.alphaValue, showsMark ? 1 : 0, "the mark at \(size)")
+            if showsMark { XCTAssertLessThanOrEqual(hello.mark.frame.maxY, hello.heading.frame.minY) }
+        }
+    }
+
+    private static func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        ))
+    }
+
+    func testTheFirstRunScreenOnAnEmptyMac() {
+        let hello = hello(moving: false)
+        hello.arrive()
+        hello.show(scan(agents: [], conversations: 0, running: 0))
+        XCTAssertEqual(hello.rows.map(\.valueText), ["None yet", "None yet", "None yet", "None"])
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .empty, count: 4))
+        XCTAssertFalse(hello.footer.isHidden, "Continue leads on to Getting Started")
+    }
+
+    func testTheFirstRunScreenShowsTheRepositoriesThatFitAndCountsTheRest() {
+        func repositories(_ names: [String]) -> String {
+            let hello = hello(moving: false)
+            hello.arrive()
+            var found = scan()
+            found.repositories = names.map { FirstRunScan.Repository(root: "/code/\($0)", worktrees: []) }
+            hello.show(found)
+            let row = hello.rows[FirstRunHelloView.Row.repositories.rawValue]
+            let label = row.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Repositories" }
+            for chip in row.chips {
+                XCTAssertGreaterThan(chip.frame.minX, label?.frame.maxX ?? 0, "\(chip.title) covers the row's name")
+                XCTAssertLessThanOrEqual(chip.frame.width, FirstRunChip.maxWidth)
+            }
+            return row.valueText
+        }
+        XCTAssertEqual(repositories(["a", "b", "c", "d", "e"]), "a b c +2")
+        let long = ["customer-billing-service", "internal-analytics-dashboard", "mobile-app-react-native"]
+        XCTAssertEqual(repositories(long), "customer-billing-service +2", "long names: as many as fit")
+    }
+
+    func testOnlyConversationsCountAsRunningAgents() {
+        XCTAssertTrue(FirstRunScan.isInteractiveAgent(name: "claude", arguments: ["claude", "--resume"]))
+        XCTAssertTrue(FirstRunScan.isInteractiveAgent(name: "claude", arguments: []), "arguments unreadable: its name says")
+        XCTAssertTrue(FirstRunScan.isInteractiveAgent(name: "node", arguments: ["node", "/usr/local/lib/node_modules/@openai/codex/bin/codex"]))
+        XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "claude", arguments: ["claude", "-p", "name this"]))
+        XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "codex", arguments: ["codex", "exec", "review"]))
+        XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "node", arguments: ["node", "/srv/app.js"]))
+        XCTAssertFalse(FirstRunScan.isInteractiveAgent(name: "gemini", arguments: ["gemini"]), "an agent the screen doesn't name")
+
+        let codex = ["node", "/opt/homebrew/bin/codex"]
+        XCTAssertEqual(FirstRunScan.runningAgents(in: [
+            (3, "node", codex), (3, "codex", ["codex"]),
+            (5, "2.1.334", ["claude"]),
+            (-1, "claude", ["claude", "--input-format", "stream-json"]),
+            (-1, "codex", ["codex", "app-server"]),
+            (7, "claude", ["claude", "-p", "name this"])
+        ]), 2, "a wrapper and its agent are one; no terminal, no conversation")
+    }
+
+    func testTheFirstRunScreenMovesOnlyWithMotionAndEndsOnDeadlines() throws {
+        var steps: [(CFTimeInterval, @MainActor () -> Void)] = []
+        let moving = hello(moving: true) { steps.append(($0, $1)) }
+        moving.arrive()
+        XCTAssertNotNil(moving.heading.layer?.animation(forKey: "arrive"))
+        XCTAssertTrue(moving.footer.isHidden, "Continue arrives after the rows")
+        moving.show(scan())
+        XCTAssertEqual(moving.rows.map(\.icon.state), Array(repeating: .scanning, count: 4), "each row answers on its deadline")
+
+        while !steps.isEmpty {
+            steps.sort { $0.0 < $1.0 }
+            steps.removeFirst().1()
+        }
+        XCTAssertEqual(moving.rows.map(\.valueText), ["Claude Code · Codex", "3 in the last 7 days", "app web", "● ● 2 agents"])
+        XCTAssertEqual(moving.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        XCTAssertFalse(moving.footer.isHidden)
+
+        let still = hello(moving: false)
+        still.arrive()
+        still.show(scan())
+        XCTAssertEqual(layers(of: still).flatMap { $0.animationKeys() ?? [] }, [], "nothing moves without motion")
+    }
+
+    func testAFreshInstallOpensOnTheFirstRunScreen() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        shell.sideEffects.afterCommit = { _, step in step() }
+        var scans = 0
+        shell.sideEffects.firstRunScan = { [unowned self] _, found in
+            scans += 1
+            found(scan())
+        }
+
+        let notClosed = PersistedState(
+            workspaces: [], activeWorkspaceIndex: 0, settings: PersistedSettings(onboardingChecklist: .pending)
+        )
+        shell.decideOnboardingChecklist(persisted: notClosed, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        XCTAssertNil(shell.firstRunHello, "a user who never closed Getting Started isn't new")
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: true)
+        shell.showFirstRunHelloIfDue()
+        XCTAssertNil(shell.firstRunHello, "state it can't read isn't a fresh install")
+
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+        XCTAssertTrue(hello.superview === shell)
+        XCTAssertTrue(shell.subviews.last === hello, "over everything")
+        XCTAssertEqual(hello.frame, shell.bounds)
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        shell.showFirstRunHelloIfDue()
+        XCTAssertEqual(scans, 1, "once per launch")
+
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(hello.continueButton.keyEquivalent, "", "a second Return reaches the terminal")
+        XCTAssertNil(shell.firstRunHello)
+        XCTAssertNil(hello.superview, "gone at once without motion")
+        XCTAssertEqual(shell.onboardingState, .pending, "Getting Started stays for what's left to set up")
+        XCTAssertTrue(shell.isSidebarExpanded)
+    }
+
+    func testTheFirstRunScreenHoldsTheKeyboardUntilContinue() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        shell.sideEffects.afterCommit = { _, step in step() }
+        shell.sideEffects.firstRunScan = { _, _ in }
+        let window = NSWindow(contentRect: shell.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = shell
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "Continue shows at once without motion, with the keyboard")
+        shell.focusActiveTerminal(in: window)
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "nothing behind takes it back")
+        let app = NiruxApp()
+        app.shell = shell
+        app.mainWindow = window
+        let letter = try Self.key("a", code: 0x00, in: window)
+        XCTAssertTrue(app.routeMainWindowKey(letter) === letter, "the app's key monitor sent a key to the terminal behind")
+
+        window.firstResponder?.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertNil(shell.firstRunHello, "Return is Continue")
+        XCTAssertFalse(shell.isOverlayActive, "keys go to the terminal again")
+        let terminal = try XCTUnwrap(shell.activeWorkspace?.columns.first?.terminalView)
+        XCTAssertTrue(window.firstResponder === terminal, "the terminal behind has it again")
+    }
+
+    func testTheFirstRunScreenFadesAwayOnItsDeadlineAndLetsClicksThrough() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { false }
+        var steps: [(CFTimeInterval, @MainActor () -> Void)] = []
+        shell.sideEffects.afterCommit = { steps.append(($0, $1)) }
+        shell.sideEffects.firstRunScan = { [unowned self] _, found in found(scan()) }
+        func runSteps() {
+            while !steps.isEmpty {
+                steps.sort { $0.0 < $1.0 }
+                steps.removeFirst().1()
+            }
+        }
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+        XCTAssertTrue(hello.rows.allSatisfy { $0.isHidden }, "nothing shows before the first frame")
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: NSWindow()))
+        XCTAssertNotNil(shell.firstRunHello, "Return waits for Continue")
+        runSteps()
+        XCTAssertEqual(hello.rows.map(\.icon.state), Array(repeating: .found, count: 4))
+        let middle = NSPoint(x: hello.bounds.midX, y: hello.bounds.midY)
+        XCTAssertNotNil(hello.hitTest(middle), "the window behind is out of reach")
+
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertNil(shell.firstRunHello)
+        XCTAssertTrue(hello.superview === shell, "fading")
+        XCTAssertNil(hello.hitTest(middle), "clicks pass while it fades")
+        runSteps()
+        XCTAssertNil(hello.superview, "gone on its deadline")
     }
 }

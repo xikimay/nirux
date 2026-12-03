@@ -90,6 +90,9 @@ enum Theme {
     enum Font {
         /// Project name, panel titles.
         static var display: NSFont { NSFont.systemFont(ofSize: 15, weight: .semibold) }
+        /// The first-run screen's greeting, and the line under it.
+        static var hero: NSFont { NSFont.systemFont(ofSize: 32, weight: .bold) }
+        static var heroLine: NSFont { NSFont.systemFont(ofSize: 15) }
         /// What the user types in a floating panel: ⌘P, the pickers, the
         /// New sheet's description.
         static var input: NSFont { NSFont.systemFont(ofSize: 15) }
@@ -245,6 +248,8 @@ enum Theme {
         /// General in the space picker's menu: what has no other space.
         static let generalSpace = "tray"
         static let keepAwake = "cup.and.saucer.fill"
+        /// The first-run scan only reads.
+        static let readOnly = "lock"
         static let permission = "hand.raised"
         static let prFeedback = "bubble.left"
         static let botFeedback = "cpu"

@@ -417,7 +417,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             _ = try XCTUnwrap(SpaceDefaultsStore(spaceID: space.id)).save(SpaceDefaults(codexLaunchMode: .bypass)).get()
             let sheet = try openSheet(harness)
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "docs", "notes", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "docs", "notes", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             XCTAssertEqual(sheet.info?.target?.repository, harness.repo)
             describe("Why is the cache cold?", in: sheet)
@@ -541,7 +541,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("Add “repo”", in: sheet.repositoryPopup)
             harness.waitUntil("the repository to join the space") { !sheet.repositories.isEmpty }
             XCTAssertEqual(shell.profiles.first { $0.id == space.id }?.anchors.map(\.name), ["repo"])
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"], "the one added, selected")
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"], "the one added, selected")
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             XCTAssertEqual(sheet.info?.target?.repository, harness.repo)
@@ -569,7 +569,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             try FileManager.default.removeItem(atPath: old)
 
             sheet = try openSheet(harness)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "Choose Repository…")
             describe("Fix the checkout rounding", in: sheet)
             XCTAssertNil(sheet.destination)
@@ -592,7 +592,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             select("Choose Repository…", in: sheet.repositoryPopup)
             harness.waitUntil("the repository picked") { sheet.selectedRepository != nil }
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in repo")
             XCTAssertTrue(sheet.spacePopup.isHidden, "the first repository: no space to choose")
@@ -685,7 +685,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             describe("Share the date helpers", in: sheet)
             select("Choose Repository…", in: sheet.repositoryPopup)
             harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "other" }
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "other", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "other", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertFalse(sheet.spacePopup.isHidden)
             XCTAssertEqual(sheet.spacePopup.itemTitles, ["New Space “other”", "", "Add to “Repo”"])
             XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “other”")
@@ -777,6 +777,215 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// A project in one gesture: "Clone from GitHub…" clones a link into
+    /// ~/Developer (gh only for what git can't read: a private repository),
+    /// "New Project…" makes a folder with git there, a folder dropped on the
+    /// sheet is picked, and never over a folder that exists. Each is a
+    /// repository no space has: its space is born at Start.
+    func testAProjectInOneGesture() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            // github.com as git and gh reach it: bare clones of the harness's
+            // repository, acme/Secret only through gh.
+            let remotes = harness.root + "/remotes"
+            for name in ["Widget", "Secret"] {
+                _ = try UIFlowHarness.git(["clone", "-q", "--bare", harness.repo, "\(remotes)/acme/\(name).git"], at: harness.root)
+            }
+            _ = try UIFlowHarness.git(["init", "-q", "--bare", "\(remotes)/acme/Empty.git"], at: harness.root)
+            let git = harness.root + "/git-stub", gh = harness.root + "/gh-stub"
+            try """
+            #!/bin/sh
+            case "$*" in *clone*Secret*) echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128;; esac
+            case "$(pwd):$1" in */Broken:commit) echo "fatal: unable to auto-detect email address (got 'me@mac.(none)')" >&2; exit 128;; esac
+            case "$*" in *clone*Slow*) exec sleep 30;; esac
+            case "$*" in *clone*Torn*)
+                /usr/bin/git clone --quiet "\(remotes)/acme/Widget.git" "$5"; echo "fatal: unable to checkout working tree" >&2; exit 128;;
+            esac
+            exec /usr/bin/git "$@"
+            """.write(toFile: git, atomically: true, encoding: .utf8)
+            try """
+            #!/bin/sh
+            exec /usr/bin/git clone --quiet "\(remotes)/$3.git" "$4"
+            """.write(toFile: gh, atomically: true, encoding: .utf8)
+            for script in [git, gh] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script) }
+            let environment = [
+                "GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "url.file://\(remotes)/.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/",
+                "GIT_CONFIG_KEY_1": "commit.gpgSign", "GIT_CONFIG_VALUE_1": "false", "GIT_CONFIG_KEY_2": "core.hooksPath",
+                "GIT_CONFIG_VALUE_2": "/dev/null", "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
+            ]
+            let trash = harness.root + "/Trash"
+            @MainActor func useTools(gh: String?) {
+                var tools = WorktreeCleanup.Tools(gitPath: git, ghPath: gh, environment: environment, timeout: 30)
+                tools.trash = { url in
+                    try FileManager.default.createDirectory(atPath: trash, withIntermediateDirectories: true)
+                    let target = URL(fileURLWithPath: trash).appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: url, to: target)
+                    return target
+                }
+                let stubbed = tools
+                shell.worktreeCleanupTools = { stubbed }
+            }
+            useTools(gh: nil)
+            var typed: [String] = []
+            let answer = shell.sideEffects.runModal
+            shell.sideEffects.runModal = { alert in
+                (alert.accessoryView as? NSTextField)?.stringValue = typed.isEmpty ? "" : typed.removeFirst()
+                return answer(alert)
+            }
+            @MainActor func clone(_ link: String, in sheet: NewTaskPanel) {
+                typed = [link]
+                select(NewTaskPanel.cloneProjectTitle, in: sheet.repositoryPopup)
+            }
+            _ = try Self.anchoredSpace(harness)
+            let developer = harness.home + "/Developer"
+            var sheet = try openSheet(harness)
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, [
+                "repo", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"
+            ])
+
+            // Any page of the repository: cloned, then picked.
+            clone("https://github.com/acme/Widget/tree/main", in: sheet)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "Cloning acme/Widget into ~/Developer…")
+            // Meanwhile typing keeps that line, and Start waits for the clone
+            // rather than starting in the repository selected before.
+            describe("Add the widget API", in: sheet)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "Cloning acme/Widget into ~/Developer…")
+            sheet.startButton.performClick(nil)
+            XCTAssertEqual(sheet.errorLabel.stringValue,
+                           "Still cloning acme/Widget into ~/Developer: start once it’s picked, or pick another repository.")
+            XCTAssertFalse(sheet.isStarting)
+            harness.waitUntil("the clone picked") { sheet.selectedRepository?.name == "Widget" }
+            XCTAssertTrue(sheet.errorLabel.isHidden)
+            XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “Widget”")
+            XCTAssertEqual(
+                try UIFlowHarness.git(["remote", "get-url", "origin"], at: developer + "/Widget"), "https://github.com/acme/Widget.git\n"
+            )
+            // Cloned already: picked again. A folder of that name that isn't
+            // its clone stays as it is.
+            select("repo", in: sheet.repositoryPopup)
+            clone("acme/Widget", in: sheet)
+            harness.waitUntil("the clone picked again") { sheet.selectedRepository?.name == "Widget" }
+            // Another repository picked meanwhile stays: the clone says it's ready.
+            clone("acme/Widget", in: sheet)
+            select("repo", in: sheet.repositoryPopup)
+            harness.waitUntil("the clone's toast") { shell.toast?.message == "Widget is ready in ~/Developer" }
+            XCTAssertEqual(sheet.selectedRepository?.name, "repo")
+            XCTAssertTrue(sheet.errorLabel.isHidden)
+            try FileManager.default.createDirectory(atPath: developer + "/Gadget", withIntermediateDirectories: false)
+            try "mine".write(toFile: developer + "/Gadget/notes.txt", atomically: true, encoding: .utf8)
+            clone("git@github.com:acme/Gadget.git", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.contains("already exists") }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "~/Developer/Gadget already exists and isn’t a clone of acme/Gadget: "
+                + "Nirux leaves it as it is. Rename it, or pick it with Choose Repository….")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: developer + "/Gadget"), ["notes.txt"])
+            clone("fix the parser", in: sheet)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "“fix the parser” isn’t a link to a GitHub repository.")
+
+            // Private: git can't read it. Without gh, the sheet says what it
+            // takes; gh clones it.
+            clone("acme/Secret", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.contains("private") }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "acme/Secret isn’t on GitHub, or it’s private: "
+                + "cloning a private repository needs the GitHub CLI (gh), signed in.")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Secret"))
+            useTools(gh: gh)
+            clone("acme/Secret", in: sheet)
+            harness.waitUntil("the private clone picked") { sheet.selectedRepository?.name == "Secret" }
+
+            // A checkout that fails leaves nothing a next try would take for the clone.
+            clone("acme/Torn", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.hasPrefix("Cloning acme/Torn failed") }
+            XCTAssertEqual(sheet.errorLabel.stringValue,
+                           "Cloning acme/Torn failed: unable to checkout working tree. Its partial folder is in the Trash.")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Torn"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/Torn/.git"))
+
+            // One project per folder at a time; an empty repository has no
+            // commit a task can branch from, the first time as the next.
+            let noCommit = "acme/Empty has no commit in ~/Developer/Empty yet, and a task branches from one: "
+                + "commit or pull there, then pick it with Choose Repository…."
+            clone("acme/Empty", in: sheet)
+            typed = ["Empty"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "~/Developer/Empty is still being made for acme/Empty: try again once it’s done.")
+            harness.waitUntil("the clone's toast") { shell.toast?.message == noCommit }
+            clone("acme/Empty", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue == noCommit }
+            XCTAssertEqual(sheet.selectedRepository?.name, "Secret")
+
+            // New Project…: a folder with git and a first commit, which a task
+            // branches from; its space is born at Start.
+            typed = ["Notes App"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            harness.waitUntil("the project picked") { sheet.selectedRepository?.name == "Notes App" }
+            XCTAssertEqual(try UIFlowHarness.git(["log", "--format=%s"], at: developer + "/Notes App"), "Initial commit\n")
+            describe("Write the first note", in: sheet)
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Write the first note" } }
+            let born = try XCTUnwrap(shell.profiles.first { $0.name == "Notes App" })
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Write the first note" }?.profileID, born.id)
+
+            // A name taken, or one no folder can bear: nothing is made.
+            sheet = try openSheet(harness)
+            typed = ["Notes App"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.contains("already exists") }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "~/Developer/Notes App already exists: pick another name, or pick it with Choose Repository….")
+            typed = [".hidden"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "A project’s name names its folder: not empty, no “/” or “:”, not starting with “.”.")
+            // git failing midway: nothing half made is left in the way.
+            typed = ["Broken"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.hasPrefix("git commit failed") }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "git commit failed in ~/Developer/Broken, now in the Trash: "
+                + "unable to auto-detect email address (got 'me@mac.(none)')")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Broken"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/Broken/.git"))
+
+            // Dropped on the sheet: one folder, or a GitHub link.
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("NewTaskFlowTests.\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.writeObjects([URL(fileURLWithPath: harness.repo) as NSURL])
+            guard case .folder(let dropped)? = NewTaskPanel.project(in: pasteboard) else { return XCTFail("a folder") }
+            XCTAssertEqual(dropped.realPath, harness.repo.realPath)
+            pasteboard.clearContents()
+            pasteboard.writeObjects([URL(fileURLWithPath: harness.repo + "/README.md") as NSURL])
+            XCTAssertNil(NewTaskPanel.project(in: pasteboard), "a file")
+            pasteboard.clearContents()
+            pasteboard.setString("https://github.com/acme/Widget", forType: .string)
+            XCTAssertEqual(NewTaskPanel.project(in: pasteboard), .gitHub(try XCTUnwrap(NewProject.GitHubLink("acme/Widget"))))
+            pasteboard.clearContents()
+            pasteboard.setString("feat/parser", forType: .string)
+            XCTAssertNil(NewTaskPanel.project(in: pasteboard), "dropped text needs github.com")
+            sheet.drop(.folder(harness.repo))
+            harness.waitUntil("the dropped folder picked") { sheet.selectedRepository?.name == "repo" }
+
+            // Closing the sheet stops a clone nothing else waits for.
+            clone("acme/Slow", in: sheet)
+            sheet.cancelButton.performClick(nil)
+            harness.waitUntil("the clone stopped") { shell.toast?.message == "Cloning acme/Slow stopped." }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Slow"))
+
+            // A project done once the sheet is closed: a toast.
+            sheet = try openSheet(harness)
+            let toasts = shell.toastGeneration
+            clone("acme/Widget", in: sheet)
+            sheet.cancelButton.performClick(nil)
+            harness.waitUntil("the clone's toast") { shell.toastGeneration > toasts }
+            XCTAssertEqual(shell.toast?.message, "Widget is ready in ~/Developer")
+            XCTAssertNil(shell.newTaskPanel)
+
+            // Outside the sheet: it opens on the project made.
+            shell.newTask(in: .named("Sketch"))
+            sheet = try XCTUnwrap(shell.newTaskPanel)
+            harness.waitUntil("the project picked") { sheet.selectedRepository?.name == "Sketch" }
+        }
+    }
+
     /// Use Chrome is Claude Code's: the task's Claude starts with Chrome and
     /// Code Mode off, and so does every Claude the task starts later.
     func testUseChromeStartsEveryClaudeOfTheTaskWithChrome() throws {
@@ -816,7 +1025,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let tasks = harness.home + "/Nirux Tasks"
             var sheet = try openSheet(harness)
             // The first task asks; No Repository keeps General's folder.
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             pickNoRepository(in: sheet, harness)
             XCTAssertFalse(sheet.existingBranchButton.isHidden, "the focused terminal's worktrees, as before")
             describe("Compare: two parsers\n\nWhich one is faster on 1 GB?", in: sheet)
@@ -914,7 +1123,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("Add Repository…", in: sheet.repositoryPopup)
             let anchor = try XCTUnwrap(FolderIdentity.identify(harness.repo, timeout: 10)).anchor
             shell.addAnchor(anchor, toSpace: space.id)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertNil(sheet.selectedRepositoryKey)
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
             XCTAssertEqual(sheet.destination, .folder(parent: harness.home + "/Nirux Tasks"))
@@ -958,7 +1167,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let space = try Self.anchoredSpace(harness)
             var sheet = try openSheet(harness)
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…", "Clone from GitHub…", "New Project…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo", "the default, as before")
             describe("Draft the release notes", in: sheet)
             sheet.editBranchButton.performClick(nil)

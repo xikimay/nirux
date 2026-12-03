@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import NiruxCore
 
 /// What shell commands do outside Nirux's own window: type an agent's
 /// launch line into a terminal, write the agent skills into the home
@@ -122,6 +123,12 @@ struct ShellSideEffects {
     /// hold it), handed back on it.
     var cookieSources: @MainActor (_ completion: @escaping @MainActor @Sendable ([CookieImporter.Source]) -> Void) -> Void = {
         ShellSideEffects.readCookieSources(then: $0)
+    }
+
+    /// What a first launch finds on this Mac (`FirstRunScan`), read off the
+    /// main thread, handed back on it.
+    var firstRunScan: @MainActor (_ home: String, _ found: @escaping @MainActor @Sendable (FirstRunScan) -> Void) -> Void = { home, found in
+        Task { found(await Task.detached(priority: .userInitiated) { FirstRunScan.onThisMac(home: home) }.value) }
     }
 
     /// How long reading the profiles may take before the import stops

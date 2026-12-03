@@ -137,8 +137,8 @@ A sheet titled "New in <space>":
   checkout, or `~` without anchors).
 - **Repository** popup, the default preselected: the space's repositories
   and folders, then "No Repository" (a task in a folder of its own), then
-  "Choose Repository…". **Agent** (the space's default) and **Template**
-  popups.
+  "Choose Repository…", "Clone from GitHub…" and "New Project…". **Agent**
+  (the space's default) and **Template** popups.
 - **The space is born from the repository** (essentials plan, PR 4).
   "Choose Repository…" picks a folder over the sheet; a Lead's proposal
   doesn't offer it. A repository another space holds, as routing finds it
@@ -152,6 +152,19 @@ A sheet titled "New in <space>":
   The first task asks: in General, while no space has a repository and no
   task was ever started, "Choose Repository…" is selected and Start waits
   for a repository or "No Repository".
+- **A project in one gesture** (essentials plan, PR 9). "Clone from GitHub…"
+  asks for a link (any page of the repository, a clone URL, or
+  `owner/name`) and clones it into `~/Developer/<name>` over https, which
+  needs no account; gh, signed in, only for what that can't read: a private
+  repository. "New Project…" asks for a name and makes `~/Developer/<name>`
+  with `git init` and an empty first commit, which tasks branch from. A
+  folder dropped on the sheet (outside the description, which keeps its
+  drops) is picked as "Choose Repository…" picks one; a GitHub link dropped
+  there is cloned. Never over a folder that exists: a clone of the same
+  repository is picked again, anything else stays as it is, and the sheet
+  says why, as it does for a failed clone. The project is then a repository
+  no space has: its space is born at Start. A Lead's proposal offers
+  neither, nor takes a drop.
 - **Suggestions** (essentials plan, PR 10) along the empty description's
   bottom edge, for a repository: "Explain this project" always, then up to
   two from it: its open issues assigned to the user when gh is signed in,
