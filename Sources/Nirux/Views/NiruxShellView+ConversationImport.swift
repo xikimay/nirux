@@ -68,7 +68,7 @@ extension NiruxShellView {
     /// What running Codex processes hold open: each holds its thread's
     /// rollout as long as it runs, idle or not (seen with `lsof` on Codex
     /// 0.171 app-servers idle for 12 days). Nil when the process table, or
-    /// a Codex still running, can't be read.
+    /// a Codex of this account or root still running, can't be read.
     nonisolated static func filesCodexHolds() -> Set<String>? {
         let snapshot = ProcessSnapshot()
         guard !snapshot.isEmpty else { return nil }
@@ -78,11 +78,19 @@ extension NiruxShellView {
         for pid in snapshot.pids(named: { $0.lowercased().hasPrefix(CodingAgent.codex.rawValue) }) {
             if let paths = OpenFiles.paths(of: pid) {
                 held.formUnion(paths)
-            } else if kill(pid, 0) == 0 || errno == EPERM {
+            } else if kill(pid, 0) == 0 || errno == EPERM, !runsAsAnotherAccount(pid) {
                 return nil
             }
         }
         return held
+    }
+
+    /// Run by another account than this one and root: it can't write this
+    /// account's rollouts (the home folder is the account's own, the files
+    /// its own and 0644). Not when the kernel won't say.
+    nonisolated private static func runsAsAnotherAccount(_ pid: pid_t) -> Bool {
+        guard let uid = LocalListeners.bsdInfo(of: pid)?.pbsi_uid else { return false }
+        return uid != 0 && uid != getuid()
     }
 
     /// The conversations and worktrees Nirux has no session or workspace

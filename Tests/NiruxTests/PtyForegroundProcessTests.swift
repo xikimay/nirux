@@ -23,6 +23,8 @@ final class PtyForegroundProcessTests: XCTestCase {
         process.terminate()
         process.waitUntilExit()
         XCTAssertEqual(NiruxShellView.filesCodexHolds()?.contains(path), false)
+        // Who runs a process is read for another account's too.
+        XCTAssertEqual(LocalListeners.bsdInfo(of: 1)?.pbsi_uid, 0)
     }
 
     func testForegroundGroupSelectsCodexAfterBackgroundSibling() {
