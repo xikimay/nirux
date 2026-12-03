@@ -1348,7 +1348,7 @@
   var lineCardAgain = null;
   var lineCardKey = null;
   var lineCardOpenKey = null;
-  // The card read asked for: { id, path, cardID }.
+  // The card read asked for: { id, path, text }.
   var lineCardRequest = null;
   var lineCardRequests = 0;
   // Questions asked of a line's author (LineAuthor.swift), by `lineAuthorKey`:
@@ -1366,7 +1366,9 @@
     var again = lineCardAgain && lineCardAgain.model === model ? lineCardAgain : null;
     if (again) lineCardAgain = null;
     if (lineCardHover.model === model) hoverLineCard(0);
-    if (lineCardRequest && lineCardRequest.path === path) lineCardRequest = null;
+    // The card asked for reads on while its line is still marked.
+    var request = lineCardRequest;
+    if (request && request.path === path && !lines.some(function (mark) { return mark.text === request.text; })) lineCardRequest = null;
     // A moment read stays with its text, which the file holds once.
     var read = {};
     Object.keys(entry.lineCards || {}).forEach(function (id) {
@@ -1406,8 +1408,8 @@
   // Asks Swift for the moment of `card` (WhyThisLine.cards): the only read of
   // a conversation, one at a time.
   function requestLineCard(card) {
-    if (lineCardRequest && lineCardRequest.path === currentPath && lineCardRequest.cardID === card.id) return;
-    lineCardRequest = { id: ++lineCardRequests, path: currentPath, cardID: card.id };
+    if (lineCardRequest && lineCardRequest.path === currentPath && lineCardRequest.text === card.text) return;
+    lineCardRequest = { id: ++lineCardRequests, path: currentPath, text: card.text };
     postToSwift({ type: "lineCardRead", path: currentPath, text: card.text, requestID: lineCardRequest.id });
   }
 
@@ -1428,7 +1430,10 @@
       card.moment = msg.cards.moments[line.moment];
       card.turns = line.turns;
     });
-    var asked = entry.lineCards[request.cardID];
+    var asked = null;
+    Object.keys(entry.lineCards).forEach(function (id) {
+      if (entry.lineCards[id].text === request.text) asked = entry.lineCards[id];
+    });
     if (!asked) return;
     if (!asked.moment) asked.missing = true;
     if (openLineCard && openLineCard.card === asked) redrawOpenLineCard();

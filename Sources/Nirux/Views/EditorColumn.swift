@@ -212,8 +212,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// Files whose marks are being read: one read at a time each.
     private var lineCardsReading: [String: BoundedProcess.Cancellation] = [:]
     /// The card being read, the only conversations read: a newer one, its
-    /// file's next marks, its tab's close or the column's stops it.
-    private var lineCardRead: (path: String, cancellation: BoundedProcess.Cancellation)?
+    /// file's next marks without its line, its tab's close or the column's
+    /// stops it.
+    private var lineCardRead: (path: String, text: String, cancellation: BoundedProcess.Cancellation)?
     /// The card's question being answered (LineAuthor): one at a time.
     private var lineAuthorAsk: (key: String, cancellation: BoundedProcess.Cancellation)?
     nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
@@ -1578,7 +1579,6 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// hands them to the page.
     private func refreshLineCards(of path: String) {
         guard !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
-        stopLineCardRead(of: path)
         let generation = (lineCardsGeneration[path] ?? 0) + 1
         lineCardsGeneration[path] = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineCardsDelay) { @MainActor [weak self] in
@@ -1602,6 +1602,11 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 self.lineCardsReading[path] = nil
                 guard let current = self.lineCardsGeneration[path] else { return }
                 if current != generation { return self.refreshLineCards(of: path) }
+                // An agent editing the file on: the card asked for reads on
+                // while its line is still there.
+                if let read = self.lineCardRead, read.path == path, !marks.contains(where: { $0.text == read.text }) {
+                    self.stopLineCardRead(of: path)
+                }
                 if let message { self.sendBridge(json: message) }
             }
         }
@@ -1611,7 +1616,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     private func readLineCard(path: String, text: String, requestID: Int, source: (spaceID: String, stateDirectory: URL)) {
         lineCardRead?.cancellation.cancel()
         let cancellation = BoundedProcess.Cancellation()
-        lineCardRead = (path, cancellation)
+        lineCardRead = (path, text, cancellation)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let cards = WhyThisLine.cards(
                 file: path, text: text, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date(), cancellation: cancellation

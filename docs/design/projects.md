@@ -751,8 +751,9 @@ quotes, or shows nothing.
   commit it wrote, so their cards open at once. Nirux's copy is read while it
   holds the transcript as it is (a tenth of the bytes) or once the
   transcript is gone, else the transcript, a megabyte at a time. A newer
-  card's read, the file's next marks, its tab's close or the column's stops
-  it: between conversations and between megabytes. Nothing found: "No
+  card's read, the file's next marks without its line's text (an agent
+  editing the file on doesn't), its tab's close or the column's stops it:
+  between conversations and between megabytes. Nothing found: "No
   conversation of this space shows an agent writing this line."
 - **Finding the line:** only calls that write the file, named by its path
   from the top of one of the repository's checkouts (the ledger's worktrees,
