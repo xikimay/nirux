@@ -809,6 +809,25 @@ extension NiruxShellView {
         }
     }
 
+    static let installNiruxCommandTitle = "Install “nirux” Command"
+    static let niruxCommandInstalled = "“nirux” Command Installed"
+
+    /// The `nirux` command (`NiruxCommand`), and how to use it.
+    func installNiruxCommand() {
+        let alert = NSAlert()
+        do {
+            try NiruxCommand.install(home: sideEffects.homeDirectory(), files: FileManager.default)
+            alert.messageText = Self.niruxCommandInstalled
+            alert.informativeText = "In a terminal, “nirux .” opens its folder in Nirux. It's in ~/.local/bin, "
+                + "which terminals outside Nirux need on their PATH, as for Claude Code."
+        } catch {
+            alert.messageText = "Install Failed"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+        }
+        runModal(alert)
+    }
+
     // MARK: - Cookie Import
 
     func importBrowserCookies() {

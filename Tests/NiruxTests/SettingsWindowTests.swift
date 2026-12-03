@@ -214,6 +214,8 @@ final class SettingsWindowTests: XCTestCase {
             let shell = makeShell()
             let app = NiruxApp()
             app.shell = shell
+            shell.showTurnReadingOfferIfDue(now: dayLater)
+            XCTAssertFalse(shell.turnReadingOfferIsOver, "nothing saved yet")
             XCTAssertTrue(Persistence.save(shell.persistedState(now: start)))
             app.claudeStatusLineStateReader = { .none }
             app.claudeStatusLineInstaller = { _ in }
@@ -224,6 +226,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertFalse(NiruxApp.currentShowTurnStatus())
             shell.showTurnReadingOfferIfDue(now: dayLater.addingTimeInterval(-1))
             XCTAssertNil(shell.turnReadingOfferCard, "within its first day")
+            XCTAssertFalse(shell.turnReadingOfferIsOver)
 
             shell.showTurnReadingOfferIfDue(now: dayLater)
             let card = try XCTUnwrap(shell.turnReadingOfferCard)
@@ -258,6 +261,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertFalse(saved.showTurnStatus)
             shell.showTurnReadingOfferIfDue(now: dayLater.addingTimeInterval(PersistedSettings.turnReadingOfferDelay))
             XCTAssertNil(shell.turnReadingOfferCard, "once")
+            XCTAssertTrue(shell.turnReadingOfferIsOver)
         }
         try withIsolatedState {
             let shell = makeShell()
@@ -284,6 +288,7 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertTrue(NiruxApp.currentShowTurnStatus())
             shell.showTurnReadingOfferIfDue(now: dayLater)
             XCTAssertNil(shell.turnReadingOfferCard)
+            XCTAssertTrue(shell.turnReadingOfferIsOver, "no more reads")
         }
         try withIsolatedState {
             try Data("not json".utf8).write(to: Persistence.stateDirectory.appendingPathComponent("state.json"))

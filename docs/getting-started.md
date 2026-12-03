@@ -12,7 +12,8 @@ Install Nirux first: see the [README](../README.md#install).
 
 Nirux opens with a **Getting Started** list in the sidebar, below the workspaces. You can ignore it and use the app. It shows:
 
-- whether `claude`, `codex` or `agy` (Antigravity) is installed, with install commands to copy if none is;
+- whether `claude`, `codex` or `agy` (Antigravity) is installed. If none is, **Install Claude Code** and **Install Codex** run the official installer in a workspace of their own, then the agent, so you can sign in; the list ticks the step once the agent runs. Codex installs with Homebrew, so its button only shows when Homebrew is there;
+- only when they are missing, Apple's command line tools: tasks need git, which comes with them. **Install Tools** opens macOS's own installer;
 - whether the [agent skills](agent-skills.md) are installed, with an **Install** button. They are instructions for Claude Code and Codex that let an agent open a Nirux workspace or show you a file in the editor;
 - whether the [status hooks](agent-status.md#status-hooks) are in place;
 - the main shortcuts.

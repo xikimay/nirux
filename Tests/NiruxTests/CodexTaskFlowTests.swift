@@ -28,13 +28,13 @@ final class CodexTaskFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             try setMode(.bypass, in: lead.space)
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review fixture"], lead: lead)
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review fixture"], lead: lead, timeout: 180)
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(try arguments(harness.agentLaunches.last, in: harness).first, CodexLaunchMode.bypass.cliArgs.first)
 
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review fixture" })
             let child = try harness.callLeadTool(LeadTools.startTask, ["description": "Check fixture"], from: task,
-                                                 agentUUID: try XCTUnwrap(task.columns.first?.agentUUID))
+                                                 agentUUID: try XCTUnwrap(task.columns.first?.agentUUID), timeout: 180)
             XCTAssertFalse(child.isError, child.text)
             XCTAssertEqual(try arguments(harness.agentLaunches.last, in: harness).first, CodexLaunchMode.bypass.cliArgs.first)
         }

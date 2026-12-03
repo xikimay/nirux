@@ -1,9 +1,9 @@
 import AppKit
 
-/// Space Settings › General: the space's name and color, and its
+/// Space Settings › General: the space's name and color, its
 /// repositories and folders (docs/design/spaces.md, "Spaces and anchors"): each
 /// with its setup script, its GitHub repository, and which one is the
-/// default. The name applies on Return or when the field is left, every
+/// default; and whether Nirux keeps its conversations (`SpaceConversations`). The name applies on Return or when the field is left, every
 /// other control at once; the shell writes (see `Actions`) and sends the
 /// new state back with `update(_:)`.
 @MainActor
@@ -26,6 +26,9 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         var rows: [Row]
         /// projects.json can't be written: anchors can't change.
         var anchorsLocked: Bool
+        var keepsConversations = true
+        /// Nil until read.
+        var conversations: ConversationArchive.Usage?
     }
 
     struct Actions {
@@ -38,6 +41,7 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         var remove: @MainActor (String) -> Void = { _ in }
         var makeDefault: @MainActor (String) -> Void = { _ in }
         var editScript: @MainActor (SpaceAnchor) -> Void = { _ in }
+        var setKeepsConversations: @MainActor (Bool) -> Void = { _ in }
     }
 
     static let width: CGFloat = 680
@@ -54,6 +58,9 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
     let removeButton = NSButton(title: "Remove", target: nil, action: nil)
     let noteLabel = NSTextField(wrappingLabelWithString: "")
     private let repositoriesSection = NSStackView()
+    let conversationsSwitch = NSSwitch()
+    /// What the copies take.
+    let conversationsLabel = NSTextField(labelWithString: "")
 
     private(set) var model: Model
     var actions = Actions()
@@ -82,6 +89,9 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         for button in [addRepositoryButton, addFolderButton] { button.isEnabled = !model.anchorsLocked }
         updateRemoveButton()
         tableView.isEnabled = !model.anchorsLocked
+        conversationsSwitch.state = model.keepsConversations ? .on : .off
+        conversationsLabel.stringValue = model.conversations.map(Self.keptText) ?? ""
+        conversationsLabel.isHidden = model.conversations == nil
         if model.isGeneral {
             noteLabel.stringValue = "General takes the workspaces no other space claims: it has no repositories."
         } else if model.anchorsLocked {
@@ -128,6 +138,16 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         // A radio button: the click turned it on; the update says what holds.
         if !row.anchor.isDefault, !model.anchorsLocked { actions.makeDefault(row.key) }
         tableView.reloadData()
+    }
+
+    @objc func conversationsChanged(_ sender: NSSwitch) {
+        actions.setKeepsConversations(sender.state == .on)
+    }
+
+    static func keptText(_ usage: ConversationArchive.Usage) -> String {
+        guard usage.copies > 0 else { return "No conversation kept." }
+        let size = ByteCountFormatter.string(fromByteCount: usage.bytes, countStyle: .file)
+        return "\(usage.copies) conversation\(usage.copies == 1 ? "" : "s") kept: \(size)."
     }
 
     @objc func scriptClicked(_ sender: NSButton) {
@@ -308,7 +328,7 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
         repositoriesSection.spacing = 8
         for subview in [header, scroll, buttons] as [NSView] { repositoriesSection.addArrangedSubview(subview) }
 
-        let stack = NSStackView(views: [form, repositoriesSection, noteLabel])
+        let stack = NSStackView(views: [form, repositoriesSection, noteLabel, buildConversationsRow()])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 22
@@ -328,6 +348,34 @@ final class SpaceSettingsGeneralPane: NSObject, NSTableViewDataSource, NSTableVi
             emptyLabel.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: 10)
         ])
+    }
+
+    private func buildConversationsRow() -> NSView {
+        let hint = "Claude Code deletes a conversation 30 days after its last message. Nirux keeps a compressed copy "
+            + "of each one started in this space for a year, readable only by your account, on this Mac."
+        conversationsSwitch.target = self
+        conversationsSwitch.action = #selector(conversationsChanged(_:))
+        conversationsSwitch.setAccessibilityLabel("Keep conversations")
+        conversationsSwitch.setAccessibilityHelp(hint)
+        let title = NSTextField(labelWithString: "Keep conversations")
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let hintLabel = NSTextField(wrappingLabelWithString: hint)
+        for label in [hintLabel, conversationsLabel] {
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.textColor = .secondaryLabelColor
+            label.isSelectable = false
+        }
+        hintLabel.preferredMaxLayoutWidth = Self.contentWidth - 60
+        for label in [title, hintLabel] { label.setAccessibilityElement(false) }
+        let labels = NSStackView(views: [title, hintLabel, conversationsLabel])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 3
+        let row = NSStackView(views: [conversationsSwitch, labels])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 12
+        return row
     }
 
     private static func formLabel(_ title: String) -> NSTextField {
