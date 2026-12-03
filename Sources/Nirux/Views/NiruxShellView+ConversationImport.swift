@@ -31,14 +31,16 @@ extension NiruxShellView {
             if self?.conversationImportPanel === panel { self?.conversationImportPanel = nil }
         }
         panel.show(attachedTo: window)
-        Self.findConversations(home: sideEffects.homeDirectory(), scan: scan) { [weak self, weak panel] found in
+        Self.findConversations(home: sideEffects.homeDirectory(), scan: scan, knownFolders: importKnownFolders) { [weak self, weak panel] found in
             guard let self, let panel, panel.isVisible else { return }
             self.load(found, into: panel)
         }
     }
 
+    /// `knownFolders`: `importKnownFolders`, resolved here, off the main
+    /// thread (a share that stopped answering blocks `realpath`).
     nonisolated static func findConversations(
-        home: String, scan: FirstRunScan?, completion: @escaping @MainActor @Sendable (FoundConversations) -> Void
+        home: String, scan: FirstRunScan?, knownFolders: [String], completion: @escaping @MainActor @Sendable (FoundConversations) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             let now = Date()
@@ -49,7 +51,7 @@ extension NiruxShellView {
                 return ProcessInstance.running(pid: pid).map { startedAt.timeIntervalSince1970 >= $0.startedAt - 1 } ?? true
             }
             let scan = scan ?? FirstRunScan.reading(home: home, now: now, files: .default)
-            let worktrees = ConversationImport.worktrees(of: scan, home: home, now: now, files: .default)
+            let worktrees = ConversationImport.worktrees(of: scan, knownFolders: knownFolders, home: home, now: now, files: .default)
             let records = scan.conversations.compactMap { conversation in
                 let root = ConversationImport.checkoutRoot(of: conversation, home: home, files: .default)
                 return AgentSessionRecord.imported(conversation, checkoutRoot: root).map { (importID(of: conversation), $0) }
@@ -101,23 +103,23 @@ extension NiruxShellView {
         return uid != 0 && uid != getuid()
     }
 
+    /// The folders Nirux has a workspace or a session in, as they are
+    /// stored: no worktree in one of them is listed.
+    private var importKnownFolders: [String] {
+        workspaces.filter { !$0.isClosing }.map(\.cwd)
+            + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd)
+    }
+
     /// The conversations and worktrees Nirux has no session or workspace
     /// of, and whether each can come in.
     private func importList(_ found: FoundConversations) -> ConversationImport {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
-        let folders = Set(workspaces.filter { !$0.isClosing }.map(\.cwd)
-            + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd))
-        let knownFolders = folders.map(\.comparablePath)
         return ConversationImport.list(
             found.scan, worktrees: found.worktrees,
             isKnown: { conversation in
                 let agent = CodingAgent(rawValue: conversation.agent.rawValue)
                 return agent.map { sessionLedger.session(agent: $0, sessionID: conversation.sessionID) != nil } == true
                     || HeldAgentSession.find(conversation.sessionID, in: holders) != nil
-            },
-            isKnownFolder: { worktree in
-                let place = worktree.comparablePath
-                return knownFolders.contains { ProjectBoard.contains(place, $0) }
             },
             openClaudeSessions: found.openClaudeSessions, codexHeldFiles: found.codexHeldFiles, now: found.now
         )
@@ -153,8 +155,9 @@ extension NiruxShellView {
         )
         let home = sideEffects.homeDirectory()
         panel.onImport = { [weak self] ids in
+            guard let self else { return }
             // Read again: one may have been opened elsewhere meanwhile.
-            Self.findConversations(home: home, scan: found.scan) { [weak self] again in
+            Self.findConversations(home: home, scan: found.scan, knownFolders: importKnownFolders) { [weak self] again in
                 guard let self else { return }
                 let list = importList(again)
                 let conversations = list.rows.filter { $0.availability == .ready }.map(\.conversation)
@@ -165,12 +168,12 @@ extension NiruxShellView {
                     let left = ids.count - chosen.count
                     showToast((left == 1 ? "1 conversation or worktree" : "\(left) conversations or worktrees") + " checked can’t come in now: left out")
                 }
-                let records = conversations.filter { chosen.contains(Self.importID(of: $0)) }
-                    + worktrees.filter { chosen.contains(Self.importID(of: $0)) }.compactMap(\.conversation)
-                importConversations(
-                    records.compactMap { again.records[Self.importID(of: $0)] },
-                    folders: worktrees.filter { chosen.contains(Self.importID(of: $0)) && $0.conversation == nil }
-                )
+                let records = conversations.filter { chosen.contains(Self.importID(of: $0)) }.compactMap { again.records[Self.importID(of: $0)] }
+                let opened = worktrees.filter { chosen.contains(Self.importID(of: $0)) }.compactMap { worktree in
+                    guard let conversation = worktree.conversation else { return (worktree: worktree, record: AgentSessionRecord?.none) }
+                    return again.records[Self.importID(of: conversation)].map { (worktree: worktree, record: .some($0)) }
+                }
+                importConversations(records, worktrees: opened)
             }
         }
     }
@@ -241,37 +244,48 @@ extension NiruxShellView {
     /// Each conversation resumes in its repository's space, born from it
     /// as its workspace opens when no space has it (as ⌘N does), else in
     /// the default space; the history records it as its agent starts. Each
-    /// of `folders` (a worktree without a conversation) opens there as it is.
-    func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
-        for worktree in folders {
-            // Another import, or ⌘N, may have opened it meanwhile.
-            let place = worktree.path.comparablePath
-            let isOpen: @MainActor @Sendable () -> Bool = { [weak self] in
-                self?.workspaces.contains { !$0.isClosing && ProjectBoard.contains(place, $0.cwd.comparablePath) } ?? true
+    /// of `worktrees` opens where it is: resuming its conversation when it
+    /// comes with its record, else as it is. A workspace open in it by then
+    /// takes its conversation as a new column, or is all there is to open.
+    func importConversations(
+        _ records: [AgentSessionRecord], worktrees: [(worktree: ConversationImport.Worktree, record: AgentSessionRecord?)] = []
+    ) {
+        for (worktree, record) in worktrees {
+            if let record {
+                resumeSession(record, spaceID: WorkspaceProfile.defaultID, asTask: ResumeAsTask(space: { [weak self] open in
+                    self?.importSpace(for: worktree.repository, joining: worktree.path, completion: open)
+                }, worktree: worktree.path))
+                continue
             }
-            importSpace(for: worktree.repository, unless: isOpen) { [weak self] spaceID in
-                self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
+            importSpace(for: worktree.repository, joining: worktree.path) { [weak self] spaceID in
+                guard let self, workspaceOpen(in: worktree.path) == nil else { return }
+                let title = worktree.branch ?? (worktree.path as NSString).lastPathComponent
+                addWorkspace(title: title, cwd: worktree.path, profileID: spaceID, isImported: true)
             }
         }
         for record in records {
-            resumeSession(record, spaceID: WorkspaceProfile.defaultID) { [weak self] open in
+            resumeSession(record, spaceID: WorkspaceProfile.defaultID, asTask: ResumeAsTask(space: { [weak self] open in
                 self?.importSpace(for: record.checkout?.mainCheckout, completion: open)
-            }
+            }))
         }
     }
 
-    /// Neither space nor `completion` when `isOpen` says, as the space is
-    /// picked, that what it would open is open already.
+    /// The workspace open in `worktree` or below it (another import's, one
+    /// ⌘N opened), if any.
+    func workspaceOpen(in worktree: String) -> WorkspaceState? {
+        let place = worktree.comparablePath
+        return workspaces.first { !$0.isClosing && ProjectBoard.contains(place, $0.cwd.comparablePath) }
+    }
+
+    /// The space of a workspace open in `worktree` as the space is picked,
+    /// where nothing is made; else `repository`'s.
     private func importSpace(
-        for repository: String?, unless isOpen: @escaping @MainActor @Sendable () -> Bool = { false },
-        completion: @escaping @MainActor @Sendable (String) -> Void
+        for repository: String?, joining worktree: String? = nil, completion: @escaping @MainActor @Sendable (String) -> Void
     ) {
-        guard let repository else {
-            if !isOpen() { completion(WorkspaceProfile.defaultID) }
-            return
-        }
+        guard let repository else { return completion(WorkspaceProfile.defaultID) }
         Self.pickAnchor(repository, asRepository: true) { [weak self] pick in
-            guard let self, !isOpen() else { return }
+            guard let self else { return }
+            if let open = worktree.flatMap(workspaceOpen(in:)) { return completion(open.profileID) }
             guard case .anchor(let anchor) = pick, let key = anchor.key else { return completion(WorkspaceProfile.defaultID) }
             if let owner = workspaceStore.profile(anchoring: key) { return completion(owner.id) }
             let name = emptySpace(named: anchor.name)?.name ?? workspaceStore.uniqueProfileName(anchor.name)

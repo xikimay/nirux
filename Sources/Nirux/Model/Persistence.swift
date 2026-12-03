@@ -672,6 +672,8 @@ struct PersistedWorkspace: Codable {
     var startedOutsideNirux: Bool
     /// See `WorkspaceState.startedByAgent`. Written only when true.
     var startedByAgent: Bool
+    /// See `WorkspaceState.isImported`. Written only when true.
+    var isImported: Bool
     /// See `WorkspaceState.isLead`. Written only when true: a build before
     /// the Lead restores it as a plain workspace.
     var isLead: Bool
@@ -722,6 +724,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns: [String: ReviewRun]? = nil,
         startedOutsideNirux: Bool = false,
         startedByAgent: Bool = false,
+        isImported: Bool = false,
         isLead: Bool = false,
         leadAgentUUID: String? = nil,
         reportsToLead: Bool = false,
@@ -757,6 +760,7 @@ struct PersistedWorkspace: Codable {
         self.reviewRuns = reviewRuns
         self.startedOutsideNirux = startedOutsideNirux
         self.startedByAgent = startedByAgent
+        self.isImported = isImported
         self.isLead = isLead
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
@@ -771,7 +775,7 @@ struct PersistedWorkspace: Codable {
     enum CodingKeys: String, CodingKey {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
-        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isLead
+        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
@@ -809,6 +813,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil
         startedOutsideNirux = (try? container.decodeIfPresent(Bool.self, forKey: .startedOutsideNirux)) ?? false
         startedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .startedByAgent)) ?? false
+        isImported = (try? container.decodeIfPresent(Bool.self, forKey: .isImported)) ?? false
         isLead = (try? container.decodeIfPresent(Bool.self, forKey: .isLead)) ?? false
         leadAgentUUID = (try? container.decodeIfPresent(String.self, forKey: .leadAgentUUID)) ?? nil
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
@@ -853,6 +858,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(reviewRuns, forKey: .reviewRuns)
         if startedOutsideNirux { try container.encode(true, forKey: .startedOutsideNirux) }
         if startedByAgent { try container.encode(true, forKey: .startedByAgent) }
+        if isImported { try container.encode(true, forKey: .isImported) }
         if isLead { try container.encode(true, forKey: .isLead) }
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }

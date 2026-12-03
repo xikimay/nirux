@@ -39,25 +39,29 @@ extension ConversationImport {
     public static let worktreeConversationWindow: TimeInterval = 90 * 86_400
 
     /// The linked worktrees of `scan`'s repositories that none of its
-    /// conversations ran in, read from the files git and Claude Code write.
-    /// Reads the edges of their transcripts: call it off the main thread.
-    public static func worktrees(of scan: FirstRunScan, home: String, now: Date, files: FileManager) -> [Worktree] {
+    /// conversations ran in, and none of `knownFolders` (where Nirux has a
+    /// workspace or a session, any form of their paths) is in, read from
+    /// the files git and Claude Code write. Reads the edges of their
+    /// transcripts: call it off the main thread.
+    public static func worktrees(
+        of scan: FirstRunScan, knownFolders: [String] = [], home: String, now: Date, files: FileManager
+    ) -> [Worktree] {
         let locator = RepositoryLocator(home: home, files: files)
-        let ran = scan.conversations.map(\.folder.comparablePath)
+        let taken = scan.conversations.map(\.folder.comparablePath) + Set(knownFolders).map(\.comparablePath)
         let quiet = scan.repositories.flatMap { repository in
             // Open reads again from the list's scan: a worktree removed since stays out.
             repository.worktrees.filter { worktree in
                 let place = worktree.comparablePath
-                return locator.isDirectory(worktree) && !ran.contains { contains(place, $0) }
+                return locator.isDirectory(worktree) && !taken.contains { contains(place, $0) }
             }.map { (repository.root, $0) }
         }
         let projects = Set(quiet.flatMap { claudeProjectNames(of: $0.1) })
         let found = projects.isEmpty ? [] : FirstRunScan.claudeConversations(
             home: home, since: now.addingTimeInterval(-worktreeConversationWindow), files: files
-        ) { name in projects.contains { name == $0 || name.hasPrefix($0 + "-") } }
+        ) { name in projects.contains { name == $0 || name.hasPrefix($0 + "-") } }.map { ($0, $0.folder.comparablePath) }
         return quiet.map { root, path in
             let place = path.comparablePath
-            let conversation = found.filter { contains(place, $0.folder.comparablePath) }.max { $0.modified < $1.modified }
+            let conversation = found.filter { contains(place, $0.1) }.map(\.0).max { $0.modified < $1.modified }
                 .map { found in
                     FirstRunScan.Conversation(
                         agent: found.agent, sessionID: found.sessionID, transcriptPath: found.path, folder: found.folder,

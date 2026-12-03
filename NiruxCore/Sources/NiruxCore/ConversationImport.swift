@@ -41,14 +41,14 @@ public struct ConversationImport: Equatable, Sendable {
 
     /// `scan`'s conversations and `worktrees` but the ones Nirux already
     /// has: a conversation `isKnown` says it has, a worktree with such a
-    /// conversation or a folder `isKnownFolder` says it has.
+    /// conversation (`worktrees(of:)` leaves out those it has a folder in).
     /// `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
     /// `codexHeldFiles`: the files running Codex processes hold open (each
     /// holds its thread's rollout as long as it runs), nil when Nirux can't
     /// tell: every Codex conversation may then be held.
     public static func list(
         _ scan: FirstRunScan, worktrees: [Worktree] = [], isKnown: (FirstRunScan.Conversation) -> Bool,
-        isKnownFolder: (String) -> Bool = { _ in false }, openClaudeSessions: Set<String>, codexHeldFiles: Set<String>?, now: Date
+        openClaudeSessions: Set<String>, codexHeldFiles: Set<String>?, now: Date
     ) -> ConversationImport {
         var groups: [Group] = []
         var preselected = 0
@@ -65,7 +65,7 @@ public struct ConversationImport: Equatable, Sendable {
             }
         }
         let newestFirst = worktrees.sorted { ($0.lastActivity ?? .distantPast) > ($1.lastActivity ?? .distantPast) }
-        for worktree in newestFirst where !isKnownFolder(worktree.path) && worktree.conversation.map(isKnown) != true {
+        for worktree in newestFirst where worktree.conversation.map(isKnown) != true {
             let held = worktree.conversation.map { openClaudeSessions.contains($0.sessionID) } == true
             let row = WorktreeRow(
                 worktree: worktree, availability: held ? .openElsewhere : .ready,

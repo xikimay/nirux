@@ -697,6 +697,9 @@ final class DailyPassTests: XCTestCase {
         folder.isFolderTask = true
         folder.pullRequestReadAt = nil
         XCTAssertTrue(forgotten([folder])[0].hasSuffix("→ close_task once the user has its result (its folder goes to the Trash)"))
+        var imported = mergedOvernight
+        imported.isImported = true
+        XCTAssertTrue(forgotten([imported])[0].hasSuffix("→ close_task (its worktree stays: Nirux didn't make it, ask the user whether to remove it)"))
         var subtask = finished
         (subtask.notYours, subtask.parentTitle) = ("not yours (another agent started it)", "Parent")
         XCTAssertTrue(forgotten([subtask])[0].hasSuffix("→ tell “Parent”, the task that started it"))

@@ -172,15 +172,15 @@ struct ConversationImportTests {
         #expect([conversation.sessionID, conversation.title, conversation.repository] == ["q1", "Old plan", repo])
         #expect(abs((found.last?.lastActivity ?? .distantPast).timeIntervalSince(days(35))) < 2, "its conversation, newer than git's record")
 
-        func rows(known: Set<String> = [], knownFolders: Set<String> = [], open: Set<String> = []) -> [ConversationImport.WorktreeRow] {
+        func rows(known: Set<String> = [], open: Set<String> = []) -> [ConversationImport.WorktreeRow] {
             ConversationImport.list(
-                scan, worktrees: found, isKnown: { known.contains($0.sessionID) }, isKnownFolder: { knownFolders.contains($0) },
-                openClaudeSessions: open, codexHeldFiles: [], now: now
+                scan, worktrees: found, isKnown: { known.contains($0.sessionID) }, openClaudeSessions: open, codexHeldFiles: [], now: now
             ).groups.flatMap(\.worktrees)
         }
         #expect(rows().map(\.worktree.path) == [fresh, quiet], "the most recently active first")
         #expect(rows().map(\.isQuiet) == [false, true])
-        #expect(rows(knownFolders: [fresh]).map(\.worktree.path) == [quiet])
+        #expect(ConversationImport.worktrees(of: scan, knownFolders: [fresh + "/src/../src"], home: home, now: now, files: files).map(\.path) == [quiet],
+                "Nirux has a folder in it")
         #expect(rows(known: ["q1"]).map(\.worktree.path) == [fresh], "its conversation is in Nirux")
         #expect(rows(open: ["q1"]).map(\.availability) == [.ready, .openElsewhere])
         try files.removeItem(atPath: fresh)

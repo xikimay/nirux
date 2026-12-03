@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import Nirux
+import NiruxCore
 
 /// Past sessions in ⌘P, and Resume, in a real window (see UIFlowHarness):
 /// the session history is written to the throwaway state directory, and
@@ -457,6 +458,9 @@ final class SessionHistoryFlowTests: XCTestCase {
                 [gone, package.realPath ?? package, harness.repo.realPath ?? harness.repo, quiet.realPath ?? quiet, talkFolder]
             )
             XCTAssertEqual(GitWorktree.currentBranch(at: quiet), "quiet", "nothing moved")
+            XCTAssertTrue(added.allSatisfy(\.isImported), "Nirux didn't make their checkouts")
+            let reread = try JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(harness.shell.persistedState()))
+            XCTAssertEqual(reread.workspaces.filter(\.isImported).map(\.cwd).sorted(), added.map(\.cwd).sorted(), "kept across launches")
             let spaceID = try XCTUnwrap(added.first?.profileID)
             XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])
             XCTAssertNotEqual(spaceID, WorkspaceProfile.defaultID)
@@ -465,6 +469,39 @@ final class SessionHistoryFlowTests: XCTestCase {
             XCTAssertEqual(Set(recorded.map(\.sessionID)), [Self.importedGoneID, Self.importedCodexID, Self.importedRepoID, Self.importedTalkID])
             let checkout = try XCTUnwrap(recorded.first { $0.sessionID == Self.importedGoneID }?.checkout)
             XCTAssertEqual([checkout.branch, checkout.worktreeRoot, checkout.mainCheckout?.realPath], ["feat/gone", gone, harness.repo])
+        }
+    }
+
+    /// A worktree's own row whose worktree opened meanwhile (⌘N, a Resume
+    /// from the history): its conversation joins that workspace as a new
+    /// column, and no space is made for it.
+    func testAnImportedWorktreeConversationJoinsAWorkspaceOpenThere() throws {
+        try UIFlowHarness.run { harness in
+            let talk = harness.root + "/repo.talk"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "talk", talk], at: harness.repo)
+            let transcript = harness.home + "/.claude/projects/-demo/\(Self.importedTalkID).jsonl"
+            try FileManager.default.createDirectory(atPath: (transcript as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data("{\"type\":\"user\",\"cwd\":\"\(talk)\",\"sessionId\":\"\(Self.importedTalkID)\"}\n".utf8)
+                .write(to: URL(fileURLWithPath: transcript))
+            let hourAgo = Date(timeIntervalSinceNow: -3600)
+            try FileManager.default.setAttributes([.modificationDate: hourAgo], ofItemAtPath: transcript)
+            let conversation = FirstRunScan.Conversation(
+                agent: .claude, sessionID: Self.importedTalkID, transcriptPath: transcript, folder: talk, folderExists: true,
+                branch: "talk", repository: harness.repo, title: "Talk chat", lastActivity: hourAgo
+            )
+            let record = try XCTUnwrap(AgentSessionRecord.imported(conversation, checkoutRoot: talk))
+            harness.shell.addWorkspace(title: "Talk by hand", cwd: talk)
+            let open = try XCTUnwrap(harness.shell.workspaceOpen(in: talk))
+            let (workspaceCount, spaceCount) = (harness.shell.workspaces.count, harness.shell.profiles.count)
+
+            let worktree = ConversationImport.Worktree(path: talk, repository: harness.repo, branch: "talk", conversation: conversation, lastActivity: nil)
+            harness.shell.importConversations([], worktrees: [(worktree: worktree, record: record)])
+            harness.waitUntil("the resume") { harness.agentLaunches.count == 1 }
+            XCTAssertTrue(harness.agentLaunches.first?.hasPrefix("command claude --resume '\(Self.importedTalkID)'") == true, "\(harness.agentLaunches)")
+            XCTAssertEqual(harness.shell.workspaces.count, workspaceCount, "no second workspace")
+            XCTAssertEqual(harness.shell.profiles.count, spaceCount, "no space made")
+            XCTAssertEqual(open.columns.count, 2)
+            XCTAssertFalse(open.isImported, "the user opened it")
         }
     }
 
