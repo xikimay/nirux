@@ -464,6 +464,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onWorkspaceAction = { [weak self] action, index in self?.handleWorkspaceSidebarAction(action, workspaceIndex: index) }
         sidebar.worktreeCleanupOffer = { [weak self] index in self?.worktreeCleanupOffer(workspaceIndex: index) }
+        sidebar.offersLocalMerge = { [weak self] index in self?.localMergeGitDirectory(workspaceIndex: index) != nil }
         sidebar.workspaceIndexForID = { [weak self] id in self?.workspaces.firstIndex { $0.id == id && !$0.isClosing } }
         sidebar.workspaceIDForIndex = { [weak self] index in self?.workspaces[safe: index].flatMap { $0.isClosing ? nil : $0.id } }
         sidebar.columnIndexForID = { [weak self] workspaceID, columnID in

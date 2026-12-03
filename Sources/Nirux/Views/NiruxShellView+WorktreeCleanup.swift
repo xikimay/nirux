@@ -67,7 +67,7 @@ extension NiruxShellView {
 
     /// What "Clean Up Worktree…" would clean up for this workspace. Never
     /// a task without a repository: its folder is the user's, gone or not.
-    private func worktreeCleanupPath(workspaceIndex: Int) -> String? {
+    func worktreeCleanupPath(workspaceIndex: Int) -> String? {
         guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
         return Self.worktreeCleanupPath(forCwd: workspace.cwd)
     }
@@ -570,7 +570,7 @@ extension NiruxShellView {
 
     /// The workspaces open in the candidate's folder: those confirmed, and
     /// any opened there since; `closingToo`, those closing as well.
-    private func worktreeWorkspaces(of candidate: WorktreeCleanupCandidate, closingToo: Bool = false) -> [WorkspaceState] {
+    func worktreeWorkspaces(of candidate: WorktreeCleanupCandidate, closingToo: Bool = false) -> [WorkspaceState] {
         let isInside = Self.containment(in: candidate.path)
         let ids = Set(candidate.workspaceIDs)
         return workspaces.filter { (closingToo || !$0.isClosing) && (ids.contains($0.id) || isInside($0.cwd)) }
@@ -584,14 +584,14 @@ extension NiruxShellView {
         "Kept open for unsaved editor changes: \(WorktreeCleanupCandidate.quotedList(titles))"
     }
 
-    private func showKeptOpenNotice(_ titles: [String]) {
+    func showKeptOpenNotice(_ titles: [String]) {
         showWorktreeCleanupNotice(
             message: "Some workspaces stayed open",
             lines: [Self.keptOpenText(titles) + ". Their folder is gone: save the changes elsewhere."]
         )
     }
 
-    private func showWorktreeCleanupNotice(message: String, lines: [String]) {
+    func showWorktreeCleanupNotice(message: String, lines: [String]) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message

@@ -515,6 +515,12 @@ extension NiruxShellView {
         case .rerunFailedCI:
             confirmRerunFailedCI(workspaces[workspaceIndex])
             return
+        case .keepInProject:
+            keepInProject(workspaces[workspaceIndex])
+            return
+        case .discardTask:
+            discardTask(workspaces[workspaceIndex])
+            return
         }
         guard didChange else { return }
         refreshAfterWorkspaceMutation()
