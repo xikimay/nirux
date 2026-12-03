@@ -215,8 +215,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// file's next marks without its line, its tab's close or the column's
     /// stops it.
     private var lineCardRead: (path: String, text: String, cancellation: BoundedProcess.Cancellation)?
-    /// The card's question being answered (LineAuthor): one at a time.
-    private var lineAuthorAsk: (key: String, cancellation: BoundedProcess.Cancellation)?
+    /// The card's question being answered (LineAuthor), waiting or under
+    /// way in `ExplainQueue`.
+    private var lineAuthorAsk: (key: String, id: UUID, ticket: ExplainQueue.Ticket)?
     nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
     /// An agent's writes reload a file often: its cards wait for a pause.
     static let lineCardsDelay: TimeInterval = 1
@@ -284,7 +285,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             lineCardsReading = [:]
             lineCardRead?.cancellation.cancel()
             lineCardRead = nil
-            lineAuthorAsk?.cancellation.cancel()
+            lineAuthorAsk?.ticket.cancel()
             webView.configuration.userContentController
                 .removeScriptMessageHandler(forName: "nirux")
         }
@@ -1401,9 +1402,12 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             Task { @MainActor [weak self] in
                 switch preparation {
                 case .ready(let cost):
-                    var payload: [String: Any] = ["phase": "cost", "account": cost.account, "billed": cost.isBilledPerCall]
+                    var payload: [String: Any] = [
+                        "phase": "cost", "account": cost.account, "billed": cost.isBilledPerCall, "budgetUSD": LineAuthor.maxBudgetUSD
+                    ]
                     payload["tokens"] = cost.contextTokens
                     payload["model"] = cost.model
+                    payload["firstRequestUSD"] = cost.firstRequestUSD.map { [$0.lowerBound, $0.upperBound] }
                     self?.sendLineAuthor(key: key, payload)
                 case .unavailable(let why):
                     self?.sendLineAuthor(key: key, ["phase": "failed", "message": why])
@@ -1412,34 +1416,38 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         }
     }
 
-    private func askLineAuthor(_ question: LineAuthor.Question, key: String, spaceID: String, stateDirectory: URL) {
+    /// `isBilledPerCall`: what the card said of the account.
+    private func askLineAuthor(
+        _ question: LineAuthor.Question, isBilledPerCall: Bool, key: String, spaceID: String, stateDirectory: URL
+    ) {
         stopLineAuthor()
-        let cancellation = BoundedProcess.Cancellation()
-        lineAuthorAsk = (key, cancellation)
-        LineAuthor.queue.async {
-            let answer = LineAuthor.ask(question, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation)
-            Task { @MainActor [weak self] in
-                guard let self, self.lineAuthorAsk?.cancellation === cancellation else { return }
-                self.lineAuthorAsk = nil
-                switch answer {
-                case .answered(let text, let cost):
-                    var payload: [String: Any] = ["phase": "answer", "text": text]
-                    payload["cost"] = cost
-                    self.sendLineAuthor(key: key, payload)
-                case .failed(let why): self.sendLineAuthor(key: key, ["phase": "failed", "message": why])
-                case .cancelled: self.sendLineAuthor(key: key, ["phase": "cancelled"])
-                }
+        let id = UUID()
+        let ticket = ExplainQueue.shared.submit({ cancellation in
+            LineAuthor.ask(
+                question, isBilledPerCall: isBilledPerCall, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation
+            )
+        }, completion: { [weak self] answer in
+            guard let self, self.lineAuthorAsk?.id == id else { return }
+            self.lineAuthorAsk = nil
+            switch answer {
+            case .answered(let text, let cost)?:
+                var payload: [String: Any] = ["phase": "answer", "text": text]
+                payload["cost"] = cost
+                self.sendLineAuthor(key: key, payload)
+            case .failed(let why)?: self.sendLineAuthor(key: key, ["phase": "failed", "message": why])
+            case .cancelled?, nil: self.sendLineAuthor(key: key, ["phase": "cancelled"])
             }
-        }
+        })
+        lineAuthorAsk = (key, id, ticket)
     }
 
-    /// Ends the run (`key`'s only, when given) and says so at once, though
-    /// a run waiting for another editor's only ends once that one has. A
-    /// card whose question isn't running is told too: it waits for an end.
+    /// Ends the run (`key`'s only, when given), waiting or under way, and
+    /// says so at once. A card whose question isn't running is told too: it
+    /// waits for an end.
     private func stopLineAuthor(key: String? = nil) {
         if let ask = lineAuthorAsk, key.map({ $0 == ask.key }) ?? true {
             lineAuthorAsk = nil
-            ask.cancellation.cancel()
+            ask.ticket.cancel()
             sendLineAuthor(key: ask.key, ["phase": "cancelled"])
         } else if let key {
             sendLineAuthor(key: key, ["phase": "cancelled"])
@@ -1872,7 +1880,10 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             if type == "lineAuthorCost" {
                 prepareLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
             } else {
-                askLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
+                askLineAuthor(
+                    question, isBilledPerCall: body["billed"] as? Bool == true, key: key,
+                    spaceID: source.spaceID, stateDirectory: source.stateDirectory
+                )
             }
         case "lineAuthorStop":
             stopLineAuthor(key: body["key"] as? String)

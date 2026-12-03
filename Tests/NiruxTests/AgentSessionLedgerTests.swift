@@ -598,17 +598,27 @@ final class AgentSessionLedgerTests: XCTestCase {
     /// Asking a line's author forks the conversation where it wrote the
     /// line, from Claude's transcript, else from Nirux's copy put back under
     /// a Nirux-named folder for the run and removed after it.
+    @MainActor
     func testAskingTheAuthorPutsAGoneConversationBackForTheRunOnly() throws {
         let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
         try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
         try BranchReviewRepositoryTestCase.git(["init", "-q"], at: repo, environment: ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1"])
         let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
         let restored = home + "/.claude/projects/" + LineAuthor.restoredFolderName
-        // Says whether the conversation was there to resume.
+        // Starts as `starts` says, and answers whether the conversation was
+        // there to resume.
         let claude = stateDirectory.appendingPathComponent("claude").path
+        let firstEvent = stateDirectory.appendingPathComponent("init")
+        func starts(tools: [String] = ["Glob", "Grep", "Read"], apiKeySource: String = "none") throws {
+            let event: [String: Any] = ["type": "system", "subtype": "init", "tools": tools, "mcp_servers": [], "apiKeySource": apiKeySource]
+            try (JSONSerialization.data(withJSONObject: event) + [0x0A]).write(to: firstEvent)
+        }
+        try starts()
         try Data("""
         #!/bin/sh
         [ "$1" = --help ] && { echo "--restricted --permission-prompts --max-budget-usd"; exit 0; }
+        cat "\(firstEvent.path)"
+        [ -f "\(stateDirectory.path)/slow" ] && { echo $$ > "\(stateDirectory.path)/slow.pid"; exec sleep 30; }
         found=$(ls "$HOME"/.claude/projects/*/"$3".jsonl 2>/dev/null | wc -l | tr -d ' ')
         case "$found" in 1) [ -f "\(restored)/$3.jsonl" ] && found=restored || found=claude ;; esac
         printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.01}' "$found"
@@ -629,9 +639,9 @@ final class AgentSessionLedgerTests: XCTestCase {
         let question = LineAuthor.Question(
             sessionID: sessionID, messageID: "w1", file: repo + "/Backoff.swift", line: 3, text: "let cap = 30.0", question: "Why 30?"
         )
-        func ask(cancellation: BoundedProcess.Cancellation = BoundedProcess.Cancellation()) -> LineAuthor.Answer {
+        func ask(isBilledPerCall: Bool = false, cancellation: BoundedProcess.Cancellation = BoundedProcess.Cancellation()) -> LineAuthor.Answer {
             LineAuthor.ask(
-                question, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: cancellation,
+                question, isBilledPerCall: isBilledPerCall, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: cancellation,
                 home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
             )
         }
@@ -641,10 +651,42 @@ final class AgentSessionLedgerTests: XCTestCase {
         try Data("left".utf8).write(to: URL(fileURLWithPath: restored + "/\(sessionID).jsonl"))
         XCTAssertEqual(ask(), .answered("restored", costUSD: 0.01))
         XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "removed after the run")
+        // A link there could lead to a real project's transcripts.
+        let project = home + "/.claude/projects/-elsewhere"
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: URL(fileURLWithPath: project + "/\(UUID().uuidString.lowercased()).jsonl"))
+        try FileManager.default.createSymbolicLink(atPath: restored, withDestinationPath: project)
+        XCTAssertEqual(ask(), .failed("Nirux can’t ask: \(restored) isn’t a folder of yours, and Nirux leaves it alone."))
+        LineAuthor.removeRestored(restored)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project).count, 1, "neither swept nor written through")
+        try FileManager.default.removeItem(atPath: restored)
+        // Quitting stops it and waits for its cleanup (applicationWillTerminate).
+        let slow = stateDirectory.appendingPathComponent("slow").path
+        try Data().write(to: URL(fileURLWithPath: slow))
+        let queue = ExplainQueue()
+        let state: URL = stateDirectory
+        queue.submit({ cancellation in
+            LineAuthor.ask(
+                question, isBilledPerCall: false, spaceID: "space-1", stateDirectory: state, cancellation: cancellation,
+                home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
+            )
+        }, completion: { _ in })
+        waitUntil("claude asked") { FileManager.default.fileExists(atPath: slow + ".pid") }
+        let pid = try XCTUnwrap(Int32(String(contentsOfFile: slow + ".pid", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        queue.cancelAll(waitingUpTo: 2)
+        XCTAssertNotEqual(kill(pid, 0), 0, "claude stopped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "its copy removed")
+        try FileManager.default.removeItem(atPath: slow)
         let kept = home + "/.claude/projects/-repo"
         try FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
         try FileManager.default.copyItem(atPath: transcript.path, toPath: kept + "/\(sessionID).jsonl")
         XCTAssertEqual(ask(), .answered("claude", costUSD: 0.01), "Claude's own, never a second one")
+        // Its first event is checked as Explain's.
+        try starts(tools: ["Bash", "Glob", "Grep", "Read"])
+        XCTAssertEqual(ask(), .failed("Nirux stopped claude: it started with other tools: Bash."))
+        try starts(apiKeySource: "ANTHROPIC_API_KEY")
+        XCTAssertEqual(ask(), .failed("Nirux stopped claude: it would use an API key (ANTHROPIC_API_KEY) instead of your Claude subscription."))
+        XCTAssertEqual(ask(isBilledPerCall: true), .answered("claude", costUSD: 0.01), "the account the card named")
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000)
             .starts(with: ["-p", "--resume", sessionID, "--resume-session-at", "w1", "--fork-session", "--tools", "Read,Grep,Glob"]))
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000).contains("claude-haiku-5-5[1m]"))
@@ -653,8 +695,87 @@ final class AgentSessionLedgerTests: XCTestCase {
         let stopped = BoundedProcess.Cancellation()
         stopped.cancel()
         XCTAssertEqual(ask(cancellation: stopped), .cancelled, "Stop during the conversation's read")
-        let verbose = #"[{"type":"system"},{"type":"result","subtype":"success","is_error":false,"result":"Because.","total_cost_usd":0.5}]"#
-        XCTAssertEqual(LineAuthor.answer(output: Data(verbose.utf8), error: Data()), .answered("Because.", costUSD: 0.5))
+        // With extra usage on, a rejected limit goes on, billed.
+        let success = #"{"type":"result","subtype":"success","is_error":false,"result":"Because.","total_cost_usd":0.5}"#
+        let result = try JSONDecoder().decode(JSONValue.self, from: Data(success.utf8)).objectValue
+        XCTAssertEqual(LineAuthor.answer(result: result, usageLimited: true, error: Data()), .answered("Because.", costUSD: 0.5))
+    }
+
+    /// Once the card says what asking sends, the keyboard is on Cancel: a
+    /// second Return can't ask before it is read. Only a click on Ask, or
+    /// Return on Ask once tabbed to, asks.
+    @MainActor
+    func testTheCostOfAskingLeavesTheKeyboardOffAsk() throws {
+        try UIFlowHarness.run { harness in
+            let code = harness.repo + "/Backoff.swift"
+            try "let cap = 30.0\n".write(toFile: code, atomically: true, encoding: .utf8)
+            let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
+            harness.shell.openInEditorColumn(path: code)
+            let editor = try XCTUnwrap(workspace.front?.editorColumn)
+            // The card is the test's: no marks read, and the cost step's own
+            // answer ("can't ask") comes after the cost and is set aside.
+            editor.lineCardsSource = { nil }
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            let moment = #"{"task":"Token","time":1,"quote":"Capping it.","quoteIsThinking":false,"sessionID":"s","messageID":"m"}"#
+            let path = String(decoding: try JSONSerialization.data(withJSONObject: [code]), as: UTF8.self)
+            UIFlowHarness.run("""
+            var main = monaco.editor.getEditors().find(function (e) { return e.getContainerDomNode().id === "editor"; });
+            var path = \(path)[0];
+            niruxBridge.handle({ type: "lineMarks", path: path, lines: [{ line: 1, text: "let cap = 30.0" }] });
+            main.setPosition({ lineNumber: 1, column: 1 });
+            main.getAction("nirux.whyThisLine").run();
+            niruxBridge.handle({ type: "lineCards", path: path, requestID: 1, cards: {
+              moments: [\(moment)], lines: [{ line: 1, text: "let cap = 30.0", moment: 0, turns: 1 }] } });
+            main.render();
+            var input = document.querySelector(".nirux-line-card-input");
+            input.focus();
+            input.value = "Why 30?";
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            niruxBridge.handle({ type: "lineAuthor", key: path + "\\nm\\nlet cap = 30.0", phase: "cost",
+              account: "claude.ai, Max", billed: false, budgetUSD: 3, tokens: 1000 });
+            """, in: webView)
+            UIFlowHarness.waitForAnswer(
+                "the keyboard on Cancel", to: "document.activeElement.textContent + ' of ' + "
+                    + "Array.from(document.querySelectorAll('.nirux-line-card-buttons button')).map(function (b) { return b.textContent; })",
+                in: webView
+            ) { $0 == "Cancel of Cancel,Ask" }
+            // Billed per call, the first request's price, and $3 not as a ceiling.
+            UIFlowHarness.run("""
+            var main = monaco.editor.getEditors().find(function (e) { return e.getContainerDomNode().id === "editor"; });
+            var path = \(path)[0];
+            document.activeElement.click();
+            main.render();
+            var input = document.querySelector(".nirux-line-card-input");
+            input.focus();
+            input.value = "Why 30?";
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            niruxBridge.handle({ type: "lineAuthor", key: path + "\\nm\\nlet cap = 30.0", phase: "cost",
+              account: "api_key", billed: true, budgetUSD: 3, tokens: 950000, firstRequestUSD: [4.75, 7.6] });
+            """, in: webView)
+            UIFlowHarness.waitForAnswer(
+                "the first request's price", to: "document.querySelector('.nirux-line-card-ask .nirux-line-card-note').textContent", in: webView
+            ) { $0.hasSuffix("as api_key. A copy of the agent answers: it can read the code, not change it, and isn’t saved. Billed per call: "
+                + "the first request alone, the whole conversation, costs about $4.75 to $7.60 at API prices; "
+                + "the answer stops after the request that passes $3.") }
+        }
+    }
+
+    /// `--max-budget-usd` is checked between requests: an account billed per
+    /// call is told what the first one, the whole conversation, costs, and
+    /// isn't asked when it alone may pass the budget.
+    func testAskingTheAuthorSaysWhatItsFirstRequestCosts() throws {
+        let opus = try XCTUnwrap(LineAuthor.firstRequestUSD(contextTokens: 950_000, model: "claude-opus-5-5"))
+        XCTAssertEqual(opus.lowerBound, 4.75, accuracy: 0.001, "written to the cache for 5 minutes")
+        XCTAssertEqual(opus.upperBound, 7.6, accuracy: 0.001, "for an hour")
+        XCTAssertEqual(
+            LineAuthor.refusal(contextTokens: 950_000, model: "claude-opus-5-5", isBilledPerCall: true),
+            "This account is billed per call: the first request alone, the whole conversation, would cost up to $7.60 "
+                + "at API prices, past the $3 an answer may spend."
+        )
+        XCTAssertNil(LineAuthor.refusal(contextTokens: 950_000, model: "claude-opus-5-5", isBilledPerCall: false), "a plan's usage")
+        XCTAssertNil(LineAuthor.refusal(contextTokens: 300_000, model: "claude-opus-5-5", isBilledPerCall: true), "up to $2.40")
+        XCTAssertNotNil(LineAuthor.refusal(contextTokens: 300_000, model: "claude-fable-5-2", isBilledPerCall: true), "up to $4.80")
+        XCTAssertNotNil(LineAuthor.refusal(contextTokens: nil, model: "claude-opus-5-5", isBilledPerCall: true), "no price, no ask")
     }
 
     // MARK: - Context from the workspace

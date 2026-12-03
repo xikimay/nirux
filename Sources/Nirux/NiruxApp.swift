@@ -210,6 +210,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         setupStatusBarNotices()
         // Copies of a branch an Explain run left when Nirux quit or crashed.
         BranchReview.ExplainCopy.sweepInBackground()
+        // What an Ask the author cut by a crash left under ~/.claude; in
+        // line with the runs, so never while one runs.
+        ExplainQueue.shared.submit({ _ in LineAuthor.removeRestored() }, completion: { _ in })
         // Telegram Remote Access is gone: so is its bot token (Keychain).
         LegacyTelegramToken.removeAtLaunch()
 

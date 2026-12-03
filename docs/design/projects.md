@@ -811,35 +811,48 @@ quotes, or shows nothing.
   sessions of one commit goes to the one that wrote more of it; a failed
   script credited for a line it never reached; a sed or Python edit's old
   text counted as written.
-- **Asking the author** (`LineAuthor`, `MomentContext`): the card's field,
-  shown once its moment is read, takes a question; nothing runs before the
-  user confirms what it sends. The confirmation names the account claude runs
-  on and the context: the moment's reply's input, cache and output tokens,
-  read from the conversation. Then `claude -p --resume <session>
-  --resume-session-at <that reply> --fork-session` in the repository's top,
-  with the question on stdin: the moment's model (`[1m]` past 200,000 tokens,
-  the moment's request and its reply: only a 1M context gets there, and a
-  model without one refuses `[1m]`), `Read`, `Grep` and `Glob` only, confined
-  like Branch Review's Explain (no hooks, MCP, slash commands, instruction
-  files or saved session), 6 minutes, and `--max-budget-usd 3`, checked
-  between requests: the first, the whole conversation, can pass it. The reply
-  that wrote the line ends in that write, whose result the fork never sees:
-  the prompt says it went through, or the agent answers that its write failed;
-  it also says where the copy runs now and the file's path there, as the
-  agent's own checkout may be gone or on another branch. One run at a time in
-  the app: Stop, another question in the same editor or closing it ends the
-  one running, and the card says so at once; another editor's waits for it. A
-  card's question is its file's, its moment's and its text's. Each card keeps
-  its question, answer and unsent text until the editor closes, through a
-  reload; Cancel puts back what was there. Nothing is saved. claude's verbose
-  output (on in the user's settings) is read too.
-- **A conversation Claude deleted:** `--resume` only reads Claude's own
-  folder, so Nirux's copy is written to
-  `<config dir>/projects/-nirux-why-this-line/<session>.jsonl` (0600, its
-  folder 0700) for the run and removed with its folder after it, or before
-  the next run when Nirux quit during one; never while Claude holds a
-  transcript of that id, as two stop `--resume`. A session run under
-  another `CLAUDE_CONFIG_DIR` than Nirux's can be asked about once Nirux
+- **Asking the author** (`LineAuthor`, `MomentContext`): the card's field, shown
+  once its moment is read, takes a question; nothing runs before the user
+  confirms what it sends. The confirmation names the account claude runs on and
+  the context: the moment's reply's input, cache and output tokens, read from
+  the conversation. On a plan, it says the whole conversation counts toward the
+  plan's usage. Billed per call, it says what the first request alone costs at
+  API prices, the whole conversation written to the cache for 5 minutes to an
+  hour (`TokenCounts`'s prices), and the question isn't asked when that may pass
+  the budget. Focus goes to Cancel, never to Ask: a second Return would send
+  before the cost is read. Then `claude -p --resume <session>
+  --resume-session-at <that reply> --fork-session` in the repository's top, with
+  the question on stdin: the moment's model (`[1m]` past 200,000 tokens, the
+  moment's request and its reply: only a 1M context gets there, and a model
+  without one refuses `[1m]`), `Read`, `Grep` and `Glob` only, confined like
+  Branch Review's Explain (no hooks, MCP, slash commands, instruction files or
+  saved session), 6 minutes, and `--max-budget-usd 3`, checked between requests:
+  the first, the whole conversation, can pass it. Its first event is checked as
+  Explain's (`ExplainStream`): another account than the card named, other tools
+  or an MCP server stop it before its first request; so does a stream silent 3
+  minutes. Checked on 2026-12-03 with Claude Code 2.1.335: a fork of a session
+  run with `acceptEdits` and `--add-dir` started in the `default` mode with no
+  added folder, and `--restricted` refused a Read there. It reads the checkout
+  as it is today, ignored files included, as the session could. The reply that
+  wrote the line ends in that write, whose result the fork never sees: the
+  prompt says it went through, or the agent answers that its write failed; it
+  also says where the copy runs now and the file's path there, as the agent's
+  own checkout may be gone or on another branch. One claude run at a time in the
+  app, Explain's included (`ExplainQueue`): Stop, another question in the same
+  editor or closing it ends the one running or waiting, and the card says so at
+  once; quitting stops it and waits up to 2 seconds for its cleanup. A card's
+  question is its file's, its moment's and its text's. Each card keeps its
+  question, answer and unsent text until the editor closes, through a reload;
+  Cancel puts back what was there. Nothing is saved.
+- **A conversation Claude deleted:** `--resume` only reads Claude's own folder,
+  so Nirux's copy is written to `<config
+  dir>/projects/-nirux-why-this-line/<session>.jsonl` (0600, its folder 0700)
+  for the run and removed with its folder after it, or before the next run and
+  at launch when a quit or a crash cut one; never while Claude holds a
+  transcript of that id, as two stop `--resume`. Only a real directory of this
+  account's at that path is written or swept: anything else (a link to a
+  project's folder) is left alone, and the question isn't asked. A session run
+  under another `CLAUDE_CONFIG_DIR` than Nirux's can be asked about once Nirux
   has kept its copy.
 
 ### Resuming a session whose worktree is gone

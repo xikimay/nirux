@@ -1617,16 +1617,21 @@
         line("nirux-line-card-note", "Reading the conversation…");
         return box;
       case "cost":
-        var size = ask.cost.tokens ? " (about " + ask.cost.tokens.toLocaleString() + " tokens)" : "";
+        var cost = ask.cost;
+        var size = cost.tokens ? " (about " + cost.tokens.toLocaleString() + " tokens)" : "";
+        var first = cost.firstRequestUSD || [0, 0];
         line("nirux-line-card-note", "Asking sends this conversation, up to the moment it wrote this line" + size
-          + ", and your question to Claude, as " + ask.cost.account + ". A copy of the agent answers: it can read the code, "
-          + "not change it, and isn’t saved." + (ask.cost.billed ? " Billed per call; it stops once it passes $3 at API prices." : ""));
+          + ", and your question to Claude, as " + cost.account + ". A copy of the agent answers: it can read the code, "
+          + "not change it, and isn’t saved. " + (cost.billed
+            ? "Billed per call: the first request alone, the whole conversation, costs about $" + first[0].toFixed(2)
+              + " to $" + first[1].toFixed(2) + " at API prices; the answer stops after the request that passes $" + cost.budgetUSD + "."
+            : "The whole conversation counts toward your plan’s usage limits."));
         box.appendChild(buttons);
+        button("Cancel", function () { setLineAuthor(card, ask.before); }).className = "nirux-line-card-cancel";
         button("Ask", function () {
           setLineAuthor(card, { phase: "asking", question: ask.question });
-          postToSwift(lineAuthorRequest(card, "lineAuthorAsk", ask.question));
+          postToSwift(Object.assign(lineAuthorRequest(card, "lineAuthorAsk", ask.question), { billed: cost.billed }));
         }).className = "nirux-line-card-primary";
-        button("Cancel", function () { setLineAuthor(card, ask.before); });
         return box;
       case "asking":
         line("nirux-line-card-note", "The agent is answering…");
@@ -1716,7 +1721,8 @@
   function focusLineCard(caret) {
     // A new zone shows at Monaco's next render: render now to focus in it.
     editor.render();
-    var next = document.querySelector(".nirux-line-card-primary") || document.querySelector(".nirux-line-card-input");
+    // Never Ask: a second Return would send before the cost is read.
+    var next = document.querySelector(".nirux-line-card-input, .nirux-line-card-cancel");
     if (!next) return;
     next.focus();
     if (caret && next.setSelectionRange) next.setSelectionRange(caret[0], caret[1]);

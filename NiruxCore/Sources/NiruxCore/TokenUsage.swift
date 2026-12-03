@@ -30,6 +30,9 @@ public struct TokenCounts: Hashable, Sendable {
         return price.input * (Double(input) + writes) + price.cacheRead * Double(cacheRead) + price.output * Double(output)
     }
 
+    /// US dollars of one `weighted` token: Opus 5.5's input price.
+    public static let usdPerWeightedToken = 4.0 / 1_000_000
+
     /// List prices of each family's current model (2026-11), per Opus 5.5
     /// input token ($4/M); other agents' models price as Opus.
     static func price(_ model: String?) -> (input: Double, output: Double, cacheRead: Double) {
