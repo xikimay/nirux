@@ -362,6 +362,9 @@ extension NiruxShellView {
         guard profiles.contains(where: { $0.id == panel.projectID }) else {
             return panel.showError("This space was deleted.")
         }
+        guard hasTeam(inSpace: panel.projectID) else {
+            return panel.showError("This space’s Lead and team are off: turn them on in Space Settings › Lead.")
+        }
         let loaded = BoardConfigStore(spaceID: panel.projectID)?.load()
         let holdsSettings = loaded.map { loaded in
             loaded.entries.contains { loaded.view(for: $0.slot).queueSettings == confirmation.settings }
@@ -393,8 +396,10 @@ extension NiruxShellView {
     func updateMergeQueueStatusBar() {
         let queues = sortedMergeQueues
         let running = queues.filter(\.isRunning)
-        // The last to end, so a newer stop never hides behind an older notice.
-        let ended = queues.filter { !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) }
+        // The last to end, so a newer stop never hides behind an older notice. None whose click would find no Board.
+        let ended = queues.filter {
+            !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) && hasTeam(inSpace: $0.projectID)
+        }
             .max { ($0.saved?.savedAt ?? .distantPast) < ($1.saved?.savedAt ?? .distantPast) }
         guard let shown = running.first ?? ended, let engine = shown.engine else {
             return statusBar.showQueue(nil)

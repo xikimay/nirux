@@ -33,7 +33,7 @@ extension UIFlowHarness {
     /// within `timeout` seconds.
     func callLeadTool(
         _ tool: String, _ arguments: [String: Any] = [:], from workspace: WorkspaceState, agentUUID: String,
-        timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line
+        timeout: TimeInterval = .gitWork, file: StaticString = #filePath, line: UInt = #line
     ) throws -> (text: String, isError: Bool) {
         let json = try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: arguments), encoding: .utf8))
         let request = LeadChannel.Request(
@@ -56,7 +56,7 @@ extension UIFlowHarness {
     }
 
     func callLeadTool(
-        _ tool: String, _ arguments: [String: Any] = [:], lead: Lead, timeout: TimeInterval = 30,
+        _ tool: String, _ arguments: [String: Any] = [:], lead: Lead, timeout: TimeInterval = .gitWork,
         file: StaticString = #filePath, line: UInt = #line
     ) throws -> (text: String, isError: Bool) {
         try callLeadTool(tool, arguments, from: lead.workspace, agentUUID: lead.agentUUID, timeout: timeout, file: file, line: line)

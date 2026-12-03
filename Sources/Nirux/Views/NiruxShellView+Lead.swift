@@ -27,10 +27,13 @@ extension NiruxShellView {
     /// started, the Board beside it unless the space shows its Board in
     /// another workspace (one Board per space). One Lead per space: a space
     /// that has one focuses it. `startsAgent` false: its column waits for
-    /// the caller's launch.
+    /// the caller's launch. Its space's team turns on.
     func startLead(spaceID: String, startsAgent: Bool = true) {
         guard Self.spaceCanHaveLead(spaceID), profiles.contains(where: { $0.id == spaceID }) else { return }
         if let lead = leadWorkspace(inSpace: spaceID) { return focusLead(lead) }
+        if !hasTeam(inSpace: spaceID) { changeSpaceDefaults(spaceID: spaceID) { $0.team = true } }
+        // A file it can't write keeps the team off: no Lead the menus would hide.
+        guard hasTeam(inSpace: spaceID) else { return }
         let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)
         addWorkspace(
             title: Self.leadTitle,
@@ -63,11 +66,11 @@ extension NiruxShellView {
     /// runs there, as Close Workspace does: nothing else closes it. The
     /// tasks it followed stay; their questions come to the user once their
     /// parent is gone.
-    func stopLead(spaceID: String) {
+    func stopLead(spaceID: String, then closed: @escaping @MainActor () -> Void = {}) {
         guard let lead = leadWorkspace(inSpace: spaceID),
               let index = workspaces.firstIndex(where: { $0 === lead })
         else { return }
-        requestCloseWorkspace(at: index, turningLeadOff: true)
+        requestCloseWorkspace(at: index, turningLeadOff: true, then: closed)
         refreshSpaceSettingsLead()
     }
 
@@ -257,7 +260,7 @@ extension NiruxShellView {
     /// ⌃⌘L: the active space's Lead, its agent focused; a space without
     /// one starts it.
     func focusOrStartLead() {
-        guard Self.spaceCanHaveLead(activeProfileID) else { return }
+        guard Self.spaceCanHaveLead(activeProfileID), hasTeam(inSpace: activeProfileID) else { return }
         if let lead = leadWorkspace(inSpace: activeProfileID) {
             focusLead(lead)
         } else {
@@ -279,6 +282,7 @@ extension NiruxShellView {
         return SpaceSettingsLeadPane.Model(
             spaceName: space.name,
             isGeneral: !Self.spaceCanHaveLead(space.id),
+            team: defaults?.defaults.hasTeam ?? true,
             hasLead: lead != nil,
             place: leadPlace(in: space, leadFolder: lead?.cwd),
             startsTasks: leadStartsTasksWithoutAsking(spaceID: space.id),

@@ -100,6 +100,7 @@ final class LeadSpaceToolsTests: XCTestCase {
             let platform = try XCTUnwrap(shell.profiles.first { $0.name == "Platform" })
             XCTAssertEqual(platform.colorHex, expectedNextColor)
             XCTAssertTrue(created.text.contains("space:\(platform.id)"), created.text)
+            XCTAssertFalse(SpaceDefaultsStore.defaults(forSpace: platform.id).hasTeam, "a new space starts without its team")
             XCTAssertEqual(shell.activeProfileID, lead.space, "must not yank active space")
             XCTAssertEqual(shell.activeWorkspace?.id, active.id, "must not yank active workspace")
 

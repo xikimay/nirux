@@ -123,15 +123,10 @@ enum LocalListeners {
     }
 
     private static func listeningPorts(of pid: pid_t) -> Set<Int> {
-        let bufferSize = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard bufferSize > 0 else { return [] }
-        let stride = MemoryLayout<proc_fdinfo>.stride
-        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bufferSize) / stride + 1)
-        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * stride))
-        guard filled > 0 else { return [] }
+        guard let fds = OpenFiles.descriptors(of: pid) else { return [] }
         var ports = Set<Int>()
         let socketInfoSize = Int32(MemoryLayout<socket_fdinfo>.size)
-        for fd in fds.prefix(Int(filled) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+        for fd in fds where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
             var info = socket_fdinfo()
             guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, socketInfoSize) == socketInfoSize,
                   info.psi.soi_kind == SOCKINFO_TCP,

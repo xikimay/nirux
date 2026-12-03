@@ -265,6 +265,46 @@ final class SpaceDefaultsTests: XCTestCase {
         XCTAssertFalse(SpaceDefaultsStore.unreadDefaults.dailyPassIsOn)
     }
 
+    /// "Lead and team": on wherever the file doesn't say, off only where it says false, and its Lead's switches with
+    /// it. A value Nirux can't read keeps today's look.
+    func testTheTeamSwitch() throws {
+        XCTAssertTrue(SpaceDefaults().hasTeam)
+        let off = SpaceDefaultsStore.decode(Data(#"{"team": false, "leadDailyPass": true, "dayPlan": true}"#.utf8))
+        XCTAssertEqual(off.status, .loaded)
+        XCTAssertFalse(off.defaults.hasTeam)
+        XCTAssertFalse(off.defaults.dailyPassIsOn)
+        XCTAssertFalse(off.defaults.plansTheDay)
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(off.defaults)) as? [String: Any]
+        XCTAssertEqual(written?["team"] as? Bool, false)
+        let unset = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SpaceDefaults())) as? [String: Any]
+        XCTAssertNil(unset?["team"])
+        let odd = SpaceDefaultsStore.decode(Data(#"{"team": "no"}"#.utf8))
+        XCTAssertEqual(odd.status, .readOnly(.unknownSettings(["team"])))
+        XCTAssertTrue(odd.defaults.hasTeam)
+        XCTAssertTrue(SpaceDefaultsStore.unreadDefaults.hasTeam)
+    }
+
+    /// The update: a state shaped like a real one (General and a space without defaults.json, a space whose file
+    /// holds what the user set) keeps every team on, and a save by this build writes no team into it.
+    func testEverySpaceOfAnUpdatedInstallKeepsItsTeam() throws {
+        let set = #"{"schemaVersion": 1, "agent": "claude", "codexLaunchMode": "bypass", "dayPlan": true, "leadStartsMergeQueue": true}"#
+        let main = try store("29F2816F-3784-4DD8-BA1E-34280C9D508A")
+        try FileManager.default.createDirectory(at: main.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(set.utf8).write(to: main.fileURL)
+        for space in [WorkspaceProfile.defaultID, "00572C64-58A7-4852-B5BC-E17A66D19788", main.spaceID] {
+            XCTAssertTrue(SpaceDefaultsStore.defaults(forSpace: space, stateDirectory: stateDirectory).hasTeam, space)
+        }
+        let loaded = main.load()
+        XCTAssertEqual(loaded.status, .loaded)
+        XCTAssertTrue(loaded.defaults.plansTheDay)
+        XCTAssertTrue(loaded.defaults.leadCanStartMergeQueue)
+        var changed = loaded.defaults
+        changed.leadDailyPassHour = 8
+        _ = try main.save(changed, replacing: loaded).get()
+        XCTAssertFalse(try String(contentsOf: main.fileURL, encoding: .utf8).contains("team"))
+        XCTAssertTrue(main.load().defaults.hasTeam)
+    }
+
     /// A Lead's results are grouped unless the file says; a file Nirux can't
     /// read sends each at once.
     func testTheGroupResultsSetting() throws {

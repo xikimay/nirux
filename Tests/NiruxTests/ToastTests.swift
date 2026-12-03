@@ -22,7 +22,7 @@ final class ToastTests: XCTestCase {
             XCTAssertTrue(shell.toast === toast, "one toast at a time")
             XCTAssertEqual(toast.message, "Second")
             XCTAssertEqual(toast.tone, .error)
-            harness.waitUntil("the toast to go away", timeout: 5) { shell.toast == nil }
+            harness.waitUntil("the toast to go away") { shell.toast == nil }
             XCTAssertNil(toast.superview)
         }
     }
@@ -41,13 +41,11 @@ final class ToastTests: XCTestCase {
             shell.toastShownAt -= NiruxShellView.toastInputGrace + 0.01
             shell.dismissToastOnInput()
             XCTAssertEqual(toast.alphaValue, 0)
-            // Typing on, faster than the fade; ends as soon as it's gone.
-            let typingEnds = Date().addingTimeInterval(2)
-            while Date() < typingEnds, shell.toast != nil {
+            // A key at each look, faster than the fade.
+            harness.waitUntil("gone while the keys kept coming") {
                 shell.dismissToastOnInput()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                return shell.toast == nil
             }
-            XCTAssertNil(shell.toast, "gone while the keys kept coming")
         }
     }
 

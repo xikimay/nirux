@@ -113,6 +113,11 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertNil(NiruxShellView.taskSwitchRefusal(current: .claude, choice: .claude, awaitingResume: false, freshStart: true))
         XCTAssertNil(NiruxShellView.taskSwitchRefusal(current: .claude, choice: .claude, awaitingResume: true, freshStart: false))
         XCTAssertNil(NiruxShellView.taskSwitchRefusal(current: .codex, choice: .claude, awaitingResume: false, freshStart: false))
+        XCTAssertEqual(
+            NiruxShellView.taskSwitchRefusal(current: .claude, choice: .grok, awaitingResume: false, freshStart: false, readOnly: true),
+            "This task only reads, and \(CodingAgent.grok.rawValue) has no read-only mode. Choose another CLI."
+        )
+        XCTAssertNil(NiruxShellView.taskSwitchRefusal(current: .claude, choice: .codex, awaitingResume: false, freshStart: false, readOnly: true))
     }
 
     /// Cold, heavy, its own session, allowed by its space, holding nothing:
