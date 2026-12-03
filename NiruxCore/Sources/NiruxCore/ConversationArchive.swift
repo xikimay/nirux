@@ -57,8 +57,9 @@ public struct ConversationArchive: Sendable {
     public func read<Parser: TranscriptLineParser>(sessionID: String, transcriptPath: String?, into parser: Parser) -> Parser? {
         let source = transcriptPath.flatMap(FileState.init(path:))
         if let url = copyURL(sessionID: sessionID), let copy = FileState(path: url.path),
-           source == nil || copy.modified.seconds == source?.modified.seconds {
-            return read(sessionID: sessionID, into: parser)
+           source == nil || copy.modified.seconds == source?.modified.seconds,
+           let parsed = read(sessionID: sessionID, into: parser) {
+            return parsed
         }
         guard let transcriptPath, source != nil else { return nil }
         var reader = TranscriptLineReader(path: transcriptPath, parser: parser, maxLineBytes: Self.maxLineBytes)

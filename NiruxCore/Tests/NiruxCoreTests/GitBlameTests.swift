@@ -29,4 +29,12 @@ struct GitBlameTests {
             .init(number: 4, commit: zero, path: path, authored: nil, committed: nil, pullRequest: nil, text: "let unsaved = true")
         ])
     }
+
+    @Test func aFileGitDoesNotTrackIsAllLinesNotCommitted() {
+        let zero = String(repeating: "0", count: 40)
+        #expect(GitBlame.notCommitted("let a = 1\r\nlet b = 2", path: "New.swift") == [
+            .init(number: 1, commit: zero, path: "New.swift", authored: nil, committed: nil, pullRequest: nil, text: "let a = 1"),
+            .init(number: 2, commit: zero, path: "New.swift", authored: nil, committed: nil, pullRequest: nil, text: "let b = 2")
+        ])
+    }
 }

@@ -66,7 +66,12 @@ enum WhyThisLine {
         let top: String
         let mainCheckout: String?
 
-        static func resolved(_ path: String) -> String { (path as NSString).resolvingSymlinksInPath }
+        /// As `git rev-parse` does (`realpath`): `/tmp` is `/private/tmp`.
+        static func resolved(_ path: String) -> String {
+            guard let real = realpath(path, nil) else { return path }
+            defer { free(real) }
+            return String(cString: real)
+        }
 
         func isCheckout(of record: AgentSessionRecord) -> Bool {
             record.checkout.map { Self.resolved($0.worktreeRoot) == top } ?? false
@@ -83,21 +88,19 @@ enum WhyThisLine {
     /// Runs git and reads conversations: call it off the main thread.
     static func cards(file: String, spaceID: String, stateDirectory: URL, now: Date) -> Cards {
         let folder = (file as NSString).deletingLastPathComponent
-        guard let repository = repository(of: folder),
-              let porcelain = git(["blame", "--porcelain", "--", file], in: repository.top, maxBytes: 16 << 20)
-        else { return Cards() }
+        guard let repository = repository(of: folder) else { return Cards() }
         let records = HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory)
             .filter { $0.hasConversation && repository.holds($0) }
-        let blamed = GitBlame.parse(porcelain: porcelain)
-        guard !records.isEmpty, !blamed.isEmpty else { return Cards() }
+        guard !records.isEmpty, let blamed = blame(file, in: repository), !blamed.isEmpty else { return Cards() }
         // As the agents named them, and as git does.
         let tops = [repository.top] + records.compactMap { $0.checkout?.worktreeRoot }
             + records.compactMap(\.cwd).filter { Repository.resolved($0) == repository.top }
         let roots = Array(Set(tops + tops.map(Repository.resolved))).sorted()
 
+        let commits = Dictionary(grouping: blamed, by: \.commit)
         var candidates: [String: [AgentSessionRecord]] = [:]
         var targets: [String: [LineMomentSearch.Target]] = [:]
-        for (commit, lines) in Dictionary(grouping: blamed, by: \.commit) {
+        for (commit, lines) in commits {
             let sessions = sessions(around: lines[0].authored, records, in: repository, now: now)
             candidates[commit] = sessions
             for session in sessions {
@@ -106,19 +109,32 @@ enum WhyThisLine {
                 }
             }
         }
+        // Each commit's likeliest session, the commits with the most lines
+        // first, then each one's next.
+        let order = commits.keys.sorted { (commits[$0]?.count ?? 0, $1) > (commits[$1]?.count ?? 0, $0) }
+        var chosen: [String] = []
+        for rank in 0..<sessionsAtWork {
+            for commit in order {
+                guard let sessions = candidates[commit], rank < sessions.count, chosen.count < maxConversations,
+                      !chosen.contains(sessions[rank].sessionID)
+                else { continue }
+                chosen.append(sessions[rank].sessionID)
+            }
+        }
         let archive = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)
         var searches: [String: LineMomentSearch] = [:]
-        for (sessionID, lines) in targets.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }).prefix(maxConversations) {
+        for sessionID in chosen {
             let record = records.first { $0.sessionID == sessionID }
-            let search = LineMomentSearch(targets: lines, roots: roots)
+            let search = LineMomentSearch(targets: targets[sessionID] ?? [], roots: roots)
             searches[sessionID] = archive?.read(sessionID: sessionID, transcriptPath: record?.transcriptPath, into: search)
         }
+        let foundBySession = searches.mapValues(\.found)
 
         var cards = Cards()
         var indexes: [Moment: Int] = [:]
         for line in blamed {
             let found = (candidates[line.commit] ?? []).compactMap { record in
-                searches[record.sessionID].flatMap { search in search.found[line.number].map { (record, search, $0) } }
+                searches[record.sessionID].flatMap { search in foundBySession[record.sessionID]?[line.number].map { (record, search, $0) } }
             }
             // The last write before the commit was first made; one of an
             // amend's lines was written after.
@@ -175,6 +191,18 @@ enum WhyThisLine {
         if let known = record.pullRequest, known.number == pullRequest.number { return known.url }
         // `host/owner/name`
         return record.checkout?.repository.map { "https://\($0)/pull/\(pullRequest.number)" }
+    }
+
+    /// A file git doesn't track yet is all lines not committed.
+    private static func blame(_ file: String, in repository: Repository) -> [GitBlame.Line]? {
+        if let porcelain = git(["blame", "--porcelain", "--", file], in: repository.top, maxBytes: 16 << 20) {
+            return GitBlame.parse(porcelain: porcelain)
+        }
+        guard git(["ls-files", "--error-unmatch", "--", file], in: repository.top, maxBytes: 64 << 10) == nil,
+              let text = try? String(contentsOfFile: file, encoding: .utf8)
+        else { return nil }
+        let path = Repository.resolved(file)
+        return GitBlame.notCommitted(text, path: path.hasPrefix(repository.top + "/") ? String(path.dropFirst(repository.top.count + 1)) : path)
     }
 
     static func repository(of folder: String) -> Repository? {

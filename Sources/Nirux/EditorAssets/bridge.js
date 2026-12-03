@@ -764,6 +764,9 @@
     var entry = models[path];
     if (!entry) return;
     if (entry.contentListener) entry.contentListener.dispose();
+    if (openLineCard && openLineCard.model === entry.model) closeLineCard();
+    if (lineCardAgain && lineCardAgain.model === entry.model) lineCardAgain = null;
+    if (lineCardHover.model === entry.model) hoverLineCard(0);
     entry.model.dispose();
     delete models[path];
     delete viewStates[path];
@@ -1461,7 +1464,7 @@
     zone.style.visibility = "";
     editor.changeViewZones(function (zones) {
       openLineCard = {
-        card: card, id: card.id, line: line, model: editor.getModel(), whole: whole,
+        card: card, id: card.id, line: line, model: editor.getModel(), whole: whole, width: layout.contentWidth,
         zone: zones.addZone({ afterLineNumber: line, heightInPx: height, domNode: zone })
       };
     });
@@ -1548,7 +1551,16 @@
     // theirs, before the page sends the front editor back.
     target.addCommand(monaco.KeyCode.Escape, closeLineCard, "niruxLineCardOpen && !suggestWidgetVisible && !findWidgetVisible"
       + " && !inlineSuggestionVisible && !parameterHintsVisible && !renameInputVisible && !codeActionMenuVisible"
-      + " && !inSnippetMode && !editorHasSelection && !editorHasMultipleSelections");
+      + " && !inSnippetMode && !editorHoverVisible && !referenceSearchVisible && !markersNavigationVisible"
+      + " && !editorHasSelection && !editorHasMultipleSelections");
+    // A card is as wide as the editor was: a resize lays it out again.
+    target.onDidLayoutChange(function (layout) {
+      var open = openLineCard;
+      if (!open || open.width === layout.contentWidth) return;
+      var range = open.model.getDecorationRange(open.id);
+      closeLineCard();
+      showLineCard(open.card, range ? range.startLineNumber : open.line, open.whole);
+    });
     window.addEventListener("keydown", function (event) {
       if (event.key !== "Escape" || event.isComposing || !openLineCard || target.hasWidgetFocus()
         || diffMode !== null || showsRendered()) return;
