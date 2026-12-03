@@ -21,6 +21,16 @@ struct ShellSideEffects {
     }
     var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
+    /// A repository's open issues assigned to the user (a stranger's issue
+    /// is no task to offer), as `gh issue list --json number,title` writes
+    /// them; nil without gh, signed out, or off GitHub.
+    var listOpenIssues: @Sendable (_ folder: String) -> Data? = { folder in
+        let call = GitHub.CLI.Call(
+            ["issue", "list", "--state", "open", "--assignee", "@me", "--limit", "2", "--json", "number,title"],
+            in: URL(fileURLWithPath: folder), timeout: 8, maxStandardOutputBytes: 64 * 1024
+        )
+        return try? GitHub.CLI.run(call).flatMap(\.result).get()
+    }
 
     /// Where an app is installed, nil when it isn't: the user's own editors.
     var applicationURL: @MainActor (_ bundleID: String) -> URL? = {

@@ -29,6 +29,15 @@ extension NiruxShellView {
             self?.openIsolatedTestBrowser()
         }
         let opening: [PaletteAction] = [openBrowser] + cloudPaletteActions() + [openTestBrowser]
+        let openBoard = !hasTeam(inSpace: activeProfileID) ? [] : [
+            PaletteAction(
+                icon: .symbol("tablecells"), title: "Open Board",
+                subtitle: "Branches, agents and pull requests of the current space",
+                shortcut: .board
+            ) { [weak self] in
+                self?.openProjectBoard()
+            }
+        ]
         return opening + importCookies + [
             PaletteAction(
                 icon: .symbol("terminal"), title: "New Terminal", subtitle: "Open a new terminal column",
@@ -49,14 +58,7 @@ extension NiruxShellView {
             ) { [weak self] in
                 self?.openEditorColumn()
             }
-        ] + [openInYourEditorAction()].compactMap { $0 } + [
-            PaletteAction(
-                icon: .symbol("tablecells"), title: "Open Board",
-                subtitle: "Branches, agents and pull requests of the current space",
-                shortcut: .board
-            ) { [weak self] in
-                self?.openProjectBoard()
-            },
+        ] + [openInYourEditorAction()].compactMap { $0 } + openBoard + [
             PaletteAction(
                 icon: .symbol(Theme.Symbol.branchReview), title: "Review Branch",
                 subtitle: "Read the current workspace’s branch on one page", shortcut: nil
@@ -138,6 +140,12 @@ extension NiruxShellView {
                 subtitle: "Every session of this space, to go back to or resume", shortcut: nil
             ) { [weak self] in
                 self?.showSessionHistory()
+            },
+            PaletteAction(
+                icon: .symbol("tray.and.arrow.down"), title: "Import Conversations…",
+                subtitle: "Bring back Claude and Codex conversations of the last 7 days as tasks", shortcut: nil
+            ) { [weak self] in
+                self?.showConversationImport()
             },
             PaletteAction(
                 icon: .symbol(Theme.Symbol.projectMemory), title: "Space Memory…",

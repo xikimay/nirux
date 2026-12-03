@@ -268,7 +268,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
             let prefix = "/bin/sh -e '\(script.path)' </dev/null"
 
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the worktree's workspace") { workspace(harness, "feat/setup") != nil }
+            harness.waitUntil("the worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/setup") != nil }
             XCTAssertEqual(workspace(harness, "feat/setup")?.profileID, space.id)
             let typed = try XCTUnwrap(harness.agentLaunches.last)
             // xctest isn't Nirux: no executable to report a failure with.
@@ -277,18 +277,18 @@ final class SpaceSettingsFlowTests: XCTestCase {
             // Asked again for that branch: the same worktree, where an agent
             // works now; the script doesn't run again.
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the reused worktree's workspace") {
+            harness.waitUntil("the reused worktree's workspace", timeout: .gitWork) {
                 shell.workspaces.filter { $0.title == "feat/setup" && !$0.isClosing }.count == 2
             }
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 
             shell.createWorktreeWorkspace(branch: "feat/bare", repoRoot: harness.repo, agent: nil)
-            harness.waitUntil("the second worktree's workspace") { workspace(harness, "feat/bare") != nil }
+            harness.waitUntil("the second worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/bare") != nil }
             XCTAssertEqual(harness.agentLaunches.last, prefix)
 
             let count = harness.agentLaunches.count
             shell.createWorktreeWorkspace(branch: "feat/outside", repoRoot: harness.repo, agent: .claude, startedOutsideNirux: true)
-            harness.waitUntil("the outside worktree's workspace") { workspace(harness, "feat/outside") != nil }
+            harness.waitUntil("the outside worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/outside") != nil }
             XCTAssertEqual(harness.agentLaunches.count, count + 1)
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 

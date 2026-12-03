@@ -563,6 +563,7 @@ What shipped differs from the proposal below in these ways:
 | Environment variables | A shell starts in the project | `makeTerminalEnvironment` |
 | Follow up on pull requests (`prFollowUp`: on unless false) | A task's pull request needs a round and its Claude sits idle | `PRFollowUp` ([pr-follow-up.md](pr-follow-up.md)) |
 | Tasks can manage spaces (`tasksManageSpaces`: on in General, off elsewhere) | A task's agent starts its Nirux MCP server, and at each space tool call | `SpaceToolCaller` ([spaces.md](spaces.md)) |
+| Lead and team (`team`: on unless false; false for a space made from now on) | A task's agent starts its Nirux MCP server (off: only the searches and their instructions), and at each task tool call (off: it answers that the team is off) | `NiruxMCPServer.Context.hasTeam` |
 | Post-worktree setup script | After a worktree workspace is created, before the agent starts | Typed before the agent command (see below) |
 | Pinned URLs | On demand | Project view and command palette; open as web columns |
 
@@ -990,6 +991,35 @@ the main thread:
   terminals leaves the sessions some. Picking a transcript's match resumes the
   session (Resume above), or goes to the column that runs it. The rows go when
   the panel closes.
+
+### Importing conversations from outside Nirux
+
+**Import Conversations…** (⌘P; later the first launch's "See what I found")
+lists the Claude Code and Codex conversations of the last 7 days that
+`FirstRunScan` reads from `~/.claude` and `~/.codex`, by repository, the
+ones without one last under "No Repository". Sessions the history has, or a
+column holds, are left out. The newest ready ones of the last two days are
+checked, six at most.
+
+Each checked conversation resumes as from ⌘P but in a new workspace of its
+own, in the folder it ran in (a package of a monorepo too); a removed
+worktree comes back from the branch the conversation started on, a folder
+gone from inside its repository resumes in the main checkout. The workspace
+goes to its repository's space, else the default space; when no space has
+the repository, one is born from it as the workspace opens (as ⌘N does), so
+a Resume stopped at its question leaves no empty space. The history records
+the conversation once its agent launches, the one record not made from a
+hook; a Resume cancelled or failed leaves it in the list. Nothing in
+`~/.claude` or `~/.codex` is written.
+
+A conversation can't be checked when its folder and repository are both
+gone, or while an agent holds it: resuming a conversation still open in
+another terminal forks it silently (`docs/design/outside-agents-probe.md`).
+Claude names the session each live `claude` runs in
+`~/.claude/sessions/<pid>.json`. A live `codex` holds its thread's rollout
+file open as long as it runs, idle or not (seen with `lsof` on Codex 0.171
+app-servers idle for 12 days), which libproc lists (`OpenFiles`); when a
+Codex's open files can't be read, every Codex conversation waits.
 
 ### Agent history search
 

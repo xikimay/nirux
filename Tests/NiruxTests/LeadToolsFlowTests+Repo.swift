@@ -122,9 +122,7 @@ extension LeadToolsFlowTests {
             XCTAssertTrue(harness.shell.workspaceStore.setAnchors([.folder(folder), repository], forProfile: lead.space))
             let named = try harness.callLeadTool(LeadTools.startTask, ["description": "Index the docs", "repo": "repo"], lead: lead)
             XCTAssertEqual(named.text, "2 anchors of this space are named repo: pass the path of the one you mean (\(folder), \(harness.repo)).")
-            let started = try harness.callLeadTool(
-                LeadTools.startTask, ["description": "Index the docs", "repo": harness.repo], lead: lead, timeout: 180
-            )
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Index the docs", "repo": harness.repo], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Index the docs" })
             XCTAssertFalse(task.isFolderTask, task.cwd)
