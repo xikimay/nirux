@@ -247,7 +247,7 @@ New flow, built on the guarded typing `tell` already uses
   the default anchor's main checkout, with the selected agent and the Board column (unless
   another workspace of the space shows the Board). One per space, never in
   General; it can't be moved, dragged, parked or sent to another space.
-  ⌃⌘L (Space › Lead, shown while there is one) focuses it, or starts it when the space has none: ⌘0
+  ⌃⌘L (Space › Lead, shown while there is one) focuses it, or starts it when the space has its team and no Lead: ⌘0
   stays the editor's font-size reset. Turning it off, or closing its
   workspace, closes it (asking first while an agent runs); the tasks it started
   then ask the user, as for any parent gone, and a new Lead doesn't take them

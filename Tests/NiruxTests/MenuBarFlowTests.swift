@@ -376,6 +376,9 @@ extension MenuBarFlowTests {
             XCTAssertEqual(task.focusedIndex, 1)
             try harness.withApp { harness.press("1", keyCode: 0x12, [.command]) }
             XCTAssertEqual(task.focusedIndex, 0, "⌘1 all the same")
+
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+            XCTAssertEqual(shown().first, "Board", "a Lead alone keeps its Board")
         }
     }
 

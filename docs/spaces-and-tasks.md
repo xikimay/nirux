@@ -136,7 +136,7 @@ You can search the list, filter it by scope and follow `[[links]]`. Return opens
 
 ## The Lead
 
-A space can have a Lead: a Claude Code session, pinned at the top of the sidebar, that starts tasks for you and follows them. Turn it on with **Start a Lead**, in New Space… or an empty space, or with the **Lead workspace** switch in Space Settings › Lead. `Ctrl+Cmd+L` goes to the Lead, or starts one when the space has none. The Space menu shows Lead and Restart Lead while the space has one. General can't have a Lead.
+A space can have a Lead: a Claude Code session, pinned at the top of the sidebar, that starts tasks for you and follows them. Turn it on with **Start a Lead** in New Space…, or in Space Settings › Lead: a new space starts with **Lead and team** off, so turn that on first, then the **Lead workspace** switch. Once the team is on, an empty space offers Start a Lead too, and `Ctrl+Cmd+L` goes to the Lead, or starts one when the space has none. The Space menu shows Lead and Restart Lead while the space has one. General can't have a Lead.
 
 The Lead and what serves it (the Board, the merge queue, the day plan and the daily pass) wait behind one switch per space, **Lead and team** in Space Settings › Lead. A new space starts with it off: none of them shows in the menus, the palette or the sidebar until you turn it on or start a Lead. Spaces made before the switch existed keep it on. Turning it off closes the Lead, after asking, and the space's Board, and waits while the space's merge queue runs. Agents already running keep the tools they started with; a day plan tool then answers that the plan is off.
 
