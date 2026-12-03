@@ -127,6 +127,8 @@ final class SidebarView: NSView {
             iconRail.boardButton.isSelected = navigation.boardShown
             iconRail.boardButton.isEnabled = navigation.boardAvailable
             iconRail.boardButton.toolTip = navigation.boardTip
+            iconRail.boardButton.isHidden = !navigation.hasBoard
+            iconRail.needsLayout = true
         }
     }
     /// Folded, the sidebar is this rail (see SidebarView+IconRail).

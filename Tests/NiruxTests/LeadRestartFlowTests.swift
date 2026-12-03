@@ -1257,6 +1257,7 @@ final class LeadRestartFlowTests: XCTestCase {
             shell.projectBoardClient = ProjectBoardFlowTests.FakeGitHub(openPullRequests: "[]", runs: "[]")
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
             let space = shell.workspaceStore.createProfile(named: "Solo", anchors: [repository], select: true).id
+            shell.setTeam(true, spaceID: space)
             let worker = AgentStandIn()
             defer { worker.remove() }
             let sessionID = UUID().uuidString
