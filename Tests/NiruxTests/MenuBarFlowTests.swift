@@ -417,6 +417,13 @@ extension MenuBarFlowTests {
             check(false, "turned off")
             shell.openProjectBoard()
             XCTAssertNil(shell.projectBoardLocation(projectID: space), "no Board opens without the team")
+
+            // Nor does one come with a workspace moved in.
+            let general = try XCTUnwrap(shell.workspaces.first { $0.profileID == WorkspaceProfile.defaultID })
+            general.addProjectBoardColumn(shell.makeProjectBoard(projectID: WorkspaceProfile.defaultID, offersSettings: false))
+            XCTAssertTrue(shell.workspaceStore.moveWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === general }), toProfile: space))
+            XCTAssertFalse(general.columns.contains { $0.projectBoard != nil })
+            XCTAssertNil(shell.projectBoardLocation(projectID: space))
         }
     }
 

@@ -102,8 +102,8 @@ extension NiruxShellView {
     }
 
     /// A Board shows its workspace's space. One whose workspace went to
-    /// another space shows that one, unless it has its Board already: then
-    /// it closes. Moved by the user, the space's own Board comes to the
+    /// another space shows that one, unless it has its Board already or no
+    /// team: then it closes. Moved by the user, the space's own Board comes to the
     /// front, with a toast; by a Lead's tool, or after a space deleted
     /// (from Space Settings, another space on screen), quietly. The store calls it, every way a
     /// workspace changes space (`WorkspaceStore.onWorkspacesChangedSpace`).
@@ -111,12 +111,18 @@ extension NiruxShellView {
         // The next sidebar pass draws the one shown.
         for moved in projectBoardLocations where moved.board.projectID != moved.workspace.profileID {
             let space = moved.workspace.profileID
+            let name = profiles.first { $0.id == space }?.name ?? "This space"
+            guard hasTeam(inSpace: space) else {
+                closeBoard(moved)
+                if change == .moved { showToast("\(name) has no Board: its Lead and team are off") }
+                continue
+            }
             // As the Boards are now: one moved before this one may have taken the space.
             if let existing = projectBoardLocation(projectID: space) {
                 closeBoard(moved)
                 guard change == .moved else { continue }
                 focusProjectBoard(existing)
-                showToast("\(profiles.first { $0.id == space }?.name ?? "This space") has its Board already")
+                showToast("\(name) has its Board already")
             } else {
                 // Moved by the user, as one opened there: it may ask for the space's settings.
                 moved.board.switchProject(to: space, offersSettings: change == .moved)
