@@ -140,9 +140,11 @@ A sheet titled "New in <space>":
   "Choose Repository…". **Agent** (the space's default) and **Template**
   popups.
 - **The space is born from the repository** (essentials plan, PR 4).
-  "Choose Repository…" picks a folder over the sheet. A repository another
-  space has takes the task there (the heading names that space; the
-  sheet's Lead and plan line stay behind). One no
+  "Choose Repository…" picks a folder over the sheet; a Lead's proposal
+  doesn't offer it. A repository another space holds, as routing finds it
+  (listed, or inside one of its folders), takes the task there: the heading
+  names that space, the Agent popup shows its default agent until the user
+  picks one, and the sheet's Lead and plan line stay behind. One no
   space has gets a space of its own, named after it, once the task is made:
   nothing is created before Start. From the second repository on (a space
   already has one), a **Space** popup next to it offers "New Space “<name>”"

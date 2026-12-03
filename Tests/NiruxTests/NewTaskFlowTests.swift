@@ -659,7 +659,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.profiles.first { $0.id == space.id }?.anchors.map(\.name), ["repo", "other"])
 
             // General's sheet: No Repository, as before; a repository
-            // another space has takes the task there.
+            // another space has takes the task there, with that space's
+            // agent until the user picks one.
+            shell.changeSpaceDefaults(spaceID: space.id) { $0.agent = .codex }
             shell.selectProfile(WorkspaceProfile.defaultID)
             sheet = try openSheet(harness)
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "No Repository")
@@ -668,6 +670,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "repo" }
             XCTAssertEqual(sheet.headingLabel.stringValue, "New in Repo")
             XCTAssertTrue(sheet.spacePopup.isHidden)
+            XCTAssertEqual(sheet.selectedAgent, .codex, "Repo's agent")
+            select(NewTaskPanel.noRepositoryTitle, in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.selectedAgent, .claude, "General's")
+            select("Claude Code", in: sheet.agentPopup)
+            select("repo", in: sheet.repositoryPopup)
+            XCTAssertEqual(sheet.selectedAgent, .claude, "the user's choice stays")
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.startButton.performClick(nil)
             harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Bump the parser" } }
@@ -701,6 +709,26 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(plain.cwd, harness.repo)
             XCTAssertEqual(plain.profileID, space.id)
             XCTAssertTrue(Persistence.load()?.settings?.startedTask == true, "even with repositories: a space that loses them doesn't ask")
+
+            // A repository inside a space's folder is that space's, as
+            // routing has it: none is born.
+            let acme = try makeRepository("clients/acme")
+            let clients = shell.workspaceStore.createProfile(
+                named: "Clients", anchors: [.folder(try XCTUnwrap((harness.root + "/clients").realPath))], select: false
+            )
+            picks.append(acme)
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            sheet = try openSheet(harness)
+            describe("Bill the acme hours", in: sheet)
+            select("Choose Repository…", in: sheet.repositoryPopup)
+            harness.waitUntil("the repository picked") { sheet.selectedRepository?.name == "acme" }
+            XCTAssertEqual(sheet.headingLabel.stringValue, "New in Clients")
+            XCTAssertTrue(sheet.spacePopup.isHidden)
+            harness.waitUntil("the repository's info") { sheet.info?.target != nil }
+            sheet.startButton.performClick(nil)
+            harness.waitUntil("the task's workspace") { shell.workspaces.contains { $0.title == "Bill the acme hours" } }
+            XCTAssertEqual(shell.workspaces.first { $0.title == "Bill the acme hours" }?.profileID, clients.id)
+            XCTAssertEqual(shell.profiles.count, 4)
         }
     }
 

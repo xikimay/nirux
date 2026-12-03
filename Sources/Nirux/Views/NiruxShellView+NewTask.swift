@@ -55,6 +55,8 @@ extension NiruxShellView {
             case nil: break
             }
             let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
+            // Its agent follows, as its templates do.
+            if let agent = self?.defaultTaskAgent(forSpace: infoSpaceID) { panel?.showDefaultAgent(agent) }
             Self.readNewTaskInfo(
                 spaceID: infoSpaceID, folder: repository?.folder, anchors: anchors, readsBoard: readsBoard,
                 stateDirectory: stateDirectory
@@ -192,7 +194,7 @@ extension NiruxShellView {
                         return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
                     }
                     let elsewhere: NewTaskPanel.Elsewhere?
-                    if let owner = self.workspaceStore.profile(anchoring: key) {
+                    if let owner = self.spaceHolding(anchor) {
                         elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
                     } else if self.projectStore.availability == .writable {
                         let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
@@ -221,14 +223,22 @@ extension NiruxShellView {
         return placed
     }
 
+    /// The space that holds `anchor`'s repository as routing finds it: one
+    /// listing it, or a folder around its checkout (see
+    /// `SpaceRouting.anchoringSpace`).
+    func spaceHolding(_ anchor: SpaceAnchor) -> WorkspaceProfile? {
+        guard case .gitRepository(let commonDir) = anchor.kind, let folder = anchor.folder else { return nil }
+        let identity = FolderIdentity(path: folder, commonDir: commonDir, topLevel: folder)
+        return SpaceRouting.anchoringSpace(of: identity, in: profiles).flatMap { id in profiles.first { $0.id == id } }
+    }
+
     /// The space of a repository the sheet picked that no space had, once
     /// its task is made or its shell opens: the one that took it meanwhile,
     /// the one it joins, else the space born from it (an empty one of that
     /// name, as New Space… reuses). Nil, said, when anchors can't change.
     func placeNewRepository(_ new: NewTask.NewRepository) -> String? {
-        guard let key = new.anchor.key else { return nil }
-        if let owner = workspaceStore.profile(anchoring: key) { return owner.id }
-        guard canChangeAnchors() else { return nil }
+        if let owner = spaceHolding(new.anchor) { return owner.id }
+        guard new.anchor.key != nil, canChangeAnchors() else { return nil }
         let spaceID: String
         if let joining = new.joining, workspaceStore.addAnchor(new.anchor, toProfile: joining) {
             spaceID = joining

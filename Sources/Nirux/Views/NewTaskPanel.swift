@@ -138,6 +138,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// this project" for a repository, then what the shell read in it.
     private(set) var suggestions: [TaskSuggestion] = []
     private(set) var suggestionButtons: [NSButton] = []
+    /// The user or a proposal picked the agent: the destination space's
+    /// default no longer replaces it.
+    private var choseAgent = false
     /// The repository they were read for: another space chosen for it
     /// reads nothing again.
     private var suggestionsKey: String?
@@ -504,6 +507,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         planLine = proposal.planLine
         descriptionView.string = proposal.sheetDescription
         if let selection = proposal.selection, let index = CodingAgent.launchable.firstIndex(of: selection.agent) {
+            choseAgent = true
             if selectedAgent != selection.agent {
                 agentPopup.selectItem(at: index)
                 reloadModels()
@@ -519,6 +523,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             branchIsEdited = true
         }
         self.proposedBy = proposedBy
+        // Its Lead hears about tasks in its own space only.
+        rebuildRepositoryPopup()
         updateForSubtask()
         hideError()
         refresh()
@@ -729,7 +735,17 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     /// The trust hint is Claude Code's.
     @objc func agentChanged(_ sender: Any?) {
+        choseAgent = true
         restoreReturnKey()
+        reloadModels()
+        refresh()
+    }
+
+    /// The default agent of the space the task opens in, unless the user or
+    /// a proposal picked one.
+    func showDefaultAgent(_ agent: CodingAgent) {
+        guard panel != nil, !choseAgent, agent != selectedAgent, let index = CodingAgent.launchable.firstIndex(of: agent) else { return }
+        agentPopup.selectItem(at: index)
         reloadModels()
         refresh()
     }
@@ -1150,10 +1166,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             }
             if !listed.isEmpty { menu.addItem(.separator()) }
             menu.addItem(none)
-            menu.addItem(.separator())
-            let choose = NSMenuItem(title: Self.chooseRepositoryTitle, action: nil, keyEquivalent: "")
-            choose.tag = Self.chooseRepositoryTag
-            menu.addItem(choose)
+            if proposedBy == nil {
+                menu.addItem(.separator())
+                let choose = NSMenuItem(title: Self.chooseRepositoryTitle, action: nil, keyEquivalent: "")
+                choose.tag = Self.chooseRepositoryTag
+                menu.addItem(choose)
+            }
         }
         selectRepositoryItem()
     }

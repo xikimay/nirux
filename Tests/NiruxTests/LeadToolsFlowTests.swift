@@ -2223,6 +2223,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(shell.workspaces.count, tasksBefore, "nothing starts by itself")
             XCTAssertEqual(sheet.startButton.keyEquivalent, "", "a stray Return doesn't start it")
             XCTAssertFalse(sheet.panel?.firstResponder === sheet.descriptionView, "nor do stray keys reach it")
+            XCTAssertFalse(sheet.repositoryPopup.itemTitles.contains(NewTaskPanel.chooseRepositoryTitle), "the Lead hears of its space's tasks only")
 
             // One sheet at a time: the next waits for this one to close. Its
             // title heads the description; the branch start_task would make
