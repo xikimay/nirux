@@ -455,6 +455,7 @@ extension NiruxShellView {
         if let location = projectBoardLocation(projectID: projectID) {
             return focusProjectBoard(location)
         }
+        guard hasTeam(inSpace: projectID) else { return showToast(noBoardWithoutTeam(spaceID: projectID)) }
         guard let workspace = projectWorkspaces(of: projectID).first(where: { !$0.isInactive })
             ?? projectWorkspaces(of: projectID).first
         else { return showToast("This space has no workspace to open its board in") }

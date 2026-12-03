@@ -458,6 +458,8 @@ extension MenuBarFlowTests {
             check(false, "turned off")
             shell.openProjectBoard()
             XCTAssertNil(shell.projectBoardLocation(projectID: space), "no Board opens without the team")
+            shell.showProjectBoard(projectID: space)
+            XCTAssertEqual(shell.toast?.message, shell.noBoardWithoutTeam(spaceID: space), "the queue notice's click says why")
 
             // Nor does one come with a workspace moved in.
             let general = try XCTUnwrap(shell.workspaces.first { $0.profileID == WorkspaceProfile.defaultID })
@@ -465,6 +467,16 @@ extension MenuBarFlowTests {
             XCTAssertTrue(shell.workspaceStore.moveWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === general }), toProfile: space))
             XCTAssertFalse(general.columns.contains { $0.projectBoard != nil })
             XCTAssertNil(shell.projectBoardLocation(projectID: space))
+
+            // A close another one already started calls back: the team goes off once the Lead is gone.
+            shell.setTeam(true, spaceID: space)
+            shell.startLead(spaceID: space)
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
+            let leadIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead })
+            shell.closeWorkspace(at: leadIndex, turningLeadOff: true)
+            var closed = false
+            shell.requestCloseWorkspace(at: leadIndex, turningLeadOff: true) { closed = true }
+            XCTAssertTrue(closed, "already closing counts as closed")
         }
     }
 

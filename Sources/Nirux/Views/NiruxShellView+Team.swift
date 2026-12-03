@@ -8,7 +8,11 @@ extension NiruxShellView {
         SpaceDefaultsStore.defaults(forSpace: spaceID).hasTeam
     }
 
-    /// Space Settings › Lead, "Lead and team". Off waits for a running merge queue to be stopped, and closes the Lead
+    func noBoardWithoutTeam(spaceID: String) -> String {
+        "\(profiles.first { $0.id == spaceID }?.name ?? "This space") has no Board: its Lead and team are off"
+    }
+
+    /// Space Settings › Lead, "Lead and team". Off is refused while the space's merge queue runs, and closes the Lead
     /// first, asking as its own switch does: a close the user cancels keeps the team.
     func setTeam(_ on: Bool, spaceID: String) {
         if !on, keepsTeamForItsQueue(spaceID: spaceID) { return }
