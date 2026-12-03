@@ -629,9 +629,9 @@ final class AgentSessionLedgerTests: XCTestCase {
         let question = LineAuthor.Question(
             sessionID: sessionID, messageID: "w1", file: repo + "/Backoff.swift", line: 3, text: "let cap = 30.0", question: "Why 30?"
         )
-        func ask() -> LineAuthor.Answer {
+        func ask(cancellation: BoundedProcess.Cancellation = BoundedProcess.Cancellation()) -> LineAuthor.Answer {
             LineAuthor.ask(
-                question, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: BoundedProcess.Cancellation(),
+                question, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: cancellation,
                 home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
             )
         }
@@ -648,6 +648,11 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000)
             .starts(with: ["-p", "--resume", sessionID, "--resume-session-at", "w1", "--fork-session", "--tools", "Read,Grep,Glob"]))
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000).contains("claude-haiku-5-5[1m]"))
+        // Under 200,000 tokens it may have run without a 1M context.
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 190_000).contains("claude-haiku-5-5"))
+        let stopped = BoundedProcess.Cancellation()
+        stopped.cancel()
+        XCTAssertEqual(ask(cancellation: stopped), .cancelled, "Stop during the conversation's read")
         let verbose = #"[{"type":"system"},{"type":"result","subtype":"success","is_error":false,"result":"Because.","total_cost_usd":0.5}]"#
         XCTAssertEqual(LineAuthor.answer(output: Data(verbose.utf8), error: Data()), .answered("Because.", costUSD: 0.5))
     }

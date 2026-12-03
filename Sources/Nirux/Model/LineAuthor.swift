@@ -37,9 +37,9 @@ enum LineAuthor {
         case cancelled
     }
 
-    /// A conversation this long needs the model's 1M context: 200,000
-    /// tokens, less room for the write's result and the question.
-    static let longContext = 180_000
+    /// A conversation past a model's 200,000 tokens ran on its 1M context:
+    /// only then `[1m]`, which a model without one refuses.
+    static let longContext = 200_000
     static let timeout: TimeInterval = 6 * 60
     static let maxBudgetUSD = 3.0
     /// Where a conversation Claude deleted is put back for the fork, then
@@ -76,7 +76,9 @@ enum LineAuthor {
     ) -> Answer {
         guard let context = context(of: question, spaceID: spaceID, stateDirectory: stateDirectory, isCancelled: { cancellation.isCancelled }),
               let top = WhyThisLine.repository(of: (question.file as NSString).deletingLastPathComponent)?.top
-        else { return .failed("Nirux no longer has this conversation, or the file’s repository.") }
+        else {
+            return cancellation.isCancelled ? .cancelled : .failed("Nirux no longer has this conversation, or the file’s repository.")
+        }
         guard case .ready(let cli) = locate() else { return .failed("Nirux couldn’t find claude.") }
         let projects = (ProjectMemory.configDirectory(home: home, environment: environment) as NSString).appendingPathComponent("projects")
         // Also what a run cut by a quit left.

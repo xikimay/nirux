@@ -97,16 +97,16 @@ public struct ConversationArchive: Sendable {
     /// reads, 0600; false without a readable copy.
     public func restore(sessionID: String, to url: URL) -> Bool {
         do {
-            var restored = false
             try PrivateFileWrite.write(to: url) { handle in
                 var failure: Error?
-                restored = decompress(sessionID: sessionID) { chunk in
+                let isWhole = decompress(sessionID: sessionID, isCancelled: { failure != nil }) { chunk in
                     do { try handle.write(contentsOf: chunk) } catch { failure = error }
                 }
                 if let failure { throw failure }
+                // Only a whole copy replaces what is at `url`.
+                guard isWhole else { throw ReadShort() }
             }
-            if !restored { unlink(url.path) }
-            return restored
+            return true
         } catch {
             return false
         }

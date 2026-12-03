@@ -1403,7 +1403,7 @@
       if (kept[index].text !== again.text) continue;
       showLineCard(entry.lineCards[ids[index]], kept[index].line, again.whole);
       var active = document.activeElement;
-      if (again.focused && (!active || active === document.body)) focusLineCard();
+      if (again.focused && (!active || active === document.body)) focusLineCard(again.caret);
       return;
     }
   }
@@ -1449,7 +1449,7 @@
     var active = document.activeElement;
     lineCardAgain = {
       model: model, line: range ? range.startLineNumber : openLineCard.line, text: openLineCard.card.text, whole: openLineCard.whole,
-      focused: !!active && !!active.closest(".nirux-line-card-zone")
+      focused: !!active && !!active.closest(".nirux-line-card-zone"), caret: lineCardCaret(active)
     };
     closeLineCard();
   }
@@ -1631,7 +1631,7 @@
       case "asking":
         line("nirux-line-card-note", "The agent is answering…");
         box.appendChild(buttons);
-        button("Stop", function () { postToSwift({ type: "lineAuthorStop" }); });
+        button("Stop", function () { postToSwift({ type: "lineAuthorStop", key: key }); });
         return box;
       case "answer":
         line("nirux-line-card-answer", ask.answer);
@@ -1704,18 +1704,27 @@
     var range = open.model.getDecorationRange(open.id);
     var active = document.activeElement;
     var inCard = !active || active === document.body || !!active.closest(".nirux-line-card-zone");
+    var caret = lineCardCaret(active);
     closeLineCard();
     showLineCard(open.card, range ? range.startLineNumber : open.line, open.whole);
     // Focus stays where the user moved it while the card was read or the
     // agent answered.
-    if (inCard) focusLineCard();
+    if (inCard) focusLineCard(caret);
   }
 
-  function focusLineCard() {
+  // `caret`: [start, end] in the question being typed, kept through a redraw.
+  function focusLineCard(caret) {
     // A new zone shows at Monaco's next render: render now to focus in it.
     editor.render();
     var next = document.querySelector(".nirux-line-card-primary") || document.querySelector(".nirux-line-card-input");
-    if (next) next.focus();
+    if (!next) return;
+    next.focus();
+    if (caret && next.setSelectionRange) next.setSelectionRange(caret[0], caret[1]);
+  }
+
+  function lineCardCaret(element) {
+    return element && element.classList && element.classList.contains("nirux-line-card-input")
+      ? [element.selectionStart, element.selectionEnd] : null;
   }
 
   function bindLineCards(target) {

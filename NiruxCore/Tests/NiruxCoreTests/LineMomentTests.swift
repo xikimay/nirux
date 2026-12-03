@@ -280,5 +280,9 @@ struct LineMomentTests {
         #expect(try FileManager.default.attributesOfItem(atPath: transcript.path)[.posixPermissions] as? Int == 0o600)
         #expect(!archive.restore(sessionID: UUID().uuidString, to: space.appendingPathComponent("none.jsonl")))
         #expect(!FileManager.default.fileExists(atPath: space.appendingPathComponent("none.jsonl").path))
+        // A copy that can't be read whole leaves what was there.
+        try Data("kept".utf8).write(to: transcript)
+        #expect(!archive.restore(sessionID: UUID().uuidString, to: transcript))
+        #expect(try String(contentsOf: transcript, encoding: .utf8) == "kept")
     }
 }

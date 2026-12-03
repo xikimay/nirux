@@ -1433,13 +1433,17 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         }
     }
 
-    /// Says so at once, though a run waiting for another editor's only
-    /// ends once that one has.
-    private func stopLineAuthor() {
-        guard let ask = lineAuthorAsk else { return }
-        lineAuthorAsk = nil
-        ask.cancellation.cancel()
-        sendLineAuthor(key: ask.key, ["phase": "cancelled"])
+    /// Ends the run (`key`'s only, when given) and says so at once, though
+    /// a run waiting for another editor's only ends once that one has. A
+    /// card whose question isn't running is told too: it waits for an end.
+    private func stopLineAuthor(key: String? = nil) {
+        if let ask = lineAuthorAsk, key.map({ $0 == ask.key }) ?? true {
+            lineAuthorAsk = nil
+            ask.cancellation.cancel()
+            sendLineAuthor(key: ask.key, ["phase": "cancelled"])
+        } else if let key {
+            sendLineAuthor(key: key, ["phase": "cancelled"])
+        }
     }
 
     private func sendLineAuthor(key: String, _ payload: [String: Any]) {
@@ -1861,16 +1865,17 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             else { return }
             readLineCard(path: path, text: text, requestID: requestID, source: source)
         case "lineAuthorCost", "lineAuthorAsk":
-            guard let key = body["key"] as? String, let source = lineCardsSource(), let question = Self.lineAuthorQuestion(body),
-                  openPaths.contains(question.file)
-            else { return }
+            guard let key = body["key"] as? String else { return }
+            guard let source = lineCardsSource(), let question = Self.lineAuthorQuestion(body), openPaths.contains(question.file) else {
+                return sendLineAuthor(key: key, ["phase": "failed", "message": "Nirux can’t ask about this line from this editor now."])
+            }
             if type == "lineAuthorCost" {
                 prepareLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
             } else {
                 askLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
             }
         case "lineAuthorStop":
-            stopLineAuthor()
+            stopLineAuthor(key: body["key"] as? String)
         case "shownRangeMoved":
             guard let path = body["path"] as? String, let shown = shownRanges[path], shown.id == body["rangeID"] as? Int,
                   let start = body["start"] as? Int, let end = body["end"] as? Int, start <= end
