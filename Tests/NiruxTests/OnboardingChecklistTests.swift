@@ -24,7 +24,8 @@ final class OnboardingChecklistTests: XCTestCase {
     private func checklist(
         claude: Bool = true, codex: Bool = false, agy: Bool = false,
         skills: AgentSkillsStatus = .installed,
-        hooksClaude: Bool = true, hooksCodex: Bool = true, installsHooks: Bool = true
+        hooksClaude: Bool = true, hooksCodex: Bool = true, installsHooks: Bool = true, hooksWait: Bool = false,
+        tools: InstallTools = InstallTools()
     ) -> OnboardingChecklist {
         OnboardingChecklist(
             agents: AgentCLIAvailability(
@@ -33,7 +34,8 @@ final class OnboardingChecklistTests: XCTestCase {
                 agyPath: agy ? "/Users/me/.local/bin/agy" : nil
             ),
             skills: skills,
-            hooks: AgentHooksStatus(claude: hooksClaude, codex: hooksCodex, installsHooks: installsHooks)
+            hooks: AgentHooksStatus(claude: hooksClaude, codex: hooksCodex, installsHooks: installsHooks, waitsForFirstAgent: hooksWait),
+            tools: tools
         )
     }
 
@@ -152,17 +154,45 @@ final class OnboardingChecklistTests: XCTestCase {
 
     // MARK: - Rows
 
-    func testMissingAgentsOfferInstallCommandsAndRecheck() {
-        let row = checklist(claude: false, codex: false).agentRow
-        XCTAssertEqual(row.mark, .todo)
-        XCTAssertTrue(row.detail?.contains("close this if you already have it") == true)
-        XCTAssertEqual(row.controls, [
-            .copyCommand("curl -fsSL https://claude.ai/install.sh | bash"),
-            .copyCommand("brew install --cask codex"),
+    func testMissingAgentsOfferInstallsAndRecheck() {
+        let links: [OnboardingChecklistRow.Control] = [
             .link("Claude Code ↗", OnboardingChecklist.claudeProjectURL),
             .link("Codex ↗", OnboardingChecklist.codexProjectURL),
             .action("Check again", .checkAgain)
-        ])
+        ]
+        let row = checklist(claude: false, codex: false, tools: InstallTools(homebrew: true)).agentRow
+        XCTAssertEqual(row.mark, .todo)
+        XCTAssertTrue(row.detail?.contains("close this if you already have it") == true)
+        XCTAssertEqual(row.controls, [
+            .button("Install Claude Code", .install(.claude)), .button("Install Codex", .install(.codex))
+        ] + links)
+        XCTAssertEqual(
+            checklist(claude: false, codex: false).agentRow.controls, [.button("Install Claude Code", .install(.claude))] + links,
+            "Codex installs with Homebrew"
+        )
+    }
+
+    func testMissingCommandLineToolsAddAStep() {
+        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "Agent Skills installed", "Status hooks installed"])
+        let missing = checklist(tools: InstallTools(commandLineTools: false))
+        XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
+        XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))
+        XCTAssertFalse(missing.isComplete, "no \"You're all set\" over an open step")
+    }
+
+    func testInstallToolsAreReadFromTheFileSystem() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        func locate() -> InstallTools {
+            InstallTools.locate(home: root + "/home", path: root + "/bin", developerFolder: root + "/CommandLineTools")
+        }
+        XCTAssertEqual(locate(), InstallTools(commandLineTools: false, homebrew: false))
+        for file in ["/CommandLineTools/usr/bin/git", "/bin/brew"] {
+            let path = root + file
+            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(), attributes: [.posixPermissions: 0o755]))
+        }
+        XCTAssertEqual(locate(), InstallTools(commandLineTools: true, homebrew: true))
     }
 
     func testFoundAgentsNameWhatWasFound() {
@@ -212,6 +242,14 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(devBuild.title, "Status hooks off in this build")
         XCTAssertTrue(devBuild.detail?.contains("NIRUX_SKIP_HOOK_INSTALL") == true)
         XCTAssertEqual(devBuild.controls, [learnMore])
+
+        let waiting = checklist(hooksClaude: false, hooksCodex: false, hooksWait: true).hooksRow
+        XCTAssertEqual(waiting.mark, .off)
+        XCTAssertEqual(waiting.title, "Status hooks come with your first agent")
+        XCTAssertTrue(waiting.detail?.contains("~/.claude/settings.json") == true)
+        XCTAssertEqual(checklist(hooksClaude: false, hooksCodex: false, installsHooks: false, hooksWait: true).hooksRow.title,
+                       "Status hooks off in this build")
+        XCTAssertEqual(checklist(hooksWait: true).hooksRow.title, "Status hooks installed", "already there from before")
     }
 
     func testShortcutsUseAppVocabulary() {

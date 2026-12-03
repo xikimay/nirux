@@ -13,7 +13,11 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     var canaryObservers: [NSObjectProtocol] = []
     var shell: NiruxShellView? {
         // Its Settings window holds Nirux's panes too.
-        didSet { if let shell, shell !== oldValue { wireSettings(shell.settingsWindow) } }
+        didSet {
+            guard let shell, shell !== oldValue else { return }
+            wireSettings(shell.settingsWindow)
+            shell.turnOnTurnReading = { [weak self] in self?.setTurnReading(true) ?? false }
+        }
     }
     var updaterController: SPUStandardUpdaterController?
     /// A quit is the user's unless an update relaunches the app or the Mac
@@ -53,6 +57,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     weak var settingsExplainEffortPopup: NSPopUpButton?
     weak var settingsAlertOnlyWhenClaudeAsksCheckbox: NSButton?
     weak var settingsTurnStatusCheckbox: NSButton?
+    weak var settingsTurnReadingCheckbox: NSButton?
     weak var settingsCatchUpCheckbox: NSButton?
     weak var settingsTriageCIFailuresCheckbox: NSButton?
     weak var settingsWarnQuotaForecastCheckbox: NSButton?
@@ -227,7 +232,14 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // Agent lifecycle hooks: install into ~/.claude/settings.json and
         // ~/.codex/config.toml, then start routing events to columns. Must
         // run AFTER restoreState so queued events resolve to live columns.
-        installAgentHooks(reportingTo: shellView)
+        // A fresh install asks for both once they serve (PermissionsOnDemand):
+        // its hooks may come during the restore, with an agent it resumes.
+        if shellView.permissionsOnDemand?.hooksWait != true { shellView.writeAgentHooks() }
+        if shellView.permissionsOnDemand?.notificationsWait == true {
+            NiruxNotifier.shared.asksOnFirstNotification = { [weak shellView] in shellView?.notificationsAsked() }
+        } else {
+            NiruxNotifier.shared.requestAuthorization()
+        }
         // The app's shell only: whether the user is away is the app's.
         shellView.wireCatchUp()
         shellView.startDailyPassWatch()
@@ -311,13 +323,6 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         return NSRect(x: screen.origin.x + 50, y: screen.origin.y + 50,
                       width: screen.width - 100, height: screen.height - 100)
-    }
-
-    /// The Getting Started checklist refreshes after the install, so it
-    /// reports the hooks as written.
-    private func installAgentHooks(reportingTo shellView: NiruxShellView) {
-        AgentHookInstaller.installAll(claudeStatusLine: Self.savedClaudeStatusLineOption())
-        shellView.refreshOnboardingChecklist()
     }
 
     /// Brings the installed copies of Nirux's skills that Nirux wrote up to

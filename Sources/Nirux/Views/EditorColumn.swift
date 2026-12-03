@@ -1556,9 +1556,6 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         showToast("Not saved: “\((path as NSString).lastPathComponent)” \(change) on disk")
     }
 
-    /// Coalesce git-status refreshes: Save All lands one save per dirty file
-    /// in quick succession, and each would otherwise spawn its own burst of
-    /// git subprocesses whose results all but the last get discarded.
     /// Reads the cards of `path` once it has been quiet a moment, then
     /// hands them to the page.
     private func refreshLineCards(of path: String) {
@@ -1575,7 +1572,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     private func readLineCards(of path: String) {
         guard !lineCardsReading.contains(path), let source = lineCardsSource(), let generation = lineCardsGeneration[path] else { return }
         lineCardsReading.insert(path)
-        Self.lineCardsQueue.async {
+        Self.lineCardsQueue.async { [weak self] in
             let cards = WhyThisLine.cards(file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date())
             let message = try? JSONEncoder().encode(WhyThisLine.Message(path: path, cards: cards))
             Task { @MainActor [weak self] in
@@ -1587,6 +1584,10 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             }
         }
     }
+
+    /// Coalesce git-status refreshes: Save All lands one save per dirty file
+    /// in quick succession, and each would otherwise spawn its own burst of
+    /// git subprocesses whose results all but the last get discarded.
     private func scheduleGitReload() {
         gitReloadWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in

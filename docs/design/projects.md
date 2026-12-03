@@ -728,9 +728,13 @@ conversation. Nirux quotes, or shows nothing.
   another worktree of the same main checkout) at work within 5 minutes of the
   author time (a session still open is at work until now during a turn, else
   until its last activity) may all have written it: up to 8, the shortest
-  first, a task's before a Lead's that runs all day. With none at work, the 4 closest within 14 days. 12 conversations
-  at most for a file. A line not committed yet is looked for in the 4 latest
-  sessions of its worktree that worked in the last 24 hours.
+  first, a task's before a Lead's that runs all day. With none at work, the
+  4 closest within 14 days. 12 conversations at most for a file: each
+  commit's likeliest session, the commits with the most lines first, then
+  each one's next. A line not committed yet, or a file git doesn't track,
+  is looked for in the 4 latest sessions of its worktree that worked in the
+  last 24 hours. Paths are compared as git gives them (`realpath`: `/tmp`
+  is `/private/tmp`).
 - **Which conversation:** Nirux's copy while it holds the transcript as it is
   (a tenth of the bytes) or once the transcript is gone, else the transcript.
 - **Finding the line:** only calls that write the file, named by its path
@@ -771,9 +775,12 @@ conversation. Nirux quotes, or shows nothing.
   when they arrive aren't placed; Monaco keeps the others on their lines as
   edits move them. An open card stays open when its moment is still its
   line's; a reload from disk closes it until the cards are read again, then
-  shows it on the nearest line its moment wrote with the same text. `Esc` closes it after Monaco's widgets and the selection took
-  theirs, before the front editor goes back; not in a diff or a rendered
-  Markdown view.
+  shows it on the nearest line its moment wrote with the same text. A
+  resize lays it out again; closing its tab closes it. `Esc` closes it
+  after Monaco's widgets (a hover, a peek, the selection…) took theirs,
+  before the front editor goes back; not in a diff or a rendered Markdown
+  view. Nothing is cached: each read runs `git blame` and reads the
+  conversations again, and a tab closed meanwhile drops its result.
 - **Not traced:** lines under 12 characters, Codex sessions, subagent
   transcripts, sessions of other spaces, scripts that write without naming
   the file's path from the repository's top.

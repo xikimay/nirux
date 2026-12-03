@@ -78,6 +78,17 @@ public enum GitBlame {
         return lines
     }
 
+    /// A file git doesn't track: its lines as blame gives a line not
+    /// committed yet.
+    public static func notCommitted(_ text: String, path: String) -> [Line] {
+        text.components(separatedBy: "\n").enumerated().map { index, row in
+            Line(
+                number: index + 1, commit: String(repeating: "0", count: 40), path: path, authored: nil, committed: nil,
+                pullRequest: nil, text: row.hasSuffix("\r") ? String(row.dropLast()) : row
+            )
+        }
+    }
+
     static func squashedPullRequest(_ subject: String) -> Int? {
         guard subject.hasSuffix(")"), let open = subject.range(of: "(#", options: .backwards) else { return nil }
         return Int(subject[open.upperBound..<subject.index(before: subject.endIndex)])
