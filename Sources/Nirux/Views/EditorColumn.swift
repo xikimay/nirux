@@ -209,6 +209,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// file's cards come from; nil, no cards.
     var lineCardsSource: () -> (spaceID: String, stateDirectory: URL)? = { nil }
     private var lineCardsGeneration: [String: Int] = [:]
+    /// Files whose cards are being read: one read at a time each.
+    private var lineCardsReading: Set<String> = []
     nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
     /// An agent's writes reload a file often: its cards wait for a pause.
     static let lineCardsDelay: TimeInterval = 1
@@ -1369,10 +1371,13 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     }
 
     private func sendBridge(_ payload: [String: Any]) {
+        guard let json = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        sendBridge(json: json)
+    }
+
+    private func sendBridge(json: Data) {
         let send = { [weak self] in
             guard let self else { return }
-            guard let json = try? JSONSerialization.data(withJSONObject: payload)
-            else { return }
             // Base64 transport: the payload can contain arbitrary file content
             // (backticks, ${...}, quotes) that breaks template-literal embedding.
             let b64 = json.base64EncodedString()
@@ -1500,23 +1505,31 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// Reads the cards of `path` once it has been quiet a moment, then
     /// hands them to the page.
     private func refreshLineCards(of path: String) {
-        guard let source = lineCardsSource(), !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
+        guard !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
         let generation = (lineCardsGeneration[path] ?? 0) + 1
         lineCardsGeneration[path] = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineCardsDelay) { @MainActor [weak self] in
-            guard self?.lineCardsGeneration[path] == generation else { return }
-            Self.lineCardsQueue.async {
-                let cards = WhyThisLine.cards(file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date())
-                Task { @MainActor [weak self] in
-                    guard let self, self.lineCardsGeneration[path] == generation,
-                          let json = (try? JSONEncoder().encode(cards)).flatMap({ try? JSONSerialization.jsonObject(with: $0) })
-                    else { return }
-                    self.sendBridge(["type": "lineCards", "path": path, "cards": json])
-                }
-            }
+            guard let self, self.lineCardsGeneration[path] == generation else { return }
+            self.readLineCards(of: path)
         }
     }
 
+    /// A read that a change overtook reads again once it ends.
+    private func readLineCards(of path: String) {
+        guard !lineCardsReading.contains(path), let source = lineCardsSource(), let generation = lineCardsGeneration[path] else { return }
+        lineCardsReading.insert(path)
+        Self.lineCardsQueue.async {
+            let cards = WhyThisLine.cards(file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date())
+            let message = try? JSONEncoder().encode(WhyThisLine.Message(path: path, cards: cards))
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lineCardsReading.remove(path)
+                guard let current = self.lineCardsGeneration[path] else { return }
+                if current != generation { return self.refreshLineCards(of: path) }
+                if let message { self.sendBridge(json: message) }
+            }
+        }
+    }
     private func scheduleGitReload() {
         gitReloadWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in

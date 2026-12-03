@@ -1334,17 +1334,25 @@
   // with its moment, from Swift. Hovering such a line puts ✻ before its
   // number; a click on ✻, or the context menu, shows its card under it.
   var lineCardHover = { model: null, line: 0, ids: [] };
+  // { card, id: its decoration, model, zone, whole }
   var openLineCard = null;
   var lineCardKey = null;
+  var lineCardOpenKey = null;
   var lineCardMarkWidth = 16;
 
+  // `cards`: { moments, lines }, each line naming its moment by index.
   function setLineCards(path, cards) {
     var entry = models[path];
     if (!entry) return;
-    if (openLineCard && openLineCard.model === entry.model) closeLineCard();
-    if (lineCardHover.model === entry.model) hoverLineCard(0);
     var model = entry.model;
-    var kept = cards.filter(function (card) { return card.line <= model.getLineCount(); });
+    var open = openLineCard && openLineCard.model === model ? openLineCard : null;
+    var openRange = open && model.getDecorationRange(open.id);
+    if (open) closeLineCard();
+    if (lineCardHover.model === model) hoverLineCard(0);
+    // Lines as blamed only: the text may have moved while they were read.
+    var kept = cards.lines.filter(function (card) {
+      return card.line <= model.getLineCount() && model.getLineContent(card.line) === card.text;
+    });
     var ids = model.deltaDecorations(Object.keys(entry.lineCards || {}), kept.map(function (card) {
       return {
         range: new monaco.Range(card.line, 1, card.line, model.getLineMaxColumn(card.line)),
@@ -1352,8 +1360,15 @@
       };
     }));
     entry.lineCards = {};
-    ids.forEach(function (id, index) { entry.lineCards[id] = kept[index]; });
-    if (path === currentPath) updateLineCardKey();
+    ids.forEach(function (id, index) {
+      var line = kept[index];
+      entry.lineCards[id] = { id: id, text: line.text, turns: line.turns, moment: cards.moments[line.moment] };
+    });
+    if (path !== currentPath) return;
+    updateLineCardKey();
+    // A card read again stays open while its moment is still the line's.
+    var again = openRange && lineCardAt(openRange.startLineNumber);
+    if (again && again.moment.messageID === open.card.moment.messageID) showLineCard(again, openRange.startLineNumber, open.whole);
   }
 
   // The card of a line of the current file, while that line is still there.
@@ -1390,6 +1405,7 @@
     if (!openLineCard) return;
     var zone = openLineCard.zone;
     openLineCard = null;
+    lineCardOpenKey.set(false);
     editor.changeViewZones(function (zones) { zones.removeZone(zone); });
   }
 
@@ -1419,11 +1435,16 @@
     document.body.removeChild(zone);
     zone.style.visibility = "";
     editor.changeViewZones(function (zones) {
-      openLineCard = { card: card, model: editor.getModel(), zone: zones.addZone({ afterLineNumber: line, heightInPx: height, domNode: zone }) };
+      openLineCard = {
+        card: card, id: card.id, model: editor.getModel(), whole: whole,
+        zone: zones.addZone({ afterLineNumber: line, heightInPx: height, domNode: zone })
+      };
     });
+    lineCardOpenKey.set(true);
   }
 
   function lineCardNode(card, text, whole, showWhole) {
+    var moment = card.moment;
     var node = document.createElement("div");
     node.className = "nirux-line-card";
     var head = node.appendChild(document.createElement("div"));
@@ -1431,15 +1452,15 @@
     head.appendChild(document.createElement("span")).textContent = "✻";
     var task = head.appendChild(document.createElement("span"));
     task.className = "nirux-line-card-task";
-    task.textContent = card.task || "An agent";
-    if (card.time) {
+    task.textContent = moment.task || "An agent";
+    if (moment.time) {
       head.appendChild(document.createElement("span")).textContent =
-        new Date(card.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        new Date(moment.time * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     }
-    if (card.pullRequest) {
-      var pullRequest = head.appendChild(document.createElement(card.pullRequestURL ? "a" : "span"));
-      pullRequest.textContent = "#" + card.pullRequest;
-      if (card.pullRequestURL) pullRequest.addEventListener("click", function () { openLink(card.pullRequestURL); });
+    if (moment.pullRequest) {
+      var pullRequest = head.appendChild(document.createElement(moment.pullRequestURL ? "a" : "span"));
+      pullRequest.textContent = "#" + moment.pullRequest;
+      if (moment.pullRequestURL) pullRequest.addEventListener("click", function () { openLink(moment.pullRequestURL); });
     }
     var close = head.appendChild(document.createElement("button"));
     close.className = "nirux-line-card-close";
@@ -1448,9 +1469,9 @@
     close.addEventListener("click", closeLineCard);
 
     var quote = node.appendChild(document.createElement("div"));
-    quote.className = "nirux-line-card-quote" + (card.quoteIsThinking ? " thinking" : "") + (whole ? "" : " clamped");
-    if (card.quote) {
-      quote.textContent = card.quote;
+    quote.className = "nirux-line-card-quote" + (moment.quoteIsThinking ? " thinking" : "") + (whole ? "" : " clamped");
+    if (moment.quote) {
+      quote.textContent = moment.quote;
       quote.addEventListener("click", function () { if (quote.scrollHeight > quote.clientHeight) showWhole(); });
     } else {
       quote.className = "nirux-line-card-note";
@@ -1462,12 +1483,13 @@
       line.textContent = words;
     }
     if (card.turns > 1) note("Written at " + card.turns + " moments; this is the first.");
-    if (text !== card.text.replace(/\r$/, "")) note("You changed this line after the agent wrote it (not saved yet).");
+    if (text !== card.text) note("You changed this line after the agent wrote it (not saved yet).");
     return node;
   }
 
   function bindLineCards(target) {
     lineCardKey = target.createContextKey("niruxLineCard", false);
+    lineCardOpenKey = target.createContextKey("niruxLineCardOpen", false);
     target.onDidChangeCursorPosition(updateLineCardKey);
     target.onDidChangeModel(updateLineCardKey);
     target.addAction({
@@ -1497,12 +1519,17 @@
         target.focus();
       }, true);
     });
-    target.onKeyDown(function (event) {
-      if (event.keyCode !== monaco.KeyCode.Escape || !openLineCard) return;
+    // Esc closes the card after Monaco's widgets and the selection took
+    // theirs, before the page sends the front editor back.
+    target.addCommand(monaco.KeyCode.Escape, closeLineCard, "niruxLineCardOpen && !suggestWidgetVisible && !findWidgetVisible"
+      + " && !inlineSuggestionVisible && !parameterHintsVisible && !renameInputVisible && !codeActionMenuVisible"
+      + " && !inSnippetMode && !editorHasSelection && !editorHasMultipleSelections");
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.isComposing || !openLineCard || target.hasWidgetFocus()) return;
       closeLineCard();
       event.preventDefault();
       event.stopPropagation();
-    });
+    }, true);
   }
 
   function handleMessage(msg) {

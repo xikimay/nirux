@@ -40,10 +40,12 @@ struct LineMomentTests {
     }
 
     /// A command that holds the line without writing it.
-    static var mention: [String: Any] { call("Bash", ["command": "grep -n -F '\(written)' Keychain.swift"]) }
+    static var mention: [String: Any] { call("Bash", ["command": "grep -n -F '\(written)' \(path)"]) }
+
+    static let path = "Sources/Util/Keychain.swift"
 
     func search(_ lines: [String], target: String = Self.written, before: Date? = Self.time + 3600) -> LineMomentSearch {
-        var search = LineMomentSearch(fileName: "Keychain.swift", targets: [.init(line: 23, text: target, before: before)])
+        var search = LineMomentSearch(targets: [.init(line: 23, text: target, path: Self.path, before: before)])
         for line in lines { search.consume(line: Data(line.utf8)) }
         return search
     }
@@ -80,32 +82,43 @@ struct LineMomentTests {
         #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], before: nil).found[23] != nil)
     }
 
-    @Test func aWriteWinsOverAMentionAndTheFirstWriteIsKept() {
+    @Test func theFirstWriteIsKeptAndACommandThatOnlyHoldsTheLineIsNoWrite() {
         let found = search([
             Self.prompt("one"), Self.reply(Self.edit(Self.written), uuid: "first", at: "2026-11-29T01:00:00.000Z"), Self.toolResult(),
             Self.prompt("two"), Self.reply(Self.edit(Self.written), uuid: "second", at: "2026-11-29T02:00:00.000Z"), Self.toolResult(),
             Self.prompt("three"), Self.reply(Self.mention, uuid: "grep")
         ]).found[23]
         #expect(found?.messageID == "first" && found?.turns == 2)
-        let mentioned = search([
-            Self.prompt("one"), Self.reply(Self.mention, uuid: "grep"),
-            Self.prompt("two"), Self.reply(Self.edit(Self.written), uuid: "write")
-        ]).found[23]
-        #expect(mentioned?.messageID == "write" && mentioned?.turns == 1 && mentioned?.wrote == true)
-        let mention = search([Self.prompt("one"), Self.reply(Self.mention, uuid: "grep")]).found[23]
-        #expect(mention?.messageID == "grep" && mention?.wrote == false)
+        #expect(search([Self.prompt("one"), Self.reply(Self.mention)]).found.isEmpty)
+        let redirect = Self.call("Bash", ["command": "printf '%s\\n' '\(Self.written)' >> \(Self.path)"])
+        #expect(search([Self.prompt("one"), Self.reply(redirect, uuid: "printf")]).found[23]?.messageID == "printf")
+    }
+
+    @Test func aLineIsFoundOnlyWhole() {
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written + " // and more"))]).found.isEmpty)
+        let shorter = String(Self.written.dropLast(2))
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], target: shorter).found.isEmpty)
+        // An edit that only took words out of the line wrote it.
+        let edit = Self.edit(Self.written, old: "        public " + Self.written.trimmingCharacters(in: .whitespaces))
+        #expect(search([Self.prompt("p"), Self.reply(edit, uuid: "trim")]).found[23]?.messageID == "trim")
     }
 
     @Test func aScriptQuotingTheLineWithEscapesFindsIt() {
         let target = #"let name = "a\nb" + suffix"#
-        let code = #"await edit('Sources/Util/Keychain.swift', 'x', 'let name = \"a\\nb\" + suffix')"#
+        let code = #"await edit('Sources/Util/Keychain.swift', 'x', 'let name = \"a\\nb\" + suffix\nreturn name')"#
         let found = search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]), uuid: "script")], target: target).found[23]
         #expect(found?.messageID == "script")
+        // In a file's own text, `\n` is code.
+        let edited = search([Self.prompt("p"), Self.reply(Self.edit(target), uuid: "edit")], target: target).found[23]
+        #expect(edited?.messageID == "edit")
     }
 
     @Test func onlyCallsNamingTheFileLongEnoughLinesAndTheMainConversationAreRead() {
-        let elsewhere = Self.call("Write", ["file_path": "/repo/Other.swift", "content": Self.written])
-        #expect(search([Self.prompt("p"), Self.reply(elsewhere)]).found.isEmpty)
+        for other in ["/repo/Other.swift", "/repo/Sources/Other/Keychain.swift", "/repo/MySources/Util/Keychain.swift"] {
+            #expect(search([Self.prompt("p"), Self.reply(Self.call("Write", ["file_path": other, "content": Self.written]))]).found.isEmpty)
+        }
+        let worktree = Self.call("Write", ["file_path": "/elsewhere/repo.feat/" + Self.path, "content": Self.written])
+        #expect(search([Self.prompt("p"), Self.reply(worktree)]).found[23] != nil)
         #expect(search([Self.prompt("p"), Self.reply(Self.edit("    return nil"))], target: "    return nil").found.isEmpty)
         #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written), sidechain: true)]).found.isEmpty)
     }
@@ -140,16 +153,15 @@ struct LineMomentTests {
         let sessionID = "5d0c2a52-7a8e-4b5f-9a43-1f2e3d4c5b6a"
         _ = archive.update([.init(sessionID: sessionID, path: transcript.path)], now: Date())
 
-        let read = archive.read(sessionID: sessionID, into: LineMomentSearch(fileName: "Keychain.swift", targets: [
-            .init(line: 23, text: Self.written, before: nil)
-        ]))
+        let target = LineMomentSearch.Target(line: 23, text: Self.written, path: Self.path, before: nil)
+        let read = archive.read(sessionID: sessionID, into: LineMomentSearch(targets: [target]))
         #expect(read?.found[23]?.quote == "Why.")
         #expect(archive.read(sessionID: UUID().uuidString, into: LineMomentSearch()) == nil)
 
         // The transcript once it changed since its copy; the copy once it's gone.
         let later = "let later = Persistence.stateDirectoryOverride(in: other)"
-        let search = LineMomentSearch(fileName: "Keychain.swift", targets: [
-            .init(line: 23, text: Self.written, before: nil), .init(line: 30, text: later, before: nil)
+        let search = LineMomentSearch(targets: [
+            .init(line: 23, text: Self.written, path: Self.path, before: nil), .init(line: 30, text: later, path: Self.path, before: nil)
         ])
         #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
         let handle = try FileHandle(forWritingTo: transcript)

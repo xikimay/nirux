@@ -6,26 +6,54 @@ import Foundation
 /// ledger and one read of each conversation. See "Why This Line?" in
 /// docs/design/projects.md.
 enum WhyThisLine {
-    /// What the editor shows under a line.
-    struct Card: Codable, Equatable, Sendable {
-        var line: Int
-        /// The line as committed: other text in the editor is a change since.
-        var text: String
+    /// A moment that wrote lines of the file, sent once however many.
+    struct Moment: Codable, Equatable, Hashable, Sendable {
         var task: String?
         /// Epoch seconds.
         var time: TimeInterval?
+        /// Its end when longer than `maxQuoteLength`.
         var quote: String?
         var quoteIsThinking: Bool
-        var turns: Int
         var pullRequest: Int?
         var pullRequestURL: String?
         var sessionID: String
         var messageID: String
     }
 
-    /// The sessions read for one commit: the closest in time, then the
-    /// shortest (a task's over a Lead's that runs all day).
-    static let sessionsPerCommit = 4
+    /// A line an agent wrote: what the editor shows under it.
+    struct Line: Codable, Equatable, Sendable {
+        var line: Int
+        /// As blamed: other text in the editor is a change since.
+        var text: String
+        /// Its index in `Cards.moments`.
+        var moment: Int
+        /// The turns of the conversation that wrote it.
+        var turns: Int
+    }
+
+    struct Cards: Codable, Equatable, Sendable {
+        var moments: [Moment] = []
+        var lines: [Line] = []
+    }
+
+    /// The page's `lineCards` message (bridge.js `setLineCards`).
+    struct Message: Encodable, Sendable {
+        var type = "lineCards"
+        let path: String
+        let cards: Cards
+    }
+
+    /// The words just before a write are its end's.
+    static let maxQuoteLength = 4000
+    /// The sessions at work when a commit was written may all have written
+    /// it: up to this many, the shortest first (a task's before a Lead's
+    /// that runs all day).
+    static let sessionsAtWork = 8
+    /// A commit no session was at work for: the closest this many.
+    static let closestSessions = 4
+    /// A commit this close to a session's work is in it (clocks, a commit
+    /// just after the turn ended).
+    static let workSlack: TimeInterval = 300
     static let maxConversations = 12
     /// A commit further from every session's work isn't searched.
     static let maxDistance: TimeInterval = 14 * 86_400
@@ -53,67 +81,80 @@ enum WhyThisLine {
     }
 
     /// Runs git and reads conversations: call it off the main thread.
-    static func cards(file: String, spaceID: String, stateDirectory: URL, now: Date) -> [Card] {
+    static func cards(file: String, spaceID: String, stateDirectory: URL, now: Date) -> Cards {
         let folder = (file as NSString).deletingLastPathComponent
         guard let repository = repository(of: folder),
               let porcelain = git(["blame", "--porcelain", "--", file], in: repository.top, maxBytes: 16 << 20)
-        else { return [] }
+        else { return Cards() }
         let records = HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory)
             .filter { $0.hasConversation && repository.holds($0) }
         let blamed = GitBlame.parse(porcelain: porcelain)
-        guard !records.isEmpty, !blamed.isEmpty else { return [] }
+        guard !records.isEmpty, !blamed.isEmpty else { return Cards() }
 
-        let fileName = (file as NSString).lastPathComponent
         var candidates: [String: [AgentSessionRecord]] = [:]
         var targets: [String: [LineMomentSearch.Target]] = [:]
         for (commit, lines) in Dictionary(grouping: blamed, by: \.commit) {
-            let sessions = sessions(around: lines[0].time, records, in: repository, now: now)
+            let sessions = sessions(around: lines[0].authored, records, in: repository, now: now)
             candidates[commit] = sessions
             for session in sessions {
-                targets[session.sessionID, default: []] += lines.map { .init(line: $0.number, text: $0.text, before: $0.time) }
+                targets[session.sessionID, default: []] += lines.map {
+                    .init(line: $0.number, text: $0.text, path: $0.path, before: $0.committed)
+                }
             }
         }
         let archive = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)
         var searches: [String: LineMomentSearch] = [:]
         for (sessionID, lines) in targets.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }).prefix(maxConversations) {
             let record = records.first { $0.sessionID == sessionID }
-            let search = LineMomentSearch(fileName: fileName, targets: lines)
-            searches[sessionID] = archive?.read(sessionID: sessionID, transcriptPath: record?.transcriptPath, into: search)
+            searches[sessionID] = archive?.read(sessionID: sessionID, transcriptPath: record?.transcriptPath, into: LineMomentSearch(targets: lines))
         }
 
-        return blamed.compactMap { line in
+        var cards = Cards()
+        var indexes: [Moment: Int] = [:]
+        for line in blamed {
             let found = (candidates[line.commit] ?? []).compactMap { record in
                 searches[record.sessionID].flatMap { search in search.found[line.number].map { (record, search, $0) } }
             }
-            // A session's edit over another's script holding the line.
-            guard let (record, search, moment) = found.first(where: { $0.2.wrote }) ?? found.first else { return nil }
+            // The last write before the commit, of the sessions that wrote it.
+            guard let (record, search, moment) = found.max(by: { ($0.2.time ?? .distantPast) < ($1.2.time ?? .distantPast) }) else { continue }
             let pullRequest = line.pullRequest.map { LineMomentSearch.PullRequest(number: $0, url: nil) }
                 ?? moment.pullRequest ?? record.pullRequest.map { .init(number: $0.number, url: $0.url) }
-            return Card(
-                line: line.number, text: line.text, task: record.workspaceTitle ?? search.title ?? record.name,
-                time: moment.time?.timeIntervalSince1970, quote: moment.quote, quoteIsThinking: moment.quoteIsThinking,
-                turns: moment.turns, pullRequest: pullRequest?.number,
+            let card = Moment(
+                task: record.workspaceTitle ?? search.title ?? record.name, time: moment.time?.timeIntervalSince1970,
+                quote: moment.quote.map { $0.count > maxQuoteLength ? "…" + $0.suffix(maxQuoteLength) : $0 },
+                quoteIsThinking: moment.quoteIsThinking, pullRequest: pullRequest?.number,
                 pullRequestURL: pullRequest.flatMap { url(of: $0, record: record, known: [moment.pullRequest, search.pullRequest]) },
                 sessionID: record.sessionID, messageID: moment.messageID
             )
+            let index = indexes[card] ?? cards.moments.count
+            if index == cards.moments.count {
+                indexes[card] = index
+                cards.moments.append(card)
+            }
+            cards.lines.append(Line(line: line.number, text: line.text, moment: index, turns: moment.turns))
         }
+        return cards
     }
 
-    /// The sessions that may have written a commit's lines, most likely
-    /// first; for a line not committed yet, the latest of its checkout.
+    /// The sessions that may have written a commit's lines; for a line not
+    /// committed yet, the latest of its checkout. A session still open is
+    /// at work until `now`.
     static func sessions(around time: Date?, _ records: [AgentSessionRecord], in repository: Repository, now: Date) -> [AgentSessionRecord] {
-        func end(_ record: AgentSessionRecord) -> TimeInterval { record.endedAt ?? record.lastActivityAt }
+        let now = now.timeIntervalSince1970
+        func end(_ record: AgentSessionRecord) -> TimeInterval { record.endedAt ?? now }
         guard let time = time?.timeIntervalSince1970 else {
-            return Array(records.filter { repository.isCheckout(of: $0) && now.timeIntervalSince1970 - end($0) <= uncommittedWindow }
-                .sorted { end($0) > end($1) }.prefix(sessionsPerCommit))
+            return Array(records.filter { repository.isCheckout(of: $0) && now - end($0) <= uncommittedWindow }
+                .sorted { end($0) > end($1) }.prefix(closestSessions))
         }
         func distance(_ record: AgentSessionRecord) -> TimeInterval {
             time < record.startedAt ? record.startedAt - time : max(0, time - end(record))
         }
-        func duration(_ record: AgentSessionRecord) -> TimeInterval { end(record) - record.startedAt }
-        return Array(records.filter { distance($0) <= maxDistance }
-            .sorted { (distance($0), duration($0), $0.sessionID) < (distance($1), duration($1), $1.sessionID) }
-            .prefix(sessionsPerCommit))
+        func rank(_ record: AgentSessionRecord) -> (Int, TimeInterval, String) {
+            distance(record) <= workSlack ? (0, end(record) - record.startedAt, record.sessionID) : (1, distance(record), record.sessionID)
+        }
+        let ranked = records.filter { distance($0) <= maxDistance }.sorted { rank($0) < rank($1) }
+        let atWork = ranked.prefix { distance($0) <= workSlack }
+        return Array(atWork.isEmpty ? ranked.prefix(closestSessions) : atWork.prefix(sessionsAtWork))
     }
 
     private static func url(

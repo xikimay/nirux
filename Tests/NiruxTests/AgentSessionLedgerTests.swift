@@ -474,7 +474,7 @@ final class AgentSessionLedgerTests: XCTestCase {
     // MARK: - Why This Line
 
     /// A line's card: the session of its repository whose edit wrote it
-    /// before its commit, over a shorter one whose command only held it,
+    /// before its commit, not a shorter one whose command only held it,
     /// with the words said just before; a line not committed yet, from a
     /// recent session of its checkout.
     @MainActor
@@ -531,16 +531,19 @@ final class AgentSessionLedgerTests: XCTestCase {
 
         let cards = WhyThisLine.cards(file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: Date(timeIntervalSince1970: start + 3600))
 
-        XCTAssertEqual(cards, [
-            .init(
-                line: 2, text: committed, task: "Token", time: start + 10, quote: "Reading the token from the Keychain.", quoteIsThinking: false,
-                turns: 1, pullRequest: 42, pullRequestURL: "https://github.com/o/r/pull/42", sessionID: writer, messageID: "w1"
-            ),
-            .init(
-                line: 3, text: pending, task: "Token", time: start + 701, quote: "Caching it.", quoteIsThinking: false,
-                turns: 1, pullRequest: nil, pullRequestURL: nil, sessionID: writer, messageID: "w2"
-            )
-        ])
+        XCTAssertEqual(cards, WhyThisLine.Cards(
+            moments: [
+                .init(
+                    task: "Token", time: start + 10, quote: "Reading the token from the Keychain.", quoteIsThinking: false,
+                    pullRequest: 42, pullRequestURL: "https://github.com/o/r/pull/42", sessionID: writer, messageID: "w1"
+                ),
+                .init(
+                    task: "Token", time: start + 701, quote: "Caching it.", quoteIsThinking: false,
+                    pullRequest: nil, pullRequestURL: nil, sessionID: writer, messageID: "w2"
+                )
+            ],
+            lines: [.init(line: 2, text: committed, moment: 0, turns: 1), .init(line: 3, text: pending, moment: 1, turns: 1)]
+        ))
     }
 
     // MARK: - Context from the workspace

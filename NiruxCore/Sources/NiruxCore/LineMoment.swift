@@ -14,44 +14,45 @@ public struct LineMoment: Equatable, Sendable {
     public let quoteIsThinking: Bool
     /// The pull request the session last linked before the write.
     public let pullRequest: LineMomentSearch.PullRequest?
-    /// Whether its call wrote the line (an edit, a write) rather than
-    /// holding it otherwise (a script, a command).
-    public var wrote = true
     /// The turns of the conversation that wrote the line.
     public var turns = 1
 
     public init(
         messageID: String, time: Date?, quote: String?, quoteIsThinking: Bool,
-        pullRequest: LineMomentSearch.PullRequest? = nil, wrote: Bool = true, turns: Int = 1
+        pullRequest: LineMomentSearch.PullRequest? = nil, turns: Int = 1
     ) {
         self.messageID = messageID
         self.time = time
         self.quote = quote
         self.quoteIsThinking = quoteIsThinking
         self.pullRequest = pullRequest
-        self.wrote = wrote
         self.turns = turns
     }
 }
 
 /// Reads a conversation for the moments that wrote a file's lines. Only the
-/// tool calls that name the file are read; a line is found where a call's
-/// text holds it, blanks and backslashes ignored (scripts quote code with
-/// escapes). An edit counts when its new text holds the line and its old
-/// text didn't. A call that writes wins over one that only mentions the
-/// line, then the first: later writes of the same text (a mutation check,
-/// a revert) keep a line, they don't make it.
+/// calls that name the file and write are read: an edit or a write of it, or
+/// a script or command that writes (`writeMarker`, a redirect to the file).
+/// A line is found where such a call's text holds it whole, blanks and
+/// backslashes ignored: one of its lines, or in a script, code between
+/// quotes, where `\n` escapes end lines. An edit counts when its new text
+/// holds the line and its old text didn't. The first write is the moment:
+/// later writes of the same text (a revert, a mutation check) keep a line,
+/// they don't make it.
 public struct LineMomentSearch: TranscriptLineParser {
     public struct Target: Equatable, Sendable {
         public let line: Int
         public let text: String
+        /// The file's path from the repository's top, as written then.
+        public let path: String
         /// When the line was committed: a write after it is another
         /// commit's. Nil for a line not committed yet.
         public let before: Date?
 
-        public init(line: Int, text: String, before: Date?) {
+        public init(line: Int, text: String, path: String, before: Date?) {
             self.line = line
             self.text = text
+            self.path = path
             self.before = before
         }
     }
@@ -74,15 +75,19 @@ public struct LineMomentSearch: TranscriptLineParser {
     static let writeTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
     // swiftlint:disable:next force_try
     static let writeMarker = try! NSRegularExpression(pattern: [
-        #"open\([^)]{0,200}['"][wa]['"]"#, #"\.write\("#, "write_text", "writeFile", #"cat\s{0,4}>"#, #"\btee\b"#, "sed -i",
+        #"open\([^)]{0,200}['"][wa]['"]"#, #"\.write\("#, "write_text", "writeFile", #"\btee\b"#, "sed -i",
         "perl -[a-z]{0,4}i", "apply_patch", "git apply", #"\bedit\("#, #"\bwrite\("#, "Begin Patch"
     ].joined(separator: "|"))
+    /// What ends a line quoted in code.
+    static let boundaries: Set<Character> = ["\n", "'", "\"", "`"]
 
-    public let fileName: String
-    private let fileNameBytes: Data
+    private let paths: Set<String>
+    private let names: [Data]
+    /// `> file` or `>> file`, naming one of `paths` by its name.
+    private let redirect: NSRegularExpression?
     private let needles: [(target: Target, needle: String)]
-    private var best: [Int: (moment: LineMoment, writes: Bool)] = [:]
-    private var turnsByLine: [Int: (writes: Set<Int>, mentions: Set<Int>)] = [:]
+    private var moments: [Int: LineMoment] = [:]
+    private var turnsByLine: [Int: Set<Int>] = [:]
     public private(set) var customTitle: String?
     public private(set) var aiTitle: String?
     public private(set) var pullRequest: PullRequest?
@@ -93,32 +98,69 @@ public struct LineMomentSearch: TranscriptLineParser {
 
     /// The lines found, by line number.
     public var found: [Int: LineMoment] {
-        Dictionary(uniqueKeysWithValues: best.map { line, entry in
-            var moment = entry.moment
-            moment.wrote = entry.writes
-            let turns = turnsByLine[line]
-            moment.turns = max(1, entry.writes ? turns?.writes.count ?? 0 : turns?.mentions.count ?? 0)
+        Dictionary(uniqueKeysWithValues: moments.map { line, moment in
+            var moment = moment
+            moment.turns = max(1, turnsByLine[line]?.count ?? 0)
             return (line, moment)
         })
     }
 
     public init() {
-        self.init(fileName: "", targets: [])
+        self.init(targets: [])
     }
 
-    public init(fileName: String, targets: [Target]) {
-        self.fileName = fileName
-        fileNameBytes = Data(fileName.utf8)
-        needles = fileName.isEmpty ? [] : targets.compactMap { target in
+    public init(targets: [Target]) {
+        paths = Set(targets.map(\.path))
+        let fileNames = Set(paths.map { ($0 as NSString).lastPathComponent }).sorted()
+        names = fileNames.map { Data($0.utf8) }
+        redirect = fileNames.isEmpty ? nil : try? NSRegularExpression(
+            pattern: #">>?\s{0,4}['"]?[^\s'"|;&]{0,300}"# + "(" + fileNames.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+        )
+        needles = targets.compactMap { target in
             let needle = Self.normalized(target.text)
             return needle.count >= Self.minimumLength ? (target, needle) : nil
         }
     }
 
+    /// Without blanks and backslashes.
     public static func normalized(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: text.unicodeScalars.filter { !$0.properties.isWhitespace && $0 != "\\" })
         return String(scalars)
+    }
+
+    /// `text` normalized line by line, its lines joined by newlines; with
+    /// `escapes`, code quoting lines, whose unescaped `\n` ends one too.
+    static func lines(_ text: String, escapes: Bool) -> String {
+        let scalars = Array(text.unicodeScalars)
+        var lines = String.UnicodeScalarView()
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            index += 1
+            if scalar == "\n" {
+                lines.append("\n")
+            } else if scalar == "\\" {
+                guard escapes, index < scalars.count, scalars[index] == "n" || scalars[index] == "\\" else { continue }
+                if scalars[index] == "n" { lines.append("\n") }
+                index += 1
+            } else if !scalar.properties.isWhitespace {
+                lines.append(scalar)
+            }
+        }
+        return String(lines)
+    }
+
+    /// Whether `lines` holds `needle` as one of them, or quoted whole.
+    static func holds(_ lines: String, _ needle: String) -> Bool {
+        var from = lines.startIndex
+        while let range = lines.range(of: needle, options: .literal, range: from..<lines.endIndex) {
+            let before = range.lowerBound > lines.startIndex ? lines[lines.index(before: range.lowerBound)] : "\n"
+            let after = range.upperBound < lines.endIndex ? lines[range.upperBound] : "\n"
+            if boundaries.contains(before), boundaries.contains(after) { return true }
+            from = lines.index(after: range.lowerBound)
+        }
+        return false
     }
 
     private static let assistantKey = Data(#""type":"assistant""#.utf8)
@@ -133,7 +175,7 @@ public struct LineMomentSearch: TranscriptLineParser {
         let isPrompt = !isAssistant && line.range(of: Self.userKey) != nil && line.range(of: Self.toolResultKey) == nil
         let isMetadata = !isAssistant && !isPrompt && Self.metadataKeys.contains { line.range(of: $0) != nil }
         let mayMatter = isPrompt || isMetadata
-            || isAssistant && (Self.wordKeys.contains { line.range(of: $0) != nil } || line.range(of: fileNameBytes) != nil)
+            || isAssistant && (Self.wordKeys.contains { line.range(of: $0) != nil } || names.contains { line.range(of: $0) != nil })
         guard mayMatter, let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               object["isSidechain"] as? Bool != true
         else { return }
@@ -180,25 +222,25 @@ public struct LineMomentSearch: TranscriptLineParser {
     }
 
     private mutating func look(at tool: String, input: [String: Any], messageID: String, time: Date?) {
+        guard !needles.isEmpty else { return }
         let (new, old) = Self.texts(tool: tool, input: input)
-        let raw = new + "\n" + (old ?? "")
-        guard !needles.isEmpty, raw.contains(fileName) || (input["file_path"] as? String)?.hasSuffix(fileName) == true else { return }
-        let written = Self.normalized(new)
-        let replaced = old.map(Self.normalized)
-        let writes = Self.writeTools.contains(tool)
-            || Self.writeMarker.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil
-        for (target, needle) in needles where written.contains(needle) && replaced?.contains(needle) != true {
+        let file = input["file_path"] as? String ?? input["notebook_path"] as? String
+        let named = paths.filter { path in file.map { $0 == path || $0.hasSuffix("/" + path) } ?? new.contains(path) }
+        let range = NSRange(new.startIndex..., in: new)
+        guard !named.isEmpty, Self.writeTools.contains(tool) || Self.writeMarker.firstMatch(in: new, range: range) != nil
+            || redirect?.firstMatch(in: new, range: range) != nil
+        else { return }
+        let isFile = file != nil
+        let written = Self.lines(new, escapes: !isFile)
+        let replaced = old.map { Self.lines($0, escapes: !isFile) }
+        for (target, needle) in needles
+        where named.contains(target.path) && Self.holds(written, needle) && replaced.map({ Self.holds($0, needle) }) != true {
             if let before = target.before, let time, time > before.addingTimeInterval(Self.commitSlack) { continue }
-            var turns = turnsByLine[target.line] ?? ([], [])
-            if writes { turns.writes.insert(turn) } else { turns.mentions.insert(turn) }
-            turnsByLine[target.line] = turns
-            if let kept = best[target.line], kept.writes || !writes { continue }
-            best[target.line] = (
-                LineMoment(
-                    messageID: messageID, time: time, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false,
-                    pullRequest: pullRequest
-                ),
-                writes
+            turnsByLine[target.line, default: []].insert(turn)
+            if moments[target.line] != nil { continue }
+            moments[target.line] = LineMoment(
+                messageID: messageID, time: time, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false,
+                pullRequest: pullRequest
             )
         }
     }
