@@ -105,6 +105,8 @@ final class NiruxShellView: NSView {
     var whatsNewCard: WhatsNewCardView?
     /// The offer of Sonnet reading turn ends, while it shows.
     var turnReadingOfferCard: WhatsNewCardView?
+    /// "Try the team in this space?" and the space it asks about.
+    var teamOffer: (card: WhatsNewCardView, spaceID: String)?
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
@@ -618,6 +620,7 @@ final class NiruxShellView: NSView {
                 // Save state every ~10s (every 5th tick)
                 if self.heartbeatTick % 5 == 0 {
                     self.saveState(snapshot: snapshot)
+                    self.offerTeamIfDue()
                     // Picks up an agent CLI installed from a terminal, while
                     // the card can be seen (opening the sidebar refreshes too).
                     if self.onboardingState == .pending, self.isSidebarExpanded {
