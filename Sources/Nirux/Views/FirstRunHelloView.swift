@@ -20,6 +20,44 @@ final class FirstRunHelloView: NSView {
         }
     }
 
+    /// The ways to a first project, with no conversation to import.
+    enum Way: CaseIterable {
+        case folder, gitHub, newProject
+
+        @MainActor var title: String {
+            switch self {
+            case .folder: "Open a Folder…"
+            case .gitHub: NewTaskPanel.cloneProjectTitle
+            case .newProject: NewTaskPanel.newProjectTitle
+            }
+        }
+
+        var line: String {
+            switch self {
+            case .folder: "A repository already on this Mac"
+            case .gitHub: "Paste a link: it’s cloned into \(NiruxShellView.projectsFolderTitle)"
+            case .newProject: "An empty folder in \(NiruxShellView.projectsFolderTitle), with git"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .folder: Theme.Symbol.openWorktree
+            case .gitHub: Theme.Symbol.link
+            case .newProject: Theme.Symbol.add
+            }
+        }
+    }
+
+    /// What the rows' place holds.
+    enum Page: Equatable {
+        case scan
+        /// Nothing to import: the ways to a first project.
+        case ways
+        /// A project picked, cloned or made, by name: its first tasks.
+        case project(String)
+    }
+
     static let width: CGFloat = 420
     /// Fast out, long settle: cubic-bezier(.2, .8, .2, 1).
     static let curve = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
@@ -35,10 +73,10 @@ final class FirstRunHelloView: NSView {
     var onContinue: (() -> Void)?
     /// "See What I Found", with the screen's scan.
     var onImport: ((FirstRunScan) -> Void)?
-    /// "Choose a Folder…": a project to start from scratch in.
-    var onChooseFolder: (() -> Void)?
-    /// The agent first tasks start with: "Choose a Folder…" shows once the
-    /// scan found it.
+    /// A tile: the way to a project to start from scratch in.
+    var onPickProject: ((Way) -> Void)?
+    /// The agent first tasks start with: the tiles show once the scan
+    /// found it.
     var taskAgent: FirstRunScan.Agent?
     /// "Launch", with the checked first tasks.
     var onLaunch: (([TaskSuggestion]) -> Void)?
@@ -55,14 +93,18 @@ final class FirstRunHelloView: NSView {
     let subtitle = FirstRunHelloView.label(scanLine, font: Theme.Font.heroLine, color: Theme.Color.textSecondary)
     let progress = FirstRunProgress()
     let rows = Row.allCases.map { FirstRunRow($0) }
-    /// The project picked from scratch, by name: its first tasks replace
-    /// the rows.
-    private(set) var project: String?
+    static let waysLine = "Where do we start?"
+    private(set) var page = Page.scan
+    /// Return takes the first.
+    let tiles = Way.allCases.map { FirstRunTile($0) }
+    let tileList: NSView = FlippedView()
+    /// The folder cloned or made for the screen, until it's picked or fails.
+    private(set) var awaitedProject: String?
     let taskList: NSView = FlippedView()
     private(set) var taskRows: [FirstRunTaskRow] = []
     private(set) var isLaunching = false
-    /// Its tasks being read: stopped by another pick, and as the screen
-    /// leaves.
+    /// Its project cloned or its tasks read: stopped by another pick, and
+    /// as the screen leaves.
     private var projectReading: BoundedProcess.Cancellation?
     /// Why a project or a task couldn't start.
     let message = FirstRunHelloView.wrappingLabel(font: Theme.Font.caption, color: Theme.Color.error)
@@ -71,7 +113,6 @@ final class FirstRunHelloView: NSView {
     private let continueAlone = NiruxButton(title: "Continue", kind: .primary, focusable: true)
     private let continueBeside = NiruxButton(title: "Continue", kind: .secondary, focusable: true)
     let importButton = NiruxButton(title: "See What I Found", kind: .primary, focusable: true)
-    let chooseFolderButton = NiruxButton(title: "Choose a Folder…", kind: .primary, focusable: true)
     let launchButton = NiruxButton(title: "Launch", kind: .primary, focusable: true)
     private let readOnly = FirstRunHelloView.label("Only read, never sent", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()
@@ -92,17 +133,23 @@ final class FirstRunHelloView: NSView {
         lock.contentTintColor = Theme.Color.textTertiary
         for (button, action) in [
             (continueAlone, #selector(continuePressed)), (continueBeside, #selector(continuePressed)), (importButton, #selector(importPressed)),
-            (chooseFolderButton, #selector(chooseFolderPressed)), (launchButton, #selector(launchPressed))
+            (launchButton, #selector(launchPressed))
         ] as [(NiruxButton, Selector)] {
             button.target = self
             button.action = action
+        }
+        for tile in tiles {
+            tile.target = self
+            tile.action = #selector(tilePressed)
+            tileList.addSubview(tile)
         }
         for view in [lock, readOnly] as [NSView] { footer.addSubview(view) }
         heading.addSubview(title)
         heading.addSubview(subtitle)
         footer.isHidden = true
-        for view in content + [taskList, message, footer] { addSubview(view) }
+        for view in content + [tileList, taskList, message, footer] { addSubview(view) }
         content.forEach { $0.isHidden = true }
+        tileList.isHidden = true
         taskList.isHidden = true
         message.isHidden = true
         updateFooter()
@@ -133,18 +180,30 @@ final class FirstRunHelloView: NSView {
     /// tasks. Nil: Continue alone.
     private var leadingButton: NiruxButton? {
         if project != nil { return launchButton }
-        guard let scan else { return nil }
-        if onImport != nil, !scan.conversations.isEmpty { return importButton }
-        if onChooseFolder != nil, scan.conversations.isEmpty, let taskAgent, scan.installedAgents.contains(taskAgent) {
-            return chooseFolderButton
-        }
-        return nil
+        guard let scan, onImport != nil, !scan.conversations.isEmpty else { return nil }
+        return importButton
     }
 
-    /// Left to right; Return presses the last.
-    private var footerButtons: [NiruxButton] { leadingButton.map { [continueBeside, $0] } ?? [continueAlone] }
+    /// Nothing to import, and the agent tasks start with: a first project
+    /// from scratch.
+    private var offersProjects: Bool {
+        guard onPickProject != nil, let scan, scan.conversations.isEmpty, let taskAgent else { return false }
+        return scan.installedAgents.contains(taskAgent)
+    }
+
+    var project: String? {
+        guard case .project(let name) = page else { return nil }
+        return name
+    }
+
+    /// Left to right: Continue quiet beside another way on.
+    private var footerButtons: [NiruxButton] {
+        if let leadingButton { return [continueBeside, leadingButton] }
+        return page == .ways ? [continueBeside] : [continueAlone]
+    }
     var continueButton: NiruxButton { footerButtons[0] }
-    var defaultButton: NiruxButton { footerButtons[footerButtons.count - 1] }
+    /// What Return presses: the way on.
+    var defaultButton: NSButton { page == .ways ? tiles[0] : footerButtons[footerButtons.count - 1] }
 
     /// Return presses the default button once it shows.
     override func keyDown(with event: NSEvent) {
@@ -209,6 +268,10 @@ final class FirstRunHelloView: NSView {
         if !animated {
             for row in rows where row.icon.state == .scanning { row.icon.show(.scanning, animated: false) }
         }
+        if page == .scan, offersProjects {
+            turn(to: .ways, subtitle: Self.waysLine)
+            if animated { for (index, tile) in tiles.enumerated() { Self.rise(tile, after: Double(index) * 0.09) } }
+        }
         updateFooter()
         guard footer.isHidden else { return }
         footer.isHidden = false
@@ -226,10 +289,10 @@ final class FirstRunHelloView: NSView {
         launchButton.isEnabled = checked > 0 && !isLaunching
         continueBeside.isEnabled = !isLaunching
         let leaving = footer.subviews.compactMap { $0 as? NiruxButton }.filter { button in !buttons.contains { $0 === button } }
-        let hadKeyboard = leaving.contains { window?.firstResponder === $0 }
+        let hadKeyboard = (leaving + (tileList.isHidden ? tiles : [])).contains { window?.firstResponder === $0 }
         leaving.forEach { $0.removeFromSuperview() }
         for button in buttons where button.superview == nil { footer.addSubview(button) }
-        for button in buttons { button.keyEquivalent = !isLeaving && button === buttons.last ? "\r" : "" }
+        for button in buttons as [NSButton] + tiles { button.keyEquivalent = !isLeaving && button === defaultButton ? "\r" : "" }
         // What the screen promises holds while it only reads.
         lock.isHidden = project != nil
         readOnly.isHidden = project != nil
@@ -243,17 +306,34 @@ final class FirstRunHelloView: NSView {
     /// A project picked: the screen turns to its first tasks, read by
     /// `reading`.
     func readingProject(named name: String, reading: BoundedProcess.Cancellation) {
+        gettingProject(name, subtitle: "Reading \(name)…", stoppedBy: reading)
+    }
+
+    /// A project cloned or made for the screen ("cloning acme/Widget into
+    /// ~/Developer"): its folder awaited, `making` stopped as it leaves.
+    func awaitProject(_ folder: String, doing: String, making: BoundedProcess.Cancellation) {
+        gettingProject((folder as NSString).lastPathComponent, subtitle: doing.prefix(1).uppercased() + doing.dropFirst() + "…", stoppedBy: making)
+        awaitedProject = folder
+    }
+
+    private func gettingProject(_ name: String, subtitle line: String, stoppedBy work: BoundedProcess.Cancellation) {
         projectReading?.cancel()
-        projectReading = reading
-        project = name
+        projectReading = work
+        awaitedProject = nil
         isLaunching = false
         setMessage(nil)
         setTaskRows([])
-        subtitle.stringValue = "Reading \(name)…"
-        progress.isHidden = true
-        rows.forEach { $0.isHidden = true }
-        taskList.isHidden = false
+        turn(to: .project(name), subtitle: line)
         updateFooter()
+    }
+
+    private func turn(to page: Page, subtitle line: String) {
+        self.page = page
+        subtitle.stringValue = line
+        progress.isHidden = page != .scan
+        rows.forEach { $0.isHidden = page != .scan }
+        tileList.isHidden = page != .ways
+        taskList.isHidden = project == nil
     }
 
     /// Its first tasks, checked: nothing starts before Launch. `readOnlyMode`
@@ -268,16 +348,13 @@ final class FirstRunHelloView: NSView {
         updateFooter()
     }
 
-    /// No project after all: the rows again, with why.
+    /// No project after all: the tiles again, with why.
     func projectFailed(_ reason: String) {
         projectReading?.cancel()
         projectReading = nil
-        project = nil
+        awaitedProject = nil
         setTaskRows([])
-        subtitle.stringValue = Self.scanLine
-        progress.isHidden = false
-        rows.forEach { $0.isHidden = false }
-        taskList.isHidden = true
+        turn(to: .ways, subtitle: Self.waysLine)
         setMessage(reason)
         updateFooter()
     }
@@ -312,7 +389,7 @@ final class FirstRunHelloView: NSView {
     func leave() {
         isLeaving = true
         projectReading?.cancel()
-        footer.subviews.compactMap { $0 as? NiruxButton }.forEach { $0.keyEquivalent = "" }
+        (footer.subviews.compactMap { $0 as? NSButton } + tiles).forEach { $0.keyEquivalent = "" }
         guard moves(), let layer else { return removeFromSuperview() }
         layer.allowsGroupOpacity = false
         alphaValue = 0
@@ -327,7 +404,7 @@ final class FirstRunHelloView: NSView {
 
     @objc private func continuePressed() { onContinue?() }
     @objc private func importPressed() { scan.map { onImport?($0) } }
-    @objc private func chooseFolderPressed() { onChooseFolder?() }
+    @objc private func tilePressed(_ tile: FirstRunTile) { onPickProject?(tile.way) }
     @objc private func taskToggled() { updateFooter() }
 
     /// The checked tasks start; the list waits for how it went.
@@ -385,6 +462,11 @@ final class FirstRunHelloView: NSView {
         subtitle.setFrameOrigin(NSPoint(x: ((width - subtitle.frame.width) / 2).rounded(), y: title.frame.maxY + Theme.Space.sm))
         y = heading.frame.maxY + gap
         taskList.frame = NSRect(x: x, y: y, width: width, height: listHeight)
+        tileList.frame = taskList.frame
+        let tileHeight = ((listHeight - Theme.Space.sm * CGFloat(tiles.count - 1)) / CGFloat(tiles.count)).rounded(.down)
+        for (index, tile) in tiles.enumerated() {
+            tile.frame = NSRect(x: 0, y: CGFloat(index) * (tileHeight + Theme.Space.sm), width: width, height: tileHeight)
+        }
         for (index, row) in taskRows.enumerated() {
             row.frame = NSRect(x: 0, y: CGFloat(index) * rowHeight, width: width, height: rowHeight)
         }
@@ -676,6 +758,82 @@ final class FirstRunTaskRow: NSView {
         Theme.Color.line.setFill()
         NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
     }
+}
+
+// MARK: - A tile
+
+/// A way to a first project: its symbol, its name, a line on what it
+/// does. The tile draws itself; its cell draws nothing.
+final class FirstRunTile: NSButton {
+    let way: FirstRunHelloView.Way
+    private let symbol = NSImageView()
+    private let name: NSTextField
+    private let line: NSTextField
+    private var isHovered = false { didSet { needsDisplay = true } }
+    private var hoverArea: NSTrackingArea?
+
+    init(_ way: FirstRunHelloView.Way) {
+        self.way = way
+        name = FirstRunHelloView.label(way.title, font: Theme.Font.body, color: Theme.Color.textPrimary)
+        line = FirstRunHelloView.label(way.line, font: Theme.Font.caption, color: Theme.Color.textSecondary)
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        refusesFirstResponder = false
+        setAccessibilityLabel(way.title)
+        setAccessibilityHelp(way.line)
+        symbol.image = NSImage(systemSymbolName: way.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Theme.Font.heroLine.pointSize, weight: .regular))
+        symbol.contentTintColor = Theme.Color.accent
+        for view in [symbol, name, line] as [NSView] {
+            view.setAccessibilityElement(false)
+            addSubview(view)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    /// Its labels' clicks are its own.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        let inset = Theme.Space.lg
+        let symbolSide = Theme.Space.xl
+        symbol.frame = NSRect(x: inset, y: ((bounds.height - symbolSide) / 2).rounded(), width: symbolSide, height: symbolSide)
+        let textX = symbol.frame.maxX + Theme.Space.md
+        let textWidth = bounds.width - textX - inset
+        let gap: CGFloat = 2
+        var y = ((bounds.height - name.frame.height - gap - line.frame.height) / 2).rounded()
+        name.frame = NSRect(x: textX, y: y, width: textWidth, height: name.frame.height)
+        y = name.frame.maxY + gap
+        line.frame = NSRect(x: textX, y: y, width: textWidth, height: line.frame.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = Theme.Radius.card
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        (isHighlighted ? Theme.Color.fillPressed : isHovered ? Theme.Color.fillHover : Theme.Color.surface).setFill()
+        shape.fill()
+        (isHovered ? Theme.Color.lineStrong : Theme.Color.line).setStroke()
+        shape.stroke()
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: Theme.Radius.card, yRadius: Theme.Radius.card).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        hoverArea.map(removeTrackingArea)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
 }
 
 // MARK: - Drawn parts

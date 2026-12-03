@@ -405,25 +405,48 @@ extension OnboardingChecklistViewTests {
         }
     }
 
-    /// No conversation, and the agent tasks start with: "Choose a Folder…"
-    /// leads. The project's tasks come checked; Launch says how many it
-    /// starts, disabled at none. Started ones leave the list; one that
-    /// can't start stops there, with why.
+    /// No conversation, and the agent tasks start with: three ways to a
+    /// project take the rows' place, Return on the first. The project's
+    /// tasks come checked; Launch says how many it starts, disabled at none.
+    /// Started ones leave the list; one that can't start stops there, with
+    /// why.
     func testTheFirstRunScreenStartsFromScratch() throws {
         let missing = hello(moving: false)
-        missing.onChooseFolder = {}
+        missing.onPickProject = { _ in }
         missing.taskAgent = .claude
         missing.arrive()
         missing.show(scan(agents: [.codex], conversations: 0, running: 0))
         XCTAssertTrue(missing.defaultButton === missing.continueButton, "Getting Started installs the agent first")
+        XCTAssertTrue(missing.tileList.isHidden)
 
         let hello = hello(moving: false)
-        hello.onChooseFolder = {}
+        var picked: [FirstRunHelloView.Way] = []
+        hello.onPickProject = { picked.append($0) }
         hello.taskAgent = .claude
         hello.arrive()
         hello.show(scan(agents: [.claude], conversations: 0, running: 0))
-        XCTAssertTrue(hello.defaultButton === hello.chooseFolderButton)
+        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.waysLine)
+        XCTAssertTrue(hello.rows.allSatisfy(\.isHidden), "the tiles in their place")
+        XCTAssertFalse(hello.tileList.isHidden)
+        XCTAssertEqual(hello.tiles.map { $0.accessibilityLabel() }, ["Open a Folder…", "Clone from GitHub…", "New Project…"])
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0])
         XCTAssertEqual(hello.continueButton.kind, .secondary)
+        let window = NSWindow()
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        hello.tiles[2].performClick(nil)
+        hello.tiles[1].performClick(nil)
+        XCTAssertEqual(picked, [.folder, .newProject, .gitHub])
+
+        let cloning = BoundedProcess.Cancellation()
+        hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
+        XCTAssertEqual(hello.subtitle.stringValue, "Cloning acme/Widget into ~/Developer…")
+        XCTAssertEqual(hello.awaitedProject, "/Users/me/Developer/Widget")
+        XCTAssertTrue(hello.tileList.isHidden)
+        XCTAssertFalse(hello.launchButton.isEnabled)
+        hello.projectFailed("~/Developer/Widget already exists")
+        XCTAssertNil(hello.awaitedProject)
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0], "another way can be taken")
+        XCTAssertEqual(hello.message.stringValue, "~/Developer/Widget already exists")
 
         hello.readingProject(named: "shop", reading: BoundedProcess.Cancellation())
         XCTAssertEqual(hello.subtitle.stringValue, "Reading shop…")
@@ -443,7 +466,6 @@ extension OnboardingChecklistViewTests {
         for row in hello.taskRows where row.isChecked { row.checkbox.performClick(nil) }
         XCTAssertEqual(hello.launchButton.title, "Launch")
         XCTAssertFalse(hello.launchButton.isEnabled)
-        let window = NSWindow()
         hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
         XCTAssertEqual(launched, [], "none checked, none started")
 
@@ -467,9 +489,16 @@ extension OnboardingChecklistViewTests {
         XCTAssertTrue(hello.bounds.contains(hello.footer.frame))
 
         hello.projectFailed("“notes” isn’t in a git repository: pick a repository.")
-        XCTAssertTrue(hello.defaultButton === hello.chooseFolderButton, "another folder can be picked")
-        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.scanLine)
-        XCTAssertFalse(hello.rows.contains(where: \.isHidden))
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0], "another way can be taken")
+        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.waysLine)
+        XCTAssertTrue(hello.taskList.isHidden)
+        hello.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(hello.tileList.frame.maxY, hello.message.frame.minY)
+
+        // The screen leaving stops a clone it waits for.
+        hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
+        hello.leave()
+        XCTAssertTrue(cloning.isCancelled)
     }
 
     /// The list opens on the screen's scan: nothing is scanned twice.

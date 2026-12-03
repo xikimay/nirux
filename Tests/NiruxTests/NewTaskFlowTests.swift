@@ -676,13 +676,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
             shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
             shell.showFirstRunHelloIfDue()
             let hello = try XCTUnwrap(shell.firstRunHello)
-            harness.waitUntil("Choose a Folder…") { hello.defaultButton === hello.chooseFolderButton }
+            harness.waitUntil("the ways to a project") { hello.defaultButton === hello.tiles[0] }
 
             harness.chosenFolders = [harness.root + "/gone", harness.repo]
-            hello.chooseFolderButton.performClick(nil)
+            hello.tiles[0].performClick(nil)
             harness.waitUntil("why not") { !hello.message.isHidden }
             XCTAssertTrue(hello.message.stringValue.hasPrefix("That folder is gone"), hello.message.stringValue)
-            hello.chooseFolderButton.performClick(nil)
+            hello.tiles[0].performClick(nil)
             harness.waitUntil("its first tasks") { hello.taskRows.count == 3 }
             XCTAssertEqual(hello.taskRows.map(\.suggestion.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
             XCTAssertEqual(hello.launchButton.title, "Launch 3")
@@ -698,6 +698,64 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let tasks = shell.workspaces.filter { $0.profileID == space.id }
             XCTAssertEqual(tasks.count, 2)
             XCTAssertEqual(tasks.first?.title, "Explain this project")
+        }
+    }
+
+    /// From scratch with nothing on disk: the screen's Clone from GitHub…
+    /// and New Project… clone or make the project as ⌘N's sheet does, the
+    /// screen saying what it does meanwhile; one that can't be stays there,
+    /// with why. A made project's first task starts in the space born from
+    /// it.
+    func testTheFirstRunScreenClonesOrMakesItsProject() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let environment = [
+                "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgSign", "GIT_CONFIG_VALUE_0": "false",
+                "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null", "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
+            ]
+            let tools = WorktreeCleanup.Tools(gitPath: "/usr/bin/git", ghPath: nil, environment: environment, timeout: 30)
+            shell.worktreeCleanupTools = { tools }
+            var typed: [String] = []
+            let answer = shell.sideEffects.runModal
+            shell.sideEffects.runModal = { alert in
+                (alert.accessoryView as? NSTextField)?.stringValue = typed.isEmpty ? "" : typed.removeFirst()
+                return answer(alert)
+            }
+            shell.sideEffects.firstRunScan = { _, found in
+                found(FirstRunScan(installedAgents: [.claude], conversations: [], repositories: [], runningAgents: 0))
+            }
+            shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+            shell.showFirstRunHelloIfDue()
+            let hello = try XCTUnwrap(shell.firstRunHello)
+            harness.waitUntil("the ways to a project") { hello.defaultButton === hello.tiles[0] }
+            let (clone, newProject) = (hello.tiles[1], hello.tiles[2])
+
+            typed = ["fix the parser"]
+            clone.performClick(nil)
+            XCTAssertEqual(hello.message.stringValue, "“fix the parser” isn’t a link to a GitHub repository.")
+            // A folder of that name that isn't its clone stays as it is.
+            try FileManager.default.createDirectory(atPath: harness.home + "/Developer/Gadget", withIntermediateDirectories: true)
+            typed = ["acme/Gadget"]
+            clone.performClick(nil)
+            XCTAssertEqual(hello.subtitle.stringValue, "Cloning acme/Gadget into ~/Developer…")
+            harness.waitUntil("why not") { !hello.message.isHidden }
+            XCTAssertTrue(hello.message.stringValue.hasPrefix("~/Developer/Gadget already exists and isn’t a clone of acme/Gadget"),
+                          hello.message.stringValue)
+            XCTAssertTrue(hello.defaultButton === hello.tiles[0], "the ways again, the screen up")
+
+            typed = ["Notes"]
+            newProject.performClick(nil)
+            harness.waitUntil("its first task") { hello.taskRows.count == 1 }
+            XCTAssertEqual(hello.subtitle.stringValue, "A first task for Notes")
+            XCTAssertEqual(hello.taskRows.map(\.suggestion), [.explainProject], "nothing else in an empty project")
+            XCTAssertEqual(harness.agentLaunches, [])
+            hello.launchButton.performClick(nil)
+            harness.waitUntil("its agent", timeout: .gitWork) { harness.agentLaunches.count == 1 }
+            harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
+            XCTAssertTrue(harness.agentLaunches[0].contains("--permission-mode plan"), "Explain only reads")
+            let space = try XCTUnwrap(shell.profiles.first { $0.name == "Notes" }, "a space born from the project")
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == space.id }.map(\.title), ["Explain this project"])
         }
     }
 

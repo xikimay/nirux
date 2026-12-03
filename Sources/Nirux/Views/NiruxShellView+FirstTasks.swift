@@ -14,17 +14,38 @@ extension NiruxShellView {
         let agent: CodingAgent
     }
 
-    /// The first-run screen's "Choose a Folder…".
-    func chooseFirstProject() {
-        sideEffects.chooseFolder("Choose", window) { [weak self] folder in
-            guard let folder else { return }
-            self?.pickFirstProject(folder)
+    /// A first-run tile: a folder chosen, a link cloned or a project made,
+    /// as ⌘N's sheet takes them.
+    func pickFirstProject(_ way: FirstRunHelloView.Way) {
+        switch way {
+        case .folder:
+            sideEffects.chooseFolder("Choose", window) { [weak self] folder in
+                guard let folder else { return }
+                self?.openFirstProject(folder)
+            }
+        case .gitHub: makeFirstProject(askGitHubLink())
+        case .newProject: makeFirstProject(askProjectName())
+        }
+    }
+
+    /// With the screen waiting; why not, there too.
+    private func makeFirstProject(_ asked: AskedProject?) {
+        guard let hello = firstRunHello else { return }
+        switch asked {
+        case .source(let source)?:
+            switch startProject(source) {
+            case .folder(let folder): openFirstProject(folder)
+            case .making(let folder, let doing, let cancellation): hello.awaitProject(folder, doing: doing, making: cancellation)
+            case .refused(let reason): hello.projectFailed(reason)
+            }
+        case .refused(let reason)?: hello.projectFailed(reason)
+        case nil: break
         }
     }
 
     /// `folder`'s repository, as ⌘N's "Choose Repository…" takes it, then
     /// its first tasks on the screen; why not, there too.
-    func pickFirstProject(_ folder: String) {
+    func openFirstProject(_ folder: String) {
         guard let hello = firstRunHello else { return }
         let spaceID = activeProfileID
         pickRepository(folder, fromSpace: spaceID) { [weak self, weak hello] pick in

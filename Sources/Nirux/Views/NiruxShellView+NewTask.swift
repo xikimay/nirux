@@ -99,11 +99,11 @@ extension NiruxShellView {
         }
         panel.onCloneProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askGitHubLink(for: panel)
+            self.pickProject(self.askGitHubLink(), for: panel)
         }
         panel.onNewProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askProjectName(for: panel)
+            self.pickProject(self.askProjectName(), for: panel)
         }
         panel.onDropProject = { [weak self, weak panel] source in
             guard let self, let panel else { return }
