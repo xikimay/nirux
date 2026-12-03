@@ -106,23 +106,28 @@ public struct ConversationImport: Equatable, Sendable {
     static let maxSessionFileBytes = 262_144
 
     /// The top of the checkout `conversation` ran in, where Resume brings it
-    /// back; nil without a repository. For a folder gone: the checkout of
-    /// the repository its nearest remaining parent is in (the main
-    /// checkout, or a worktree still there), else the outermost folder gone,
-    /// a removed worktree (`/code/web.feat-x` for `/code/web.feat-x/src`).
+    /// back; nil without a repository. For a folder gone: a worktree
+    /// `claude --worktree` made (`<repo>/.claude/worktrees/<name>`), else
+    /// the checkout of the repository its nearest remaining parent is in
+    /// (the main checkout, or a worktree still there), else the outermost
+    /// folder gone, a removed worktree (`/code/web.feat-x` for
+    /// `/code/web.feat-x/src`).
     public static func checkoutRoot(of conversation: FirstRunScan.Conversation, home: String, files: FileManager) -> String? {
         guard let repository = conversation.repository else { return nil }
         let locator = RepositoryLocator(home: home, files: files)
-        var gone: String?
+        var gone: [String] = []
         var path = (conversation.folder as NSString).standardizingPath
         while !locator.isDirectory(path) {
-            gone = path
+            gone.append(path)
             let parent = (path as NSString).deletingLastPathComponent
             guard parent != path else { return repository }
             path = (parent as NSString).standardizingPath
         }
-        if let top = locator.checkoutTop(containing: path), locator.repository(of: top) == repository { return top }
-        return gone ?? repository
+        guard let top = locator.checkoutTop(containing: path), locator.repository(of: top) == repository else {
+            return gone.last ?? repository
+        }
+        let claudeWorktrees = top + "/.claude/worktrees"
+        return gone.first { (($0 as NSString).deletingLastPathComponent as NSString).standardizingPath == claudeWorktrees } ?? top
     }
 }
 

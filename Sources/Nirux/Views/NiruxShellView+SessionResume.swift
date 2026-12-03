@@ -277,6 +277,8 @@ extension NiruxShellView {
         _ record: AgentSessionRecord, in workspace: WorkspaceState, column: ColumnState, directory: String
     ) {
         guard let launch = Self.launch(of: record.agent, resume: .session(record.sessionID), model: record.agentModel, in: workspace) else { return }
+        // An imported conversation joins the history as its agent starts.
+        sessionLedger.importSession(record, spaceID: workspace.profileID)
         sideEffects.launchAgent(column, resumeLaunchCommand(launch, workingDirectory: directory, in: workspace, column: column))
         updateSidebar()
         focusActiveTerminal(in: window)

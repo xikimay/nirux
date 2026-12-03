@@ -18,6 +18,7 @@ final class SessionHistoryFlowTests: XCTestCase {
     private static let importedGoneID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
     private static let importedRepoID = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
     private static let importedLostID = "2c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"
+    private static let importedCodexID = "019a4b2c-7d8e-7f90-a1b2-c3d4e5f6a7b8"
 
     static func session(
         _ sessionID: String, title: String, folder: String, agent: CodingAgent = .claude,
@@ -362,6 +363,20 @@ final class SessionHistoryFlowTests: XCTestCase {
             try transcript(Self.importedRepoID, harness.repo, nil, "Repo chat", 2)
             try transcript(Self.flowID, harness.repo, nil, "Known chat", 3)
             try transcript(Self.importedLostID, harness.root + "/vanished/sub", nil, "Lost chat", 4)
+            // A Codex rollout an hour old: no `codex` that may still hold it.
+            let codexDay = Date(timeIntervalSinceNow: -3600)
+            let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: codexDay)
+            let rollout = URL(fileURLWithPath: harness.home + String(
+                format: "/.codex/sessions/%04d/%02d/%02d/rollout-%@.jsonl", day.year ?? 0, day.month ?? 0, day.day ?? 0, Self.importedCodexID
+            ))
+            try FileManager.default.createDirectory(at: rollout.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let branch = try XCTUnwrap(GitWorktree.currentBranch(at: harness.repo))
+            let meta: [String: Any] = [
+                "type": "session_meta",
+                "payload": ["id": Self.importedCodexID, "cwd": harness.repo, "source": "cli", "git": ["branch": branch]]
+            ]
+            try (JSONSerialization.data(withJSONObject: meta) + Data("\n".utf8)).write(to: rollout)
+            try FileManager.default.setAttributes([.modificationDate: codexDay.addingTimeInterval(-1800)], ofItemAtPath: rollout.path)
             try Self.seed([Self.session(Self.flowID, title: "flow-task", folder: harness.repo, hoursAgo: 3)], in: harness)
             let workspacesBefore = Set(harness.shell.workspaces.map(\.id))
 
@@ -369,28 +384,32 @@ final class SessionHistoryFlowTests: XCTestCase {
             let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
             harness.waitUntil("the list") { panel.isLoaded }
             XCTAssertEqual(panel.sections.map(\.title), ["repo", "No Repository"])
-            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", "Repo chat"], ["Lost chat"]])
+            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", branch, "Repo chat"], ["Lost chat"]])
             XCTAssertEqual(panel.sections[1].rows[0].unavailable, "Its folder is gone, and no repository holds it")
-            XCTAssertEqual(panel.checkedIDs, ["claude:\(Self.importedGoneID)", "claude:\(Self.importedRepoID)"])
-            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 2 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
+            XCTAssertEqual(
+                panel.checkedIDs, ["claude:\(Self.importedGoneID)", "codex:\(Self.importedCodexID)", "claude:\(Self.importedRepoID)"]
+            )
+            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 3 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
             open.performClick(nil)
             XCTAssertNil(harness.shell.conversationImportPanel)
 
-            harness.waitUntil("the two resumes") { harness.agentLaunches.count == 2 }
+            harness.waitUntil("the three resumes") { harness.agentLaunches.count == 3 }
             XCTAssertEqual(harness.alerts, [])
             XCTAssertEqual(GitWorktree.currentBranch(at: gone), "feat/gone")
             for id in [Self.importedGoneID, Self.importedRepoID] {
                 XCTAssertTrue(harness.agentLaunches.contains { $0.hasPrefix("command claude --resume '\(id)'") }, id)
             }
+            XCTAssertTrue(harness.agentLaunches.contains { $0.contains("codex") && $0.contains(Self.importedCodexID) })
             let added = harness.shell.workspaces.filter { !workspacesBefore.contains($0.id) }
-            XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", "Repo chat"])
+            XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", branch, "Repo chat"])
             XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, harness.repo])
+            XCTAssertEqual(added.count, 3, "each in a workspace of its own")
             let spaceID = try XCTUnwrap(added.first?.profileID)
             XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])
             XCTAssertNotEqual(spaceID, WorkspaceProfile.defaultID)
             XCTAssertEqual(harness.shell.profiles.first { $0.id == spaceID }?.name, "repo")
             let recorded = harness.shell.sessionLedger.sessions(inSpace: spaceID)
-            XCTAssertEqual(Set(recorded.map(\.sessionID)), [Self.importedGoneID, Self.importedRepoID])
+            XCTAssertEqual(Set(recorded.map(\.sessionID)), [Self.importedGoneID, Self.importedCodexID, Self.importedRepoID])
             let checkout = try XCTUnwrap(recorded.first { $0.sessionID == Self.importedGoneID }?.checkout)
             XCTAssertEqual([checkout.branch, checkout.worktreeRoot, checkout.mainCheckout?.realPath], ["feat/gone", gone, harness.repo])
         }

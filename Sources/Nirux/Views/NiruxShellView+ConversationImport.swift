@@ -17,8 +17,8 @@ extension NiruxShellView {
     /// The import list of `scan` (the Bonjour screen's), else of a scan
     /// made now: the Claude and Codex conversations of the last 7 days that
     /// Nirux doesn't have, by repository. Each one checked becomes a task:
-    /// the session history records it, then Resume brings back its
-    /// checkout and resumes its agent there.
+    /// Resume brings back its checkout and resumes its agent there, and the
+    /// session history records it.
     func showConversationImport(scan: FirstRunScan? = nil) {
         if let panel = conversationImportPanel { return panel.focus() }
         guard let window else { return }
@@ -40,7 +40,10 @@ extension NiruxShellView {
         DispatchQueue.global(qos: .userInitiated).async {
             let now = Date()
             let open = ConversationImport.openClaudeSessions(home: home, files: .default) { pid, startedAt in
-                ProcessInstance.running(pid: pid).map { startedAt.timeIntervalSince1970 >= $0.startedAt - 1 } ?? false
+                guard kill(pid, 0) == 0 || errno == EPERM else { return false }
+                // A pid a later process took holds nothing; one the kernel
+                // can't describe may.
+                return ProcessInstance.running(pid: pid).map { startedAt.timeIntervalSince1970 >= $0.startedAt - 1 } ?? true
             }
             let scan = scan ?? FirstRunScan.reading(home: home, now: now, files: .default)
             let records = scan.conversations.compactMap { conversation in
@@ -49,7 +52,9 @@ extension NiruxShellView {
             }
             // An npm install runs the native `codex` under node; older ones
             // named it after the platform (`codex-aarch64-apple-darwin`).
-            let codexRunning = ProcessSnapshot().hasProcess { $0.hasPrefix(CodingAgent.codex.rawValue) }
+            // A process table that can't be read may hold one.
+            let snapshot = ProcessSnapshot()
+            let codexRunning = snapshot.isEmpty || snapshot.hasProcess { $0.hasPrefix(CodingAgent.codex.rawValue) }
             let found = FoundConversations(
                 scan: scan, records: Dictionary(records, uniquingKeysWith: { first, _ in first }), openClaudeSessions: open,
                 codexRunning: codexRunning, now: now
@@ -87,7 +92,7 @@ extension NiruxShellView {
         let open = list.rows.filter { $0.availability == .openElsewhere }.count
         let gone = list.rows.filter { $0.availability == .noFolder }.count
         let status = [(count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"]
-            + (open > 0 ? ["\(open) open in another terminal"] : []) + (gone > 0 ? ["\(gone) with no folder left"] : [])
+            + (open > 0 ? ["\(open) open elsewhere"] : []) + (gone > 0 ? ["\(gone) with no folder left"] : [])
         panel.load(
             sections, status: status.joined(separator: " · "),
             emptyText: found.scan.conversations.isEmpty
@@ -103,7 +108,7 @@ extension NiruxShellView {
                 let chosen = ids.filter(ready.contains)
                 if chosen.count < ids.count {
                     let left = ids.count - chosen.count
-                    showToast((left == 1 ? "1 conversation was" : "\(left) conversations were") + " opened elsewhere meanwhile: left out")
+                    showToast((left == 1 ? "1 conversation" : "\(left) conversations") + " checked can’t come in now: left out")
                 }
                 importConversations(chosen.compactMap { again.records[$0] })
             }
@@ -124,8 +129,9 @@ extension NiruxShellView {
         switch row.availability {
         case .ready: unavailable = nil
         case .openElsewhere:
-            let open = conversation.agent == .codex ? "May still be open in another terminal" : "Open in another terminal"
-            unavailable = open + ": quit it there, then open this list again"
+            unavailable = conversation.agent == .codex
+                ? "May still be open: Codex runs on this Mac, and this conversation changed minutes ago"
+                : "Open in another terminal: quit it there, then open this list again"
         case .noFolder: unavailable = "Its folder is gone, and no repository holds it"
         }
         let gone = conversation.folderExists ? [] : ["folder gone, comes back from its repository"]
@@ -136,8 +142,9 @@ extension NiruxShellView {
         )
     }
 
-    /// Each conversation goes to its repository's space, born from it when
-    /// no space has it (as ⌘N does), else to the default space.
+    /// Each conversation resumes in its repository's space, born from it
+    /// when no space has it (as ⌘N does), else in the default space; the
+    /// history records it as its agent starts.
     func importConversations(_ records: [AgentSessionRecord]) {
         var repositories: [String?] = []
         for repository in records.map(\.checkout?.mainCheckout) where !repositories.contains(repository) {
@@ -146,11 +153,7 @@ extension NiruxShellView {
         for repository in repositories {
             let group = records.filter { $0.checkout?.mainCheckout == repository }
             importSpace(for: repository) { [weak self] spaceID in
-                guard let self else { return }
-                for record in group {
-                    sessionLedger.importSession(record, spaceID: spaceID)
-                    resumeSession(record, spaceID: spaceID, asTask: true)
-                }
+                for record in group { self?.resumeSession(record, spaceID: spaceID, asTask: true) }
             }
         }
     }

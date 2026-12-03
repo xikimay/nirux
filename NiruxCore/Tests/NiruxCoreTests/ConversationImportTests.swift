@@ -109,6 +109,7 @@ struct ConversationImportTests {
         #expect(root(kept + "/deleted") == kept, "inside a worktree still there")
         #expect(root(home + "/code/web.feat-gone/src", branch: "feat/gone") == home + "/code/web.feat-gone", "a removed worktree")
         #expect(root(home + "/notes/gone") == nil, "no repository")
+        #expect(root(repo + "/.claude/worktrees/feat/src", branch: "feat") == repo + "/.claude/worktrees/feat", "claude --worktree")
     }
 
     /// A folder gone from a repository named through /private finds it as
