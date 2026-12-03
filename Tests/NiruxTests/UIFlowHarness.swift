@@ -186,6 +186,7 @@ final class UIFlowHarness {
         shell.spaceSettings?.close()
         shell.filePickerPanel?.dismiss()
         shell.worktreeCleanupPanel?.dismiss()
+        shell.conversationImportPanel?.dismiss()
         shell.newTaskPanel?.dismiss()
         shell.newSpacePanel?.dismiss()
         shell.missionReplyPopover?.close()

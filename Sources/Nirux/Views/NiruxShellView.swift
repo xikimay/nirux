@@ -313,6 +313,7 @@ final class NiruxShellView: NSView {
     /// Counts "Space Memory…" requests: only the latest one's read shows.
     var projectMemoryRequest = 0
     var worktreeCleanupPanel: WorktreeCleanupPanel?
+    var conversationImportPanel: ConversationImportPanel?
     /// Worktrees a "Clean Up Worktree…" is checking or confirming, so a
     /// second click doesn't start another. Their cards say so.
     var worktreeCleanupsInFlight: Set<String> = [] {
