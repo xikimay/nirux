@@ -87,7 +87,7 @@ Open the palette with `Cmd+P` and type a few letters of an action:
 
 - **Agents:** Open Claude Code, Open Codex, Open Antigravity, Next Waiting Agent, Resume All Agents, Install Agent Skills
 - **Tasks and workspaces:** New…, Open Worktree, Clean Up Merged Worktrees…, Rename Workspace, Save Checkpoint…, Checkpoints…, Session History… (listed once the space has a session), Space Memory…
-- **Columns:** New Terminal, Open Editor, Open Browser, Open Isolated Test Browser, Open Board (listed once the space's team has a task), Review Branch, Resize Column (Cycle Width), Open Nirux Cloud (listed once Settings › Nirux Cloud has a server)
+- **Columns:** New Terminal, Open Editor, Open Browser, Open Isolated Test Browser, Open Board (listed once the space's team has a task or its Lead), Review Branch, Resize Column (Cycle Width), Open Nirux Cloud (listed once Settings › Nirux Cloud has a server)
 - **Search:** Search Workspace, Search Everywhere
 - **Editor and browser:** Toggle Editor Diff, Toggle Web Inspector, Import Browser Cookies (listed when a Chrome, Brave, Arc or Edge profile is found)
 - **Window:** Show/Hide Sidebar, Show/Hide Archived, Show Getting Started, Open Settings
