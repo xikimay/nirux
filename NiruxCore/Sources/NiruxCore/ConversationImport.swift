@@ -1,7 +1,8 @@
 import Foundation
 
 /// The import list: the conversations a scan found that Nirux doesn't
-/// have yet, by repository, each with whether it can come in as a task.
+/// have yet, and the worktrees of their repositories, by repository, each
+/// with whether it can come in as a task.
 public struct ConversationImport: Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case ready
@@ -27,8 +28,8 @@ public struct ConversationImport: Equatable, Sendable {
         public var worktrees: [WorktreeRow] = []
     }
 
-    /// In the order of their newest conversation, the one without a
-    /// repository last.
+    /// In the order of their newest conversation, those with worktrees
+    /// only after them, the one without a repository last.
     public var groups: [Group]
 
     public var rows: [Row] { groups.flatMap(\.rows) }

@@ -44,7 +44,9 @@ extension ConversationImport {
         let locator = RepositoryLocator(home: home, files: files)
         let ran = scan.conversations.map { ($0.folder as NSString).standardizingPath }
         let quiet = scan.repositories.flatMap { repository in
-            repository.worktrees.filter { worktree in !ran.contains { contains(worktree, $0) } }.map { (repository.root, $0) }
+            // Open reads again from the list's scan: a worktree removed since stays out.
+            repository.worktrees.filter { worktree in locator.isDirectory(worktree) && !ran.contains { contains(worktree, $0) } }
+                .map { (repository.root, $0) }
         }
         let projects = Set(quiet.flatMap { claudeProjectNames(of: $0.1) })
         let found = projects.isEmpty ? [] : FirstRunScan.claudeConversations(
@@ -75,13 +77,17 @@ extension ConversationImport {
         path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
-    /// The names Claude Code gives `folder`'s conversations folder under
-    /// `~/.claude/projects`: its path, every character but ASCII letters
-    /// and digits made a dash, as given and as the kernel reports it
-    /// (`/private/var/…` for `/var/…`).
+    /// The names Claude Code (2.1.335) gives `folder`'s conversations
+    /// folder under `~/.claude/projects`, but for the hash it adds past 200
+    /// characters: its path, every UTF-16 unit but an ASCII letter or digit
+    /// made a dash, the first 200 kept; as given and as the kernel reports
+    /// it (`/private/var/…` for `/var/…`).
     static func claudeProjectNames(of folder: String) -> Set<String> {
-        Set([folder, folder.realPath].compactMap { $0 }.map { path in
-            String(path.unicodeScalars.map { $0.isASCII && CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" })
+        let dash = UInt16(UInt8(ascii: "-"))
+        return Set([folder, folder.realPath].compactMap { $0 }.map { path in
+            String(decoding: path.utf16.prefix(200).map { unit in
+                Unicode.Scalar(unit).map { $0.isASCII && CharacterSet.alphanumerics.contains($0) } == true ? unit : dash
+            }, as: UTF16.self)
         })
     }
 }

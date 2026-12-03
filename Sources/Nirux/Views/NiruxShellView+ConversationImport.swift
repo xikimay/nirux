@@ -18,9 +18,10 @@ extension NiruxShellView {
 
     /// The import list of `scan` (the Bonjour screen's), else of a scan
     /// made now: the Claude and Codex conversations of the last 7 days that
-    /// Nirux doesn't have, by repository. Each one checked becomes a task:
-    /// Resume brings back its checkout and resumes its agent there, and the
-    /// session history records it.
+    /// Nirux doesn't have, and the other worktrees of their repositories, by
+    /// repository. Each one checked becomes a task: Resume brings back its
+    /// checkout and resumes its agent there, and the session history
+    /// records it; a worktree without a conversation opens as it is.
     func showConversationImport(scan: FirstRunScan? = nil) {
         if let panel = conversationImportPanel { return panel.focus() }
         guard let window else { return }
@@ -88,7 +89,7 @@ extension NiruxShellView {
     /// Run by another account than this one and root: it can't write this
     /// account's rollouts (the home folder is the account's own, the files
     /// its own and 0644). Not when the kernel won't say.
-    nonisolated private static func runsAsAnotherAccount(_ pid: pid_t) -> Bool {
+    nonisolated static func runsAsAnotherAccount(_ pid: pid_t) -> Bool {
         guard let uid = LocalListeners.bsdInfo(of: pid)?.pbsi_uid else { return false }
         return uid != 0 && uid != getuid()
     }
@@ -99,7 +100,7 @@ extension NiruxShellView {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
         let folders = workspaces.filter { !$0.isClosing }.map(\.cwd)
             + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd)
-        let knownFolders = folders.map { ($0 as NSString).standardizingPath }
+        let knownFolders = folders.map(\.comparablePath)
         return ConversationImport.list(
             found.scan, worktrees: found.worktrees,
             isKnown: { conversation in
@@ -107,7 +108,7 @@ extension NiruxShellView {
                 return agent.map { sessionLedger.session(agent: $0, sessionID: conversation.sessionID) != nil } == true
                     || HeldAgentSession.find(conversation.sessionID, in: holders) != nil
             },
-            isKnownFolder: { worktree in knownFolders.contains { ProjectBoard.contains(worktree, $0) } },
+            isKnownFolder: { worktree in knownFolders.contains { ProjectBoard.contains(worktree.comparablePath, $0) } },
             openClaudeSessions: found.openClaudeSessions, codexHeldFiles: found.codexHeldFiles, now: found.now
         )
     }
@@ -168,8 +169,10 @@ extension NiruxShellView {
         conversation.agent.rawValue + ":" + conversation.sessionID
     }
 
+    /// With its conversation: one found since the list opened isn't the
+    /// one the row showed.
     private static func importID(of worktree: ConversationImport.Worktree) -> String {
-        "worktree:" + worktree.path
+        "worktree:" + worktree.path + (worktree.conversation.map { ":" + $0.sessionID } ?? "")
     }
 
     /// "Worktree · 12 days ago · Claude “Plan” · ~/code/web.feat-x", or why
@@ -230,7 +233,9 @@ extension NiruxShellView {
     func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
         for worktree in folders {
             importSpace(for: worktree.repository) { [weak self] spaceID in
-                self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
+                // An import of the same worktree may have opened it meanwhile.
+                guard let self, !workspaces.contains(where: { !$0.isClosing && $0.cwd.comparablePath == worktree.path.comparablePath }) else { return }
+                addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
             }
         }
         for record in records {

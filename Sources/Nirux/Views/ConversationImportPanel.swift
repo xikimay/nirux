@@ -1,8 +1,8 @@
 import AppKit
 
 /// The import list (`NiruxShellView.showConversationImport`): the
-/// conversations found, by repository, each with a checkbox. A sheet on the
-/// main window; the rows arrive once the scan is read.
+/// conversations and worktrees found, by repository, each with a checkbox.
+/// A sheet on the main window; the rows arrive once the scan is read.
 @MainActor
 final class ConversationImportPanel: NSObject {
     struct Row: Equatable {
@@ -45,7 +45,7 @@ final class ConversationImportPanel: NSObject {
         parentWindow = window
         let panel = buildPanel()
         self.panel = panel
-        setStatus("Reading the conversations of the last 7 days…")
+        setStatus("Reading your conversations and worktrees…")
         updateControls()
         window.beginSheet(panel)
     }
@@ -96,7 +96,7 @@ final class ConversationImportPanel: NSObject {
         panel.backgroundColor = Theme.Color.base
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
-        let heading = NSTextField(labelWithString: "Bring Back Your Conversations")
+        let heading = NSTextField(labelWithString: "Bring Back Your Conversations and Worktrees")
         heading.font = Theme.Font.display
         heading.textColor = Theme.Color.textPrimary
         heading.frame = NSRect(x: 24, y: size.height - 46, width: size.width - 48, height: 22)
@@ -129,6 +129,7 @@ final class ConversationImportPanel: NSObject {
         status.font = Theme.Font.caption
         status.textColor = Theme.Color.textSecondary
         status.maximumNumberOfLines = 2
+        status.cell?.truncatesLastVisibleLine = true
         status.frame = NSRect(x: 24, y: 24, width: size.width - 24 - 290, height: 16)
         container.addSubview(status)
 

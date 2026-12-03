@@ -183,6 +183,16 @@ struct ConversationImportTests {
         #expect(rows(knownFolders: [fresh]).map(\.worktree.path) == [quiet])
         #expect(rows(known: ["q1"]).map(\.worktree.path) == [fresh], "its conversation is in Nirux")
         #expect(rows(open: ["q1"]).map(\.availability) == [.ready, .openElsewhere])
+        try files.removeItem(atPath: fresh)
+        #expect(ConversationImport.worktrees(of: scan, home: home, now: now, files: files).map(\.path) == [quiet], "removed since the scan")
+    }
+
+    /// Claude Code 2.1.335 makes each UTF-16 unit a dash, and adds a hash
+    /// after the first 200 characters.
+    @Test func namesAConversationsFolderAsClaudeCodeDoes() {
+        #expect(ConversationImport.claudeProjectNames(of: "/w/a.b \u{E9}\u{1F600}") == ["-w-a-b----"])
+        let long = "/" + String(repeating: "x", count: 250)
+        #expect(ConversationImport.claudeProjectNames(of: long) == ["-" + String(repeating: "x", count: 199)])
     }
 
     @Test func readsTheSessionsLiveClaudesHold() throws {
