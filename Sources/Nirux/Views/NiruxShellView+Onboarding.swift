@@ -102,20 +102,17 @@ extension NiruxShellView {
 
     /// Runs `installer` in a workspace of its own at the home folder, in
     /// General (no repository), in front. Pressed again, goes back to that
-    /// terminal, and runs it again there if it ended (a failed download).
-    /// An agent starts there once installed, to sign in, and Getting
-    /// Started looks again then (`noticeInstalledAgent`).
-    func install(_ installer: OnboardingInstaller, snapshot: @autoclosure () -> ProcessSnapshot = ProcessSnapshot()) {
+    /// terminal without typing: its line may still wait for the shell, or
+    /// follow a draft. Closed, the next press starts afresh (a failed
+    /// download). An agent starts there once installed, to sign in, and
+    /// Getting Started looks again then (`noticeInstalledAgent`).
+    func install(_ installer: OnboardingInstaller) {
         let key = installer.rawValue as NSString
         if let column = installTerminals.object(forKey: key), !column.isClosing,
            let workspace = workspaces.first(where: { !$0.isClosing && $0.columns.contains { $0 === column } }),
            let index = workspace.columns.firstIndex(where: { $0 === column }) {
             openWorkspace(id: workspace.id)
             focusColumnByIndex(index)
-            // Its shell at its prompt: nothing runs in front of it.
-            if let shellPID = column.pty?.shellPID, snapshot().foregroundInstance(shellPID: shellPID)?.pid == shellPID {
-                sideEffects.launchAgent(column, installer.command)
-            }
             return
         }
         addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory(), profileID: WorkspaceProfile.defaultID)

@@ -165,11 +165,9 @@ final class OnboardingChecklistViewTests: XCTestCase {
             ])
         }
         shell.openWorkspace(id: first.id)
-        shell.install(.claude, snapshot: snapshot(front: "curl"))
+        shell.install(.claude)
         XCTAssertTrue(shell.activeWorkspace === install, "a second press goes back to it")
-        XCTAssertEqual(typed.count, 2, "and leaves the running installer alone")
-        shell.install(.claude, snapshot: snapshot(front: "zsh"))
-        XCTAssertTrue(typed.count == 3 && typed.last?.0 === column, "an installer that ended runs again there")
+        XCTAssertEqual(typed.count, 2, "without typing: the line may still wait for the shell, or follow a draft")
         XCTAssertEqual(shell.workspaces.filter { $0.title == "Claude Code" }.count, 1)
 
         shell.onboardingState = .pending
