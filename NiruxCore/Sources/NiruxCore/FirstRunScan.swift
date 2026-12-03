@@ -275,7 +275,7 @@ struct RepositoryLocator {
             if let branch, let main = checkout(beside: path, branch: branch) { return main }
             let parent = (path as NSString).deletingLastPathComponent
             guard parent != path else { return nil }
-            path = parent
+            path = (parent as NSString).standardizingPath
         }
         while path != home, path != "/" {
             let dotGit = path + "/.git"

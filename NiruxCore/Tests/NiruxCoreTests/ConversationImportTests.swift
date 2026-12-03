@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct ConversationImportTests {
@@ -81,6 +81,44 @@ struct ConversationImportTests {
 
         #expect(scan.repositories.count == 1)
         #expect(imported.groups.map { $0.rows.count } == [2])
+    }
+
+    /// Where Resume brings each conversation back: the checkout it ran in;
+    /// for a folder gone, a worktree still there, the main checkout, or the
+    /// removed worktree as a whole.
+    @Test func findsTheCheckoutEachConversationRanIn() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let repo = home + "/code/web", kept = home + "/code/web.feat-kept"
+        for folder in [repo + "/.git/worktrees/kept", repo + "/src", kept + "/src", home + "/.git"] {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+        try Data("gitdir: \(repo)/.git/worktrees/kept\n".utf8).write(to: URL(fileURLWithPath: kept + "/.git"))
+        try Data("../..\n".utf8).write(to: URL(fileURLWithPath: repo + "/.git/worktrees/kept/commondir"))
+        func root(_ folder: String, branch: String? = nil) -> String? {
+            let found = FirstRunScan.Conversation(
+                agent: .claude, sessionID: "s", transcriptPath: "/t", folder: folder, folderExists: false, branch: branch,
+                repository: RepositoryLocator(home: home, files: .default).repository(of: folder, branch: branch), title: nil, lastActivity: now
+            )
+            return ConversationImport.checkoutRoot(of: found, home: home, files: .default)
+        }
+
+        #expect(root(repo + "/src") == repo)
+        #expect(root(kept + "/src") == kept)
+        #expect(root(repo + "/deleted/inner") == repo, "inside the main checkout")
+        #expect(root(kept + "/deleted") == kept, "inside a worktree still there")
+        #expect(root(home + "/code/web.feat-gone/src", branch: "feat/gone") == home + "/code/web.feat-gone", "a removed worktree")
+        #expect(root(home + "/notes/gone") == nil, "no repository")
+    }
+
+    /// A folder gone from a repository named through /private finds it as
+    /// a folder still there does.
+    @Test func aDeletedSubfolderUnderPrivateNamesItsRepositoryOnce() throws {
+        let home = "/private" + FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        try FileManager.default.createDirectory(atPath: home + "/repo/.git", withIntermediateDirectories: true)
+        let locator = RepositoryLocator(home: home, files: .default)
+        #expect(locator.repository(of: home + "/repo/scratch") == locator.repository(of: home + "/repo"))
     }
 
     @Test func readsTheSessionsLiveClaudesHold() throws {

@@ -8,7 +8,8 @@ import Foundation
 /// Built from the hook events Nirux already routes (see
 /// `AgentSessionRecord.applying`). Only the column's own agent creates a
 /// record, so a `claude -p` run by a tool or a review pipeline never shows
-/// up. A column runs one session at a time: a new one ends the previous,
+/// up; the one exception is a conversation the import list brings in
+/// (`importSession`), which has no workspace or column until it resumes. A column runs one session at a time: a new one ends the previous,
 /// and so does its agent exiting (`closeSessions(notRunningIn:at:)`). A
 /// running session follows its workspace into another space; an ended one
 /// stays where it was.

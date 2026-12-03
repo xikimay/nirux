@@ -25,6 +25,8 @@ final class ConversationImportPanel: NSObject {
     var onDismiss: (() -> Void)?
 
     private(set) var sections: [Section] = []
+    /// What the list says when it has no row.
+    private var emptyText = ""
     private(set) var checkedIDs: Set<String> = []
     private(set) var isLoaded = false
     private(set) var panel: NSPanel?
@@ -52,8 +54,9 @@ final class ConversationImportPanel: NSObject {
         panel?.makeKeyAndOrderFront(nil)
     }
 
-    func load(_ sections: [Section], status: String) {
+    func load(_ sections: [Section], status: String, emptyText: String) {
         self.sections = sections
+        self.emptyText = emptyText
         isLoaded = true
         checkedIDs = Set(sections.flatMap(\.rows).filter { $0.isPreselected && $0.unavailable == nil }.map(\.id))
         renderList()
@@ -100,8 +103,9 @@ final class ConversationImportPanel: NSObject {
         container.addSubview(heading)
 
         let explanation = NSTextField(wrappingLabelWithString:
-            "Each checked conversation becomes a task and picks up where it left off, in its own checkout of "
-            + "the repository. Nirux reads what Claude Code and Codex keep on this Mac, and changes none of it.")
+            "Each checked conversation becomes a task and picks up where it left off, in the folder or worktree it "
+            + "ran in, brought back if it was removed. Nirux reads what Claude Code and Codex keep on this Mac, and "
+            + "changes none of it.")
         explanation.font = .systemFont(ofSize: 11.5)
         explanation.textColor = NSColor.white.withAlphaComponent(0.5)
         explanation.frame = NSRect(x: 24, y: size.height - 94, width: size.width - 48, height: 40)
@@ -183,7 +187,7 @@ final class ConversationImportPanel: NSObject {
             }
         }
         if sections.isEmpty {
-            let empty = NSTextField(labelWithString: "Every conversation of the last 7 days is in Nirux already.")
+            let empty = NSTextField(labelWithString: emptyText)
             empty.font = .systemFont(ofSize: 12)
             empty.textColor = NSColor.white.withAlphaComponent(0.45)
             empty.alignment = .center

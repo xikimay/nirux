@@ -44,19 +44,24 @@ extension NiruxShellView {
             }
             let scan = scan ?? FirstRunScan.reading(home: home, now: now, files: .default)
             let records = scan.conversations.compactMap { conversation in
-                AgentSessionRecord.imported(conversation).map { (importID(of: conversation), $0) }
+                let root = ConversationImport.checkoutRoot(of: conversation, home: home, files: .default)
+                return AgentSessionRecord.imported(conversation, checkoutRoot: root).map { (importID(of: conversation), $0) }
             }
+            // An npm install runs the native `codex` under node; older ones
+            // named it after the platform (`codex-aarch64-apple-darwin`).
+            let codexRunning = ProcessSnapshot().hasProcess { $0.hasPrefix(CodingAgent.codex.rawValue) }
             let found = FoundConversations(
                 scan: scan, records: Dictionary(records, uniquingKeysWith: { first, _ in first }), openClaudeSessions: open,
-                codexRunning: ProcessSnapshot().hasProcess(named: CodingAgent.codex.rawValue), now: now
+                codexRunning: codexRunning, now: now
             )
             DispatchQueue.main.async { @MainActor in completion(found) }
         }
     }
 
-    private func load(_ found: FoundConversations, into panel: ConversationImportPanel) {
+    /// The conversations Nirux has no session of, and whether each can come in.
+    private func importList(_ found: FoundConversations) -> ConversationImport {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
-        let list = ConversationImport.list(
+        return ConversationImport.list(
             found.scan,
             isKnown: { conversation in
                 let agent = CodingAgent(rawValue: conversation.agent.rawValue)
@@ -65,6 +70,10 @@ extension NiruxShellView {
             },
             openClaudeSessions: found.openClaudeSessions, codexRunning: found.codexRunning, now: found.now
         )
+    }
+
+    private func load(_ found: FoundConversations, into panel: ConversationImportPanel) {
+        let list = importList(found)
         let sections = list.groups.map { group in
             ConversationImportPanel.Section(
                 title: group.repository.map { ($0 as NSString).lastPathComponent } ?? "No Repository",
@@ -74,12 +83,30 @@ extension NiruxShellView {
                 }
             )
         }
-        let unavailable = list.rows.filter { $0.availability != .ready }.count
         let count = list.rows.count
-        panel.load(sections, status: (count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"
-            + (unavailable > 0 ? " · \(unavailable) can’t come in now" : ""))
+        let open = list.rows.filter { $0.availability == .openElsewhere }.count
+        let gone = list.rows.filter { $0.availability == .noFolder }.count
+        let status = [(count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"]
+            + (open > 0 ? ["\(open) open in another terminal"] : []) + (gone > 0 ? ["\(gone) with no folder left"] : [])
+        panel.load(
+            sections, status: status.joined(separator: " · "),
+            emptyText: found.scan.conversations.isEmpty
+                ? "No Claude Code or Codex conversation in the last 7 days."
+                : "Every conversation of the last 7 days is in Nirux already."
+        )
+        let home = sideEffects.homeDirectory()
         panel.onImport = { [weak self] ids in
-            self?.importConversations(ids.compactMap { found.records[$0] })
+            // Read again: one may have been opened elsewhere meanwhile.
+            Self.findConversations(home: home, scan: found.scan) { [weak self] again in
+                guard let self else { return }
+                let ready = Set(importList(again).rows.filter { $0.availability == .ready }.map { Self.importID(of: $0.conversation) })
+                let chosen = ids.filter(ready.contains)
+                if chosen.count < ids.count {
+                    let left = ids.count - chosen.count
+                    showToast((left == 1 ? "1 conversation was" : "\(left) conversations were") + " opened elsewhere meanwhile: left out")
+                }
+                importConversations(chosen.compactMap { again.records[$0] })
+            }
         }
     }
 
@@ -98,7 +125,7 @@ extension NiruxShellView {
         case .ready: unavailable = nil
         case .openElsewhere:
             let open = conversation.agent == .codex ? "May still be open in another terminal" : "Open in another terminal"
-            unavailable = open + ": quit it there to bring it here"
+            unavailable = open + ": quit it there, then open this list again"
         case .noFolder: unavailable = "Its folder is gone, and no repository holds it"
         }
         let gone = conversation.folderExists ? [] : ["folder gone, comes back from its repository"]

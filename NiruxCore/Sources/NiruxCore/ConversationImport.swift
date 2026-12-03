@@ -104,4 +104,39 @@ public struct ConversationImport: Equatable, Sendable {
 
     /// Claude Code reads no larger session file.
     static let maxSessionFileBytes = 262_144
+
+    /// The top of the checkout `conversation` ran in, where Resume brings it
+    /// back; nil without a repository. For a folder gone: the checkout of
+    /// the repository its nearest remaining parent is in (the main
+    /// checkout, or a worktree still there), else the outermost folder gone,
+    /// a removed worktree (`/code/web.feat-x` for `/code/web.feat-x/src`).
+    public static func checkoutRoot(of conversation: FirstRunScan.Conversation, home: String, files: FileManager) -> String? {
+        guard let repository = conversation.repository else { return nil }
+        let locator = RepositoryLocator(home: home, files: files)
+        var gone: String?
+        var path = (conversation.folder as NSString).standardizingPath
+        while !locator.isDirectory(path) {
+            gone = path
+            let parent = (path as NSString).deletingLastPathComponent
+            guard parent != path else { return repository }
+            path = (parent as NSString).standardizingPath
+        }
+        if let top = locator.checkoutTop(containing: path), locator.repository(of: top) == repository { return top }
+        return gone ?? repository
+    }
+}
+
+extension RepositoryLocator {
+    /// The nearest folder holding `folder`, itself included, with a `.git`,
+    /// stopping before the home folder and `/`.
+    func checkoutTop(containing folder: String) -> String? {
+        var path = folder
+        while path != home, path != "/" {
+            if files.fileExists(atPath: path + "/.git") { return path }
+            let parent = (path as NSString).deletingLastPathComponent
+            guard parent != path else { return nil }
+            path = parent
+        }
+        return nil
+    }
 }
