@@ -624,7 +624,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             _ = try Self.anchoredSpace(harness)
-            try "let total = 0 // TODO: Handle empty carts\n".write(toFile: harness.repo + "/Cart.swift", atomically: true, encoding: .utf8)
+            try """
+            let hint = '// TODO: Not a task'
+            let help = "Say // TODO: Not this either"
+            let total = 0 // TODO: Handle empty carts
+
+            """.write(toFile: harness.repo + "/Cart.swift", atomically: true, encoding: .utf8)
             try UIFlowHarness.git(["add", "Cart.swift"], at: harness.repo)
             shell.sideEffects.listOpenIssues = { _ in Data(#"[{"number":7,"title":"Login fails on Safari"}]"#.utf8) }
             let sheet = try openSheet(harness)
@@ -646,7 +651,9 @@ final class NewTaskFlowTests: UIFlowTestCase {
             sheet.startButton.performClick(nil)
             harness.waitUntil("the task's agent") { harness.agentLaunches.count > launches }
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--permission-mode plan"))
-            XCTAssertTrue(shell.workspaces.contains { $0.title == "Explain this project" })
+            let explain = try XCTUnwrap(shell.workspaces.first { $0.title == "Explain this project" })
+            XCTAssertEqual(NiruxShellView.launch(of: .codex, resume: nil, in: explain), .codex(resume: nil, mode: .readOnly, model: nil), "every launch")
+            XCTAssertEqual(NiruxShellView.launch(of: .agy, resume: nil, in: explain), .agy(resume: nil, mode: .plan, model: nil))
         }
     }
 

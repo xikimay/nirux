@@ -155,10 +155,12 @@ A sheet titled "New in <space>":
 - **Suggestions** (essentials plan, PR 10) along the empty description's
   bottom edge, for a repository: "Explain this project" always, then up to
   two from it: its open issues assigned to the user when gh is signed in,
-  then its FIXMEs and TODOs (comments only, not vendored or minified
-  files). A click fills the description in. "Explain this project", word
-  for word, starts its agent read-only (Claude Code's and Antigravity's plan
-  mode, Codex's read-only sandbox; Grok has none) and reports to no Lead.
+  then its FIXMEs and TODOs (a comment marker at a line's start or after a
+  blank, none inside a string, not vendored or minified files). A click
+  fills the description in. "Explain this project", word for word, with no
+  template, proposal or parent task, starts its task read-only (Claude
+  Code's and Antigravity's plan mode, Codex's read-only sandbox; Grok has
+  none), every later launch of it too, and reports to no Lead.
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".

@@ -2237,6 +2237,8 @@ final class LeadToolsFlowTests: XCTestCase {
             )
             XCTAssertFalse(queued.isError)
             XCTAssertTrue(queued.text.hasPrefix("Queued for the user"), queued.text)
+            sheet.descriptionView.string = TaskSuggestion.explainProject.description
+            XCTAssertFalse(sheet.isReadOnly, "the Lead waits on its report")
             let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: lead.space))
             var defaults = store.load().defaults
             defaults.agent = .agy

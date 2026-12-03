@@ -239,13 +239,14 @@ extension NiruxShellView {
     }
 
     /// `agent`'s launch in `workspace`, in the space's mode, or its
-    /// read-only one (see `NewTask.Request.readOnly`); nil for an agent
+    /// read-only one (see `WorkspaceState.readOnly`); nil for an agent
     /// Nirux doesn't start.
     static func launch(
         of agent: CodingAgent, resume: AgentResumeTarget?, model: String? = nil, in workspace: WorkspaceState,
-        codexMode: CodexLaunchMode? = nil, readOnly: Bool = false
+        codexMode: CodexLaunchMode? = nil
     ) -> AgentLaunch? {
-        AgentLaunch(
+        let readOnly = workspace.readOnly
+        return AgentLaunch(
             agent, resume: resume, model: model, claudeMode: readOnly ? .plan : claudeLaunchMode(for: workspace),
             codexMode: readOnly ? .readOnly : codexMode ?? codexLaunchMode(for: workspace),
             agyMode: readOnly ? .plan : agyLaunchMode(for: workspace)

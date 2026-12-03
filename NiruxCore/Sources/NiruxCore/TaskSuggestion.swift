@@ -41,20 +41,21 @@ public struct TaskSuggestion: Equatable, Sendable {
     }
 
     /// The `git grep` that finds FIXMEs and TODOs (`todos(gitGrep:)` reads
-    /// its output): each marker with a short run of its line around it, at
-    /// most three a file, outside vendored and minified files.
+    /// its output): each comment marker that starts its line or follows a
+    /// blank, with up to 160 bytes after it, at most three a file, outside
+    /// vendored and minified files.
     public static let gitGrepArguments = [
-        "grep", "-z", "-n", "-I", "-o", "--no-color", "-m", "3", "-E", #".{0,80}(FIXME|TODO)(:|\().{0,160}"#, "--", ".",
+        "grep", "-z", "-n", "-I", "-o", "--no-color", "-m", "3", "-E", "(^|[[:blank:]])" + commentMarker + ".{0,160}", "--", ".",
     ] + ["vendor", "vendors", "node_modules", "third_party", "Pods", "Carthage"].map { ":(exclude,glob)**/\($0)/**" }
         + [":(exclude,glob)**/*.min.*"]
 
     /// The FIXMEs, then the TODOs, of `gitGrepArguments`'s output, each
-    /// text once.
+    /// text once. A last line without its newline is one a stopped grep cut.
     public static func todos(gitGrep output: String) -> [TaskSuggestion] {
         var fixmes: [TaskSuggestion] = []
         var todos: [TaskSuggestion] = []
         var seen: Set<String> = []
-        for record in output.split(whereSeparator: \.isNewline) {
+        for record in output.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropLast() {
             let fields = record.split(separator: "\0", maxSplits: 2, omittingEmptySubsequences: false)
             guard fields.count == 3, let number = Int(fields[1]),
                   let (kind, text) = marker(in: String(fields[2])), seen.insert(text).inserted
@@ -69,14 +70,14 @@ public struct TaskSuggestion: Equatable, Sendable {
 
     /// A comment that opens on FIXME or TODO, then a colon or an owner's
     /// parenthesis: not the word in a sentence.
-    private static let commentMarker = #"(//|#|/\*|\*|<!--|--)[ \t]*(FIXME|TODO)(:|\()"#
+    private static let commentMarker = #"(//|#|/\*|\*|<!--|--)[[:blank:]]*(FIXME|TODO)(:|\()"#
 
     /// The marker of `line`'s comment and the words after it:
-    /// "/* TODO(ana): Cache it */" gives ("TODO", "Cache it"). None inside
-    /// a string: an odd number of quotes before it.
+    /// " /* TODO(ana): Cache it */" gives ("TODO", "Cache it"). None inside
+    /// a string: an odd number of quotes or backticks after it, its end.
     private static func marker(in line: String) -> (kind: String, text: String)? {
         guard let range = line.range(of: commentMarker, options: .regularExpression),
-              line[..<range.lowerBound].filter({ $0 == "\"" }).count.isMultiple(of: 2)
+              line[range.upperBound...].filter({ $0 == "\"" || $0 == "`" }).count.isMultiple(of: 2)
         else { return nil }
         let kind = line[range].contains("FIXME") ? "FIXME" : "TODO"
         var rest = line[range.upperBound...]
@@ -84,7 +85,8 @@ public struct TaskSuggestion: Equatable, Sendable {
             guard let close = rest.firstIndex(of: ")") else { return nil }
             rest = rest[rest.index(after: close)...].drop { $0 == ":" }
         }
-        var text = rest.trimmingCharacters(in: .whitespaces)
+        // U+FFFD: a character the grep's 160 bytes cut in half.
+        var text = rest.trimmingCharacters(in: CharacterSet(charactersIn: " \t\u{FFFD}"))
         for closer in ["*/", "-->"] where text.hasSuffix(closer) {
             text = String(text.dropLast(closer.count))
         }

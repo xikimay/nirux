@@ -72,6 +72,7 @@ extension NiruxShellView {
         )
         workspace.purpose = purpose
         workspace.usesChrome = usesChrome
+        workspace.readOnly = readOnly
         workspace.mergeWaits = waitingStart.map { [$0] } ?? []
         wireWorkspace(workspace)
         workspaceStore.appendWorkspace(workspace, activate: activate)
@@ -86,7 +87,7 @@ extension NiruxShellView {
         if let agent {
             launchAgent(
                 agent, model: agentModel, in: workspace, deliveredHandover: deliveredHandover,
-                worktreeBranch: worktreeBranch, setupScript: setupScript, codexMode: codexMode, readOnly: readOnly
+                worktreeBranch: worktreeBranch, setupScript: setupScript, codexMode: codexMode
             )
         } else if let setupScript, let column = workspace.columns.first {
             sideEffects.launchAgent(column, setupCommand(setupScript, in: workspace, then: nil))
@@ -283,11 +284,10 @@ extension NiruxShellView {
         deliveredHandover: Bool,
         worktreeBranch: String?,
         setupScript: URL?,
-        codexMode: CodexLaunchMode? = nil,
-        readOnly: Bool = false
+        codexMode: CodexLaunchMode? = nil
     ) {
         guard let col = workspace.columns[safe: workspace.focusedIndex],
-              let launch = Self.launch(of: agent, resume: nil, model: model, in: workspace, codexMode: codexMode, readOnly: readOnly)
+              let launch = Self.launch(of: agent, resume: nil, model: model, in: workspace, codexMode: codexMode)
         else { return }
         let prompt = workspace.isLead && agent != .claude
             ? (agent == .agy ? Self.agyLeadPrompt : "You are this space’s Lead. Read list_tasks and wait for the user.")

@@ -138,8 +138,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// this project" for a repository, then what the shell read in it.
     private(set) var suggestions: [TaskSuggestion] = []
     private(set) var suggestionButtons: [NSButton] = []
-    /// The user or a proposal picked the agent: the destination space's
-    /// default no longer replaces it.
+    /// The user or a proposal picked the agent or its model: the destination
+    /// space's default no longer replaces them.
     private var choseAgent = false
     /// The repository they were read for: another space chosen for it
     /// reads nothing again.
@@ -593,11 +593,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         textDidChange(Notification(name: NSText.didChangeNotification, object: descriptionView))
     }
 
-    /// "Explain this project", word for word, for an agent with a read-only
-    /// mode (Grok has none): it only reads, and has nothing to report to
-    /// the Lead.
+    /// "Explain this project" as its chip fills it in, word for word: in a
+    /// repository, no template, no Lead or parent task waiting on it, for an
+    /// agent with a read-only mode (Grok has none). It has nothing to report.
     var isReadOnly: Bool {
         [.claude, .codex, .agy].contains(selectedAgent) && taskText == TaskSuggestion.explainProject.description
+            && selectedRepository?.isFolder == false && selectedTemplate == nil && proposal == nil && subtaskParentID == nil
     }
 
     /// Called by the shell once Start's work is over.
@@ -750,7 +751,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         refresh()
     }
 
-    @objc private func modelChanged(_ sender: Any?) { restoreReturnKey() }
+    @objc private func modelChanged(_ sender: Any?) {
+        choseAgent = true
+        restoreReturnKey()
+    }
 
     @objc private func chromeToggled(_ sender: Any?) { restoreReturnKey() }
 
