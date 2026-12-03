@@ -18,6 +18,9 @@ final class WorkspaceStore {
 
     /// After workspaces changed space, every way it happens.
     var onWorkspacesChangedSpace: ((SpaceChange) -> Void)?
+    /// A space `createProfile` makes, before it joins `profiles`: the shell starts its Lead and team off
+    /// (`SpaceDefaults.team`).
+    var onProfileCreated: ((String) -> Void)?
     private(set) var activeProfileID: String = WorkspaceProfile.defaultID
     private(set) var activeWorkspaceID: String?
     /// Deleted spaces' ids (see ProjectStore). Shells started in them keep the
@@ -251,17 +254,15 @@ final class WorkspaceStore {
     /// A new space, in the color asked for or one no space uses. Its
     /// anchors are taken from the spaces that had them (one space per
     /// anchor). `select` makes it the active space, with no workspace yet.
+    /// Every way a space is made comes here (spaces read from disk don't):
+    /// `onProfileCreated` hears of each.
     @discardableResult
-    /// Every way a space is made comes here (spaces read from disk don't): its Lead and team start off
-    /// (`SpaceDefaults.team`), until a Lead starts in it or the user turns them on.
     func createProfile(
         named baseName: String, colorHex: String? = nil, anchors: [SpaceAnchor] = [], select: Bool = true
     ) -> WorkspaceProfile {
         let name = uniqueProfileName(baseName)
         let profile = WorkspaceProfile(id: UUID().uuidString, name: name, colorHex: colorHex ?? unusedColorHex())
-        var defaults = SpaceDefaults()
-        defaults.team = false
-        _ = SpaceDefaultsStore(spaceID: profile.id)?.save(defaults)
+        onProfileCreated?(profile.id)
         profiles.append(profile)
         setAnchors(anchors, forProfile: profile.id)
         if select {

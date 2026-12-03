@@ -204,6 +204,8 @@ final class MergeQueueShellTests: XCTestCase {
         XCTAssertNil(shell.leadWorkspace(inSpace: space.id))
         XCTAssertFalse(shell.hasTeam(inSpace: space.id))
         XCTAssertNil(shell.statusBar.queueNotice)
+        shell.setTeam(true, spaceID: space.id)
+        XCTAssertNil(shell.statusBar.queueNotice, "an old stop doesn't come back as new")
     }
 
     /// The sheet's Start finds its settings among several repositories'

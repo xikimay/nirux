@@ -31,7 +31,7 @@ extension NiruxShellView {
     func startLead(spaceID: String, startsAgent: Bool = true) {
         guard Self.spaceCanHaveLead(spaceID), profiles.contains(where: { $0.id == spaceID }) else { return }
         if let lead = leadWorkspace(inSpace: spaceID) { return focusLead(lead) }
-        if !hasTeam(inSpace: spaceID) { changeSpaceDefaults(spaceID: spaceID) { $0.team = true } }
+        if !hasTeam(inSpace: spaceID) { changeSpaceDefaults(spaceID: spaceID) { $0.team = nil } }
         // A file it can't write keeps the team off: no Lead the menus would hide.
         guard hasTeam(inSpace: spaceID) else { return }
         let defaults = SpaceDefaultsStore.defaults(forSpace: spaceID)

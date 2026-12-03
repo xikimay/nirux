@@ -98,7 +98,7 @@ extension SidebarView {
             buildArchivedBlock(count: inactiveInfos.count, listed: listedInactiveInfos, listHeight: archivedHeight)
         }
         // Last: VoiceOver reads the rows in their views' order.
-        buildHistoryRow()
+        if navigation.hasHistory { buildHistoryRow() }
 
         restoreScroll(to: anchor)
         refreshHoverTargetFromMouse()
@@ -237,7 +237,7 @@ extension SidebarView {
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
         // The Board row under the header, History at the bottom.
         if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
-        height += Metrics.navigatorRowHeight + Metrics.navigatorGap
+        height += historyRowSpace
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
         }
@@ -497,7 +497,7 @@ extension SidebarView {
         let inset = Metrics.workspaceInsetX
         // Above the History row.
         let rowFrame = NSRect(
-            x: inset, y: Metrics.bottomPadding + Metrics.navigatorRowHeight + Metrics.navigatorGap,
+            x: inset, y: Metrics.bottomPadding + historyRowSpace,
             width: listWidth - inset * 2, height: Metrics.archivedRowHeight
         )
         buildArchivedRow(count: count, frame: rowFrame)
@@ -564,6 +564,11 @@ extension SidebarView {
             press: available ? { [weak self] in self?.onOpenBoard?() } : nil
         ).hover
         return frame.minY
+    }
+
+    /// The History row's height and the gap above it, at the very bottom.
+    private var historyRowSpace: CGFloat {
+        navigation.hasHistory ? SidebarExpandedMetrics.navigatorRowHeight + SidebarExpandedMetrics.navigatorGap : 0
     }
 
     /// The History row, at the very bottom: Session History, a panel, so it
