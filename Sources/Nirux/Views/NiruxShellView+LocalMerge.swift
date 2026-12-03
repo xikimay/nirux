@@ -88,12 +88,14 @@ extension NiruxShellView {
         alert.addButton(withTitle: "Merge")
         alert.addButton(withTitle: "Cancel")
         guard runModal(alert) == .alertFirstButtonReturn else { return }
-        let key = path.comparablePath
-        guard worktreeCleanupsInFlight.insert(key).inserted else { return showToast(Self.localMergeBusyText) }
+        // The project too: two Keeps there would race.
+        let keys: Set = [path.comparablePath, Self.commonDirectory(of: gitDir).comparablePath]
+        guard worktreeCleanupsInFlight.isDisjoint(with: keys) else { return showToast(Self.localMergeBusyText) }
+        worktreeCleanupsInFlight.formUnion(keys)
         let tools = worktreeCleanupTools()
-        Self.offMain({ LocalMerge.keep(worktree: path, into: into, tools: tools) }) { [weak self] outcome in
+        Self.offMain({ LocalMerge.keep(worktree: path, branch: branch, into: into, tools: tools) }) { [weak self] outcome in
             guard let self else { return }
-            worktreeCleanupsInFlight.remove(key)
+            worktreeCleanupsInFlight.subtract(keys)
             switch outcome {
             case .kept(let branch, let into): showToast("Kept “\(title)”: \(branch) is merged into \(into)")
             case .alreadyIn(let branch, let into): showToast("\(into) already holds \(branch)")
@@ -149,8 +151,8 @@ extension NiruxShellView {
                 Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
                     guard let self else { return }
                     switch outcome {
-                    case .notTrashed(let reason):
-                        failed(["Its folder couldn’t go to the Trash: \(reason)"])
+                    case .refused(let reason):
+                        failed([reason])
                     case .discarded(_, let branchDeleted):
                         worktreeCleanupsInFlight.remove(key)
                         let kept = closeWorkspaces(of: candidate)
@@ -201,5 +203,5 @@ extension NiruxShellView {
         return lines
     }
 
-    private static let localMergeBusyText = "Nirux is already keeping, discarding or cleaning up this task"
+    private static let localMergeBusyText = "Nirux is still keeping or cleaning up a task here: try again in a moment"
 }
