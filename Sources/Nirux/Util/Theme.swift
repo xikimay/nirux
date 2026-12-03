@@ -233,6 +233,7 @@ enum Theme {
         static let webInspector = "ladybug"
         static let branch = "arrow.triangle.branch"
         static let openWorktree = "folder"
+        static let link = "link"
         static let pullRequest = "arrow.triangle.pull"
         static let merged = "arrow.triangle.merge"
         static let checksPassed = "checkmark"
