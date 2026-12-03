@@ -260,6 +260,7 @@ extension NiruxShellView {
         _ launch: AgentLaunch, in workspace: WorkspaceState, column: ColumnState? = nil, launchDirectory: String, resumeDirectory: String? = nil,
         sessionName: String? = nil, handoverPrompt: String? = nil, settingsFiles: [String: String]? = nil, executablePath: String? = nil
     ) -> String {
+        writeHooksForFirstAgent()
         switch launch {
         case .claude(let resume, let mode, let model):
             let file = claudeSpaceSettingsFile(for: workspace, prepared: settingsFiles)
@@ -330,6 +331,30 @@ extension NiruxShellView {
             )
 
             self.focusEditor(editor, in: workspace)
+        }
+    }
+
+    /// "Done · See changes": what the task changed since its branch left
+    /// the base branch, committed or not (under the banner that offers
+    /// Branch Review), else its uncommitted changes.
+    func openChangesInEditor(for workspace: WorkspaceState) {
+        let cwd = workspace.focusedWorkingDirectory
+        Task { [weak self, weak workspace] in
+            let found = await Task.detached(priority: .userInitiated) { () -> (root: String, paths: [String], mode: EditorDiffMode)? in
+                guard let top = GitWorktree.repoRoot(at: cwd, timeout: GitCommand.defaultTimeout) else { return nil }
+                // The folder as the task names it, when it is the top: an
+                // editor already there stays.
+                let root = top.comparablePath == cwd.comparablePath ? cwd : top
+                let changes = EditorFileTree.taskChanges(cwd: root)
+                return (root, changes.paths, changes.mode)
+            }.value
+            guard let self, let workspace else { return }
+            guard let found else { return showToast("Not in a git repository: \(cwd.abbreviatedPath())") }
+            guard !found.paths.isEmpty else { return showToast("No changes on this branch yet") }
+            guard let editor = editorColumn(in: workspace, cwd: found.root) else { return }
+            let title = found.mode == .branch ? "Full Branch Diff" : "Uncommitted Changes"
+            editor.showDiffCollection(title: "\(title) (\(found.paths.count))", paths: found.paths, mode: found.mode)
+            focusEditor(editor, in: workspace)
         }
     }
 

@@ -831,6 +831,7 @@ final class LeadToolsFlowTests: XCTestCase {
             // Where it stands, from its last turn: listed, and on its row
             // when nothing says more.
             XCTAssertFalse(list.contains("last turn"), list)
+            shell.turnStatusEnabled = true
             task.awaitTurnStatus(turnEndedAt: 1)
             task.settleTurnStatus(.line("import side half done"), turnEndedAt: 1)
             XCTAssertTrue(

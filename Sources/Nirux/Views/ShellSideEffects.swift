@@ -99,6 +99,13 @@ struct ShellSideEffects {
     /// checklist reads it, a workspace with no folder of its own opens in it.
     var homeDirectory: @MainActor () -> String = { NSHomeDirectory() }
 
+    /// Writes Nirux's hooks into the agents' settings and reads back what
+    /// they hold. Tests replace it: they never touch the real ~/.claude.
+    var writeAgentHooks: @MainActor () -> AgentHooksStatus = {
+        AgentHookInstaller.installAll(claudeStatusLine: NiruxApp.savedClaudeStatusLineOption())
+        return AgentHookInstaller.status()
+    }
+
     /// Where Claude Code's managed settings live (see ProjectMemory).
     var claudeManagedSettings: @MainActor () -> ProjectMemory.ManagedFolders = { .system }
 

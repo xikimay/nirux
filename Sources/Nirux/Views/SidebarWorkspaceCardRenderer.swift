@@ -573,6 +573,8 @@ final class SidebarWorkspaceCardRenderer {
             url = SidebarView.cleanupActionURL(workspaceIndex: workspace.index)
         case let .resume(columnIndex, columnID):
             url = SidebarView.resumeActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex, columnID: columnID)
+        case .seeChanges:
+            url = SidebarView.seeChangesActionURL(workspaceIndex: workspace.index)
         }
         // Several lines: all of them.
         guard layout.statusLineCount == 1 else {
@@ -635,6 +637,8 @@ final class SidebarWorkspaceCardRenderer {
         case .cleanUp?:
             return "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
                 + "local branch and closing the workspaces open in it. The remote branch is kept."
+        case .seeChanges?:
+            return "See changes: what this task changed since its branch left the base branch, committed or not, in the editor."
         case nil:
             let asking = workspace.columns.first { $0.attention == .waiting } ?? workspace.columns.first { $0.attention == .error }
             return [status.text, status.detail ?? asking?.attentionToolTip].compactMap { $0 }.joined(separator: "\n")
@@ -1094,10 +1098,7 @@ final class SidebarWorkspaceCardRenderer {
         let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
         // Its words only: the row has no link to press ("Paused", not
         // "Paused · Resume": selecting the row resumes it).
-        var status = layout.summary.status.text
-        if let link = layout.summary.status.linkText, status.hasSuffix(" · \(link)") {
-            status = String(status.dropLast(" · \(link)".count))
-        }
+        let status = layout.summary.status.words
         title.toolTip = "\(workspace.title)\n\(status)"
         title.setAccessibilityLabel("\(workspace.title), \(status)")
         let height = ceil(title.fittingSize.height)
