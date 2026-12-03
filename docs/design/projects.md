@@ -808,9 +808,10 @@ quotes, or shows nothing.
   script credited for a line it never reached; a sed or Python edit's old
   text counted as written.
 - **Asking the author** (`LineAuthor`, `MomentContext`): the card's field,
-  shown once its moment is read, takes a question; nothing runs before the user confirms what it sends. The
-  confirmation names the account claude runs on and the context: the
-  moment's reply's input and cache tokens, read from the conversation. Then
+  shown once its moment is read, takes a question; nothing runs before the
+  user confirms what it sends. The confirmation names the account claude
+  runs on and the context: the moment's reply's input, cache and output
+  tokens, read from the conversation. Then
   `claude -p --resume <session> --resume-session-at <that reply>
   --fork-session` in the repository's top, with the question on stdin: the
   moment's model (`[1m]` past 180,000 tokens, the moment's request and its

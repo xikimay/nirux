@@ -1596,12 +1596,14 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             let marks = WhyThisLine.marks(
                 file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date(), cancellation: cancellation
             )
-            let message = try? JSONEncoder().encode(WhyThisLine.MarksMessage(path: path, lines: marks))
+            let message = marks.flatMap { try? JSONEncoder().encode(WhyThisLine.MarksMessage(path: path, lines: $0)) }
             Task { @MainActor [weak self] in
                 guard let self, self.lineCardsReading[path] === cancellation else { return }
                 self.lineCardsReading[path] = nil
                 guard let current = self.lineCardsGeneration[path] else { return }
                 if current != generation { return self.refreshLineCards(of: path) }
+                // A failed git blame (a timeout) leaves the marks and the card.
+                guard let marks else { return }
                 // An agent editing the file on: the card asked for reads on
                 // while its line is still there.
                 if let read = self.lineCardRead, read.path == path, !marks.contains(where: { $0.text == read.text }) {

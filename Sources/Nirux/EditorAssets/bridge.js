@@ -1369,11 +1369,12 @@
     // The card asked for reads on while its line is still marked.
     var request = lineCardRequest;
     if (request && request.path === path && !lines.some(function (mark) { return mark.text === request.text; })) lineCardRequest = null;
-    // A moment read stays with its text, which the file holds once.
+    // What a read found, or that it found nothing, stays with its text,
+    // which the file holds once.
     var read = {};
     Object.keys(entry.lineCards || {}).forEach(function (id) {
       var card = entry.lineCards[id];
-      if (card.moment) read[card.text] = card;
+      if (card.moment || card.missing) read[card.text] = card;
     });
     // Lines as blamed only: the text may have moved while they were read.
     var kept = lines.filter(function (mark) {
@@ -1389,7 +1390,9 @@
     ids.forEach(function (id, index) {
       var text = kept[index].text;
       var before = read[text];
-      entry.lineCards[id] = { id: id, text: text, moment: before ? before.moment : null, turns: before ? before.turns : 0 };
+      entry.lineCards[id] = {
+        id: id, text: text, moment: before ? before.moment : null, turns: before ? before.turns : 0, missing: !!before && !!before.missing
+      };
     });
     if (path !== currentPath) return;
     updateLineCardKey();

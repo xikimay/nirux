@@ -60,7 +60,7 @@ public enum GitBlame {
             let value = fields.count > 1 ? String(fields[1]) : ""
             if current == nil {
                 let header = value.split(separator: " ")
-                if key.count == 40, key.allSatisfy(\.isHexDigit), header.count >= 2, let number = Int(header[1]) {
+                if key.count == 40 || key.count == 64, key.allSatisfy(\.isHexDigit), header.count >= 2, let number = Int(header[1]) {
                     current = (String(key), number)
                     if commits[String(key)] == nil { commits[String(key)] = Commit() }
                 }

@@ -106,11 +106,13 @@ enum WhyThisLine {
     private struct Blame {
         let repository: Repository
         let records: [AgentSessionRecord]
-        let lines: [GitBlame.Line]
+        /// Nil when git blame failed.
+        let lines: [GitBlame.Line]?
         /// The checkouts' tops, as the agents named them and as git does.
         let roots: [String]
     }
 
+    /// Nil when no session of the space worked in the file's repository.
     private static func blame(
         _ file: String, spaceID: String, stateDirectory: URL, cancellation: BoundedProcess.Cancellation
     ) -> Blame? {
@@ -118,42 +120,45 @@ enum WhyThisLine {
         guard let repository = repository(of: folder, cancellation: cancellation) else { return nil }
         let records = HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory)
             .filter { $0.hasConversation && repository.holds($0) }
-        guard !records.isEmpty, let blamed = lines(of: file, in: repository, cancellation: cancellation) else { return nil }
-        let texts = blamed.map { LineMomentSearch.normalized($0.text) }
-        let counts = Dictionary(texts.map { ($0, 1) }, uniquingKeysWith: +)
-        let unique = zip(blamed, texts).filter { $1.count >= LineMomentSearch.minimumLength && counts[$1] == 1 }.map(\.0)
+        guard !records.isEmpty else { return nil }
+        let unique = lines(of: file, in: repository, cancellation: cancellation).map { blamed in
+            let texts = blamed.map { LineMomentSearch.normalized($0.text) }
+            let counts = Dictionary(texts.map { ($0, 1) }, uniquingKeysWith: +)
+            return zip(blamed, texts).filter { $1.count >= LineMomentSearch.minimumLength && counts[$1] == 1 }.map(\.0)
+        }
         let tops = [repository.top] + records.compactMap { $0.checkout?.worktreeRoot }
             + records.compactMap(\.cwd).filter { Repository.resolved($0) == repository.top }
         return Blame(repository: repository, records: records, lines: unique, roots: Array(Set(tops + tops.map(Repository.resolved))).sorted())
     }
 
     /// The lines of commits a session of the space was at work around: git
-    /// and the ledger only, no conversation read. Call it off the main thread.
-    static func marks(file: String, spaceID: String, stateDirectory: URL, now: Date, cancellation: BoundedProcess.Cancellation) -> [Mark] {
+    /// and the ledger only, no conversation read; nil when git blame failed.
+    /// Call it off the main thread.
+    static func marks(file: String, spaceID: String, stateDirectory: URL, now: Date, cancellation: BoundedProcess.Cancellation) -> [Mark]? {
         guard let blame = blame(file, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation) else { return [] }
-        return Dictionary(grouping: blame.lines, by: \.commit).values
+        guard let lines = blame.lines else { return nil }
+        return Dictionary(grouping: lines, by: \.commit).values
             .filter { !sessions(around: $0[0].authored, blame.records, in: blame.repository, now: now).isEmpty }
             .joined().map { Mark(line: $0.number, text: $0.text) }.sorted { $0.line < $1.line }
     }
 
     /// The card of the line that reads `text`, with the other lines of its
     /// commit the same session wrote. Of the sessions at work around the
-    /// commit, the one that wrote most of its lines before the commit was
-    /// first made, then most of them, then the likeliest
-    /// (`sessions(around:)`). Reads their conversations, only when the
-    /// user asks: call it off the main thread.
+    /// commit, one that wrote that line, then the one that wrote most of the
+    /// commit's lines before it was first made, then most of them, then the
+    /// likeliest (`sessions(around:)`). Reads their conversations, only
+    /// when the user asks: call it off the main thread.
     static func cards(
         file: String, text: String, spaceID: String, stateDirectory: URL, now: Date, cancellation: BoundedProcess.Cancellation
     ) -> Cards {
         guard let blame = blame(file, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation),
-              let asked = blame.lines.first(where: { $0.text == text })
+              let asked = blame.lines?.first(where: { $0.text == text }), let lines = blame.lines?.filter({ $0.commit == asked.commit })
         else { return Cards() }
-        let lines = blame.lines.filter { $0.commit == asked.commit }
         let targets = lines.map { LineMomentSearch.Target(line: $0.number, text: $0.text, path: $0.path, before: $0.committed) }
         // One of an amend's lines was written after.
         let firstMade = asked.authored?.addingTimeInterval(LineMomentSearch.commitSlack) ?? .distantFuture
         let archive = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)
-        var best: (score: (Int, Int), record: AgentSessionRecord, search: LineMomentSearch, found: [Int: LineMoment])?
+        var best: (score: (Int, Int, Int), record: AgentSessionRecord, search: LineMomentSearch, found: [Int: LineMoment])?
         for record in sessions(around: asked.authored, blame.records, in: blame.repository, now: now) {
             guard !cancellation.isCancelled else { return Cards() }
             guard let search = archive?.read(
@@ -161,7 +166,9 @@ enum WhyThisLine {
                 into: LineMomentSearch(targets: targets, roots: blame.roots), isCancelled: { cancellation.isCancelled }
             ) else { continue }
             let found = search.found
-            let score = (found.values.filter { ($0.time ?? .distantPast) <= firstMade }.count, found.count)
+            // Sessions not at work together (a line not committed yet) wrote
+            // different lines of one "commit".
+            let score = (found[asked.number] == nil ? 0 : 1, found.values.filter { ($0.time ?? .distantPast) <= firstMade }.count, found.count)
             if !found.isEmpty, best.map({ score > $0.score }) ?? true { best = (score, record, search, found) }
         }
         guard let best, !cancellation.isCancelled else { return Cards() }

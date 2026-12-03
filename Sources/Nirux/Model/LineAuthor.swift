@@ -74,7 +74,7 @@ enum LineAuthor {
         home: String = NSHomeDirectory(), environment: [String: String] = ProcessInfo.processInfo.environment,
         locate: () -> BranchReview.ClaudeCLI.Located = { BranchReview.ClaudeCLI.locate() }
     ) -> Answer {
-        guard let context = context(of: question, spaceID: spaceID, stateDirectory: stateDirectory),
+        guard let context = context(of: question, spaceID: spaceID, stateDirectory: stateDirectory, isCancelled: { cancellation.isCancelled }),
               let top = WhyThisLine.repository(of: (question.file as NSString).deletingLastPathComponent)?.top
         else { return .failed("Nirux no longer has this conversation, or the file’s repository.") }
         guard case .ready(let cli) = locate() else { return .failed("Nirux couldn’t find claude.") }
@@ -152,10 +152,13 @@ enum LineAuthor {
         return .failed(message.isEmpty ? "claude stopped without an answer." : "claude: \(message)")
     }
 
-    private static func context(of question: Question, spaceID: String, stateDirectory: URL) -> MomentContext? {
+    private static func context(
+        of question: Question, spaceID: String, stateDirectory: URL, isCancelled: () -> Bool = { false }
+    ) -> MomentContext? {
         let record = HistorySearch.ledgerRecords(spaceID: spaceID, stateDirectory: stateDirectory).first { $0.sessionID == question.sessionID }
         let context = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)?.read(
-            sessionID: question.sessionID, transcriptPath: record?.transcriptPath, into: MomentContext(messageID: question.messageID)
+            sessionID: question.sessionID, transcriptPath: record?.transcriptPath, into: MomentContext(messageID: question.messageID),
+            isCancelled: isCancelled
         )
         return context?.model != nil || context?.contextTokens != nil ? context : nil
     }
