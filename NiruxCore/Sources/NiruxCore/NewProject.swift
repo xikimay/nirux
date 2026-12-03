@@ -15,12 +15,20 @@ public enum NewProject {
     }
 
     /// A GitHub repository named by a pasted link: any page of it, a clone
-    /// URL, or `owner/name`. Case kept: the clone's folder takes the name.
+    /// URL, or `owner/name` when `ownerAndNameAlone` (typed, not dropped
+    /// text, which "feat/parser" would be too). Case kept: the clone's
+    /// folder takes the name.
     public struct GitHubLink: Equatable, Sendable {
         public let owner: String
         public let name: String
 
-        public init?(_ text: String) {
+        /// github.com's own pages, never an owner.
+        static let reservedOwners: Set<String> = [
+            "apps", "collections", "enterprise", "explore", "features", "login", "marketplace", "notifications", "orgs",
+            "pricing", "search", "settings", "sponsors", "topics", "trending"
+        ]
+
+        public init?(_ text: String, ownerAndNameAlone: Bool = true) {
             var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let hasScheme = rest.contains("://")
             if let scheme = rest.range(of: "://") { rest = String(rest[scheme.upperBound...]) }
@@ -28,7 +36,7 @@ public enum NewProject {
             let path: Substring
             if let host = rest.range(of: #"^(www\.)?github\.com[:/]"#, options: [.regularExpression, .caseInsensitive]) {
                 path = rest[host.upperBound...].prefix { $0 != "?" && $0 != "#" }
-            } else if !hasScheme, rest.split(separator: "/", omittingEmptySubsequences: false).count == 2 {
+            } else if ownerAndNameAlone, !hasScheme, rest.split(separator: "/", omittingEmptySubsequences: false).count == 2 {
                 path = Substring(rest)
             } else {
                 return nil
@@ -38,7 +46,9 @@ public enum NewProject {
             let owner = String(parts[0])
             var name = String(parts[1])
             if name.lowercased().hasSuffix(".git") { name.removeLast(4) }
-            guard (1...39).contains(owner.count), owner.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+            // GitHub's characters, as GitHubRepository.isValid(ownerAndName:).
+            guard (1...39).contains(owner.count), !owner.hasPrefix("-"), !Self.reservedOwners.contains(owner.lowercased()),
+                  owner.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
                   (1...100).contains(name.count), name != ".", name != "..",
                   name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) })
             else { return nil }
@@ -61,6 +71,14 @@ public enum NewProject {
         return name
     }
 
+    /// git's last `fatal:` or `error:` line without its prefix, else the
+    /// last line.
+    public static func lastError(in output: String) -> String {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let error = lines.last { $0.hasPrefix("fatal: ") || $0.hasPrefix("error: ") }.map { String($0.drop { $0 != " " }.dropFirst()) }
+        return error ?? lines.last ?? ""
+    }
+
     /// Why a clone failed, read from what git or gh printed.
     public enum CloneFailure: Equatable, Sendable {
         /// GitHub answers alike for a private repository and a missing one.
@@ -77,12 +95,12 @@ public enum NewProject {
             } else if has(["could not resolve host", "failed to connect", "couldn't connect", "network is unreachable", "timed out"]) {
                 self = .unreachable
             } else if has(["repository not found", "could not read username", "authentication failed",
-                           "could not resolve to a repository", "returned error: 401", "returned error: 403"]) {
+                           "could not resolve to a repository", "returned error: 401", "returned error: 403",
+                           // A git config sending github.com over SSH.
+                           "could not read from remote repository", "permission denied (publickey)", "host key verification failed"]) {
                 self = .noAccess
             } else {
-                let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-                let reason = lines.last { $0.hasPrefix("fatal: ") || $0.hasPrefix("error: ") }.map { String($0.drop { $0 != " " }.dropFirst()) }
-                self = .other(reason ?? lines.last ?? "")
+                self = .other(NewProject.lastError(in: output))
             }
         }
 

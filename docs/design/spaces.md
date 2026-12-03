@@ -161,8 +161,7 @@ A sheet titled "New in <space>":
   there is cloned. Never over a folder that exists: a clone of the same
   repository is picked again, anything else stays as it is, and the sheet
   says why, as it does for a failed clone. The project is then a repository
-  no space has: its space is born at Start. The Bonjour screen's "from
-  scratch" tiles open the sheet on such a project.
+  no space has: its space is born at Start.
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".

@@ -724,6 +724,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             try """
             #!/bin/sh
             case "$*" in *clone*Secret*) echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128;; esac
+            case "$(pwd):$1" in */Broken:commit) echo "fatal: unable to auto-detect email address (got 'me@mac.(none)')" >&2; exit 128;; esac
             exec /usr/bin/git "$@"
             """.write(toFile: git, atomically: true, encoding: .utf8)
             try """
@@ -737,9 +738,17 @@ final class NewTaskFlowTests: UIFlowTestCase {
                 "GIT_CONFIG_VALUE_2": "/dev/null", "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
                 "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
             ]
+            let trash = harness.root + "/Trash"
             @MainActor func useTools(gh: String?) {
-                let tools = WorktreeCleanup.Tools(gitPath: git, ghPath: gh, environment: environment, timeout: 30)
-                shell.worktreeCleanupTools = { tools }
+                var tools = WorktreeCleanup.Tools(gitPath: git, ghPath: gh, environment: environment, timeout: 30)
+                tools.trash = { url in
+                    try FileManager.default.createDirectory(atPath: trash, withIntermediateDirectories: true)
+                    let target = URL(fileURLWithPath: trash).appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: url, to: target)
+                    return target
+                }
+                let stubbed = tools
+                shell.worktreeCleanupTools = { stubbed }
             }
             useTools(gh: nil)
             var typed: [String] = []
@@ -773,6 +782,12 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("repo", in: sheet.repositoryPopup)
             clone("acme/Widget", in: sheet)
             harness.waitUntil("the clone picked again") { sheet.selectedRepository?.name == "Widget" }
+            // Another repository picked meanwhile stays: the clone says it's ready.
+            clone("acme/Widget", in: sheet)
+            select("repo", in: sheet.repositoryPopup)
+            harness.waitUntil("the clone's toast") { shell.toast?.message == "Widget is ready in ~/Developer" }
+            XCTAssertEqual(sheet.selectedRepository?.name, "repo")
+            XCTAssertTrue(sheet.errorLabel.isHidden)
             try FileManager.default.createDirectory(atPath: developer + "/Gadget", withIntermediateDirectories: false)
             try "mine".write(toFile: developer + "/Gadget/notes.txt", atomically: true, encoding: .utf8)
             clone("git@github.com:acme/Gadget.git", in: sheet)
@@ -816,6 +831,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             typed = [".hidden"]
             select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
             XCTAssertEqual(sheet.errorLabel.stringValue, "A project’s name names its folder: not empty, no “/” or “:”, not starting with “.”.")
+            // git failing midway: nothing half made is left in the way.
+            typed = ["Broken"]
+            select(NewTaskPanel.newProjectTitle, in: sheet.repositoryPopup)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.hasPrefix("git commit failed") }
+            XCTAssertEqual(sheet.errorLabel.stringValue, "git commit failed in ~/Developer/Broken, now in the Trash: "
+                + "unable to auto-detect email address (got 'me@mac.(none)')")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Broken"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/Broken/.git"))
 
             // Dropped on the sheet: one folder, or a GitHub link.
             let pasteboard = NSPasteboard(name: NSPasteboard.Name("NewTaskFlowTests.\(UUID().uuidString)"))
@@ -831,8 +854,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             pasteboard.setString("https://github.com/acme/Widget", forType: .string)
             XCTAssertEqual(NewTaskPanel.project(in: pasteboard), .gitHub(try XCTUnwrap(NewProject.GitHubLink("acme/Widget"))))
             pasteboard.clearContents()
-            pasteboard.setString("Fix the parser", forType: .string)
-            XCTAssertNil(NewTaskPanel.project(in: pasteboard))
+            pasteboard.setString("feat/parser", forType: .string)
+            XCTAssertNil(NewTaskPanel.project(in: pasteboard), "dropped text needs github.com")
             sheet.drop(.folder(harness.repo))
             harness.waitUntil("the dropped folder picked") { sheet.selectedRepository?.name == "repo" }
 

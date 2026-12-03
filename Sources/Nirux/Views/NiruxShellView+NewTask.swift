@@ -101,15 +101,15 @@ extension NiruxShellView {
         }
         panel.onCloneProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askGitHubLink(for: panel, spaceID: spaceID)
+            self.askGitHubLink(for: panel)
         }
         panel.onNewProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askProjectName(for: panel, spaceID: spaceID)
+            self.askProjectName(for: panel)
         }
         panel.onDropProject = { [weak self, weak panel] source in
             guard let self, let panel else { return }
-            self.pickProject(source, for: panel, spaceID: spaceID)
+            self.pickProject(source, for: panel)
         }
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)

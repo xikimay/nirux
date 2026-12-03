@@ -104,6 +104,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Nothing picked yet: the first task asks for its repository instead
     /// of starting in a folder of its own.
     private(set) var asksForRepository = false
+    /// The folder of the project cloned or made for the sheet (`awaitProject`).
+    private(set) var awaitedProject: String?
     /// The spaces with a repository, which a new one can join.
     private(set) var joinableSpaces: [Space] = []
     /// The focused terminal's repository, offered while the space has none.
@@ -477,6 +479,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             pickedRepositories.append(repository)
         }
         asksForRepository = false
+        awaitedProject = nil
         selectedRepositoryKey = repository.key
         hideError()
         rebuildRepositoryPopup()
@@ -486,13 +489,15 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// "Choose Repository…" picked nothing a task can start in: says why.
     func pickFailed(_ message: String) {
         guard panel != nil else { return }
+        awaitedProject = nil
         showError(message)
     }
 
-    /// A project cloned or made for the sheet: says so until `choose(_:)`
-    /// or `pickFailed(_:)`.
-    func makingProject(_ message: String) {
+    /// Says what is cloned or made for the sheet, and waits for that
+    /// folder until it is picked, fails, or the user picks another.
+    func awaitProject(_ folder: String, saying message: String) {
         guard panel != nil else { return }
+        awaitedProject = folder
         showError(message, color: Theme.Color.textSecondary)
     }
 
@@ -504,7 +509,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             return .folder(urls[0].path)
         }
         return (pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string))
-            .flatMap(NewProject.GitHubLink.init).map { .gitHub($0) }
+            .flatMap { NewProject.GitHubLink($0, ownerAndNameAlone: false) }.map { .gitHub($0) }
     }
 
     /// A drop, as `onDropProject` takes it: not while the task starts.
@@ -694,6 +699,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             onNewProject?()
         default:
             let key = item.tag == Self.noRepositoryTag ? nil : item.representedObject as? String
+            if awaitedProject != nil {
+                awaitedProject = nil
+                hideError()
+            }
             let wasAsking = asksForRepository
             asksForRepository = false
             guard key != selectedRepositoryKey || wasAsking else { return }

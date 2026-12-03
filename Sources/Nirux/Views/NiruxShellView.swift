@@ -230,6 +230,8 @@ final class NiruxShellView: NSView {
     var mergeWaitTracking = MergeWaitTracking()
     /// How a merge wait asks GitHub about a pull request; tests answer for it.
     var taskWorktreesBeingCreated = Set<String>()
+    /// The folders "Clone from GitHub…" and "New Project…" are making.
+    var projectsBeingMade = Set<String>()
     var mergeWaitLookUp: @Sendable (String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> = MergeWait.lookUp
     /// How a workspace's pull request is read; tests answer for it.
     var fetchPullRequest: @MainActor (
