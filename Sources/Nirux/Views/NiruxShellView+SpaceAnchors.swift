@@ -368,9 +368,7 @@ extension NiruxShellView {
             workspaceStore.setProfileColor(id: spaceID, colorHex: draft.colorHex)
             workspaceStore.setAnchors(anchors, forProfile: spaceID)
         } else {
-            spaceID = workspaceStore.createProfile(
-                named: draft.name, colorHex: draft.colorHex, anchors: anchors, select: false
-            ).id
+            spaceID = makeSpace(named: draft.name, colorHex: draft.colorHex, anchors: anchors).id
         }
         updateSidebar()
         saveState()
