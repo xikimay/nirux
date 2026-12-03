@@ -55,9 +55,11 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let titles = harness.paletteCommandTitles()
             XCTAssertEqual(titles.count, Set(titles).count, "two palette commands share a title: \(titles)")
             // Restart Lead… is offered only in a space with a Lead, Promote to
-            // Lead… on a task of a space that can have one.
+            // Lead… on a task of a space that can have one, Session History…
+            // once the space has a session.
             let lead = try harness.makeLead()
             harness.shell.addWorkspace(title: "task", cwd: harness.worktree, profileID: lead.space)
+            harness.recordSession("coverage", of: lead.workspace)
             let withLead = harness.paletteCommandTitles()
             XCTAssertEqual(withLead.count, Set(withLead).count, "two palette commands share a title: \(withLead)")
             Self.commandCoverage.checkEveryItemIsCovered(

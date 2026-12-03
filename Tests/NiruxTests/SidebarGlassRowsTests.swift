@@ -350,7 +350,9 @@ final class SidebarGlassRowsTests: XCTestCase {
         let agent = try XCTUnwrap(workspace.columns.firstIndex { $0.projectBoard == nil })
         workspace.focusedIndex = agent
         shell.relayout(animated: false)
-        XCTAssertEqual(shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true), "beside the agent")
+        XCTAssertEqual(
+            shell.sidebar.navigation, SidebarNavigation(boardShown: true, boardAvailable: true, hasHistory: false), "beside the agent, no session yet"
+        )
         XCTAssertTrue(shell.sidebar.iconRail.boardButton.isSelected)
 
         // The agent at the whole width: the Board out of view.

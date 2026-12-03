@@ -332,6 +332,19 @@ final class UIFlowHarness {
         paletteCommands().map(\.title)
     }
 
+    /// A prompted session of `workspace`'s first column, in its space's ledger: Session History lists it.
+    func recordSession(_ name: String, of workspace: WorkspaceState) {
+        let now = Date().timeIntervalSince1970
+        for (event, source) in [(AgentHookEvent.Name.sessionStart, "startup"), (.userPromptSubmit, nil)] {
+            shell.sessionLedger.record(AgentSessionObservation(
+                agent: .claude, sessionID: name, event: event, source: source, timestamp: now,
+                agentProcess: ProcessInstance(pid: 4242, startedAt: 1), name: name, cwd: workspace.cwd,
+                transcriptPath: nil, checkout: nil, pullRequest: nil, workspaceID: workspace.id,
+                workspaceTitle: workspace.title, agentUUID: workspace.columns.first?.agentUUID, columnIndex: 0
+            ), spaceID: workspace.profileID)
+        }
+    }
+
     func paletteCommands() -> [PaletteAction] {
         if shell.commandPalette?.isVisible == true { shell.commandPalette?.dismiss() }
         shell.showCommandPalette()

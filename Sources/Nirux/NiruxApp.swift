@@ -394,7 +394,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
             return (shell?.deferredAgentCount ?? 0) > 0
         }
         if menuItem.action == #selector(focusLead(_:)) {
-            return validateLeadItem(menuItem)
+            return shell.map { NiruxShellView.spaceCanHaveLead($0.activeProfileID) } ?? false
         }
         if menuItem.action == #selector(restartLead(_:)) {
             return shell.map { $0.leadWorkspace(inSpace: $0.activeProfileID) != nil } ?? false
@@ -404,10 +404,6 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         }
         if [#selector(showFind(_:)), #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:))].contains(menuItem.action) {
             return canFind
-        }
-        if menuItem.action == #selector(importBrowserCookies(_:)) {
-            // Disabled while an import runs: a second one would wait behind it.
-            return shell.map { !$0.isImportingCookies && !$0.sideEffects.cookieBrowsers().isEmpty } ?? false
         }
         if menuItem.action == #selector(selectSpaceByNumber(_:)) {
             return menuItem.tag <= (shell?.sidebar.lastProfiles.count ?? 0)

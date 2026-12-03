@@ -26,22 +26,24 @@ extension NiruxApp {
         shell?.openProjectBoard()
     }
 
-    /// ⌃⌘L: the active space's Lead, started when it has none (see
-    /// `validateLeadItem`).
+    /// ⌃⌘L: the active space's Lead, started when it has none; General
+    /// has none.
     @objc func focusLead(_ sender: Any?) {
         shell?.focusOrStartLead()
     }
 
-    /// "Lead" when the active space has one, else "Start a Lead"; General
-    /// has none.
+    /// Board, Lead, Restart Lead and Session History… show once they have something; their shortcuts work all the
+    /// same. Without a window, the menu looks as it always did.
     @MainActor
-    func validateLeadItem(_ item: NSMenuItem) -> Bool {
-        guard let shell, NiruxShellView.spaceCanHaveLead(shell.activeProfileID) else {
-            item.title = Self.leadItemTitle
-            return false
+    func showsSpaceItem(_ item: NSMenuItem) -> Bool {
+        guard let shell, let action = item.action else { return true }
+        let space = shell.activeProfileID
+        switch action {
+        case #selector(openBoard(_:)): return shell.showsBoard(inSpace: space)
+        case #selector(showSessionHistory(_:)): return shell.hasSessionHistory(inSpace: space)
+        case #selector(focusLead(_:)), #selector(restartLead(_:)): return shell.leadWorkspace(inSpace: space) != nil
+        default: return true
         }
-        item.title = shell.leadWorkspace(inSpace: shell.activeProfileID) == nil ? Self.startLeadItemTitle : Self.leadItemTitle
-        return true
     }
 
     static let teamActions = [#selector(openBoard(_:)), #selector(focusLead(_:)), #selector(restartLead(_:))]
@@ -53,7 +55,6 @@ extension NiruxApp {
     }
 
     static let leadItemTitle = "Lead"
-    static let startLeadItemTitle = "Start a Lead"
 
     /// Enabled while the active space has a Lead.
     @objc func restartLead(_ sender: Any?) {
@@ -107,12 +108,6 @@ extension NiruxApp {
         shell?.openEditorColumn()
     }
 
-    /// Enabled only with a Chromium browser to import from (see
-    /// validateMenuItem), as the palette offers it.
-    @objc func importBrowserCookies(_ sender: Any?) {
-        shell?.importBrowserCookies()
-    }
-
     @objc func showGettingStarted(_ sender: Any?) {
         shell?.showOnboardingChecklist()
     }
@@ -125,17 +120,17 @@ extension NiruxApp {
         let menu = SpaceListMenu(
             title: "Space",
             profiles: { [weak self] in self?.shell?.sidebar.lastProfiles ?? [] },
-            hasTeam: { [weak self] in self?.activeSpaceHasTeam ?? true }
+            shows: { [weak self] item in self?.showsSpaceItem(item) ?? true }
         )
         menu.addItem(withTitle: SidebarView.newSpaceTitle, action: #selector(newSpace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: SidebarView.spaceSettingsTitle, action: #selector(showActiveSpaceSettings(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.teamItems = [
+        menu.optionalItems = [
             menu.addItem(withTitle: "Board", action: #selector(openBoard(_:)), shortcut: .board),
             menu.addItem(withTitle: Self.leadItemTitle, action: #selector(focusLead(_:)), shortcut: .lead),
-            menu.addItem(withTitle: NiruxShellView.restartLeadTitle, action: #selector(restartLead(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: NiruxShellView.restartLeadTitle, action: #selector(restartLead(_:)), keyEquivalent: ""),
+            menu.addItem(withTitle: "Session History…", action: #selector(showSessionHistory(_:)), keyEquivalent: "")
         ]
-        menu.addItem(withTitle: "Session History…", action: #selector(showSessionHistory(_:)), keyEquivalent: "")
         menu.addItem(.separator())
 
         let previousSpaceItem = menu.addItem(withTitle: "Previous Space", action: #selector(previousSpace(_:)), keyEquivalent: "\u{F702}")
@@ -213,21 +208,21 @@ extension NiruxApp {
 /// The menu bar's Space menu. Its spaces (⌥⌘1…⌥⌘9) are nine fixed items
 /// that follow the picker's list whenever it changes (AppKit doesn't update
 /// a menu before matching its key equivalents) and when the menu opens;
-/// those past the last space hide. Board, Lead and Restart Lead hide while
-/// the active space has no team, their shortcuts still validated.
+/// those past the last space hide. The optional items show as `shows`
+/// says when the menu opens, their shortcuts still validated.
 @MainActor
 final class SpaceListMenu: NSMenu, NSMenuDelegate {
     private let profiles: @MainActor () -> [ProfileInfo]
-    private let hasTeam: @MainActor () -> Bool
+    private let shows: @MainActor (NSMenuItem) -> Bool
     private(set) var spaceItems: [NSMenuItem] = []
-    var teamItems: [NSMenuItem] = [] {
-        didSet { for item in teamItems { item.allowsKeyEquivalentWhenHidden = true } }
+    var optionalItems: [NSMenuItem] = [] {
+        didSet { for item in optionalItems { item.allowsKeyEquivalentWhenHidden = true } }
     }
     private var describedProfiles: [ProfileInfo]?
 
-    init(title: String, profiles: @escaping @MainActor () -> [ProfileInfo], hasTeam: @escaping @MainActor () -> Bool) {
+    init(title: String, profiles: @escaping @MainActor () -> [ProfileInfo], shows: @escaping @MainActor (NSMenuItem) -> Bool) {
         self.profiles = profiles
-        self.hasTeam = hasTeam
+        self.shows = shows
         super.init(title: title)
         delegate = self
         NotificationCenter.default.addObserver(
@@ -255,8 +250,7 @@ final class SpaceListMenu: NSMenu, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let hidesTeam = !hasTeam()
-        for item in teamItems { item.isHidden = hidesTeam }
+        for item in optionalItems { item.isHidden = !shows(item) }
         refresh()
     }
 

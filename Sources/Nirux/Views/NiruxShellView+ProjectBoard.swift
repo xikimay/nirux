@@ -27,6 +27,13 @@ extension NiruxShellView {
         projectBoardLocations.first { $0.board.projectID == projectID }
     }
 
+    /// The Board shows in the menus, the palette and the sidebar once it has something: the space's team, and a task
+    /// or the Board already open.
+    func showsBoard(inSpace spaceID: String) -> Bool {
+        hasTeam(inSpace: spaceID)
+            && (projectBoardLocation(projectID: spaceID) != nil || projectWorkspaces(of: spaceID).contains { !$0.isLead })
+    }
+
     /// The palette's "Open Board": the board of the current
     /// workspace's project, next to its focused column. A project has one
     /// board: if it has one already, that one comes to the front. None in a

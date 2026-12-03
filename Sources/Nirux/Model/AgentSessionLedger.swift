@@ -170,6 +170,12 @@ final class AgentSessionLedger {
         return Self.matching(spaces[spaceID].map { Array($0.records.values) } ?? [], query)
     }
 
+    /// `sessions(inSpace:)` isn't empty; cheap enough for each sidebar layout.
+    func hasConversation(inSpace spaceID: String) -> Bool {
+        loadIfNeeded()
+        return spaces[spaceID]?.records.values.contains(where: \.hasConversation) ?? false
+    }
+
     func pullRequestURLs(workspaceID: String) -> Set<String> {
         loadIfNeeded()
         return Set(spaces.values.flatMap { space in
