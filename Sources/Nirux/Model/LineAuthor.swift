@@ -37,8 +37,9 @@ enum LineAuthor {
         case cancelled
     }
 
-    /// A conversation this long needs the model's 1M context.
-    static let longContext = 200_000
+    /// A conversation this long needs the model's 1M context: 200,000
+    /// tokens, less room for the write's result and the question.
+    static let longContext = 180_000
     static let timeout: TimeInterval = 6 * 60
     static let maxBudgetUSD = 3.0
     /// Where a conversation Claude deleted is put back for the fork, then
@@ -120,9 +121,9 @@ enum LineAuthor {
 
     static func prompt(_ question: Question, relativeTo top: String) -> String {
         let file = WhyThisLine.Repository.resolved(question.file)
-        let path = file.hasPrefix(top + "/") ? String(file.dropFirst(top.count + 1)) : question.file
+        let path = file.hasPrefix(top + "/") ? String(file.dropFirst(top.count + 1)) : file
         return """
-        Someone reading \(path) asks about line \(question.line), which your last tool call wrote. That call went through; its result just isn't part of this copy of our conversation. The line:
+        Someone reading \(path) asks about line \(question.line), which your last tool call wrote. That call went through; its result just isn't part of this copy of our conversation. You now run in \(top): the file as it is today is \(file). The line:
 
         \(question.text.trimmingCharacters(in: .whitespaces))
 
@@ -175,10 +176,11 @@ enum LineAuthor {
             .restore(sessionID: sessionID, to: folder.appendingPathComponent(sessionID + ".jsonl"))
     }
 
-    /// Only Nirux writes there, one run at a time.
+    /// Only Nirux writes there, one run at a time: a copy, or the
+    /// temporary file of one a quit cut.
     private static func removeRestored(in projects: String) {
         let folder = (projects as NSString).appendingPathComponent(restoredFolderName)
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".jsonl") {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".jsonl") || name.hasSuffix(".tmp") {
             unlink((folder as NSString).appendingPathComponent(name))
         }
         rmdir(folder)

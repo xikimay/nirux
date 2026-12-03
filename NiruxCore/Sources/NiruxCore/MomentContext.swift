@@ -1,12 +1,12 @@
 import Foundation
 
 /// The reply a fork of a conversation stops at (`--resume-session-at`): its
-/// model, and the context its request read, what a question asked as of then
-/// sends again.
+/// model, and what a question asked as of then sends again: the context its
+/// request read, and the reply.
 public struct MomentContext: TranscriptLineParser {
     public private(set) var messageID = ""
     public private(set) var model: String?
-    /// Input, cache reads and cache writes.
+    /// Input, cache reads, cache writes and output.
     public private(set) var contextTokens: Int?
 
     public init() {}
@@ -22,6 +22,7 @@ public struct MomentContext: TranscriptLineParser {
         else { return }
         model = message["model"] as? String
         let usage = message["usage"] as? [String: Any] ?? [:]
-        contextTokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].compactMap { usage[$0] as? Int }.reduce(0, +)
+        contextTokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
+            .compactMap { usage[$0] as? Int }.reduce(0, +)
     }
 }

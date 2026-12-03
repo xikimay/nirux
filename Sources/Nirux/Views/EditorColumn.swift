@@ -212,7 +212,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     /// Files whose cards are being read: one read at a time each.
     private var lineCardsReading: Set<String> = []
     /// The question asked of a line's author, while it runs: one at a time.
-    private var lineAuthorAsk: BoundedProcess.Cancellation?
+    /// The card's question being answered (LineAuthor).
+    private var lineAuthorAsk: (key: String, cancellation: BoundedProcess.Cancellation)?
     nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
     /// An agent's writes reload a file often: its cards wait for a pause.
     static let lineCardsDelay: TimeInterval = 1
@@ -276,7 +277,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             drainSelectionRequests()
             drainSaveRequests()
             drainUnsavedRequests()
-            lineAuthorAsk?.cancel()
+            lineAuthorAsk?.cancellation.cancel()
             webView.configuration.userContentController
                 .removeScriptMessageHandler(forName: "nirux")
         }
@@ -1403,14 +1404,14 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     }
 
     private func askLineAuthor(_ question: LineAuthor.Question, key: String, spaceID: String, stateDirectory: URL) {
-        lineAuthorAsk?.cancel()
+        stopLineAuthor()
         let cancellation = BoundedProcess.Cancellation()
-        lineAuthorAsk = cancellation
+        lineAuthorAsk = (key, cancellation)
         LineAuthor.queue.async {
             let answer = LineAuthor.ask(question, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation)
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if self.lineAuthorAsk === cancellation { self.lineAuthorAsk = nil }
+                guard let self, self.lineAuthorAsk?.cancellation === cancellation else { return }
+                self.lineAuthorAsk = nil
                 switch answer {
                 case .answered(let text, let cost):
                     var payload: [String: Any] = ["phase": "answer", "text": text]
@@ -1421,6 +1422,15 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 }
             }
         }
+    }
+
+    /// Says so at once, though a run waiting for another editor's only
+    /// ends once that one has.
+    private func stopLineAuthor() {
+        guard let ask = lineAuthorAsk else { return }
+        lineAuthorAsk = nil
+        ask.cancellation.cancel()
+        sendLineAuthor(key: ask.key, ["phase": "cancelled"])
     }
 
     private func sendLineAuthor(key: String, _ payload: [String: Any]) {
@@ -1812,7 +1822,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 askLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
             }
         case "lineAuthorStop":
-            lineAuthorAsk?.cancel()
+            stopLineAuthor()
         case "shownRangeMoved":
             guard let path = body["path"] as? String, let shown = shownRanges[path], shown.id == body["rangeID"] as? Int,
                   let start = body["start"] as? Int, let end = body["end"] as? Int, start <= end

@@ -790,15 +790,20 @@ conversation. Nirux quotes, or shows nothing.
   moment's reply's input and cache tokens, read from the conversation. Then
   `claude -p --resume <session> --resume-session-at <that reply>
   --fork-session` in the repository's top, with the question on stdin: the
-  moment's model (`[1m]` past 200,000 tokens), `Read`, `Grep` and `Glob`
+  moment's model (`[1m]` past 180,000 tokens, the moment's request and its
+  reply, leaving room for the write's result and the question), `Read`,
+  `Grep` and `Glob`
   only, confined like Branch Review's Explain (no hooks, MCP, slash
   commands, instruction files or saved session), 6 minutes, and
   `--max-budget-usd 3`, checked between requests: the first, the whole
   conversation, can pass it. The reply that wrote the line ends in that
   write, whose result the fork never sees: the prompt says it went through,
-  or the agent answers that its write failed. One run at a time in the app:
-  Stop, another question in the same editor or closing it ends the one
-  running; another editor's waits for it. Each card keeps its question,
+  or the agent answers that its write failed; it also says where the copy
+  runs now and the file's path there, as the agent's own checkout may be
+  gone or on another branch. One run at a time in the app: Stop, another
+  question in the same editor or closing it ends the one running, and the
+  card says so at once; another editor's waits for it. A card's question
+  is its file's, its moment's and its text's. Each card keeps its question,
   answer and unsent text until the editor closes, through a reload; Cancel
   puts back what was there. Nothing is saved. claude's verbose output (on
   in the user's settings) is read too.

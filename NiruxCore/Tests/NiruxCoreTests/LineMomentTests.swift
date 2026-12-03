@@ -182,7 +182,7 @@ struct LineMomentTests {
             Self.reply(Self.said("Before."), uuid: "w0"),
             Self.line(["type": "assistant", "uuid": "w1", "message": ["role": "assistant", "model": "claude-opus-5-5", "usage": usage, "content": []]])
         ] { context.consume(line: Data(line.utf8)) }
-        #expect(context.model == "claude-opus-5-5" && context.contextTokens == 81_203)
+        #expect(context.model == "claude-opus-5-5" && context.contextTokens == 81_253)
     }
 
     @Test func aKeptCopyIsReadLikeItsTranscript() throws {

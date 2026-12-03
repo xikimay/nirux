@@ -1390,7 +1390,9 @@
     });
     if (!best) return;
     showLineCard(best.card, best.line, again.whole);
-    if (again.focused) focusLineCard();
+    // Unless the user went on elsewhere while the cards were read.
+    var active = document.activeElement;
+    if (again.focused && (!active || active === document.body)) focusLineCard();
   }
 
   // Closes `model`'s open card until its cards come back (`setLineCards`).
@@ -1528,7 +1530,7 @@
 
   // "Ask the author": one card's question, from typing it to the answer.
   function lineAuthorKey(card) {
-    return card.moment.messageID + "\n" + card.text;
+    return currentPath + "\n" + card.moment.messageID + "\n" + card.text;
   }
 
   function lineAuthorNode(card) {
