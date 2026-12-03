@@ -105,6 +105,8 @@ final class NiruxShellView: NSView {
     var whatsNewCard: WhatsNewCardView?
     /// The offer of Sonnet reading turn ends, while it shows.
     var turnReadingOfferCard: WhatsNewCardView?
+    /// No offer is due in the saved settings: none comes back.
+    var turnReadingOfferIsOver = false
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?

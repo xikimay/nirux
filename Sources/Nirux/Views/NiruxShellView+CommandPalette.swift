@@ -229,6 +229,12 @@ extension NiruxShellView {
                 self?.installAgentSkills()
             },
             PaletteAction(
+                icon: .symbol("terminal"), title: Self.installNiruxCommandTitle,
+                subtitle: "In a terminal, “nirux .” opens its folder in Nirux", shortcut: nil
+            ) { [weak self] in
+                self?.installNiruxCommand()
+            },
+            PaletteAction(
                 icon: .symbol("checklist"),
                 title: "Show Getting Started",
                 subtitle: "Checklist: agent CLIs, skills, status hooks and shortcuts",
