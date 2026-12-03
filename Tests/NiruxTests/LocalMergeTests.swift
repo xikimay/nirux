@@ -136,7 +136,8 @@ final class LocalMergeTests: XCTestCase {
     // MARK: - Discard
 
     /// Unmerged: the folder goes to the Trash with its uncommitted work, git
-    /// forgets the worktree, the branch stays.
+    /// forgets the worktree, the branch stays. The question says so.
+    @MainActor
     func testDiscardKeepsABranchTheProjectDoesntHold() throws {
         try commit("one\ndeux\n", in: task)
         let tip = try git(["rev-parse", "HEAD"], at: task)
@@ -145,7 +146,11 @@ final class LocalMergeTests: XCTestCase {
 
         let plan = try LocalMerge.discardPlan(worktree: task, tools: tools).get()
         XCTAssertFalse(plan.isMerged)
-        XCTAssertFalse(plan.worktree.changes.isEmpty)
+        let lines = NiruxShellView.discardLines(plan, candidate: WorktreeCleanupCandidate(
+            path: task, workspaces: [], agents: [], unsavedEditors: [], inspection: nil
+        ))
+        XCTAssertTrue(lines[0].hasPrefix("Its folder goes to the Trash with its uncommitted changes (draft.txt"), lines[0])
+        XCTAssertEqual(lines.dropFirst(), ["Branch feat/x stays: main doesn’t hold all of it. Delete it yourself once you don’t need it."])
         XCTAssertEqual(LocalMerge.discard(plan, tools: tools), .discarded(trashed: trash + "/widgets.feat-x", branchDeleted: false))
         XCTAssertEqual(try String(contentsOfFile: trash + "/widgets.feat-x/draft.txt", encoding: .utf8), "draft\n")
         XCTAssertEqual(try worktreeCount(), 1)
