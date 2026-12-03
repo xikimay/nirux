@@ -5,8 +5,8 @@ import Foundation
 public struct ConversationImport: Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case ready
-        /// A live agent may hold it: resuming it here too would fork it
-        /// silently (docs/design/outside-agents-probe.md).
+        /// A live agent holds it, or may: resuming it here too would fork
+        /// it silently (docs/design/outside-agents-probe.md).
         case openElsewhere
         /// Its folder is gone, and no repository was found to resume it in.
         case noFolder
@@ -37,22 +37,22 @@ public struct ConversationImport: Equatable, Sendable {
     /// handful at most: each becomes a task with its own agent.
     public static let preselectedWindow: TimeInterval = 2 * 86_400
     public static let preselectedLimit = 6
-    /// Codex leaves no record of the thread a process holds: one written
-    /// this recently, while a `codex` runs, may still be open.
-    public static let codexOpenWindow: TimeInterval = 15 * 60
 
     /// `scan`'s conversations and `worktrees` but the ones Nirux already
     /// has: a conversation `isKnown` says it has, a worktree with such a
     /// conversation or a folder `isKnownFolder` says it has.
     /// `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
+    /// `codexHeldFiles`: the files running Codex processes hold open (each
+    /// holds its thread's rollout as long as it runs), nil when Nirux can't
+    /// tell: every Codex conversation may then be held.
     public static func list(
         _ scan: FirstRunScan, worktrees: [Worktree] = [], isKnown: (FirstRunScan.Conversation) -> Bool,
-        isKnownFolder: (String) -> Bool = { _ in false }, openClaudeSessions: Set<String>, codexRunning: Bool, now: Date
+        isKnownFolder: (String) -> Bool = { _ in false }, openClaudeSessions: Set<String>, codexHeldFiles: Set<String>?, now: Date
     ) -> ConversationImport {
         var groups: [Group] = []
         var preselected = 0
         for conversation in scan.conversations where !isKnown(conversation) {
-            let availability = availability(of: conversation, openClaudeSessions: openClaudeSessions, codexRunning: codexRunning, now: now)
+            let availability = availability(of: conversation, openClaudeSessions: openClaudeSessions, codexHeldFiles: codexHeldFiles)
             let isPreselected = availability == .ready && preselected < preselectedLimit
                 && now.timeIntervalSince(conversation.lastActivity) <= preselectedWindow
             if isPreselected { preselected += 1 }
@@ -81,12 +81,12 @@ public struct ConversationImport: Equatable, Sendable {
     }
 
     static func availability(
-        of conversation: FirstRunScan.Conversation, openClaudeSessions: Set<String>, codexRunning: Bool, now: Date
+        of conversation: FirstRunScan.Conversation, openClaudeSessions: Set<String>, codexHeldFiles: Set<String>?
     ) -> Availability {
         switch conversation.agent {
         case .claude where openClaudeSessions.contains(conversation.sessionID):
             return .openElsewhere
-        case .codex where codexRunning && now.timeIntervalSince(conversation.lastActivity) <= codexOpenWindow:
+        case .codex where codexHeldFiles.map { $0.contains(conversation.transcriptPath.realPath ?? conversation.transcriptPath) } ?? true:
             return .openElsewhere
         default:
             return conversation.folderExists || conversation.repository != nil ? .ready : .noFolder

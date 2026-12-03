@@ -11,7 +11,8 @@ extension NiruxShellView {
         let records: [String: AgentSessionRecord]
         let worktrees: [ConversationImport.Worktree]
         let openClaudeSessions: Set<String>
-        let codexRunning: Bool
+        /// See `ConversationImport.list`.
+        let codexHeldFiles: Set<String>?
         let now: Date
     }
 
@@ -56,17 +57,32 @@ extension NiruxShellView {
                     AgentSessionRecord.imported(conversation, checkoutRoot: worktree.path).map { (importID(of: conversation), $0) }
                 }
             }
-            // An npm install runs the native `codex` under node; older ones
-            // named it after the platform (`codex-aarch64-apple-darwin`).
-            // A process table that can't be read may hold one.
-            let snapshot = ProcessSnapshot()
-            let codexRunning = snapshot.isEmpty || snapshot.hasProcess { $0.hasPrefix(CodingAgent.codex.rawValue) }
             let found = FoundConversations(
                 scan: scan, records: Dictionary(records, uniquingKeysWith: { first, _ in first }), worktrees: worktrees,
-                openClaudeSessions: open, codexRunning: codexRunning, now: now
+                openClaudeSessions: open, codexHeldFiles: filesCodexHolds(), now: now
             )
             DispatchQueue.main.async { @MainActor in completion(found) }
         }
+    }
+
+    /// What running Codex processes hold open: each holds its thread's
+    /// rollout as long as it runs, idle or not (seen with `lsof` on Codex
+    /// 0.171 app-servers idle for 12 days). Nil when the process table, or
+    /// a Codex still running, can't be read.
+    nonisolated static func filesCodexHolds() -> Set<String>? {
+        let snapshot = ProcessSnapshot()
+        guard !snapshot.isEmpty else { return nil }
+        var held: Set<String> = []
+        // An npm install runs the native `codex` under node; older ones
+        // named it after the platform (`codex-aarch64-apple-darwin`).
+        for pid in snapshot.pids(named: { $0.lowercased().hasPrefix(CodingAgent.codex.rawValue) }) {
+            if let paths = OpenFiles.paths(of: pid) {
+                held.formUnion(paths)
+            } else if kill(pid, 0) == 0 || errno == EPERM {
+                return nil
+            }
+        }
+        return held
     }
 
     /// The conversations and worktrees Nirux has no session or workspace
@@ -84,7 +100,7 @@ extension NiruxShellView {
                     || HeldAgentSession.find(conversation.sessionID, in: holders) != nil
             },
             isKnownFolder: { worktree in knownFolders.contains { ProjectBoard.contains(worktree, $0) } },
-            openClaudeSessions: found.openClaudeSessions, codexRunning: found.codexRunning, now: found.now
+            openClaudeSessions: found.openClaudeSessions, codexHeldFiles: found.codexHeldFiles, now: found.now
         )
     }
 
@@ -95,7 +111,9 @@ extension NiruxShellView {
                 title: group.repository.map { ($0 as NSString).lastPathComponent } ?? "No Repository",
                 toolTip: group.repository?.abbreviatedPath(),
                 rows: group.rows.compactMap { row in
-                    found.records[Self.importID(of: row.conversation)].map { Self.importRow(row, record: $0, now: found.now) }
+                    found.records[Self.importID(of: row.conversation)].map {
+                        Self.importRow(row, record: $0, codexUnreadable: found.codexHeldFiles == nil, now: found.now)
+                    }
                 } + group.worktrees.map { Self.importRow($0, now: found.now) }
             )
         }
@@ -165,7 +183,9 @@ extension NiruxShellView {
     }
 
     /// "Claude · 2 h ago · feat/x · ~/code/web", or why it can't come in.
-    private static func importRow(_ row: ConversationImport.Row, record: AgentSessionRecord, now: Date) -> ConversationImportPanel.Row {
+    private static func importRow(
+        _ row: ConversationImport.Row, record: AgentSessionRecord, codexUnreadable: Bool, now: Date
+    ) -> ConversationImportPanel.Row {
         let conversation = row.conversation
         let title = SessionHistory.title(of: record)
         let when = [record.agent.name, SessionHistory.ago(now.timeIntervalSince(conversation.lastActivity))]
@@ -174,12 +194,12 @@ extension NiruxShellView {
         switch row.availability {
         case .ready: unavailable = nil
         case .openElsewhere:
-            unavailable = conversation.agent == .codex
-                ? "May still be open: Codex runs on this Mac, and this conversation changed minutes ago"
-                : "Open in another terminal: quit it there, then open this list again"
+            unavailable = conversation.agent == .codex && codexUnreadable
+                ? "May still be open: Nirux can’t see which conversations Codex holds"
+                : "Open in another terminal or app: quit it there, then open this list again"
         case .noFolder: unavailable = "Its folder is gone, and no repository holds it"
         }
-        let gone = conversation.folderExists ? [] : ["folder gone, comes back from its repository"]
+        let gone = conversation.folderExists ? [] : [record.checkout.map(Self.whereGoneFolderResumes) ?? "folder gone"]
         let detail = unavailable.map { [$0] + when } ?? when + gone + [conversation.folder.abbreviatedPath()]
         return ConversationImportPanel.Row(
             id: importID(of: conversation), title: title, detail: detail.joined(separator: " · "),
@@ -187,23 +207,27 @@ extension NiruxShellView {
         )
     }
 
-    /// Each conversation resumes in its repository's space, born from it
-    /// when no space has it (as ⌘N does), else in the default space; the
-    /// history records it as its agent starts. Each of `folders` (a
-    /// worktree without a conversation) opens there as it is.
-    func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
-        var repositories: [String?] = []
-        for repository in records.map(\.checkout?.mainCheckout) + folders.map(\.repository) where !repositories.contains(repository) {
-            repositories.append(repository)
+    private static func whereGoneFolderResumes(_ checkout: AgentSessionRecord.Checkout) -> String {
+        if AgentSessionResume.isSamePath(checkout.worktreeRoot, checkout.mainCheckout ?? "") {
+            return "folder gone, resumes in the main checkout"
         }
-        for repository in repositories {
-            let group = records.filter { $0.checkout?.mainCheckout == repository }
-            let opened = folders.filter { $0.repository == repository }
-            importSpace(for: repository) { [weak self] spaceID in
-                for record in group { self?.resumeSession(record, spaceID: spaceID, asTask: true) }
-                for worktree in opened {
-                    self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
-                }
+        return FileManager.default.fileExists(atPath: checkout.worktreeRoot)
+            ? "folder gone, resumes in its worktree" : "folder gone, its worktree comes back"
+    }
+
+    /// Each conversation resumes in its repository's space, born from it
+    /// as its workspace opens when no space has it (as ⌘N does), else in
+    /// the default space; the history records it as its agent starts. Each
+    /// of `folders` (a worktree without a conversation) opens there as it is.
+    func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
+        for worktree in folders {
+            importSpace(for: worktree.repository) { [weak self] spaceID in
+                self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
+            }
+        }
+        for record in records {
+            resumeSession(record, spaceID: WorkspaceProfile.defaultID) { [weak self] open in
+                self?.importSpace(for: record.checkout?.mainCheckout, completion: open)
             }
         }
     }

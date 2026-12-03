@@ -54,6 +54,11 @@ final class SessionResumeState {
     }
 }
 
+/// Where a Resume as a task of its own goes: the space it hands over once
+/// the workspace opens, so that a space made for it never stays empty when
+/// the Resume stops at its question or fails.
+typealias ResumeTaskSpace = @MainActor @Sendable (_ open: @escaping @MainActor @Sendable (_ spaceID: String) -> Void) -> Void
+
 // MARK: - Past sessions in ⌘P, and Resume
 
 extension NiruxShellView {
@@ -141,8 +146,9 @@ extension NiruxShellView {
     /// removed worktree comes back; then the agent resumes in a new column
     /// of the session's workspace, else of a workspace open on that folder,
     /// else of a new workspace. `asTask`: always in a new workspace, as a
-    /// task of its own (an imported conversation).
-    func resumeSession(_ record: AgentSessionRecord, spaceID: String, asTask: Bool = false) {
+    /// task of its own (an imported conversation), in the space it hands
+    /// over instead of `spaceID`.
+    func resumeSession(_ record: AgentSessionRecord, spaceID: String, asTask: ResumeTaskSpace? = nil) {
         // A row may have been listed a while ago.
         let record = sessionLedger.session(agent: record.agent, sessionID: record.sessionID) ?? record
         guard record.isResumable else { return showToast("This session’s id can’t be resumed", tone: .error) }
@@ -153,7 +159,7 @@ extension NiruxShellView {
         planResume(record, spaceID: spaceID, asTask: asTask)
     }
 
-    private func planResume(_ record: AgentSessionRecord, spaceID: String, asTask: Bool) {
+    private func planResume(_ record: AgentSessionRecord, spaceID: String, asTask: ResumeTaskSpace?) {
         sessionResume.queue(for: record).async {
             let plan = AgentSessionResume.planOnDisk(for: record, now: Date().timeIntervalSince1970)
             DispatchQueue.main.async { [weak self] in
@@ -165,7 +171,7 @@ extension NiruxShellView {
     private func continueResume(
         _ record: AgentSessionRecord,
         spaceID: String,
-        asTask: Bool,
+        asTask: ResumeTaskSpace?,
         plan: Result<AgentSessionResume.Plan, AgentSessionResume.Unavailable>
     ) {
         switch plan {
@@ -187,7 +193,7 @@ extension NiruxShellView {
     }
 
     private func confirmResume(
-        _ record: AgentSessionRecord, spaceID: String, asTask: Bool, plan: AgentSessionResume.Plan, warning: String
+        _ record: AgentSessionRecord, spaceID: String, asTask: ResumeTaskSpace?, plan: AgentSessionResume.Plan, warning: String
     ) {
         // Return and Escape cancel: the alert comes after the git reads,
         // under keys meant for a terminal.
@@ -200,7 +206,7 @@ extension NiruxShellView {
         performResume(record, spaceID: spaceID, asTask: asTask, plan: plan)
     }
 
-    private func performResume(_ record: AgentSessionRecord, spaceID: String, asTask: Bool, plan: AgentSessionResume.Plan) {
+    private func performResume(_ record: AgentSessionRecord, spaceID: String, asTask: ResumeTaskSpace?, plan: AgentSessionResume.Plan) {
         guard case .recreatedWorktree(let mainCheckout, let ref) = plan.place else {
             sessionResume.inFlight.remove(record.key)
             return openResumedSession(record, spaceID: spaceID, asTask: asTask, directory: plan.directory)
@@ -238,11 +244,12 @@ extension NiruxShellView {
     /// it ran in, else of a workspace of `spaceID` open on that folder,
     /// else of a new workspace, in the space its folder belongs to, else
     /// `spaceID` (docs/design/spaces.md, "Routing"). `asTask`: always in a
-    /// new workspace.
-    private func openResumedSession(_ record: AgentSessionRecord, spaceID: String, asTask: Bool, directory: String) {
+    /// new workspace, in the folder the conversation ran in when it is
+    /// still there inside `directory`.
+    private func openResumedSession(_ record: AgentSessionRecord, spaceID: String, asTask: ResumeTaskSpace?, directory: String) {
         // Resumed meanwhile, by a restored column or another Resume.
         if goToHeldSession(record) { return }
-        let open = asTask ? [] : workspaces.filter { !$0.isClosing }
+        let open = asTask == nil ? workspaces.filter { !$0.isClosing } : []
         if let existing = open.first(where: { $0.id == record.workspaceID })
             ?? open.first(where: { $0.profileID == spaceID && AgentSessionResume.isSamePath($0.cwd, directory) }) {
             existing.addColumn(cwd: directory)
@@ -253,24 +260,39 @@ extension NiruxShellView {
         // In flight again while git names the folder's repository: a second
         // Resume meanwhile would open a second workspace.
         guard sessionResume.inFlight.insert(record.key).inserted else { return }
-        routeWorkspace(folder: directory, startedFromSpaceID: spaceID) { [weak self] decision in
-            guard let self else { return }
-            self.sessionResume.inFlight.remove(record.key)
-            if self.goToHeldSession(record) { return }
-            // A workspace already there in the space it goes to (its
-            // repository's, or one opened during the hop).
-            if !asTask, let existing = self.workspaces.first(where: {
-                !$0.isClosing && $0.profileID == decision.spaceID && AgentSessionResume.isSamePath($0.cwd, directory)
-            }) {
-                existing.addColumn(cwd: directory)
-                guard let added = existing.columns[safe: existing.focusedIndex] else { return }
-                self.focusWorkspace(id: existing.id, column: existing.focusedIndex)
-                return self.launchResumedSession(record, in: existing, column: added, directory: directory)
+        let folder = asTask == nil ? directory : Self.folderRanIn(record, inside: directory)
+        let route: @MainActor @Sendable (String) -> Void = { [weak self] spaceID in
+            self?.routeWorkspace(folder: folder, startedFromSpaceID: spaceID) { [weak self] decision in
+                guard let self else { return }
+                self.sessionResume.inFlight.remove(record.key)
+                if self.goToHeldSession(record) { return }
+                // A workspace already there in the space it goes to (its
+                // repository's, or one opened during the hop).
+                if asTask == nil, let existing = self.workspaces.first(where: {
+                    !$0.isClosing && $0.profileID == decision.spaceID && AgentSessionResume.isSamePath($0.cwd, folder)
+                }) {
+                    existing.addColumn(cwd: folder)
+                    guard let added = existing.columns[safe: existing.focusedIndex] else { return }
+                    self.focusWorkspace(id: existing.id, column: existing.focusedIndex)
+                    return self.launchResumedSession(record, in: existing, column: added, directory: folder)
+                }
+                self.addWorkspace(title: SessionHistory.title(of: record), cwd: folder, profileID: decision.spaceID)
+                guard let added = self.activeWorkspace, let first = added.columns.first else { return }
+                self.launchResumedSession(record, in: added, column: first, directory: folder)
             }
-            self.addWorkspace(title: SessionHistory.title(of: record), cwd: directory, profileID: decision.spaceID)
-            guard let added = self.activeWorkspace, let first = added.columns.first else { return }
-            self.launchResumedSession(record, in: added, column: first, directory: directory)
         }
+        if let asTask { asTask(route) } else { route(spaceID) }
+    }
+
+    /// `record`'s folder when it is still there inside `directory` (a
+    /// package of a monorepo), else `directory`.
+    private static func folderRanIn(_ record: AgentSessionRecord, inside directory: String) -> String {
+        var isDirectory: ObjCBool = false
+        guard let cwd = record.cwd.map({ ($0 as NSString).standardizingPath }),
+              ProjectBoard.contains((directory as NSString).standardizingPath, cwd),
+              FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return directory }
+        return cwd
     }
 
     private func launchResumedSession(

@@ -80,11 +80,7 @@ extension ConversationImport {
     /// and digits made a dash, as given and as the kernel reports it
     /// (`/private/var/…` for `/var/…`).
     static func claudeProjectNames(of folder: String) -> Set<String> {
-        let real = realpath(folder, nil).map { pointer in
-            defer { free(pointer) }
-            return String(cString: pointer)
-        }
-        return Set([folder, real].compactMap { $0 }.map { path in
+        Set([folder, folder.realPath].compactMap { $0 }.map { path in
             String(path.unicodeScalars.map { $0.isASCII && CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" })
         })
     }
