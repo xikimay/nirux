@@ -15,7 +15,8 @@ enum SpaceConversations {
     /// A year, or less when the user's or the managed settings.json tell
     /// Claude Code to keep transcripts less than its default 30 days
     /// (`cleanupPeriodDays`). Claude ignores anything but a whole number of
-    /// days from 1, and so does this.
+    /// days from 1, and so does this. A settings.json linked from a dotfiles
+    /// folder is read where the link points.
     static func retention(
         home: String, environment: [String: String],
         managedSettings: String = "/Library/Application Support/ClaudeCode/managed-settings.json"
@@ -25,7 +26,8 @@ enum SpaceConversations {
             managedSettings
         ]
         let days = files.compactMap { path -> Double? in
-            guard let data = RegularFileRead.read(URL(fileURLWithPath: path), maxBytes: 1 << 20).contents,
+            guard let url = AgentHookInstaller.resolvingSymlinks(URL(fileURLWithPath: path)),
+                  let data = RegularFileRead.read(url, maxBytes: 1 << 20).contents,
                   let settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { return nil }
             guard let days = settings["cleanupPeriodDays"] as? NSNumber, CFGetTypeID(days) != CFBooleanGetTypeID(),
@@ -38,7 +40,8 @@ enum SpaceConversations {
     /// One pass over every space: the prompted Claude sessions of its ledger
     /// are copied once quiet, and old copies go. A session in two spaces'
     /// files (it moved with its workspace) is kept where it was last active
-    /// with a transcript known, and only there.
+    /// with a transcript known, and only there. A space whose "Keep
+    /// conversations" is off gets no copy; its old ones still expire.
     static func keep(stateDirectory: URL, retention: TimeInterval, now: Date) -> [String: ConversationArchive.Pass] {
         let projects = stateDirectory.appendingPathComponent("projects", isDirectory: true)
         let spaceIDs = ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []).sorted()
@@ -56,7 +59,8 @@ enum SpaceConversations {
         var passes: [String: ConversationArchive.Pass] = [:]
         for spaceID in spaceIDs {
             guard let archive = archive(spaceID: spaceID, stateDirectory: stateDirectory, retention: retention) else { continue }
-            let transcripts = latest.values.filter { $0.spaceID == spaceID }.compactMap { entry in
+            let keeps = SpaceDefaultsStore.defaults(forSpace: spaceID, stateDirectory: stateDirectory).keepsConversationCopies
+            let transcripts = latest.values.filter { keeps && $0.spaceID == spaceID }.compactMap { entry in
                 entry.record.transcriptPath.map { ConversationArchive.Transcript(sessionID: entry.record.sessionID, path: $0) }
             }
             passes[spaceID] = archive.update(transcripts, now: now)

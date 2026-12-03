@@ -94,6 +94,16 @@ public struct ConversationArchive: Sendable {
         return parser
     }
 
+    public struct Usage: Equatable, Sendable {
+        public var copies = 0
+        public var bytes: Int64 = 0
+
+        public init(copies: Int = 0, bytes: Int64 = 0) {
+            self.copies = copies
+            self.bytes = bytes
+        }
+    }
+
     /// Nil for anything but a session id, which names the file.
     public func copyURL(sessionID: String) -> URL? {
         UUID(uuidString: sessionID).map { folder.appendingPathComponent($0.uuidString.lowercased() + Self.fileExtension) }
@@ -130,15 +140,40 @@ public struct ConversationArchive: Sendable {
         sessionIDs.compactMap(copyURL(sessionID:)).filter { unlink($0.path) == 0 }.count
     }
 
+    /// The copies and what they take on disk.
+    public func usage() -> Usage {
+        files().filter { $0.name.hasSuffix(Self.fileExtension) }.reduce(into: Usage()) { usage, file in
+            usage.copies += 1
+            usage.bytes += Int64(file.info.st_size)
+        }
+    }
+
+    /// Every copy, what a copy cut short left, then the folder once empty.
+    /// Returns how many copies were deleted.
+    public func deleteAll() -> Int {
+        let deleted = files().filter { file in
+            unlink(folder.appendingPathComponent(file.name).path) == 0 && file.name.hasSuffix(Self.fileExtension)
+        }.count
+        rmdir(folder.path)
+        return deleted
+    }
+
+    /// The folder's regular files.
+    private func files() -> [(name: String, info: stat)] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { name in
+            var info = stat()
+            guard lstat(folder.appendingPathComponent(name).path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            return (name, info)
+        }
+    }
+
     /// Copies past `retention`, and what a copy cut short left behind (by
     /// its status change: a copy under way already has its transcript's
     /// modification time, and with it its creation).
     private func deleteExpired(now: Date) -> Int {
         var deleted = 0
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+        for (name, info) in files() {
             let path = folder.appendingPathComponent(name).path
-            var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
             let isExpired = name.hasSuffix(Self.fileExtension)
                 ? now.timeIntervalSince(FileState(info).modifiedDate) >= retention
                 : name.hasPrefix(".") && name.hasSuffix(".tmp")

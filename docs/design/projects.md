@@ -698,11 +698,20 @@ built yet.
   `cleanupPeriodDays` when the user's `settings.json` or
   `managed-settings.json` sets it below Claude's default of 30 days. Values
   Claude rejects (0, a fraction, a boolean) are ignored, as Claude ignores
-  them. Project settings, `managed-settings.d/` and configuration profiles
-  aren't read.
+  them. A `settings.json` that is a link (a dotfiles folder) is read where
+  it points. Project settings, `managed-settings.d/` and configuration
+  profiles aren't read.
   Each pass deletes older copies. A deleted
   space keeps its ledger, and its copies with it. Nirux never changes
   `cleanupPeriodDays`.
+- **Switch:** Space Settings › General, "Keep conversations"
+  (`keepsConversations` in the space's `defaults.json`), on by default. Off,
+  the pass copies nothing for the space (its old copies still expire) and
+  Nirux offers to remove the kept ones (`deleteAll`, on the pass's queue,
+  after a pass under way). A `defaults.json` Nirux can't read counts as
+  off. The line under it counts the copies and their size, read off the main
+  thread when General shows. Deleting the folder by hand doesn't stop the
+  copies: the next pass makes them again from what Claude still holds.
 - **Codex** threads aren't copied yet.
 
 ### Why This Line?
