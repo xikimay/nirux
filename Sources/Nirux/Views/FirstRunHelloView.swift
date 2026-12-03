@@ -33,6 +33,8 @@ final class FirstRunHelloView: NSView {
     static let fadeOut: CFTimeInterval = 0.24
 
     var onContinue: (() -> Void)?
+    /// "See What I Found", with the screen's scan.
+    var onImport: ((FirstRunScan) -> Void)?
     private(set) var scan: FirstRunScan?
     let moves: @MainActor () -> Bool
     let afterCommit: @MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void
@@ -47,7 +49,9 @@ final class FirstRunHelloView: NSView {
     let rows = Row.allCases.map { FirstRunRow($0) }
     let footer = NSView()
     private(set) var isLeaving = false
-    let continueButton = NiruxButton(title: "Continue", kind: .primary, focusable: true)
+    /// The one way on, or the quiet one beside "See What I Found".
+    private(set) var continueButton = NiruxButton(title: "Continue", kind: .primary, focusable: true)
+    let importButton = NiruxButton(title: "See What I Found", kind: .primary, focusable: true)
     private let readOnly = FirstRunHelloView.label("Only read, never sent", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()
 
@@ -68,6 +72,8 @@ final class FirstRunHelloView: NSView {
         continueButton.target = self
         continueButton.action = #selector(continuePressed)
         continueButton.keyEquivalent = "\r"
+        importButton.target = self
+        importButton.action = #selector(importPressed)
         for view in [lock, readOnly, continueButton] as [NSView] { footer.addSubview(view) }
         heading.addSubview(title)
         heading.addSubview(subtitle)
@@ -98,10 +104,11 @@ final class FirstRunHelloView: NSView {
     /// until Continue; clicks pass while the screen fades away.
     override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
     override var acceptsFirstResponder: Bool { true }
-    /// Return is Continue once it shows.
+    /// Return presses it once it shows.
+    var defaultButton: NiruxButton { importButton.superview == nil ? continueButton : importButton }
     override func keyDown(with event: NSEvent) {
         guard [0x24, 0x4C].contains(event.keyCode), !footer.isHidden, !isLeaving else { return }
-        continueButton.performClick(nil)
+        defaultButton.performClick(nil)
     }
     override func mouseDown(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
@@ -161,10 +168,25 @@ final class FirstRunHelloView: NSView {
         if !animated {
             for row in rows where row.icon.state == .scanning { row.icon.show(.scanning, animated: false) }
         }
+        offerImport()
         guard footer.isHidden else { return }
         footer.isHidden = false
-        if window?.firstResponder === self { window?.makeFirstResponder(continueButton) }
+        if window?.firstResponder === self { window?.makeFirstResponder(defaultButton) }
         if animated { Self.rise(footer, after: 0) }
+    }
+
+    /// Once the scan found conversations: "See What I Found" leads, with
+    /// Return and the keyboard, Continue quiet beside it.
+    private func offerImport() {
+        guard onImport != nil, scan?.conversations.isEmpty == false, importButton.superview == nil, !isLeaving else { return }
+        let hadKeyboard = window?.firstResponder === continueButton
+        continueButton.removeFromSuperview()
+        continueButton = NiruxButton(title: "Continue", kind: .secondary, focusable: true, target: self, action: #selector(continuePressed))
+        importButton.keyEquivalent = "\r"
+        footer.addSubview(continueButton)
+        footer.addSubview(importButton)
+        layOut()
+        if hadKeyboard { window?.makeFirstResponder(importButton) }
     }
 
     /// Clicks pass at once; it fades away, unless motion is off, and
@@ -172,6 +194,7 @@ final class FirstRunHelloView: NSView {
     func leave() {
         isLeaving = true
         continueButton.keyEquivalent = ""
+        importButton.keyEquivalent = ""
         guard moves(), let layer else { return removeFromSuperview() }
         layer.allowsGroupOpacity = false
         alphaValue = 0
@@ -185,6 +208,7 @@ final class FirstRunHelloView: NSView {
     }
 
     @objc private func continuePressed() { onContinue?() }
+    @objc private func importPressed() { scan.map { onImport?($0) } }
 
     /// Fades in, `delay` from now, what it holds rising from a little
     /// below: the view's own transform stays AppKit's, the lift is its
@@ -236,11 +260,14 @@ final class FirstRunHelloView: NSView {
             y += rowHeight
         }
         y += gap
-        let buttonSize = continueButton.intrinsicContentSize
-        footer.frame = NSRect(x: x, y: y, width: width, height: max(buttonSize.height, NiruxButton.Size.regular.height))
-        continueButton.frame = NSRect(
-            x: width - buttonSize.width, y: (footer.frame.height - buttonSize.height) / 2, width: buttonSize.width, height: buttonSize.height
-        )
+        footer.frame = NSRect(x: x, y: y, width: width, height: NiruxButton.Size.regular.height)
+        var right = width
+        for button in [importButton, continueButton] where button.superview != nil {
+            let size = button.intrinsicContentSize
+            right -= size.width
+            button.frame = NSRect(x: right, y: ((footer.frame.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            right -= Theme.Space.sm
+        }
         readOnly.sizeToFit()
         let lockSize = lock.image?.size ?? .zero
         lock.frame = NSRect(x: 0, y: ((footer.frame.height - lockSize.height) / 2).rounded(), width: lockSize.width, height: lockSize.height)

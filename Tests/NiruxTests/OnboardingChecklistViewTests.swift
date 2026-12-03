@@ -367,6 +367,68 @@ extension OnboardingChecklistViewTests {
         XCTAssertEqual(layers(of: still).flatMap { $0.animationKeys() ?? [] }, [], "nothing moves without motion")
     }
 
+    /// Conversations found: "See What I Found" leads, with Return and the
+    /// keyboard, Continue quiet beside it. None found, or no list to open:
+    /// Continue alone.
+    func testTheFirstRunScreenOffersWhatItFound() throws {
+        let hello = hello(moving: false)
+        let window = NSWindow(contentRect: hello.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = hello
+        window.makeFirstResponder(hello)
+        var imported: [Int] = []
+        var continued = 0
+        hello.onImport = { imported.append($0.conversations.count) }
+        hello.onContinue = { continued += 1 }
+        hello.arrive()
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "Continue alone until the scan answers")
+
+        hello.show(scan())
+        XCTAssertTrue(hello.importButton.superview === hello.footer)
+        XCTAssertTrue(window.firstResponder === hello.importButton, "the keyboard follows")
+        XCTAssertEqual(hello.continueButton.kind, .secondary)
+        XCTAssertEqual(hello.continueButton.keyEquivalent, "")
+        XCTAssertLessThan(hello.continueButton.frame.maxX, hello.importButton.frame.minX)
+        XCTAssertEqual(hello.importButton.frame.maxX, hello.footer.bounds.maxX)
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(imported, [3], "Return opens the list of what the screen found")
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(continued, 1)
+
+        for (offers, conversations) in [(true, 0), (false, 3)] {
+            let other = self.hello(moving: false)
+            if offers { other.onImport = { _ in XCTFail("nothing to see") } }
+            other.arrive()
+            other.show(scan(conversations: conversations))
+            XCTAssertNil(other.importButton.superview)
+            XCTAssertTrue(other.defaultButton === other.continueButton)
+            XCTAssertEqual(other.continueButton.kind, .primary)
+        }
+    }
+
+    /// The list opens on the screen's scan: nothing is scanned twice.
+    func testSeeWhatIFoundOpensTheImportListOfTheScreensScan() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        shell.sideEffects.afterCommit = { _, step in step() }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("hello-\(UUID().uuidString)").path
+        shell.sideEffects.homeDirectory = { home }
+        shell.sideEffects.firstRunScan = { [unowned self] _, found in found(scan()) }
+        let window = NSWindow(contentRect: shell.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = shell
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+
+        XCTAssertTrue(hello.importButton.accessibilityPerformPress())
+        XCTAssertNil(shell.firstRunHello)
+        let panel = try XCTUnwrap(shell.conversationImportPanel)
+        waitUntil("the list") { panel.isLoaded }
+        XCTAssertEqual(panel.sections.flatMap(\.rows).count, 3, "an empty home scanned again would list none")
+        panel.dismiss()
+        XCTAssertNil(shell.conversationImportPanel)
+    }
+
     func testAFreshInstallOpensOnTheFirstRunScreen() throws {
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()

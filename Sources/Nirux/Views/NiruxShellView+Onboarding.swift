@@ -34,6 +34,11 @@ extension NiruxShellView {
         hello.frame = bounds
         hello.autoresizingMask = [.width, .height]
         hello.onContinue = { [weak self] in self?.dismissFirstRunHello() }
+        // The import list of what the screen found: nothing scanned twice.
+        hello.onImport = { [weak self] scan in
+            self?.dismissFirstRunHello()
+            self?.showConversationImport(scan: scan)
+        }
         addSubview(hello, positioned: .above, relativeTo: nil)
         firstRunHello = hello
         window?.makeFirstResponder(hello)
