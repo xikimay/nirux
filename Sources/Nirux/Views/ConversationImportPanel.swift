@@ -45,7 +45,7 @@ final class ConversationImportPanel: NSObject {
         parentWindow = window
         let panel = buildPanel()
         self.panel = panel
-        statusLabel?.stringValue = "Reading the conversations of the last 7 days…"
+        setStatus("Reading the conversations of the last 7 days…")
         updateControls()
         window.beginSheet(panel)
     }
@@ -60,7 +60,7 @@ final class ConversationImportPanel: NSObject {
         isLoaded = true
         checkedIDs = Set(sections.flatMap(\.rows).filter { $0.isPreselected && $0.unavailable == nil }.map(\.id))
         renderList()
-        statusLabel?.stringValue = status
+        setStatus(status)
         updateControls()
     }
 
@@ -108,10 +108,10 @@ final class ConversationImportPanel: NSObject {
             + "reads what git, Claude Code and Codex keep on this Mac, and changes none of it.")
         explanation.font = .systemFont(ofSize: 11.5)
         explanation.textColor = NSColor.white.withAlphaComponent(0.5)
-        explanation.frame = NSRect(x: 24, y: size.height - 94, width: size.width - 48, height: 40)
+        explanation.frame = NSRect(x: 24, y: size.height - 110, width: size.width - 48, height: 56)
         container.addSubview(explanation)
 
-        let listFrame = NSRect(x: 16, y: 64, width: size.width - 32, height: size.height - 64 - 106)
+        let listFrame = NSRect(x: 16, y: 64, width: size.width - 32, height: size.height - 64 - 122)
         let scroll = NSScrollView(frame: listFrame)
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -125,10 +125,10 @@ final class ConversationImportPanel: NSObject {
         scroll.documentView = list
         container.addSubview(scroll)
 
-        let status = NSTextField(labelWithString: "")
+        let status = NSTextField(wrappingLabelWithString: "")
         status.font = .systemFont(ofSize: 11)
         status.textColor = NSColor.white.withAlphaComponent(0.45)
-        status.lineBreakMode = .byTruncatingTail
+        status.maximumNumberOfLines = 2
         status.frame = NSRect(x: 24, y: 24, width: size.width - 24 - 290, height: 16)
         container.addSubview(status)
 
@@ -148,6 +148,14 @@ final class ConversationImportPanel: NSObject {
         statusLabel = status
         importButton = open
         return panel
+    }
+
+    /// Up to two lines, centred on the buttons.
+    private func setStatus(_ text: String) {
+        guard let status = statusLabel else { return }
+        status.stringValue = text
+        let height = ceil(status.sizeThatFits(NSSize(width: status.frame.width, height: .greatestFiniteMagnitude)).height)
+        status.frame = NSRect(x: status.frame.minX, y: 32 - height / 2, width: status.frame.width, height: height)
     }
 
     private func renderList() {
