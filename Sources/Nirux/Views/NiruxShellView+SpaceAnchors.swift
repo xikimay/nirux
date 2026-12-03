@@ -345,6 +345,15 @@ extension NiruxShellView {
         }
     }
 
+    /// A space named `name` with no repository and no workspace: a new
+    /// space of that name fills it instead.
+    func emptySpace(named name: String) -> WorkspaceProfile? {
+        profiles.first { space in
+            space.id != WorkspaceProfile.defaultID && space.name == name && space.anchors.isEmpty
+                && workspaceStore.visibleWorkspaceIndices(in: space.id).isEmpty
+        }
+    }
+
     /// Creates the space (or fills an empty one of that name that has no
     /// repository), offers to move its repositories' workspaces in, then
     /// shows it: its empty view when none moved in.
@@ -354,15 +363,14 @@ extension NiruxShellView {
         let anchors = projectStore.availability == .writable ? draft.anchors : []
         if anchors.count != draft.anchors.count { showToast(Self.anchorsLockedMessage, tone: .error) }
         let spaceID: String
-        if let empty = profiles.first(where: { space in
-            space.id != WorkspaceProfile.defaultID && space.name == draft.name && space.anchors.isEmpty
-                && workspaceStore.visibleWorkspaceIndices(in: space.id).isEmpty
-        }) {
+        if let empty = emptySpace(named: draft.name) {
             spaceID = empty.id
             workspaceStore.setProfileColor(id: spaceID, colorHex: draft.colorHex)
             workspaceStore.setAnchors(anchors, forProfile: spaceID)
         } else {
-            spaceID = makeSpace(named: draft.name, colorHex: draft.colorHex, anchors: anchors).id
+            spaceID = workspaceStore.createProfile(
+                named: draft.name, colorHex: draft.colorHex, anchors: anchors, select: false
+            ).id
         }
         updateSidebar()
         saveState()

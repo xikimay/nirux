@@ -408,8 +408,15 @@ space, in place of Settings' three toolbar tabs and Space Settings' seven:
   Lead, Brief, Memory, Board, Templates). Plain SF Symbols in the secondary
   text colour, no coloured tiles: colour stays for states. The pane shown
   lies on the selection's glass, as a selected task row does.
+- **Essentials** (2026-12-02, the "Nirux, l'essentiel" plan, PR 12): ⌘,
+  opens on six controls alone, without the sidebar: Claude Code
+  permissions, Open files in, keeping the Mac awake, Haiku's task names,
+  Sonnet's smarter alerts (both options of reading turn ends, mixed when
+  they differ), the window's transparency; then All Settings…, which
+  brings the sidebar on the pane last shown there. Each is the setting of
+  a pane behind, built again as it shows, so both read the same value.
 - **Panes** as they were in the tabs; their redesign is phase 5. The app
-  builds Nirux's each time the window opens; the shell builds the space's
+  builds Nirux's each time the sidebar comes; the shell builds the space's
   (`SpaceSettingsSection`) and writes what they change.
 - **One space at a time:** the active one, or the one whose Space Settings…
   was chosen. The popup lists the spaces as they are when it opens; from
@@ -433,10 +440,11 @@ space, in place of Settings' three toolbar tabs and Space Settings' seven:
   narrower panes centred, never wider than the screen; the height fits each
   pane, or the sidebar's list, top edge fixed.
 - **Title:** the pane's ("Agents", "Acme — Brief").
-- **Entry points:** ⌘, and Settings… open on the pane last shown (the
-  first time, Nirux's General; a space's pane only for that same space,
-  else Nirux's pane last shown); Space Settings… on the space's General;
-  Board settings and Space Memory… on their panes.
+- **Entry points:** ⌘, and Settings… open on the essentials (an open
+  window keeps its pane); All Settings… on the pane last shown (the first
+  time, Nirux's General; a space's pane only for that same space, else
+  Nirux's pane last shown); Space Settings… on the space's General; Board
+  settings and Space Memory… on their panes.
 
 ## Columns as cards
 

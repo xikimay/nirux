@@ -24,6 +24,8 @@ struct SidebarStatusLine: Hashable {
         case cleanUp
         /// "Resume" a restored agent here, without switching rows.
         case resume(columnIndex: Int, columnID: UUID)
+        /// "See changes": the task's whole diff in the editor.
+        case seeChanges
     }
 
     let text: String
@@ -33,6 +35,13 @@ struct SidebarStatusLine: Hashable {
     var linkText: String?
     /// What the line can't hold, for its tooltip.
     var detail: String?
+
+    /// The line without its link ("Done", not "Done · See changes"), where
+    /// nothing can be pressed.
+    var words: String {
+        guard let linkText, text.hasSuffix(" · " + linkText) else { return text }
+        return String(text.dropLast(" · ".count + linkText.count))
+    }
 }
 
 /// A step of a task's line in the day plan (docs/design/plan.md).
@@ -98,7 +107,7 @@ struct SidebarRowSummary: Hashable {
     var isPlanStep = false
 
     /// The status where no bar shows (the command bar, the catch-up card): a step worked on says Working.
-    var statusAlone: String { isPlanStep && mark == .working ? "Working · " + status.text : status.text }
+    var statusAlone: String { isPlanStep && mark == .working ? "Working · " + status.text : status.words }
 
     /// What the status line prints: the status, or less under a block that
     /// has it whole. `status.text` stays what the row says where no block
@@ -132,8 +141,11 @@ extension WorkspaceInfo {
     func rowSummary(includesNextStep: Bool) -> SidebarRowSummary {
         let age = lastActivityAt.map { SidebarRowSummary.Trailing.age(SidebarView.cardAge(since: $0)) }
         func row(_ mark: SidebarRowMark, _ text: String, _ tone: SidebarStatusLine.Tone,
-                 _ action: SidebarStatusLine.Action? = nil, trailing: SidebarRowSummary.Trailing? = nil) -> SidebarRowSummary {
-            SidebarRowSummary(mark: mark, status: SidebarStatusLine(text: text, tone: tone, action: action), trailing: trailing ?? age)
+                 _ action: SidebarStatusLine.Action? = nil, linkText: String? = nil,
+                 trailing: SidebarRowSummary.Trailing? = nil) -> SidebarRowSummary {
+            SidebarRowSummary(
+                mark: mark, status: SidebarStatusLine(text: text, tone: tone, action: action, linkText: linkText), trailing: trailing ?? age
+            )
         }
 
         if let waitingTask {
@@ -235,7 +247,9 @@ extension WorkspaceInfo {
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
         if columns.contains(where: { $0.attention == .finished }) {
-            return turnStatusLine.map { row(.finished, $0, .neutral) } ?? row(.idle, "Done", .neutral)
+            if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
+            guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
+            return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
         if let pullRequest { return pullRequest }
         // The plan's step says itself on every row; the Lead's next step only where asked.

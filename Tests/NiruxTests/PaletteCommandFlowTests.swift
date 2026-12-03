@@ -938,7 +938,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(sheet.space.id, space.id)
             // One repository, or none: a folder of the task's own.
             XCTAssertFalse(sheet.repositoryPopup.isHidden)
-            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository"])
+            XCTAssertEqual(sheet.repositoryPopup.itemTitles, ["repo", "", "No Repository", "", "Choose Repository…"])
             XCTAssertEqual(sheet.repositoryPopup.titleOfSelectedItem, "repo")
             harness.waitUntil("the repository's info") { sheet.info != nil }
             XCTAssertEqual(sheet.info?.target?.repository, harness.repo)

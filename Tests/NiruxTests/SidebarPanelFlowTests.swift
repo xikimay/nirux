@@ -1114,6 +1114,9 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             try press("Make It a Task…", on: call)
             harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.descriptionView.string == "Call the printer\n\n- Ask for the quote" }
             let sheet = try XCTUnwrap(shell.newTaskPanel)
+            // The first task asks for its repository: none, a folder of its own.
+            sheet.repositoryPopup.selectItem(withTitle: NewTaskPanel.noRepositoryTitle)
+            sheet.repositoryPopup.sendAction(sheet.repositoryPopup.action, to: sheet.repositoryPopup.target)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
             sheet.startButton.performClick(nil)
             harness.waitUntil("the task takes the to-do's place") { store.load().plan.line(call)?.workspaceID != nil }

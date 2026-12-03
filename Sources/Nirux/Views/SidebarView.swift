@@ -901,6 +901,8 @@ final class SidebarView: NSView {
                 onDiffStatsClicked?(workspaceIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.cleanupActionPrefix) {
                 onWorkspaceAction?(.cleanUpWorktree, workspaceIndex)
+            } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.seeChangesActionPrefix) {
+                onWorkspaceAction?(.seeChanges, workspaceIndex)
             } else if url.hasPrefix(Self.ruleProposalsActionPrefix) {
                 onRuleProposalsClicked?(String(url.dropFirst(Self.ruleProposalsActionPrefix.count)))
             } else if let target = Self.resumeTarget(url) {
@@ -1195,6 +1197,7 @@ final class SidebarView: NSView {
 
     private static let diffActionPrefix = "action:diff:"
     private static let cleanupActionPrefix = "action:cleanup:"
+    private static let seeChangesActionPrefix = "action:see-changes:"
     private static let missionQuestionActionPrefix = "action:mission-question:"
     private static let ruleProposalsActionPrefix = "action:rule-proposals:"
 
@@ -1238,6 +1241,11 @@ final class SidebarView: NSView {
     /// The card's "Clean up", shown next to a merged pull request.
     static func cleanupActionURL(workspaceIndex: Int) -> String {
         cleanupActionPrefix + String(workspaceIndex)
+    }
+
+    /// A finished turn's "Done · See changes".
+    static func seeChangesActionURL(workspaceIndex: Int) -> String {
+        seeChangesActionPrefix + String(workspaceIndex)
     }
 
     static func prFeedbackActionURL(workspaceID: String) -> String {

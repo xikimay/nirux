@@ -252,11 +252,16 @@ final class WorkspaceStore {
     /// anchors are taken from the spaces that had them (one space per
     /// anchor). `select` makes it the active space, with no workspace yet.
     @discardableResult
+    /// Every way a space is made comes here (spaces read from disk don't): its Lead and team start off
+    /// (`SpaceDefaults.team`), until a Lead starts in it or the user turns them on.
     func createProfile(
         named baseName: String, colorHex: String? = nil, anchors: [SpaceAnchor] = [], select: Bool = true
     ) -> WorkspaceProfile {
         let name = uniqueProfileName(baseName)
         let profile = WorkspaceProfile(id: UUID().uuidString, name: name, colorHex: colorHex ?? unusedColorHex())
+        var defaults = SpaceDefaults()
+        defaults.team = false
+        _ = SpaceDefaultsStore(spaceID: profile.id)?.save(defaults)
         profiles.append(profile)
         setAnchors(anchors, forProfile: profile.id)
         if select {
@@ -536,7 +541,7 @@ final class WorkspaceStore {
         return profiles.first { profileIDs.contains($0.id) }?.id ?? workspaces.first?.profileID
     }
 
-    private func uniqueProfileName(_ base: String, excluding excludedID: String? = nil) -> String {
+    func uniqueProfileName(_ base: String, excluding excludedID: String? = nil) -> String {
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = trimmed.isEmpty ? "space" : trimmed
         let existing = Set(profiles.compactMap { profile in

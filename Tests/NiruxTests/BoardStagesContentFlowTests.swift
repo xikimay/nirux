@@ -289,6 +289,7 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
             // A space with that repository and no workspace in its checkout (the Board's in a plain folder): its section
             // still shows, and wears the read that failed in its pill; no message takes its place.
             let empty = shell.workspaceStore.createProfile(named: "Empty")
+            shell.setTeam(true, spaceID: empty.id)
             try writeConfig(for: empty)
             let plain = root + "/plain-folder"
             try FileManager.default.createDirectory(atPath: plain, withIntermediateDirectories: true)
@@ -309,6 +310,7 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
 
             // Another space, its repository anchored but not saved in Board Settings: read from its remote, read-only.
             let other = shell.workspaceStore.createProfile(named: "Gadgets")
+            shell.setTeam(true, spaceID: other.id)
             let gadgets = root + "/gadgets-app"
             try makeRepository(at: gadgets, remote: "https://github.com/acme/gadgets.git")
             var anchor = try XCTUnwrap(FolderIdentity.identify(gadgets, timeout: 10)).anchor
@@ -327,6 +329,7 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
 
             // A third space whose board.json a newer Nirux saved: read-only, why under the pointer, no Board Settings… to offer.
             let locked = shell.workspaceStore.createProfile(named: "Locked")
+            shell.setTeam(true, spaceID: locked.id)
             let tools = root + "/tools-app"
             try makeRepository(at: tools, remote: "https://github.com/acme/tools.git")
             var toolsAnchor = try XCTUnwrap(FolderIdentity.identify(tools, timeout: 10)).anchor
@@ -358,6 +361,7 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
             // One whose board.json is a folder: read-only without a config, its anchor's remote never read for it; another
             // repository's workspace has its section all the same.
             let folderSpace = shell.workspaceStore.createProfile(named: "Folder")
+            shell.setTeam(true, spaceID: folderSpace.id)
             let docs = root + "/docs-app"
             try makeRepository(at: docs, remote: "https://github.com/acme/docs.git")
             var docsAnchor = try XCTUnwrap(FolderIdentity.identify(docs, timeout: 10)).anchor
@@ -387,6 +391,7 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
 
             // A fourth whose board.json names no valid GitHub repository: its settings are there, but invalid.
             let invalid = shell.workspaceStore.createProfile(named: "Invalid")
+            shell.setTeam(true, spaceID: invalid.id)
             let site = root + "/site-app"
             try makeRepository(at: site, remote: "https://github.com/acme/site.git")
             var siteAnchor = try XCTUnwrap(FolderIdentity.identify(site, timeout: 10)).anchor
@@ -518,7 +523,9 @@ final class BoardStagesContentFlowTests: BoardRepositoryTestCase {
             window.close()
         }
         // Its own space: the first workspace, in the home folder, stays out.
-        try body(shell, shell.workspaceStore.createProfile(named: "Board"))
+        let space = shell.workspaceStore.createProfile(named: "Board")
+        shell.setTeam(true, spaceID: space.id)
+        try body(shell, space)
     }
 
     private func writeConfig(for space: WorkspaceProfile, repository: String = "acme/widgets") throws {
