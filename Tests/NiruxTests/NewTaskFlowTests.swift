@@ -1104,7 +1104,13 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let column = try XCTUnwrap(workspace.columns.last)
             shell.relayout(animated: false)
             let pty = try XCTUnwrap(column.pty)
-            UIFlowHarness.waitUntil("agy in front") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "agy" }
+            // /bin/sh execs the shell it stands for, its arguments unreadable
+            // meanwhile: agy has started once its sleep runs.
+            UIFlowHarness.waitUntil("agy in front, running its sleep") {
+                let snapshot = ProcessSnapshot()
+                guard let front = pty.foregroundProcess(snapshot: snapshot), front.name == "agy" else { return false }
+                return snapshot.tree(of: front.instance.pid).contains { $0.name == "sleep" }
+            }
             let agy = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             let conversation = "92baa9b8-92d8-452f-8577-f4b883d357d1"
             let event = try XCTUnwrap(AgentHookEvent(
