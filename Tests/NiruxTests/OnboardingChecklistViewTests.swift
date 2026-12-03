@@ -139,16 +139,24 @@ final class OnboardingChecklistViewTests: XCTestCase {
         shell.stopHeartbeat()
         var typed: [(ColumnState, String)] = []
         shell.sideEffects.launchAgent = { typed.append(($0, $1)) }
+        var hooksWritten = 0
+        shell.sideEffects.writeAgentHooks = {
+            hooksWritten += 1
+            return AgentHooksStatus(claude: true, codex: true, installsHooks: true)
+        }
+        shell.permissionsOnDemand = .fresh
         let first = try XCTUnwrap(shell.activeWorkspace)
 
         shell.handleOnboardingAction(.install(.commandLineTools))
         XCTAssertEqual(typed.last?.1, "xcode-select --install")
+        XCTAssertEqual(hooksWritten, 0, "no agent starts there")
         XCTAssertEqual(shell.activeWorkspace?.title, "Command line tools")
 
         shell.handleOnboardingAction(.install(.claude))
         let install = try XCTUnwrap(shell.activeWorkspace)
         let column = try XCTUnwrap(typed.last?.0)
         XCTAssertEqual(typed.last?.1, OnboardingInstaller.claude.command)
+        XCTAssertEqual(hooksWritten, 1, "the hooks are there before its agent first runs")
         XCTAssertEqual(install.title, "Claude Code")
         XCTAssertEqual(install.cwd, shell.sideEffects.homeDirectory(), "not in the task on screen")
         XCTAssertTrue(install.columns[install.focusedIndex] === column, "in front")

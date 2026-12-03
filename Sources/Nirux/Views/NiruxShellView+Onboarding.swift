@@ -118,6 +118,8 @@ extension NiruxShellView {
         addWorkspace(title: installer.title, cwd: sideEffects.homeDirectory(), profileID: WorkspaceProfile.defaultID)
         guard let workspace = activeWorkspace, let column = workspace.columns[safe: workspace.focusedIndex] else { return }
         installTerminals.setObject(column, forKey: key)
+        // Its agent starts as the install ends: its hooks are there first.
+        if installer.agent != nil { writeHooksForFirstAgent() }
         sideEffects.launchAgent(column, installer.command)
     }
 
@@ -143,10 +145,13 @@ extension InstallTools {
 
     /// This Mac's, read from the file system as `AgentCLILocator` reads the
     /// agents.
+    /// Another account's Homebrew (a Mac shared by two) installs nothing
+    /// for this one: its folder isn't writable here.
     static func locate(home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder) -> InstallTools {
-        InstallTools(
+        let brew = AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home))
+        return InstallTools(
             commandLineTools: AgentCLILocator.isExecutableFile(developerFolder + "/usr/bin/git"),
-            homebrew: AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home)) != nil
+            homebrew: brew.map { FileManager.default.isWritableFile(atPath: ($0 as NSString).deletingLastPathComponent) } ?? false
         )
     }
 }
