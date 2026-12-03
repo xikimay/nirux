@@ -141,7 +141,7 @@ extension NiruxShellView {
             },
             PaletteAction(
                 icon: .symbol("tray.and.arrow.down"), title: "Import Conversations…",
-                subtitle: "Bring back Claude and Codex conversations of the last 7 days as tasks", shortcut: nil
+                subtitle: "Bring back your recent Claude and Codex conversations and your worktrees as tasks", shortcut: nil
             ) { [weak self] in
                 self?.showConversationImport()
             },

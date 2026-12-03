@@ -348,6 +348,9 @@ final class SessionHistoryFlowTests: XCTestCase {
             let gone = harness.root + "/repo.feat-gone"
             try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/gone", gone], at: harness.repo)
             try UIFlowHarness.git(["worktree", "remove", gone], at: harness.repo)
+            // A worktree no conversation ran in comes as it is.
+            let quiet = harness.root + "/repo.quiet"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "quiet", quiet], at: harness.repo)
             let transcript: @MainActor (String, String, String?, String, Double) throws -> Void = { id, cwd, branch, title, hoursAgo in
                 var prompt: [String: Any] = ["type": "user", "cwd": cwd, "sessionId": id, "entrypoint": "cli"]
                 prompt["gitBranch"] = branch
@@ -384,12 +387,14 @@ final class SessionHistoryFlowTests: XCTestCase {
             let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
             harness.waitUntil("the list") { panel.isLoaded }
             XCTAssertEqual(panel.sections.map(\.title), ["repo", "No Repository"])
-            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", branch, "Repo chat"], ["Lost chat"]])
+            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", branch, "Repo chat", "quiet", "feat/flow"], ["Lost chat"]])
             XCTAssertEqual(panel.sections[1].rows[0].unavailable, "Its folder is gone, and no repository holds it")
             XCTAssertEqual(
                 panel.checkedIDs, ["claude:\(Self.importedGoneID)", "codex:\(Self.importedCodexID)", "claude:\(Self.importedRepoID)"]
             )
-            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 3 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
+            let content = try XCTUnwrap(panel.panel?.contentView)
+            try XCTUnwrap(UIFlowHarness.button(titled: "quiet", in: content)).performClick(nil)
+            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 4 Tasks", in: content))
             open.performClick(nil)
             XCTAssertNil(harness.shell.conversationImportPanel)
 
@@ -400,10 +405,11 @@ final class SessionHistoryFlowTests: XCTestCase {
                 XCTAssertTrue(harness.agentLaunches.contains { $0.hasPrefix("command claude --resume '\(id)'") }, id)
             }
             XCTAssertTrue(harness.agentLaunches.contains { $0.contains("codex") && $0.contains(Self.importedCodexID) })
+            harness.waitUntil("the worktree") { harness.shell.workspaces.count == workspacesBefore.count + 4 }
             let added = harness.shell.workspaces.filter { !workspacesBefore.contains($0.id) }
-            XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", branch, "Repo chat"])
-            XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, harness.repo])
-            XCTAssertEqual(added.count, 3, "each in a workspace of its own")
+            XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", branch, "Repo chat", "quiet"])
+            XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, harness.repo, quiet.realPath ?? quiet])
+            XCTAssertEqual(GitWorktree.currentBranch(at: quiet), "quiet", "nothing moved")
             let spaceID = try XCTUnwrap(added.first?.profileID)
             XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])
             XCTAssertNotEqual(spaceID, WorkspaceProfile.defaultID)

@@ -829,6 +829,16 @@ Claude names the session each live `claude` runs in
 `~/.claude/sessions/<pid>.json`; Codex leaves no such record, so a Codex
 conversation written in the last 15 minutes waits while any `codex` runs.
 
+The worktrees of each repository found come too (`ConversationImport.worktrees`)
+when no conversation of the week ran in them and Nirux has no workspace or
+session there: Claude Desktop's, Conductor's, one left behind. Each arrives
+where it is, with its branch and its newest Claude conversation of the last
+90 days, found by its folder. Checked, that conversation resumes there;
+without one, the worktree opens as a plain workspace. One without activity
+for 30 days (git's own record of it, or its conversation) says so, unchecked;
+nothing is moved or removed. Its pull request shows once it is a workspace,
+as for any other.
+
 ### Agent history search
 
 Every `claude` Nirux launches gets a read-only tool, `history_search`, to

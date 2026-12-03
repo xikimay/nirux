@@ -9,6 +9,7 @@ extension NiruxShellView {
         let scan: FirstRunScan
         /// How the history will keep each conversation, by `importID`.
         let records: [String: AgentSessionRecord]
+        let worktrees: [ConversationImport.Worktree]
         let openClaudeSessions: Set<String>
         let codexRunning: Bool
         let now: Date
@@ -46,9 +47,14 @@ extension NiruxShellView {
                 return ProcessInstance.running(pid: pid).map { startedAt.timeIntervalSince1970 >= $0.startedAt - 1 } ?? true
             }
             let scan = scan ?? FirstRunScan.reading(home: home, now: now, files: .default)
+            let worktrees = ConversationImport.worktrees(of: scan, home: home, now: now, files: .default)
             let records = scan.conversations.compactMap { conversation in
                 let root = ConversationImport.checkoutRoot(of: conversation, home: home, files: .default)
                 return AgentSessionRecord.imported(conversation, checkoutRoot: root).map { (importID(of: conversation), $0) }
+            } + worktrees.compactMap { worktree in
+                worktree.conversation.flatMap { conversation in
+                    AgentSessionRecord.imported(conversation, checkoutRoot: worktree.path).map { (importID(of: conversation), $0) }
+                }
             }
             // An npm install runs the native `codex` under node; older ones
             // named it after the platform (`codex-aarch64-apple-darwin`).
@@ -56,23 +62,28 @@ extension NiruxShellView {
             let snapshot = ProcessSnapshot()
             let codexRunning = snapshot.isEmpty || snapshot.hasProcess { $0.hasPrefix(CodingAgent.codex.rawValue) }
             let found = FoundConversations(
-                scan: scan, records: Dictionary(records, uniquingKeysWith: { first, _ in first }), openClaudeSessions: open,
-                codexRunning: codexRunning, now: now
+                scan: scan, records: Dictionary(records, uniquingKeysWith: { first, _ in first }), worktrees: worktrees,
+                openClaudeSessions: open, codexRunning: codexRunning, now: now
             )
             DispatchQueue.main.async { @MainActor in completion(found) }
         }
     }
 
-    /// The conversations Nirux has no session of, and whether each can come in.
+    /// The conversations and worktrees Nirux has no session or workspace
+    /// of, and whether each can come in.
     private func importList(_ found: FoundConversations) -> ConversationImport {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
+        let folders = workspaces.filter { !$0.isClosing }.map(\.cwd)
+            + profiles.flatMap { sessionLedger.sessions(inSpace: $0.id, matching: .init(includesUnprompted: true)) }.compactMap(\.cwd)
+        let knownFolders = folders.map { ($0 as NSString).standardizingPath }
         return ConversationImport.list(
-            found.scan,
+            found.scan, worktrees: found.worktrees,
             isKnown: { conversation in
                 let agent = CodingAgent(rawValue: conversation.agent.rawValue)
                 return agent.map { sessionLedger.session(agent: $0, sessionID: conversation.sessionID) != nil } == true
                     || HeldAgentSession.find(conversation.sessionID, in: holders) != nil
             },
+            isKnownFolder: { worktree in knownFolders.contains { ProjectBoard.contains(worktree, $0) } },
             openClaudeSessions: found.openClaudeSessions, codexRunning: found.codexRunning, now: found.now
         )
     }
@@ -85,14 +96,18 @@ extension NiruxShellView {
                 toolTip: group.repository?.abbreviatedPath(),
                 rows: group.rows.compactMap { row in
                     found.records[Self.importID(of: row.conversation)].map { Self.importRow(row, record: $0, now: found.now) }
-                }
+                } + group.worktrees.map { Self.importRow($0, now: found.now) }
             )
         }
         let count = list.rows.count
-        let open = list.rows.filter { $0.availability == .openElsewhere }.count
+        let worktrees = list.groups.flatMap(\.worktrees)
+        let open = list.rows.filter { $0.availability == .openElsewhere }.count + worktrees.filter { $0.availability == .openElsewhere }.count
         let gone = list.rows.filter { $0.availability == .noFolder }.count
+        let quiet = worktrees.filter(\.isQuiet).count
         let status = [(count == 1 ? "1 conversation" : "\(count) conversations") + " from the last 7 days"]
+            + (worktrees.isEmpty ? [] : [worktrees.count == 1 ? "1 worktree" : "\(worktrees.count) worktrees"])
             + (open > 0 ? ["\(open) open elsewhere"] : []) + (gone > 0 ? ["\(gone) with no folder left"] : [])
+            + (quiet > 0 ? ["\(quiet) without activity for 30 days"] : [])
         panel.load(
             sections, status: status.joined(separator: " · "),
             emptyText: found.scan.conversations.isEmpty
@@ -104,19 +119,49 @@ extension NiruxShellView {
             // Read again: one may have been opened elsewhere meanwhile.
             Self.findConversations(home: home, scan: found.scan) { [weak self] again in
                 guard let self else { return }
-                let ready = Set(importList(again).rows.filter { $0.availability == .ready }.map { Self.importID(of: $0.conversation) })
-                let chosen = ids.filter(ready.contains)
+                let list = importList(again)
+                let conversations = list.rows.filter { $0.availability == .ready }.map(\.conversation)
+                let worktrees = list.groups.flatMap(\.worktrees).filter { $0.availability == .ready }.map(\.worktree)
+                let ready = Set(conversations.map(Self.importID(of:)) + worktrees.map(Self.importID(of:)))
+                let chosen = Set(ids.filter(ready.contains))
                 if chosen.count < ids.count {
                     let left = ids.count - chosen.count
-                    showToast((left == 1 ? "1 conversation" : "\(left) conversations") + " checked can’t come in now: left out")
+                    showToast((left == 1 ? "1 row" : "\(left) rows") + " checked can’t come in now: left out")
                 }
-                importConversations(chosen.compactMap { again.records[$0] })
+                let records = conversations.filter { chosen.contains(Self.importID(of: $0)) }
+                    + worktrees.filter { chosen.contains(Self.importID(of: $0)) }.compactMap(\.conversation)
+                importConversations(
+                    records.compactMap { again.records[Self.importID(of: $0)] },
+                    folders: worktrees.filter { chosen.contains(Self.importID(of: $0)) && $0.conversation == nil }
+                )
             }
         }
     }
 
     nonisolated private static func importID(of conversation: FirstRunScan.Conversation) -> String {
         conversation.agent.rawValue + ":" + conversation.sessionID
+    }
+
+    private static func importID(of worktree: ConversationImport.Worktree) -> String {
+        "worktree:" + worktree.path
+    }
+
+    /// "Worktree · 12 days ago · Claude “Plan” · ~/code/web.feat-x", or why
+    /// it can't come in; "No activity for 40 days" first when quiet.
+    private static func importRow(_ row: ConversationImport.WorktreeRow, now: Date) -> ConversationImportPanel.Row {
+        let worktree = row.worktree
+        let days = worktree.lastActivity.map { Int(now.timeIntervalSince($0) / 86_400) }
+        let quiet = row.isQuiet ? [days.map { "No activity for \($0) days" } ?? "No activity found"] : []
+        let when = row.isQuiet ? [] : worktree.lastActivity.map { [SessionHistory.ago(now.timeIntervalSince($0))] } ?? []
+        let conversation = worktree.conversation.map { conversation in
+            conversation.agent.rawValue.capitalized + (conversation.title.map { " “\($0)”" } ?? " conversation")
+        } ?? "no conversation"
+        let unavailable = row.availability == .ready ? nil : "Its conversation is open in another terminal: quit it there, then open this list again"
+        let detail = [unavailable].compactMap { $0 } + quiet + ["Worktree"] + when + [conversation, worktree.path.abbreviatedPath()]
+        return ConversationImportPanel.Row(
+            id: importID(of: worktree), title: worktree.branch ?? (worktree.path as NSString).lastPathComponent,
+            detail: detail.joined(separator: " · "), unavailable: unavailable, isPreselected: false
+        )
     }
 
     /// "Claude · 2 h ago · feat/x · ~/code/web", or why it can't come in.
@@ -144,16 +189,21 @@ extension NiruxShellView {
 
     /// Each conversation resumes in its repository's space, born from it
     /// when no space has it (as ⌘N does), else in the default space; the
-    /// history records it as its agent starts.
-    func importConversations(_ records: [AgentSessionRecord]) {
+    /// history records it as its agent starts. Each of `folders` (a
+    /// worktree without a conversation) opens there as it is.
+    func importConversations(_ records: [AgentSessionRecord], folders: [ConversationImport.Worktree] = []) {
         var repositories: [String?] = []
-        for repository in records.map(\.checkout?.mainCheckout) where !repositories.contains(repository) {
+        for repository in records.map(\.checkout?.mainCheckout) + folders.map(\.repository) where !repositories.contains(repository) {
             repositories.append(repository)
         }
         for repository in repositories {
             let group = records.filter { $0.checkout?.mainCheckout == repository }
+            let opened = folders.filter { $0.repository == repository }
             importSpace(for: repository) { [weak self] spaceID in
                 for record in group { self?.resumeSession(record, spaceID: spaceID, asTask: true) }
+                for worktree in opened {
+                    self?.addWorkspace(title: worktree.branch ?? (worktree.path as NSString).lastPathComponent, cwd: worktree.path, profileID: spaceID)
+                }
             }
         }
     }

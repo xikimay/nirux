@@ -104,8 +104,8 @@ final class ConversationImportPanel: NSObject {
 
         let explanation = NSTextField(wrappingLabelWithString:
             "Each checked conversation becomes a task and picks up where it left off, in the folder or worktree it "
-            + "ran in, brought back if it was removed. Nirux reads what Claude Code and Codex keep on this Mac, and "
-            + "changes none of it.")
+            + "ran in, brought back if it was removed. A worktree comes as it is, with its newest conversation. Nirux "
+            + "reads what git, Claude Code and Codex keep on this Mac, and changes none of it.")
         explanation.font = .systemFont(ofSize: 11.5)
         explanation.textColor = NSColor.white.withAlphaComponent(0.5)
         explanation.frame = NSRect(x: 24, y: size.height - 94, width: size.width - 48, height: 40)

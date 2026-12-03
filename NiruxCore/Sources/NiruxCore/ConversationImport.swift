@@ -23,6 +23,8 @@ public struct ConversationImport: Equatable, Sendable {
         /// Its main checkout; nil for conversations in no repository.
         public var repository: String?
         public var rows: [Row]
+        /// The most recently active first.
+        public var worktrees: [WorktreeRow] = []
     }
 
     /// In the order of their newest conversation, the one without a
@@ -39,11 +41,13 @@ public struct ConversationImport: Equatable, Sendable {
     /// this recently, while a `codex` runs, may still be open.
     public static let codexOpenWindow: TimeInterval = 15 * 60
 
-    /// `scan`'s conversations but the ones `isKnown` says Nirux already
-    /// has. `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
+    /// `scan`'s conversations and `worktrees` but the ones Nirux already
+    /// has: a conversation `isKnown` says it has, a worktree with such a
+    /// conversation or a folder `isKnownFolder` says it has.
+    /// `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
     public static func list(
-        _ scan: FirstRunScan, isKnown: (FirstRunScan.Conversation) -> Bool, openClaudeSessions: Set<String>,
-        codexRunning: Bool, now: Date
+        _ scan: FirstRunScan, worktrees: [Worktree] = [], isKnown: (FirstRunScan.Conversation) -> Bool,
+        isKnownFolder: (String) -> Bool = { _ in false }, openClaudeSessions: Set<String>, codexRunning: Bool, now: Date
     ) -> ConversationImport {
         var groups: [Group] = []
         var preselected = 0
@@ -57,6 +61,19 @@ public struct ConversationImport: Equatable, Sendable {
                 groups[index].rows.append(row)
             } else {
                 groups.append(Group(repository: conversation.repository, rows: [row]))
+            }
+        }
+        let newestFirst = worktrees.sorted { ($0.lastActivity ?? .distantPast) > ($1.lastActivity ?? .distantPast) }
+        for worktree in newestFirst where !isKnownFolder(worktree.path) && worktree.conversation.map(isKnown) != true {
+            let held = worktree.conversation.map { openClaudeSessions.contains($0.sessionID) } == true
+            let row = WorktreeRow(
+                worktree: worktree, availability: held ? .openElsewhere : .ready,
+                isQuiet: worktree.lastActivity.map { now.timeIntervalSince($0) >= quietAfter } ?? true
+            )
+            if let index = groups.firstIndex(where: { $0.repository == worktree.repository }) {
+                groups[index].worktrees.append(row)
+            } else {
+                groups.append(Group(repository: worktree.repository, rows: [], worktrees: [row]))
             }
         }
         let (withRepository, without) = (groups.filter { $0.repository != nil }, groups.filter { $0.repository == nil })
