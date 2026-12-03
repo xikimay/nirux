@@ -119,7 +119,8 @@ enum LineAuthor {
     }
 
     static func prompt(_ question: Question, relativeTo top: String) -> String {
-        let path = question.file.hasPrefix(top + "/") ? String(question.file.dropFirst(top.count + 1)) : question.file
+        let file = WhyThisLine.Repository.resolved(question.file)
+        let path = file.hasPrefix(top + "/") ? String(file.dropFirst(top.count + 1)) : question.file
         return """
         Someone reading \(path) asks about line \(question.line), which your last tool call wrote. That call went through; its result just isn't part of this copy of our conversation. The line:
 

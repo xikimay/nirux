@@ -1693,11 +1693,7 @@
       + " && !editorHasSelection && !editorHasMultipleSelections");
     // A card is as wide as the editor was: a resize lays it out again.
     target.onDidLayoutChange(function (layout) {
-      var open = openLineCard;
-      if (!open || open.width === layout.contentWidth) return;
-      var range = open.model.getDecorationRange(open.id);
-      closeLineCard();
-      showLineCard(open.card, range ? range.startLineNumber : open.line, open.whole);
+      if (openLineCard && openLineCard.width !== layout.contentWidth) redrawLineCard(lineAuthorKey(openLineCard.card));
     });
     window.addEventListener("keydown", function (event) {
       if (event.key !== "Escape" || event.isComposing || !openLineCard || target.hasWidgetFocus()
