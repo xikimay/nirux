@@ -274,7 +274,8 @@ final class LeadRestartFlowTests: XCTestCase {
             report(.working)
             report(.done)
             shell.typeMissionMessages()
-            harness.waitUntil("what fits") { pastes() == 2 }
+            // A paste's text follows its start a byte at a time: its end.
+            harness.waitUntil("what fits", timeout: PtySession.pasteTimeout + 5) { count("\u{1b}[201~") == 2 }
             XCTAssertEqual(count(parts[0]), 1)
             XCTAssertEqual(count(parts[19]), 0, "past the paste's limit: the next pass")
             // An agent starts its turn after the paste's Enter: the rest is held till then.
@@ -286,7 +287,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 let event = MissionStore.shared.missions.flatMap(\.events).first { $0.message.hasPrefix(part) }
                 return "\(part)typed=\(event?.parentTypedAt != nil) typing=\(event.map { shell.missionWaits.typing.contains($0.id) } ?? false)"
             }
-            harness.waitUntil("the rest", timeout: 20) { count(parts[19]) == 1 }
+            harness.waitUntil("the rest", timeout: PtySession.pasteTimeout + 5) { count(parts[19]) == 1 }
             XCTAssertEqual(pastes(), 3)
             XCTAssertEqual(
                 parts.map(count), Array(repeating: 1, count: parts.count),
