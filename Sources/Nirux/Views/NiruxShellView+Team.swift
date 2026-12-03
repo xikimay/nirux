@@ -20,8 +20,8 @@ extension NiruxShellView {
         stopLead(spaceID: spaceID) { [weak self] in self?.saveTeam(false, spaceID: spaceID) }
     }
 
-    /// Off, the space's Board closes too, and its queues' notices go: their click would find no Board. The Lead may
-    /// have started a queue while its close was asked.
+    /// Off, the space's Board closes too, and its queues' notices go for good: on again, it shows no old stop as new.
+    /// The Lead may have started a queue while its close was asked.
     private func saveTeam(_ on: Bool, spaceID: String) {
         if !on, keepsTeamForItsQueue(spaceID: spaceID) { return }
         changeSpaceDefaults(spaceID: spaceID) { $0.team = on ? nil : false }
