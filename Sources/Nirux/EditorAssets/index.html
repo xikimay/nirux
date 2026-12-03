@@ -181,7 +181,9 @@
         box-shadow: inset 4px 0 0 #ff6b7d !important;
       }
       /* "Why This Line?" (bridge.js lineCards): ✻ before a line's number, its card under it. */
-      .monaco-editor .nirux-line-card-mark::before { content: "✻"; position: absolute; left: 4px; color: #78A3F7; cursor: pointer; }
+      /* In the line-decorations margin, left of a folding arrow. */
+      .monaco-editor .nirux-line-card-mark { width: 9px !important; z-index: 1; cursor: pointer; }
+      .monaco-editor .nirux-line-card-mark::before { content: "✻"; position: absolute; left: 0; font-size: 11px; color: #78A3F7; }
       .nirux-line-card-zone { padding: 4px 0 8px; }
       .nirux-line-card {
         box-sizing: border-box;
