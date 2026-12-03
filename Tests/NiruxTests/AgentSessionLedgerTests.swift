@@ -586,6 +586,13 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertEqual(WhyThisLine.cards(
             file: file, text: committed, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: cancelled
         ), WhyThisLine.Cards())
+        // A blame that fails isn't a file without marks.
+        let head = try BranchReviewRepositoryTestCase.git(["rev-parse", "HEAD"], at: repo, environment: environment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.removeItem(atPath: repo + "/.git/objects/\(head.prefix(2))/\(head.dropFirst(2))")
+        XCTAssertNil(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        ))
     }
 
     /// Asking a line's author forks the conversation where it wrote the
