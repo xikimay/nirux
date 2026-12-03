@@ -603,6 +603,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             let space = try XCTUnwrap(shell.profiles.first { $0.id != WorkspaceProfile.defaultID })
             XCTAssertEqual(space.name, "repo")
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).team, false, "born without its team")
             XCTAssertEqual(space.anchors.compactMap(\.folder).map(\.comparablePath), [harness.repo.comparablePath])
             let task = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertEqual(task.title, "Fix the checkout rounding")

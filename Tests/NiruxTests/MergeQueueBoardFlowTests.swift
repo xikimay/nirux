@@ -974,6 +974,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             window.close()
         }
         let space = shell.workspaceStore.createProfile(named: "Board")
+        shell.setTeam(true, spaceID: space.id)
         if saved != nil || !previousJournal.isEmpty {
             let files = try XCTUnwrap(MergeQueue.Files(projectID: space.id, repository: MQ.widgets,
                                                        stateDirectory: URL(fileURLWithPath: stateDirectory), dryRun: isDryRun))
