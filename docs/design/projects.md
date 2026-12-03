@@ -839,9 +839,9 @@ when no conversation of the week ran in them and Nirux has no workspace or
 session there: Claude Desktop's, Conductor's, one left behind. Each arrives
 where it is, with its branch and its newest Claude conversation of the last
 90 days, found by its folder. Checked, that conversation resumes there;
-without one, the worktree opens as a plain workspace. One without activity
-for 30 days (git's own record of it, or its conversation) says so, unchecked;
-nothing is moved or removed. Its pull request shows once it is a workspace,
+without one, the worktree opens as a plain workspace. None is checked when
+the list opens; one without activity for 30 days (git's own record of it, or
+its conversation) says so. Nothing is moved or removed. Its pull request shows once it is a workspace,
 as for any other.
 
 ### Agent history search
