@@ -116,6 +116,12 @@ final class WorkspaceState {
     /// Nirux: the Lead's `list_tasks` says who started it. Kept across
     /// launches.
     let startedByAgent: Bool
+    /// Opened by the import list (`showConversationImport`): Nirux didn't
+    /// make its checkout, so nothing removes it without the user's click.
+    /// The Lead's close_task only closes it; neither the daily pass nor
+    /// Clean Up Merged Worktrees… proposes cleaning it. Kept across
+    /// launches.
+    var isImported = false
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

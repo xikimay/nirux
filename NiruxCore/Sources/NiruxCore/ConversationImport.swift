@@ -1,7 +1,8 @@
 import Foundation
 
 /// The import list: the conversations a scan found that Nirux doesn't
-/// have yet, by repository, each with whether it can come in as a task.
+/// have yet, and the worktrees of their repositories, by repository, each
+/// with whether it can come in as a task.
 public struct ConversationImport: Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case ready
@@ -23,10 +24,12 @@ public struct ConversationImport: Equatable, Sendable {
         /// Its main checkout; nil for conversations in no repository.
         public var repository: String?
         public var rows: [Row]
+        /// The most recently active first.
+        public var worktrees: [WorktreeRow] = []
     }
 
-    /// In the order of their newest conversation, the one without a
-    /// repository last.
+    /// In the order of their newest conversation, those with worktrees
+    /// only after them, the one without a repository last.
     public var groups: [Group]
 
     public var rows: [Row] { groups.flatMap(\.rows) }
@@ -36,14 +39,16 @@ public struct ConversationImport: Equatable, Sendable {
     public static let preselectedWindow: TimeInterval = 2 * 86_400
     public static let preselectedLimit = 6
 
-    /// `scan`'s conversations but the ones `isKnown` says Nirux already
-    /// has. `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
+    /// `scan`'s conversations and `worktrees` but the ones Nirux already
+    /// has: a conversation `isKnown` says it has, a worktree with such a
+    /// conversation (`worktrees(of:)` leaves out those it has a folder in).
+    /// `openClaudeSessions`: see `openClaudeSessions(home:files:isRunning:)`.
     /// `codexHeldFiles`: the files running Codex processes hold open (each
     /// holds its thread's rollout as long as it runs), nil when Nirux can't
     /// tell: every Codex conversation may then be held.
     public static func list(
-        _ scan: FirstRunScan, isKnown: (FirstRunScan.Conversation) -> Bool, openClaudeSessions: Set<String>,
-        codexHeldFiles: Set<String>?, now: Date
+        _ scan: FirstRunScan, worktrees: [Worktree] = [], isKnown: (FirstRunScan.Conversation) -> Bool,
+        openClaudeSessions: Set<String>, codexHeldFiles: Set<String>?, now: Date
     ) -> ConversationImport {
         var groups: [Group] = []
         var preselected = 0
@@ -57,6 +62,19 @@ public struct ConversationImport: Equatable, Sendable {
                 groups[index].rows.append(row)
             } else {
                 groups.append(Group(repository: conversation.repository, rows: [row]))
+            }
+        }
+        let newestFirst = worktrees.sorted { ($0.lastActivity ?? .distantPast) > ($1.lastActivity ?? .distantPast) }
+        for worktree in newestFirst where worktree.conversation.map(isKnown) != true {
+            let held = worktree.conversation.map { openClaudeSessions.contains($0.sessionID) } == true
+            let row = WorktreeRow(
+                worktree: worktree, availability: held ? .openElsewhere : .ready,
+                isQuiet: worktree.lastActivity.map { now.timeIntervalSince($0) >= quietAfter } ?? true
+            )
+            if let index = groups.firstIndex(where: { $0.repository == worktree.repository }) {
+                groups[index].worktrees.append(row)
+            } else {
+                groups.append(Group(repository: worktree.repository, rows: [], worktrees: [row]))
             }
         }
         let (withRepository, without) = (groups.filter { $0.repository != nil }, groups.filter { $0.repository == nil })

@@ -136,9 +136,9 @@ extension FirstRunScan {
     static let headLimit = 16 * 1024 * 1024
 
     /// `~/.claude/projects/<folder>/<session>.jsonl`, changed since `since`.
-    static func claudeConversations(home: String, since: Date, files: FileManager) -> [Found] {
+    static func claudeConversations(home: String, since: Date, files: FileManager, projects isIncluded: (String) -> Bool = { _ in true }) -> [Found] {
         let projects = home + "/.claude/projects"
-        let folders = ((try? files.contentsOfDirectory(atPath: projects)) ?? []).map { projects + "/" + $0 }
+        let folders = ((try? files.contentsOfDirectory(atPath: projects)) ?? []).filter(isIncluded).map { projects + "/" + $0 }
         return recentFiles(in: folders, since: since, files: files, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
             // A resumed conversation's file starts with lines copied from
             // the one it resumed, which keep that one's `sessionId`: its

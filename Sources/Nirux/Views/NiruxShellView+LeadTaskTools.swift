@@ -5,7 +5,7 @@ import AppKit
 /// `close_task` and `move_task`: any task of the Lead's space, the user's
 /// too. Closing runs Clean Up Worktree…'s checks and deletes the worktree
 /// and its branch only when they all pass: the Lead's call stands in for
-/// the alert's click.
+/// the alert's click. Never for a task the import list opened.
 extension NiruxShellView {
     /// A reference stays scoped to the Lead’s space. Ordinary names keep
     /// their branch, folder and Mission precedence unless a waiting task shares the name.
@@ -43,7 +43,8 @@ extension NiruxShellView {
                 + "ask the user to close it.", true)
         }
         let snapshot = ProcessSnapshot()
-        let path = task.isWaitingTask || task.taskFolder != nil ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
+        // Nirux didn't make an imported task's checkout: it only closes.
+        let path = task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
         // A draft, or an open Mission its parent follows, lets it close once merged: GitHub says.
         let awaitsMerge = path != nil && (followWait(of: task)?.wait.endsWithMerge == true || task.openColumns.contains { column in
             guard let pty = column.pty, pty.agentHold == .draft else { return false }
@@ -77,7 +78,9 @@ extension NiruxShellView {
         }
         closeLeadTask(task)
         if !others.isEmpty { return answer(Self.closedKeeping(title, because: Self.openInIt(others)), false) }
-        answer(task.isWaitingTask ? "Closed “\(title)”." : "Closed “\(title)”. Nirux found no worktree of it to clean up.", false)
+        answer(task.isWaitingTask ? "Closed “\(title)”."
+            : task.isImported ? "Closed “\(title)”. Nirux didn't make this worktree: ask the user whether to remove it."
+            : "Closed “\(title)”. Nirux found no worktree of it to clean up.", false)
     }
 
     /// GitHub and git answered: cleans up when every check passed, the

@@ -1032,6 +1032,22 @@ file open as long as it runs, idle or not (seen with `lsof` on Codex 0.171
 app-servers idle for 12 days), which libproc lists (`OpenFiles`); when a
 Codex's open files can't be read, every Codex conversation waits.
 
+The worktrees of each repository found come too (`ConversationImport.worktrees`)
+when no conversation of the week ran in them and Nirux has no workspace or
+session there: Claude Desktop's, Conductor's, one left behind. Each arrives
+where it is, with its branch and its newest Claude conversation of the last
+90 days, found by its folder (not one run through the SDK, which the scan
+leaves out). Checked, that conversation resumes there, in a new column of a
+workspace open there by then (⌘N, a Resume from the history); without one,
+the worktree opens as a plain workspace. None is checked when
+the list opens; one without activity for 30 days (git's own record of it, or
+its conversation) says so. Nothing is moved or removed, then or later: every
+workspace the import opens is marked (`WorkspaceState.isImported`), so the
+Lead's `close_task` only closes it, the daily pass doesn't propose cleaning it
+and Clean Up Merged Worktrees… doesn't pre-check it; Clean Up Worktree… and
+Discard Task… ask the user, as for any other. Its pull request shows once it
+is a workspace, as for any other.
+
 ### Agent history search
 
 Every `claude` Nirux launches gets a read-only tool, `history_search`, to
