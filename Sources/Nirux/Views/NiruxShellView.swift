@@ -103,6 +103,11 @@ final class NiruxShellView: NSView {
     /// The nightlies' changelog; nil in a build that doesn't update.
     lazy var changelogStore: ChangelogStore? = makeChangelogStore()
     var whatsNewCard: WhatsNewCardView?
+    /// The offer of Sonnet reading turn ends, while it shows.
+    var turnReadingOfferCard: WhatsNewCardView?
+    /// Turns both options of Sonnet reading turn ends on (the app); false
+    /// when they couldn't be saved.
+    var turnOnTurnReading: (() -> Bool)?
     /// "Compact at turn end" waiting for its claude to rest: column ID → task ID.
     var compactsAtTurnEnd: [UUID: String] = [:]
     /// The title bar's limits, held forecasts included, and the folder of
@@ -166,6 +171,9 @@ final class NiruxShellView: NSView {
     /// First-launch checklist state; nil for a user set up before it existed
     /// (see OnboardingChecklist.launchState).
     var onboardingState: OnboardingChecklistState?
+    /// Nil for an install from before, which asks at launch (see
+    /// PermissionsOnDemand.atLaunch).
+    var permissionsOnDemand: PermissionsOnDemand?
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
@@ -710,7 +718,7 @@ final class NiruxShellView: NSView {
         applyChromeLayout(frames, animated: animated)
         railMayHaveChanged(animated: animated)
         layoutToast(frames)
-        layOutWhatsNewCard(frames)
+        layOutFloatingCards(frames)
         layOutWorkspaceCard(in: frames.viewport)
 
         // Each workspace fills the viewport; the strip stacks them and is
@@ -904,6 +912,7 @@ final class NiruxShellView: NSView {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.sidebarStaleLogCameToFront()
+                self.showTurnReadingOfferIfDue()
                 self.clearAllAgentAttention()
                 self.resumeGitRefresh()
                 self.stopStuckWatch()

@@ -46,7 +46,7 @@ enum NewTask {
         let template: TaskTemplates.Template?
         let agent: CodingAgent
         var model: String?
-        let projectID: String
+        var projectID: String
         var place: Place
         /// False once the user chose to start without fetching, after a
         /// fetch failed. A folder fetches nothing.
@@ -79,6 +79,9 @@ enum NewTask {
         /// The sheet's Use Chrome, for a Claude Code task (see
         /// `WorkspaceState.usesChrome`).
         var usesChrome = false
+        /// A repository no space had, picked in the sheet: once the task is
+        /// made, a space is born from it, or it joins the one chosen.
+        var newRepository: NewRepository?
         var opensInFront: Bool { !startedByLead && !startedByTaskAgent }
 
         /// What the task's row shows; nil for a blank description and no
@@ -99,6 +102,14 @@ enum NewTask {
             case .folder(_, let name, _): return name
             }
         }
+    }
+
+    /// A repository the sheet picked that no space has. `joining`: the
+    /// space it joins; nil: a space named `spaceName` is born from it.
+    struct NewRepository: Equatable, Sendable {
+        let anchor: SpaceAnchor
+        let spaceName: String
+        let joining: String?
     }
 
     /// A Mission's parent: a workspace's column.

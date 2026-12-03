@@ -25,6 +25,9 @@ extension NiruxShellView {
             persisted: persisted,
             hasUnreadableState: persisted == nil && Persistence.hasStoredState
         )
+        permissionsOnDemand = PermissionsOnDemand.atLaunch(
+            saved: persisted?.settings?.permissionsOnDemand, hasStoredState: persisted != nil || Persistence.hasStoredState
+        )
         let loadedProfiles = projectStore.load(
             mirror: persisted?.workspaceProfiles,
             markerPresent: persisted?.projectsFileVersion != nil
@@ -389,19 +392,20 @@ extension NiruxShellView {
         return parents
     }
 
-    /// The layout on screen, with the saved settings (defaults when none
-    /// load), the sidebar's state and the Getting Started checklist's.
-    /// Meant to be saved: a restored agent
+    /// The layout on screen, with the saved settings (`unsaved(now:)` when
+    /// none load), the sidebar's state and the Getting Started
+    /// checklist's. Meant to be saved: a restored agent
     /// column that has launched drops its restore state.
-    func persistedState(snapshot: ProcessSnapshot? = nil) -> PersistedState {
+    func persistedState(snapshot: ProcessSnapshot? = nil, now: Date = Date()) -> PersistedState {
         let snapshot = snapshot ?? ProcessSnapshot()
         var settings = OnboardingChecklist.settings(
-            Persistence.load()?.settings ?? PersistedSettings(), recording: onboardingState
+            Persistence.load()?.settings ?? .unsaved(now: now), recording: onboardingState
         )
         // The shell is the source of truth for sidebar state and the Board's order — carry the rest.
         settings.sidebarWidth = sidebarFold.preferredWidth
         settings.sidebarExpanded = sidebarFold.chosenExpanded
         settings.boardOrder = boardOrder
+        if let permissionsOnDemand { settings.permissionsOnDemand = permissionsOnDemand }
         let keptWorkspaces = workspaces.filter { !$0.isClosing }
         return PersistedState(
             workspaces: keptWorkspaces.map { workspace in

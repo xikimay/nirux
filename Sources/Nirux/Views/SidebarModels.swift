@@ -552,6 +552,8 @@ enum WorkspaceSidebarAction {
     case startWaitingTask
     case moveUp, moveDown, markActive, markInactive
     case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
+    /// A finished turn's "Done · See changes".
+    case seeChanges
     /// Nirux Cloud (NiruxShellView+CloudHandoff).
     case sendOnline, resumeHere
     /// "Turn Off Lead…": Space Settings › Lead, where the Lead closes.
