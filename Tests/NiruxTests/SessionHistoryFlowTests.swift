@@ -19,6 +19,7 @@ final class SessionHistoryFlowTests: XCTestCase {
     private static let importedRepoID = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e"
     private static let importedLostID = "2c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f"
     private static let importedCodexID = "019a4b2c-7d8e-7f90-a1b2-c3d4e5f6a7b8"
+    private static let importedOtherID = "3d4e5f6a-7b8c-4d9e-8f0a-2b3c4d5e6f7a"
 
     static func session(
         _ sessionID: String, title: String, folder: String, agent: CodingAgent = .claude,
@@ -360,7 +361,17 @@ final class SessionHistoryFlowTests: XCTestCase {
                 try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -hoursAgo * 3600)], ofItemAtPath: url.path)
             }
             try transcript(Self.importedGoneID, gone, "feat/gone", "Gone feature", 1)
-            try transcript(Self.importedRepoID, harness.repo, nil, "Repo chat", 2)
+            // Started in a package of the repository, still there.
+            let package = harness.repo + "/packages/api"
+            try FileManager.default.createDirectory(atPath: package, withIntermediateDirectories: true)
+            try transcript(Self.importedRepoID, package, nil, "Repo chat", 2)
+            // In a folder gone from a repository no space has, on a branch
+            // its main checkout isn't on: its Resume asks, and Return cancels.
+            let other = harness.root + "/other"
+            try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+            try UIFlowHarness.git(["init", "-q", "-b", "main"], at: other)
+            try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: other)
+            try transcript(Self.importedOtherID, other + "/scratch", "feat/elsewhere", "Other chat", 2.5)
             try transcript(Self.flowID, harness.repo, nil, "Known chat", 3)
             try transcript(Self.importedLostID, harness.root + "/vanished/sub", nil, "Lost chat", 4)
             // A Codex rollout an hour old: no `codex` that may still hold it.
@@ -383,18 +394,26 @@ final class SessionHistoryFlowTests: XCTestCase {
             harness.shell.showConversationImport()
             let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
             harness.waitUntil("the list") { panel.isLoaded }
-            XCTAssertEqual(panel.sections.map(\.title), ["repo", "No Repository"])
-            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", branch, "Repo chat"], ["Lost chat"]])
-            XCTAssertEqual(panel.sections[1].rows[0].unavailable, "Its folder is gone, and no repository holds it")
+            XCTAssertEqual(panel.sections.map(\.title), ["repo", "other", "No Repository"])
+            XCTAssertEqual(panel.sections.map { $0.rows.map(\.title) }, [["Gone feature", branch, "Repo chat"], ["Other chat"], ["Lost chat"]])
+            XCTAssertEqual(panel.sections[2].rows[0].unavailable, "Its folder is gone, and no repository holds it")
+            XCTAssertTrue(panel.sections[1].rows[0].detail.contains("folder gone, resumes in the main checkout"))
+            XCTAssertTrue(panel.sections[0].rows[0].detail.contains("folder gone, its worktree comes back"))
             XCTAssertEqual(
-                panel.checkedIDs, ["claude:\(Self.importedGoneID)", "codex:\(Self.importedCodexID)", "claude:\(Self.importedRepoID)"]
+                panel.checkedIDs, [
+                    "claude:\(Self.importedGoneID)", "codex:\(Self.importedCodexID)", "claude:\(Self.importedRepoID)",
+                    "claude:\(Self.importedOtherID)"
+                ]
             )
-            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 3 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
+            let open = try XCTUnwrap(UIFlowHarness.button(titled: "Open 4 Tasks", in: try XCTUnwrap(panel.panel?.contentView)))
             open.performClick(nil)
             XCTAssertNil(harness.shell.conversationImportPanel)
 
             harness.waitUntil("the three resumes") { harness.agentLaunches.count == 3 }
-            XCTAssertEqual(harness.alerts, [])
+            harness.waitUntil("the cancelled one") { harness.shell.sessionResume.inFlight.isEmpty }
+            XCTAssertEqual(harness.alerts, ["Resume “Other chat”?"])
+            XCTAssertFalse(harness.shell.profiles.contains { $0.name == "other" }, "no space left empty")
+            XCTAssertNil(harness.shell.sessionLedger.session(agent: .claude, sessionID: Self.importedOtherID), "still in the list")
             XCTAssertEqual(GitWorktree.currentBranch(at: gone), "feat/gone")
             for id in [Self.importedGoneID, Self.importedRepoID] {
                 XCTAssertTrue(harness.agentLaunches.contains { $0.hasPrefix("command claude --resume '\(id)'") }, id)
@@ -402,7 +421,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             XCTAssertTrue(harness.agentLaunches.contains { $0.contains("codex") && $0.contains(Self.importedCodexID) })
             let added = harness.shell.workspaces.filter { !workspacesBefore.contains($0.id) }
             XCTAssertEqual(Set(added.map(\.title)), ["Gone feature", branch, "Repo chat"])
-            XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, harness.repo])
+            XCTAssertEqual(Set(added.map { $0.cwd.realPath ?? $0.cwd }), [gone, package.realPath ?? package, harness.repo.realPath ?? harness.repo])
             XCTAssertEqual(added.count, 3, "each in a workspace of its own")
             let spaceID = try XCTUnwrap(added.first?.profileID)
             XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])

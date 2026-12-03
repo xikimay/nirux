@@ -16,11 +16,11 @@ struct ConversationImportTests {
     }
 
     private func list(
-        _ conversations: [FirstRunScan.Conversation], known: Set<String> = [], open: Set<String> = [], codexRunning: Bool = false
+        _ conversations: [FirstRunScan.Conversation], known: Set<String> = [], open: Set<String> = [], codexHeld: Set<String>? = []
     ) -> ConversationImport {
         let scan = FirstRunScan(installedAgents: [.claude, .codex], conversations: conversations, repositories: [], runningAgents: 0)
         return ConversationImport.list(
-            scan, isKnown: { known.contains($0.sessionID) }, openClaudeSessions: open, codexRunning: codexRunning, now: now
+            scan, isKnown: { known.contains($0.sessionID) }, openClaudeSessions: open, codexHeldFiles: codexHeld, now: now
         )
     }
 
@@ -51,17 +51,18 @@ struct ConversationImportTests {
     }
 
     @Test func aConversationAnAgentMayHoldIsNotReady() {
-        let rows = list([
+        let conversations = [
             conversation("held", repository: "/code/web", hoursAgo: 1),
             conversation("free", repository: "/code/web", hoursAgo: 1),
-            conversation("codex-now", agent: .codex, repository: "/code/web", hoursAgo: 0.1),
-            conversation("codex-earlier", agent: .codex, repository: "/code/web", hoursAgo: 1),
-        ], open: ["held"], codexRunning: true).rows
+            conversation("codex-held", agent: .codex, repository: "/code/web", hoursAgo: 30),
+            conversation("codex-free", agent: .codex, repository: "/code/web", hoursAgo: 0.1),
+        ]
+        let rows = list(conversations, open: ["held"], codexHeld: ["/t/codex-held.jsonl", "/t/other.jsonl"]).rows
 
-        #expect(rows.map(\.availability) == [.openElsewhere, .ready, .openElsewhere, .ready])
+        #expect(rows.map(\.availability) == [.openElsewhere, .ready, .openElsewhere, .ready], "idle for hours, still held")
         #expect(rows.map(\.isPreselected) == [false, true, false, true])
-        let quiet = list([conversation("codex-now", agent: .codex, repository: "/code/web", hoursAgo: 0.1)]).rows
-        #expect(quiet.map(\.availability) == [.ready], "no codex runs")
+        let unknown = list(conversations, codexHeld: nil).rows
+        #expect(unknown.map(\.availability) == [.ready, .ready, .openElsewhere, .openElsewhere], "Codex's files can't be read")
     }
 
     /// Claude records real paths: a removed worktree under /private/var and
@@ -77,7 +78,7 @@ struct ConversationImportTests {
             try (JSONSerialization.data(withJSONObject: line) + Data("\n".utf8)).write(to: url)
         }
         let scan = FirstRunScan.reading(home: home, now: now, files: .default)
-        let imported = ConversationImport.list(scan, isKnown: { _ in false }, openClaudeSessions: [], codexRunning: false, now: now)
+        let imported = ConversationImport.list(scan, isKnown: { _ in false }, openClaudeSessions: [], codexHeldFiles: [], now: now)
 
         #expect(scan.repositories.count == 1)
         #expect(imported.groups.map { $0.rows.count } == [2])

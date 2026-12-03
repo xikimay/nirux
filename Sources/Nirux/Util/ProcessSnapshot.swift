@@ -153,9 +153,9 @@ final class ProcessSnapshot {
     /// gating a destructive action must not read that as "no agent".
     var isEmpty: Bool { commMap.isEmpty }
 
-    /// Whether a process's kernel name (its first 16 bytes) passes.
-    func hasProcess(named matches: (String) -> Bool) -> Bool {
-        commMap.values.contains(where: matches)
+    /// The processes whose kernel name (its first 16 bytes) passes.
+    func pids(named matches: (String) -> Bool) -> [pid_t] {
+        commMap.filter { matches($0.value) }.map(\.key)
     }
 
     /// `rootPID` and its descendants, with their names: what its terminal

@@ -2,6 +2,29 @@ import XCTest
 @testable import Nirux
 
 final class PtyForegroundProcessTests: XCTestCase {
+    /// A Codex holds its thread's rollout open as long as it runs, which the
+    /// import list reads (a copy of `sleep` named codex stands in).
+    func testFilesCodexHoldsNamesTheRolloutItHasOpen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-holds-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let codex = folder.appendingPathComponent("codex"), rollout = folder.appendingPathComponent("rollout.jsonl")
+        try FileManager.default.copyItem(atPath: "/bin/sleep", toPath: codex.path)
+        try Data("{}\n".utf8).write(to: rollout)
+        let process = Process()
+        process.executableURL = codex
+        process.arguments = ["30"]
+        process.standardInput = try FileHandle(forReadingFrom: rollout)
+        try process.run()
+        defer { process.terminate() }
+
+        let path = try XCTUnwrap(rollout.path.realPath)
+        XCTAssertEqual(NiruxShellView.filesCodexHolds()?.contains(path), true)
+        process.terminate()
+        process.waitUntilExit()
+        XCTAssertEqual(NiruxShellView.filesCodexHolds()?.contains(path), false)
+    }
+
     func testForegroundGroupSelectsCodexAfterBackgroundSibling() {
         let snapshot = ProcessSnapshot(entries: [
             .init(
