@@ -170,7 +170,9 @@ extension NiruxShellView {
                 if let memory = self.projectMemoryPanel, memory.shows(in: settings.memoryHost), memory.isBusy { return }
                 self.loadProjectMemoryTab(spaceID: spaceID)
             case .board: if self.boardSettingsPanel?.spaceID != spaceID { self.loadBoardTab(spaceID: spaceID) }
-            case .general: self.refreshSpaceSettingsGitHub()
+            case .general:
+                self.refreshSpaceSettingsGitHub()
+                self.refreshSpaceSettingsConversations()
             // What another Nirux saved, and Settings' modes, as they are
             // now; variables typed and held back by a problem stay.
             case .defaults:
@@ -243,7 +245,9 @@ extension NiruxShellView {
         }
         return SpaceSettingsGeneralPane.Model(
             name: space.name, colorHex: space.colorHex, isGeneral: space.id == WorkspaceProfile.defaultID,
-            rows: rows, anchorsLocked: projectStore.availability != .writable
+            rows: rows, anchorsLocked: projectStore.availability != .writable,
+            keepsConversations: SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversationCopies,
+            conversations: spaceSettingsConversations[space.id]
         )
     }
 
@@ -265,6 +269,7 @@ extension NiruxShellView {
         actions.remove = { [weak self] key in self?.removeSpaceAnchor(key: key, fromSpace: spaceID) }
         actions.makeDefault = { [weak self] key in self?.makeDefaultSpaceAnchor(key: key, inSpace: spaceID) }
         actions.editScript = { [weak self] anchor in self?.editSetupScript(of: anchor, inSpace: spaceID) }
+        actions.setKeepsConversations = { [weak self] on in self?.setKeepsConversations(on, spaceID: spaceID) }
         return actions
     }
 

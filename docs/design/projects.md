@@ -617,7 +617,9 @@ below).
   checkout, GitHub repository, last commit), the pull request, first start,
   latest start, last activity, end, last status (started, working, waiting,
   idle, failed), whether it was ever prompted, and the workspace and column.
-  Prompts, tool input and transcripts are never stored.
+  Prompts, tool input and transcripts are never stored here; the
+  conversations Nirux keeps are copies of their own (see "Conversations
+  kept by Nirux" below).
 - **Writes:** a session start, each prompt, each turn's end, a permission
   dialog and its answer, the end. Other tool events and notifications are not
   recorded.
@@ -656,6 +658,60 @@ below).
   to is no longer rewritten. The ledger never stops a launch.
 - **Not seen:** renames made with `/rename` or from the phone. Codex thread ids
   only arrive with `notify`, after the first completed turn.
+
+### Conversations kept by Nirux
+
+Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
+and with it the why behind the code it wrote. Nirux keeps its own copy of each
+Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
+so a line can still be traced to the words that came with it a year later.
+Restoring a copy for `claude --resume` is not built yet.
+
+- **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
+  LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
+  renamed. Nothing leaves the Mac, and Nirux never writes to `~/.claude` for it.
+- **What a copy holds:** what `claude --resume` reads. Every line with a
+  `uuid` (prompts, replies, tool calls and results, attachments: the
+  conversation's chain), without `toolUseResult`, which repeats the tool
+  result for Claude's interface; and the session's `summary`, `custom-title`,
+  `ai-title`, `agent-name` and `pr-link` lines. A chain line Foundation
+  can't parse (a lone surrogate where a cut went through an emoji) is kept
+  whole. Request logs, queue operations and file snapshots are left out, and
+  so is a line over 64 MB, which cuts a resume there. Subagent transcripts
+  (`<session>/subagents/`) and saved tool outputs (`<session>/tool-results/`)
+  aren't kept. A copy weighs about a tenth of its transcript compressed: on a
+  heavy space, 988 MB of transcripts gave 61 MB (2026-12-02), about 0.8 GB a
+  month.
+- **When:** a pass at launch, then hourly, on a utility queue. It reads each
+  space's ledger file and takes the prompted Claude sessions with a
+  transcript. A session in two spaces' files (it moved with its workspace) is
+  kept where it was last active; its former copy goes once that space has
+  one. A transcript is copied once it has been quiet for an hour and whenever
+  it changed since its copy (to the second). A copy takes its transcript's
+  modification time; a read that stops short, or a transcript that changes
+  while being copied, leaves the previous copy for the next pass. What a cut
+  copy left is deleted an hour after its last status change. Each pass
+  logs what it copied, failed and deleted (`com.xikimay.nirux`, category
+  `conversations`).
+- **How long:** 365 days after the transcript's last write, or
+  `cleanupPeriodDays` when the user's `settings.json` or
+  `managed-settings.json` sets it below Claude's default of 30 days. Values
+  Claude rejects (0, a fraction, a boolean) are ignored, as Claude ignores
+  them. A `settings.json` that is a link (a dotfiles folder) is read where
+  it points. Project settings, `managed-settings.d/` and configuration
+  profiles aren't read.
+  Each pass deletes older copies. A deleted
+  space keeps its ledger, and its copies with it. Nirux never changes
+  `cleanupPeriodDays`.
+- **Switch:** Space Settings › General, "Keep conversations"
+  (`keepsConversations` in the space's `defaults.json`), on by default. Off,
+  the pass copies nothing for the space (its old copies still expire) and
+  Nirux offers to remove the kept ones (`deleteAll`, on the pass's queue,
+  after a pass under way). A `defaults.json` Nirux can't read counts as
+  off. The line under it counts the copies and their size, read off the main
+  thread when General shows. Deleting the folder by hand doesn't stop the
+  copies: the next pass makes them again from what Claude still holds.
+- **Codex** threads aren't copied yet.
 
 ### Resuming a session whose worktree is gone
 

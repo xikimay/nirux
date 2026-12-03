@@ -58,6 +58,44 @@ final class SpaceSettingsFlowTests: XCTestCase {
         }
     }
 
+    /// "Keep conversations" says what the copies take; off, the space gets
+    /// no new copy and removing the kept ones is offered.
+    func testTheConversationsSwitchStopsTheCopiesAndCanRemoveThem() throws {
+        try UIFlowHarness.run { harness in
+            let space = try anchoredSpace(harness)
+            let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: space.id, stateDirectory: Persistence.stateDirectory))
+            try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+            let copy = try XCTUnwrap(archive.copyURL(sessionID: UUID().uuidString))
+            try Data(count: 2048).write(to: copy)
+            harness.shell.showSpaceSettings(profileID: space.id, tab: .general)
+            let settings = try XCTUnwrap(harness.shell.spaceSettings)
+            let pane = settings.general
+            let toggle = pane.conversationsSwitch
+            XCTAssertEqual(toggle.state, .on)
+            harness.waitUntil("the copies' size shows") { pane.conversationsLabel.stringValue.hasPrefix("1 conversation kept: ") }
+
+            var questions: [String] = []
+            for (answer, kept) in [(NSApplication.ModalResponse.alertFirstButtonReturn, true), (.alertSecondButtonReturn, false)] {
+                settings.askInSheet = { alert, _, reply in
+                    questions.append(alert.messageText)
+                    reply(answer)
+                }
+                toggle.state = .off
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations, false)
+                harness.waitUntil("asked whether to remove them") { questions.count == (kept ? 1 : 2) }
+                XCTAssertEqual(questions.last, "Remove the conversations Nirux kept?")
+                harness.waitUntil("the line shows what is left") {
+                    pane.conversationsLabel.stringValue.hasPrefix(kept ? "1 conversation kept: " : "No conversation kept.")
+                }
+                XCTAssertEqual(FileManager.default.fileExists(atPath: copy.path), kept)
+                toggle.state = .on
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations)
+            }
+        }
+    }
+
     // MARK: - Launches and shells
 
     /// The space's modes beat Settings' for a fresh launch; its variables
