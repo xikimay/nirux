@@ -12,8 +12,8 @@ extension NiruxShellView {
         "\(profiles.first { $0.id == spaceID }?.name ?? "This space") has no Board: its Lead and team are off"
     }
 
-    /// Space Settings › Lead, "Lead and team". Off is refused while the space's merge queue runs, and closes the Lead
-    /// first, asking as its own switch does: a close the user cancels keeps the team.
+    /// Space Settings › Lead, "Lead and team". Off is refused while one of the space's merge queues runs, and
+    /// closes the Lead first, asking as its own switch does: a close the user cancels keeps the team.
     func setTeam(_ on: Bool, spaceID: String) {
         if !on, keepsTeamForItsQueue(spaceID: spaceID) { return }
         guard !on, leadWorkspace(inSpace: spaceID) != nil else { return saveTeam(on, spaceID: spaceID) }

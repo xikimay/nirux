@@ -276,7 +276,7 @@ New flow, built on the guarded typing `tell` already uses
   `hasTeam(inSpace:)`): whether the space has its Lead, Board, merge queue, day plan and daily pass. A
   space from before the switch has it on (no key); a space made since starts with it off, until the user
   turns it on or starts a Lead (New Space…'s Start a Lead turns it on). Turning it off is refused while
-  the space's merge queue runs; otherwise it closes the Lead, asking as the Lead's own switch does (a
+  one of the space's merge queues runs; otherwise it closes the Lead, asking as the Lead's own switch does (a
   close the user cancels keeps the team), then the space's Board and its queues' notices. With it off,
   the Board, Lead and Restart Lead leave the menus, ⌘P and the sidebar, ⌃⌘L does nothing, the empty
   space doesn't offer Start a Lead, a workspace moved in leaves its Board behind, and a Board saved in

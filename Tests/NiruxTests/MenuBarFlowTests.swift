@@ -470,7 +470,7 @@ extension MenuBarFlowTests {
             XCTAssertFalse(general.columns.contains { $0.projectBoard != nil })
             XCTAssertNil(shell.projectBoardLocation(projectID: space))
 
-            // A close another one already started calls back: the team goes off once the Lead is gone.
+            // A request for a close already under way calls back at once.
             shell.setTeam(true, spaceID: space)
             shell.startLead(spaceID: space)
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
@@ -479,6 +479,9 @@ extension MenuBarFlowTests {
             var closed = false
             shell.requestCloseWorkspace(at: leadIndex, turningLeadOff: true) { closed = true }
             XCTAssertTrue(closed, "already closing counts as closed")
+            var stopped = false
+            shell.stopLead(spaceID: space) { stopped = true }
+            XCTAssertTrue(stopped, "no Lead left: at once")
         }
     }
 
