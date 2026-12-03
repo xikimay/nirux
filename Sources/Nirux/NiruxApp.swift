@@ -210,6 +210,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         setupStatusBarNotices()
         // Copies of a branch an Explain run left when Nirux quit or crashed.
         BranchReview.ExplainCopy.sweepInBackground()
+        // What an Ask the author cut by a crash left under ~/.claude; in
+        // line with the runs, so never while one runs.
+        ExplainQueue.shared.submit({ _ in LineAuthor.removeRestored() }, completion: { _ in })
         // Telegram Remote Access is gone: so is its bot token (Keychain).
         LegacyTelegramToken.removeAtLaunch()
 
@@ -225,6 +228,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         MissionStore.shared.load()
         // Restore previous session if available
         shellView.restoreState()
+        if !drivenByCanary { shellView.showFirstRunHelloIfDue() }
         // After the restore: its first read, seconds long, credits the
         // restored tasks.
         shellView.startUsageMonitor { [weak self] _ in self?.showCodexLimits() }
@@ -244,6 +248,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         shellView.wireCatchUp()
         shellView.startDailyPassWatch()
         shellView.startKnowledgeWatch()
+        shellView.startConversationArchive()
         shellView.followSystemForSidebarStaleLog()
         // Message ids, kinds, reasons and counts: public.
         shellView.sideEffects.logMissionWait = { MissionWaitLog.logger.notice("\($0, privacy: .public)") }

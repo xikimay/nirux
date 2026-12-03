@@ -124,7 +124,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// A merged task's worktree and branch go with it, as Clean Up
     /// Worktree… does once confirmed; an unmerged one's stay, and so do
     /// those of a folder named for another branch (a base reused across
-    /// branches): the answer says why.
+    /// branches), or of one the import list opened: the answer says why.
     func testCloseTaskCleansUpOnlyMergedTaskWorktrees() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -138,9 +138,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             for (title, cwd) in [("Merged work", merged), ("Base work", base), ("Flow work", harness.worktree)] {
                 shell.addWorkspace(title: title, cwd: cwd, profileID: lead.space)
             }
-            // GitHub and git answer first: a cold CI runner's first git
-            // calls take seconds each (the tool itself waits 300 s).
-            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead, timeout: 180) }
+            let imported = harness.root + "/repo.feat-imported"
+            try harness.mergedWorktree("feat/imported", in: imported, number: 9)
+            shell.addWorkspace(title: "Imported work", cwd: imported, profileID: lead.space, isImported: true)
+            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead) }
             let closed = { (title: String) in
                 harness.waitUntil("“\(title)” to close") { !shell.workspaces.contains { $0.title == title } }
             }
@@ -156,6 +157,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(reused.text.contains("Its worktree and branch stay: Its folder isn't named for its branch"), reused.text)
             closed("Base work")
             XCTAssertTrue(FileManager.default.fileExists(atPath: base))
+
+            let outside = try close("Imported work")
+            XCTAssertEqual(outside.text, "Closed “Imported work”. Nirux didn't make this worktree: ask the user whether to remove it.")
+            XCTAssertFalse(outside.isError)
+            closed("Imported work")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: imported))
+            XCTAssertNotEqual(try UIFlowHarness.git(["branch", "--list", "feat/imported"], at: harness.repo), "")
 
             let cleaned = try close("Merged work")
             XCTAssertFalse(cleaned.isError, cleaned.text)
@@ -182,7 +190,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertFalse(held.isError, held.text)
 
             @MainActor func checkRefusal() throws {
-                let refused = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
+                let refused = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead)
                 XCTAssertTrue(refused.isError, refused.text)
                 XCTAssertEqual(refused.text, "“Merged work” holds your message for after its own pull request merges. Close the task once Nirux sends it.")
             }
@@ -229,7 +237,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let report = { (state: AgentProgramStatus.State, kind: String?) in
                 pty.noteCodexStatus(.init(state: state, kind: kind, message: nil, agent: .codex), from: process)
             }
-            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Codex work"], lead: lead, timeout: 180) }
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Codex work"], lead: lead) }
 
             report(.idle, nil)
             pty.sendRaw("half a prompt")
@@ -318,7 +326,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let series = try makeSeries(harness, lead: lead, subTasks: [
                 ("Reading modes", "feat/reading", 11), ("History", "feat/history", nil), ("Diffs", "feat/diffs", nil)
             ], now: now)
-            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead, timeout: 180) }
+            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead) }
             let status = { (index: Int) in MissionStore.shared.missions.first { $0.id == series.missions[index].id }?.status }
 
             let first = try close("Editor review")
@@ -413,7 +421,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let mission = try XCTUnwrap(
                 makeSeries(harness, lead: lead, subTasks: [("Reading modes", "feat/reading", 11)], now: now).missions.first
             )
-            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead) }
             let question = MissionEvent(
                 id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
                 childAgentUUID: mission.childAgentUUID, kind: .question, message: "Keep the old keys?", timestamp: now
@@ -456,7 +464,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 kind: .instruction, message: "Check the last change.", timestamp: now - 1
             ), enabled: false))
             XCTAssertEqual(tell.mission.status, .completed)
-            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead) }
             let held = try close()
             XCTAssertTrue(held.isError, held.text)
             XCTAssertTrue(held.text.contains("hasn't reached it yet"), held.text)
@@ -483,7 +491,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             ), enabled: true))
             let waits = { store.missions.filter { $0.id == mission.id || $0.id == other.id }.map(\.status) }
             let notices = { harness.shell.pendingLeadNotices.filter { $0.workspaceID == series.parent.id && $0.text.contains("closed your sub-task") } }
-            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead, timeout: 180) }
+            let close = { try harness.callLeadTool(LeadTools.closeTask, ["task": "Reading modes"], lead: lead) }
 
             let ledger = store.fileURL
             let saved = try Data(contentsOf: ledger)
@@ -521,7 +529,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             _ = try harness.stubCleanupTools()
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Cache names"], lead: lead, timeout: 180)
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Cache names"], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Cache names" })
             XCTAssertNotNil(task.missionID)
@@ -530,7 +538,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
             try harness.markBranchMerged("fix/cache-labels", in: task.cwd, number: 9)
 
-            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": task.title], lead: lead, timeout: 180)
+            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": task.title], lead: lead)
             XCTAssertFalse(closed.isError, closed.text)
             XCTAssertTrue(closed.text.contains("pull request #9 merged"), closed.text)
             XCTAssertFalse(FileManager.default.fileExists(atPath: task.cwd))
@@ -579,7 +587,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             harness.waitUntil("the job") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" } }
             let job = try XCTUnwrap(ProcessSnapshot().tree(of: shellPID).first { $0.name == "sleep" }).process
             defer { kill(job.pid, SIGKILL) }
-            let waited = try harness.callLeadTool(LeadTools.closeTask, ["task": "Keep it busy"], lead: lead, timeout: 60)
+            let waited = try harness.callLeadTool(LeadTools.closeTask, ["task": "Keep it busy"], lead: lead)
             XCTAssertEqual(waited.text, "Closed “Keep it busy”. Its folder stays (\(busyFolder)): Its processes (sleep) still ran 10 s after it closed.")
             XCTAssertTrue(FileManager.default.fileExists(atPath: busyFolder))
 

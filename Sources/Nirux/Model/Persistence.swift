@@ -408,6 +408,10 @@ struct PersistedSettings: Codable {
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
+    /// "Try the team in this space?" (`NiruxShellView.offerTeamIfDue`), by
+    /// space ID: not asked before this time. Later sets a week on; Don't Ask
+    /// Again and Try the Team, `Date.distantFuture`.
+    var teamOfferAfter: [String: Double] = [:]
 
     init(
         claudeLaunchMode: ClaudeLaunchMode? = nil,
@@ -468,6 +472,7 @@ struct PersistedSettings: Codable {
         case boardOrder
         case cloudServer
         case permissionsOnDemand
+        case teamOfferAfter
         case claudeManualMode
         case claudeBypassPermissions // legacy
     }
@@ -538,6 +543,7 @@ struct PersistedSettings: Codable {
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
+        teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
 
     /// Custom encoder is required because `CodingKeys` carries the legacy
@@ -595,6 +601,7 @@ struct PersistedSettings: Codable {
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
+        if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }
 
     /// What applies: the saved settings, else `unsaved()`.
@@ -672,6 +679,8 @@ struct PersistedWorkspace: Codable {
     var startedOutsideNirux: Bool
     /// See `WorkspaceState.startedByAgent`. Written only when true.
     var startedByAgent: Bool
+    /// See `WorkspaceState.isImported`. Written only when true.
+    var isImported: Bool
     /// See `WorkspaceState.isLead`. Written only when true: a build before
     /// the Lead restores it as a plain workspace.
     var isLead: Bool
@@ -693,6 +702,8 @@ struct PersistedWorkspace: Codable {
     var mergeWaits: [MergeWait]?
     /// See `WorkspaceState.usesChrome`. Written only when true.
     var usesChrome: Bool
+    /// See `WorkspaceState.readOnly`. Written only when true.
+    var readOnly: Bool
 
     init(
         id: String? = nil,
@@ -720,6 +731,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns: [String: ReviewRun]? = nil,
         startedOutsideNirux: Bool = false,
         startedByAgent: Bool = false,
+        isImported: Bool = false,
         isLead: Bool = false,
         leadAgentUUID: String? = nil,
         reportsToLead: Bool = false,
@@ -727,6 +739,7 @@ struct PersistedWorkspace: Codable {
         taskFolder: String? = nil,
         mergeWaits: [MergeWait]? = nil,
         usesChrome: Bool = false,
+        readOnly: Bool = false,
         cloudTask: CloudTask? = nil
     ) {
         self.id = id
@@ -754,6 +767,7 @@ struct PersistedWorkspace: Codable {
         self.reviewRuns = reviewRuns
         self.startedOutsideNirux = startedOutsideNirux
         self.startedByAgent = startedByAgent
+        self.isImported = isImported
         self.isLead = isLead
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
@@ -761,17 +775,18 @@ struct PersistedWorkspace: Codable {
         self.taskFolder = taskFolder
         self.mergeWaits = mergeWaits
         self.usesChrome = usesChrome
+        self.readOnly = readOnly
         self.cloudTask = cloudTask
     }
 
     enum CodingKeys: String, CodingKey {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
-        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isLead
+        case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits, usesChrome, cloudTask
+        case taskFolder, mergeWaits, usesChrome, readOnly, cloudTask
     }
 
     init(from decoder: Decoder) throws {
@@ -805,6 +820,7 @@ struct PersistedWorkspace: Codable {
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil
         startedOutsideNirux = (try? container.decodeIfPresent(Bool.self, forKey: .startedOutsideNirux)) ?? false
         startedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .startedByAgent)) ?? false
+        isImported = (try? container.decodeIfPresent(Bool.self, forKey: .isImported)) ?? false
         isLead = (try? container.decodeIfPresent(Bool.self, forKey: .isLead)) ?? false
         leadAgentUUID = (try? container.decodeIfPresent(String.self, forKey: .leadAgentUUID)) ?? nil
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
@@ -817,6 +833,7 @@ struct PersistedWorkspace: Codable {
         let waits = Lossy<MergeWait>.array(container, .mergeWaits)
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
+        readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -848,6 +865,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(reviewRuns, forKey: .reviewRuns)
         if startedOutsideNirux { try container.encode(true, forKey: .startedOutsideNirux) }
         if startedByAgent { try container.encode(true, forKey: .startedByAgent) }
+        if isImported { try container.encode(true, forKey: .isImported) }
         if isLead { try container.encode(true, forKey: .isLead) }
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }
@@ -855,6 +873,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(taskFolder, forKey: .taskFolder)
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
         if usesChrome { try container.encode(true, forKey: .usesChrome) }
+        if readOnly { try container.encode(true, forKey: .readOnly) }
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
     }
 }

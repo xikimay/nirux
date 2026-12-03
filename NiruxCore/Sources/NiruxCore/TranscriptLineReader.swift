@@ -30,6 +30,9 @@ public struct TranscriptLineReader<Parser: TranscriptLineParser> {
         let inode: ino_t
     }
 
+    /// Where the next read starts: the file's size once it was read through.
+    public var readOffset: off_t { offset }
+
     public static var defaultChunkSize: Int { 256 * 1024 }
     /// A line longer than this is skipped: a response carrying a huge tool
     /// input loses its counts, the next response restores the context.

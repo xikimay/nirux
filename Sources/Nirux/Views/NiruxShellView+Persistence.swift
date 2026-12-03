@@ -91,6 +91,8 @@ extension NiruxShellView {
             workspace.isInactive = persistedWS.isInactive && !isLead
             workspace.purpose = persistedWS.purpose
             workspace.usesChrome = persistedWS.usesChrome
+            workspace.readOnly = persistedWS.readOnly
+            workspace.isImported = persistedWS.isImported
             workspace.phase = persistedWS.phase
             workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
             workspace.lastSummary = persistedWS.lastSummary
@@ -438,6 +440,7 @@ extension NiruxShellView {
                     ),
                     startedOutsideNirux: workspace.startedOutsideNirux,
                     startedByAgent: workspace.startedByAgent,
+                    isImported: workspace.isImported,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,
@@ -445,6 +448,7 @@ extension NiruxShellView {
                     taskFolder: workspace.taskFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
                     usesChrome: workspace.usesChrome,
+                    readOnly: workspace.readOnly,
                     cloudTask: workspace.cloudTask)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,

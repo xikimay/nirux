@@ -20,6 +20,91 @@ final class SpaceSettingsFlowTests: XCTestCase {
         harness.shell.workspaces.first { $0.title == title && !$0.isClosing }
     }
 
+    /// "Try the team in this space?": asked while a space without its team
+    /// calls for one, never while its team is on. Later waits a week; Don't
+    /// Ask Again and Try the Team are for good, and Try the Team turns the
+    /// team on as the switch does.
+    func testTheTeamIsOfferedWhenASpaceCallsForIt() throws {
+        XCTAssertNil(NiruxShellView.teamOfferReason(openTasks: 6, greenPullRequests: 2))
+        XCTAssertEqual(NiruxShellView.teamOfferReason(openTasks: 7, greenPullRequests: 0), "7 open tasks")
+        XCTAssertEqual(NiruxShellView.teamOfferReason(openTasks: 3, greenPullRequests: 3), "3 pull requests with checks passed")
+        func pullRequest(_ state: GitHub.PullRequestState, draft: Bool = false, ci: String?) -> PRInfo {
+            PRInfo(number: 1, state: state, isDraft: draft, ciStatus: ci, checks: [], reviewDecision: nil, mergeable: nil,
+                   url: "", additions: nil, deletions: nil, changedFiles: nil)
+        }
+        XCTAssertTrue(NiruxShellView.isGreen(pullRequest(.open, ci: "SUCCESS")))
+        for other in [pullRequest(.open, draft: true, ci: "SUCCESS"), pullRequest(.open, ci: "PENDING"), pullRequest(.merged, ci: "SUCCESS")] {
+            XCTAssertFalse(NiruxShellView.isGreen(other))
+        }
+
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let space = shell.workspaceStore.createProfile(named: "Team", select: false)
+            for index in 1...6 { shell.addWorkspace(title: "task \(index)", cwd: harness.worktree, profileID: space.id) }
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "6 open tasks")
+            shell.addWorkspace(title: "task 7", cwd: harness.worktree, profileID: space.id)
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertTrue(try XCTUnwrap(shell.teamOffer?.card).text.contains("“Team” has 7 open tasks"))
+            // Unanswered, it goes once its space no longer calls for its
+            // team, leaves the screen, or has its team.
+            let seventh = try XCTUnwrap(workspace(harness, "task 7"))
+            seventh.isClosing = true
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "back under 7 open tasks")
+            seventh.isClosing = false
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNotNil(shell.teamOffer?.card)
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            XCTAssertNil(shell.teamOffer?.card, "its space left the screen")
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNotNil(shell.teamOffer?.card)
+            shell.setTeam(true, spaceID: space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "its team came")
+            shell.setTeam(false, spaceID: space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "found with its team: not asked until Nirux quits")
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now)
+            let card = try XCTUnwrap(shell.teamOffer?.card)
+            XCTAssertIdentical(card.superview, shell)
+
+            card.secondaryButton.performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            shell.offerTeamIfDue(now: now.addingTimeInterval(NiruxShellView.teamOfferLater - 1))
+            XCTAssertNil(shell.teamOffer?.card, "Later waits a week")
+            shell.offerTeamIfDue(now: now.addingTimeInterval(NiruxShellView.teamOfferLater))
+            try XCTUnwrap(shell.teamOffer?.card.refusalButton).performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
+            XCTAssertNil(shell.teamOffer?.card, "Don’t Ask Again, saved")
+            XCTAssertFalse(shell.hasTeam(inSpace: space.id))
+
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: nil) { $0.teamOfferAfter = [:] })
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "the answers are read once")
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now)
+            try XCTUnwrap(shell.teamOffer?.card).primaryButton.performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            XCTAssertTrue(shell.hasTeam(inSpace: space.id))
+            XCTAssertEqual(shell.spaceSettings?.spaceID, space.id)
+            XCTAssertEqual(shell.spaceSettings?.selectedTab, .lead)
+            XCTAssertEqual(shell.spaceSettings?.lead.teamSwitch.state, .on)
+            shell.spaceSettings?.close()
+            shell.setTeam(false, spaceID: space.id)
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
+            XCTAssertNil(shell.teamOffer?.card, "tried once, saved")
+        }
+    }
+
     func testLeadMergeQueueSwitchUpdatesTheSpaceAndManualMergeCopy() throws {
         try UIFlowHarness.run { harness in
             let space = try anchoredSpace(harness)
@@ -54,6 +139,44 @@ final class SpaceSettingsFlowTests: XCTestCase {
                         XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).leadCanStartMergeQueueWithoutLocalReview, allow)
                     }
                 }
+            }
+        }
+    }
+
+    /// "Keep conversations" says what the copies take; off, the space gets
+    /// no new copy and removing the kept ones is offered.
+    func testTheConversationsSwitchStopsTheCopiesAndCanRemoveThem() throws {
+        try UIFlowHarness.run { harness in
+            let space = try anchoredSpace(harness)
+            let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: space.id, stateDirectory: Persistence.stateDirectory))
+            try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+            let copy = try XCTUnwrap(archive.copyURL(sessionID: UUID().uuidString))
+            try Data(count: 2048).write(to: copy)
+            harness.shell.showSpaceSettings(profileID: space.id, tab: .general)
+            let settings = try XCTUnwrap(harness.shell.spaceSettings)
+            let pane = settings.general
+            let toggle = pane.conversationsSwitch
+            XCTAssertEqual(toggle.state, .on)
+            harness.waitUntil("the copies' size shows") { pane.conversationsLabel.stringValue.hasPrefix("1 conversation kept: ") }
+
+            var questions: [String] = []
+            for (answer, kept) in [(NSApplication.ModalResponse.alertFirstButtonReturn, true), (.alertSecondButtonReturn, false)] {
+                settings.askInSheet = { alert, _, reply in
+                    questions.append(alert.messageText)
+                    reply(answer)
+                }
+                toggle.state = .off
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations, false)
+                harness.waitUntil("asked whether to remove them") { questions.count == (kept ? 1 : 2) }
+                XCTAssertEqual(questions.last, "Remove the conversations Nirux kept?")
+                harness.waitUntil("the line shows what is left") {
+                    pane.conversationsLabel.stringValue.hasPrefix(kept ? "1 conversation kept: " : "No conversation kept.")
+                }
+                XCTAssertEqual(FileManager.default.fileExists(atPath: copy.path), kept)
+                toggle.state = .on
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations)
             }
         }
     }
@@ -230,7 +353,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
             let prefix = "/bin/sh -e '\(script.path)' </dev/null"
 
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the worktree's workspace") { workspace(harness, "feat/setup") != nil }
+            harness.waitUntil("the worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/setup") != nil }
             XCTAssertEqual(workspace(harness, "feat/setup")?.profileID, space.id)
             let typed = try XCTUnwrap(harness.agentLaunches.last)
             // xctest isn't Nirux: no executable to report a failure with.
@@ -239,18 +362,18 @@ final class SpaceSettingsFlowTests: XCTestCase {
             // Asked again for that branch: the same worktree, where an agent
             // works now; the script doesn't run again.
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the reused worktree's workspace") {
+            harness.waitUntil("the reused worktree's workspace", timeout: .gitWork) {
                 shell.workspaces.filter { $0.title == "feat/setup" && !$0.isClosing }.count == 2
             }
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 
             shell.createWorktreeWorkspace(branch: "feat/bare", repoRoot: harness.repo, agent: nil)
-            harness.waitUntil("the second worktree's workspace") { workspace(harness, "feat/bare") != nil }
+            harness.waitUntil("the second worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/bare") != nil }
             XCTAssertEqual(harness.agentLaunches.last, prefix)
 
             let count = harness.agentLaunches.count
             shell.createWorktreeWorkspace(branch: "feat/outside", repoRoot: harness.repo, agent: .claude, startedOutsideNirux: true)
-            harness.waitUntil("the outside worktree's workspace") { workspace(harness, "feat/outside") != nil }
+            harness.waitUntil("the outside worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/outside") != nil }
             XCTAssertEqual(harness.agentLaunches.count, count + 1)
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 

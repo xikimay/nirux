@@ -412,6 +412,372 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(reloaded.pullRequestURLs(workspaceID: "ws-2").isEmpty)
     }
 
+    // MARK: - Conversations kept
+
+    /// SpaceConversations: the prompted Claude sessions of each space's file
+    /// are copied, one that moved with its workspace in the space it was
+    /// last active in.
+    @MainActor
+    func testConversationsAreCopiedForPromptedSessionsInTheSpaceLastActiveIn() throws {
+        let claude = stateDirectory.appendingPathComponent("claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        let ledger = makeLedger()
+        let (moved, unprompted, stayed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        @MainActor
+        func observe(_ event: AgentHookEvent.Name, _ session: String, at timestamp: TimeInterval, in space: String) throws {
+            let path = claude.appendingPathComponent(session + ".jsonl")
+            if !FileManager.default.fileExists(atPath: path.path) {
+                try Data(#"{"parentUuid":null,"uuid":"u1","type":"user","message":{"role":"user","content":"hi"}}"#.utf8 + [0x0A]).write(to: path)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: path.path)
+            }
+            ledger.record(AgentSessionObservation(
+                agent: .claude, sessionID: session, event: event, source: "startup", timestamp: timestamp,
+                agentProcess: process, name: nil, cwd: "/repo", transcriptPath: path.path, checkout: nil, pullRequest: nil,
+                workspaceID: "ws-" + session, workspaceTitle: "feat/x", agentUUID: "column-" + session, columnIndex: 0
+            ), spaceID: space)
+        }
+        for session in [moved, stayed] {
+            try observe(.sessionStart, session, at: 1000, in: "space-1")
+            try observe(.userPromptSubmit, session, at: 1001, in: "space-1")
+        }
+        try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
+        let retention = ConversationArchive.defaultRetention
+        let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space-1", stateDirectory: stateDirectory))
+        _ = try defaults.save(SpaceDefaults(keepsConversations: false)).get()
+        XCTAssertEqual(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied, [])
+        _ = try defaults.save(SpaceDefaults()).get()
+        XCTAssertEqual(Set(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied ?? []), [moved, stayed])
+
+        try observe(.stop, moved, at: 2000, in: "space-2")
+        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
+
+        XCTAssertEqual(passes["space-2"]?.copied, [moved])
+        XCTAssertEqual(passes["space-1"]?.deleted, 1)
+        let former = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: moved)).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
+    }
+
+    /// Copies never outlive a `cleanupPeriodDays` under Claude's default,
+    /// in a settings.json linked from elsewhere too; values Claude rejects
+    /// change nothing.
+    func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let claude = (home as NSString).appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(atPath: claude, withIntermediateDirectories: true)
+        let managed = (home as NSString).appendingPathComponent("managed-settings.json")
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), ConversationArchive.defaultRetention)
+        let year = ConversationArchive.defaultRetention
+        for (days, retention) in [("7", 7 * 86_400.0), ("0", year), ("false", year), ("2.5", year), ("90", year)] {
+            try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
+            XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
+        }
+        let dotfiles = (home as NSString).appendingPathComponent("dotfiles-settings.json")
+        try Data(#"{"cleanupPeriodDays": 7}"#.utf8).write(to: URL(fileURLWithPath: dotfiles))
+        try FileManager.default.removeItem(atPath: claude + "/settings.json")
+        try FileManager.default.createSymbolicLink(atPath: claude + "/settings.json", withDestinationPath: dotfiles)
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 7 * 86_400)
+        try Data(#"{"cleanupPeriodDays": 3}"#.utf8).write(to: URL(fileURLWithPath: managed))
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 3 * 86_400)
+    }
+
+    // MARK: - Why This Line
+
+    /// A line's card: the session of its repository whose edit wrote it
+    /// before its commit was first made, not one whose command only held it
+    /// nor one that wrote it again before an amend, with the words said just
+    /// before; a line not committed yet, from a recent session of its
+    /// checkout.
+    @MainActor
+    func testALineCardNamesTheSessionWhoseEditWroteIt() throws {
+        let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        let (committed, pending) = (#"let token = Keychain.read(service: "nirux")"#, "let cached = TokenCache(token: token)")
+        let (expiry, aside) = ("let expiry = cached.expiry ?? .distantPast", "TokenCache.shared.store(cached)")
+        let file = repo + "/Token.swift"
+        try Data("import Foundation\n\(committed)\n".utf8).write(to: URL(fileURLWithPath: file))
+        let start: TimeInterval = 1_795_000_000
+        // Amended later: written at 50, made again at 900.
+        let (authored, amended) = ("@\(Int(start) + 50) +0000", "@\(Int(start) + 900) +0000")
+        let environment = ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_DATE": authored, "GIT_COMMITTER_DATE": amended]
+        for arguments in [["init", "-q", "-b", "main"], ["add", "Token.swift"], ["commit", "-q", "-m", "Read the token (#42)"]] {
+            try BranchReviewRepositoryTestCase.git(arguments, at: repo, environment: environment)
+        }
+        try Data("import Foundation\n\(committed)\n\(pending)\n\(expiry)\n\(aside)\n".utf8).write(to: URL(fileURLWithPath: file))
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func reply(_ uuid: String, at offset: TimeInterval, _ block: [String: Any]) -> [String: Any] {
+            ["type": "assistant", "uuid": uuid, "timestamp": formatter.string(from: Date(timeIntervalSince1970: start + offset)),
+             "message": ["role": "assistant", "content": [block]]]
+        }
+        func edit(_ old: String, _ new: String) -> [String: Any] {
+            ["type": "tool_use", "id": "t", "name": "Edit", "input": ["file_path": file, "old_string": old, "new_string": old + "\n" + new]]
+        }
+        let prompt: [String: Any] = ["type": "user", "uuid": "p", "message": ["role": "user", "content": "Read the token"]]
+        let (writer, reader) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        let conversations: [String: [[String: Any]]] = [
+            writer: [
+                prompt, reply("words", at: 9, ["type": "text", "text": "Reading the token from the Keychain."]),
+                reply("w1", at: 10, edit("import Foundation", committed)),
+                prompt, reply("later", at: 700, ["type": "text", "text": "Caching it."]),
+                reply("w2", at: 701, edit(committed, pending + "\n" + expiry))
+            ],
+            reader: [
+                prompt,
+                reply("r1", at: 20, ["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": "grep -n -F '\(committed)' Token.swift"]]),
+                prompt, reply("r2", at: 500, edit("import Foundation", committed)),
+                prompt, reply("aside", at: 589, ["type": "text", "text": "Storing it."]), reply("r3", at: 590, edit(committed, aside))
+            ]
+        ]
+        let ledger = makeLedger()
+        for (session, end) in [(writer, 800.0), (reader, 600.0)] {
+            let transcript = stateDirectory.appendingPathComponent(session + ".jsonl")
+            try conversations[session, default: []].map { try JSONSerialization.data(withJSONObject: $0) + [0x0A] }
+                .reduce(Data(), +).write(to: transcript)
+            for (event, offset) in [(AgentHookEvent.Name.sessionStart, 0.0), (.userPromptSubmit, 1), (.sessionEnd, end)] {
+                ledger.record(AgentSessionObservation(
+                    agent: .claude, sessionID: session, event: event, source: "startup", timestamp: start + offset,
+                    agentProcess: process, name: nil, cwd: repo, transcriptPath: transcript.path,
+                    checkout: .init(branch: "main", worktreeRoot: repo, mainCheckout: repo, repository: "github.com/o/r", head: nil),
+                    pullRequest: nil, workspaceID: "ws-" + session, workspaceTitle: session == writer ? "Token" : "Reader",
+                    agentUUID: "column-" + session, columnIndex: 0
+                ), spaceID: "space-1")
+            }
+        }
+
+        let now = Date(timeIntervalSince1970: start + 3600)
+        func cards(_ text: String) -> WhyThisLine.Cards {
+            WhyThisLine.cards(
+                file: file, text: text, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+            )
+        }
+
+        // No conversation is read for the marks.
+        XCTAssertEqual(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        )?.map(\.line), [1, 2, 3, 4, 5])
+        // The reader edited it too, after the commit was first made.
+        XCTAssertEqual(cards(committed), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Token", time: start + 10, quote: "Reading the token from the Keychain.", quoteIsThinking: false,
+                pullRequest: 42, pullRequestURL: "https://github.com/o/r/pull/42", sessionID: writer, messageID: "w1"
+            )],
+            lines: [.init(line: 2, text: committed, moment: 0, turns: 1)]
+        ))
+        XCTAssertEqual(cards(pending), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Token", time: start + 701, quote: "Caching it.", quoteIsThinking: false,
+                pullRequest: nil, pullRequestURL: nil, sessionID: writer, messageID: "w2"
+            )],
+            lines: [.init(line: 3, text: pending, moment: 0, turns: 1), .init(line: 4, text: expiry, moment: 0, turns: 1)]
+        ))
+        // Not committed yet: the writer wrote more of those lines, the reader
+        // wrote this one.
+        XCTAssertEqual(cards(aside), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Reader", time: start + 590, quote: "Storing it.", quoteIsThinking: false,
+                pullRequest: nil, pullRequestURL: nil, sessionID: reader, messageID: "r3"
+            )],
+            lines: [.init(line: 5, text: aside, moment: 0, turns: 1)]
+        ))
+        let cancelled = BoundedProcess.Cancellation()
+        cancelled.cancel()
+        XCTAssertEqual(WhyThisLine.cards(
+            file: file, text: committed, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: cancelled
+        ), WhyThisLine.Cards())
+        // A blame that fails isn't a file without marks.
+        let head = try BranchReviewRepositoryTestCase.git(["rev-parse", "HEAD"], at: repo, environment: environment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.removeItem(atPath: repo + "/.git/objects/\(head.prefix(2))/\(head.dropFirst(2))")
+        XCTAssertNil(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        ))
+    }
+
+    /// Asking a line's author forks the conversation where it wrote the
+    /// line, from Claude's transcript, else from Nirux's copy put back under
+    /// a Nirux-named folder for the run and removed after it.
+    @MainActor
+    func testAskingTheAuthorPutsAGoneConversationBackForTheRunOnly() throws {
+        let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        try BranchReviewRepositoryTestCase.git(["init", "-q"], at: repo, environment: ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1"])
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let restored = home + "/.claude/projects/" + LineAuthor.restoredFolderName
+        // Starts as `starts` says, and answers whether the conversation was
+        // there to resume.
+        let claude = stateDirectory.appendingPathComponent("claude").path
+        let firstEvent = stateDirectory.appendingPathComponent("init")
+        func starts(tools: [String] = ["Glob", "Grep", "Read"], apiKeySource: String = "none") throws {
+            let event: [String: Any] = ["type": "system", "subtype": "init", "tools": tools, "mcp_servers": [], "apiKeySource": apiKeySource]
+            try (JSONSerialization.data(withJSONObject: event) + [0x0A]).write(to: firstEvent)
+        }
+        try starts()
+        try Data("""
+        #!/bin/sh
+        [ "$1" = --help ] && { echo "--restricted --permission-prompts --max-budget-usd"; exit 0; }
+        cat "\(firstEvent.path)"
+        [ -f "\(stateDirectory.path)/slow" ] && { echo $$ > "\(stateDirectory.path)/slow.pid"; exec sleep 30; }
+        found=$(ls "$HOME"/.claude/projects/*/"$3".jsonl 2>/dev/null | wc -l | tr -d ' ')
+        case "$found" in 1) [ -f "\(restored)/$3.jsonl" ] && found=restored || found=claude ;; esac
+        printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.01}' "$found"
+        """.utf8).write(to: URL(fileURLWithPath: claude))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude)
+
+        let sessionID = UUID().uuidString.lowercased()
+        let transcript = stateDirectory.appendingPathComponent(sessionID + ".jsonl")
+        let usage = ["input_tokens": 10, "cache_read_input_tokens": 90_000]
+        let lines: [[String: Any]] = [
+            ["type": "user", "uuid": "p", "message": ["role": "user", "content": "Back off"]],
+            ["type": "assistant", "uuid": "w1", "message": ["role": "assistant", "model": "claude-haiku-5-5", "usage": usage, "content": []]]
+        ]
+        try lines.map { try JSONSerialization.data(withJSONObject: $0) + [0x0A] }.reduce(Data(), +).write(to: transcript)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: transcript.path)
+        let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertEqual(archive.update([.init(sessionID: sessionID, path: transcript.path)], now: Date()).copied, [sessionID])
+        let question = LineAuthor.Question(
+            sessionID: sessionID, messageID: "w1", file: repo + "/Backoff.swift", line: 3, text: "let cap = 30.0", question: "Why 30?"
+        )
+        func ask(isBilledPerCall: Bool = false, cancellation: BoundedProcess.Cancellation = BoundedProcess.Cancellation()) -> LineAuthor.Answer {
+            LineAuthor.ask(
+                question, isBilledPerCall: isBilledPerCall, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: cancellation,
+                home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
+            )
+        }
+
+        // What a run cut by a quit left.
+        try FileManager.default.createDirectory(atPath: restored, withIntermediateDirectories: true)
+        try Data("left".utf8).write(to: URL(fileURLWithPath: restored + "/\(sessionID).jsonl"))
+        XCTAssertEqual(ask(), .answered("restored", costUSD: 0.01))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "removed after the run")
+        // A link there could lead to a real project's transcripts.
+        let project = home + "/.claude/projects/-elsewhere"
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: URL(fileURLWithPath: project + "/\(UUID().uuidString.lowercased()).jsonl"))
+        try FileManager.default.createSymbolicLink(atPath: restored, withDestinationPath: project)
+        XCTAssertEqual(ask(), .failed("Nirux can’t ask: \(restored) isn’t a folder of yours, and Nirux leaves it alone."))
+        LineAuthor.removeRestored(restored)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project).count, 1, "neither swept nor written through")
+        try FileManager.default.removeItem(atPath: restored)
+        // Quitting stops it and waits for its cleanup (applicationWillTerminate).
+        let slow = stateDirectory.appendingPathComponent("slow").path
+        try Data().write(to: URL(fileURLWithPath: slow))
+        let queue = ExplainQueue()
+        let state: URL = stateDirectory
+        queue.submit({ cancellation in
+            LineAuthor.ask(
+                question, isBilledPerCall: false, spaceID: "space-1", stateDirectory: state, cancellation: cancellation,
+                home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
+            )
+        }, completion: { _ in })
+        waitUntil("claude asked") { FileManager.default.fileExists(atPath: slow + ".pid") }
+        let pid = try XCTUnwrap(Int32(String(contentsOfFile: slow + ".pid", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        queue.cancelAll(waitingUpTo: 2)
+        XCTAssertNotEqual(kill(pid, 0), 0, "claude stopped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "its copy removed")
+        try FileManager.default.removeItem(atPath: slow)
+        let kept = home + "/.claude/projects/-repo"
+        try FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: transcript.path, toPath: kept + "/\(sessionID).jsonl")
+        XCTAssertEqual(ask(), .answered("claude", costUSD: 0.01), "Claude's own, never a second one")
+        // Its first event is checked as Explain's.
+        try starts(tools: ["Bash", "Glob", "Grep", "Read"])
+        XCTAssertEqual(ask(), .failed("Nirux stopped claude: it started with other tools: Bash."))
+        try starts(apiKeySource: "ANTHROPIC_API_KEY")
+        XCTAssertEqual(ask(), .failed("Nirux stopped claude: it would use an API key (ANTHROPIC_API_KEY) instead of your Claude subscription."))
+        XCTAssertEqual(ask(isBilledPerCall: true), .answered("claude", costUSD: 0.01), "the account the card named")
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000)
+            .starts(with: ["-p", "--resume", sessionID, "--resume-session-at", "w1", "--fork-session", "--tools", "Read,Grep,Glob"]))
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000).contains("claude-haiku-5-5[1m]"))
+        // Under 200,000 tokens it may have run without a 1M context.
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 190_000).contains("claude-haiku-5-5"))
+        let stopped = BoundedProcess.Cancellation()
+        stopped.cancel()
+        XCTAssertEqual(ask(cancellation: stopped), .cancelled, "Stop during the conversation's read")
+        // With extra usage on, a rejected limit goes on, billed.
+        let success = #"{"type":"result","subtype":"success","is_error":false,"result":"Because.","total_cost_usd":0.5}"#
+        let result = try JSONDecoder().decode(JSONValue.self, from: Data(success.utf8)).objectValue
+        XCTAssertEqual(LineAuthor.answer(result: result, usageLimited: true, error: Data()), .answered("Because.", costUSD: 0.5))
+    }
+
+    /// Once the card says what asking sends, the keyboard is on Cancel: a
+    /// second Return can't ask before it is read. Only a click on Ask, or
+    /// Return on Ask once tabbed to, asks.
+    @MainActor
+    func testTheCostOfAskingLeavesTheKeyboardOffAsk() throws {
+        try UIFlowHarness.run { harness in
+            let code = harness.repo + "/Backoff.swift"
+            try "let cap = 30.0\n".write(toFile: code, atomically: true, encoding: .utf8)
+            let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
+            harness.shell.openInEditorColumn(path: code)
+            let editor = try XCTUnwrap(workspace.front?.editorColumn)
+            // The card is the test's: no marks read, and the cost step's own
+            // answer ("can't ask") comes after the cost and is set aside.
+            editor.lineCardsSource = { nil }
+            let webView = try UIFlowHarness.loadedPage(of: editor)
+            let moment = #"{"task":"Token","time":1,"quote":"Capping it.","quoteIsThinking":false,"sessionID":"s","messageID":"m"}"#
+            let path = String(decoding: try JSONSerialization.data(withJSONObject: [code]), as: UTF8.self)
+            UIFlowHarness.run("""
+            var main = monaco.editor.getEditors().find(function (e) { return e.getContainerDomNode().id === "editor"; });
+            var path = \(path)[0];
+            niruxBridge.handle({ type: "lineMarks", path: path, lines: [{ line: 1, text: "let cap = 30.0" }] });
+            main.setPosition({ lineNumber: 1, column: 1 });
+            main.getAction("nirux.whyThisLine").run();
+            niruxBridge.handle({ type: "lineCards", path: path, requestID: 1, cards: {
+              moments: [\(moment)], lines: [{ line: 1, text: "let cap = 30.0", moment: 0, turns: 1 }] } });
+            main.render();
+            var input = document.querySelector(".nirux-line-card-input");
+            input.focus();
+            input.value = "Why 30?";
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            niruxBridge.handle({ type: "lineAuthor", key: path + "\\nm\\nlet cap = 30.0", phase: "cost",
+              account: "claude.ai, Max", billed: false, budgetUSD: 3, tokens: 1000 });
+            """, in: webView)
+            UIFlowHarness.waitForAnswer(
+                "the keyboard on Cancel", to: "document.activeElement.textContent + ' of ' + "
+                    + "Array.from(document.querySelectorAll('.nirux-line-card-buttons button')).map(function (b) { return b.textContent; })",
+                in: webView
+            ) { $0 == "Cancel of Cancel,Ask" }
+            // Billed per call, the first request's price, and $3 not as a ceiling.
+            UIFlowHarness.run("""
+            var main = monaco.editor.getEditors().find(function (e) { return e.getContainerDomNode().id === "editor"; });
+            var path = \(path)[0];
+            document.activeElement.click();
+            main.render();
+            var input = document.querySelector(".nirux-line-card-input");
+            input.focus();
+            input.value = "Why 30?";
+            input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            niruxBridge.handle({ type: "lineAuthor", key: path + "\\nm\\nlet cap = 30.0", phase: "cost",
+              account: "api_key", billed: true, budgetUSD: 3, tokens: 950000, firstRequestUSD: [4.75, 7.6] });
+            """, in: webView)
+            UIFlowHarness.waitForAnswer(
+                "the first request's price", to: "document.querySelector('.nirux-line-card-ask .nirux-line-card-note').textContent", in: webView
+            ) { $0.hasSuffix("as api_key. A copy of the agent answers: it can read the code, not change it, and isn’t saved. Billed per call: "
+                + "the first request alone, the whole conversation, costs about $4.75 to $7.60 at API prices; "
+                + "the answer stops after the request that passes $3.") }
+        }
+    }
+
+    /// `--max-budget-usd` is checked between requests: an account billed per
+    /// call is told what the first one, the whole conversation, costs, and
+    /// isn't asked when it alone may pass the budget.
+    func testAskingTheAuthorSaysWhatItsFirstRequestCosts() throws {
+        let opus = try XCTUnwrap(LineAuthor.firstRequestUSD(contextTokens: 950_000, model: "claude-opus-5-5"))
+        XCTAssertEqual(opus.lowerBound, 4.75, accuracy: 0.001, "written to the cache for 5 minutes")
+        XCTAssertEqual(opus.upperBound, 7.6, accuracy: 0.001, "for an hour")
+        XCTAssertEqual(
+            LineAuthor.refusal(contextTokens: 950_000, model: "claude-opus-5-5", isBilledPerCall: true),
+            "This account is billed per call: the first request alone, the whole conversation, would cost up to $7.60 "
+                + "at API prices, past the $3 an answer may spend."
+        )
+        XCTAssertNil(LineAuthor.refusal(contextTokens: 950_000, model: "claude-opus-5-5", isBilledPerCall: false), "a plan's usage")
+        XCTAssertNil(LineAuthor.refusal(contextTokens: 300_000, model: "claude-opus-5-5", isBilledPerCall: true), "up to $2.40")
+        XCTAssertNotNil(LineAuthor.refusal(contextTokens: 300_000, model: "claude-fable-5-2", isBilledPerCall: true), "up to $4.80")
+        XCTAssertNotNil(LineAuthor.refusal(contextTokens: nil, model: "claude-opus-5-5", isBilledPerCall: true), "no price, no ask")
+    }
+
     // MARK: - Context from the workspace
 
     @MainActor

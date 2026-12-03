@@ -104,6 +104,10 @@ extension NiruxApp {
         shell?.installAgentSkills()
     }
 
+    @objc func installNiruxCommand(_ sender: Any?) {
+        shell?.installNiruxCommand()
+    }
+
     // MARK: Columns and Help
 
     @objc func openEditor(_ sender: Any?) {
@@ -186,6 +190,7 @@ extension NiruxApp {
         menu.addItem(withTitle: "Review Branch", action: #selector(reviewBranch(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Install Agent Skills", action: #selector(installAgentSkills(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: NiruxShellView.installNiruxCommandTitle, action: #selector(installNiruxCommand(_:)), keyEquivalent: "")
         let item = NSMenuItem()
         item.submenu = menu
         return item

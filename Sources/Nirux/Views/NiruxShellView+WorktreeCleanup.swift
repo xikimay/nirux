@@ -128,7 +128,8 @@ extension NiruxShellView {
             cloudTasks: members.filter { cloudHolds($0) }.map(\.title),
             leads: members.filter(\.isLead).map { lead in profiles.first { $0.id == lead.profileID }?.name ?? lead.title },
             unsavedEditors: unsavedEditors,
-            inspection: nil
+            inspection: nil,
+            hasImportedWorkspace: members.contains(where: \.isImported)
         )
     }
 

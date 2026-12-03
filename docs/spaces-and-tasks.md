@@ -124,6 +124,13 @@ Git would delete ignored files with the folder, so Nirux moves them to the Trash
 
 Just before git deletes the folder, Nirux reads it once more: a file written since the confirmation, even under a listed name, stops the cleanup and everything goes back. A listed file written again keeps its confirmed copy in the Trash. Nirux never forces the worktree's removal. If git refuses, the cleanup stops, shows git's message and puts the leftovers back. If only the branch deletion fails, the folder is gone, the branch is kept and the leftovers stay in the Trash.
 
+### Without GitHub
+
+In a repository with no github.com remote, or when gh is missing or signed out, no pull request can bring a task in. A task in a worktree there has two more items in its `⋯` menu:
+
+- **Keep in Project…** asks "Merge feat/x into main?", naming the branch checked out in the repository's main folder, and merges the task's branch into it with a merge commit. Nothing is pushed, and the task stays open. It refuses, changing nothing, when the task or the project has uncommitted changes, a merge or rebase is under way, either has left the branch it named, git finds a conflict, or a file git doesn't track stands where the merge adds one. The merge commit is made without the pre-merge-commit and commit-msg hooks and isn't signed; the post-merge hook runs as for any merge.
+- **Discard Task…** says what goes first. It then ends the task's sessions, moves its folder to the Trash with everything in it, and closes its workspaces. Its branch is deleted only when the project's branch holds all of it. If the branch moved meanwhile, or the folder can't go to the Trash, nothing moves and the task stays open, its sessions ended.
+
 ## Space memory
 
 **Space Memory…** (command palette, or Space Settings › Memory) lists what agents know about the workspace's repository, whichever file holds it:
@@ -133,6 +140,10 @@ Just before git deletes the folder, Nirux reads it once more: a file written sin
 - Claude Code's auto-memory, shared by every worktree of the repository and read when relevant.
 
 You can search the list, filter it by scope and follow `[[links]]`. Return opens an item's file at its line. A switch moves an item between **Always** and **When relevant**. Items can be added, edited and deleted, and a deleted memory goes to the Trash.
+
+### Conversations Nirux keeps
+
+Claude Code deletes a conversation 30 days after its last message. Nirux keeps a compressed copy of each Claude conversation started in its terminals, an hour after it goes quiet, for a year, so the reasons behind the code an agent wrote aren't lost with Claude's copy. The copies stay on your Mac, readable only by your account, in the space's folder (`~/Library/Application Support/Nirux/projects/<space id>/conversations/`); nothing is sent anywhere. When `cleanupPeriodDays` in `~/.claude/settings.json` keeps conversations less than 30 days, Nirux keeps its copies no longer. To stop the copies, turn off **Keep conversations** in Space Settings › General: the line under the switch says how much room the space's copies take, and turning it off offers to remove them. Deleting the folder alone doesn't stop them: within the hour, Nirux copies again every conversation Claude Code still holds.
 
 ## The Lead
 

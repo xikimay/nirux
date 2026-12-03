@@ -105,6 +105,13 @@ final class NiruxShellView: NSView {
     var whatsNewCard: WhatsNewCardView?
     /// The offer of Sonnet reading turn ends, while it shows.
     var turnReadingOfferCard: WhatsNewCardView?
+    /// No offer is due in the saved settings: none comes back.
+    var turnReadingOfferIsOver = false
+    /// "Try the team in this space?" and the space it asks about.
+    var teamOffer: (card: WhatsNewCardView, spaceID: String)?
+    /// The offer's answers, read from the settings once, and the spaces
+    /// found with their team, not asked until Nirux quits.
+    var teamOfferAfter: [String: Double]?
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
@@ -174,6 +181,15 @@ final class NiruxShellView: NSView {
     /// Nil for an install from before, which asks at launch (see
     /// PermissionsOnDemand.atLaunch).
     var permissionsOnDemand: PermissionsOnDemand?
+    /// A fresh install opens on the first-run screen, once launched.
+    var firstRunHelloDue = false
+    var firstRunHello: FirstRunHelloView? {
+        // The screen is one page; the command bar comes back with the app.
+        didSet { commandBarToolbar?.bar.isHidden = firstRunHello != nil }
+    }
+    /// The terminals Getting Started's Installs run in, by installer, until
+    /// their agent starts.
+    let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
@@ -230,6 +246,9 @@ final class NiruxShellView: NSView {
     var mergeWaitTracking = MergeWaitTracking()
     /// How a merge wait asks GitHub about a pull request; tests answer for it.
     var taskWorktreesBeingCreated = Set<String>()
+    /// The folders "Clone from GitHub…" and "New Project…" are making
+    /// (lowercased), and for what.
+    var projectsBeingMade: [String: ProjectBeingMade] = [:]
     var mergeWaitLookUp: @Sendable (String) -> Result<MergeWait.LookedUp?, MergeWait.LookUpFailure> = MergeWait.lookUp
     /// How a workspace's pull request is read; tests answer for it.
     var fetchPullRequest: @MainActor (
@@ -271,6 +290,7 @@ final class NiruxShellView: NSView {
     var dailyPassWokeAt: TimeInterval = 0
     var dailyPassTimer: Timer?
     var knowledgeTimer: Timer?
+    var conversationArchiveTimer: Timer?
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -307,6 +327,7 @@ final class NiruxShellView: NSView {
     /// Counts "Space Memory…" requests: only the latest one's read shows.
     var projectMemoryRequest = 0
     var worktreeCleanupPanel: WorktreeCleanupPanel?
+    var conversationImportPanel: ConversationImportPanel?
     /// Worktrees a "Clean Up Worktree…" is checking or confirming, so a
     /// second click doesn't start another. Their cards say so.
     var worktreeCleanupsInFlight: Set<String> = [] {
@@ -336,6 +357,8 @@ final class NiruxShellView: NSView {
     lazy var settingsWindow: SettingsWindow = makeSettingsWindow()
     var setupScriptSheet: (panel: NSPanel, editor: SpaceFileEditorPane)?
     var spaceSettingsGitHub: [String: String] = [:]
+    /// What each space's kept conversations take, as last read for General.
+    var spaceSettingsConversations: [String: ConversationArchive.Usage] = [:]
     var newTaskPanel: NewTaskPanel?
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.
@@ -620,6 +643,7 @@ final class NiruxShellView: NSView {
                 // Save state every ~10s (every 5th tick)
                 if self.heartbeatTick % 5 == 0 {
                     self.saveState(snapshot: snapshot)
+                    self.offerTeamIfDue()
                     // Picks up an agent CLI installed from a terminal, while
                     // the card can be seen (opening the sidebar refreshes too).
                     if self.onboardingState == .pending, self.isSidebarExpanded {
@@ -1291,6 +1315,10 @@ extension NiruxShellView {
     /// must not hand that editor the keys.
     func focusActiveTerminal(in window: NSWindow?, editorTakesKeyboard: Bool = false) {
         guard let window else { return }
+        if let hello = firstRunHello {
+            if (window.firstResponder as? NSView)?.isDescendant(of: hello) != true { window.makeFirstResponder(hello) }
+            return
+        }
         guard let col = activeWorkspace?.columns[safe: activeWorkspace?.focusedIndex ?? 0] else {
             // An empty space: its view takes the keyboard, so Return
             // presses New… and no key reaches a terminal hidden behind it.
@@ -1389,6 +1417,7 @@ extension NiruxShellView {
     var activeWorkspaceForKeyIntercept: WorkspaceState? { activeWorkspace }
 
     var isOverlayActive: Bool {
+        if firstRunHello != nil { return true }
         if commandPalette?.isVisible == true { return true }
         // The space's plan takes the keys over hidden terminals; diving, it
         // leaves them to the workspace it goes to, which shows under it.

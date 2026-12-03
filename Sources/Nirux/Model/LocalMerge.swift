@@ -16,9 +16,10 @@ enum LocalMerge {
 
     /// Merges `branch` into `into`, the branches the user confirmed, only
     /// while the task is still on it and the project still has `into`
-    /// checked out, clean, with no merge or rebase going on, and git finds
-    /// neither a conflict nor a file on disk where the merge adds one (git
-    /// overwrites an ignored file, keeping no copy). The merge commit is
+    /// checked out, clean, with no merge or rebase going on, git finds no
+    /// conflict, and nothing stands on disk where the merge adds a file but
+    /// files it removes (git overwrites an ignored file, keeping no copy).
+    /// The merge commit is
     /// made from the tree checked, then the project fast-forwards to it: a
     /// project that moved meanwhile refuses, and no merge is left to abort.
     static func keep(worktree path: String, branch expectedBranch: String, into expected: String, tools: WorktreeCleanup.Tools) -> Outcome {
@@ -37,14 +38,18 @@ enum LocalMerge {
         }
         let project = worktree.mainCheckout
         let git = { (arguments: [String]) in WorktreeCleanup.git(arguments, in: project, tools: tools) }
+        let leftBranch = { () -> Outcome? in
+            guard let now = checkedOutBranch(project, tools: tools) else {
+                return .refused("The project at \(project.abbreviatedPath()) has no branch checked out.")
+            }
+            return now == expected ? nil : .refused("The project is on \(now) now, not \(expected). Nothing was merged.")
+        }
         // A rebase detaches HEAD: named first.
         if let operation = operationInProgress(project, tools: tools) {
             return .refused("A \(operation) is in progress in the project. Finish or abort it, then keep the task again.")
         }
-        guard let into = checkedOutBranch(project, tools: tools) else {
-            return .refused("The project at \(project.abbreviatedPath()) has no branch checked out.")
-        }
-        guard into == expected else { return .refused("The project is on \(into) now, not \(expected). Nothing was merged.") }
+        if let refusal = leftBranch() { return refusal }
+        let into = expected
         switch GitDetect.hasTrackedChanges(at: project, gitPath: tools.gitPath, timeout: tools.timeout) {
         case nil: return .refused("git couldn’t read the project’s changes at \(project.abbreviatedPath()).")
         case true?: return .refused("The project (\(into)) has uncommitted changes. Commit or stash them, then keep the task again.")
@@ -64,9 +69,15 @@ enum LocalMerge {
             return .refused("git couldn’t try the merge: \(WorktreeCleanup.output(of: trial))")
         }
         let tree = lines[0]
-        let added = git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", head, tree])
-        guard added.status == 0 else { return .refused("git couldn’t list what the merge adds: \(WorktreeCleanup.output(of: added))") }
-        let inTheWay = added.stdout.split(separator: "\0").map(String.init).filter { isOccupied($0, in: project) }
+        let changes = git(["diff", "--name-status", "-z", "--no-renames", "--diff-filter=AD", head, tree])
+        guard changes.status == 0 else { return .refused("git couldn’t list what the merge adds: \(WorktreeCleanup.output(of: changes))") }
+        let fields = changes.stdout.split(separator: "\0").map(String.init)
+        let changed = stride(from: 0, to: fields.count - 1, by: 2).map { (status: fields[$0], path: fields[$0 + 1]) }
+        // On a disk that ignores case, the README.md it adds is the Readme.md it removes.
+        let removed = Set(changed.filter { $0.status == "D" }.compactMap { entry(at: project + "/" + $0.path).map(FileID.init) })
+        let inTheWay = changed.filter { $0.status == "A" }.map(\.path).filter { path in
+            occupant(of: path, in: project).map { !holdsOnly(removed, at: $0) } ?? false
+        }
         guard inTheWay.isEmpty else {
             return .refused("Merging \(branch) would replace files of the project that git doesn’t track: "
                 + "\(WorktreeCleanup.summarized(inTheWay)). Move them away, then keep the task again. Nothing was changed.")
@@ -74,6 +85,8 @@ enum LocalMerge {
         let commit = git(["commit-tree", tree, "-p", head, "-p", tip, "-m", "Merge branch '\(branch)' into \(into)"])
         let merged = commit.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         guard commit.status == 0, !merged.isEmpty else { return .refused("git couldn’t make the merge commit: \(WorktreeCleanup.output(of: commit))") }
+        // git fast-forwards whatever branch is checked out by now.
+        if let refusal = leftBranch() { return refusal }
         let update = WorktreeCleanup.git(
             ["merge", "--ff-only", "--no-overwrite-ignore", merged], in: project, tools: tools, timeout: tools.writeTimeout
         )
@@ -81,18 +94,42 @@ enum LocalMerge {
         return .kept(branch: branch, into: into)
     }
 
-    /// Whether something stands at `path` below `project`, or where one of
-    /// its folders goes. Symbolic links aren't followed.
-    private static func isOccupied(_ path: String, in project: String) -> Bool {
-        let components = path.split(separator: "/").map(String.init)
+    /// What stands on disk at `path` below `project`, or where one of its
+    /// folders goes.
+    private static func occupant(of path: String, in project: String) -> String? {
+        let components = path.split(separator: "/")
         var current = project
         for (index, component) in components.enumerated() {
             current += "/" + component
-            var info = stat()
-            guard lstat(current, &info) == 0 else { return false }
-            if index == components.count - 1 || info.st_mode & S_IFMT != S_IFDIR { return true }
+            guard let info = entry(at: current) else { return nil }
+            if index == components.count - 1 || info.st_mode & S_IFMT != S_IFDIR { return current }
         }
-        return false
+        return nil
+    }
+
+    /// Whether everything at `path`, folders aside, is among `files`.
+    private static func holdsOnly(_ files: Set<FileID>, at path: String) -> Bool {
+        guard let info = entry(at: path) else { return true }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return files.contains(FileID(info)) }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: path) else { return false }
+        return names.allSatisfy { holdsOnly(files, at: path + "/" + $0) }
+    }
+
+    /// A file on disk, whatever name reaches it.
+    private struct FileID: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
+    /// A symbolic link itself, not what it points to.
+    private static func entry(at path: String) -> stat? {
+        var info = stat()
+        return lstat(path, &info) == 0 ? info : nil
     }
 
     // MARK: - Discard
@@ -103,11 +140,18 @@ enum LocalMerge {
         /// The project's branch holds the task's branch: Discard deletes it.
         let isMerged: Bool
         let into: String?
+
+        /// Whether Discard would do the same beyond the folder, which goes
+        /// to the Trash whatever was written in it since.
+        func treatsBranchAlike(_ other: DiscardPlan) -> Bool {
+            (worktree.branch, worktree.tip, into, isMerged) == (other.worktree.branch, other.worktree.tip, other.into, other.isMerged)
+        }
     }
 
     enum DiscardOutcome: Equatable, Sendable {
-        /// The folder is in the Trash, at `trashed`; the branch deleted or not.
-        case discarded(trashed: String, branchDeleted: Bool)
+        /// The folder is in the Trash, at `trashed`; `problem` says what git
+        /// didn't do as the question said.
+        case discarded(trashed: String, branchDeleted: Bool, problem: String?)
         /// Nothing moved, for this reason.
         case refused(String)
     }
@@ -133,15 +177,15 @@ enum LocalMerge {
 
     /// Reads the task again first: its agent, running while the question
     /// was up, may have committed, detached HEAD, started a rebase or a
-    /// worktree. Any change, and nothing moves. The folder to the Trash
-    /// next: when it can't go, nothing else happens. Then git forgets this worktree alone (`worktree prune`
-    /// would forget every one whose folder is missing, on a drive not
-    /// mounted, say), and deletes the branch only if the project's branch
-    /// still holds it.
+    /// worktree. Any of these, and nothing moves. The folder to the Trash
+    /// next: when it can't go, nothing else happens. Then git forgets this
+    /// worktree alone (`worktree prune` would forget every one whose folder
+    /// is missing, on a drive not mounted, say), and deletes the branch only
+    /// if the project's branch still holds it.
     static func discard(_ plan: DiscardPlan, tools: WorktreeCleanup.Tools) -> DiscardOutcome {
         switch discardPlan(worktree: plan.worktree.path, tools: tools) {
         case .failure(let refusal): return .refused(refusal.reason)
-        case .success(let now) where now != plan:
+        case .success(let now) where !now.treatsBranchAlike(plan):
             return .refused("The task changed after the question. Discard it again to see what goes.")
         case .success: break
         }
@@ -152,16 +196,23 @@ enum LocalMerge {
             return .refused("Its folder couldn’t go to the Trash: \(error.localizedDescription)")
         }
         let project = plan.worktree.mainCheckout
+        let git = { (arguments: [String]) in WorktreeCleanup.git(arguments, in: project, tools: tools, timeout: tools.writeTimeout) }
+        let kept = { (problem: String?) in DiscardOutcome.discarded(trashed: trashed.path, branchDeleted: false, problem: problem) }
         // Only once the folder is gone: git deletes one still there.
-        if !FileManager.default.fileExists(atPath: plan.worktree.path) {
-            _ = WorktreeCleanup.git(["worktree", "remove", "--", plan.worktree.path], in: project, tools: tools, timeout: tools.writeTimeout)
+        let removal = FileManager.default.fileExists(atPath: plan.worktree.path) ? nil : git(["worktree", "remove", "--", plan.worktree.path])
+        guard let removal, removal.status == 0 else {
+            return kept("git still lists its worktree: \(removal.map { WorktreeCleanup.output(of: $0) } ?? "its folder is back")")
         }
-        var deleted = false
-        if plan.isMerged, let branch = plan.worktree.branch,
-           WorktreeCleanup.git(["merge-base", "--is-ancestor", "refs/heads/\(branch)", "HEAD"], in: project, tools: tools).status == 0 {
-            deleted = WorktreeCleanup.git(["branch", "-d", branch], in: project, tools: tools, timeout: tools.writeTimeout).status == 0
+        guard plan.isMerged, let branch = plan.worktree.branch else { return kept(nil) }
+        guard git(["merge-base", "--is-ancestor", "refs/heads/\(branch)", "HEAD"]).status == 0 else {
+            return kept("The project’s branch no longer holds all of \(branch).")
         }
-        return .discarded(trashed: trashed.path, branchDeleted: deleted)
+        let deletion = git(["branch", "-d", branch])
+        guard deletion.status == 0 else { return kept("git didn’t delete \(branch): \(WorktreeCleanup.output(of: deletion))") }
+        if let stateDirectory = tools.reviewStateDirectory {
+            BranchReview.Store(repository: plan.worktree.commonDirectory, branch: branch, stateDirectory: stateDirectory)?.delete()
+        }
+        return .discarded(trashed: trashed.path, branchDeleted: true, problem: nil)
     }
 
     // MARK: - Reading

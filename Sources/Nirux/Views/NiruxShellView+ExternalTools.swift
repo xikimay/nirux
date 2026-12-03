@@ -238,12 +238,22 @@ extension NiruxShellView {
         SpaceDefaultsStore.defaults(forSpace: id).codexMode(settings: currentCodexLaunchMode())
     }
 
-    /// `agent`'s launch in `workspace`, in the space's mode; nil for an
-    /// agent Nirux doesn't start.
-    static func launch(of agent: CodingAgent, resume: AgentResumeTarget?, model: String? = nil, in workspace: WorkspaceState, codexMode: CodexLaunchMode? = nil) -> AgentLaunch? {
-        AgentLaunch(
-            agent, resume: resume, model: model, claudeMode: claudeLaunchMode(for: workspace),
-            codexMode: codexMode ?? codexLaunchMode(for: workspace), agyMode: agyLaunchMode(for: workspace)
+    /// The agents with a read-only launch: Claude Code's and Antigravity's
+    /// plan mode, Codex's read-only sandbox. Grok has none.
+    static let readOnlyAgents: Set<CodingAgent> = [.claude, .codex, .agy]
+
+    /// `agent`'s launch in `workspace`, in the space's mode, or its
+    /// read-only one (see `WorkspaceState.readOnly`); nil for an agent
+    /// Nirux doesn't start.
+    static func launch(
+        of agent: CodingAgent, resume: AgentResumeTarget?, model: String? = nil, in workspace: WorkspaceState,
+        codexMode: CodexLaunchMode? = nil
+    ) -> AgentLaunch? {
+        let readOnly = workspace.readOnly
+        return AgentLaunch(
+            agent, resume: resume, model: model, claudeMode: readOnly ? .plan : claudeLaunchMode(for: workspace),
+            codexMode: readOnly ? .readOnly : codexMode ?? codexLaunchMode(for: workspace),
+            agyMode: readOnly ? .plan : agyLaunchMode(for: workspace)
         )
     }
 
@@ -809,6 +819,25 @@ extension NiruxShellView {
         }
     }
 
+    static let installNiruxCommandTitle = "Install “nirux” Command"
+    static let niruxCommandInstalled = "“nirux” Command Installed"
+
+    /// The `nirux` command (`NiruxCommand`), and how to use it.
+    func installNiruxCommand() {
+        let alert = NSAlert()
+        do {
+            try NiruxCommand.install(home: sideEffects.homeDirectory(), files: FileManager.default)
+            alert.messageText = Self.niruxCommandInstalled
+            alert.informativeText = "In a terminal, “nirux .” opens its folder in Nirux. It's in ~/.local/bin, "
+                + "which terminals outside Nirux need on their PATH, as for Claude Code."
+        } catch {
+            alert.messageText = "Install Failed"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+        }
+        runModal(alert)
+    }
+
     // MARK: - Cookie Import
 
     func importBrowserCookies() {
@@ -1001,6 +1030,12 @@ extension NiruxShellView {
             self.editorEscaped(editor)
         }
         editor.onOpenLink = { [weak self] in self?.sideEffects.openURL($0) }
+        editor.lineCardsSource = { [weak self, weak editor] in
+            guard let self, let editor,
+                  let workspace = self.workspaces.first(where: { $0.columns.contains { $0.editorColumn === editor } })
+            else { return nil }
+            return (workspace.profileID, Persistence.stateDirectory)
+        }
         editor.onOpenBranchReview = { [weak self, weak editor] in
             guard let self, let editor else { return }
             // The editor's folder: its Full Branch Diff is that branch's.

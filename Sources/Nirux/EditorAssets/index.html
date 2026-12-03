@@ -180,6 +180,48 @@
         background-color: rgba(239, 68, 68, 0.20) !important;
         box-shadow: inset 4px 0 0 #ff6b7d !important;
       }
+      /* "Why This Line?" (bridge.js lineCards): ✻ before a line's number, its card under it. */
+      /* In the line-decorations margin, left of a folding arrow. */
+      .monaco-editor .nirux-line-card-mark { width: 9px !important; z-index: 1; cursor: pointer; }
+      .monaco-editor .nirux-line-card-mark::before { content: "✻"; position: absolute; left: 0; font-size: 11px; color: #78A3F7; }
+      .nirux-line-card-zone { padding: 4px 0 8px; }
+      .nirux-line-card {
+        box-sizing: border-box;
+        padding: 8px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 6px;
+        background: #292933;
+        color: #ECECF1;
+        font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        white-space: normal;
+      }
+      .nirux-line-card-head { display: flex; align-items: baseline; gap: 8px; color: #A0A0AD; }
+      .nirux-line-card-head > :first-child { color: #78A3F7; }
+      .nirux-line-card-task { color: #ECECF1; font-weight: 600; }
+      .nirux-line-card-head a { color: #78A3F7; cursor: pointer; }
+      .nirux-line-card-head a:hover { text-decoration: underline; }
+      .nirux-line-card-close { margin-left: auto; padding: 0 2px; border: 0; background: none; color: #A0A0AD; font-size: 15px; line-height: 1; cursor: pointer; }
+      .nirux-line-card-close:hover { color: #ECECF1; }
+      .nirux-line-card-quote { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text; }
+      .nirux-line-card-quote.thinking { font-style: italic; color: #C8C8D2; }
+      .nirux-line-card-quote.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+      .nirux-line-card-note { margin-top: 4px; color: #A0A0AD; }
+      .nirux-line-card-ask { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+      .nirux-line-card-question { color: #ECECF1; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .nirux-line-card-answer { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text; }
+      .nirux-line-card-input {
+        box-sizing: border-box; width: 100%; margin-top: 6px; padding: 4px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; background: rgba(0, 0, 0, 0.2);
+        color: #ECECF1; font: inherit; outline: none;
+      }
+      .nirux-line-card-input:focus { border-color: #78A3F7; }
+      .nirux-line-card-buttons { display: flex; gap: 8px; margin-top: 6px; }
+      .nirux-line-card-buttons button {
+        padding: 2px 10px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px;
+        background: rgba(255, 255, 255, 0.06); color: #ECECF1; font: inherit; cursor: pointer;
+      }
+      .nirux-line-card-buttons button.nirux-line-card-primary { border-color: #78A3F7; background: #78A3F7; color: #16161C; }
       /* An open's lines (bridge.js showRange), in Theme.Color.accent. */
       .monaco-editor .nirux-shown-range { background-color: rgba(120, 163, 247, 0.10); }
       .monaco-editor .nirux-shown-range-gutter { background-color: #78A3F7; width: 3px !important; margin-left: 4px; }

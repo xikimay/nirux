@@ -1103,13 +1103,16 @@ final class WorktreeCleanupCandidateTests: XCTestCase {
         }
     }
 
-    func testHubOrUnopenedWorktreeIsOfferedButNotPreselected() {
+    func testHubUnopenedOrImportedWorktreeIsOfferedButNotPreselected() {
         let hub = plan(folder: "widgets.chore-audit")
         XCTAssertEqual(candidate(hub).availability, .ready(hub, preselected: false))
         XCTAssertTrue(candidate(hub).detail.contains("folder named for another branch"))
         let ready = plan()
         XCTAssertEqual(candidate(ready, titles: []).availability, .ready(ready, preselected: false))
         XCTAssertTrue(candidate(ready, titles: []).detail.contains("not open in Nirux"))
+        var imported = candidate(ready)
+        imported.hasImportedWorkspace = true
+        XCTAssertEqual(imported.availability, .ready(ready, preselected: false), "Nirux didn't make it")
     }
 
     func testUnsavedEditorOrForeignAgentBlocks() {

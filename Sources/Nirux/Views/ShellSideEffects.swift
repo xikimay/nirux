@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import NiruxCore
 
 /// What shell commands do outside Nirux's own window: type an agent's
 /// launch line into a terminal, write the agent skills into the home
@@ -21,6 +22,16 @@ struct ShellSideEffects {
     }
     var taskExecutable: @MainActor (CodingAgent, [String: String]) -> String? = { AgentCLILocator.executable(for: $0, environment: $1) }
     var generateTaskNames: TaskNameSuggestion.Generator = TaskNameSuggestion.generate
+    /// A repository's open issues assigned to the user (a stranger's issue
+    /// is no task to offer), as `gh issue list --json number,title` writes
+    /// them; nil without gh, signed out, or off GitHub.
+    var listOpenIssues: @Sendable (_ folder: String) -> Data? = { folder in
+        let call = GitHub.CLI.Call(
+            ["issue", "list", "--state", "open", "--assignee", "@me", "--limit", "2", "--json", "number,title"],
+            in: URL(fileURLWithPath: folder), timeout: 8, maxStandardOutputBytes: 64 * 1024
+        )
+        return try? GitHub.CLI.run(call).flatMap(\.result).get()
+    }
 
     /// Where an app is installed, nil when it isn't: the user's own editors.
     var applicationURL: @MainActor (_ bundleID: String) -> URL? = {
@@ -112,6 +123,12 @@ struct ShellSideEffects {
     /// hold it), handed back on it.
     var cookieSources: @MainActor (_ completion: @escaping @MainActor @Sendable ([CookieImporter.Source]) -> Void) -> Void = {
         ShellSideEffects.readCookieSources(then: $0)
+    }
+
+    /// What a first launch finds on this Mac (`FirstRunScan`), read off the
+    /// main thread, handed back on it.
+    var firstRunScan: @MainActor (_ home: String, _ found: @escaping @MainActor @Sendable (FirstRunScan) -> Void) -> Void = { home, found in
+        Task { found(await Task.detached(priority: .userInitiated) { FirstRunScan.onThisMac(home: home) }.value) }
     }
 
     /// How long reading the profiles may take before the import stops

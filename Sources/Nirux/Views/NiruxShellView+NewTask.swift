@@ -55,11 +55,19 @@ extension NiruxShellView {
             case nil: break
             }
             let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
+            // Its agent follows, as its templates do.
+            if let agent = self?.defaultTaskAgent(forSpace: infoSpaceID) { panel?.showDefaultAgent(agent) }
             Self.readNewTaskInfo(
                 spaceID: infoSpaceID, folder: repository?.folder, anchors: anchors, readsBoard: readsBoard,
                 stateDirectory: stateDirectory
             ) { [weak panel] info in
                 panel?.update(repository: repository, info: info)
+            }
+        }
+        panel.onReadSuggestions = { [weak self, weak panel] repository, cancellation in
+            guard let listOpenIssues = self?.sideEffects.listOpenIssues else { return }
+            Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues, cancellation: cancellation) { [weak panel] suggestions in
+                panel?.update(suggestions: suggestions, for: repository)
             }
         }
         panel.onStart = { [weak self, weak panel] request in
@@ -99,11 +107,24 @@ extension NiruxShellView {
             guard let self, let panel else { return }
             self.chooseRepository(for: panel, spaceID: spaceID)
         }
+        panel.onCloneProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askGitHubLink(for: panel)
+        }
+        panel.onNewProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askProjectName(for: panel)
+        }
+        panel.onDropProject = { [weak self, weak panel] source in
+            guard let self, let panel else { return }
+            self.pickProject(source, for: panel)
+        }
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
+            if let panel { self.stopProject(awaitedBy: panel) }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
             self.startingTaskPanels.removeAll { $0 === panel }
             self.focusActiveTerminal(in: self.window)
@@ -172,30 +193,41 @@ extension NiruxShellView {
     /// one no space has (a space is born from it at Start).
     func chooseRepository(for panel: NewTaskPanel, spaceID: String) {
         sideEffects.chooseFolder("Choose", panel.panel ?? window) { [weak self, weak panel] folder in
-            guard let folder else { return }
-            Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
-                guard let self, let panel else { return }
-                switch pick {
-                case .missing(let folder):
-                    panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
-                case .notARepository(let folder):
-                    panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
-                        + "pick a repository, or No Repository.")
-                case .anchor(let anchor):
-                    guard let key = anchor.key, let folder = anchor.folder else {
-                        return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
-                    }
-                    let elsewhere: NewTaskPanel.Elsewhere?
-                    if let owner = self.workspaceStore.profile(anchoring: key) {
-                        elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
-                    } else if self.projectStore.availability == .writable {
-                        let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
-                        elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
-                    } else {
-                        return panel.pickFailed(Self.anchorsLockedMessage)
-                    }
-                    panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
+            guard let self, let panel, let folder else { return }
+            self.pickRepository(folder, for: panel, spaceID: spaceID)
+        }
+    }
+
+    /// Selects `folder`'s repository in the sheet, as "Choose Repository…";
+    /// `awaited`: only while the sheet still waits for that project.
+    func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String, awaited: Bool = false) {
+        Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
+            guard let self else { return }
+            // The sheet stopped waiting while the folder was read.
+            if awaited, panel.map({ $0.panel == nil || $0.isStarting || $0.awaitedProject != folder }) ?? true {
+                return self.projectReady(folder)
+            }
+            guard let panel else { return }
+            switch pick {
+            case .missing(let folder):
+                panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
+            case .notARepository(let folder):
+                panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
+                    + "pick a repository, or No Repository.")
+            case .anchor(let anchor):
+                guard let key = anchor.key, let folder = anchor.folder else {
+                    return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
                 }
+                let elsewhere: NewTaskPanel.Elsewhere?
+                if let owner = self.spaceHolding(anchor) {
+                    elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
+                } else if self.projectStore.availability == .writable {
+                    let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
+                    elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
+                } else {
+                    return panel.pickFailed(Self.anchorsLockedMessage)
+                }
+                panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
             }
         }
     }
@@ -215,14 +247,22 @@ extension NiruxShellView {
         return placed
     }
 
+    /// The space that holds `anchor`'s repository as routing finds it: one
+    /// listing it, or a folder around its checkout (see
+    /// `SpaceRouting.anchoringSpace`).
+    func spaceHolding(_ anchor: SpaceAnchor) -> WorkspaceProfile? {
+        guard case .gitRepository(let commonDir) = anchor.kind, let folder = anchor.folder else { return nil }
+        let identity = FolderIdentity(path: folder, commonDir: commonDir, topLevel: folder)
+        return SpaceRouting.anchoringSpace(of: identity, in: profiles).flatMap { id in profiles.first { $0.id == id } }
+    }
+
     /// The space of a repository the sheet picked that no space had, once
     /// its task is made or its shell opens: the one that took it meanwhile,
     /// the one it joins, else the space born from it (an empty one of that
     /// name, as New Space… reuses). Nil, said, when anchors can't change.
     func placeNewRepository(_ new: NewTask.NewRepository) -> String? {
-        guard let key = new.anchor.key else { return nil }
-        if let owner = workspaceStore.profile(anchoring: key) { return owner.id }
-        guard canChangeAnchors() else { return nil }
+        if let owner = spaceHolding(new.anchor) { return owner.id }
+        guard new.anchor.key != nil, canChangeAnchors() else { return nil }
         let spaceID: String
         if let joining = new.joining, workspaceStore.addAnchor(new.anchor, toProfile: joining) {
             spaceID = joining
@@ -435,6 +475,7 @@ extension NiruxShellView {
             // A folder's name is as stable as a branch: it names the
             // session too (see `SessionName`).
             worktreeBranch: created.checkedOutBranch ?? created.folderName,
+            readOnly: request.readOnly,
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
             setupScript: setupScript(for: decision),
@@ -536,6 +577,31 @@ extension NiruxShellView {
             let isGone = folder.map { !NiruxURLRequest.directoryExists($0) } ?? false
             DispatchQueue.main.async { @MainActor in
                 completion(NewTaskPanel.ProjectInfo(target: target, templates: templates, isOutsideGit: isOutsideGit, isGone: isGone))
+            }
+        }
+    }
+
+    /// A repository's suggestions for the sheet (see `TaskSuggestion`), read
+    /// off the main thread: its open issues, then its FIXMEs and TODOs, two
+    /// at most. The grep keeps what it found by its 5 s or 64 KB. Once
+    /// `cancellation` is cancelled, nothing more runs and nothing comes back.
+    nonisolated static func readTaskSuggestions(
+        folder: String, listOpenIssues: @escaping @Sendable (String) -> Data?, cancellation: BoundedProcess.Cancellation,
+        completion: @escaping @MainActor @Sendable ([TaskSuggestion]) -> Void
+    ) {
+        DispatchQueue.global(qos: .utility).async {
+            guard !cancellation.isCancelled else { return }
+            let issues = listOpenIssues(folder).map(TaskSuggestion.issues(json:)) ?? []
+            let grep = issues.count < 2 && !cancellation.isCancelled ? BoundedProcess.execute(
+                executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: TaskSuggestion.gitGrepArguments,
+                currentDirectoryURL: URL(fileURLWithPath: folder), environment: .inherited(adding: GitDetect.readOnlyEnvironment.merging(["GIT_NO_LAZY_FETCH": "1"]) { _, new in new }),
+                timeout: 5, maxStandardOutputBytes: 64 * 1024, cancellation: cancellation
+            ) : nil
+            let comments = grep.map { String(decoding: $0.standardOutput, as: UTF8.self) }
+            let suggestions = TaskSuggestion.offered(issues: issues, todos: comments.map(TaskSuggestion.todos(gitGrep:)) ?? [])
+            DispatchQueue.main.async { @MainActor in
+                guard !cancellation.isCancelled else { return }
+                completion(suggestions)
             }
         }
     }

@@ -46,12 +46,12 @@ extension NiruxShellView {
         for line in config.split(whereSeparator: \.isNewline) {
             let entry = line.trimmingCharacters(in: .whitespaces)
             if entry.hasPrefix("[") {
-                inRemote = entry.hasPrefix("[remote ")
+                inRemote = entry.lowercased().hasPrefix("[remote ")
                 continue
             }
             guard inRemote, let equals = entry.firstIndex(of: "=") else { continue }
             let key = entry[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = entry[entry.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            let value = entry[entry.index(after: equals)...].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: ["\""])
             if ["url", "pushurl"].contains(key), let repository = GitHubRepository(remoteURL: value), GitHub.isGitHubHost(repository.host) {
                 return true
             }
@@ -141,24 +141,35 @@ extension NiruxShellView {
             guard candidate.inUseProblems.isEmpty, Set(candidate.workspaceIDs) == Set(shown.workspaceIDs) else {
                 return refuse(candidate.inUseProblems.isEmpty ? ["Something opened in its folder meanwhile. Nothing was discarded."] : candidate.inUseProblems)
             }
-            endSessions(of: candidate) { [weak self] stop in
-                guard let self else { return }
-                let failed = { (lines: [String]) in
-                    self.worktreeCleanupsInFlight.remove(key)
-                    self.showWorktreeCleanupNotice(message: "Couldn’t discard “\(title)”", lines: lines + ["The task stays open; its folder and branch are as they were."])
-                }
-                if let stop { return failed([stop]) }
-                Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
-                    guard let self else { return }
-                    switch outcome {
-                    case .refused(let reason):
-                        failed([reason])
-                    case .discarded(_, let branchDeleted):
-                        worktreeCleanupsInFlight.remove(key)
-                        let kept = closeWorkspaces(of: candidate)
-                        if !kept.isEmpty { showKeptOpenNotice(kept) }
-                        let branch = plan.worktree.branch.map { branchDeleted ? "; branch \($0) deleted" : "; branch \($0) kept" } ?? ""
-                        showToast("Discarded “\(title)”: its folder is in the Trash\(branch)")
+            // As Clean Up: an Explain finishing later would write the review again.
+            Self.stoppingExplains(in: path) { [weak self] resumeExplains in
+                guard let self else { return resumeExplains() }
+                endSessions(of: candidate) { [weak self] stop in
+                    guard let self else { return resumeExplains() }
+                    let failed = { (lines: [String]) in
+                        resumeExplains()
+                        self.worktreeCleanupsInFlight.remove(key)
+                        self.showWorktreeCleanupNotice(
+                            message: "Couldn’t discard “\(title)”",
+                            lines: lines + ["The task stays open with its sessions ended; its folder and branch are as they were."]
+                        )
+                    }
+                    if let stop { return failed([stop]) }
+                    Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
+                        guard let self else { return resumeExplains() }
+                        switch outcome {
+                        case .refused(let reason):
+                            failed([reason])
+                        case .discarded(_, let branchDeleted, let problem):
+                            resumeExplains()
+                            worktreeCleanupsInFlight.remove(key)
+                            expireProjectBoardWorktrees()
+                            let kept = closeWorkspaces(of: candidate)
+                            if !kept.isEmpty { showKeptOpenNotice(kept) }
+                            let branch = plan.worktree.branch.map { branchDeleted ? "; branch \($0) deleted" : "; branch \($0) kept" } ?? ""
+                            let message = "Discarded “\(title)”: its folder is in the Trash\(branch)"
+                            if let problem { showWorktreeCleanupNotice(message: message, lines: [problem]) } else { showToast(message) }
+                        }
                     }
                 }
             }
