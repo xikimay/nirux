@@ -141,6 +141,8 @@ final class MenuBarFlowTests: XCTestCase {
 
             bar.run(["Agent", "Install Agent Skills"])
             XCTAssertEqual(harness.alerts, ["Agent Skills Installed"])
+            bar.run(["Agent", NiruxShellView.installNiruxCommandTitle])
+            XCTAssertEqual(harness.alerts.last, NiruxShellView.niruxCommandInstalled)
 
             bar.run(["Columns", "Open Editor"])
             let editor = try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.editorColumn)

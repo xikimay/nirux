@@ -105,6 +105,8 @@ final class NiruxShellView: NSView {
     var whatsNewCard: WhatsNewCardView?
     /// The offer of Sonnet reading turn ends, while it shows.
     var turnReadingOfferCard: WhatsNewCardView?
+    /// No offer is due in the saved settings: none comes back.
+    var turnReadingOfferIsOver = false
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
@@ -174,6 +176,9 @@ final class NiruxShellView: NSView {
     /// Nil for an install from before, which asks at launch (see
     /// PermissionsOnDemand.atLaunch).
     var permissionsOnDemand: PermissionsOnDemand?
+    /// The terminals Getting Started's Installs run in, by installer, until
+    /// their agent starts.
+    let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
