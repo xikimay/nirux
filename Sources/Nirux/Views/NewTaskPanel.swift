@@ -1,8 +1,9 @@
 import AppKit
 
 /// The ⌘N sheet, "New in <space>" (docs/design/spaces.md, "One door: ⌘N"): a
-/// description, the repository (the space's, "No Repository", or one
-/// "Choose Repository…" picks), the agent, the template, and the branch the
+/// description, the repository (the space's, "No Repository", one
+/// "Choose Repository…" picks, or a project cloned, made or dropped on the
+/// sheet: NiruxShellView+NewProject), the agent, the template, and the branch the
 /// task gets, which follows the description until the user edits it.
 /// Without a repository the task gets a new folder instead (NewTask+Folder),
 /// named the same way. A repository no space has gets a space of its own,
@@ -82,6 +83,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Picks a folder over the sheet, then calls `choose(_:)` with its
     /// repository, or `pickFailed(_:)`.
     var onChooseRepository: (() -> Void)?
+    /// "Clone from GitHub…" and "New Project…": ask for a link or a name
+    /// over the sheet, then clone or make the project, as `onDropProject`.
+    var onCloneProject: (() -> Void)?
+    var onNewProject: (() -> Void)?
+    /// A folder or a GitHub link dropped on the sheet: cloned first for a
+    /// link, then `choose(_:)` with its repository, or `pickFailed(_:)`.
+    var onDropProject: ((NewProject.Source) -> Void)?
     /// Opens the repository's worktrees. The sheet is gone by then.
     var onExistingBranch: ((Repository?) -> Void)?
     var onDismiss: (() -> Void)?
@@ -269,6 +277,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     static let noTemplateTitle = "No Template"
     static let noRepositoryTitle = "No Repository"
     static let chooseRepositoryTitle = "Choose Repository…"
+    static let cloneProjectTitle = "Clone from GitHub…"
+    static let newProjectTitle = "New Project…"
     static let asksText = "Choose the repository the agent works in: its space takes its name. "
         + "No Repository gives the task a folder of its own."
     /// Tags of the repository popup's items that add one instead of
@@ -279,8 +289,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     static let noRepositoryTag = 3
     /// "Choose Repository…": picks one, anchored or not.
     static let chooseRepositoryTag = 4
+    static let cloneProjectTag = 5
+    static let newProjectTag = 6
 
-    private let content = NewTaskFlippedView()
+    private let content = NewTaskContentView()
     private let descriptionBox = NewTaskFlippedView()
     private let descriptionScroll = NSScrollView()
 
@@ -466,6 +478,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
         asksForRepository = false
         selectedRepositoryKey = repository.key
+        hideError()
         rebuildRepositoryPopup()
         repositoryChanged()
     }
@@ -474,6 +487,30 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     func pickFailed(_ message: String) {
         guard panel != nil else { return }
         showError(message)
+    }
+
+    /// A project cloned or made for the sheet: says so until `choose(_:)`
+    /// or `pickFailed(_:)`.
+    func makingProject(_ message: String) {
+        guard panel != nil else { return }
+        showError(message, color: Theme.Color.textSecondary)
+    }
+
+    /// What a drop on the sheet names: one folder, or a GitHub link.
+    static func project(in pasteboard: NSPasteboard) -> NewProject.Source? {
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            guard urls.count == 1, (try? urls[0].resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return nil }
+            return .folder(urls[0].path)
+        }
+        return (pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string))
+            .flatMap(NewProject.GitHubLink.init).map { .gitHub($0) }
+    }
+
+    /// A drop, as `onDropProject` takes it: not while the task starts.
+    func drop(_ project: NewProject.Source) {
+        guard panel != nil, !isStarting else { return }
+        onDropProject?(project)
     }
 
     /// A line a task starts from (a planned session's Start, Make It a Task): what the task is asked.
@@ -649,6 +686,12 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         case Self.chooseRepositoryTag:
             selectRepositoryItem()
             onChooseRepository?()
+        case Self.cloneProjectTag:
+            selectRepositoryItem()
+            onCloneProject?()
+        case Self.newProjectTag:
+            selectRepositoryItem()
+            onNewProject?()
         default:
             let key = item.tag == Self.noRepositoryTag ? nil : item.representedObject as? String
             let wasAsking = asksForRepository
@@ -1028,8 +1071,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         return lines.joined(separator: "\n")
     }
 
-    private func showError(_ message: String) {
+    private func showError(_ message: String, color: NSColor = Theme.Color.error) {
         errorLabel.stringValue = Self.lastLines(of: message)
+        errorLabel.textColor = color
         errorLabel.isHidden = false
         layout()
     }
@@ -1088,9 +1132,14 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             if !listed.isEmpty { menu.addItem(.separator()) }
             menu.addItem(none)
             menu.addItem(.separator())
-            let choose = NSMenuItem(title: Self.chooseRepositoryTitle, action: nil, keyEquivalent: "")
-            choose.tag = Self.chooseRepositoryTag
-            menu.addItem(choose)
+            for (title, tag) in [
+                (Self.chooseRepositoryTitle, Self.chooseRepositoryTag), (Self.cloneProjectTitle, Self.cloneProjectTag),
+                (Self.newProjectTitle, Self.newProjectTag)
+            ] {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.tag = tag
+                menu.addItem(item)
+            }
         }
         selectRepositoryItem()
     }
@@ -1365,6 +1414,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             cancelButton, startButton
         ]
         views.forEach(content.addSubview)
+        content.registerForDraggedTypes([.fileURL, .URL, .string])
+        content.onDropProject = { [weak self] in self?.drop($0) }
         reportHint.font = Theme.Font.caption
         reportHint.textColor = Theme.Color.textSecondary
         reportHint.isSelectable = false
@@ -1447,6 +1498,22 @@ final class NewTaskSheet: NSPanel {
     }
 }
 
-private final class NewTaskFlippedView: NSView {
+private class NewTaskFlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Takes a folder or a GitHub link dropped on the sheet, outside the
+/// description, which keeps its own drops.
+private final class NewTaskContentView: NewTaskFlippedView {
+    var onDropProject: ((NewProject.Source) -> Void)?
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        NewTaskPanel.project(in: sender.draggingPasteboard) == nil ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let project = NewTaskPanel.project(in: sender.draggingPasteboard) else { return false }
+        onDropProject?(project)
+        return true
+    }
 }

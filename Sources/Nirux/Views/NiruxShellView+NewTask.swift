@@ -99,6 +99,18 @@ extension NiruxShellView {
             guard let self, let panel else { return }
             self.chooseRepository(for: panel, spaceID: spaceID)
         }
+        panel.onCloneProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askGitHubLink(for: panel, spaceID: spaceID)
+        }
+        panel.onNewProject = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.askProjectName(for: panel, spaceID: spaceID)
+        }
+        panel.onDropProject = { [weak self, weak panel] source in
+            guard let self, let panel else { return }
+            self.pickProject(source, for: panel, spaceID: spaceID)
+        }
         panel.onExistingBranch = { [weak self] repository in
             self?.showWorktreeListPalette(repositoryFolder: repository?.folder)
         }
@@ -172,30 +184,35 @@ extension NiruxShellView {
     /// one no space has (a space is born from it at Start).
     func chooseRepository(for panel: NewTaskPanel, spaceID: String) {
         sideEffects.chooseFolder("Choose", panel.panel ?? window) { [weak self, weak panel] folder in
-            guard let folder else { return }
-            Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
-                guard let self, let panel else { return }
-                switch pick {
-                case .missing(let folder):
-                    panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
-                case .notARepository(let folder):
-                    panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
-                        + "pick a repository, or No Repository.")
-                case .anchor(let anchor):
-                    guard let key = anchor.key, let folder = anchor.folder else {
-                        return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
-                    }
-                    let elsewhere: NewTaskPanel.Elsewhere?
-                    if let owner = self.workspaceStore.profile(anchoring: key) {
-                        elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
-                    } else if self.projectStore.availability == .writable {
-                        let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
-                        elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
-                    } else {
-                        return panel.pickFailed(Self.anchorsLockedMessage)
-                    }
-                    panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
+            guard let self, let panel, let folder else { return }
+            self.pickRepository(folder, for: panel, spaceID: spaceID)
+        }
+    }
+
+    /// Selects `folder`'s repository in the sheet, as "Choose Repository…".
+    func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String) {
+        Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
+            guard let self, let panel else { return }
+            switch pick {
+            case .missing(let folder):
+                panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
+            case .notARepository(let folder):
+                panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
+                    + "pick a repository, or No Repository.")
+            case .anchor(let anchor):
+                guard let key = anchor.key, let folder = anchor.folder else {
+                    return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
                 }
+                let elsewhere: NewTaskPanel.Elsewhere?
+                if let owner = self.workspaceStore.profile(anchoring: key) {
+                    elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
+                } else if self.projectStore.availability == .writable {
+                    let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
+                    elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
+                } else {
+                    return panel.pickFailed(Self.anchorsLockedMessage)
+                }
+                panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
             }
         }
     }
