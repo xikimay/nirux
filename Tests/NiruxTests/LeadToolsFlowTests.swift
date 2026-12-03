@@ -2204,6 +2204,10 @@ final class LeadToolsFlowTests: XCTestCase {
             let lead = try makeLead(harness)
             shell.setLeadStartsTasks(false, spaceID: lead.space)
             XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: lead.space).leadStartsTasks, false)
+            shell.sideEffects.listOpenIssues = { _ in
+                XCTFail("a proposal's sheet reads no suggestions")
+                return nil
+            }
             let tasksBefore = shell.workspaces.count
             shell.sideEffects.validateTaskAgent = { selection, _ in selection }
             shell.sideEffects.listTaskModels = { agent, _ in

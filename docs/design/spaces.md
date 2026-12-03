@@ -158,9 +158,15 @@ A sheet titled "New in <space>":
   then its FIXMEs and TODOs (a comment marker at a line's start or after a
   blank, none inside a string, not vendored or minified files). A click
   fills the description in. "Explain this project", word for word, with no
-  template, proposal or parent task, starts its task read-only (Claude
-  Code's and Antigravity's plan mode, Codex's read-only sandbox; Grok has
-  none), every later launch of it too, and reports to no Lead.
+  template, proposal or parent task, starts its task in a read-only launch,
+  every later launch of it too, and reports to no Lead: Codex's read-only
+  sandbox, which the OS enforces (Codex may still ask the user to approve a
+  command outside it), or Claude Code's and Antigravity's plan mode, where
+  the agent is told to change nothing but no sandbox stops it. The sheet
+  says "plan mode" or "read-only sandbox", never more. Grok has none:
+  Resume with… refuses it for such a task. A sheet with its description
+  filled in, or a sub-task's, reads no suggestions; closing the sheet or
+  picking another repository stops a read.
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".

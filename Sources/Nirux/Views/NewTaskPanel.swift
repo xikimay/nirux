@@ -81,7 +81,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     var onAddRepository: (() -> Void)?
     /// Reads a repository's suggestions off the main thread, then calls
     /// `update(suggestions:for:)`.
-    var onReadSuggestions: ((Repository) -> Void)?
+    var onReadSuggestions: ((Repository, BoundedProcess.Cancellation) -> Void)?
     /// Picks a folder over the sheet, then calls `choose(_:)` with its
     /// repository, or `pickFailed(_:)`.
     var onChooseRepository: (() -> Void)?
@@ -144,6 +144,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// The repository they were read for: another space chosen for it
     /// reads nothing again.
     private var suggestionsKey: String?
+    /// The read in flight: the next one and `dismiss()` cancel it.
+    private var suggestionsRead: BoundedProcess.Cancellation?
     /// The template picked, kept while another repository's info is read:
     /// templates are the space's, the same for each.
     private var pickedTemplateName: String?
@@ -374,6 +376,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     func dismiss() {
         guard let panel else { return }
         modelLoad?.cancel()
+        suggestionsRead?.cancel()
         panel.sheetParent?.endSheet(panel)
         panel.orderOut(nil)
         self.panel = nil
@@ -597,7 +600,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// repository, no template, no Lead or parent task waiting on it, for an
     /// agent with a read-only mode (Grok has none). It has nothing to report.
     var isReadOnly: Bool {
-        [.claude, .codex, .agy].contains(selectedAgent) && taskText == TaskSuggestion.explainProject.description
+        NiruxShellView.readOnlyAgents.contains(selectedAgent) && taskText == TaskSuggestion.explainProject.description
             && selectedRepository?.isFolder == false && selectedTemplate == nil && proposal == nil && subtaskParentID == nil
     }
 
@@ -815,11 +818,22 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         let readsSuggestions = selectedRepositoryKey != suggestionsKey
         if readsSuggestions {
             suggestionsKey = selectedRepositoryKey
+            suggestionsRead?.cancel()
+            suggestionsRead = nil
             setSuggestions(selectedRepository.map { $0.isFolder ? [] : [.explainProject] } ?? [])
         }
         refresh()
         onRepositorySelected?(selectedRepository)
-        if readsSuggestions, let repository = selectedRepository, !repository.isFolder { onReadSuggestions?(repository) }
+        if readsSuggestions, let repository = selectedRepository, !repository.isFolder {
+            let read = BoundedProcess.Cancellation()
+            suggestionsRead = read
+            // After the prefill that follows `show`: a description filled in
+            // (a proposal, a plan line) or a sub-task never shows them.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !read.isCancelled, descriptionView.string.isEmpty, subtaskParentID == nil else { return }
+                onReadSuggestions?(repository, read)
+            }
+        }
     }
 
     /// Where Start makes the task from what is selected.
@@ -1074,7 +1088,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 )
                 line.append(NSAttributedString(string: "  ·  \(start)", attributes: [.font: Theme.Font.body, .foregroundColor: color]))
                 if isReadOnly {
-                    line.append(NSAttributedString(string: "  ·  read-only", attributes: [.font: Theme.Font.body, .foregroundColor: color]))
+                    line.append(NSAttributedString(string: "  ·  " + (selectedAgent == .codex ? "read-only sandbox" : "plan mode"), attributes: [.font: Theme.Font.body, .foregroundColor: color]))
                 }
                 lineLabel.attributedStringValue = line
             }

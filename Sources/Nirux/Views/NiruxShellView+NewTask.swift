@@ -64,9 +64,9 @@ extension NiruxShellView {
                 panel?.update(repository: repository, info: info)
             }
         }
-        panel.onReadSuggestions = { [weak self, weak panel] repository in
+        panel.onReadSuggestions = { [weak self, weak panel] repository, cancellation in
             guard let listOpenIssues = self?.sideEffects.listOpenIssues else { return }
-            Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues) { [weak panel] suggestions in
+            Self.readTaskSuggestions(folder: repository.folder, listOpenIssues: listOpenIssues, cancellation: cancellation) { [weak panel] suggestions in
                 panel?.update(suggestions: suggestions, for: repository)
             }
         }
@@ -559,21 +559,26 @@ extension NiruxShellView {
 
     /// A repository's suggestions for the sheet (see `TaskSuggestion`), read
     /// off the main thread: its open issues, then its FIXMEs and TODOs, two
-    /// at most. The grep keeps what it found by its 5 s or 64 KB.
+    /// at most. The grep keeps what it found by its 5 s or 64 KB. Once
+    /// `cancellation` is cancelled, nothing more runs and nothing comes back.
     nonisolated static func readTaskSuggestions(
-        folder: String, listOpenIssues: @escaping @Sendable (String) -> Data?,
+        folder: String, listOpenIssues: @escaping @Sendable (String) -> Data?, cancellation: BoundedProcess.Cancellation,
         completion: @escaping @MainActor @Sendable ([TaskSuggestion]) -> Void
     ) {
         DispatchQueue.global(qos: .utility).async {
+            guard !cancellation.isCancelled else { return }
             let issues = listOpenIssues(folder).map(TaskSuggestion.issues(json:)) ?? []
-            let grep = issues.count < 2 ? BoundedProcess.execute(
+            let grep = issues.count < 2 && !cancellation.isCancelled ? BoundedProcess.execute(
                 executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: TaskSuggestion.gitGrepArguments,
-                currentDirectoryURL: URL(fileURLWithPath: folder), environment: .inherited(adding: GitDetect.readOnlyEnvironment),
-                timeout: 5, maxStandardOutputBytes: 64 * 1024
+                currentDirectoryURL: URL(fileURLWithPath: folder), environment: .inherited(adding: GitDetect.readOnlyEnvironment.merging(["GIT_NO_LAZY_FETCH": "1"]) { _, new in new }),
+                timeout: 5, maxStandardOutputBytes: 64 * 1024, cancellation: cancellation
             ) : nil
             let comments = grep.map { String(decoding: $0.standardOutput, as: UTF8.self) }
             let suggestions = TaskSuggestion.offered(issues: issues, todos: comments.map(TaskSuggestion.todos(gitGrep:)) ?? [])
-            DispatchQueue.main.async { @MainActor in completion(suggestions) }
+            DispatchQueue.main.async { @MainActor in
+                guard !cancellation.isCancelled else { return }
+                completion(suggestions)
+            }
         }
     }
 

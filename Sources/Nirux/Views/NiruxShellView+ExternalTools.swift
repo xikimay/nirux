@@ -238,6 +238,10 @@ extension NiruxShellView {
         SpaceDefaultsStore.defaults(forSpace: id).codexMode(settings: currentCodexLaunchMode())
     }
 
+    /// The agents with a read-only launch: Claude Code's and Antigravity's
+    /// plan mode, Codex's read-only sandbox. Grok has none.
+    static let readOnlyAgents: Set<CodingAgent> = [.claude, .codex, .agy]
+
     /// `agent`'s launch in `workspace`, in the space's mode, or its
     /// read-only one (see `WorkspaceState.readOnly`); nil for an agent
     /// Nirux doesn't start.
