@@ -58,6 +58,44 @@ final class SpaceSettingsFlowTests: XCTestCase {
         }
     }
 
+    /// "Keep conversations" says what the copies take; off, the space gets
+    /// no new copy and removing the kept ones is offered.
+    func testTheConversationsSwitchStopsTheCopiesAndCanRemoveThem() throws {
+        try UIFlowHarness.run { harness in
+            let space = try anchoredSpace(harness)
+            let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: space.id, stateDirectory: Persistence.stateDirectory))
+            try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+            let copy = try XCTUnwrap(archive.copyURL(sessionID: UUID().uuidString))
+            try Data(count: 2048).write(to: copy)
+            harness.shell.showSpaceSettings(profileID: space.id, tab: .general)
+            let settings = try XCTUnwrap(harness.shell.spaceSettings)
+            let pane = settings.general
+            let toggle = pane.conversationsSwitch
+            XCTAssertEqual(toggle.state, .on)
+            harness.waitUntil("the copies' size shows") { pane.conversationsLabel.stringValue.hasPrefix("1 conversation kept: ") }
+
+            var questions: [String] = []
+            for (answer, kept) in [(NSApplication.ModalResponse.alertFirstButtonReturn, true), (.alertSecondButtonReturn, false)] {
+                settings.askInSheet = { alert, _, reply in
+                    questions.append(alert.messageText)
+                    reply(answer)
+                }
+                toggle.state = .off
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations, false)
+                harness.waitUntil("asked whether to remove them") { questions.count == (kept ? 1 : 2) }
+                XCTAssertEqual(questions.last, "Remove the conversations Nirux kept?")
+                harness.waitUntil("the line shows what is left") {
+                    pane.conversationsLabel.stringValue.hasPrefix(kept ? "1 conversation kept: " : "No conversation kept.")
+                }
+                XCTAssertEqual(FileManager.default.fileExists(atPath: copy.path), kept)
+                toggle.state = .on
+                XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+                XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: space.id).keepsConversations)
+            }
+        }
+    }
+
     // MARK: - Launches and shells
 
     /// The space's modes beat Settings' for a fresh launch; its variables
@@ -230,7 +268,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
             let prefix = "/bin/sh -e '\(script.path)' </dev/null"
 
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the worktree's workspace") { workspace(harness, "feat/setup") != nil }
+            harness.waitUntil("the worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/setup") != nil }
             XCTAssertEqual(workspace(harness, "feat/setup")?.profileID, space.id)
             let typed = try XCTUnwrap(harness.agentLaunches.last)
             // xctest isn't Nirux: no executable to report a failure with.
@@ -239,18 +277,18 @@ final class SpaceSettingsFlowTests: XCTestCase {
             // Asked again for that branch: the same worktree, where an agent
             // works now; the script doesn't run again.
             shell.createWorktreeWorkspace(branch: "feat/setup", repoRoot: harness.repo, agent: .claude)
-            harness.waitUntil("the reused worktree's workspace") {
+            harness.waitUntil("the reused worktree's workspace", timeout: .gitWork) {
                 shell.workspaces.filter { $0.title == "feat/setup" && !$0.isClosing }.count == 2
             }
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 
             shell.createWorktreeWorkspace(branch: "feat/bare", repoRoot: harness.repo, agent: nil)
-            harness.waitUntil("the second worktree's workspace") { workspace(harness, "feat/bare") != nil }
+            harness.waitUntil("the second worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/bare") != nil }
             XCTAssertEqual(harness.agentLaunches.last, prefix)
 
             let count = harness.agentLaunches.count
             shell.createWorktreeWorkspace(branch: "feat/outside", repoRoot: harness.repo, agent: .claude, startedOutsideNirux: true)
-            harness.waitUntil("the outside worktree's workspace") { workspace(harness, "feat/outside") != nil }
+            harness.waitUntil("the outside worktree's workspace", timeout: .gitWork) { workspace(harness, "feat/outside") != nil }
             XCTAssertEqual(harness.agentLaunches.count, count + 1)
             XCTAssertTrue(harness.agentLaunches.last?.hasPrefix("command claude") == true, harness.agentLaunches.last ?? "")
 

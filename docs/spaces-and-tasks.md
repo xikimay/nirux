@@ -134,6 +134,10 @@ Just before git deletes the folder, Nirux reads it once more: a file written sin
 
 You can search the list, filter it by scope and follow `[[links]]`. Return opens an item's file at its line. A switch moves an item between **Always** and **When relevant**. Items can be added, edited and deleted, and a deleted memory goes to the Trash.
 
+### Conversations Nirux keeps
+
+Claude Code deletes a conversation 30 days after its last message. Nirux keeps a compressed copy of each Claude conversation started in its terminals, an hour after it goes quiet, for a year, so the reasons behind the code an agent wrote aren't lost with Claude's copy. The copies stay on your Mac, readable only by your account, in the space's folder (`~/Library/Application Support/Nirux/projects/<space id>/conversations/`); nothing is sent anywhere. When `cleanupPeriodDays` in `~/.claude/settings.json` keeps conversations less than 30 days, Nirux keeps its copies no longer. To stop the copies, turn off **Keep conversations** in Space Settings › General: the line under the switch says how much room the space's copies take, and turning it off offers to remove them. Deleting the folder alone doesn't stop them: within the hour, Nirux copies again every conversation Claude Code still holds.
+
 ## The Lead
 
 A space can have a Lead: a Claude Code session, pinned at the top of the sidebar, that starts tasks for you and follows them. Turn it on with **Start a Lead** in New Space…, or in Space Settings › Lead: a new space starts with **Lead and team** off, so turn that on first, then the **Lead workspace** switch. Once the team is on, an empty space offers Start a Lead too, and `Ctrl+Cmd+L` goes to the Lead, or starts one when the space has none. The Space menu shows Lead and Restart Lead while the space has one. General can't have a Lead.

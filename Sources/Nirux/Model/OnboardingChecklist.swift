@@ -48,17 +48,26 @@ struct AgentHooksStatus: Hashable, Sendable {
     var anyInstalled: Bool { claude || codex }
 }
 
+/// What the Install buttons depend on.
+struct InstallTools: Hashable, Sendable {
+    /// Xcode or its command line tools: git works.
+    var commandLineTools = true
+    /// Homebrew, which installs Codex.
+    var homebrew = false
+}
+
 /// What the first-launch checklist shows. Every field is read from disk, so
 /// refreshing it is cheap enough for launch and explicit re-checks.
 struct OnboardingChecklist: Hashable {
     var agents: AgentCLIAvailability
     var skills: AgentSkillsStatus
     var hooks: AgentHooksStatus
+    var tools = InstallTools()
 
     /// The steps the user can act on from the checklist. Hooks install
     /// themselves at launch (or can't be fixed from here) and shortcuts are
     /// only for reading, so neither holds completion back.
-    var isComplete: Bool { agents.anyFound && skills == .installed }
+    var isComplete: Bool { agents.anyFound && skills == .installed && tools.commandLineTools }
 
     /// State recorded when the user closes the checklist.
     var closedState: OnboardingChecklistState { isComplete ? .completed : .dismissed }

@@ -10,7 +10,9 @@ import Foundation
 /// a worktree or a branch; only the space tools, where the task's space
 /// allows them, reach another space.
 enum TaskTools {
-    static let names = [LeadTools.startTask, LeadTools.listTasks, LeadTools.tell, LeadTools.reply, LeadTools.askUser]
+    static let names = [LeadTools.startTask] + followUpNames
+    /// Still answered while the task's space has its team off, so the sub-tasks its agent started before don't wait on it.
+    static let followUpNames = [LeadTools.listTasks, LeadTools.tell, LeadTools.reply, LeadTools.askUser]
 
     /// With the Lead's space tools, listed where the task's space lets its
     /// tasks manage spaces (SpaceToolCaller), and checked by the app at each
