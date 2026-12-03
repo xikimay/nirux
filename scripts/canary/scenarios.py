@@ -315,9 +315,10 @@ def classify_sidebar_state(ax_snapshot):
     window = (ax_snapshot or {}).get("window") or {}
     win_x = float(window.get("x", 0.0))
 
-    expanded_history = [
+    # The navigator rows, full width: Board once the space has a task, History once it has a session.
+    expanded_rows = [
         c for c in controls
-        if c.get("label") == "History"
+        if c.get("label") in ("Board", "Board, open", "History")
         and c.get("inWindow")
         and float((c.get("frame") or {}).get("width", 0.0)) >= SIDEBAR_EXPANDED_MIN_WIDTH
     ]
@@ -336,9 +337,9 @@ def classify_sidebar_state(ax_snapshot):
         and (float((c.get("frame") or {}).get("x", 0.0)) - win_x) <= SIDEBAR_RAIL_MAX_WIDTH
     ]
 
-    if expanded_history and not rail_new_task:
+    if expanded_rows and not rail_new_task:
         return "expanded"
-    if rail_new_task and rail_board and not expanded_history:
+    if rail_new_task and rail_board and not expanded_rows:
         return "folded"
     return "ambiguous"
 
@@ -830,7 +831,7 @@ def run_sidebar_breakpoints(app, work, report, step, seed, injection, wait_for):
                 inject=(injection == "narrow-sweep" and idx == len(narrow_seq) - 1),
             )
             reduce_motion_sigs.append(extract_metamorphic_signature(snap))
-            required = ["Search, Command P", "New task", "Board"] if should_fold else ["Search, Command P", "History"]
+            required = ["Search, Command P", "New task", "Board"] if should_fold else ["Search, Command P", "Board"]
             record_step_invariants(report, "narrow-sweep", [
                 ("ax-controls-reachable", *check_ax_controls_reachable(
                     snap, required_labels=required, required_prefixes=("Space: ",),
@@ -846,7 +847,7 @@ def run_sidebar_breakpoints(app, work, report, step, seed, injection, wait_for):
                 inject=(injection == "widen-hysteresis" and idx == 1),
             )
             reduce_motion_sigs.append(extract_metamorphic_signature(snap))
-            required = ["Search, Command P", "New task", "Board"] if should_fold else ["Search, Command P", "History"]
+            required = ["Search, Command P", "New task", "Board"] if should_fold else ["Search, Command P", "Board"]
             record_step_invariants(report, "widen-hysteresis", [
                 ("ax-controls-reachable", *check_ax_controls_reachable(
                     snap, required_labels=required, required_prefixes=("Space: ",),

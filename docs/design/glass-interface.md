@@ -169,7 +169,8 @@ merge sweep, the birth), and changes what frames them:
   so), and then takes the click and does nothing. It follows the columns as
   they are laid out (scrolled, resized, moved).
   Both rows scroll with the list, as in Mail and Finder. **History**, at the bottom with Archived
-  above it, opens the Session History panel and is never selected. They
+  above it, opens the Session History panel and is never selected. Board shows once the space's team
+  has a task, History once the space has a session. They
   replace 3.4's Tasks · Board · History capsule, which looked like tabs
   ("Tasks" stayed selected) while its other segments opened things
   elsewhere; the list gets its 50 pt back. `hitArea` and `cardIndex` answer

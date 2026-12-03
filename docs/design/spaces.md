@@ -234,7 +234,7 @@ New flow, built on the guarded typing `tell` already uses
   the default anchor's main checkout, with the selected agent and the Board column (unless
   another workspace of the space shows the Board). One per space, never in
   General; it can't be moved, dragged, parked or sent to another space.
-  ⌃⌘L (Space › Lead) focuses it, or starts it when the space has none: ⌘0
+  ⌃⌘L (Space › Lead, shown while there is one) focuses it, or starts it when the space has none: ⌘0
   stays the editor's font-size reset. Turning it off, or closing its
   workspace, closes it (asking first while an agent runs); the tasks it started
   then ask the user, as for any parent gone, and a new Lead doesn't take them
@@ -620,7 +620,9 @@ Mockups were validated in the design session. What changes:
 - **Popovers, not alerts,** for anything the user must read and answer.
 - **⌘P in sections:** this space, actions, other spaces. One "New…" entry.
 - **Menu bar:** Space, Agent and Help menus, so every command has a menu item
-  and its shortcut. ⌃⌘B opens the Board.
+  and its shortcut, but for the isolated browser, cookies and checkpoints (the
+  palette's alone). Board, Lead and Session History show once they have
+  something. ⌃⌘B opens the Board.
 - **Card menu:** state actions first (Review Branch, failed CI, Clean Up once
   merged), then an Organize submenu, then Rename, the context and Close.
 - **Space Settings:** one window with tabs (General, Defaults, Safety, Lead,

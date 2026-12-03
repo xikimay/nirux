@@ -68,7 +68,8 @@ brought forward, and its "Finish" action is the worktree cleanup shipped in #46.
 **A new column type, "Project Board".** `docs/design/projects.md` already decided that
 the Project view is a dedicated column type.
 
-- It opens from the command palette ("Open Board") or Space › Board (⌃⌘B)
+- It opens from the command palette ("Open Board") or Space › Board (⌃⌘B),
+  listed once the space's team has a task,
   in the current workspace, usually the project's main checkout, next to the
   agent that coordinates the work.
 - It shows the space of its workspace, and follows that workspace to another

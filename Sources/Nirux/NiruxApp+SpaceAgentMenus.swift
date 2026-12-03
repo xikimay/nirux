@@ -2,8 +2,10 @@ import AppKit
 
 // MARK: - Space, Workspaces, Agent and Help menus
 
-/// Every command of the palette has a menu bar item, so the Help menu's
-/// search finds it with its shortcut (docs/design/spaces.md, Interface).
+/// The palette's commands have a menu bar item, so the Help menu's search
+/// finds them with their shortcut (docs/design/spaces.md, Interface), but
+/// for the few left to the palette alone (the isolated browser, cookies,
+/// checkpoints).
 extension NiruxApp {
     // MARK: Space
 
@@ -252,6 +254,16 @@ final class SpaceListMenu: NSMenu, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         for item in optionalItems { item.isHidden = !shows(item) }
         refresh()
+        // A separator shows only after a shown item.
+        var afterShownItem = false
+        for item in items {
+            if item.isSeparatorItem {
+                item.isHidden = !afterShownItem
+                afterShownItem = false
+            } else if !item.isHidden {
+                afterShownItem = true
+            }
+        }
     }
 
     func refresh() {

@@ -829,8 +829,10 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        let hasBoard = showsBoard(inSpace: activeProfileID)
-        let hasHistory = hasSessionHistory(inSpace: activeProfileID)
+        sidebarNavigation(hasBoard: showsBoard(inSpace: activeProfileID), hasHistory: hasSessionHistory(inSpace: activeProfileID))
+    }
+
+    private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
         guard let workspace = activeWorkspace, !workspace.isClosing else {
             return SidebarNavigation(boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
         }
@@ -844,7 +846,8 @@ extension NiruxShellView {
     /// The navigator rows follow the columns in view: a Board column
     /// scrolled, resized or moved into or out of view.
     func refreshSidebarNavigation() {
-        let navigation = sidebarNavigation
+        // Whether Board and History show reads files: it waits for the next update.
+        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard, hasHistory: sidebar.navigation.hasHistory)
         // Each frame of a resize lays the columns out: most change nothing.
         guard navigation != sidebar.navigation else { return }
         sidebar.navigation = navigation

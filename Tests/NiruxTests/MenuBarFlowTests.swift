@@ -45,6 +45,8 @@ final class MenuBarFlowTests: XCTestCase {
             XCTAssertEqual(shell.spaceSettings?.selectedTab, .board)
             shell.spaceSettings?.close()
 
+            harness.recordSession("space-menu", of: workspace)
+            XCTAssertEqual(bar.item(["Space", "Session History…"])?.isHidden, false)
             bar.run(["Space", "Session History…"])
             let history = try XCTUnwrap(shell.sessionHistoryPanel)
             XCTAssertTrue(history.isVisible)
@@ -334,6 +336,8 @@ extension MenuBarFlowTests {
                 let palette = harness.paletteCommandTitles()
                 XCTAssertEqual(palette.contains("Open Board"), shell.sidebar.navigation.hasBoard)
                 XCTAssertEqual(palette.contains("Session History…"), shell.sidebar.navigation.hasHistory)
+                let visible = spaceMenu.items.filter { !$0.isHidden }
+                XCTAssertFalse(zip(visible, visible.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
                 let optional = ["Board", NiruxApp.leadItemTitle, NiruxShellView.restartLeadTitle, "Session History…"]
                 return optional.filter { title in spaceMenu.items.contains { $0.title == title && !$0.isHidden } }
             }
