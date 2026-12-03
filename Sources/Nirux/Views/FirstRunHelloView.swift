@@ -289,7 +289,7 @@ final class FirstRunHelloView: NSView {
         launchButton.isEnabled = checked > 0 && !isLaunching
         continueBeside.isEnabled = !isLaunching
         let leaving = footer.subviews.compactMap { $0 as? NiruxButton }.filter { button in !buttons.contains { $0 === button } }
-        let hadKeyboard = (leaving + (tileList.isHidden ? tiles : [])).contains { window?.firstResponder === $0 }
+        let hadKeyboard = leaving.contains { window?.firstResponder === $0 } || (window?.firstResponder === self && !footer.isHidden)
         leaving.forEach { $0.removeFromSuperview() }
         for button in buttons where button.superview == nil { footer.addSubview(button) }
         for button in buttons as [NSButton] + tiles { button.keyEquivalent = !isLeaving && button === defaultButton ? "\r" : "" }
@@ -298,7 +298,8 @@ final class FirstRunHelloView: NSView {
         readOnly.isHidden = project != nil
         needsLayout = true
         layOut()
-        if hadKeyboard { window?.makeFirstResponder(defaultButton) }
+        // A disabled one can't take it: the screen holds it meanwhile.
+        if hadKeyboard { window?.makeFirstResponder(defaultButton.isEnabled ? defaultButton : self) }
     }
 
     // MARK: - From scratch
@@ -317,7 +318,7 @@ final class FirstRunHelloView: NSView {
     }
 
     private func gettingProject(_ name: String, subtitle line: String, stoppedBy work: BoundedProcess.Cancellation) {
-        projectReading?.cancel()
+        if projectReading !== work { projectReading?.cancel() }
         projectReading = work
         awaitedProject = nil
         isLaunching = false
@@ -328,12 +329,15 @@ final class FirstRunHelloView: NSView {
     }
 
     private func turn(to page: Page, subtitle line: String) {
+        // The keyboard on what hides stays on the screen.
+        let hadKeyboard = (window?.firstResponder as? NSView).map { $0.isDescendant(of: tileList) || $0.isDescendant(of: taskList) } ?? false
         self.page = page
         subtitle.stringValue = line
         progress.isHidden = page != .scan
         rows.forEach { $0.isHidden = page != .scan }
         tileList.isHidden = page != .ways
         taskList.isHidden = project == nil
+        if hadKeyboard { window?.makeFirstResponder(self) }
     }
 
     /// Its first tasks, checked: nothing starts before Launch. `readOnlyMode`

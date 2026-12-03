@@ -495,6 +495,16 @@ extension OnboardingChecklistViewTests {
         hello.layoutSubtreeIfNeeded()
         XCTAssertLessThanOrEqual(hello.tileList.frame.maxY, hello.message.frame.minY)
 
+        // The keyboard follows: from a pressed tile to the screen while
+        // Launch waits, then to Launch.
+        let keyWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        keyWindow.contentView = hello
+        XCTAssertTrue(keyWindow.makeFirstResponder(hello.tiles[2]))
+        hello.readingProject(named: "notes", reading: BoundedProcess.Cancellation())
+        XCTAssertTrue(keyWindow.firstResponder === hello)
+        hello.showFirstTasks([.explainProject], readOnlyMode: nil)
+        XCTAssertTrue(keyWindow.firstResponder === hello.launchButton)
+
         // The screen leaving stops a clone it waits for.
         hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
         hello.leave()

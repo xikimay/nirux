@@ -48,10 +48,13 @@ extension NiruxShellView {
     func openFirstProject(_ folder: String) {
         guard let hello = firstRunHello else { return }
         let spaceID = activeProfileID
+        // Read from now on: no other pick meanwhile.
+        let reading = BoundedProcess.Cancellation()
+        hello.readingProject(named: (folder as NSString).lastPathComponent, reading: reading)
         pickRepository(folder, fromSpace: spaceID) { [weak self, weak hello] pick in
-            guard let self, let hello, hello === firstRunHello else { return }
+            guard let self, let hello, hello === firstRunHello, !reading.isCancelled else { return }
             switch pick {
-            case .picked(let repository): readFirstTasks(of: repository, spaceID: spaceID, on: hello)
+            case .picked(let repository): readFirstTasks(of: repository, spaceID: spaceID, reading: reading, on: hello)
             case .notARepository(let name): hello.projectFailed("“\(name)” isn’t in a git repository: pick a repository.")
             case .failed(let message): hello.projectFailed(message)
             }
@@ -59,10 +62,11 @@ extension NiruxShellView {
     }
 
     /// What ⌘N reads for it: where a task starts, then the suggestions.
-    private func readFirstTasks(of repository: NewTaskPanel.Repository, spaceID: String, on hello: FirstRunHelloView) {
+    private func readFirstTasks(
+        of repository: NewTaskPanel.Repository, spaceID: String, reading: BoundedProcess.Cancellation, on hello: FirstRunHelloView
+    ) {
         let space = taskSpace(of: repository, fromSpace: spaceID)
         let agent = defaultTaskAgent(forSpace: space.id)
-        let reading = BoundedProcess.Cancellation()
         hello.readingProject(named: repository.name, reading: reading)
         let listOpenIssues = sideEffects.listOpenIssues
         Self.readNewTaskInfo(

@@ -683,6 +683,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("why not") { !hello.message.isHidden }
             XCTAssertTrue(hello.message.stringValue.hasPrefix("That folder is gone"), hello.message.stringValue)
             hello.tiles[0].performClick(nil)
+            XCTAssertTrue(hello.tileList.isHidden, "read at once: no other pick meanwhile")
             harness.waitUntil("its first tasks") { hello.taskRows.count == 3 }
             XCTAssertEqual(hello.taskRows.map(\.suggestion.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
             XCTAssertEqual(hello.launchButton.title, "Launch 3")
