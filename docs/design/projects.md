@@ -666,12 +666,13 @@ Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
 and with it the why behind the code it wrote. Nirux keeps its own copy of each
 Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
 so a line can still be traced to the words that came with it a year later
-(see "Why This Line?" below). Restoring a copy for `claude --resume` is not
-built yet.
+(see "Why This Line?" below), and asked about: a copy is put back for
+`claude --resume` for one run (see "A conversation Claude deleted" there).
 
 - **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
   LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
-  renamed. Nothing leaves the Mac, and Nirux never writes to `~/.claude` for it.
+  renamed. Nothing leaves the Mac; Nirux writes to `~/.claude` only for that
+  run.
 - **What a copy holds:** what `claude --resume` reads. Every line with a
   `uuid` (prompts, replies, tool calls and results, attachments: the
   conversation's chain), without `toolUseResult`, which repeats the tool
@@ -754,9 +755,10 @@ quotes, or shows nothing.
   commit it wrote, so their cards open at once. Nirux's copy is read while it
   holds the transcript as it is (a tenth of the bytes) or once the transcript
   is gone, else the transcript, a megabyte at a time. A newer card's read, the
-  file's next marks, its tab's close or the column's stops it: between
-  conversations and between megabytes. Nothing found: "No conversation of this
-  space shows an agent writing this line.", until the line's text changes.
+  file's next marks without its line's text (an agent editing the file on
+  doesn't), its tab's close or the column's stops it: between conversations
+  and between megabytes. Nothing found: "No conversation of this space shows
+  an agent writing this line.", until the line's text changes.
 - **Finding the line:** only calls that write the file, named by its path
   from the top of one of the repository's checkouts (the ledger's worktrees,
   as the agents named them and resolved): an `Edit`, `Write` or `MultiEdit`
@@ -809,6 +811,49 @@ quotes, or shows nothing.
   sessions of one commit goes to the one that wrote more of it; a failed
   script credited for a line it never reached; a sed or Python edit's old
   text counted as written.
+- **Asking the author** (`LineAuthor`, `MomentContext`): the card's field, shown
+  once its moment is read, takes a question; nothing runs before the user
+  confirms what it sends. The confirmation names the account claude runs on and
+  the context: the moment's reply's input, cache and output tokens, read from
+  the conversation. On a plan, it says the whole conversation counts toward the
+  plan's usage. Billed per call, it says what the first request alone costs at
+  API prices, the whole conversation written to the cache for 5 minutes to an
+  hour (`TokenCounts`'s prices), and the question isn't asked when that may pass
+  the budget. Focus goes to Cancel, never to Ask: a second Return would send
+  before the cost is read. Then `claude -p --resume <session>
+  --resume-session-at <that reply> --fork-session` in the repository's top, with
+  the question on stdin: the moment's model (`[1m]` past 200,000 tokens, the
+  moment's request and its reply: only a 1M context gets there, and a model
+  without one refuses `[1m]`), `Read`, `Grep` and `Glob` only, confined like
+  Branch Review's Explain (no hooks, MCP, slash commands, instruction files or
+  saved session), 6 minutes, and `--max-budget-usd 3`, checked between requests:
+  the first, the whole conversation, can pass it. Its first event is checked as
+  Explain's (`ExplainStream`): another account than the card named, other tools
+  or an MCP server stop it before its first request; so does a stream silent 3
+  minutes. Checked on 2026-12-03 with Claude Code 2.1.335: a fork of a session
+  run with `acceptEdits` and `--add-dir` started in the `default` mode with no
+  added folder, and `--restricted` refused a Read there. It reads the checkout
+  as it is today, ignored files included, as the session could. The reply that
+  wrote the line ends in that write, whose result the fork never sees: the
+  prompt says it went through, or the agent answers that its write failed; it
+  also says where the copy runs now and the file's path there, as the agent's
+  own checkout may be gone or on another branch. One claude run at a time in the
+  app, Explain's included (`ExplainQueue`): Stop, another question in the same
+  editor or closing it ends the one running or waiting, and the card says so at
+  once; quitting stops it and waits up to 2 seconds for its cleanup. A card's
+  question is its file's, its moment's and its text's. Each card keeps its
+  question, answer and unsent text until the editor closes, through a reload;
+  Cancel puts back what was there. Nothing is saved.
+- **A conversation Claude deleted:** `--resume` only reads Claude's own folder,
+  so Nirux's copy is written to `<config
+  dir>/projects/-nirux-why-this-line/<session>.jsonl` (0600, its folder 0700)
+  for the run and removed with its folder after it, or before the next run and
+  at launch when a quit or a crash cut one; never while Claude holds a
+  transcript of that id, as two stop `--resume`. Only a real directory of this
+  account's at that path is written or swept: anything else (a link to a
+  project's folder) is left alone, and the question isn't asked. A session run
+  under another `CLAUDE_CONFIG_DIR` than Nirux's can be asked about once Nirux
+  has kept its copy.
 
 ### Resuming a session whose worktree is gone
 
@@ -986,6 +1031,22 @@ Claude names the session each live `claude` runs in
 file open as long as it runs, idle or not (seen with `lsof` on Codex 0.171
 app-servers idle for 12 days), which libproc lists (`OpenFiles`); when a
 Codex's open files can't be read, every Codex conversation waits.
+
+The worktrees of each repository found come too (`ConversationImport.worktrees`)
+when no conversation of the week ran in them and Nirux has no workspace or
+session there: Claude Desktop's, Conductor's, one left behind. Each arrives
+where it is, with its branch and its newest Claude conversation of the last
+90 days, found by its folder (not one run through the SDK, which the scan
+leaves out). Checked, that conversation resumes there, in a new column of a
+workspace open there by then (⌘N, a Resume from the history); without one,
+the worktree opens as a plain workspace. None is checked when
+the list opens; one without activity for 30 days (git's own record of it, or
+its conversation) says so. Nothing is moved or removed, then or later: every
+workspace the import opens is marked (`WorkspaceState.isImported`), so the
+Lead's `close_task` only closes it, the daily pass doesn't propose cleaning it
+and Clean Up Merged Worktrees… doesn't pre-check it; Clean Up Worktree… and
+Discard Task… ask the user, as for any other. Its pull request shows once it
+is a workspace, as for any other.
 
 ### Agent history search
 

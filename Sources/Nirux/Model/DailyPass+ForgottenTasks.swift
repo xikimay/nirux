@@ -31,6 +31,9 @@ extension DailyPass {
         var notYours: String?
         /// No repository: closing it moves its folder to the Trash.
         var isFolderTask = false
+        /// From the import list (`WorkspaceState.isImported`): closing it
+        /// leaves its worktree.
+        var isImported = false
         /// What its agent waits on the user for.
         var waitsOnUser: String?
         /// The question to the Lead it waits on.
@@ -126,7 +129,8 @@ extension DailyPass {
         let owner = task.notYours.map { _ in task.parentTitle.map { "tell “\(MissionPromptText.quoted($0))”, the task that started it" } ?? "ask the user" }
         let pull = task.pullRequest
         if let pull, task.mergedLately || pull.state == .merged {
-            return entry(.closable, "PR #\(pull.number) merged", "close_task")
+            return entry(.closable, "PR #\(pull.number) merged", task.isImported
+                ? "close_task (its worktree stays: Nirux didn't make it, ask the user whether to remove it)" : "close_task")
         }
         if let pull, pull.state == .closed {
             return entry(.closable, "PR #\(pull.number) closed unmerged", "ask the user whether it was dropped, then close_task")

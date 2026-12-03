@@ -123,6 +123,78 @@ struct ConversationImportTests {
         #expect(locator.repository(of: home + "/repo/scratch") == locator.repository(of: home + "/repo"))
     }
 
+    /// Each worktree no conversation of the week ran in comes with its
+    /// branch, its newest conversation (found by its folder, as Claude Code
+    /// names it from the real path) and its last activity.
+    @Test func quietWorktreesComeWithTheirBranchConversationAndActivity() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let files = FileManager.default
+        let repo = home + "/code/web"
+        let days = { (count: Double) in self.now.addingTimeInterval(-count * 86_400) }
+        func worktree(_ name: String, head: String, activeDaysAgo: Double) throws -> String {
+            let path = repo + "." + name, admin = repo + "/.git/worktrees/" + name
+            try files.createDirectory(atPath: admin + "/logs", withIntermediateDirectories: true)
+            try files.createDirectory(atPath: path + "/src", withIntermediateDirectories: true)
+            try Data("gitdir: \(admin)\n".utf8).write(to: URL(fileURLWithPath: path + "/.git"))
+            try Data("\(path)/.git\n".utf8).write(to: URL(fileURLWithPath: admin + "/gitdir"))
+            for (file, text) in [("HEAD", head + "\n"), ("logs/HEAD", "0 1 commit\n"), ("index", "")] {
+                try Data(text.utf8).write(to: URL(fileURLWithPath: admin + "/" + file))
+                try files.setAttributes([.modificationDate: days(activeDaysAgo)], ofItemAtPath: admin + "/" + file)
+            }
+            return (path as NSString).standardizingPath
+        }
+        let quiet = try worktree("quiet", head: "ref: refs/heads/feat/quiet", activeDaysAgo: 40)
+        let fresh = try worktree("fresh", head: String(repeating: "a", count: 40), activeDaysAgo: 0)
+        let busy = try worktree("busy", head: "ref: refs/heads/busy", activeDaysAgo: 1)
+        let real = try #require(ConversationImport.claudeProjectNames(of: quiet).max { $0.count < $1.count })
+        let transcript = home + "/.claude/projects/" + real + "/q1.jsonl"
+        try files.createDirectory(atPath: (transcript as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let cwd = try #require((quiet + "/src").realPath)
+        try Data(("{\"type\":\"custom-title\",\"customTitle\":\"Old plan\",\"sessionId\":\"q1\"}\n"
+            + "{\"type\":\"user\",\"cwd\":\"\(cwd)\",\"sessionId\":\"q1\",\"gitBranch\":\"feat/quiet\"}\n").utf8)
+            .write(to: URL(fileURLWithPath: transcript))
+        try files.setAttributes([.modificationDate: days(35)], ofItemAtPath: transcript)
+        let locator = RepositoryLocator(home: home, files: files)
+        let ran = FirstRunScan.Conversation(
+            agent: .claude, sessionID: "b1", transcriptPath: "/t", folder: busy + "/src", folderExists: true,
+            branch: "busy", repository: repo, title: nil, lastActivity: days(1)
+        )
+        let scan = FirstRunScan(
+            installedAgents: [.claude], conversations: [ran],
+            repositories: [FirstRunScan.Repository(root: repo, worktrees: locator.worktrees(of: repo))], runningAgents: 0
+        )
+
+        let found = ConversationImport.worktrees(of: scan, home: home, now: now, files: files)
+        #expect(found.map(\.path) == [fresh, quiet], "the busy one comes with its conversation")
+        #expect(found.map(\.branch) == [nil, "feat/quiet"])
+        let conversation = try #require(found.last?.conversation)
+        #expect([conversation.sessionID, conversation.title, conversation.repository] == ["q1", "Old plan", repo])
+        #expect(abs((found.last?.lastActivity ?? .distantPast).timeIntervalSince(days(35))) < 2, "its conversation, newer than git's record")
+
+        func rows(known: Set<String> = [], open: Set<String> = []) -> [ConversationImport.WorktreeRow] {
+            ConversationImport.list(
+                scan, worktrees: found, isKnown: { known.contains($0.sessionID) }, openClaudeSessions: open, codexHeldFiles: [], now: now
+            ).groups.flatMap(\.worktrees)
+        }
+        #expect(rows().map(\.worktree.path) == [fresh, quiet], "the most recently active first")
+        #expect(rows().map(\.isQuiet) == [false, true])
+        #expect(ConversationImport.worktrees(of: scan, knownFolders: [fresh + "/src/../src"], home: home, now: now, files: files).map(\.path) == [quiet],
+                "Nirux has a folder in it")
+        #expect(rows(known: ["q1"]).map(\.worktree.path) == [fresh], "its conversation is in Nirux")
+        #expect(rows(open: ["q1"]).map(\.availability) == [.ready, .openElsewhere])
+        try files.removeItem(atPath: fresh)
+        #expect(ConversationImport.worktrees(of: scan, home: home, now: now, files: files).map(\.path) == [quiet], "removed since the scan")
+    }
+
+    /// Claude Code 2.1.335 makes each UTF-16 unit a dash, and adds a hash
+    /// after the first 200 characters.
+    @Test func namesAConversationsFolderAsClaudeCodeDoes() {
+        #expect(ConversationImport.claudeProjectNames(of: "/w/a.b \u{E9}\u{1F600}") == ["-w-a-b----"])
+        let long = "/" + String(repeating: "x", count: 250)
+        #expect(ConversationImport.claudeProjectNames(of: long) == ["-" + String(repeating: "x", count: 199)])
+    }
+
     @Test func readsTheSessionsLiveClaudesHold() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: home) }

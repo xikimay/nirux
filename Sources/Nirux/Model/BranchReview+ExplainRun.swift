@@ -492,8 +492,9 @@ extension BranchReview {
 /// Reads a run's stream-json output as it arrives: its setup, the usage
 /// its assistant messages report (each message once, by id), the tool
 /// uses and retries, a rate limit that rejected it, and the final result.
-/// A setup other than the one asked for refuses the run.
-private final class ExplainStream: @unchecked Sendable {
+/// A setup other than the one asked for refuses the run. Ask the author's
+/// runs (`LineAuthor`) are read the same way.
+final class ExplainStream: @unchecked Sendable {
     /// The tools a run may have: `StructuredOutput` is how claude answers
     /// with `--json-schema`.
     static let allowedTools: Set<String> = ["Read", "Grep", "Glob", "StructuredOutput"]

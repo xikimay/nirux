@@ -16,14 +16,18 @@ extension NiruxShellView {
         stopLead(spaceID: spaceID) { [weak self] in self?.saveTeam(false, spaceID: spaceID) }
     }
 
-    /// Off, the space's Board closes too. The Lead may have started a queue while its close was asked.
+    /// Off, the space's Board closes too, and its queues' notices go: their click would find no Board. The Lead may
+    /// have started a queue while its close was asked.
     private func saveTeam(_ on: Bool, spaceID: String) {
         if !on, keepsTeamForItsQueue(spaceID: spaceID) { return }
-        changeSpaceDefaults(spaceID: spaceID) { $0.team = on }
-        if !hasTeam(inSpace: spaceID), let board = projectBoardLocation(projectID: spaceID) {
-            closeBoard(board)
-            relayout(animated: false)
-            saveState()
+        changeSpaceDefaults(spaceID: spaceID) { $0.team = on ? nil : false }
+        if !hasTeam(inSpace: spaceID) {
+            dismissedMergeQueueNotices.formUnion(mergeQueues(of: spaceID).map(\.key))
+            if let board = projectBoardLocation(projectID: spaceID) {
+                closeBoard(board)
+                relayout(animated: false)
+                saveState()
+            }
         }
         refreshSpaceSettingsLead()
         updateSidebar()

@@ -115,7 +115,7 @@ enum LocalListeners {
         return Array(pids.prefix(Int(count)))
     }
 
-    private static func bsdInfo(of pid: pid_t) -> proc_bsdshortinfo? {
+    static func bsdInfo(of pid: pid_t) -> proc_bsdshortinfo? {
         var info = proc_bsdshortinfo()
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return nil }

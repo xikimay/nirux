@@ -431,6 +431,7 @@ final class NiruxShellView: NSView {
         super.init(frame: frame)
         // A Board shows its workspace's space, every way a workspace changes space.
         workspaceStore.onWorkspacesChangedSpace = { [weak self] change in self?.boardsFollowTheirWorkspaces(change) }
+        workspaceStore.onProfileCreated = { [weak self] space in self?.changeSpaceDefaults(spaceID: space) { $0.team = false } }
         wantsLayer = true
         layer?.backgroundColor = Theme.Color.canvas.cgColor
         divider.boxType = .separator

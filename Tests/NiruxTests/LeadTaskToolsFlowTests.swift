@@ -124,7 +124,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// A merged task's worktree and branch go with it, as Clean Up
     /// Worktree… does once confirmed; an unmerged one's stay, and so do
     /// those of a folder named for another branch (a base reused across
-    /// branches): the answer says why.
+    /// branches), or of one the import list opened: the answer says why.
     func testCloseTaskCleansUpOnlyMergedTaskWorktrees() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -138,6 +138,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             for (title, cwd) in [("Merged work", merged), ("Base work", base), ("Flow work", harness.worktree)] {
                 shell.addWorkspace(title: title, cwd: cwd, profileID: lead.space)
             }
+            let imported = harness.root + "/repo.feat-imported"
+            try harness.mergedWorktree("feat/imported", in: imported, number: 9)
+            shell.addWorkspace(title: "Imported work", cwd: imported, profileID: lead.space, isImported: true)
             let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead) }
             let closed = { (title: String) in
                 harness.waitUntil("“\(title)” to close") { !shell.workspaces.contains { $0.title == title } }
@@ -154,6 +157,13 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(reused.text.contains("Its worktree and branch stay: Its folder isn't named for its branch"), reused.text)
             closed("Base work")
             XCTAssertTrue(FileManager.default.fileExists(atPath: base))
+
+            let outside = try close("Imported work")
+            XCTAssertEqual(outside.text, "Closed “Imported work”. Nirux didn't make this worktree: ask the user whether to remove it.")
+            XCTAssertFalse(outside.isError)
+            closed("Imported work")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: imported))
+            XCTAssertNotEqual(try UIFlowHarness.git(["branch", "--list", "feat/imported"], at: harness.repo), "")
 
             let cleaned = try close("Merged work")
             XCTAssertFalse(cleaned.isError, cleaned.text)

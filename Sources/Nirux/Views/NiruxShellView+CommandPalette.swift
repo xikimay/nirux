@@ -29,7 +29,7 @@ extension NiruxShellView {
             self?.openIsolatedTestBrowser()
         }
         let opening: [PaletteAction] = [openBrowser] + cloudPaletteActions() + [openTestBrowser]
-        let openBoard = !hasTeam(inSpace: activeProfileID) ? [] : [
+        let openBoard = !showsBoard(inSpace: activeProfileID) ? [] : [
             PaletteAction(
                 icon: .symbol("tablecells"), title: "Open Board",
                 subtitle: "Branches, agents and pull requests of the current space",
@@ -134,16 +134,17 @@ extension NiruxShellView {
             ) { [weak self] in
                 self?.openAgent(agent)
             }
-        } + [
+        } + (!hasSessionHistory(inSpace: activeProfileID) ? [] : [
             PaletteAction(
                 icon: .symbol(Theme.Symbol.sessionHistory), title: "Session History…",
                 subtitle: "Every session of this space, to go back to or resume", shortcut: nil
             ) { [weak self] in
                 self?.showSessionHistory()
-            },
+            }
+        ]) + [
             PaletteAction(
                 icon: .symbol("tray.and.arrow.down"), title: "Import Conversations…",
-                subtitle: "Bring back Claude and Codex conversations of the last 7 days as tasks", shortcut: nil
+                subtitle: "Bring back your recent Claude and Codex conversations and your worktrees as tasks", shortcut: nil
             ) { [weak self] in
                 self?.showConversationImport()
             },

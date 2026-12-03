@@ -396,10 +396,8 @@ extension NiruxShellView {
     func updateMergeQueueStatusBar() {
         let queues = sortedMergeQueues
         let running = queues.filter(\.isRunning)
-        // The last to end, so a newer stop never hides behind an older notice. None whose click would find no Board.
-        let ended = queues.filter {
-            !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) && hasTeam(inSpace: $0.projectID)
-        }
+        // The last to end, so a newer stop never hides behind an older notice.
+        let ended = queues.filter { !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) }
             .max { ($0.saved?.savedAt ?? .distantPast) < ($1.saved?.savedAt ?? .distantPast) }
         guard let shown = running.first ?? ended, let engine = shown.engine else {
             return statusBar.showQueue(nil)
