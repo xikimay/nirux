@@ -97,8 +97,8 @@ final class ConversationImportPanel: NSObject {
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         let heading = NSTextField(labelWithString: "Bring Back Your Conversations")
-        heading.font = .systemFont(ofSize: 16, weight: .semibold)
-        heading.textColor = NSColor.white.withAlphaComponent(0.94)
+        heading.font = Theme.Font.display
+        heading.textColor = Theme.Color.textPrimary
         heading.frame = NSRect(x: 24, y: size.height - 46, width: size.width - 48, height: 22)
         container.addSubview(heading)
 
@@ -106,8 +106,8 @@ final class ConversationImportPanel: NSObject {
             "Each checked conversation becomes a task and picks up where it left off, in the folder or worktree it "
             + "ran in, brought back if it was removed. A worktree comes as it is, with its newest conversation. Nirux "
             + "reads the conversations Claude Code and Codex keep on this Mac, and never changes them.")
-        explanation.font = .systemFont(ofSize: 11.5)
-        explanation.textColor = NSColor.white.withAlphaComponent(0.5)
+        explanation.font = Theme.Font.caption
+        explanation.textColor = Theme.Color.textSecondary
         explanation.frame = NSRect(x: 24, y: size.height - 110, width: size.width - 48, height: 56)
         container.addSubview(explanation)
 
@@ -117,17 +117,17 @@ final class ConversationImportPanel: NSObject {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 8
-        scroll.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.03).cgColor
+        scroll.layer?.cornerRadius = Theme.Radius.card
+        scroll.layer?.backgroundColor = Theme.Color.surface.cgColor
         scroll.layer?.borderWidth = 1
-        scroll.layer?.borderColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        scroll.layer?.borderColor = Theme.Color.line.cgColor
         let list = FlippedListView(frame: NSRect(origin: .zero, size: listFrame.size))
         scroll.documentView = list
         container.addSubview(scroll)
 
         let status = NSTextField(wrappingLabelWithString: "")
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = NSColor.white.withAlphaComponent(0.45)
+        status.font = Theme.Font.caption
+        status.textColor = Theme.Color.textSecondary
         status.maximumNumberOfLines = 2
         status.frame = NSRect(x: 24, y: 24, width: size.width - 24 - 290, height: 16)
         container.addSubview(status)
@@ -165,8 +165,8 @@ final class ConversationImportPanel: NSObject {
         var top: CGFloat = 4
         for section in sections {
             let header = NSTextField(labelWithString: section.title)
-            header.font = .systemFont(ofSize: 11, weight: .semibold)
-            header.textColor = NSColor.white.withAlphaComponent(0.6)
+            header.font = Theme.Font.captionEmphasized
+            header.textColor = Theme.Color.textSecondary
             header.toolTip = section.toolTip
             header.lineBreakMode = .byTruncatingMiddle
             header.frame = NSRect(x: 14, y: top + 10, width: width - 28, height: 16)
@@ -176,8 +176,8 @@ final class ConversationImportPanel: NSObject {
                 let checkbox = NSButton(checkboxWithTitle: row.title, target: self, action: #selector(toggle(_:)))
                 checkbox.identifier = NSUserInterfaceItemIdentifier(row.id)
                 checkbox.attributedTitle = NSAttributedString(string: row.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
-                    .foregroundColor: NSColor.white.withAlphaComponent(row.unavailable == nil ? 0.9 : 0.45)
+                    .font: Theme.Font.listTitle,
+                    .foregroundColor: row.unavailable == nil ? Theme.Color.textPrimary : Theme.Color.textTertiary
                 ])
                 checkbox.lineBreakMode = .byTruncatingTail
                 checkbox.isEnabled = row.unavailable == nil
@@ -185,8 +185,8 @@ final class ConversationImportPanel: NSObject {
                 checkbox.frame = NSRect(x: 14, y: top + 4, width: width - 28, height: 18)
                 list.addSubview(checkbox)
                 let detail = NSTextField(labelWithString: row.detail)
-                detail.font = .systemFont(ofSize: 11)
-                detail.textColor = NSColor.white.withAlphaComponent(row.unavailable == nil ? 0.5 : 0.35)
+                detail.font = Theme.Font.caption
+                detail.textColor = row.unavailable == nil ? Theme.Color.textSecondary : Theme.Color.textTertiary
                 detail.lineBreakMode = .byTruncatingTail
                 detail.toolTip = detail.stringValue
                 detail.frame = NSRect(x: 34, y: top + 23, width: width - 48, height: 16)
@@ -196,8 +196,8 @@ final class ConversationImportPanel: NSObject {
         }
         if sections.isEmpty {
             let empty = NSTextField(labelWithString: emptyText)
-            empty.font = .systemFont(ofSize: 12)
-            empty.textColor = NSColor.white.withAlphaComponent(0.45)
+            empty.font = Theme.Font.body
+            empty.textColor = Theme.Color.textSecondary
             empty.alignment = .center
             empty.frame = NSRect(x: 0, y: scroll.contentSize.height / 2 - 10, width: width, height: 18)
             list.addSubview(empty)
