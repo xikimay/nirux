@@ -814,13 +814,14 @@ ones without one last under "No Repository". Sessions the history has, or a
 column holds, are left out. The newest ready ones of the last two days are
 checked, six at most.
 
-Each checked conversation goes into the history of its repository's space
-(born from the repository when no space has it, as ⌘N does; the default
-space without one), the one record not made from a hook. Then Resume runs as
-from ⌘P, in a new workspace of its own: a removed worktree comes back from
-the branch the conversation started on, a folder gone from inside its
-repository resumes in the main checkout. Nothing in `~/.claude` or
-`~/.codex` is written.
+Each checked conversation resumes in its repository's space (born from the
+repository when no space has it, as ⌘N does; the default space without
+one), as from ⌘P but in a new workspace of its own: a removed worktree comes
+back from the branch the conversation started on, a folder gone from inside
+its repository resumes in the main checkout. The history records it once
+its agent launches, the one record not made from a hook; a Resume cancelled
+or failed leaves it in the list. Nothing in `~/.claude` or `~/.codex` is
+written.
 
 A conversation can't be checked when its folder and repository are both
 gone, or while another agent may hold it: resuming a conversation still open
