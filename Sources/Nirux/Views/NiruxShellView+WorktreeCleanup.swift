@@ -570,7 +570,7 @@ extension NiruxShellView {
 
     /// The workspaces open in the candidate's folder: those confirmed, and
     /// any opened there since; `closingToo`, those closing as well.
-    private func worktreeWorkspaces(of candidate: WorktreeCleanupCandidate, closingToo: Bool = false) -> [WorkspaceState] {
+    func worktreeWorkspaces(of candidate: WorktreeCleanupCandidate, closingToo: Bool = false) -> [WorkspaceState] {
         let isInside = Self.containment(in: candidate.path)
         let ids = Set(candidate.workspaceIDs)
         return workspaces.filter { (closingToo || !$0.isClosing) && (ids.contains($0.id) || isInside($0.cwd)) }

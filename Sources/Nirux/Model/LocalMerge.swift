@@ -107,8 +107,10 @@ enum LocalMerge {
     }
 
     /// The folder to the Trash first: when it can't go, nothing else
-    /// happens. Then git forgets the worktree, and deletes the branch only
-    /// if the project's branch still holds it.
+    /// happens. Then git forgets this worktree alone (`worktree prune`
+    /// would forget every one whose folder is missing, on a drive not
+    /// mounted, say), and deletes the branch only if the project's branch
+    /// still holds it.
     static func discard(_ plan: DiscardPlan, tools: WorktreeCleanup.Tools) -> DiscardOutcome {
         let trashed: URL
         do {
@@ -117,7 +119,10 @@ enum LocalMerge {
             return .notTrashed(error.localizedDescription)
         }
         let project = plan.worktree.mainCheckout
-        _ = WorktreeCleanup.git(["worktree", "prune"], in: project, tools: tools, timeout: tools.writeTimeout)
+        // Only once the folder is gone: git deletes one still there.
+        if !FileManager.default.fileExists(atPath: plan.worktree.path) {
+            _ = WorktreeCleanup.git(["worktree", "remove", plan.worktree.path], in: project, tools: tools, timeout: tools.writeTimeout)
+        }
         var deleted = false
         if plan.isMerged, let branch = plan.worktree.branch,
            WorktreeCleanup.git(["merge-base", "--is-ancestor", "refs/heads/\(branch)", "HEAD"], in: project, tools: tools).status == 0 {

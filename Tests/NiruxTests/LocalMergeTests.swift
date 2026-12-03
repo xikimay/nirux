@@ -157,7 +157,12 @@ final class LocalMergeTests: XCTestCase {
         XCTAssertEqual(try git(["rev-parse", "feat/x"], at: project), tip)
     }
 
+    /// Another worktree whose folder is missing (on a drive not mounted)
+    /// stays registered.
     func testDiscardDeletesABranchItKept() throws {
+        let away = root + "/widgets.feat-y"
+        try git(["worktree", "add", "-q", "-b", "feat/y", away], at: project)
+        try FileManager.default.moveItem(atPath: away, toPath: root + "/unmounted")
         try commit("one\ndeux\n", in: task)
         XCTAssertEqual(LocalMerge.keep(worktree: task, into: "main", tools: tools), .kept(branch: "feat/x", into: "main"))
         _ = try useTestTrash()
@@ -166,7 +171,8 @@ final class LocalMergeTests: XCTestCase {
         XCTAssertTrue(plan.isMerged)
         guard case .discarded(_, branchDeleted: true) = LocalMerge.discard(plan, tools: tools) else { return XCTFail("branch kept") }
         XCTAssertNotEqual(WorktreeCleanup.git(["rev-parse", "-q", "--verify", "refs/heads/feat/x"], in: project, tools: tools).status, 0)
-        XCTAssertEqual(try worktreeCount(), 1)
+        XCTAssertEqual(try worktreeCount(), 2)
+        XCTAssertTrue(try git(["worktree", "list", "--porcelain"], at: project).contains("worktree \(away)\n"))
     }
 
     /// The folder couldn't go to the Trash, or the task has no branch: the

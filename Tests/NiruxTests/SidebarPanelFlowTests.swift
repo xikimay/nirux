@@ -205,13 +205,6 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
                 "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
             ]
-            let trash = harness.root + "/Trash"
-            try FileManager.default.createDirectory(atPath: trash, withIntermediateDirectories: true)
-            tools.trash = { url in
-                let destination = URL(fileURLWithPath: trash).appendingPathComponent(url.lastPathComponent)
-                try FileManager.default.moveItem(at: url, to: destination)
-                return destination
-            }
             let stubbed = tools
             shell.worktreeCleanupTools = { stubbed }
             let folder = harness.root + "/repo.feat-keep"
@@ -237,7 +230,19 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.waitUntil("the merge") { shell.toast?.message == "Kept “Keep me”: feat/keep is merged into main" }
             XCTAssertEqual(try String(contentsOfFile: harness.repo + "/kept.txt", encoding: .utf8), "kept\n")
 
-            // Cancel, then Discard.
+            // Cancel, then Discard. The task's session ends before its folder moves.
+            let trash = harness.root + "/Trash"
+            try FileManager.default.createDirectory(atPath: trash, withIntermediateDirectories: true)
+            harness.waitUntil("its shell starts") { task.columns.first?.pty?.shellPID != nil }
+            let shellPID = try XCTUnwrap(task.columns.first?.pty?.shellPID)
+            tools.trash = { url in
+                guard ProcessInstance.running(pid: shellPID) == nil else { throw CocoaError(.fileWriteUnknown) }
+                let destination = URL(fileURLWithPath: trash).appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: destination)
+                return destination
+            }
+            let discarding = tools
+            shell.worktreeCleanupTools = { discarding }
             harness.perform([NiruxShellView.discardTitle], in: try menu())
             harness.waitUntil("the question") { harness.alerts.last == "Discard “Keep me”?" }
             XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("Branch feat/keep is deleted: main holds all of it."))

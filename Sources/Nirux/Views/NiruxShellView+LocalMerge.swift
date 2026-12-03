@@ -104,8 +104,9 @@ extension NiruxShellView {
 
     // MARK: Discard
 
-    /// Checks, says exactly what goes, then moves the folder to the Trash
-    /// before closing anything: a folder that can't go leaves the task open.
+    /// Checks, says exactly what goes, ends the task's sessions, then moves
+    /// the folder to the Trash before closing anything: a process still
+    /// running there, or a folder that can't go, leaves the task open.
     func discardTask(_ workspace: WorkspaceState) {
         guard let index = workspaces.firstIndex(where: { $0 === workspace }), localMergeGitDirectory(workspaceIndex: index) != nil,
               let path = Self.worktreeCleanupPath(forCwd: workspace.cwd)
@@ -138,21 +139,43 @@ extension NiruxShellView {
             guard candidate.inUseProblems.isEmpty, Set(candidate.workspaceIDs) == Set(shown.workspaceIDs) else {
                 return refuse(candidate.inUseProblems.isEmpty ? ["Something opened in its folder meanwhile. Nothing was discarded."] : candidate.inUseProblems)
             }
-            Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
+            endSessions(of: candidate) { [weak self] stop in
                 guard let self else { return }
-                worktreeCleanupsInFlight.remove(key)
-                switch outcome {
-                case .notTrashed(let reason):
-                    showWorktreeCleanupNotice(message: "Couldn’t discard “\(title)”", lines: [
-                        "Its folder couldn’t go to the Trash: \(reason)", "The task stays open, and nothing changed."
-                    ])
-                case .discarded(_, let branchDeleted):
-                    let kept = closeWorkspaces(of: candidate)
-                    if !kept.isEmpty { showKeptOpenNotice(kept) }
-                    let branch = plan.worktree.branch.map { branchDeleted ? "; branch \($0) deleted" : "; branch \($0) kept" } ?? ""
-                    showToast("Discarded “\(title)”: its folder is in the Trash\(branch)")
+                let failed = { (lines: [String]) in
+                    self.worktreeCleanupsInFlight.remove(key)
+                    self.showWorktreeCleanupNotice(message: "Couldn’t discard “\(title)”", lines: lines + ["The task stays open; its folder and branch are as they were."])
+                }
+                if let stop { return failed([stop]) }
+                Self.offMain({ LocalMerge.discard(plan, tools: tools) }) { [weak self] outcome in
+                    guard let self else { return }
+                    switch outcome {
+                    case .notTrashed(let reason):
+                        failed(["Its folder couldn’t go to the Trash: \(reason)"])
+                    case .discarded(_, let branchDeleted):
+                        worktreeCleanupsInFlight.remove(key)
+                        let kept = closeWorkspaces(of: candidate)
+                        if !kept.isEmpty { showKeptOpenNotice(kept) }
+                        let branch = plan.worktree.branch.map { branchDeleted ? "; branch \($0) deleted" : "; branch \($0) kept" } ?? ""
+                        showToast("Discarded “\(title)”: its folder is in the Trash\(branch)")
+                    }
                 }
             }
+        }
+    }
+
+    /// Ends the sessions of the candidate's workspaces, leaving them open,
+    /// and waits for them and any process working in the folder, as Clean
+    /// Up does: nothing may write there once it's in the Trash. `then`
+    /// gets why Discard stops, or nil.
+    private func endSessions(of candidate: WorktreeCleanupCandidate, then: @escaping @MainActor @Sendable (_ stop: String?) -> Void) {
+        let snapshot = ProcessSnapshot()
+        // A failed read sees no process at all.
+        guard !snapshot.isEmpty else { return then("Nirux couldn't read the running processes.") }
+        let terminals = worktreeWorkspaces(of: candidate, closingToo: true).flatMap(\.columns).compactMap(\.pty)
+        let processes = terminals.compactMap(\.shellPID).flatMap { snapshot.tree(of: $0) }
+        terminals.forEach { $0.hangUp() }
+        Self.waitForExit(processes, workingIn: candidate.path.comparablePath) { stillRunning in
+            then(stillRunning.isEmpty ? nil : "Still running after \(Int(Self.exitTimeout)) s: \(stillRunning.joined(separator: ", ")).")
         }
     }
 
