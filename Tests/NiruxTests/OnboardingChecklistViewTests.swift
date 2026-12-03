@@ -405,6 +405,73 @@ extension OnboardingChecklistViewTests {
         }
     }
 
+    /// No conversation, and the agent tasks start with: "Choose a Folder…"
+    /// leads. The project's tasks come checked; Launch says how many it
+    /// starts, disabled at none. Started ones leave the list; one that
+    /// can't start stops there, with why.
+    func testTheFirstRunScreenStartsFromScratch() throws {
+        let missing = hello(moving: false)
+        missing.onChooseFolder = {}
+        missing.taskAgent = .claude
+        missing.arrive()
+        missing.show(scan(agents: [.codex], conversations: 0, running: 0))
+        XCTAssertTrue(missing.defaultButton === missing.continueButton, "Getting Started installs the agent first")
+
+        let hello = hello(moving: false)
+        hello.onChooseFolder = {}
+        hello.taskAgent = .claude
+        hello.arrive()
+        hello.show(scan(agents: [.claude], conversations: 0, running: 0))
+        XCTAssertTrue(hello.defaultButton === hello.chooseFolderButton)
+        XCTAssertEqual(hello.continueButton.kind, .secondary)
+
+        hello.readingProject(named: "shop", reading: BoundedProcess.Cancellation())
+        XCTAssertEqual(hello.subtitle.stringValue, "Reading shop…")
+        XCTAssertTrue(hello.rows.allSatisfy(\.isHidden))
+        XCTAssertTrue(hello.defaultButton === hello.launchButton)
+        XCTAssertFalse(hello.launchButton.isEnabled, "nothing to launch while it reads")
+
+        var launched: [[String]] = []
+        hello.onLaunch = { launched.append($0.map(\.title)) }
+        let issue = TaskSuggestion(title: "#7 Login fails", description: "Login fails (#7)")
+        let todo = TaskSuggestion(title: "TODO: Empty carts", description: "Empty carts")
+        hello.showFirstTasks([.explainProject, issue, todo], readOnlyMode: "plan mode")
+        XCTAssertEqual(hello.subtitle.stringValue, "First tasks for shop")
+        XCTAssertEqual(hello.launchButton.title, "Launch 3")
+        hello.taskRows[1].checkbox.performClick(nil)
+        XCTAssertEqual(hello.launchButton.title, "Launch 2")
+        for row in hello.taskRows where row.isChecked { row.checkbox.performClick(nil) }
+        XCTAssertEqual(hello.launchButton.title, "Launch")
+        XCTAssertFalse(hello.launchButton.isEnabled)
+        let window = NSWindow()
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(launched, [], "none checked, none started")
+
+        hello.taskRows[0].checkbox.performClick(nil)
+        hello.taskRows[2].checkbox.performClick(nil)
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(launched, [["Explain this project", "TODO: Empty carts"]], "the checked ones, in order")
+        XCTAssertEqual(hello.launchButton.title, "Starting…")
+        XCTAssertFalse(hello.continueButton.isEnabled, "the screen waits for how it went")
+        hello.started(.explainProject)
+        XCTAssertEqual(hello.taskRows.map(\.suggestion), [issue, todo])
+
+        hello.launchFailed("Couldn’t fetch origin/main: offline")
+        XCTAssertEqual(hello.message.stringValue, "Couldn’t fetch origin/main: offline")
+        XCTAssertFalse(hello.message.isHidden)
+        XCTAssertEqual(hello.launchButton.title, "Launch 1")
+        XCTAssertTrue(hello.continueButton.isEnabled)
+        hello.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(hello.taskList.frame.maxY, hello.message.frame.minY)
+        XCTAssertLessThanOrEqual(hello.message.frame.maxY, hello.footer.frame.minY)
+        XCTAssertTrue(hello.bounds.contains(hello.footer.frame))
+
+        hello.projectFailed("“notes” isn’t in a git repository: pick a repository.")
+        XCTAssertTrue(hello.defaultButton === hello.chooseFolderButton, "another folder can be picked")
+        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.scanLine)
+        XCTAssertFalse(hello.rows.contains(where: \.isHidden))
+    }
+
     /// The list opens on the screen's scan: nothing is scanned twice.
     func testSeeWhatIFoundOpensTheImportListOfTheScreensScan() throws {
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))

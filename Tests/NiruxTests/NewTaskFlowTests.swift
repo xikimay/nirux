@@ -660,6 +660,47 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// From scratch on the first-run screen: a folder picked (a missing one
+    /// says why), its first tasks checked, and only Launch starts them, each
+    /// as ⌘N's Start would: in the space born from the repository, Explain
+    /// in plan mode. All started, the screen goes.
+    func testTheFirstRunScreenLaunchesAProjectsFirstTasks() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            try "let total = 0 // TODO: Handle empty carts\n".write(toFile: harness.repo + "/Cart.swift", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "Cart.swift"], at: harness.repo)
+            shell.sideEffects.listOpenIssues = { _ in Data(#"[{"number":7,"title":"Login fails on Safari"}]"#.utf8) }
+            shell.sideEffects.firstRunScan = { _, found in
+                found(FirstRunScan(installedAgents: [.claude], conversations: [], repositories: [], runningAgents: 0))
+            }
+            shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+            shell.showFirstRunHelloIfDue()
+            let hello = try XCTUnwrap(shell.firstRunHello)
+            harness.waitUntil("Choose a Folder…") { hello.defaultButton === hello.chooseFolderButton }
+
+            harness.chosenFolders = [harness.root + "/gone", harness.repo]
+            hello.chooseFolderButton.performClick(nil)
+            harness.waitUntil("why not") { !hello.message.isHidden }
+            XCTAssertTrue(hello.message.stringValue.hasPrefix("That folder is gone"), hello.message.stringValue)
+            hello.chooseFolderButton.performClick(nil)
+            harness.waitUntil("its first tasks") { hello.taskRows.count == 3 }
+            XCTAssertEqual(hello.taskRows.map(\.suggestion.title), ["Explain this project", "#7 Login fails on Safari", "TODO: Handle empty carts"])
+            XCTAssertEqual(hello.launchButton.title, "Launch 3")
+            XCTAssertEqual(harness.agentLaunches, [], "nothing starts before Launch")
+
+            hello.taskRows[1].checkbox.performClick(nil)
+            hello.launchButton.performClick(nil)
+            harness.waitUntil("both agents", timeout: .gitWork) { harness.agentLaunches.count == 2 }
+            harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
+            XCTAssertTrue(harness.agentLaunches[0].contains("--permission-mode plan"), "Explain only reads")
+            XCTAssertFalse(harness.agentLaunches[1].contains("--permission-mode plan"))
+            let space = try XCTUnwrap(shell.profiles.first { $0.name == "repo" }, "a space born from the repository")
+            let tasks = shell.workspaces.filter { $0.profileID == space.id }
+            XCTAssertEqual(tasks.count, 2)
+            XCTAssertEqual(tasks.first?.title, "Explain this project")
+        }
+    }
+
     /// From the second repository on, one no space has can join a space
     /// with a repository instead of getting its own; one another space has
     /// takes its task there, General's sheet included.

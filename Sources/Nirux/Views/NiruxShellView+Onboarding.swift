@@ -34,6 +34,8 @@ extension NiruxShellView {
         hello.frame = bounds
         hello.autoresizingMask = [.width, .height]
         hello.onContinue = { [weak self] in self?.dismissFirstRunHello() }
+        hello.taskAgent = FirstRunScan.Agent(rawValue: defaultTaskAgent(forSpace: activeProfileID).rawValue)
+        hello.onChooseFolder = { [weak self] in self?.chooseFirstProject() }
         // The import list of what the screen found: nothing scanned twice.
         hello.onImport = { [weak self] scan in
             self?.dismissFirstRunHello()

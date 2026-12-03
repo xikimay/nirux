@@ -35,6 +35,13 @@ final class FirstRunHelloView: NSView {
     var onContinue: (() -> Void)?
     /// "See What I Found", with the screen's scan.
     var onImport: ((FirstRunScan) -> Void)?
+    /// "Choose a Folder…": a project to start from scratch in.
+    var onChooseFolder: (() -> Void)?
+    /// The agent first tasks start with: "Choose a Folder…" shows once the
+    /// scan found it.
+    var taskAgent: FirstRunScan.Agent?
+    /// "Launch", with the checked first tasks.
+    var onLaunch: (([TaskSuggestion]) -> Void)?
     private(set) var scan: FirstRunScan?
     let moves: @MainActor () -> Bool
     let afterCommit: @MainActor (CFTimeInterval, @escaping @MainActor () -> Void) -> Void
@@ -44,14 +51,28 @@ final class FirstRunHelloView: NSView {
     /// The greeting and the line under it, rising together.
     let heading: NSView = FlippedView()
     let title = FirstRunHelloView.label("Hello.", font: Theme.Font.hero, color: Theme.Color.textPrimary)
-    let subtitle = FirstRunHelloView.label("Let’s see what you already have.", font: Theme.Font.heroLine, color: Theme.Color.textSecondary)
+    static let scanLine = "Let’s see what you already have."
+    let subtitle = FirstRunHelloView.label(scanLine, font: Theme.Font.heroLine, color: Theme.Color.textSecondary)
     let progress = FirstRunProgress()
     let rows = Row.allCases.map { FirstRunRow($0) }
+    /// The project picked from scratch, by name: its first tasks replace
+    /// the rows.
+    private(set) var project: String?
+    let taskList: NSView = FlippedView()
+    private(set) var taskRows: [FirstRunTaskRow] = []
+    private(set) var isLaunching = false
+    /// Its tasks being read: stopped by another pick, and as the screen
+    /// leaves.
+    private var projectReading: BoundedProcess.Cancellation?
+    /// Why a project or a task couldn't start.
+    let message = FirstRunHelloView.wrappingLabel(font: Theme.Font.caption, color: Theme.Color.error)
     let footer = NSView()
     private(set) var isLeaving = false
-    /// The one way on, or the quiet one beside "See What I Found".
-    private(set) var continueButton = NiruxButton(title: "Continue", kind: .primary, focusable: true)
+    private let continueAlone = NiruxButton(title: "Continue", kind: .primary, focusable: true)
+    private let continueBeside = NiruxButton(title: "Continue", kind: .secondary, focusable: true)
     let importButton = NiruxButton(title: "See What I Found", kind: .primary, focusable: true)
+    let chooseFolderButton = NiruxButton(title: "Choose a Folder…", kind: .primary, focusable: true)
+    let launchButton = NiruxButton(title: "Launch", kind: .primary, focusable: true)
     private let readOnly = FirstRunHelloView.label("Only read, never sent", font: Theme.Font.caption, color: Theme.Color.textTertiary)
     private let lock = NSImageView()
 
@@ -69,18 +90,22 @@ final class FirstRunHelloView: NSView {
         lock.image = NSImage(systemSymbolName: Theme.Symbol.readOnly, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Theme.Font.caption.pointSize, weight: .regular))
         lock.contentTintColor = Theme.Color.textTertiary
-        continueButton.target = self
-        continueButton.action = #selector(continuePressed)
-        continueButton.keyEquivalent = "\r"
-        importButton.target = self
-        importButton.action = #selector(importPressed)
-        for view in [lock, readOnly, continueButton] as [NSView] { footer.addSubview(view) }
+        for (button, action) in [
+            (continueAlone, #selector(continuePressed)), (continueBeside, #selector(continuePressed)), (importButton, #selector(importPressed)),
+            (chooseFolderButton, #selector(chooseFolderPressed)), (launchButton, #selector(launchPressed))
+        ] as [(NiruxButton, Selector)] {
+            button.target = self
+            button.action = action
+        }
+        for view in [lock, readOnly] as [NSView] { footer.addSubview(view) }
         heading.addSubview(title)
         heading.addSubview(subtitle)
         footer.isHidden = true
-        for view in content + [footer] { addSubview(view) }
+        for view in content + [taskList, message, footer] { addSubview(view) }
         content.forEach { $0.isHidden = true }
-        layOut()
+        taskList.isHidden = true
+        message.isHidden = true
+        updateFooter()
     }
 
     /// What shows from `arrive()` on; Continue follows.
@@ -104,8 +129,24 @@ final class FirstRunHelloView: NSView {
     /// until Continue; clicks pass while the screen fades away.
     override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
     override var acceptsFirstResponder: Bool { true }
-    /// Return presses it once it shows.
-    var defaultButton: NiruxButton { importButton.superview == nil ? continueButton : importButton }
+    /// The way on the screen leads to: the import list, a project, its
+    /// tasks. Nil: Continue alone.
+    private var leadingButton: NiruxButton? {
+        if project != nil { return launchButton }
+        guard let scan else { return nil }
+        if onImport != nil, !scan.conversations.isEmpty { return importButton }
+        if onChooseFolder != nil, scan.conversations.isEmpty, let taskAgent, scan.installedAgents.contains(taskAgent) {
+            return chooseFolderButton
+        }
+        return nil
+    }
+
+    /// Left to right; Return presses the last.
+    private var footerButtons: [NiruxButton] { leadingButton.map { [continueBeside, $0] } ?? [continueAlone] }
+    var continueButton: NiruxButton { footerButtons[0] }
+    var defaultButton: NiruxButton { footerButtons[footerButtons.count - 1] }
+
+    /// Return presses the default button once it shows.
     override func keyDown(with event: NSEvent) {
         guard [0x24, 0x4C].contains(event.keyCode), !footer.isHidden, !isLeaving else { return }
         defaultButton.performClick(nil)
@@ -168,33 +209,110 @@ final class FirstRunHelloView: NSView {
         if !animated {
             for row in rows where row.icon.state == .scanning { row.icon.show(.scanning, animated: false) }
         }
-        offerImport()
+        updateFooter()
         guard footer.isHidden else { return }
         footer.isHidden = false
         if window?.firstResponder === self { window?.makeFirstResponder(defaultButton) }
         if animated { Self.rise(footer, after: 0) }
     }
 
-    /// Once the scan found conversations: "See What I Found" leads, with
-    /// Return and the keyboard, Continue quiet beside it.
-    private func offerImport() {
-        guard onImport != nil, scan?.conversations.isEmpty == false, importButton.superview == nil, !isLeaving else { return }
-        let hadKeyboard = window?.firstResponder === continueButton
-        continueButton.removeFromSuperview()
-        continueButton = NiruxButton(title: "Continue", kind: .secondary, focusable: true, target: self, action: #selector(continuePressed))
-        importButton.keyEquivalent = "\r"
-        footer.addSubview(continueButton)
-        footer.addSubview(importButton)
+    /// The footer as things stand: another way on leads, with Return,
+    /// Continue quiet beside it. The keyboard on a button that goes moves
+    /// to the default one.
+    private func updateFooter() {
+        let buttons = footerButtons
+        let checked = taskRows.filter(\.isChecked).count
+        launchButton.title = isLaunching ? "Starting…" : checked == 0 ? "Launch" : "Launch \(checked)"
+        launchButton.isEnabled = checked > 0 && !isLaunching
+        continueBeside.isEnabled = !isLaunching
+        let leaving = footer.subviews.compactMap { $0 as? NiruxButton }.filter { button in !buttons.contains { $0 === button } }
+        let hadKeyboard = leaving.contains { window?.firstResponder === $0 }
+        leaving.forEach { $0.removeFromSuperview() }
+        for button in buttons where button.superview == nil { footer.addSubview(button) }
+        for button in buttons { button.keyEquivalent = !isLeaving && button === buttons.last ? "\r" : "" }
+        // What the screen promises holds while it only reads.
+        lock.isHidden = project != nil
+        readOnly.isHidden = project != nil
+        needsLayout = true
         layOut()
-        if hadKeyboard { window?.makeFirstResponder(importButton) }
+        if hadKeyboard { window?.makeFirstResponder(defaultButton) }
+    }
+
+    // MARK: - From scratch
+
+    /// A project picked: the screen turns to its first tasks, read by
+    /// `reading`.
+    func readingProject(named name: String, reading: BoundedProcess.Cancellation) {
+        projectReading?.cancel()
+        projectReading = reading
+        project = name
+        isLaunching = false
+        setMessage(nil)
+        setTaskRows([])
+        subtitle.stringValue = "Reading \(name)…"
+        progress.isHidden = true
+        rows.forEach { $0.isHidden = true }
+        taskList.isHidden = false
+        updateFooter()
+    }
+
+    /// Its first tasks, checked: nothing starts before Launch. `readOnlyMode`
+    /// names how "Explain this project" only reads.
+    func showFirstTasks(_ suggestions: [TaskSuggestion], readOnlyMode: String?) {
+        guard let project else { return }
+        subtitle.stringValue = suggestions.count == 1 ? "A first task for \(project)" : "First tasks for \(project)"
+        setTaskRows(suggestions.map { suggestion in
+            FirstRunTaskRow(suggestion, detail: suggestion == .explainProject ? readOnlyMode : nil, target: self, action: #selector(taskToggled))
+        })
+        if moves() { for (index, row) in taskRows.enumerated() { Self.rise(row, after: Double(index) * 0.1) } }
+        updateFooter()
+    }
+
+    /// No project after all: the rows again, with why.
+    func projectFailed(_ reason: String) {
+        projectReading?.cancel()
+        projectReading = nil
+        project = nil
+        setTaskRows([])
+        subtitle.stringValue = Self.scanLine
+        progress.isHidden = false
+        rows.forEach { $0.isHidden = false }
+        taskList.isHidden = true
+        setMessage(reason)
+        updateFooter()
+    }
+
+    /// One started: it leaves the list.
+    func started(_ suggestion: TaskSuggestion) {
+        setTaskRows(taskRows.filter { $0.suggestion != suggestion })
+        updateFooter()
+    }
+
+    /// Starting stopped: the tasks not started stay, with why.
+    func launchFailed(_ reason: String) {
+        isLaunching = false
+        taskRows.forEach { $0.checkbox.isEnabled = true }
+        setMessage(reason)
+        updateFooter()
+    }
+
+    private func setTaskRows(_ newRows: [FirstRunTaskRow]) {
+        for row in taskRows where !newRows.contains(where: { $0 === row }) { row.removeFromSuperview() }
+        taskRows = newRows
+        for row in newRows where row.superview == nil { taskList.addSubview(row) }
+    }
+
+    private func setMessage(_ text: String?) {
+        message.stringValue = text ?? ""
+        message.isHidden = text == nil
     }
 
     /// Clicks pass at once; it fades away, unless motion is off, and
     /// leaves the window on its deadline.
     func leave() {
         isLeaving = true
-        continueButton.keyEquivalent = ""
-        importButton.keyEquivalent = ""
+        projectReading?.cancel()
+        footer.subviews.compactMap { $0 as? NiruxButton }.forEach { $0.keyEquivalent = "" }
         guard moves(), let layer else { return removeFromSuperview() }
         layer.allowsGroupOpacity = false
         alphaValue = 0
@@ -209,6 +327,19 @@ final class FirstRunHelloView: NSView {
 
     @objc private func continuePressed() { onContinue?() }
     @objc private func importPressed() { scan.map { onImport?($0) } }
+    @objc private func chooseFolderPressed() { onChooseFolder?() }
+    @objc private func taskToggled() { updateFooter() }
+
+    /// The checked tasks start; the list waits for how it went.
+    @objc private func launchPressed() {
+        let chosen = taskRows.filter(\.isChecked).map(\.suggestion)
+        guard !chosen.isEmpty, !isLaunching else { return }
+        isLaunching = true
+        taskRows.forEach { $0.checkbox.isEnabled = false }
+        setMessage(nil)
+        updateFooter()
+        onLaunch?(chosen)
+    }
 
     /// Fades in, `delay` from now, what it holds rising from a little
     /// below: the view's own transform stays AppKit's, the lift is its
@@ -253,16 +384,25 @@ final class FirstRunHelloView: NSView {
         title.setFrameOrigin(NSPoint(x: ((width - title.frame.width) / 2).rounded(), y: 0))
         subtitle.setFrameOrigin(NSPoint(x: ((width - subtitle.frame.width) / 2).rounded(), y: title.frame.maxY + Theme.Space.sm))
         y = heading.frame.maxY + gap
+        taskList.frame = NSRect(x: x, y: y, width: width, height: listHeight)
+        for (index, row) in taskRows.enumerated() {
+            row.frame = NSRect(x: 0, y: CGFloat(index) * rowHeight, width: width, height: rowHeight)
+        }
         progress.frame = NSRect(x: x, y: y, width: width, height: FirstRunProgress.height)
         y = progress.frame.maxY + Theme.Space.md
         for row in rows {
             row.frame = NSRect(x: x, y: y, width: width, height: rowHeight)
             y += rowHeight
         }
+        if !message.isHidden {
+            y += Theme.Space.sm
+            message.frame = NSRect(x: x, y: y, width: width, height: messageHeight)
+            y = message.frame.maxY
+        }
         y += gap
         footer.frame = NSRect(x: x, y: y, width: width, height: NiruxButton.Size.regular.height)
         var right = width
-        for button in [importButton, continueButton] where button.superview != nil {
+        for button in footerButtons.reversed() {
             let size = button.intrinsicContentSize
             right -= size.width
             button.frame = NSRect(x: right, y: ((footer.frame.height - size.height) / 2).rounded(), width: size.width, height: size.height)
@@ -274,10 +414,25 @@ final class FirstRunHelloView: NSView {
         readOnly.setFrameOrigin(NSPoint(x: lock.frame.maxX + Theme.Space.xs + 2, y: ((footer.frame.height - readOnly.frame.height) / 2).rounded()))
     }
 
+    /// The rows' height, which the task list keeps: nothing jumps.
+    private var listHeight: CGFloat { FirstRunProgress.height + Theme.Space.md + FirstRunRow.height * CGFloat(rows.count) }
+
+    private var messageHeight: CGFloat {
+        message.isHidden ? 0 : message.sizeThatFits(NSSize(width: Self.width, height: .greatestFiniteMagnitude)).height.rounded(.up)
+    }
+
     private func blockHeight(gap: CGFloat, mark: Bool) -> CGFloat {
         (mark ? FirstRunMark.size.height + gap : 0) + title.frame.height + Theme.Space.sm + subtitle.frame.height
-            + gap + FirstRunProgress.height + Theme.Space.md + FirstRunRow.height * CGFloat(rows.count)
+            + gap + listHeight + (message.isHidden ? 0 : Theme.Space.sm + messageHeight)
             + gap + NiruxButton.Size.regular.height
+    }
+
+    static func wrappingLabel(font: NSFont, color: NSColor) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: "")
+        label.font = font
+        label.textColor = color
+        label.maximumNumberOfLines = 3
+        return label
     }
 
     static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
@@ -479,6 +634,47 @@ final class FirstRunChip: NSView {
         let height = (title as NSString).size(withAttributes: attributes).height
         let line = NSRect(x: Theme.Space.sm, y: ((bounds.height - height) / 2).rounded(), width: bounds.width - Theme.Space.sm * 2, height: height)
         (title as NSString).draw(with: line, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+    }
+}
+
+/// A first task to launch: its checkbox and title, how it only reads.
+final class FirstRunTaskRow: NSView {
+    let suggestion: TaskSuggestion
+    let checkbox: NSButton
+    private let detail: NSTextField
+
+    init(_ suggestion: TaskSuggestion, detail: String?, target: AnyObject, action: Selector) {
+        self.suggestion = suggestion
+        checkbox = NSButton(checkboxWithTitle: suggestion.title, target: target, action: action)
+        checkbox.attributedTitle = NSAttributedString(string: suggestion.title, attributes: [
+            .font: Theme.Font.body, .foregroundColor: Theme.Color.textPrimary
+        ])
+        checkbox.lineBreakMode = .byTruncatingTail
+        checkbox.state = .on
+        self.detail = FirstRunHelloView.label(detail ?? "", font: Theme.Font.caption, color: Theme.Color.textTertiary)
+        super.init(frame: .zero)
+        addSubview(checkbox)
+        addSubview(self.detail)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    var isChecked: Bool { checkbox.state == .on }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        detail.sizeToFit()
+        detail.setFrameOrigin(NSPoint(x: bounds.width - detail.frame.width, y: ((bounds.height - detail.frame.height) / 2).rounded()))
+        let room = detail.stringValue.isEmpty ? bounds.width : detail.frame.minX - Theme.Space.md
+        let height = checkbox.intrinsicContentSize.height
+        checkbox.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: min(room, checkbox.intrinsicContentSize.width), height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.Color.line.setFill()
+        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
     }
 }
 
