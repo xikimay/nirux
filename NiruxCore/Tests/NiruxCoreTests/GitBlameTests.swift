@@ -30,6 +30,11 @@ struct GitBlameTests {
         ])
     }
 
+    @Test func aPathGitQuotesIsReadAsItIs() {
+        #expect(GitBlame.unquoted(#""Sources/a\tb \"c\" \\d \303\251.swift""#) == "Sources/a\tb \"c\" \\d \u{e9}.swift")
+        #expect(GitBlame.unquoted("Sources/Caf\u{e9}.swift") == "Sources/Caf\u{e9}.swift")
+    }
+
     @Test func aFileGitDoesNotTrackIsAllLinesNotCommitted() {
         let zero = String(repeating: "0", count: 40)
         #expect(GitBlame.notCommitted("let a = 1\r\nlet b = 2", path: "New.swift") == [

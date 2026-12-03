@@ -766,6 +766,7 @@
     if (entry.contentListener) entry.contentListener.dispose();
     if (openLineCard && openLineCard.model === entry.model) closeLineCard();
     if (lineCardAgain && lineCardAgain.model === entry.model) lineCardAgain = null;
+    if (lineCardRequest && lineCardRequest.path === path) lineCardRequest = null;
     if (lineCardHover.model === entry.model) hoverLineCard(0);
     entry.model.dispose();
     delete models[path];
@@ -1347,10 +1348,13 @@
   var lineCardAgain = null;
   var lineCardKey = null;
   var lineCardOpenKey = null;
-  var lineCardMarkWidth = 16;
+  // The card read asked for: { id, path, cardID }.
+  var lineCardRequest = null;
+  var lineCardRequests = 0;
 
-  // `cards`: { moments, lines }, each line naming its moment by index.
-  function setLineCards(path, cards) {
+  // `lines`: [{ line, text }], the lines a session of the space may have
+  // written. A card's moment is read when it first shows (`requestLineCard`).
+  function setLineMarks(path, lines) {
     var entry = models[path];
     if (!entry) return;
     var model = entry.model;
@@ -1358,42 +1362,79 @@
     var again = lineCardAgain && lineCardAgain.model === model ? lineCardAgain : null;
     if (again) lineCardAgain = null;
     if (lineCardHover.model === model) hoverLineCard(0);
-    // Lines as blamed only: the text may have moved while they were read.
-    var kept = cards.lines.filter(function (card) {
-      return card.line <= model.getLineCount() && model.getLineContent(card.line) === card.text;
+    if (lineCardRequest && lineCardRequest.path === path) lineCardRequest = null;
+    // A moment read stays with its text, which the file holds once.
+    var read = {};
+    Object.keys(entry.lineCards || {}).forEach(function (id) {
+      var card = entry.lineCards[id];
+      if (card.moment) read[card.text] = card;
     });
-    var ids = model.deltaDecorations(Object.keys(entry.lineCards || {}), kept.map(function (card) {
+    // Lines as blamed only: the text may have moved while they were read.
+    var kept = lines.filter(function (mark) {
+      return mark.line <= model.getLineCount() && model.getLineContent(mark.line) === mark.text;
+    });
+    var ids = model.deltaDecorations(Object.keys(entry.lineCards || {}), kept.map(function (mark) {
       return {
-        range: new monaco.Range(card.line, 1, card.line, model.getLineMaxColumn(card.line)),
+        range: new monaco.Range(mark.line, 1, mark.line, model.getLineMaxColumn(mark.line)),
         options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges }
       };
     }));
     entry.lineCards = {};
     ids.forEach(function (id, index) {
-      var line = kept[index];
-      entry.lineCards[id] = { id: id, text: line.text, turns: line.turns, moment: cards.moments[line.moment] };
+      var text = kept[index].text;
+      var before = read[text];
+      entry.lineCards[id] = { id: id, text: text, moment: before ? before.moment : null, turns: before ? before.turns : 0 };
     });
     if (path !== currentPath) return;
     updateLineCardKey();
-    // The card open before stays open: its moment's line nearest to where
-    // it was, if that line still holds the same text.
-    var best = null;
-    if (again) ids.forEach(function (id, index) {
-      var card = entry.lineCards[id];
-      var line = kept[index].line;
-      if (card.moment.messageID === again.messageID && card.text === again.text
-        && (!best || Math.abs(line - again.line) < Math.abs(best.line - again.line))) best = { card: card, line: line };
-    });
-    if (best) showLineCard(best.card, best.line, again.whole);
+    // The card open before shows again on its text's line.
+    if (!again) return;
+    for (var index = 0; index < kept.length; index++) {
+      if (kept[index].text === again.text) return showLineCard(entry.lineCards[ids[index]], kept[index].line, again.whole);
+    }
   }
 
-  // Closes `model`'s open card until its cards come back (`setLineCards`).
+  // Asks Swift for the moment of `card` (WhyThisLine.cards): the only read of
+  // a conversation, one at a time.
+  function requestLineCard(card) {
+    if (lineCardRequest && lineCardRequest.path === currentPath && lineCardRequest.cardID === card.id) return;
+    lineCardRequest = { id: ++lineCardRequests, path: currentPath, cardID: card.id };
+    postToSwift({ type: "lineCardRead", path: currentPath, text: card.text, requestID: lineCardRequest.id });
+  }
+
+  // `cards`: { moments, lines }, each line naming its moment by index: the
+  // card asked for, and the lines its session wrote in that commit.
+  function receiveLineCards(msg) {
+    if (!lineCardRequest || lineCardRequest.id !== msg.requestID) return;
+    var request = lineCardRequest;
+    lineCardRequest = null;
+    var entry = models[msg.path];
+    if (!entry || !entry.lineCards) return;
+    var byText = {};
+    msg.cards.lines.forEach(function (line) { byText[line.text] = line; });
+    Object.keys(entry.lineCards).forEach(function (id) {
+      var card = entry.lineCards[id];
+      var line = byText[card.text];
+      if (!line) return;
+      card.moment = msg.cards.moments[line.moment];
+      card.turns = line.turns;
+    });
+    var asked = entry.lineCards[request.cardID];
+    if (!asked) return;
+    if (!asked.moment) asked.missing = true;
+    var open = openLineCard;
+    if (!open || open.card !== asked) return;
+    var range = open.model.getDecorationRange(open.id);
+    closeLineCard();
+    showLineCard(asked, range ? range.startLineNumber : open.line, open.whole);
+  }
+
+  // Closes `model`'s open card until its marks come back (`setLineMarks`).
   function setLineCardAside(model) {
     if (!openLineCard || openLineCard.model !== model) return;
     var range = model.getDecorationRange(openLineCard.id);
     lineCardAgain = {
-      model: model, line: range ? range.startLineNumber : openLineCard.line,
-      messageID: openLineCard.card.moment.messageID, text: openLineCard.card.text, whole: openLineCard.whole
+      model: model, line: range ? range.startLineNumber : openLineCard.line, text: openLineCard.card.text, whole: openLineCard.whole
     };
     closeLineCard();
   }
@@ -1424,7 +1465,7 @@
     if (!line || !model) return;
     lineCardHover.ids = model.deltaDecorations([], [{
       range: new monaco.Range(line, 1, line, 1),
-      options: { isWholeLine: true, lineNumberClassName: "nirux-line-card-mark" }
+      options: { isWholeLine: true, linesDecorationsClassName: "nirux-line-card-mark" }
     }]);
   }
 
@@ -1446,6 +1487,7 @@
   // `whole`: the quote unclamped.
   function showLineCard(card, line, whole) {
     lineCardAgain = null;
+    if (!card.moment && !card.missing) requestLineCard(card);
     var layout = editor.getLayoutInfo();
     var node = lineCardNode(card, editor.getModel().getLineContent(line), whole, function () {
       closeLineCard();
@@ -1478,6 +1520,21 @@
     var head = node.appendChild(document.createElement("div"));
     head.className = "nirux-line-card-head";
     head.appendChild(document.createElement("span")).textContent = "✻";
+    function close() {
+      var button = head.appendChild(document.createElement("button"));
+      button.className = "nirux-line-card-close";
+      button.textContent = "×";
+      button.setAttribute("aria-label", "Close");
+      button.addEventListener("click", closeLineCard);
+    }
+    if (!moment) {
+      var state = head.appendChild(document.createElement("span"));
+      state.textContent = card.missing
+        ? "No conversation of this space shows an agent writing this line."
+        : "Reading the conversation…";
+      close();
+      return node;
+    }
     var task = head.appendChild(document.createElement("span"));
     task.className = "nirux-line-card-task";
     task.textContent = moment.task || "An agent";
@@ -1490,11 +1547,7 @@
       pullRequest.textContent = "#" + moment.pullRequest;
       if (moment.pullRequestURL) pullRequest.addEventListener("click", function () { openLink(moment.pullRequestURL); });
     }
-    var close = head.appendChild(document.createElement("button"));
-    close.className = "nirux-line-card-close";
-    close.textContent = "×";
-    close.setAttribute("aria-label", "Close");
-    close.addEventListener("click", closeLineCard);
+    close();
 
     var quote = node.appendChild(document.createElement("div"));
     quote.className = "nirux-line-card-quote" + (moment.quoteIsThinking ? " thinking" : "") + (whole ? "" : " clamped");
@@ -1533,13 +1586,13 @@
       hoverLineCard(position && lineCardAt(position.lineNumber) ? position.lineNumber : 0);
     });
     target.onMouseLeave(function () { hoverLineCard(0); });
-    // A press on a line's number selects the line: one on ✻ only shows the
-    // card, caught on its way down to Monaco's handlers.
+    // ✻ is in the line-decorations margin: line numbers keep their clicks.
+    // A press on it only shows the card, caught on its way down: Monaco
+    // would also fold a region that starts on its line.
     ["pointerdown", "mousedown"].forEach(function (type) {
       target.getContainerDomNode().addEventListener(type, function (event) {
         var mark = event.target;
-        if (event.button !== 0 || !mark.classList || !mark.classList.contains("nirux-line-card-mark")
-          || event.offsetX > lineCardMarkWidth) return;
+        if (event.button !== 0 || !mark.classList || !mark.classList.contains("nirux-line-card-mark")) return;
         event.preventDefault();
         event.stopPropagation();
         if (type !== "pointerdown") return;
@@ -1573,7 +1626,8 @@
   function handleMessage(msg) {
     switch (msg.type) {
       case "openFile": applyOpen(msg); break;
-      case "lineCards": setLineCards(msg.path, msg.cards); break;
+      case "lineMarks": setLineMarks(msg.path, msg.lines); break;
+      case "lineCards": receiveLineCards(msg); break;
       case "switchTab":
         if (models[msg.path]) adoptTabFlags(models[msg.path], msg);
         switchToPath(msg.path, msg.focus, msg.viewKey);

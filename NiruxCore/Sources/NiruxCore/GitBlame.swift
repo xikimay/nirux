@@ -71,7 +71,7 @@ public enum GitBlame {
             case "author-time": commits[commit]?.authored = TimeInterval(value).map(Date.init(timeIntervalSince1970:))
             case "committer-time": commits[commit]?.committed = TimeInterval(value).map(Date.init(timeIntervalSince1970:))
             case "summary": commits[commit]?.pullRequest = squashedPullRequest(value)
-            case "filename": commits[commit]?.path = value
+            case "filename": commits[commit]?.path = unquoted(value)
             default: break
             }
         }
@@ -87,6 +87,37 @@ public enum GitBlame {
                 pullRequest: nil, text: row.hasSuffix("\r") ? String(row.dropLast()) : row
             )
         }
+    }
+
+    /// A path git still quotes with `core.quotePath` off (a tab, a quote, a
+    /// backslash), as C does: `"a\tb.swift"`.
+    public static func unquoted(_ path: String) -> String {
+        guard path.count >= 2, path.hasPrefix("\""), path.hasSuffix("\"") else { return path }
+        let escapes: [UInt8: UInt8] = [
+            UInt8(ascii: "a"): 7, UInt8(ascii: "b"): 8, UInt8(ascii: "f"): 12, UInt8(ascii: "n"): 10,
+            UInt8(ascii: "r"): 13, UInt8(ascii: "t"): 9, UInt8(ascii: "v"): 11
+        ]
+        let quoted = Array(path.utf8.dropFirst().dropLast())
+        var bytes: [UInt8] = []
+        var index = 0
+        while index < quoted.count {
+            let byte = quoted[index]
+            index += 1
+            guard byte == UInt8(ascii: "\\"), index < quoted.count else {
+                bytes.append(byte)
+                continue
+            }
+            let next = quoted[index]
+            let octal = quoted[index...].prefix(3)
+            if octal.count == 3, octal.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "7")).contains($0) }) {
+                bytes.append(octal.reduce(0) { $0 &* 8 &+ ($1 - UInt8(ascii: "0")) })
+                index += 3
+            } else {
+                bytes.append(escapes[next] ?? next)
+                index += 1
+            }
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     static func squashedPullRequest(_ subject: String) -> Int? {

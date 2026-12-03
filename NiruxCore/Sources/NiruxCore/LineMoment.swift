@@ -12,7 +12,8 @@ public struct LineMoment: Equatable, Sendable {
     /// when it wrote without a word.
     public let quote: String?
     public let quoteIsThinking: Bool
-    /// The pull request the session last linked before the write.
+    /// The pull request the session linked first after the write (Claude
+    /// links one after each push), else the only one it linked.
     public let pullRequest: LineMomentSearch.PullRequest?
     /// The turns of the conversation that wrote the line.
     public var turns = 1
@@ -36,9 +37,13 @@ public struct LineMoment: Equatable, Sendable {
 /// (`destinations`). A line is found where such a call's text holds it whole,
 /// blanks and backslashes ignored: one of its lines, or in a command or
 /// script, code between quotes too, `\n` escapes ending lines or not. An
-/// edit counts when its new text holds the line and its old text didn't. The
-/// first write is the moment: later writes of the same text (a revert, a
-/// mutation check) keep a line, they don't make it.
+/// edit counts when its new text holds the line and its old text didn't; a
+/// script's edit call doesn't write the text it keeps or replaces. A call
+/// counts once its result says it went through: a failed edit or write wrote
+/// nothing, and a failed script, which may have written before it stopped,
+/// only counts for a line no other call wrote. The first write is the
+/// moment: later writes of the same text (a revert, a mutation check) keep a
+/// line, they don't make it.
 public struct LineMomentSearch: TranscriptLineParser {
     public struct Target: Equatable, Sendable {
         public let line: Int
@@ -88,7 +93,17 @@ public struct LineMomentSearch: TranscriptLineParser {
     /// A script that may write through a variable or a template: `edit(f, …)`,
     /// `write(\`\${W}/…\`, …)`, `p.write_text(…)`.
     // swiftlint:disable:next force_try
-    static let scriptWrite = try! NSRegularExpression(pattern: #"\b(?:edit|write|writeFile|writeFileSync|appendFile|appendFileSync)\(|\.write_(?:text|bytes)\("#)
+    static let scriptWrite = try! NSRegularExpression(
+        pattern: #"\b(?:edit|write|writeFile|writeFileSync|appendFile|appendFileSync)\(|\.write_(?:text|bytes)\("#
+    )
+    /// The text a script's edit call keeps or replaces: the first string of
+    /// `edit(path, old, new)`, of an `[old, new]` pair, of `.replace(old, …)`.
+    // swiftlint:disable:next force_try
+    static let anchor = try! NSRegularExpression(pattern: {
+        let literal = #"'(?:[^'\\\n]|\\.)*+'|"(?:[^"\\\n]|\\.)*+"|`(?:[^`\\]|\\.)*+`"#
+        return #"(?:\bedit\(\s*[^,()]{1,200}+,\s*|\.replace\(\s*)("# + literal + #")\s*,|\[\s*("# + literal + #")\s*,\s*(?:"#
+            + literal + #")\s*\]"#
+    }())
     /// `sed -i` and `perl -i`: every word up to the end of the command.
     // swiftlint:disable:next force_try
     static let inPlace = try! NSRegularExpression(pattern: #"(?:\bsed\s+(?:-[a-zA-Z]+\s+)*-i|\bperl\s+-[a-z]*i[a-z]*)\b[^\n|;&]*"#)
@@ -100,22 +115,46 @@ public struct LineMomentSearch: TranscriptLineParser {
     private let roots: [String]
     private let names: [Data]
     private let needles: [(target: Target, needle: String)]
-    private var moments: [Int: LineMoment] = [:]
+    /// A call's write of a line, where the conversation had got to.
+    private struct Hit {
+        let line: Int
+        let moment: LineMoment
+        let turn: Int
+        let position: Int
+    }
+
+    private var moments: [Int: Hit] = [:]
+    /// Lines only failed scripts wrote.
+    private var weak: [Int: Hit] = [:]
+    /// Calls whose result hasn't come yet, in order.
+    private var pending: [(id: String, isScript: Bool, hits: [Hit])] = []
     private var turnsByLine: [Int: Set<Int>] = [:]
     public private(set) var customTitle: String?
     public private(set) var aiTitle: String?
-    public private(set) var pullRequest: PullRequest?
+    /// Each pull request the session linked, once, in order.
+    public private(set) var pullRequests: [PullRequest] = []
+    private var links: [(position: Int, pullRequest: PullRequest)] = []
+    private var position = 0
     private var turn = 0
     private var lastWords: (text: String, isThinking: Bool)?
 
     public var title: String? { customTitle ?? aiTitle }
 
-    /// The lines found, by line number.
+    /// The lines found, by line number. A call with no result yet (the
+    /// conversation stops there) counts like a failed script.
     public var found: [Int: LineMoment] {
-        Dictionary(uniqueKeysWithValues: moments.map { line, moment in
-            var moment = moment
-            moment.turns = max(1, turnsByLine[line]?.count ?? 0)
-            return (line, moment)
+        var hits = weak
+        let waiting = pending.flatMap(\.hits)
+        for hit in waiting where hits[hit.line] == nil { hits[hit.line] = hit }
+        hits.merge(moments) { _, done in done }
+        return Dictionary(uniqueKeysWithValues: hits.map { line, hit in
+            let turns = turnsByLine[line, default: []].union(waiting.filter { $0.line == line }.map(\.turn))
+            let moment = hit.moment
+            return (line, LineMoment(
+                messageID: moment.messageID, time: moment.time, quote: moment.quote, quoteIsThinking: moment.quoteIsThinking,
+                pullRequest: links.first { $0.position > hit.position }?.pullRequest ?? (pullRequests.count == 1 ? pullRequests[0] : nil),
+                turns: max(1, turns.count)
+            ))
         })
     }
 
@@ -218,12 +257,17 @@ public struct LineMomentSearch: TranscriptLineParser {
     private static let assistantKey = Data(#""type":"assistant""#.utf8)
     private static let userKey = Data(#""type":"user""#.utf8)
     private static let toolResultKey = Data(#""type":"tool_result""#.utf8)
+    private static let toolUseKey = Data(#""tool_use_id""#.utf8)
     private static let wordKeys = [Data(#""type":"text""#.utf8), Data(#""type":"thinking""#.utf8)]
     private static let metadataKeys = [#""type":"custom-title""#, #""type":"ai-title""#, #""type":"pr-link""#].map { Data($0.utf8) }
 
     public mutating func consume(line: Data) {
+        position += 1
         // Most lines are read no further than these keys.
         let isAssistant = line.range(of: Self.assistantKey) != nil
+        if !pending.isEmpty, !isAssistant, line.range(of: Self.toolUseKey) != nil {
+            return settle(results: line)
+        }
         let isPrompt = !isAssistant && line.range(of: Self.userKey) != nil && line.range(of: Self.toolResultKey) == nil
         let isMetadata = !isAssistant && !isPrompt && Self.metadataKeys.contains { line.range(of: $0) != nil }
         let mayMatter = isPrompt || isMetadata
@@ -235,7 +279,10 @@ public struct LineMomentSearch: TranscriptLineParser {
         case "custom-title": customTitle = object["customTitle"] as? String ?? customTitle
         case "ai-title": aiTitle = object["aiTitle"] as? String ?? aiTitle
         case "pr-link":
-            if let number = object["prNumber"] as? Int { pullRequest = PullRequest(number: number, url: object["prUrl"] as? String) }
+            guard let number = object["prNumber"] as? Int else { break }
+            let linked = PullRequest(number: number, url: object["prUrl"] as? String)
+            links.append((position, linked))
+            if !pullRequests.contains(where: { $0.number == number }) { pullRequests.append(linked) }
         case "user":
             if Self.isPrompt(object) {
                 turn += 1
@@ -245,6 +292,27 @@ public struct LineMomentSearch: TranscriptLineParser {
             read(reply: object)
         default:
             break
+        }
+    }
+
+    /// The results of the calls waiting for theirs.
+    private mutating func settle(results line: Data) {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["isSidechain"] as? Bool != true,
+              let blocks = (object["message"] as? [String: Any])?["content"] as? [[String: Any]]
+        else { return }
+        for block in blocks where block["type"] as? String == "tool_result" {
+            guard let index = pending.firstIndex(where: { $0.id == block["tool_use_id"] as? String }) else { continue }
+            let call = pending.remove(at: index)
+            let failed = block["is_error"] as? Bool == true
+            if failed && !call.isScript { continue }
+            for hit in call.hits {
+                turnsByLine[hit.line, default: []].insert(hit.turn)
+                if failed {
+                    if weak[hit.line] == nil { weak[hit.line] = hit }
+                } else if moments[hit.line] == nil {
+                    moments[hit.line] = hit
+                }
+            }
         }
     }
 
@@ -266,20 +334,21 @@ public struct LineMomentSearch: TranscriptLineParser {
                 if let text = block["thinking"] as? String, !text.allSatisfy(\.isWhitespace) { lastWords = (text, true) }
             case "tool_use":
                 guard let name = block["name"] as? String, let input = block["input"] as? [String: Any] else { continue }
-                look(at: name, input: input, messageID: object["uuid"] as? String ?? "", time: time)
+                let hits = look(at: name, input: input, messageID: object["uuid"] as? String ?? "", time: time)
+                if !hits.isEmpty { pending.append((block["id"] as? String ?? "", !Self.writeTools.contains(name), hits)) }
             default:
                 continue
             }
         }
     }
 
-    private mutating func look(at tool: String, input: [String: Any], messageID: String, time: Date?) {
-        guard !needles.isEmpty else { return }
+    private func look(at tool: String, input: [String: Any], messageID: String, time: Date?) -> [Hit] {
+        guard !needles.isEmpty else { return [] }
         let (new, old) = Self.texts(tool: tool, input: input)
         let named: Set<String>
         let wrote: (String) -> Bool
         if let file = input["file_path"] as? String ?? input["notebook_path"] as? String {
-            guard Self.writeTools.contains(tool) else { return }
+            guard Self.writeTools.contains(tool) else { return [] }
             named = paths.filter { names(file, $0) }
             let (written, replaced) = (Self.lineSet(new), old.map(Self.lineSet))
             wrote = { written.contains(Substring($0)) && replaced?.contains(Substring($0)) != true }
@@ -289,18 +358,25 @@ public struct LineMomentSearch: TranscriptLineParser {
             named = paths.filter { path in destinations.contains { names($0, path) } || writes && spells(new, path) }
             // A `\n` in a script's string ends a line; in a file a heredoc writes, it's code.
             let texts = named.isEmpty ? [] : [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
-            wrote = { needle in texts.contains { Self.holds($0, needle) } }
+            let kept = named.isEmpty ? [] : Self.anchors(in: new)
+            wrote = { needle in !kept.contains(Substring(needle)) && texts.contains { Self.holds($0, needle) } }
         }
-        guard !named.isEmpty else { return }
-        for (target, needle) in needles where named.contains(target.path) && wrote(needle) {
-            if let before = target.before, let time, time > before.addingTimeInterval(Self.commitSlack) { continue }
-            turnsByLine[target.line, default: []].insert(turn)
-            if moments[target.line] != nil { continue }
-            moments[target.line] = LineMoment(
-                messageID: messageID, time: time, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false,
-                pullRequest: pullRequest
-            )
+        guard !named.isEmpty else { return [] }
+        return needles.compactMap { target, needle in
+            guard named.contains(target.path), wrote(needle) else { return nil }
+            if let before = target.before, let time, time > before.addingTimeInterval(Self.commitSlack) { return nil }
+            let moment = LineMoment(messageID: messageID, time: time, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false)
+            return Hit(line: target.line, moment: moment, turn: turn, position: position)
         }
+    }
+
+    /// The normalized lines of what a script's edit calls keep or replace.
+    static func anchors(in text: String) -> Set<Substring> {
+        Set(anchor.matches(in: text, range: NSRange(text.startIndex..., in: text)).flatMap { match in
+            (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: text) }.flatMap { range in
+                lines(String(text[range].dropFirst().dropLast()), escapes: true).split(separator: "\n")
+            }
+        })
     }
 
     /// The text a call writes, and for an edit the text it replaces; every

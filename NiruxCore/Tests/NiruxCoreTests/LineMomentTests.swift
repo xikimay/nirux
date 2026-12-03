@@ -156,12 +156,42 @@ struct LineMomentTests {
         #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written), sidechain: true)]).found.isEmpty)
     }
 
-    @Test func aMomentKeepsThePullRequestLinkedBeforeIt() {
+    @Test func aMomentTakesThePullRequestLinkedFirstAfterIt() {
         let link = { (number: Int) in
             Self.line(["type": "pr-link", "prNumber": number, "prUrl": "https://github.com/o/r/pull/\(number)", "sessionId": "s"])
         }
-        let found = search([link(970), Self.prompt("review"), Self.reply(Self.edit(Self.written)), link(983)])
-        #expect(found.found[23]?.pullRequest?.number == 970 && found.pullRequest?.number == 983)
+        // Claude links a pull request after each push: the write's is the next one.
+        let found = search([link(970), Self.prompt("review"), Self.reply(Self.edit(Self.written)), Self.toolResult(), link(983), link(984)])
+        #expect(found.found[23]?.pullRequest?.number == 983 && found.pullRequests.map(\.number) == [970, 983, 984])
+        // None after it: the session's only one, else none.
+        #expect(search([link(970), Self.prompt("p"), Self.reply(Self.edit(Self.written))]).found[23]?.pullRequest?.number == 970)
+        let two = search([link(970), link(971), Self.prompt("p"), Self.reply(Self.edit(Self.written))]).found[23]
+        #expect(two != nil && two?.pullRequest == nil)
+    }
+
+    @Test func aFailedEditWroteNothingAndAFailedScriptCountsOnlyAlone() {
+        func result(failed: Bool) -> String {
+            Self.line(["type": "user", "uuid": UUID().uuidString, "message": ["role": "user", "content": [
+                ["type": "tool_result", "tool_use_id": "t", "content": failed ? "String to replace not found in file." : "ok", "is_error": failed]
+            ]]])
+        }
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written)), result(failed: true)]).found.isEmpty)
+        // It may have written before it threw.
+        let script = Self.call("REPL", ["code": "await edit('/repo/\(Self.path)', 'x', '\(Self.written)'); throw new Error('a test failed')"])
+        #expect(search([Self.prompt("p"), Self.reply(script, uuid: "s"), result(failed: true)]).found[23]?.messageID == "s")
+        let again = search([
+            Self.prompt("p"), Self.reply(script, uuid: "s"), result(failed: true),
+            Self.prompt("again"), Self.reply(Self.edit(Self.written), uuid: "e"), result(failed: false)
+        ])
+        #expect(again.found[23]?.messageID == "e")
+    }
+
+    @Test func aScriptsEditDoesNotWriteTheTextItKeepsOrReplaces() {
+        let keeps = "await edit('/repo/\(Self.path)', '\(Self.written)', '\(Self.written)\\n        return state')"
+        let removes = "await edit('/repo/\(Self.path)', [['\(Self.written)', '']])"
+        for code in [keeps, removes] {
+            #expect(search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]))]).found.isEmpty, "\(code)")
+        }
     }
 
     @Test func theSessionsTitlesAndPullRequestAreRead() {
@@ -169,10 +199,27 @@ struct LineMomentTests {
             Self.line(["type": "ai-title", "aiTitle": "Cloud token", "sessionId": "s"]),
             Self.line(["type": "pr-link", "prNumber": 970, "prUrl": "https://github.com/o/r/pull/970", "sessionId": "s"])
         ])
-        #expect(found.title == "Cloud token" && found.pullRequest?.number == 970)
+        #expect(found.title == "Cloud token" && found.pullRequests.first?.number == 970)
         var named = found
         named.consume(line: Data(Self.line(["type": "custom-title", "customTitle": "Cloud connect", "sessionId": "s"]).utf8))
-        #expect(named.title == "Cloud connect" && named.pullRequest?.url == "https://github.com/o/r/pull/970")
+        #expect(named.title == "Cloud connect" && named.pullRequests.first?.url == "https://github.com/o/r/pull/970")
+    }
+
+    @Test func aLongReadStopsOnceCancelled() throws {
+        let space = FileManager.default.temporaryDirectory.appendingPathComponent("moment-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: space, withIntermediateDirectories: true)
+        let transcript = space.appendingPathComponent("t.jsonl")
+        let filler = Self.line(["type": "progress", "data": String(repeating: "x", count: 1000)])
+        let lines = Array(repeating: filler, count: 1500) + [Self.prompt("p"), Self.reply(Self.edit(Self.written))]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: transcript)
+        let archive = ConversationArchive(spaceFolder: space)
+        let search = LineMomentSearch(targets: [.init(line: 23, text: Self.written, path: Self.path, before: nil)], roots: Self.roots)
+        #expect(archive.read(sessionID: UUID().uuidString, transcriptPath: transcript.path, into: search)?.found[23] != nil)
+        var asked = 0
+        #expect(archive.read(sessionID: UUID().uuidString, transcriptPath: transcript.path, into: search, isCancelled: {
+            asked += 1
+            return asked > 1
+        }) == nil)
     }
 
     @Test func aKeptCopyIsReadLikeItsTranscript() throws {
@@ -197,6 +244,7 @@ struct LineMomentTests {
             .init(line: 23, text: Self.written, path: Self.path, before: nil), .init(line: 30, text: later, path: Self.path, before: nil)
         ], roots: Self.roots)
         #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
+        #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search, isCancelled: { true }) == nil)
         // A damaged copy as old as its transcript: the transcript.
         let copy = space.appendingPathComponent("conversations/\(sessionID).jsonl.lzfse")
         let kept = try Data(contentsOf: copy)
