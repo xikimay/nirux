@@ -74,6 +74,11 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Lines the user added from the recap (`ClaudeSpaceSettings.Line`).
     var claudeAllow: [String] = []
     var claudeEnvironment: [String] = []
+    /// Space Settings › General, "Keep conversations" (`SpaceConversations`).
+    /// Nil: on; only false turns it off.
+    var keepsConversations: Bool?
+
+    var keepsConversationCopies: Bool { keepsConversations ?? true }
 
     /// Whether the space's Lead starts its tasks itself.
     var leadStartsTasksWithoutAsking: Bool { leadStartsTasks ?? true }
@@ -182,7 +187,8 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.dayPlan, .dayPlan, false),
             (\.claudeTrustsRepositories, .claudeTrustsRepositories, false),
             (\.claudeDeniesIrreversible, .claudeDeniesIrreversible, true),
-            (\.claudeSandbox, .claudeSandbox, true)
+            (\.claudeSandbox, .claudeSandbox, true),
+            (\.keepsConversations, .keepsConversations, false)
         ]
     }
 
@@ -297,6 +303,7 @@ extension SpaceDefaults: Codable {
         case leadFreshStart, tasksManageSpaces, dayPlan
         case claudeModelSplit, taskBudget, knowledgeBricks
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
+        case keepsConversations
     }
 
     private struct StoredVariable: Codable {
@@ -335,6 +342,7 @@ extension SpaceDefaults: Codable {
         claudeSandbox = (try? container.decodeIfPresent(Bool.self, forKey: .claudeSandbox)) ?? nil
         claudeAllow = ((try? container.decodeIfPresent([String].self, forKey: .claudeAllow)) ?? nil) ?? []
         claudeEnvironment = ((try? container.decodeIfPresent([String].self, forKey: .claudeEnvironment)) ?? nil) ?? []
+        keepsConversations = (try? container.decodeIfPresent(Bool.self, forKey: .keepsConversations)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -370,5 +378,6 @@ extension SpaceDefaults: Codable {
         try container.encodeIfPresent(claudeSandbox, forKey: .claudeSandbox)
         if !claudeAllow.isEmpty { try container.encode(claudeAllow, forKey: .claudeAllow) }
         if !claudeEnvironment.isEmpty { try container.encode(claudeEnvironment, forKey: .claudeEnvironment) }
+        try container.encodeIfPresent(keepsConversations, forKey: .keepsConversations)
     }
 }

@@ -329,6 +329,8 @@ final class NiruxShellView: NSView {
     lazy var settingsWindow: SettingsWindow = makeSettingsWindow()
     var setupScriptSheet: (panel: NSPanel, editor: SpaceFileEditorPane)?
     var spaceSettingsGitHub: [String: String] = [:]
+    /// What each space's kept conversations take, as last read for General.
+    var spaceSettingsConversations: [String: ConversationArchive.Usage] = [:]
     var newTaskPanel: NewTaskPanel?
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.

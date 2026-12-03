@@ -165,6 +165,19 @@ struct ConversationArchiveTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: archive.folder.path).isEmpty)
     }
 
+    @Test func theCopiesAreCountedAndAllGoAtOnce() throws {
+        let archive = ConversationArchive(spaceFolder: try spaceFolder())
+        #expect(archive.usage() == .init())
+        _ = archive.update([try transcript(in: archive.folder.deletingLastPathComponent(), modified: Self.now - 2 * 3600)], now: Self.now)
+        let copy = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let size = try #require(FileManager.default.attributesOfItem(atPath: copy.path)[.size] as? Int)
+        let leftover = archive.folder.appendingPathComponent(".5d0c2a52.jsonl.lzfse.1a2b3c4d.tmp")
+        try Data("cut".utf8).write(to: leftover)
+        #expect(archive.usage() == .init(copies: 1, bytes: Int64(size)))
+        #expect(archive.deleteAll() == 1)
+        #expect(!FileManager.default.fileExists(atPath: archive.folder.path))
+    }
+
     @Test func copiesPastTheRetentionAreDeleted() throws {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)

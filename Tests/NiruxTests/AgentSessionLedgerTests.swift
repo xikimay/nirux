@@ -442,6 +442,10 @@ final class AgentSessionLedgerTests: XCTestCase {
         }
         try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
         let retention = ConversationArchive.defaultRetention
+        let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space-1", stateDirectory: stateDirectory))
+        _ = try defaults.save(SpaceDefaults(keepsConversations: false)).get()
+        XCTAssertEqual(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied, [])
+        _ = try defaults.save(SpaceDefaults()).get()
         XCTAssertEqual(Set(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied ?? []), [moved, stayed])
 
         try observe(.stop, moved, at: 2000, in: "space-2")
@@ -454,8 +458,9 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
     }
 
-    /// Copies never outlive a `cleanupPeriodDays` under Claude's default;
-    /// values Claude rejects change nothing.
+    /// Copies never outlive a `cleanupPeriodDays` under Claude's default,
+    /// in a settings.json linked from elsewhere too; values Claude rejects
+    /// change nothing.
     func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
         let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
         let claude = (home as NSString).appendingPathComponent(".claude")
@@ -467,6 +472,11 @@ final class AgentSessionLedgerTests: XCTestCase {
             try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
             XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
         }
+        let dotfiles = (home as NSString).appendingPathComponent("dotfiles-settings.json")
+        try Data(#"{"cleanupPeriodDays": 7}"#.utf8).write(to: URL(fileURLWithPath: dotfiles))
+        try FileManager.default.removeItem(atPath: claude + "/settings.json")
+        try FileManager.default.createSymbolicLink(atPath: claude + "/settings.json", withDestinationPath: dotfiles)
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 7 * 86_400)
         try Data(#"{"cleanupPeriodDays": 3}"#.utf8).write(to: URL(fileURLWithPath: managed))
         XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 3 * 86_400)
     }
