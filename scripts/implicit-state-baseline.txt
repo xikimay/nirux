@@ -24,6 +24,7 @@
 @unchecked Sources/Nirux/Views/NiruxShellView+SpaceAnchors.swift 1
 Date() NiruxCore/Sources/NiruxCore/MissionDelivery.swift 2
 FileManager.default NiruxCore/Sources/NiruxCore/ClaudeUsage.swift 1
+FileManager.default NiruxCore/Sources/NiruxCore/ConversationArchive.swift 2
 FileManager.default NiruxCore/Sources/NiruxCore/KnowledgeDelivery.swift 1
 FileManager.default NiruxCore/Sources/NiruxCore/KnowledgeHook.swift 1
 FileManager.default NiruxCore/Sources/NiruxCore/KnowledgeStore.swift 4
