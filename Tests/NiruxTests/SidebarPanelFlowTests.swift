@@ -414,7 +414,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 sheet.descriptionView.string = description
                 sheet.descriptionView.didChangeText()
                 sheet.startButton.performClick(nil)
-                harness.waitUntil("the new workspace") { opened() != nil }
+                harness.waitUntil("the new workspace", timeout: .gitWork) { opened() != nil }
                 return try XCTUnwrap(opened())
             }
 

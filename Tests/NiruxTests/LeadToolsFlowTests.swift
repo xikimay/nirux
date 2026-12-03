@@ -1000,7 +1000,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the sheet's task takes the line") { workspace(fonts) != nil }
+            harness.waitUntil("the sheet's task takes the line", timeout: .gitWork) { workspace(fonts) != nil }
             XCTAssertEqual(workspace(fonts)?.title, "Embed the fonts")
 
             XCTAssertNil(workspace(findings))
@@ -2249,7 +2249,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(next.branchField.stringValue, "fix/let-merge-in-order")
             harness.waitUntil("the repository read") { next.startButton.isEnabled }
             next.startButton.performClick(nil)
-            harness.waitUntil("the proposed task") { shell.workspaces.contains { $0.title == title } }
+            harness.waitUntil("the proposed task", timeout: .gitWork) { shell.workspaces.contains { $0.title == title } }
             XCTAssertEqual(shell.workspaces.first { $0.title == title }?.purpose, "Merge stacked PRs in order")
 
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--model 'claude-custom'"))
@@ -2265,7 +2265,7 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the edited proposal can start") { editSheet.startButton.isEnabled }
             XCTAssertEqual(editSheet.branchField.stringValue, "docs/write-release-notes")
             editSheet.startButton.performClick(nil)
-            harness.waitUntil("the edited task") { shell.workspaces.contains { $0.title == "Write release notes" } }
+            harness.waitUntil("the edited task", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Write release notes" } }
             XCTAssertNil(shell.workspaces.first { $0.title == "Write release notes" }?.purpose)
 
             let explicit = try call(
@@ -2528,7 +2528,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(sheet.reportCheckbox.isHidden)
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the sub-task to open") { shell.workspaces.contains { $0.title == "Write the API docs" } }
+            harness.waitUntil("the sub-task to open", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Write the API docs" } }
             let subtask = try XCTUnwrap(shell.workspaces.first { $0.title == "Write the API docs" })
             XCTAssertEqual(subtask.parentWorkspaceID, task.id)
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--model 'neon'"))

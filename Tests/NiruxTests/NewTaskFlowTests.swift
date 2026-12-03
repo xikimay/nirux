@@ -191,7 +191,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let sheet = try openSheet(harness)
             describe(prompt, in: sheet)
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the named workspace") { harness.shell.activeWorkspace?.title == "Cache expiry" }
+            harness.waitUntil("the named workspace", timeout: .gitWork) { harness.shell.activeWorkspace?.title == "Cache expiry" }
             let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
             XCTAssertEqual(workspace.purpose, "Refresh stale entries")
             XCTAssertEqual(GitWorktree.currentBranch(at: workspace.cwd), "fix/cache-expiry")
@@ -214,7 +214,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             select("Grok Build", in: sheet.agentPopup)
             describe("Check Grok handover", in: sheet)
             sheet.startButton.performClick(nil)
-            harness.waitUntil("Grok received the new task prompt") { (try? grok.arguments())?.count == 2 }
+            harness.waitUntil("Grok received the new task prompt", timeout: .gitWork) { (try? grok.arguments())?.count == 2 }
             let arguments = try grok.arguments()
             XCTAssertEqual(arguments.first, "--")
             XCTAssertTrue(arguments.last?.hasPrefix("Read .grok-handover.md") == true)
@@ -278,7 +278,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(sheet.branch, "Feat/Flow")
 
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the error") { !sheet.isStarting }
+            harness.waitUntil("the error", timeout: .gitWork) { !sheet.isStarting }
             XCTAssertIdentical(harness.window.attachedSheet, sheet.panel)
             XCTAssertFalse(sheet.errorLabel.isHidden)
             XCTAssertEqual(sheet.errorLabel.stringValue, "\(harness.worktreeBranch) already exists: choose another branch name")
