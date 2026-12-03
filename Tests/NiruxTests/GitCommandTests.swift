@@ -161,12 +161,23 @@ final class GitCommandTests: XCTestCase {
         XCTAssertEqual(GitCommand.branchBaseRef(cwd: directory.path), featureTip, "another branch it tracks stays its base")
     }
 
-    func testBranchBaseRefIsNilWithoutUpstreamOrDefaultBranch() throws {
-        try git(["init", "-q", "-b", "trunk"])
+    /// A default branch named neither main nor master: known only once
+    /// origin/HEAD names it, as a clone records it.
+    func testBranchBaseRefFindsAnotherDefaultBranchThroughOriginHEAD() throws {
+        try git(["init", "-q", "-b", "develop"])
         try "base\n".write(to: directory.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
         try commit("file.txt", message: "base")
+        let forkPoint = try git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(["checkout", "-q", "-b", "feature"])
+        try "feature\n".write(to: directory.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try commit("file.txt", message: "feature")
 
         XCTAssertNil(GitCommand.branchBaseRef(cwd: directory.path))
+
+        try git(["remote", "add", "origin", "https://example.test/acme/app.git"])
+        try git(["update-ref", "refs/remotes/origin/develop", forkPoint])
+        try git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop"])
+        XCTAssertEqual(GitCommand.branchBaseRef(cwd: directory.path), forkPoint)
     }
 }
 
