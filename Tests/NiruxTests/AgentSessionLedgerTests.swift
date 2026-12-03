@@ -560,6 +560,58 @@ final class AgentSessionLedgerTests: XCTestCase {
         ))
     }
 
+    /// Asking a line's author forks the conversation where it wrote the
+    /// line, from Claude's transcript, else from Nirux's copy put back under
+    /// a Nirux-named folder for the run and removed after it.
+    func testAskingTheAuthorPutsAGoneConversationBackForTheRunOnly() throws {
+        let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        try BranchReviewRepositoryTestCase.git(["init", "-q"], at: repo, environment: ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1"])
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let restored = home + "/.claude/projects/" + LineAuthor.restoredFolderName
+        // Says whether the conversation was there to resume.
+        let claude = stateDirectory.appendingPathComponent("claude").path
+        try Data("""
+        #!/bin/sh
+        [ "$1" = --help ] && { echo "--restricted --permission-prompts --max-budget-usd"; exit 0; }
+        found=$(ls "$HOME"/.claude/projects/*/"$3".jsonl 2>/dev/null | wc -l | tr -d ' ')
+        case "$found" in 1) [ -f "\(restored)/$3.jsonl" ] && found=restored || found=claude ;; esac
+        printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.01}' "$found"
+        """.utf8).write(to: URL(fileURLWithPath: claude))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude)
+
+        let sessionID = UUID().uuidString.lowercased()
+        let transcript = stateDirectory.appendingPathComponent(sessionID + ".jsonl")
+        let usage = ["input_tokens": 10, "cache_read_input_tokens": 90_000]
+        let lines: [[String: Any]] = [
+            ["type": "user", "uuid": "p", "message": ["role": "user", "content": "Back off"]],
+            ["type": "assistant", "uuid": "w1", "message": ["role": "assistant", "model": "claude-haiku-5-5", "usage": usage, "content": []]]
+        ]
+        try lines.map { try JSONSerialization.data(withJSONObject: $0) + [0x0A] }.reduce(Data(), +).write(to: transcript)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: transcript.path)
+        let archive = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertEqual(archive.update([.init(sessionID: sessionID, path: transcript.path)], now: Date()).copied, [sessionID])
+        let question = LineAuthor.Question(
+            sessionID: sessionID, messageID: "w1", file: repo + "/Backoff.swift", line: 3, text: "let cap = 30.0", question: "Why 30?"
+        )
+        func ask() -> LineAuthor.Answer {
+            LineAuthor.ask(
+                question, spaceID: "space-1", stateDirectory: stateDirectory, cancellation: BoundedProcess.Cancellation(),
+                home: home, environment: ["HOME": home], locate: { .ready(.init(path: claude)) }
+            )
+        }
+
+        XCTAssertEqual(ask(), .answered("restored", costUSD: 0.01))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "removed after the run")
+        let kept = home + "/.claude/projects/-repo"
+        try FileManager.default.createDirectory(atPath: kept, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: transcript.path, toPath: kept + "/\(sessionID).jsonl")
+        XCTAssertEqual(ask(), .answered("claude", costUSD: 0.01), "Claude's own, never a second one")
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000)
+            .starts(with: ["-p", "--resume", sessionID, "--resume-session-at", "w1", "--fork-session", "--tools", "Read,Grep,Glob"]))
+        XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000).contains("claude-haiku-5-5[1m]"))
+    }
+
     // MARK: - Context from the workspace
 
     @MainActor

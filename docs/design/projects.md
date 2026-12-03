@@ -742,9 +742,10 @@ conversation. Nirux quotes, or shows nothing.
   (`| tee /tmp/hits`), never counts. A script with a write call (`edit(`,
   `write(`, `.write_text(`…) that spells the file's path whole, after a
   checkout's root or where a string starts (a quote, `./`, a template's
-  `}/`), counts too: it may write through a variable. A line of at least 12 characters, blanks and
-  backslashes ignored, is found where a file's new text has it as one of its
-  lines, or a command's text holds it whole: one of its lines, or code
+  `}/`), counts too: it may write through a variable. A line of at least 12
+  characters, blanks and backslashes ignored, is found where a file's new
+  text has it as one of its lines, or a command's text holds it whole: one of
+  its lines, or code
   between quotes, with or without `\n` escapes ending lines (a script's
   string, a heredoc's code). An edit counts when its new text holds the line
   and its old text didn't. A call more than a minute after the commit was
@@ -775,6 +776,25 @@ conversation. Nirux quotes, or shows nothing.
 - **Not traced:** lines under 12 characters, Codex sessions, subagent
   transcripts, sessions of other spaces, scripts that write without naming
   the file's path from the repository's top.
+- **Asking the author** (`LineAuthor`, `MomentContext`): the card's field
+  takes a question; nothing runs before the user confirms what it sends. The
+  confirmation names the account claude runs on and the context: the
+  moment's reply's input and cache tokens, read from the conversation. Then
+  `claude -p --resume <session> --resume-session-at <that reply>
+  --fork-session` in the repository's top, with the question on stdin: the
+  moment's model (`[1m]` past 200,000 tokens), `Read`, `Grep` and `Glob`
+  only, confined like Branch Review's Explain (no hooks, MCP, slash
+  commands, instruction files or saved session), `--max-budget-usd 3`, 6
+  minutes. The reply that wrote the line ends in that write, whose result
+  the fork never sees: the prompt says it went through, or the agent answers
+  that its write failed. One question at a time; Stop, or a question on
+  another card, ends the one running. The answer stays with its card until
+  the editor closes; nothing is saved.
+- **A conversation Claude deleted:** `--resume` only reads Claude's own
+  folder, so Nirux's copy is written to
+  `<config dir>/projects/-nirux-why-this-line/<session>.jsonl` (0600, its
+  folder 0700) for the run and removed with its folder after it; never while
+  Claude holds a transcript of that id, as two stop `--resume`.
 
 ### Resuming a session whose worktree is gone
 

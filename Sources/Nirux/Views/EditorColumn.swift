@@ -211,6 +211,8 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     private var lineCardsGeneration: [String: Int] = [:]
     /// Files whose cards are being read: one read at a time each.
     private var lineCardsReading: Set<String> = []
+    /// The question asked of a line's author, while it runs: one at a time.
+    private var lineAuthorAsk: BoundedProcess.Cancellation?
     nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
     /// An agent's writes reload a file often: its cards wait for a pause.
     static let lineCardsDelay: TimeInterval = 1
@@ -1370,6 +1372,60 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         }
     }
 
+    // MARK: - Ask the author (LineAuthor)
+
+    private static func lineAuthorQuestion(_ body: [String: Any]) -> LineAuthor.Question? {
+        guard let sessionID = body["sessionID"] as? String, let messageID = body["messageID"] as? String,
+              let file = body["path"] as? String, let line = body["line"] as? Int, let text = body["text"] as? String
+        else { return nil }
+        return LineAuthor.Question(
+            sessionID: sessionID, messageID: messageID, file: file, line: line, text: text, question: body["question"] as? String ?? ""
+        )
+    }
+
+    /// What asking sends, for the card to say before it asks.
+    private func prepareLineAuthor(_ question: LineAuthor.Question, key: String, spaceID: String, stateDirectory: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let preparation = LineAuthor.prepare(question, spaceID: spaceID, stateDirectory: stateDirectory)
+            Task { @MainActor [weak self] in
+                switch preparation {
+                case .ready(let cost):
+                    var payload: [String: Any] = ["phase": "cost", "account": cost.account, "billed": cost.isBilledPerCall]
+                    payload["tokens"] = cost.contextTokens
+                    payload["model"] = cost.model
+                    self?.sendLineAuthor(key: key, payload)
+                case .unavailable(let why):
+                    self?.sendLineAuthor(key: key, ["phase": "failed", "message": why])
+                }
+            }
+        }
+    }
+
+    private func askLineAuthor(_ question: LineAuthor.Question, key: String, spaceID: String, stateDirectory: URL) {
+        lineAuthorAsk?.cancel()
+        let cancellation = BoundedProcess.Cancellation()
+        lineAuthorAsk = cancellation
+        LineAuthor.queue.async {
+            let answer = LineAuthor.ask(question, spaceID: spaceID, stateDirectory: stateDirectory, cancellation: cancellation)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.lineAuthorAsk === cancellation { self.lineAuthorAsk = nil }
+                switch answer {
+                case .answered(let text, let cost):
+                    var payload: [String: Any] = ["phase": "answer", "text": text]
+                    payload["cost"] = cost
+                    self.sendLineAuthor(key: key, payload)
+                case .failed(let why): self.sendLineAuthor(key: key, ["phase": "failed", "message": why])
+                case .cancelled: self.sendLineAuthor(key: key, ["phase": "cancelled"])
+                }
+            }
+        }
+    }
+
+    private func sendLineAuthor(key: String, _ payload: [String: Any]) {
+        sendBridge(payload.merging(["type": "lineAuthor", "key": key]) { $1 })
+    }
+
     private func sendBridge(_ payload: [String: Any]) {
         guard let json = try? JSONSerialization.data(withJSONObject: payload) else { return }
         sendBridge(json: json)
@@ -1744,6 +1800,15 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             onSendSelectionShortcut?()
         case "escapeKey":
             onEscapeKey?()
+        case "lineAuthorCost", "lineAuthorAsk":
+            guard let key = body["key"] as? String, let source = lineCardsSource(), let question = Self.lineAuthorQuestion(body) else { return }
+            if type == "lineAuthorCost" {
+                prepareLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
+            } else {
+                askLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
+            }
+        case "lineAuthorStop":
+            lineAuthorAsk?.cancel()
         case "shownRangeMoved":
             guard let path = body["path"] as? String, let shown = shownRanges[path], shown.id == body["rangeID"] as? Int,
                   let start = body["start"] as? Int, let end = body["end"] as? Int, start <= end
