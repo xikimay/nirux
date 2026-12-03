@@ -1000,7 +1000,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let sheet = try XCTUnwrap(shell.newTaskPanel)
             harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the sheet's task takes the line") { workspace(fonts) != nil }
+            harness.waitUntil("the sheet's task takes the line", timeout: .gitWork) { workspace(fonts) != nil }
             XCTAssertEqual(workspace(fonts)?.title, "Embed the fonts")
 
             XCTAssertNil(workspace(findings))
@@ -1844,7 +1844,7 @@ final class LeadToolsFlowTests: XCTestCase {
                 sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.descriptionView))
                 harness.waitUntil("the repository's info") { sheet.info?.target != nil }
                 sheet.startButton.performClick(nil)
-                harness.waitUntil("the task to open") { shell.workspaces.contains { $0.title == description } }
+                harness.waitUntil("the task to open", timeout: .gitWork) { shell.workspaces.contains { $0.title == description } }
                 return try XCTUnwrap(shell.workspaces.first { $0.title == description })
             }
             let reporting = try start("Reports to the Lead", reporting: true)
@@ -1878,7 +1878,7 @@ final class LeadToolsFlowTests: XCTestCase {
                 named: "Later", anchors: [try XCTUnwrap(FolderIdentity.identify(third, timeout: 10)).anchor], select: false
             )
             joining.startButton.performClick(nil)
-            harness.waitUntil("the task to open") { shell.workspaces.contains { $0.title == "Taken meanwhile" } }
+            harness.waitUntil("the task to open", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Taken meanwhile" } }
             let taken = try XCTUnwrap(shell.workspaces.first { $0.title == "Taken meanwhile" })
             XCTAssertEqual(taken.profileID, later.id)
             XCTAssertNil(MissionStore.shared.missions.first { $0.childWorkspaceID == taken.id }, "Later has no Lead")
@@ -2041,7 +2041,7 @@ final class LeadToolsFlowTests: XCTestCase {
                     branch: branch, repoRoot: harness.repo, agent: nil, profileID: lead.space,
                     parentWorkspaceID: parent.id, parentAgentUUID: terminal ? parent.columns.first?.agentUUID : nil
                 )
-                harness.waitUntil("\(branch)'s workspace") { shell.workspaces.contains { $0.title == branch } }
+                harness.waitUntil("\(branch)'s workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == branch } }
                 return try XCTUnwrap(shell.workspaces.first { $0.title == branch })
             }
             // Opened after "main": the store lists it under its task.
@@ -2105,7 +2105,7 @@ final class LeadToolsFlowTests: XCTestCase {
 
             // The skill's title names the workspace.
             shell.createWorktreeWorkspace(branch: "feat/titled", title: "CSV export", repoRoot: harness.repo, agent: nil, profileID: lead.space)
-            harness.waitUntil("the titled workspace") { shell.workspaces.contains { $0.title == "CSV export" } }
+            harness.waitUntil("the titled workspace", timeout: .gitWork) { shell.workspaces.contains { $0.title == "CSV export" } }
         }
     }
 
@@ -2249,7 +2249,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(next.branchField.stringValue, "fix/let-merge-in-order")
             harness.waitUntil("the repository read") { next.startButton.isEnabled }
             next.startButton.performClick(nil)
-            harness.waitUntil("the proposed task") { shell.workspaces.contains { $0.title == title } }
+            harness.waitUntil("the proposed task", timeout: .gitWork) { shell.workspaces.contains { $0.title == title } }
             XCTAssertEqual(shell.workspaces.first { $0.title == title }?.purpose, "Merge stacked PRs in order")
 
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--model 'claude-custom'"))
@@ -2265,7 +2265,7 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the edited proposal can start") { editSheet.startButton.isEnabled }
             XCTAssertEqual(editSheet.branchField.stringValue, "docs/write-release-notes")
             editSheet.startButton.performClick(nil)
-            harness.waitUntil("the edited task") { shell.workspaces.contains { $0.title == "Write release notes" } }
+            harness.waitUntil("the edited task", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Write release notes" } }
             XCTAssertNil(shell.workspaces.first { $0.title == "Write release notes" }?.purpose)
 
             let explicit = try call(
@@ -2279,7 +2279,9 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the explicitly named branch can start") { explicitSheet.startButton.isEnabled }
             XCTAssertEqual(explicitSheet.branchField.stringValue, "docs/handbook")
             explicitSheet.startButton.performClick(nil)
-            harness.waitUntil("the task on its explicit branch") { shell.workspaces.contains { $0.title == "Document the parser" } }
+            harness.waitUntil("the task on its explicit branch", timeout: .gitWork) {
+                shell.workspaces.contains { $0.title == "Document the parser" }
+            }
         }
     }
 
@@ -2299,7 +2301,7 @@ final class LeadToolsFlowTests: XCTestCase {
             )
             harness.shell.handleLeadRequest(request) { text, isError in answers[index] = (text, isError) }
         }
-        harness.waitUntil("the answers to \(tool)") { answers.count == argumentsList.count }
+        harness.waitUntil("the answers to \(tool)", timeout: .gitWork) { answers.count == argumentsList.count }
         return argumentsList.indices.compactMap { answers[$0] }
     }
 
@@ -2526,7 +2528,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(sheet.reportCheckbox.isHidden)
             harness.waitUntil("the repository's info") { sheet.info?.target != nil }
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the sub-task to open") { shell.workspaces.contains { $0.title == "Write the API docs" } }
+            harness.waitUntil("the sub-task to open", timeout: .gitWork) { shell.workspaces.contains { $0.title == "Write the API docs" } }
             let subtask = try XCTUnwrap(shell.workspaces.first { $0.title == "Write the API docs" })
             XCTAssertEqual(subtask.parentWorkspaceID, task.id)
             XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--model 'neon'"))
@@ -2833,7 +2835,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let (filter, _) = try startTask("Add a date filter", lead: lead, in: harness)
             XCTAssertFalse(try call(LeadTools.tell, ["task": "Add a date filter", "message": "after 7", "after": "Merged work"],
                                     lead: lead, in: harness).isError)
-            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead, timeout: 180)
+            let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Merged work"], lead: lead)
             XCTAssertFalse(closed.isError, closed.text)
             XCTAssertEqual(instructions(to: filter), ["after 7"])
             XCTAssertTrue(filter.mergeWaits.isEmpty)
@@ -2856,7 +2858,7 @@ final class LeadToolsFlowTests: XCTestCase {
             shell.addWorkspace(title: "Reused work", cwd: reused, profileID: lead.space)
             XCTAssertFalse(try call(LeadTools.tell, ["task": "Add a date filter", "message": "after reuse", "after": "Reused work"],
                                     lead: lead, in: harness).isError)
-            XCTAssertFalse(try harness.callLeadTool(LeadTools.closeTask, ["task": "Reused work"], lead: lead, timeout: 180).isError)
+            XCTAssertFalse(try harness.callLeadTool(LeadTools.closeTask, ["task": "Reused work"], lead: lead).isError)
             XCTAssertTrue(filter.mergeWaits.isEmpty)
             XCTAssertEqual(notice(), "[Nirux Mission] “Reused work” closed without a merged pull request: your message for "
                 + "“Add a date filter” wasn't typed. It said: “after reuse”")

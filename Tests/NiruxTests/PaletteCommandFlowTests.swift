@@ -902,7 +902,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // One an agent asked for: created off the main thread, then
             // opened with an agent (the launch double).
             shell.createWorktreeWorkspace(branch: "feat/new-flow", repoRoot: harness.repo)
-            harness.waitUntil("the new worktree's workspace") {
+            harness.waitUntil("the new worktree's workspace", timeout: .gitWork) {
                 shell.workspaces.contains { $0.title == "feat/new-flow" }
             }
             let created = try XCTUnwrap(shell.workspaces.first { $0.title == "feat/new-flow" })
@@ -958,7 +958,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             )
 
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the task's workspace") {
+            harness.waitUntil("the task's workspace", timeout: .gitWork) {
                 shell.workspaces.contains { $0.title == "Sidebar flickers on resize" }
             }
             XCTAssertNil(shell.newTaskPanel)
