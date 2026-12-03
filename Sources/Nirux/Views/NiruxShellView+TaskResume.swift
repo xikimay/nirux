@@ -67,7 +67,7 @@ extension NiruxShellView {
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         let current = column.runningOrDeferredAgent(snapshot: snapshot)
         if let refusal = Self.taskSwitchRefusal(
-            current: current, choice: choice.agent, awaitingResume: column.isAwaitingResume, freshStart: freshStart
+            current: current, choice: choice.agent, awaitingResume: column.isAwaitingResume, freshStart: freshStart, readOnly: task.readOnly
         ) {
             return answer(refusal, true)
         }
@@ -157,9 +157,11 @@ extension NiruxShellView {
         }
     }
 
-    /// Why a task's worker can't switch to `choice`: it runs that CLI
-    /// already, unless it waits for its resume or starts afresh.
-    static func taskSwitchRefusal(current: CodingAgent?, choice: CodingAgent, awaitingResume: Bool, freshStart: Bool) -> String? {
+    /// Why a task's worker can't switch to `choice`: a read-only task's CLI
+    /// needs a read-only mode; it runs that CLI already, unless it waits for
+    /// its resume or starts afresh.
+    static func taskSwitchRefusal(current: CodingAgent?, choice: CodingAgent, awaitingResume: Bool, freshStart: Bool, readOnly: Bool = false) -> String? {
+        if readOnly, !readOnlyAgents.contains(choice) { return "This task only reads, and \(choice.rawValue) has no read-only mode. Choose another CLI." }
         guard current == choice, !awaitingResume, !freshStart else { return nil }
         return "This task already runs \(choice.rawValue). Choose another CLI."
     }

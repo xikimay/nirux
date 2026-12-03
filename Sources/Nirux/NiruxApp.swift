@@ -245,6 +245,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         shellView.wireCatchUp()
         shellView.startDailyPassWatch()
         shellView.startKnowledgeWatch()
+        shellView.startConversationArchive()
         shellView.followSystemForSidebarStaleLog()
         // Message ids, kinds, reasons and counts: public.
         shellView.sideEffects.logMissionWait = { MissionWaitLog.logger.notice("\($0, privacy: .public)") }
@@ -395,6 +396,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     // MARK: - NSMenuItemValidation
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let action = menuItem.action, Self.teamActions.contains(action), !activeSpaceHasTeam { return false }
         if menuItem.action == #selector(resumeAllAgents(_:)) {
             return (shell?.deferredAgentCount ?? 0) > 0
         }

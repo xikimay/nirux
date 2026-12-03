@@ -105,6 +105,8 @@ final class NiruxShellView: NSView {
     var whatsNewCard: WhatsNewCardView?
     /// The offer of Sonnet reading turn ends, while it shows.
     var turnReadingOfferCard: WhatsNewCardView?
+    /// No offer is due in the saved settings: none comes back.
+    var turnReadingOfferIsOver = false
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
@@ -280,6 +282,7 @@ final class NiruxShellView: NSView {
     var dailyPassWokeAt: TimeInterval = 0
     var dailyPassTimer: Timer?
     var knowledgeTimer: Timer?
+    var conversationArchiveTimer: Timer?
     /// Spaces whose bricks are being rechecked.
     var knowledgeChecks: Set<String> = []
     var dailyPassWakeObservers: [NSObjectProtocol] = []
@@ -316,6 +319,7 @@ final class NiruxShellView: NSView {
     /// Counts "Space Memory…" requests: only the latest one's read shows.
     var projectMemoryRequest = 0
     var worktreeCleanupPanel: WorktreeCleanupPanel?
+    var conversationImportPanel: ConversationImportPanel?
     /// Worktrees a "Clean Up Worktree…" is checking or confirming, so a
     /// second click doesn't start another. Their cards say so.
     var worktreeCleanupsInFlight: Set<String> = [] {
@@ -345,6 +349,8 @@ final class NiruxShellView: NSView {
     lazy var settingsWindow: SettingsWindow = makeSettingsWindow()
     var setupScriptSheet: (panel: NSPanel, editor: SpaceFileEditorPane)?
     var spaceSettingsGitHub: [String: String] = [:]
+    /// What each space's kept conversations take, as last read for General.
+    var spaceSettingsConversations: [String: ConversationArchive.Usage] = [:]
     var newTaskPanel: NewTaskPanel?
     /// ⌘N sheets closed while their task starts, set aside for a new one:
     /// each comes back if its start fails.
@@ -472,6 +478,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onWorkspaceAction = { [weak self] action, index in self?.handleWorkspaceSidebarAction(action, workspaceIndex: index) }
         sidebar.worktreeCleanupOffer = { [weak self] index in self?.worktreeCleanupOffer(workspaceIndex: index) }
+        sidebar.offersLocalMerge = { [weak self] index in self?.localMergeGitDirectory(workspaceIndex: index) != nil }
         sidebar.workspaceIndexForID = { [weak self] id in self?.workspaces.firstIndex { $0.id == id && !$0.isClosing } }
         sidebar.workspaceIDForIndex = { [weak self] index in self?.workspaces[safe: index].flatMap { $0.isClosing ? nil : $0.id } }
         sidebar.columnIndexForID = { [weak self] workspaceID, columnID in

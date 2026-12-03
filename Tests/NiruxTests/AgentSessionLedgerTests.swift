@@ -412,6 +412,189 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(reloaded.pullRequestURLs(workspaceID: "ws-2").isEmpty)
     }
 
+    // MARK: - Conversations kept
+
+    /// SpaceConversations: the prompted Claude sessions of each space's file
+    /// are copied, one that moved with its workspace in the space it was
+    /// last active in.
+    @MainActor
+    func testConversationsAreCopiedForPromptedSessionsInTheSpaceLastActiveIn() throws {
+        let claude = stateDirectory.appendingPathComponent("claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        let ledger = makeLedger()
+        let (moved, unprompted, stayed) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        @MainActor
+        func observe(_ event: AgentHookEvent.Name, _ session: String, at timestamp: TimeInterval, in space: String) throws {
+            let path = claude.appendingPathComponent(session + ".jsonl")
+            if !FileManager.default.fileExists(atPath: path.path) {
+                try Data(#"{"parentUuid":null,"uuid":"u1","type":"user","message":{"role":"user","content":"hi"}}"#.utf8 + [0x0A]).write(to: path)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: path.path)
+            }
+            ledger.record(AgentSessionObservation(
+                agent: .claude, sessionID: session, event: event, source: "startup", timestamp: timestamp,
+                agentProcess: process, name: nil, cwd: "/repo", transcriptPath: path.path, checkout: nil, pullRequest: nil,
+                workspaceID: "ws-" + session, workspaceTitle: "feat/x", agentUUID: "column-" + session, columnIndex: 0
+            ), spaceID: space)
+        }
+        for session in [moved, stayed] {
+            try observe(.sessionStart, session, at: 1000, in: "space-1")
+            try observe(.userPromptSubmit, session, at: 1001, in: "space-1")
+        }
+        try observe(.sessionStart, unprompted, at: 1000, in: "space-1")
+        let retention = ConversationArchive.defaultRetention
+        let defaults = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space-1", stateDirectory: stateDirectory))
+        _ = try defaults.save(SpaceDefaults(keepsConversations: false)).get()
+        XCTAssertEqual(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied, [])
+        _ = try defaults.save(SpaceDefaults()).get()
+        XCTAssertEqual(Set(SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())["space-1"]?.copied ?? []), [moved, stayed])
+
+        try observe(.stop, moved, at: 2000, in: "space-2")
+        let passes = SpaceConversations.keep(stateDirectory: stateDirectory, retention: retention, now: Date())
+
+        XCTAssertEqual(passes["space-2"]?.copied, [moved])
+        XCTAssertEqual(passes["space-1"]?.deleted, 1)
+        let former = try XCTUnwrap(SpaceConversations.archive(spaceID: "space-1", stateDirectory: stateDirectory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: moved)).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(former.copyURL(sessionID: stayed)).path))
+    }
+
+    /// Copies never outlive a `cleanupPeriodDays` under Claude's default,
+    /// in a settings.json linked from elsewhere too; values Claude rejects
+    /// change nothing.
+    func testConversationsAreKeptNoLongerThanClaudesCleanupPeriod() throws {
+        let home = stateDirectory.appendingPathComponent("home", isDirectory: true).path
+        let claude = (home as NSString).appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(atPath: claude, withIntermediateDirectories: true)
+        let managed = (home as NSString).appendingPathComponent("managed-settings.json")
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), ConversationArchive.defaultRetention)
+        let year = ConversationArchive.defaultRetention
+        for (days, retention) in [("7", 7 * 86_400.0), ("0", year), ("false", year), ("2.5", year), ("90", year)] {
+            try Data(#"{"cleanupPeriodDays": \#(days)}"#.utf8).write(to: URL(fileURLWithPath: claude + "/settings.json"))
+            XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), retention)
+        }
+        let dotfiles = (home as NSString).appendingPathComponent("dotfiles-settings.json")
+        try Data(#"{"cleanupPeriodDays": 7}"#.utf8).write(to: URL(fileURLWithPath: dotfiles))
+        try FileManager.default.removeItem(atPath: claude + "/settings.json")
+        try FileManager.default.createSymbolicLink(atPath: claude + "/settings.json", withDestinationPath: dotfiles)
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 7 * 86_400)
+        try Data(#"{"cleanupPeriodDays": 3}"#.utf8).write(to: URL(fileURLWithPath: managed))
+        XCTAssertEqual(SpaceConversations.retention(home: home, environment: [:], managedSettings: managed), 3 * 86_400)
+    }
+
+    // MARK: - Why This Line
+
+    /// A line's card: the session of its repository whose edit wrote it
+    /// before its commit was first made, not one whose command only held it
+    /// nor one that wrote it again before an amend, with the words said just
+    /// before; a line not committed yet, from a recent session of its
+    /// checkout.
+    @MainActor
+    func testALineCardNamesTheSessionWhoseEditWroteIt() throws {
+        let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        let (committed, pending) = (#"let token = Keychain.read(service: "nirux")"#, "let cached = TokenCache(token: token)")
+        let (expiry, aside) = ("let expiry = cached.expiry ?? .distantPast", "TokenCache.shared.store(cached)")
+        let file = repo + "/Token.swift"
+        try Data("import Foundation\n\(committed)\n".utf8).write(to: URL(fileURLWithPath: file))
+        let start: TimeInterval = 1_795_000_000
+        // Amended later: written at 50, made again at 900.
+        let (authored, amended) = ("@\(Int(start) + 50) +0000", "@\(Int(start) + 900) +0000")
+        let environment = ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_DATE": authored, "GIT_COMMITTER_DATE": amended]
+        for arguments in [["init", "-q", "-b", "main"], ["add", "Token.swift"], ["commit", "-q", "-m", "Read the token (#42)"]] {
+            try BranchReviewRepositoryTestCase.git(arguments, at: repo, environment: environment)
+        }
+        try Data("import Foundation\n\(committed)\n\(pending)\n\(expiry)\n\(aside)\n".utf8).write(to: URL(fileURLWithPath: file))
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func reply(_ uuid: String, at offset: TimeInterval, _ block: [String: Any]) -> [String: Any] {
+            ["type": "assistant", "uuid": uuid, "timestamp": formatter.string(from: Date(timeIntervalSince1970: start + offset)),
+             "message": ["role": "assistant", "content": [block]]]
+        }
+        func edit(_ old: String, _ new: String) -> [String: Any] {
+            ["type": "tool_use", "id": "t", "name": "Edit", "input": ["file_path": file, "old_string": old, "new_string": old + "\n" + new]]
+        }
+        let prompt: [String: Any] = ["type": "user", "uuid": "p", "message": ["role": "user", "content": "Read the token"]]
+        let (writer, reader) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        let conversations: [String: [[String: Any]]] = [
+            writer: [
+                prompt, reply("words", at: 9, ["type": "text", "text": "Reading the token from the Keychain."]),
+                reply("w1", at: 10, edit("import Foundation", committed)),
+                prompt, reply("later", at: 700, ["type": "text", "text": "Caching it."]),
+                reply("w2", at: 701, edit(committed, pending + "\n" + expiry))
+            ],
+            reader: [
+                prompt,
+                reply("r1", at: 20, ["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": "grep -n -F '\(committed)' Token.swift"]]),
+                prompt, reply("r2", at: 500, edit("import Foundation", committed)),
+                prompt, reply("aside", at: 589, ["type": "text", "text": "Storing it."]), reply("r3", at: 590, edit(committed, aside))
+            ]
+        ]
+        let ledger = makeLedger()
+        for (session, end) in [(writer, 800.0), (reader, 600.0)] {
+            let transcript = stateDirectory.appendingPathComponent(session + ".jsonl")
+            try conversations[session, default: []].map { try JSONSerialization.data(withJSONObject: $0) + [0x0A] }
+                .reduce(Data(), +).write(to: transcript)
+            for (event, offset) in [(AgentHookEvent.Name.sessionStart, 0.0), (.userPromptSubmit, 1), (.sessionEnd, end)] {
+                ledger.record(AgentSessionObservation(
+                    agent: .claude, sessionID: session, event: event, source: "startup", timestamp: start + offset,
+                    agentProcess: process, name: nil, cwd: repo, transcriptPath: transcript.path,
+                    checkout: .init(branch: "main", worktreeRoot: repo, mainCheckout: repo, repository: "github.com/o/r", head: nil),
+                    pullRequest: nil, workspaceID: "ws-" + session, workspaceTitle: session == writer ? "Token" : "Reader",
+                    agentUUID: "column-" + session, columnIndex: 0
+                ), spaceID: "space-1")
+            }
+        }
+
+        let now = Date(timeIntervalSince1970: start + 3600)
+        func cards(_ text: String) -> WhyThisLine.Cards {
+            WhyThisLine.cards(
+                file: file, text: text, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+            )
+        }
+
+        // No conversation is read for the marks.
+        XCTAssertEqual(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        )?.map(\.line), [1, 2, 3, 4, 5])
+        // The reader edited it too, after the commit was first made.
+        XCTAssertEqual(cards(committed), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Token", time: start + 10, quote: "Reading the token from the Keychain.", quoteIsThinking: false,
+                pullRequest: 42, pullRequestURL: "https://github.com/o/r/pull/42", sessionID: writer, messageID: "w1"
+            )],
+            lines: [.init(line: 2, text: committed, moment: 0, turns: 1)]
+        ))
+        XCTAssertEqual(cards(pending), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Token", time: start + 701, quote: "Caching it.", quoteIsThinking: false,
+                pullRequest: nil, pullRequestURL: nil, sessionID: writer, messageID: "w2"
+            )],
+            lines: [.init(line: 3, text: pending, moment: 0, turns: 1), .init(line: 4, text: expiry, moment: 0, turns: 1)]
+        ))
+        // Not committed yet: the writer wrote more of those lines, the reader
+        // wrote this one.
+        XCTAssertEqual(cards(aside), WhyThisLine.Cards(
+            moments: [.init(
+                task: "Reader", time: start + 590, quote: "Storing it.", quoteIsThinking: false,
+                pullRequest: nil, pullRequestURL: nil, sessionID: reader, messageID: "r3"
+            )],
+            lines: [.init(line: 5, text: aside, moment: 0, turns: 1)]
+        ))
+        let cancelled = BoundedProcess.Cancellation()
+        cancelled.cancel()
+        XCTAssertEqual(WhyThisLine.cards(
+            file: file, text: committed, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: cancelled
+        ), WhyThisLine.Cards())
+        // A blame that fails isn't a file without marks.
+        let head = try BranchReviewRepositoryTestCase.git(["rev-parse", "HEAD"], at: repo, environment: environment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.removeItem(atPath: repo + "/.git/objects/\(head.prefix(2))/\(head.dropFirst(2))")
+        XCTAssertNil(WhyThisLine.marks(
+            file: file, spaceID: "space-1", stateDirectory: stateDirectory, now: now, cancellation: BoundedProcess.Cancellation()
+        ))
+    }
+
     // MARK: - Context from the workspace
 
     @MainActor

@@ -335,11 +335,11 @@ final class WaitingTaskFlowTests: XCTestCase {
             let occupied = harness.repo + ".feat-update-schema"
             try FileManager.default.createDirectory(atPath: occupied, withIntermediateDirectories: true)
             column.startButton.performClick(nil)
-            harness.waitUntil("the occupied worktree path", timeout: 30) { task.waitingStart?.failure?.contains(occupied) == true }
+            harness.waitUntil("the occupied worktree path", timeout: .gitWork) { task.waitingStart?.failure?.contains(occupied) == true }
             XCTAssertEqual(harness.agentLaunches.count, launches)
             try FileManager.default.removeItem(atPath: occupied)
             column.startButton.performClick(nil)
-            harness.waitUntil("Start Now makes its worktree", timeout: 30) { !task.isWaitingTask }
+            harness.waitUntil("Start Now makes its worktree", timeout: .gitWork) { !task.isWaitingTask }
             XCTAssertEqual(harness.agentLaunches.count, launches + 1)
             XCTAssertEqual(downstream.waitingStart?.awaited.workspaceID, task.id)
             XCTAssertFalse(try harness.callLeadTool(LeadTools.closeTask, ["task": downstream.title], lead: lead).isError)
