@@ -180,6 +180,9 @@ final class NiruxShellView: NSView {
         // The screen is one page; the command bar comes back with the app.
         didSet { commandBarToolbar?.bar.isHidden = firstRunHello != nil }
     }
+    /// The terminals Getting Started's Installs run in, by installer, until
+    /// their agent starts.
+    let installTerminals = NSMapTable<NSString, ColumnState>.strongToWeakObjects()
 
     /// How long a dialog may wait on the user before its agent reads as
     /// stuck (Settings); nil turns the check off.
