@@ -536,7 +536,7 @@ final class WorkspaceStore {
         return profiles.first { profileIDs.contains($0.id) }?.id ?? workspaces.first?.profileID
     }
 
-    private func uniqueProfileName(_ base: String, excluding excludedID: String? = nil) -> String {
+    func uniqueProfileName(_ base: String, excluding excludedID: String? = nil) -> String {
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = trimmed.isEmpty ? "space" : trimmed
         let existing = Set(profiles.compactMap { profile in

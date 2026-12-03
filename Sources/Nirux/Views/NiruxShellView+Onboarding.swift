@@ -23,10 +23,12 @@ extension NiruxShellView {
     /// Every step as it is on disk now.
     func currentOnboardingChecklist() -> OnboardingChecklist {
         let home = sideEffects.homeDirectory()
+        var hooks = AgentHookInstaller.status(home: URL(fileURLWithPath: home))
+        hooks.waitsForFirstAgent = permissionsOnDemand?.hooksWait == true
         return OnboardingChecklist(
             agents: AgentCLILocator.locate(home: home),
             skills: AgentSkillsInstaller.status(of: Self.agentSkills, home: home),
-            hooks: AgentHookInstaller.status(home: URL(fileURLWithPath: home)),
+            hooks: hooks,
             tools: InstallTools.locate(home: home)
         )
     }

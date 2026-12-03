@@ -154,6 +154,13 @@ extension OnboardingChecklist {
     var hooksRow: OnboardingChecklistRow {
         let files = "~/.claude/settings.json and ~/.codex/config.toml"
         let learnMore = OnboardingChecklistRow.Control.link("How status hooks work ↗", Self.hooksDocumentationURL)
+        if !hooks.anyInstalled, hooks.installsHooks, hooks.waitsForFirstAgent {
+            return OnboardingChecklistRow(
+                mark: .off, title: "Status hooks come with your first agent",
+                detail: "When Nirux starts its first agent, it adds entries to \(files) so each column shows exact agent status.",
+                controls: [learnMore]
+            )
+        }
         guard hooks.anyInstalled else {
             return OnboardingChecklistRow(
                 mark: .off,

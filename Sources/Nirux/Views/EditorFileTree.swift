@@ -505,6 +505,15 @@ final class EditorFileTree: NSView {
         NSLog("[EditorFileTree] %@%@", message, error.map { ": \($0.localizedDescription)" } ?? "")
     }
 
+    /// What a task's "See changes" shows, paths relative to the top of
+    /// `cwd`'s checkout: the Full Branch Diff's files, else (no base
+    /// branch) the uncommitted ones.
+    nonisolated static func taskChanges(cwd: String) -> (paths: [String], mode: EditorDiffMode) {
+        let uncommitted = loadGitChanges(cwd: cwd)
+        let branch = loadBranchChanges(cwd: cwd, worktreeChanges: uncommitted)
+        return branch.isEmpty ? (uncommitted.map(\.relativePath), .head) : (branch.map(\.relativePath), .branch)
+    }
+
     private nonisolated static func loadGitChanges(cwd: String) -> [GitChange] {
         guard let output = GitCommand.output(["status", "--porcelain", "--untracked-files=all"], cwd: cwd) else {
             return []

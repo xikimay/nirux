@@ -24,7 +24,7 @@ final class OnboardingChecklistTests: XCTestCase {
     private func checklist(
         claude: Bool = true, codex: Bool = false, agy: Bool = false,
         skills: AgentSkillsStatus = .installed,
-        hooksClaude: Bool = true, hooksCodex: Bool = true, installsHooks: Bool = true,
+        hooksClaude: Bool = true, hooksCodex: Bool = true, installsHooks: Bool = true, hooksWait: Bool = false,
         tools: InstallTools = InstallTools()
     ) -> OnboardingChecklist {
         OnboardingChecklist(
@@ -34,7 +34,7 @@ final class OnboardingChecklistTests: XCTestCase {
                 agyPath: agy ? "/Users/me/.local/bin/agy" : nil
             ),
             skills: skills,
-            hooks: AgentHooksStatus(claude: hooksClaude, codex: hooksCodex, installsHooks: installsHooks),
+            hooks: AgentHooksStatus(claude: hooksClaude, codex: hooksCodex, installsHooks: installsHooks, waitsForFirstAgent: hooksWait),
             tools: tools
         )
     }
@@ -242,6 +242,14 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(devBuild.title, "Status hooks off in this build")
         XCTAssertTrue(devBuild.detail?.contains("NIRUX_SKIP_HOOK_INSTALL") == true)
         XCTAssertEqual(devBuild.controls, [learnMore])
+
+        let waiting = checklist(hooksClaude: false, hooksCodex: false, hooksWait: true).hooksRow
+        XCTAssertEqual(waiting.mark, .off)
+        XCTAssertEqual(waiting.title, "Status hooks come with your first agent")
+        XCTAssertTrue(waiting.detail?.contains("~/.claude/settings.json") == true)
+        XCTAssertEqual(checklist(hooksClaude: false, hooksCodex: false, installsHooks: false, hooksWait: true).hooksRow.title,
+                       "Status hooks off in this build")
+        XCTAssertEqual(checklist(hooksWait: true).hooksRow.title, "Status hooks installed", "already there from before")
     }
 
     func testShortcutsUseAppVocabulary() {
