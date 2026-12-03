@@ -276,6 +276,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             drainSelectionRequests()
             drainSaveRequests()
             drainUnsavedRequests()
+            lineAuthorAsk?.cancel()
             webView.configuration.userContentController
                 .removeScriptMessageHandler(forName: "nirux")
         }
@@ -1801,7 +1802,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         case "escapeKey":
             onEscapeKey?()
         case "lineAuthorCost", "lineAuthorAsk":
-            guard let key = body["key"] as? String, let source = lineCardsSource(), let question = Self.lineAuthorQuestion(body) else { return }
+            guard let key = body["key"] as? String, let source = lineCardsSource(), let question = Self.lineAuthorQuestion(body),
+                  openPaths.contains(question.file)
+            else { return }
             if type == "lineAuthorCost" {
                 prepareLineAuthor(question, key: key, spaceID: source.spaceID, stateDirectory: source.stateDirectory)
             } else {

@@ -665,12 +665,13 @@ Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
 and with it the why behind the code it wrote. Nirux keeps its own copy of each
 Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
 so a line can still be traced to the words that came with it a year later
-(see "Why This Line?" below). Restoring a copy for `claude --resume` is not
-built yet.
+(see "Why This Line?" below), and asked about: a copy is put back for
+`claude --resume` for one run (see "A conversation Claude deleted" there).
 
 - **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
   LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
-  renamed. Nothing leaves the Mac, and Nirux never writes to `~/.claude` for it.
+  renamed. Nothing leaves the Mac; Nirux writes to `~/.claude` only for that
+  run.
 - **What a copy holds:** what `claude --resume` reads. Every line with a
   `uuid` (prompts, replies, tool calls and results, attachments: the
   conversation's chain), without `toolUseResult`, which repeats the tool
@@ -784,17 +785,24 @@ conversation. Nirux quotes, or shows nothing.
   --fork-session` in the repository's top, with the question on stdin: the
   moment's model (`[1m]` past 200,000 tokens), `Read`, `Grep` and `Glob`
   only, confined like Branch Review's Explain (no hooks, MCP, slash
-  commands, instruction files or saved session), `--max-budget-usd 3`, 6
-  minutes. The reply that wrote the line ends in that write, whose result
-  the fork never sees: the prompt says it went through, or the agent answers
-  that its write failed. One question at a time; Stop, or a question on
-  another card, ends the one running. The answer stays with its card until
-  the editor closes; nothing is saved.
+  commands, instruction files or saved session), 6 minutes, and
+  `--max-budget-usd 3`, checked between requests: the first, the whole
+  conversation, can pass it. The reply that wrote the line ends in that
+  write, whose result the fork never sees: the prompt says it went through,
+  or the agent answers that its write failed. One run at a time in the app:
+  Stop, another question in the same editor or closing it ends the one
+  running; another editor's waits for it. Each card keeps its question,
+  answer and unsent text until the editor closes, through a reload; Cancel
+  puts back what was there. Nothing is saved. claude's verbose output (on
+  in the user's settings) is read too.
 - **A conversation Claude deleted:** `--resume` only reads Claude's own
   folder, so Nirux's copy is written to
   `<config dir>/projects/-nirux-why-this-line/<session>.jsonl` (0600, its
-  folder 0700) for the run and removed with its folder after it; never while
-  Claude holds a transcript of that id, as two stop `--resume`.
+  folder 0700) for the run and removed with its folder after it, or before
+  the next run when Nirux quit during one; never while Claude holds a
+  transcript of that id, as two stop `--resume`. A session run under
+  another `CLAUDE_CONFIG_DIR` than Nirux's can be asked about once Nirux
+  has kept its copy.
 
 ### Resuming a session whose worktree is gone
 

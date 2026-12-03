@@ -601,6 +601,9 @@ final class AgentSessionLedgerTests: XCTestCase {
             )
         }
 
+        // What a run cut by a quit left.
+        try FileManager.default.createDirectory(atPath: restored, withIntermediateDirectories: true)
+        try Data("left".utf8).write(to: URL(fileURLWithPath: restored + "/\(sessionID).jsonl"))
         XCTAssertEqual(ask(), .answered("restored", costUSD: 0.01))
         XCTAssertFalse(FileManager.default.fileExists(atPath: restored), "removed after the run")
         let kept = home + "/.claude/projects/-repo"
@@ -610,6 +613,8 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000)
             .starts(with: ["-p", "--resume", sessionID, "--resume-session-at", "w1", "--fork-session", "--tools", "Read,Grep,Glob"]))
         XCTAssertTrue(LineAuthor.arguments(question, model: "claude-haiku-5-5", contextTokens: 250_000).contains("claude-haiku-5-5[1m]"))
+        let verbose = #"[{"type":"system"},{"type":"result","subtype":"success","is_error":false,"result":"Because.","total_cost_usd":0.5}]"#
+        XCTAssertEqual(LineAuthor.answer(output: Data(verbose.utf8), error: Data()), .answered("Because.", costUSD: 0.5))
     }
 
     // MARK: - Context from the workspace

@@ -78,16 +78,14 @@ enum LineAuthor {
         else { return .failed("Nirux no longer has this conversation, or the file’s repository.") }
         guard case .ready(let cli) = locate() else { return .failed("Nirux couldn’t find claude.") }
         let projects = (ProjectMemory.configDirectory(home: home, environment: environment) as NSString).appendingPathComponent("projects")
-        let restored = transcriptExists(sessionID: question.sessionID, in: projects)
-            ? nil : restore(question.sessionID, into: projects, spaceID: spaceID, stateDirectory: stateDirectory)
+        // Also what a run cut by a quit left.
+        removeRestored(in: projects)
+        defer { removeRestored(in: projects) }
+        if !transcriptExists(sessionID: question.sessionID, in: projects) {
+            restore(question.sessionID, into: projects, spaceID: spaceID, stateDirectory: stateDirectory)
+        }
         if !transcriptExists(sessionID: question.sessionID, in: projects) {
             return .failed("Nirux couldn’t put the conversation back for claude.")
-        }
-        defer {
-            if let restored {
-                unlink(restored.path)
-                rmdir(restored.deletingLastPathComponent().path)
-            }
         }
         let process = BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: cli.path),
@@ -135,7 +133,9 @@ enum LineAuthor {
 
     /// claude's `--output-format json` result.
     static func answer(output: Data, error: Data) -> Answer {
-        let result = (try? JSONSerialization.jsonObject(with: output)) as? [String: Any]
+        let parsed = try? JSONSerialization.jsonObject(with: output)
+        // Verbose output, on in the user's settings, is every message, the result last.
+        let result = parsed as? [String: Any] ?? (parsed as? [[String: Any]])?.last { $0["type"] as? String == "result" }
         let text = (result?["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if result?["subtype"] as? String == "success", result?["is_error"] as? Bool != true, !text.isEmpty {
             return .answered(text, costUSD: result?["total_cost_usd"] as? Double)
@@ -165,13 +165,21 @@ enum LineAuthor {
         }
     }
 
-    private static func restore(_ sessionID: String, into projects: String, spaceID: String, stateDirectory: URL) -> URL? {
+    private static func restore(_ sessionID: String, into projects: String, spaceID: String, stateDirectory: URL) {
         let folder = URL(fileURLWithPath: projects).appendingPathComponent(restoredFolderName, isDirectory: true)
-        let url = folder.appendingPathComponent(sessionID + ".jsonl")
         guard UUID(uuidString: sessionID) != nil,
-              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
-              SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)?.restore(sessionID: sessionID, to: url) == true
-        else { return nil }
-        return url
+              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
+        else { return }
+        _ = SpaceConversations.archive(spaceID: spaceID, stateDirectory: stateDirectory)?
+            .restore(sessionID: sessionID, to: folder.appendingPathComponent(sessionID + ".jsonl"))
+    }
+
+    /// Only Nirux writes there, one run at a time.
+    private static func removeRestored(in projects: String) {
+        let folder = (projects as NSString).appendingPathComponent(restoredFolderName)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".jsonl") {
+            unlink((folder as NSString).appendingPathComponent(name))
+        }
+        rmdir(folder)
     }
 }

@@ -1385,16 +1385,20 @@
       if (card.moment.messageID === again.messageID && card.text === again.text
         && (!best || Math.abs(line - again.line) < Math.abs(best.line - again.line))) best = { card: card, line: line };
     });
-    if (best) showLineCard(best.card, best.line, again.whole);
+    if (!best) return;
+    showLineCard(best.card, best.line, again.whole);
+    if (again.focused) focusLineCard();
   }
 
   // Closes `model`'s open card until its cards come back (`setLineCards`).
   function setLineCardAside(model) {
     if (!openLineCard || openLineCard.model !== model) return;
     var range = model.getDecorationRange(openLineCard.id);
+    var active = document.activeElement;
     lineCardAgain = {
       model: model, line: range ? range.startLineNumber : openLineCard.line,
-      messageID: openLineCard.card.moment.messageID, text: openLineCard.card.text, whole: openLineCard.whole
+      messageID: openLineCard.card.moment.messageID, text: openLineCard.card.text, whole: openLineCard.whole,
+      focused: !!active && !!active.closest(".nirux-line-card-zone")
     };
     closeLineCard();
   }
@@ -1525,7 +1529,8 @@
   }
 
   function lineAuthorNode(card) {
-    var ask = lineAuthorAsks[lineAuthorKey(card)] || {};
+    var key = lineAuthorKey(card);
+    var ask = lineAuthorAsks[key] || (lineAuthorAsks[key] = {});
     var box = document.createElement("div");
     box.className = "nirux-line-card-ask";
     function line(className, text) {
@@ -1551,13 +1556,13 @@
         var size = ask.cost.tokens ? " (about " + ask.cost.tokens.toLocaleString() + " tokens)" : "";
         line("nirux-line-card-note", "Asking sends this conversation, up to the moment it wrote this line" + size
           + ", and your question to Claude, as " + ask.cost.account + ". A copy of the agent answers: it can read the code, "
-          + "not change it, and isn’t saved." + (ask.cost.billed ? " Billed per call, up to $3 at API prices." : ""));
+          + "not change it, and isn’t saved." + (ask.cost.billed ? " Billed per call; it stops once it passes $3 at API prices." : ""));
         box.appendChild(buttons);
         button("Ask", function () {
-          setLineAuthor(card, { phase: "asking" });
+          setLineAuthor(card, { phase: "asking", question: ask.question });
           postToSwift(lineAuthorRequest(card, "lineAuthorAsk", ask.question));
         }).className = "nirux-line-card-primary";
-        button("Cancel", function () { setLineAuthor(card, { phase: null }); });
+        button("Cancel", function () { setLineAuthor(card, ask.before); });
         return box;
       case "asking":
         line("nirux-line-card-note", "The agent is answering…");
@@ -1579,6 +1584,8 @@
     input.type = "text";
     input.className = "nirux-line-card-input";
     input.placeholder = ask.phase ? "Ask something else…" : "Ask the agent about this line…";
+    input.value = ask.draft || "";
+    input.addEventListener("input", function () { ask.draft = input.value; });
     input.setAttribute("aria-label", "Ask the agent about this line");
     // Typing here is the card's, not Monaco's.
     input.addEventListener("keydown", function (event) {
@@ -1591,7 +1598,7 @@
       var question = input.value.trim();
       if (event.key !== "Enter" || event.isComposing || !question) return;
       event.preventDefault();
-      setLineAuthor(card, { phase: "costing", question: question });
+      setLineAuthor(card, { phase: "costing", question: question, before: ask });
       postToSwift(lineAuthorRequest(card, "lineAuthorCost", question));
     });
     return box;
@@ -1606,20 +1613,19 @@
     };
   }
 
-  // The card shows its question's new state, focused where typing goes on.
   function setLineAuthor(card, state) {
     var key = lineAuthorKey(card);
-    if (state.phase === null) delete lineAuthorAsks[key];
-    else lineAuthorAsks[key] = Object.assign({}, lineAuthorAsks[key], state);
+    lineAuthorAsks[key] = state;
     redrawLineCard(key);
   }
 
   function receiveLineAuthor(msg) {
     var ask = lineAuthorAsks[msg.key];
-    if (!ask) return;
-    if (msg.phase === "cost") {
-      if (ask.phase === "costing") Object.assign(ask, { phase: "cost", cost: msg });
-    } else if (msg.phase === "answer") Object.assign(ask, { phase: "answer", answer: msg.text, costUSD: msg.cost });
+    // Not for a question set aside since (Cancel).
+    var awaited = { cost: ["costing"], failed: ["costing", "asking"], answer: ["asking"], cancelled: ["asking"] }[msg.phase];
+    if (!ask || !awaited || awaited.indexOf(ask.phase) < 0) return;
+    if (msg.phase === "cost") Object.assign(ask, { phase: "cost", cost: msg });
+    else if (msg.phase === "answer") Object.assign(ask, { phase: "answer", answer: msg.text, costUSD: msg.cost });
     else if (msg.phase === "failed") Object.assign(ask, { phase: "failed", message: msg.message });
     else if (msg.phase === "cancelled") ask.phase = "cancelled";
     redrawLineCard(msg.key);
@@ -1634,7 +1640,13 @@
     closeLineCard();
     showLineCard(open.card, range ? range.startLineNumber : open.line, open.whole);
     // Focus stays where the user moved it while the agent answered.
-    var next = inCard && (document.querySelector(".nirux-line-card-primary") || document.querySelector(".nirux-line-card-input"));
+    if (inCard) focusLineCard();
+  }
+
+  function focusLineCard() {
+    // A new zone shows at Monaco's next render: render now to focus in it.
+    editor.render();
+    var next = document.querySelector(".nirux-line-card-primary") || document.querySelector(".nirux-line-card-input");
     if (next) next.focus();
   }
 
