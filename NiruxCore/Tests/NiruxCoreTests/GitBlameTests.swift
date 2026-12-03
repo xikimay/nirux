@@ -30,6 +30,12 @@ struct GitBlameTests {
         ])
     }
 
+    @Test func aSHA256RepositorysLinesAreRead() {
+        let commit = String(repeating: "c", count: 64)
+        let porcelain = ["\(commit) 1 1 1", "author-time 1795000000", "committer-time 1795000000", "filename a.swift", "\tlet a = 1", ""]
+        #expect(GitBlame.parse(porcelain: porcelain.joined(separator: "\n")).map(\.commit) == [commit])
+    }
+
     @Test func aPathGitQuotesIsReadAsItIs() {
         #expect(GitBlame.unquoted(#""Sources/a\tb \"c\" \\d \303\251.swift""#) == "Sources/a\tb \"c\" \\d \u{e9}.swift")
         #expect(GitBlame.unquoted("Sources/Caf\u{e9}.swift") == "Sources/Caf\u{e9}.swift")

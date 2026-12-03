@@ -79,30 +79,55 @@ public struct ConversationArchive: Sendable {
     /// Hands each line of a session's copy to `parser`; nil without a
     /// readable copy, or once `isCancelled`.
     public func read<Parser: TranscriptLineParser>(sessionID: String, into parser: Parser, isCancelled: () -> Bool = { false }) -> Parser? {
-        guard let url = copyURL(sessionID: sessionID) else { return nil }
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var parser = parser
+        var pending = Data()
+        let read = decompress(sessionID: sessionID, isCancelled: isCancelled) { chunk in
+            pending.append(chunk)
+            var start = pending.startIndex
+            while let newline = pending[start...].firstIndex(of: 0x0A) {
+                parser.consume(line: pending[start..<newline])
+                start = pending.index(after: newline)
+            }
+            pending.removeSubrange(..<start)
+        }
+        return read ? parser : nil
+    }
+
+    /// Writes a session's copy out as the transcript `claude --resume`
+    /// reads, 0600; false without a readable copy.
+    public func restore(sessionID: String, to url: URL) -> Bool {
+        do {
+            try PrivateFileWrite.write(to: url) { handle in
+                var failure: Error?
+                let isWhole = decompress(sessionID: sessionID, isCancelled: { failure != nil }) { chunk in
+                    do { try handle.write(contentsOf: chunk) } catch { failure = error }
+                }
+                if let failure { throw failure }
+                // Only a whole copy replaces what is at `url`.
+                guard isWhole else { throw ReadShort() }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The copy's bytes, a megabyte at a time; false once `isCancelled`.
+    private func decompress(sessionID: String, isCancelled: () -> Bool = { false }, _ body: (Data) -> Void) -> Bool {
+        guard let url = copyURL(sessionID: sessionID) else { return false }
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
             let filter = try InputFilter(.decompress, using: .lzfse) { try handle.read(upToCount: $0) }
-            var pending = Data()
             while let chunk = try filter.readData(ofLength: 1 << 20), !chunk.isEmpty {
-                if isCancelled() { return nil }
-                autoreleasepool {
-                    pending.append(chunk)
-                    var start = pending.startIndex
-                    while let newline = pending[start...].firstIndex(of: 0x0A) {
-                        parser.consume(line: pending[start..<newline])
-                        start = pending.index(after: newline)
-                    }
-                    pending.removeSubrange(..<start)
-                }
+                if isCancelled() { return false }
+                autoreleasepool { body(chunk) }
             }
+            return true
         } catch {
-            return nil
+            return false
         }
-        return parser
     }
 
     public struct Usage: Equatable, Sendable {

@@ -1,7 +1,8 @@
 import Foundation
 
 /// One Explain run at a time in the whole app (docs/design/branch-review.md,
-/// section 4.3): a second waits in line. A run works off the main thread
+/// section 4.3): a second waits in line. Ask the author's runs
+/// (`LineAuthor`) go through it too, so quitting stops them as well. A run works off the main thread
 /// and can be cancelled, waiting or under way; its completion comes back
 /// on the main actor, with nil when it was cancelled before it started.
 @MainActor
