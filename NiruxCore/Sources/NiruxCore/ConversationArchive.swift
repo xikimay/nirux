@@ -51,6 +51,60 @@ public struct ConversationArchive: Sendable {
         public var deleted = 0
     }
 
+    /// A live session's transcript can be hundreds of megabytes: a cancel
+    /// is heard each one read.
+    static let cancellableReadBudget = 1 << 20
+
+    /// A session's conversation: this copy while it holds the transcript as
+    /// it is (a tenth of its bytes) or once the transcript is gone, else the
+    /// transcript. Nil when neither can be read, or once `isCancelled`,
+    /// asked between reads of `cancellableReadBudget`.
+    public func read<Parser: TranscriptLineParser>(
+        sessionID: String, transcriptPath: String?, into parser: Parser, isCancelled: () -> Bool = { false }
+    ) -> Parser? {
+        let source = transcriptPath.flatMap(FileState.init(path:))
+        if let url = copyURL(sessionID: sessionID), let copy = FileState(path: url.path),
+           source == nil || copy.modified.seconds == source?.modified.seconds,
+           let parsed = read(sessionID: sessionID, into: parser, isCancelled: isCancelled) {
+            return parsed
+        }
+        guard let transcriptPath, source != nil, !isCancelled() else { return nil }
+        var reader = TranscriptLineReader(path: transcriptPath, parser: parser, maxLineBytes: Self.maxLineBytes)
+        while !reader.readAppended(budget: Self.cancellableReadBudget) {
+            if isCancelled() { return nil }
+        }
+        return reader.parser
+    }
+
+    /// Hands each line of a session's copy to `parser`; nil without a
+    /// readable copy, or once `isCancelled`.
+    public func read<Parser: TranscriptLineParser>(sessionID: String, into parser: Parser, isCancelled: () -> Bool = { false }) -> Parser? {
+        guard let url = copyURL(sessionID: sessionID) else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var parser = parser
+        do {
+            let filter = try InputFilter(.decompress, using: .lzfse) { try handle.read(upToCount: $0) }
+            var pending = Data()
+            while let chunk = try filter.readData(ofLength: 1 << 20), !chunk.isEmpty {
+                if isCancelled() { return nil }
+                autoreleasepool {
+                    pending.append(chunk)
+                    var start = pending.startIndex
+                    while let newline = pending[start...].firstIndex(of: 0x0A) {
+                        parser.consume(line: pending[start..<newline])
+                        start = pending.index(after: newline)
+                    }
+                    pending.removeSubrange(..<start)
+                }
+            }
+        } catch {
+            return nil
+        }
+        return parser
+    }
+
     public struct Usage: Equatable, Sendable {
         public var copies = 0
         public var bytes: Int64 = 0

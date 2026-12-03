@@ -665,8 +665,9 @@ below).
 Claude deletes a transcript 30 days after its last write (`cleanupPeriodDays`),
 and with it the why behind the code it wrote. Nirux keeps its own copy of each
 Claude conversation in the ledger (`ConversationArchive`, `SpaceConversations`),
-so a line can still be traced to the words that came with it a year later.
-Restoring a copy for `claude --resume` is not built yet.
+so a line can still be traced to the words that came with it a year later
+(see "Why This Line?" below). Restoring a copy for `claude --resume` is not
+built yet.
 
 - **File:** `<state dir>/projects/<space id>/conversations/<session id>.jsonl.lzfse`,
   LZFSE-compressed. Folder 0700, files 0600, written to a temporary file and
@@ -713,6 +714,101 @@ Restoring a copy for `claude --resume` is not built yet.
   thread when General shows. Deleting the folder by hand doesn't stop the
   copies: the next pass makes them again from what Claude still holds.
 - **Codex** threads aren't copied yet.
+
+### Why This Line?
+
+The editor's card under a line (`WhyThisLine`, `LineMomentSearch`,
+`GitBlame`): the moment an agent of the space wrote the line, with its own
+words then. No model: `git blame`, the ledger and, when the user asks for
+a card, the conversations of the sessions that may have written it. Nirux
+quotes, or shows nothing.
+
+- **The mark:** on open, save and reload from disk, a second after the last
+  of them, on a utility queue, one at a time for a file (a change during one
+  runs it again after): `git blame` and the ledger only. A line of at least
+  12 characters, blanks and backslashes ignored, whose text the file holds
+  once, from a commit a session of the space was at work around (below),
+  shows ✻ in the line-decorations margin on hover; line numbers keep their
+  clicks and drags, and a press on ✻ only opens the card (Monaco would also
+  fold a region starting on its line). No conversation is read for it. A
+  failed `git blame` (a timeout) leaves the marks and the card being read
+  as they were.
+- **Which sessions:** `git -c core.quotePath=false blame --porcelain` of the
+  file on disk (no lazy fetch) gives each line's commit, its path then and
+  its author and committer times. The space's prompted Claude sessions of
+  that repository (its worktree, or another worktree of the same main
+  checkout) at work within 5 minutes of the author time (a session still
+  open is at work until now during a turn, else until its last activity):
+  up to 8, the shortest first, a task's before a Lead's that runs all day.
+  With none at work, the 4 closest within 14 days. A line not committed yet,
+  or a file git doesn't track, is looked for in the 4 latest sessions of its
+  worktree that worked in the last 24 hours. Paths are compared as git gives
+  them (`realpath`: `/tmp` is `/private/tmp`).
+- **The card's read:** a click on ✻ or the menu shows "Reading the
+  conversation…" and reads the conversations of that line's commit's sessions,
+  each looking for all the commit's lines; one card read at a time. One
+  session gets the commit: one that wrote that line, then the one that wrote
+  most of its lines before it was first made (its author time, a minute's
+  slack), then most of them, then the likeliest: lines not committed yet are
+  often several sessions' work. Its moments come back for every line of the
+  commit it wrote, so their cards open at once. Nirux's copy is read while it
+  holds the transcript as it is (a tenth of the bytes) or once the transcript
+  is gone, else the transcript, a megabyte at a time. A newer card's read, the
+  file's next marks, its tab's close or the column's stops it: between
+  conversations and between megabytes. Nothing found: "No conversation of this
+  space shows an agent writing this line.", until the line's text changes.
+- **Finding the line:** only calls that write the file, named by its path
+  from the top of one of the repository's checkouts (the ledger's worktrees,
+  as the agents named them and resolved): an `Edit`, `Write` or `MultiEdit`
+  of it, or a command or script whose write goes to it: a redirect or `tee`,
+  `sed -i` or `perl -i` naming it, `open(…, "w")`, `Path(…).write_text`, a
+  write or edit call whose first argument quotes its path, a patch's file. A
+  command that only reads the line (`grep`), or writes elsewhere
+  (`| tee /tmp/hits`), never counts. A script with a write call (`edit(`,
+  `write(`, `.write_text(`…) that spells the file's path whole, after a
+  checkout's root or where a string starts (a quote, `./`, a template's
+  `}/`), counts too: it may write through a variable. A line is found where
+  a file's new text has it as one of its lines, or a command's text holds it
+  whole: one of its lines, or code between quotes, with or without `\n`
+  escapes ending lines (a script's string, a heredoc's code). An edit counts
+  when its new text holds the line and its old text didn't; a script's edit
+  call doesn't write the text it keeps or replaces (the first string of
+  `edit(path, old, new)`, of an `[old, new]` pair, of `.replace(old, …)`).
+  A call counts once its result says it went through: Claude logs a
+  rejected or failed call like any other, its `tool_result` marked
+  `is_error` (checked on 150 local transcripts: an Edit of a file not read,
+  a string not found; a denied or failed script). A failed edit or write
+  wrote nothing; a failed script may have written before it stopped, so it
+  counts only for a line no other call wrote. A call more than a minute
+  after the commit was made (its committer time, which an amend or a rebase
+  moves) belongs to a later one. In a session the first write is the moment:
+  later writes of the same text (a revert, a mutation check) keep a line,
+  they don't make it. Subagent calls aren't read.
+- **The card:** the task (the workspace's title, else the session's), the
+  time of the reply that wrote the line, the pull request, and the agent's
+  last text or thinking in that turn before the write, quoted: its last
+  4,000 characters, 8 lines shown until a click. "Written at N moments" when
+  several turns wrote it. The pull request: a squash merge's "(#N)", else
+  the first the session linked after the write (Claude links one after each
+  push), else the only one it linked, else, when it linked none, the
+  session's; a session that linked several and none after the write shows
+  none. A line whose text in the editor differs from the line as blamed says
+  "You changed this line after the agent wrote it (not saved yet)."
+- **Its life:** marks whose line no longer holds the blamed text when they
+  arrive aren't placed; Monaco keeps the others on their lines as edits move
+  them, and a moment read stays with its text. A reload from disk closes an
+  open card until the marks come back, then shows it on its text's line. A
+  resize lays it out again; closing its tab closes it. `Esc` closes it
+  after Monaco's widgets (a hover, a peek, the selection…) took theirs,
+  before the front editor goes back; not in a diff or a rendered Markdown
+  view.
+- **Not traced:** lines under 12 characters or whose text the file holds
+  more than once, Codex sessions, subagent transcripts, sessions of other
+  spaces, scripts that write without naming the file's path from the
+  repository's top. Still possible: a line written the same way by two
+  sessions of one commit goes to the one that wrote more of it; a failed
+  script credited for a line it never reached; a sed or Python edit's old
+  text counted as written.
 
 ### Resuming a session whose worktree is gone
 

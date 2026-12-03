@@ -205,6 +205,18 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     var onOpenBranchReview: (() -> Void)?
     private let loadFailureOverlay = EditorLoadFailureOverlay()
     private var monacoReady = false
+    /// "Why This Line?" (WhyThisLine): the space whose conversations a
+    /// file's cards come from; nil, no cards.
+    var lineCardsSource: () -> (spaceID: String, stateDirectory: URL)? = { nil }
+    private var lineCardsGeneration: [String: Int] = [:]
+    /// Files whose marks are being read: one read at a time each.
+    private var lineCardsReading: [String: BoundedProcess.Cancellation] = [:]
+    /// The card being read, the only conversations read: a newer one, its
+    /// file's next marks, its tab's close or the column's stops it.
+    private var lineCardRead: (path: String, cancellation: BoundedProcess.Cancellation)?
+    nonisolated static let lineCardsQueue = DispatchQueue(label: "Nirux.WhyThisLine", qos: .utility)
+    /// An agent's writes reload a file often: its cards wait for a pause.
+    static let lineCardsDelay: TimeInterval = 1
     /// Fires once if `monacoReady` doesn't arrive shortly after loading —
     /// without it a failed Monaco load is a silent blank surface.
     private var monacoLoadWatchdog: Timer?
@@ -265,6 +277,10 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             drainSelectionRequests()
             drainSaveRequests()
             drainUnsavedRequests()
+            lineCardsReading.values.forEach { $0.cancel() }
+            lineCardsReading = [:]
+            lineCardRead?.cancellation.cancel()
+            lineCardRead = nil
             webView.configuration.userContentController
                 .removeScriptMessageHandler(forName: "nirux")
         }
@@ -622,6 +638,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         Self.applyNavFlags(&payload, endLine: endLine, range: shownRanges[absolute], takeFocus: takeFocus)
         sendBridge(payload)
         startFileWatch()
+        if !forDiff { refreshLineCards(of: absolute) }
     }
 
     /// Gives Monaco the keyboard, as a click in it would: its column got
@@ -1181,6 +1198,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         draftPaths.remove(path)
         shownRanges.removeValue(forKey: path)
         diffGroupTabs.removeValue(forKey: path)
+        lineCardsGeneration.removeValue(forKey: path)
+        lineCardsReading.removeValue(forKey: path)?.cancel()
+        stopLineCardRead(of: path)
         if diffActivePath == path {
             diffLoadGeneration += 1
             diffActivePath = nil
@@ -1219,6 +1239,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         ]
         payload.merge(tabFlags(of: path)) { $1 }
         sendBridge(payload)
+        refreshLineCards(of: path)
         return true
     }
 
@@ -1359,10 +1380,13 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     }
 
     private func sendBridge(_ payload: [String: Any]) {
+        guard let json = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        sendBridge(json: json)
+    }
+
+    private func sendBridge(json: Data) {
         let send = { [weak self] in
             guard let self else { return }
-            guard let json = try? JSONSerialization.data(withJSONObject: payload)
-            else { return }
             // Base64 transport: the payload can contain arbitrary file content
             // (backticks, ${...}, quotes) that breaks template-literal embedding.
             let b64 = json.base64EncodedString()
@@ -1392,8 +1416,9 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
         reply["path"] = path
         reply["saveID"] = body["saveID"]
         sendBridge(reply)
-        if written {
+        if written, let path {
             scheduleGitReload()
+            refreshLineCards(of: path)
         } else if let requestID = body["requestID"] as? Int {
             saveRequests[requestID]?.allWritten = false
         }
@@ -1481,6 +1506,66 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
     private func showSaveRefusal(path: String) {
         let change = diskVersion(of: path) == .missing ? "was deleted" : "changed"
         showToast("Not saved: “\((path as NSString).lastPathComponent)” \(change) on disk")
+    }
+
+    /// Reads the marks of `path` once it has been quiet a moment, then
+    /// hands them to the page.
+    private func refreshLineCards(of path: String) {
+        guard !Self.isDraft(path), !Self.isDiffGroupPath(path) else { return }
+        let generation = (lineCardsGeneration[path] ?? 0) + 1
+        lineCardsGeneration[path] = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lineCardsDelay) { @MainActor [weak self] in
+            guard let self, self.lineCardsGeneration[path] == generation else { return }
+            self.readLineCards(of: path)
+        }
+    }
+
+    /// A read that a change overtook reads again once it ends.
+    private func readLineCards(of path: String) {
+        guard lineCardsReading[path] == nil, let source = lineCardsSource(), let generation = lineCardsGeneration[path] else { return }
+        let cancellation = BoundedProcess.Cancellation()
+        lineCardsReading[path] = cancellation
+        Self.lineCardsQueue.async { [weak self] in
+            let marks = WhyThisLine.marks(
+                file: path, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date(), cancellation: cancellation
+            )
+            let message = marks.flatMap { try? JSONEncoder().encode(WhyThisLine.MarksMessage(path: path, lines: $0)) }
+            Task { @MainActor [weak self] in
+                guard let self, self.lineCardsReading[path] === cancellation else { return }
+                self.lineCardsReading[path] = nil
+                guard let current = self.lineCardsGeneration[path] else { return }
+                if current != generation { return self.refreshLineCards(of: path) }
+                // A failed git blame (a timeout) leaves the marks and the card
+                // being read; new marks replace both on the page.
+                guard let message else { return }
+                self.stopLineCardRead(of: path)
+                self.sendBridge(json: message)
+            }
+        }
+    }
+
+    /// The card of the line that reads `text`, asked for on the page.
+    private func readLineCard(path: String, text: String, requestID: Int, source: (spaceID: String, stateDirectory: URL)) {
+        lineCardRead?.cancellation.cancel()
+        let cancellation = BoundedProcess.Cancellation()
+        lineCardRead = (path, cancellation)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let cards = WhyThisLine.cards(
+                file: path, text: text, spaceID: source.spaceID, stateDirectory: source.stateDirectory, now: Date(), cancellation: cancellation
+            )
+            let message = try? JSONEncoder().encode(WhyThisLine.Message(path: path, requestID: requestID, cards: cards))
+            Task { @MainActor [weak self] in
+                guard let self, self.lineCardRead?.cancellation === cancellation else { return }
+                self.lineCardRead = nil
+                if let message { self.sendBridge(json: message) }
+            }
+        }
+    }
+
+    private func stopLineCardRead(of path: String) {
+        guard lineCardRead?.path == path else { return }
+        lineCardRead?.cancellation.cancel()
+        lineCardRead = nil
     }
 
     /// Coalesce git-status refreshes: Save All lands one save per dirty file
@@ -1700,6 +1785,11 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
             onSendSelectionShortcut?()
         case "escapeKey":
             onEscapeKey?()
+        case "lineCardRead":
+            guard let path = body["path"] as? String, openPaths.contains(path), let text = body["text"] as? String,
+                  let requestID = body["requestID"] as? Int, let source = lineCardsSource()
+            else { return }
+            readLineCard(path: path, text: text, requestID: requestID, source: source)
         case "shownRangeMoved":
             guard let path = body["path"] as? String, let shown = shownRanges[path], shown.id == body["rangeID"] as? Int,
                   let start = body["start"] as? Int, let end = body["end"] as? Int, start <= end
