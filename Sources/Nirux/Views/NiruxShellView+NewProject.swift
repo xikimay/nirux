@@ -6,6 +6,13 @@ extension NiruxShellView {
     enum MadeProject: Equatable, Sendable {
         case folder(String)
         case failed(String)
+        /// Its sheet closed: nothing waited for it any more.
+        case stopped(String)
+    }
+
+    struct ProjectBeingMade {
+        let source: NewProject.Source
+        let cancellation: BoundedProcess.Cancellation
     }
 
     /// Past it a clone stops, and its partial folder goes to the Trash.
@@ -47,35 +54,46 @@ extension NiruxShellView {
     func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
         let parent = sideEffects.homeDirectory() + "/" + NewProject.parentFolderName
         let tools = worktreeCleanupTools()
+        let cancellation = BoundedProcess.Cancellation()
         let folder: String
+        let doing: String
         let make: @Sendable () -> MadeProject
         switch source {
         case .folder(let folder):
             return pickRepository(folder, for: panel, spaceID: panel.space.id)
         case .gitHub(let link):
-            folder = parent + "/" + link.name
-            panel.awaitProject(folder, saying: "Cloning \(link.ownerAndName) into \(Self.projectsFolderTitle)…")
-            make = { Self.clone(link, into: parent, tools: tools) }
+            folder = parent + "/" + link.folderName
+            doing = "cloning \(link.ownerAndName) into \(Self.projectsFolderTitle)"
+            make = { Self.clone(link, into: parent, tools: tools, cancellation: cancellation) }
         case .named(let name):
             folder = parent + "/" + name
-            panel.awaitProject(folder, saying: "Making \(name) in \(Self.projectsFolderTitle)…")
+            doing = "making \(name) in \(Self.projectsFolderTitle)"
             make = { Self.makeProject(named: name, in: parent, tools: tools) }
         }
+        // Before anything is made: its space couldn't be.
+        guard projectStore.availability == .writable else { return panel.pickFailed(Self.anchorsLockedMessage) }
         // Case ignored, as the disk ignores it.
         let key = folder.lowercased()
-        switch projectsBeingMade[key] {
+        switch projectsBeingMade[key]?.source {
         case source?:
-            return  // Already under way: the sheet waits for that one.
+            break  // Already under way: the sheet waits for that one.
         case let other?:
             return panel.pickFailed("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
                 + "\(Self.title(of: other)): try again once it’s done.")
         case nil:
-            projectsBeingMade[key] = source
+            projectsBeingMade[key] = ProjectBeingMade(source: source, cancellation: cancellation)
+            Self.offMain(make) { [weak self] made in
+                self?.projectsBeingMade[key] = nil
+                self?.deliverProject(made, folder: folder)
+            }
         }
-        Self.offMain(make) { [weak self] made in
-            self?.projectsBeingMade[key] = nil
-            self?.deliverProject(made, folder: folder)
-        }
+        panel.awaitProject(folder, doing: doing)
+    }
+
+    /// The sheet waiting for a clone closed: nothing else waits for it.
+    func stopProject(awaitedBy panel: NewTaskPanel) {
+        guard let folder = panel.awaitedProject else { return }
+        projectsBeingMade[folder.lowercased()]?.cancellation.cancel()
     }
 
     private static func title(of source: NewProject.Source) -> String {
@@ -97,21 +115,25 @@ extension NiruxShellView {
             switch made {
             case .folder(let folder): return projectReady(folder)
             case .failed(let message): return showToast(message, tone: .error)
+            case .stopped(let message): return showToast(message)
             }
         }
         switch made {
         case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id, awaited: true)
-        case .failed(let message): panel.pickFailed(message)
+        case .failed(let message), .stopped(let message): panel.pickFailed(message)
         }
     }
 
     /// Into `parent`, anonymously over https; gh, signed in to the user's
     /// account, only for what that can't read: a private repository. An
     /// existing folder is picked when it is a clone of the same repository,
-    /// else left as it is.
-    nonisolated static func clone(_ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools) -> MadeProject {
-        let folder = parent + "/" + link.name
-        let shown = projectsFolderTitle + "/" + link.name
+    /// else left as it is; a clone that didn't finish goes to the Trash.
+    nonisolated static func clone(
+        _ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools,
+        cancellation: BoundedProcess.Cancellation = .init()
+    ) -> MadeProject {
+        let folder = parent + "/" + link.folderName
+        let shown = projectsFolderTitle + "/" + link.folderName
         if FileManager.default.fileExists(atPath: folder) {
             let origin = WorktreeCleanup.git(["remote", "get-url", "origin"], in: folder, tools: tools)
             let isClone = FileManager.default.fileExists(atPath: folder + "/.git") && origin.status == 0
@@ -126,25 +148,31 @@ extension NiruxShellView {
         }
         var tools = tools
         tools.environment["GIT_TERMINAL_PROMPT"] = "0"
-        var cloned = WorktreeCleanup.git(["clone", "--quiet", "--", link.cloneURL, folder], in: parent, tools: tools, timeout: cloneTimeout)
-        var failure = NewProject.CloneFailure(output: cloned.stderr)
-        if cloned.status != 0, cloned.status != -1, failure == .noAccess, let gh = tools.ghPath {
-            tools.environment.merge(GitHub.CLI.environment) { _, neutral in neutral }
-            cloned = WorktreeCleanup.run(
-                executable: gh, arguments: ["repo", "clone", link.ownerAndName, folder, "--", "--quiet"], in: parent, tools: tools,
-                timeout: cloneTimeout
+        func run(_ executable: String, _ arguments: [String]) -> BoundedProcess.Outcome? {
+            BoundedProcess.execute(
+                executableURL: URL(fileURLWithPath: executable), arguments: arguments, currentDirectoryURL: URL(fileURLWithPath: parent),
+                environment: .inherited(adding: tools.runEnvironment), timeout: cloneTimeout, captureStandardError: true,
+                cancellation: cancellation
             )
-            failure = NewProject.CloneFailure(output: cloned.stderr + cloned.stdout)
         }
-        switch cloned.status {
-        case 0:
-            return withCommit(folder, link: link, tools: tools)
-        case -1:
-            let trashed = FileManager.default.fileExists(atPath: folder) && (try? tools.trash(URL(fileURLWithPath: folder))) != nil
-            return .failed("Cloning \(link.ownerAndName) didn’t start, or took over \(Int(cloneTimeout / 60)) minutes"
-                + (trashed ? ": its partial folder is in the Trash." : "."))
-        default:
-            return .failed(failure.message(cloning: link, hasGitHubCLI: tools.ghPath != nil))
+        func failure(_ outcome: BoundedProcess.Outcome?) -> NewProject.CloneFailure {
+            NewProject.CloneFailure(output: outcome.map { String(decoding: $0.standardError + $0.standardOutput, as: UTF8.self) } ?? "")
+        }
+        var cloned = run(tools.gitPath, ["clone", "--quiet", "--", link.cloneURL, folder])
+        if let status = cloned?.terminationStatus, status != 0, failure(cloned) == .noAccess, let gh = tools.ghPath {
+            tools.environment.merge(GitHub.CLI.environment) { _, neutral in neutral }
+            cloned = run(gh, ["repo", "clone", link.ownerAndName, folder, "--", "--quiet"])
+        }
+        if cloned?.terminationStatus == 0 { return withCommit(folder, link: link, tools: tools) }
+        // Not left half made (a checkout that failed, a clone stopped): the
+        // next try would take it for the clone.
+        let trashed = FileManager.default.fileExists(atPath: folder) && (try? tools.trash(URL(fileURLWithPath: folder))) != nil
+        let partial = trashed ? " Its partial folder is in the Trash." : ""
+        switch cloned?.stop {
+        case .cancelled?: return .stopped("Cloning \(link.ownerAndName) stopped." + partial)
+        case .timedOut?: return .failed("Cloning \(link.ownerAndName) took over \(Int(cloneTimeout / 60)) minutes: stopped." + partial)
+        case _ where cloned == nil: return .failed("git couldn’t start to clone \(link.ownerAndName)." + partial)
+        default: return .failed(failure(cloned).message(cloning: link, hasGitHubCLI: tools.ghPath != nil) + partial)
         }
     }
 
@@ -154,7 +182,7 @@ extension NiruxShellView {
         guard WorktreeCleanup.git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: folder, tools: tools).status != 0 else {
             return .folder(folder)
         }
-        return .failed("\(link.ownerAndName) has no commit in \(projectsFolderTitle)/\(link.name) yet, and a task branches from one: "
+        return .failed("\(link.ownerAndName) has no commit in \(projectsFolderTitle)/\(link.folderName) yet, and a task branches from one: "
             + "commit or pull there, then pick it with Choose Repository….")
     }
 

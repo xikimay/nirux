@@ -58,6 +58,9 @@ public enum NewProject {
         }
 
         public var ownerAndName: String { "\(owner)/\(name)" }
+        /// The clone's folder: the name, kept visible (`acme/.github` makes
+        /// `acme.github`).
+        public var folderName: String { name.hasPrefix(".") ? owner + name : name }
         /// Over https, which needs no account for a public repository.
         public var cloneURL: String { "https://github.com/\(ownerAndName).git" }
     }
@@ -123,7 +126,7 @@ public enum NewProject {
             case .unreachable:
                 return "github.com can’t be reached: check the connection, then clone \(link.ownerAndName) again."
             case .other(let reason):
-                return "Cloning \(link.ownerAndName) failed" + (reason.isEmpty ? "." : ": \(reason)")
+                return "Cloning \(link.ownerAndName) failed" + (reason.isEmpty ? "." : ": \(reason)" + (reason.hasSuffix(".") ? "" : "."))
             }
         }
     }

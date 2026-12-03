@@ -18,6 +18,8 @@ struct NewProjectTests {
             #expect(link?.ownerAndName == "Owner-1/My.Repo", "\(form)")
         }
         #expect(NewProject.GitHubLink("Owner/repo")?.cloneURL == "https://github.com/Owner/repo.git")
+        #expect(NewProject.GitHubLink("Owner/repo")?.folderName == "repo")
+        #expect(NewProject.GitHubLink("acme/.github")?.folderName == "acme.github", "not a hidden folder")
         #expect(NewProject.GitHubLink("https://github.com/jdoe_acme/tool")?.ownerAndName == "jdoe_acme/tool", "a managed user")
         // Dropped text names a repository only with github.com in it.
         #expect(NewProject.GitHubLink("feat/parser", ownerAndNameAlone: false) == nil)

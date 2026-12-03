@@ -726,6 +726,10 @@ final class NewTaskFlowTests: UIFlowTestCase {
             #!/bin/sh
             case "$*" in *clone*Secret*) echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128;; esac
             case "$(pwd):$1" in */Broken:commit) echo "fatal: unable to auto-detect email address (got 'me@mac.(none)')" >&2; exit 128;; esac
+            case "$*" in *clone*Slow*) exec sleep 30;; esac
+            case "$*" in *clone*Torn*)
+                /usr/bin/git clone --quiet "\(remotes)/acme/Widget.git" "$5"; echo "fatal: unable to checkout working tree" >&2; exit 128;;
+            esac
             exec /usr/bin/git "$@"
             """.write(toFile: git, atomically: true, encoding: .utf8)
             try """
@@ -772,6 +776,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             // Any page of the repository: cloned, then picked.
             clone("https://github.com/acme/Widget/tree/main", in: sheet)
             XCTAssertEqual(sheet.errorLabel.stringValue, "Cloning acme/Widget into ~/Developer…")
+            // Meanwhile typing keeps that line, and Start waits for the clone
+            // rather than starting in the repository selected before.
+            describe("Add the widget API", in: sheet)
+            XCTAssertEqual(sheet.errorLabel.stringValue, "Cloning acme/Widget into ~/Developer…")
+            sheet.startButton.performClick(nil)
+            XCTAssertEqual(sheet.errorLabel.stringValue,
+                           "Still cloning acme/Widget into ~/Developer: start once it’s picked, or pick another repository.")
+            XCTAssertFalse(sheet.isStarting)
             harness.waitUntil("the clone picked") { sheet.selectedRepository?.name == "Widget" }
             XCTAssertTrue(sheet.errorLabel.isHidden)
             XCTAssertEqual(sheet.spacePopup.titleOfSelectedItem, "New Space “Widget”")
@@ -809,6 +821,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             useTools(gh: gh)
             clone("acme/Secret", in: sheet)
             harness.waitUntil("the private clone picked") { sheet.selectedRepository?.name == "Secret" }
+
+            // A checkout that fails leaves nothing a next try would take for the clone.
+            clone("acme/Torn", in: sheet)
+            harness.waitUntil("why not") { sheet.errorLabel.stringValue.hasPrefix("Cloning acme/Torn failed") }
+            XCTAssertEqual(sheet.errorLabel.stringValue,
+                           "Cloning acme/Torn failed: unable to checkout working tree. Its partial folder is in the Trash.")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Torn"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/Torn/.git"))
 
             // One project per folder at a time; an empty repository has no
             // commit a task can branch from, the first time as the next.
@@ -873,7 +893,14 @@ final class NewTaskFlowTests: UIFlowTestCase {
             sheet.drop(.folder(harness.repo))
             harness.waitUntil("the dropped folder picked") { sheet.selectedRepository?.name == "repo" }
 
+            // Closing the sheet stops a clone nothing else waits for.
+            clone("acme/Slow", in: sheet)
+            sheet.cancelButton.performClick(nil)
+            harness.waitUntil("the clone stopped") { shell.toast?.message == "Cloning acme/Slow stopped." }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: developer + "/Slow"))
+
             // A project done once the sheet is closed: a toast.
+            sheet = try openSheet(harness)
             let toasts = shell.toastGeneration
             clone("acme/Widget", in: sheet)
             sheet.cancelButton.performClick(nil)

@@ -106,6 +106,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private(set) var asksForRepository = false
     /// The folder of the project cloned or made for the sheet (`awaitProject`).
     private(set) var awaitedProject: String?
+    private var awaitedDoing = ""
     /// The spaces with a repository, which a new one can join.
     private(set) var joinableSpaces: [Space] = []
     /// The focused terminal's repository, offered while the space has none.
@@ -493,12 +494,14 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         showError(message)
     }
 
-    /// Says what is cloned or made for the sheet, and waits for that
-    /// folder until it is picked, fails, or the user picks another.
-    func awaitProject(_ folder: String, saying message: String) {
+    /// Says what is cloned or made for the sheet ("cloning acme/Widget into
+    /// ~/Developer"), and waits for that folder until it is picked, fails,
+    /// or the user picks another: typing keeps the line, Start waits.
+    func awaitProject(_ folder: String, doing: String) {
         guard panel != nil else { return }
         awaitedProject = folder
-        showError(message, color: Theme.Color.textSecondary)
+        awaitedDoing = doing
+        showError(doing.prefix(1).uppercased() + doing.dropFirst() + "…", color: Theme.Color.textSecondary)
     }
 
     /// What a drop on the sheet names: one folder, or a GitHub link.
@@ -626,6 +629,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     @objc func startAction(_ sender: Any?) {
         guard panel != nil, !isStarting else { return }
+        // Not in what was selected before: the project asked for isn't there yet.
+        guard awaitedProject == nil else {
+            NSSound.beep()
+            return showError("Still \(awaitedDoing): start once it’s picked, or pick another repository.", color: Theme.Color.textSecondary)
+        }
         guard !taskText.isEmpty else {
             // A sub-task is a task: nothing to start yet.
             guard subtaskParentID == nil else { return NSSound.beep() }
@@ -636,8 +644,6 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             return
         }
         guard let request = draftRequest() else { return }
-        // Started with what is selected: a project still coming goes to a toast.
-        awaitedProject = nil
         restoreReturnKey()
         hideError()
         isStarting = true
@@ -1086,8 +1092,9 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         layout()
     }
 
+    /// Not while a project is awaited: its line stays.
     private func hideError() {
-        guard !errorLabel.isHidden else { return }
+        guard !errorLabel.isHidden, awaitedProject == nil else { return }
         errorLabel.isHidden = true
         layout()
     }

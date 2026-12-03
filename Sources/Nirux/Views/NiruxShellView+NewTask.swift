@@ -116,6 +116,7 @@ extension NiruxShellView {
         }
         panel.onDismiss = { [weak self, weak panel] in
             guard let self else { return }
+            if let panel { self.stopProject(awaitedBy: panel) }
             if self.newTaskPanel === panel { self.newTaskPanel = nil }
             self.startingTaskPanels.removeAll { $0 === panel }
             self.focusActiveTerminal(in: self.window)
