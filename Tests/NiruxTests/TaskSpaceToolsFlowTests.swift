@@ -120,7 +120,13 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             XCTAssertEqual(task.profileID, ops.id)
             XCTAssertTrue(moved.text.contains("You moved too: you are in “Ops” (space:\(ops.id)) now, whose tasks can't manage spaces"), moved.text)
 
-            // Its server still lists the tools; the app answers for where the task is now.
+            // Its server still lists the tools, and answers for where the task is now: Ops starts without its team.
+            let off = try XCTUnwrap(try call(LeadTools.listSpaces, on: server, in: harness))
+            XCTAssertEqual(off.text, NiruxMCPServer.teamOffAnswer(LeadTools.listSpaces))
+            XCTAssertEqual(try toolNames(try agentServer(of: task, launchedIn: WorkspaceProfile.defaultID), in: harness), searchTools)
+
+            // With its team, the app answers for Ops.
+            shell.setTeam(true, spaceID: ops.id)
             let refused = try XCTUnwrap(try call(LeadTools.listSpaces, on: server, in: harness))
             XCTAssertTrue(refused.isError, refused.text)
             XCTAssertTrue(refused.text.contains("“Ops” doesn't let its tasks manage spaces"), refused.text)
@@ -153,7 +159,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
         }
     }
 
-    /// Another space's tasks get the tools once its setting is on. A task
+    /// Another space's tasks get the tools once its setting is on (its team on). A task
     /// never leaves its task or its repository behind, nor moves where its
     /// repository isn't.
     func testATaskInAnotherSpaceManagesSpacesOnceTheSettingIsOn() throws {
@@ -163,6 +169,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             defer { center.stop() }
             let repository = SpaceAnchor(kind: .gitRepository(commonDir: harness.repo + "/.git"), name: "repo", isDefault: true)
             let ops = shell.workspaceStore.createProfile(named: "Ops", anchors: [repository], select: false)
+            shell.setTeam(true, spaceID: ops.id)
             shell.addWorkspace(title: "Fix", cwd: harness.worktree, profileID: ops.id)
             let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Fix" })
             shell.addWorkspace(title: "Fix child", cwd: harness.worktree, profileID: ops.id, parentWorkspaceID: task.id)
@@ -230,6 +237,7 @@ final class TaskSpaceToolsFlowTests: XCTestCase {
             let center = startRequestCenter(shell)
             defer { center.stop() }
             let scratch = shell.workspaceStore.createProfile(named: "Scratch", select: false)
+            shell.setTeam(true, spaceID: scratch.id)
             shell.changeSpaceDefaults(spaceID: scratch.id) { $0.setTasksManageSpaces(true, inSpace: scratch.id) }
             shell.addWorkspace(title: "Notes", cwd: harness.worktree, profileID: scratch.id)
             let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Notes" })
