@@ -562,6 +562,8 @@ enum WorkspaceSidebarAction {
     case recoverLead(LeadRecovery)
     case closeColumn(columnIndex: Int)
     case cleanUpWorktree
+    /// A task without GitHub (NiruxShellView+LocalMerge).
+    case keepInProject, discardTask
     case saveCheckpoint, showCheckpoints
     case askWhyCIFailed, rerunFailedCI
     /// "Add a Rule to the Brief…" (see LearnedRules).
@@ -689,10 +691,11 @@ enum SidebarTurnAnswer: String, Hashable {
 /// What the sidebar's navigator rows say (docs/design/glass-interface.md,
 /// 3.4b): the Board row reads open while the space's Board column shows on
 /// screen; it can't be pressed while no task is open (the Board opens
-/// beside one).
+/// beside one), and goes with the space's team.
 struct SidebarNavigation: Hashable {
     var boardShown = false
     var boardAvailable = true
+    var hasBoard = true
 
     /// The Board's tooltip, on the row and on the folded rail's button.
     var boardTip: String {

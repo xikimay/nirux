@@ -28,13 +28,13 @@ final class CodexTaskFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
             try setMode(.bypass, in: lead.space)
-            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review fixture"], lead: lead, timeout: 180)
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review fixture"], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             XCTAssertEqual(try arguments(harness.agentLaunches.last, in: harness).first, CodexLaunchMode.bypass.cliArgs.first)
 
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review fixture" })
             let child = try harness.callLeadTool(LeadTools.startTask, ["description": "Check fixture"], from: task,
-                                                 agentUUID: try XCTUnwrap(task.columns.first?.agentUUID), timeout: 180)
+                                                 agentUUID: try XCTUnwrap(task.columns.first?.agentUUID))
             XCTAssertFalse(child.isError, child.text)
             XCTAssertEqual(try arguments(harness.agentLaunches.last, in: harness).first, CodexLaunchMode.bypass.cliArgs.first)
         }
@@ -61,7 +61,7 @@ final class CodexTaskFlowTests: XCTestCase {
             })
             try setMode(.readOnly, in: space.id)
             harness.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
-            harness.waitUntil("the approved worktree opens") { harness.shell.activeWorkspace?.cwd == harness.worktree }
+            harness.waitUntil("the approved worktree opens", timeout: .gitWork) { harness.shell.activeWorkspace?.cwd == harness.worktree }
             let opened = try XCTUnwrap(harness.shell.activeWorkspace)
             XCTAssertEqual(opened.title, "Check release notes")
             XCTAssertEqual(opened.profileID, space.id)
@@ -183,7 +183,7 @@ final class CodexTaskFlowTests: XCTestCase {
             XCTAssertTrue(shell.workspaceStore.setAnchors([], forProfile: space.id))
             shell.createWorktreeWorkspace(branch: harness.worktreeBranch, repoRoot: harness.repo, agent: .codex,
                                           startedOutsideNirux: true, confirmedCodexLaunch: confirmed)
-            harness.waitUntil("the worktree opens after declining the new destination") {
+            harness.waitUntil("the worktree opens after declining the new destination", timeout: .gitWork) {
                 shell.activeWorkspace?.title == harness.worktreeBranch
             }
             XCTAssertEqual(shell.activeWorkspace?.profileID, WorkspaceProfile.defaultID)

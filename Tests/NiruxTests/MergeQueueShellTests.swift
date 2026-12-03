@@ -184,12 +184,35 @@ final class MergeQueueShellTests: XCTestCase {
         XCTAssertFalse(shell.statusBar.hasContent)
     }
 
+    /// The team doesn't go off under a running queue, and takes the notice of one that ended: its click would find no
+    /// Board.
+    @MainActor
+    func testTheTeamSwitchWaitsForTheQueueAndTakesItsNotice() throws {
+        let shell = makeShell(FakeQueueClient(world: readyWorld(), isDryRun: true))
+        let space = shell.workspaceStore.createProfile(named: "Widgets")
+        shell.setTeam(true, spaceID: space.id)
+        shell.addWorkspace(title: "Lead", cwd: NSTemporaryDirectory(), profileID: space.id, isLead: true)
+        let queue = start(shell, projectID: space.id)
+        shell.setTeam(false, spaceID: space.id)
+        XCTAssertTrue(shell.hasTeam(inSpace: space.id))
+        XCTAssertNotNil(shell.leadWorkspace(inSpace: space.id), "refused before its Lead closes")
+        XCTAssertTrue(queue.isRunning)
+
+        queue.stop()
+        XCTAssertNotNil(shell.statusBar.queueNotice)
+        shell.setTeam(false, spaceID: space.id)
+        XCTAssertNil(shell.leadWorkspace(inSpace: space.id))
+        XCTAssertFalse(shell.hasTeam(inSpace: space.id))
+        XCTAssertNil(shell.statusBar.queueNotice)
+    }
+
     /// The sheet's Start finds its settings among several repositories'
     /// (schema 2) and starts that repository's queue only.
     @MainActor
     func testTheSheetStartsOneRepositorysQueueFromASchema2File() throws {
         let shell = makeShell(FakeQueueClient(world: waitingWorld(), isDryRun: true))
         let space = shell.workspaceStore.createProfile(named: "Repositories")
+        shell.setTeam(true, spaceID: space.id)
         let config = { (name: String) in
             BoardConfig(repository: "acme/\(name)", baseBranch: "main", requiredChecks: ["test"],
                         postMergeWorkflow: .workflow("nightly.yml"))
@@ -232,6 +255,7 @@ final class MergeQueueShellTests: XCTestCase {
     func testTheLocalChecksCoverTheSpacesRepositoryCheckouts() {
         let shell = makeShell(FakeQueueClient(isDryRun: true))
         let space = shell.workspaceStore.createProfile(named: "Repositories")
+        shell.setTeam(true, spaceID: space.id)
         XCTAssertTrue(shell.workspaceStore.setAnchors([
             SpaceAnchor(kind: .gitRepository(commonDir: "/code/back/.git"), name: "back", isDefault: true),
             SpaceAnchor(kind: .gitRepository(commonDir: "/code/bare.git"), name: "bare"),
@@ -345,6 +369,7 @@ final class MergeQueueShellTests: XCTestCase {
             return .alertSecondButtonReturn
         }
         let space = shell.workspaceStore.createProfile(named: "Widgets")
+        shell.setTeam(true, spaceID: space.id)
         let queue = start(shell, projectID: space.id)
 
         shell.confirmDeleteSpace(profileID: space.id)
@@ -360,7 +385,9 @@ final class MergeQueueShellTests: XCTestCase {
     func testTheWorkspaceOfTheBoardOfARunningQueueStays() throws {
         let shell = makeShell(FakeQueueClient(world: waitingWorld(), isDryRun: true))
         let space = shell.workspaceStore.createProfile(named: "Widgets")
+        shell.setTeam(true, spaceID: space.id)
         let other = shell.workspaceStore.createProfile(named: "Gadgets")
+        shell.setTeam(true, spaceID: other.id)
         shell.addWorkspace(title: "widgets", cwd: root.path, profileID: space.id)
         shell.addWorkspace(title: "notes", cwd: root.path, profileID: space.id)
         let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
@@ -552,6 +579,7 @@ final class MergeQueueShellTests: XCTestCase {
 
         // Another project, fully configured: without the guard, its queue would start.
         let space = shell.workspaceStore.createProfile(named: "Gadgets")
+        shell.setTeam(true, spaceID: space.id)
         let gadgets = BoardConfig(repository: "acme/gadgets", baseBranch: "main", requiredChecks: ["test"],
                                   postMergeWorkflow: .workflow("nightly.yml"))
         _ = try XCTUnwrap(BoardConfigStore(spaceID: space.id)).save(gadgets)

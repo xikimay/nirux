@@ -140,9 +140,11 @@ A sheet titled "New in <space>":
   "Choose Repository…", "Clone from GitHub…" and "New Project…". **Agent**
   (the space's default) and **Template** popups.
 - **The space is born from the repository** (essentials plan, PR 4).
-  "Choose Repository…" picks a folder over the sheet. A repository another
-  space has takes the task there (the heading names that space; the
-  sheet's Lead and plan line stay behind). One no
+  "Choose Repository…" picks a folder over the sheet; a Lead's proposal
+  doesn't offer it. A repository another space holds, as routing finds it
+  (listed, or inside one of its folders), takes the task there: the heading
+  names that space, the Agent popup shows its default agent until the user
+  picks one, and the sheet's Lead and plan line stay behind. One no
   space has gets a space of its own, named after it, once the task is made:
   nothing is created before Start. From the second repository on (a space
   already has one), a **Space** popup next to it offers "New Space “<name>”"
@@ -161,7 +163,23 @@ A sheet titled "New in <space>":
   there is cloned. Never over a folder that exists: a clone of the same
   repository is picked again, anything else stays as it is, and the sheet
   says why, as it does for a failed clone. The project is then a repository
-  no space has: its space is born at Start.
+  no space has: its space is born at Start. A Lead's proposal offers
+  neither, nor takes a drop.
+- **Suggestions** (essentials plan, PR 10) along the empty description's
+  bottom edge, for a repository: "Explain this project" always, then up to
+  two from it: its open issues assigned to the user when gh is signed in,
+  then its FIXMEs and TODOs (a comment marker at a line's start or after a
+  blank, none inside a string, not vendored or minified files). A click
+  fills the description in. "Explain this project", word for word, with no
+  template, proposal or parent task, starts its task in a read-only launch,
+  every later launch of it too, and reports to no Lead: Codex's read-only
+  sandbox, which the OS enforces (Codex may still ask the user to approve a
+  command outside it), or Claude Code's and Antigravity's plan mode, where
+  the agent is told to change nothing but no sandbox stops it. The sheet
+  says "plan mode" or "read-only sandbox", never more. Grok has none:
+  Resume with… refuses it for such a task. A sheet with its description
+  filled in, or a sub-task's, reads no suggestions; closing the sheet or
+  picking another repository stops a read.
 - The suggested branch on one line, editable, "from origin/main"; without a
   repository, the folder's name, editable, "new folder in ~/Nirux Tasks, no
   repository".

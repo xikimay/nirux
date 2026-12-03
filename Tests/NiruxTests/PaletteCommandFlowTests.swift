@@ -25,6 +25,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testImportBrowserCookies": ["Import Browser Cookies"],
             "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Open Grok Build", "Next Waiting Agent"],
             "testSessionHistoryCommand": ["Session History…"],
+            "testImportConversationsCommand": ["Import Conversations…"],
             "testTokenUsageCommand": ["Token Usage"],
             "testWhatsNewCommand": ["What’s New"],
             "testRestartLeadCommand": [NiruxShellView.restartLeadTitle],
@@ -457,6 +458,20 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             controller.period.selectedSegment = 0
             NSApp.sendAction(try XCTUnwrap(controller.period.action), to: controller.period.target, from: controller.period)
             XCTAssertEqual(controller.headline.stringValue, "500 tokens · 1 response · 1 session")
+        }
+    }
+
+    /// With nothing to bring back, the list says so; Cancel puts it away.
+    func testImportConversationsCommand() throws {
+        try UIFlowHarness.run { harness in
+            harness.runPaletteCommand("Import Conversations…")
+            let panel = try XCTUnwrap(harness.shell.conversationImportPanel)
+            harness.waitUntil("the list") { panel.isLoaded }
+            XCTAssertEqual(panel.sections, [])
+            let content = try XCTUnwrap(panel.panel?.contentView)
+            XCTAssertEqual(UIFlowHarness.button(titled: "Open Tasks", in: content)?.isEnabled, false)
+            try XCTUnwrap(UIFlowHarness.button(titled: "Cancel", in: content)).performClick(nil)
+            XCTAssertNil(harness.shell.conversationImportPanel)
         }
     }
 
@@ -902,7 +917,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // One an agent asked for: created off the main thread, then
             // opened with an agent (the launch double).
             shell.createWorktreeWorkspace(branch: "feat/new-flow", repoRoot: harness.repo)
-            harness.waitUntil("the new worktree's workspace") {
+            harness.waitUntil("the new worktree's workspace", timeout: .gitWork) {
                 shell.workspaces.contains { $0.title == "feat/new-flow" }
             }
             let created = try XCTUnwrap(shell.workspaces.first { $0.title == "feat/new-flow" })
@@ -958,7 +973,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             )
 
             sheet.startButton.performClick(nil)
-            harness.waitUntil("the task's workspace") {
+            harness.waitUntil("the task's workspace", timeout: .gitWork) {
                 shell.workspaces.contains { $0.title == "Sidebar flickers on resize" }
             }
             XCTAssertNil(shell.newTaskPanel)

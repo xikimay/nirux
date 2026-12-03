@@ -62,7 +62,7 @@ extension SidebarView {
             yOffset = buildSpacePicker(activeProfile, top: yOffset)
             yOffset -= SidebarExpandedMetrics.pickerBottomGap
         }
-        yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
+        if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
         if !leadInfos.isEmpty {
             let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
             builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
@@ -236,7 +236,7 @@ extension SidebarView {
         }
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
         // The Board row under the header, History at the bottom.
-        height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap
+        if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         height += Metrics.navigatorRowHeight + Metrics.navigatorGap
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)

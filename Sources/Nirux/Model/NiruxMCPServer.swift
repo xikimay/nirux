@@ -73,10 +73,13 @@ enum NiruxMCPServer {
 
     /// The instructions for whoever launched the server: the Lead's role
     /// comes first in its workspace (`NIRUX_LEAD=1`); any other agent
-    /// learns how to start a task, with its tools in a Nirux workspace.
+    /// learns how to start a task, with its tools in a Nirux workspace. A
+    /// task's agent in a space without its team learns neither, as in its
+    /// terminal.
     static func instructions(for context: Context) -> String {
         if context.isLead { return leadInstructions + "\n\n" + instructions }
         guard context.isWorkspaceAgent else { return instructions + "\n\n" + skillInstructions }
+        guard context.hasTeam else { return instructions }
         return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "")
     }
 
@@ -159,6 +162,13 @@ enum NiruxMCPServer {
             return SpaceDefaultsStore.defaults(forSpace: space, stateDirectory: stateDirectory).tasksCanManageSpaces(inSpace: space)
         }
 
+        /// Its space's "Lead and team" switch (`SpaceDefaults.hasTeam`); on
+        /// outside a space.
+        var hasTeam: Bool {
+            guard let space = workspaceSpaceID else { return true }
+            return SpaceDefaultsStore.defaults(forSpace: space, stateDirectory: stateDirectory).hasTeam
+        }
+
         /// Its space's day plan is on: the plan's tools are listed.
         var plansTheDay: Bool {
             guard isLead || isWorkspaceAgent, let space = workspaceSpaceID else { return false }
@@ -168,7 +178,8 @@ enum NiruxMCPServer {
         /// The tools the app answers for this agent: the Lead's, or a task's.
         /// The app refuses a task's space tools unless the space the task
         /// is in when it calls lets its tasks manage spaces, and the plan's
-        /// while the space's day plan is off.
+        /// while the space's day plan is off; this server refuses those
+        /// that start new work while its space's team is off.
         var appToolNames: [String] {
             if isLead { return LeadTools.names + PlanTools.leadNames }
             return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames : []
@@ -177,7 +188,7 @@ enum NiruxMCPServer {
         /// Their definitions, for `tools/list`.
         var appToolDefinitions: [[String: Any]] {
             if isLead { return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : []) }
-            guard isWorkspaceAgent else { return [] }
+            guard isWorkspaceAgent, hasTeam else { return [] }
             return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : [])
         }
         /// Tests shorten the Lead's calls' wait for the app.
@@ -290,6 +301,10 @@ enum NiruxMCPServer {
     /// A Lead's or a task's tool: checked here, then sent to the running
     /// app, which acts and answers (see LeadChannel).
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context) -> ToolResult {
+        // An agent started while the team was on still lists them.
+        if !context.isLead, !context.hasTeam, !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
+            return ToolResult(text: teamOffAnswer(name), isError: true)
+        }
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
             return ToolResult(text: problem, isError: true)
         }
@@ -320,6 +335,11 @@ enum NiruxMCPServer {
                 isError: true
             )
         }
+    }
+
+    static func teamOffAnswer(_ tool: String) -> String {
+        "\(tool) is off because this space’s Lead and team are off. Nothing was done: do the work yourself, or tell the "
+            + "user, who can turn them on in Space Settings › Lead."
     }
 
     /// A string or a finite number: not a boolean, which JSONSerialization

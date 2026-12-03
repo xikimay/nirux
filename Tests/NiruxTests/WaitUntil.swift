@@ -1,6 +1,13 @@
 import Foundation
 import XCTest
 
+extension TimeInterval {
+    /// The bound for a wait on git commands run one after another (a new
+    /// worktree, start_task, close_task): on a saturated runner, about
+    /// fifteen of them outrun the 30 s default.
+    static let gitWork: TimeInterval = 180
+}
+
 /// The tests' one wait: spins the main run loop until `condition` holds,
 /// else fails the test after `timeout` with "timed out waiting for
 /// `description`", at the caller's line. `description` is read at the

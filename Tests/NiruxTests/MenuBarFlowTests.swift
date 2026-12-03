@@ -187,6 +187,8 @@ extension MenuBarFlowTests {
 
             shell.createSpace(NewSpacePanel.Draft(name: "Client", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
             let space = shell.activeProfileID
+            XCTAssertFalse(bar.isEnabled(["Space", "Lead"]), "a new space has no team")
+            shell.setTeam(true, spaceID: space)
             // Validating names the item after what it does.
             XCTAssertTrue(bar.isEnabled(["Space", "Lead"]))
             bar.run(["Space", "Start a Lead"])
@@ -280,6 +282,8 @@ extension MenuBarFlowTests {
             let space = shell.activeProfileID
             let view = shell.emptySpaceView
             XCTAssertFalse(view.isHidden)
+            XCTAssertTrue(view.startLeadButton.isHidden, "a new space has no team")
+            shell.setTeam(true, spaceID: space)
             XCTAssertFalse(view.startLeadButton.isHidden)
             view.startLeadButton.performClick(nil)
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
@@ -335,6 +339,93 @@ extension MenuBarFlowTests {
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
             XCTAssertTrue(shell.activeWorkspace === lead)
             XCTAssertEqual(shell.workspaceStore.visibleWorkspaceIndices(in: space).count, 1)
+            XCTAssertTrue(shell.hasTeam(inSpace: space), "starting a Lead turns its team on")
+        }
+    }
+
+    /// "Lead and team" (Space Settings › Lead): a new space starts without it; the Lead, the Board, the day plan and
+    /// Promote to Lead leave the menus, the palette and the sidebar until it is on. General keeps them.
+    func testTheTeamSwitch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let bar = MenuBar(shell: shell)
+            shell.projectBoardClient = ProjectBoardFlowTests.FakeGitHub(openPullRequests: "[]", runs: "[]")
+            let spaceMenu = try XCTUnwrap(bar.menu.items.first { $0.submenu?.title == "Space" }?.submenu)
+            @MainActor func teamItems() -> [NSMenuItem] {
+                spaceMenu.delegate?.menuNeedsUpdate?(spaceMenu)
+                return spaceMenu.items.filter { item in item.action.map { NiruxApp.teamActions.contains($0) } == true }
+            }
+            @MainActor func checkBoard(_ on: Bool, _ note: String) {
+                shell.updateSidebar()
+                let items = teamItems()
+                XCTAssertEqual(items.count, 3)
+                XCTAssertEqual(items.map(\.isHidden), [!on, !on, !on], note)
+                XCTAssertEqual(items.first.map { bar.app.validateMenuItem($0) }, on, "Board, \(note)")
+                XCTAssertEqual(shell.columnPaletteActions().contains { $0.title == "Open Board" }, on, note)
+                XCTAssertEqual(shell.sidebar.navigation.hasBoard, on, note)
+                XCTAssertEqual(shell.sidebar.iconRail.boardButton.isHidden, !on, note)
+            }
+            XCTAssertNil(SpaceDefaultsStore.defaults(forSpace: WorkspaceProfile.defaultID).team)
+            checkBoard(true, "General, as before")
+
+            shell.createSpace(NewSpacePanel.Draft(name: "New", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            let space = shell.activeProfileID
+            XCTAssertEqual(SpaceDefaultsStore.defaults(forSpace: space).team, false)
+            shell.addWorkspace(title: "task", cwd: harness.worktree, profileID: space)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
+            @MainActor func check(_ on: Bool, _ note: String) {
+                checkBoard(on, note)
+                XCTAssertEqual(teamItems()[safe: 1].map { bar.app.validateMenuItem($0) }, on, "Lead, \(note)")
+                XCTAssertEqual(shell.offersLeadPromotion(task), on, note)
+                XCTAssertEqual(shell.dayPlans.reading(ofSpace: space) != nil, on, "the day plan, \(note)")
+            }
+            check(false, "new")
+            shell.focusOrStartLead()
+            XCTAssertNil(shell.leadWorkspace(inSpace: space), "⌃⌘L does nothing")
+
+            shell.showSpaceSettings(profileID: space, tab: .lead)
+            let pane = try XCTUnwrap(shell.spaceSettings?.lead)
+            let flip = { (state: NSControl.StateValue) in
+                pane.teamSwitch.state = state
+                XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(pane.teamSwitch.action), to: pane.teamSwitch.target, from: pane.teamSwitch))
+            }
+            XCTAssertEqual(pane.teamSwitch.state, .off)
+            XCTAssertTrue(pane.leadSwitch.isHiddenOrHasHiddenAncestor)
+            try flip(.on)
+            XCTAssertEqual(pane.teamSwitch.state, .on)
+            XCTAssertFalse(pane.leadSwitch.isHiddenOrHasHiddenAncestor)
+            check(true, "turned on")
+
+            // Off with a Lead running asks first: cancelled, the Lead and its team stay; confirmed, the space's Board
+            // goes with them.
+            task.addProjectBoardColumn(shell.makeProjectBoard(projectID: space, offersSettings: false))
+            XCTAssertTrue(shell.projectBoardLocation(projectID: space)?.workspace === task)
+            shell.startLead(spaceID: space)
+            // Two columns: closing it asks.
+            try XCTUnwrap(shell.leadWorkspace(inSpace: space)).addColumn()
+            try flip(.off)
+            XCTAssertEqual(harness.alerts.last, "Close workspace “Lead”?")
+            XCTAssertNotNil(shell.leadWorkspace(inSpace: space))
+            XCTAssertEqual(pane.teamSwitch.state, .on)
+            XCTAssertTrue(shell.hasTeam(inSpace: space))
+            harness.alertResponses = [.alertSecondButtonReturn]
+            try flip(.off)
+            XCTAssertNil(shell.leadWorkspace(inSpace: space))
+            XCTAssertEqual(pane.teamSwitch.state, .off)
+            XCTAssertNil(shell.projectBoardLocation(projectID: space))
+            shell.spaceSettings?.close()
+            shell.focusWorkspace(id: task.id, column: nil)
+            check(false, "turned off")
+            shell.openProjectBoard()
+            XCTAssertNil(shell.projectBoardLocation(projectID: space), "no Board opens without the team")
+
+            // Nor does one come with a workspace moved in.
+            let general = try XCTUnwrap(shell.workspaces.first { $0.profileID == WorkspaceProfile.defaultID })
+            general.addProjectBoardColumn(shell.makeProjectBoard(projectID: WorkspaceProfile.defaultID, offersSettings: false))
+            XCTAssertTrue(shell.workspaceStore.moveWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === general }), toProfile: space))
+            XCTAssertFalse(general.columns.contains { $0.projectBoard != nil })
+            XCTAssertNil(shell.projectBoardLocation(projectID: space))
         }
     }
 
