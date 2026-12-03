@@ -142,6 +142,12 @@ extension NiruxShellView {
                 self?.showSessionHistory()
             },
             PaletteAction(
+                icon: .symbol("tray.and.arrow.down"), title: "Import Conversations…",
+                subtitle: "Bring back Claude and Codex conversations of the last 7 days as tasks", shortcut: nil
+            ) { [weak self] in
+                self?.showConversationImport()
+            },
+            PaletteAction(
                 icon: .symbol(Theme.Symbol.projectMemory), title: "Space Memory…",
                 subtitle: "What Claude Code remembers about this repository", shortcut: nil
             ) { [weak self] in
@@ -229,6 +235,12 @@ extension NiruxShellView {
                 shortcut: nil
             ) { [weak self] in
                 self?.installAgentSkills()
+            },
+            PaletteAction(
+                icon: .symbol("terminal"), title: Self.installNiruxCommandTitle,
+                subtitle: "In a terminal, “nirux .” opens its folder in Nirux", shortcut: nil
+            ) { [weak self] in
+                self?.installNiruxCommand()
             },
             PaletteAction(
                 icon: .symbol("checklist"),

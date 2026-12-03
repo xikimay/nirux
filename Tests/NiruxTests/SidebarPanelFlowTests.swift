@@ -28,6 +28,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
             "testCheckpointMenuItems": ["Save Checkpoint…", "Checkpoints…"],
             "testReviewBranchMenuItem": ["Review Branch"],
+            "testKeepAndDiscardMenuItems": [NiruxShellView.keepTitle, NiruxShellView.discardTitle],
             "testLeadMenuItems": [NiruxShellView.restartLeadTitle, SidebarView.turnOffLeadTitle],
             "testSpaceMenuItems": ["New Space…", "Space Settings…", "Delete Space…"],
             "testPlanLineMenuItems": ["Make It a Task…", "Delete"]
@@ -95,7 +96,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // and Organize, then Rename, its context and Close.
             XCTAssertEqual(menus[0].items.map(\.title), [
                 "Focus Column", "Close Column", "",
-                "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…", "",
+                "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
+                NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
                 "Resume with…", NiruxShellView.promoteToLeadTitle, "New Sub-task…", "Organize", "",
                 "Save Checkpoint…", "Checkpoints…", "Rename Workspace", "View/Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
@@ -195,6 +197,69 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
 
     /// From the menu of a workspace in the background: that workspace
     /// comes to the front, with the review of its folder.
+    /// A task of a repository without GitHub. The harness's project holds
+    /// an edit of its README: nothing is merged until it's gone.
+    func testKeepAndDiscardMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            var tools = shell.worktreeCleanupTools()
+            tools.environment = [
+                "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
+            ]
+            let stubbed = tools
+            shell.worktreeCleanupTools = { stubbed }
+            let folder = harness.root + "/repo.feat-keep"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/keep", folder], at: harness.repo)
+            try "kept\n".write(toFile: folder + "/kept.txt", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "kept.txt"], at: folder)
+            try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "keep me"], at: folder)
+            let project = try XCTUnwrap(shell.workspaces.firstIndex { $0.cwd == harness.repo })
+            XCTAssertFalse(shell.sidebar.workspaceActionMenu(workspaceIndex: project, columnIndex: nil).items.contains {
+                [NiruxShellView.keepTitle, NiruxShellView.discardTitle].contains($0.title)
+            })
+            shell.addWorkspace(title: "Keep me", cwd: folder)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            let menu = { shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil) }
+
+            harness.perform([NiruxShellView.keepTitle], in: try menu())
+            harness.waitUntil("the refusal") { harness.alerts.last == "Can’t keep “Keep me”" }
+            XCTAssertEqual(harness.alerts.suffix(2).first, "Merge feat/keep into main?")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: harness.repo + "/kept.txt"))
+
+            try UIFlowHarness.git(["checkout", "--", "README.md"], at: harness.repo)
+            harness.perform([NiruxShellView.keepTitle], in: try menu())
+            harness.waitUntil("the merge") { shell.toast?.message == "Kept “Keep me”: feat/keep is merged into main" }
+            XCTAssertEqual(try String(contentsOfFile: harness.repo + "/kept.txt", encoding: .utf8), "kept\n")
+
+            // Cancel, then Discard. The task's session ends before its folder moves.
+            let trash = harness.root + "/Trash"
+            try FileManager.default.createDirectory(atPath: trash, withIntermediateDirectories: true)
+            harness.waitUntil("its shell starts") { task.columns.first?.pty?.shellPID != nil }
+            let shellPID = try XCTUnwrap(task.columns.first?.pty?.shellPID)
+            tools.trash = { url in
+                guard ProcessInstance.running(pid: shellPID) == nil else { throw CocoaError(.fileWriteUnknown) }
+                let destination = URL(fileURLWithPath: trash).appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: destination)
+                return destination
+            }
+            let discarding = tools
+            shell.worktreeCleanupTools = { discarding }
+            harness.perform([NiruxShellView.discardTitle], in: try menu())
+            harness.waitUntil("the question") { harness.alerts.last == "Discard “Keep me”?" }
+            XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("Branch feat/keep is deleted: main holds all of it."))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder))
+            harness.alertResponses = [.alertSecondButtonReturn]
+            harness.perform([NiruxShellView.discardTitle], in: try menu())
+            harness.waitUntil("the discard") {
+                shell.toast?.message == "Discarded “Keep me”: its folder is in the Trash; branch feat/keep deleted"
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: trash + "/repo.feat-keep/kept.txt"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: folder))
+            harness.waitUntil("the task closed") { !shell.workspaces.contains { $0 === task && !$0.isClosing } }
+        }
+    }
+
     func testReviewBranchMenuItem() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -416,7 +481,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 sheet.descriptionView.string = description
                 sheet.descriptionView.didChangeText()
                 sheet.startButton.performClick(nil)
-                harness.waitUntil("the new workspace") { opened() != nil }
+                harness.waitUntil("the new workspace", timeout: .gitWork) { opened() != nil }
                 return try XCTUnwrap(opened())
             }
 

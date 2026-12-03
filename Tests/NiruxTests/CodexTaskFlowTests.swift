@@ -61,7 +61,7 @@ final class CodexTaskFlowTests: XCTestCase {
             })
             try setMode(.readOnly, in: space.id)
             harness.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
-            harness.waitUntil("the approved worktree opens") { harness.shell.activeWorkspace?.cwd == harness.worktree }
+            harness.waitUntil("the approved worktree opens", timeout: .gitWork) { harness.shell.activeWorkspace?.cwd == harness.worktree }
             let opened = try XCTUnwrap(harness.shell.activeWorkspace)
             XCTAssertEqual(opened.title, "Check release notes")
             XCTAssertEqual(opened.profileID, space.id)
@@ -183,7 +183,7 @@ final class CodexTaskFlowTests: XCTestCase {
             XCTAssertTrue(shell.workspaceStore.setAnchors([], forProfile: space.id))
             shell.createWorktreeWorkspace(branch: harness.worktreeBranch, repoRoot: harness.repo, agent: .codex,
                                           startedOutsideNirux: true, confirmedCodexLaunch: confirmed)
-            harness.waitUntil("the worktree opens after declining the new destination") {
+            harness.waitUntil("the worktree opens after declining the new destination", timeout: .gitWork) {
                 shell.activeWorkspace?.title == harness.worktreeBranch
             }
             XCTAssertEqual(shell.activeWorkspace?.profileID, WorkspaceProfile.defaultID)

@@ -26,6 +26,10 @@ final class NiruxURLRequestTests: XCTestCase {
         XCTAssertEqual(request?.profileID, "p1")
         XCTAssertEqual(request?.launchID, "abc")
         XCTAssertEqual(parse("nirux://new-workspace?agent=agy")?.action, .newWorkspace(cwd: nil, title: nil, agent: .agy))
+        // As the nirux command sends it: every byte of the folder encoded.
+        XCTAssertEqual(
+            parse("nirux://new-workspace?cwd=%2f%61%20%26%23%c3%a9")?.action, .newWorkspace(cwd: "/a &#é", title: nil, agent: nil)
+        )
     }
 
     func testNewWorkspaceTreatsEmptyValuesAsMissing() {

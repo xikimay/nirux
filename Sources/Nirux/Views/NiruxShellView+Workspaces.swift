@@ -28,6 +28,7 @@ extension NiruxShellView {
         worktreeBranch: String? = nil,
         startedOutsideNirux: Bool = false,
         codexMode: CodexLaunchMode? = nil,
+        readOnly: Bool = false,
         startedByAgent: Bool = false,
         setupScript: URL? = nil,
         isLead: Bool = false,
@@ -71,6 +72,7 @@ extension NiruxShellView {
         )
         workspace.purpose = purpose
         workspace.usesChrome = usesChrome
+        workspace.readOnly = readOnly
         workspace.mergeWaits = waitingStart.map { [$0] } ?? []
         wireWorkspace(workspace)
         workspaceStore.appendWorkspace(workspace, activate: activate)
@@ -285,7 +287,8 @@ extension NiruxShellView {
         codexMode: CodexLaunchMode? = nil
     ) {
         guard let col = workspace.columns[safe: workspace.focusedIndex],
-              let launch = Self.launch(of: agent, resume: nil, model: model, in: workspace, codexMode: codexMode) else { return }
+              let launch = Self.launch(of: agent, resume: nil, model: model, in: workspace, codexMode: codexMode)
+        else { return }
         let prompt = workspace.isLead && agent != .claude
             ? (agent == .agy ? Self.agyLeadPrompt : "You are this space’s Lead. Read list_tasks and wait for the user.")
             : Self.agentStartupPrompt(agent: agent, deliveredHandover: deliveredHandover, isMission: workspace.missionID != nil)
@@ -521,6 +524,12 @@ extension NiruxShellView {
             return
         case .rerunFailedCI:
             confirmRerunFailedCI(workspaces[workspaceIndex])
+            return
+        case .keepInProject:
+            keepInProject(workspaces[workspaceIndex])
+            return
+        case .discardTask:
+            discardTask(workspaces[workspaceIndex])
             return
         }
         guard didChange else { return }
