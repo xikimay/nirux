@@ -20,6 +20,91 @@ final class SpaceSettingsFlowTests: XCTestCase {
         harness.shell.workspaces.first { $0.title == title && !$0.isClosing }
     }
 
+    /// "Try the team in this space?": asked while a space without its team
+    /// calls for one, never while its team is on. Later waits a week; Don't
+    /// Ask Again and Try the Team are for good, and Try the Team turns the
+    /// team on as the switch does.
+    func testTheTeamIsOfferedWhenASpaceCallsForIt() throws {
+        XCTAssertNil(NiruxShellView.teamOfferReason(openTasks: 6, greenPullRequests: 2))
+        XCTAssertEqual(NiruxShellView.teamOfferReason(openTasks: 7, greenPullRequests: 0), "7 open tasks")
+        XCTAssertEqual(NiruxShellView.teamOfferReason(openTasks: 3, greenPullRequests: 3), "3 pull requests with checks passed")
+        func pullRequest(_ state: GitHub.PullRequestState, draft: Bool = false, ci: String?) -> PRInfo {
+            PRInfo(number: 1, state: state, isDraft: draft, ciStatus: ci, checks: [], reviewDecision: nil, mergeable: nil,
+                   url: "", additions: nil, deletions: nil, changedFiles: nil)
+        }
+        XCTAssertTrue(NiruxShellView.isGreen(pullRequest(.open, ci: "SUCCESS")))
+        for other in [pullRequest(.open, draft: true, ci: "SUCCESS"), pullRequest(.open, ci: "PENDING"), pullRequest(.merged, ci: "SUCCESS")] {
+            XCTAssertFalse(NiruxShellView.isGreen(other))
+        }
+
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let space = shell.workspaceStore.createProfile(named: "Team", select: false)
+            for index in 1...6 { shell.addWorkspace(title: "task \(index)", cwd: harness.worktree, profileID: space.id) }
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "6 open tasks")
+            shell.addWorkspace(title: "task 7", cwd: harness.worktree, profileID: space.id)
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertTrue(try XCTUnwrap(shell.teamOffer?.card).text.contains("“Team” has 7 open tasks"))
+            // Unanswered, it goes once its space no longer calls for its
+            // team, leaves the screen, or has its team.
+            let seventh = try XCTUnwrap(workspace(harness, "task 7"))
+            seventh.isClosing = true
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "back under 7 open tasks")
+            seventh.isClosing = false
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNotNil(shell.teamOffer?.card)
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            XCTAssertNil(shell.teamOffer?.card, "its space left the screen")
+            shell.selectProfile(space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNotNil(shell.teamOffer?.card)
+            shell.setTeam(true, spaceID: space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "its team came")
+            shell.setTeam(false, spaceID: space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "found with its team: not asked until Nirux quits")
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now)
+            let card = try XCTUnwrap(shell.teamOffer?.card)
+            XCTAssertIdentical(card.superview, shell)
+
+            card.secondaryButton.performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            shell.offerTeamIfDue(now: now.addingTimeInterval(NiruxShellView.teamOfferLater - 1))
+            XCTAssertNil(shell.teamOffer?.card, "Later waits a week")
+            shell.offerTeamIfDue(now: now.addingTimeInterval(NiruxShellView.teamOfferLater))
+            try XCTUnwrap(shell.teamOffer?.card.refusalButton).performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
+            XCTAssertNil(shell.teamOffer?.card, "Don’t Ask Again, saved")
+            XCTAssertFalse(shell.hasTeam(inSpace: space.id))
+
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: nil) { $0.teamOfferAfter = [:] })
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "the answers are read once")
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now)
+            try XCTUnwrap(shell.teamOffer?.card).primaryButton.performClick(nil)
+            XCTAssertNil(shell.teamOffer?.card)
+            XCTAssertTrue(shell.hasTeam(inSpace: space.id))
+            XCTAssertEqual(shell.spaceSettings?.spaceID, space.id)
+            XCTAssertEqual(shell.spaceSettings?.selectedTab, .lead)
+            XCTAssertEqual(shell.spaceSettings?.lead.teamSwitch.state, .on)
+            shell.spaceSettings?.close()
+            shell.setTeam(false, spaceID: space.id)
+            shell.teamOfferAfter = nil
+            shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
+            XCTAssertNil(shell.teamOffer?.card, "tried once, saved")
+        }
+    }
+
     func testLeadMergeQueueSwitchUpdatesTheSpaceAndManualMergeCopy() throws {
         try UIFlowHarness.run { harness in
             let space = try anchoredSpace(harness)

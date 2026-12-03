@@ -4,7 +4,8 @@ import AppKit
 /// work after an update (`floats`, on its own background), which opening
 /// What's New puts away too, and the status bar's popover before one. With
 /// nothing shipped, a card that offers one thing (Sonnet reading turn
-/// ends). It never takes the keyboard (docs/design/changelog.md).
+/// ends, a space's team), `refusal` saying no for good. It never takes the
+/// keyboard (docs/design/changelog.md).
 final class WhatsNewCardView: NSView {
     static let width: CGFloat = 340
     static let fadeDuration: TimeInterval = 0.2
@@ -12,16 +13,22 @@ final class WhatsNewCardView: NSView {
 
     var onSecondary: (() -> Void)?
     var onPrimary: (() -> Void)?
+    var onRefusal: (() -> Void)?
     let secondaryButton: NiruxButton
     let primaryButton: NiruxButton
+    let refusalButton: NiruxButton?
     private let background = CALayer()
     private let stack = NSStackView()
 
     /// `shipped`: the entries to list, newest first; `linesPerKind`: how
     /// many a kind lists before "+N more".
-    init(shipped: [Changelog.Entry], title: String, subtitle: String, linesPerKind: Int, actions: (secondary: String, primary: String), floats: Bool) {
+    init(
+        shipped: [Changelog.Entry], title: String, subtitle: String, linesPerKind: Int,
+        actions: (secondary: String, primary: String), refusal: String? = nil, floats: Bool
+    ) {
         secondaryButton = NiruxButton(title: actions.secondary, kind: .secondary, size: .small)
         primaryButton = NiruxButton(title: actions.primary, kind: .primary, size: .small)
+        refusalButton = refusal.map { NiruxButton(title: $0, kind: .quiet, size: .small) }
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 0))
         wantsLayer = true
         background.isHidden = !floats
@@ -61,13 +68,14 @@ final class WhatsNewCardView: NSView {
         }
         let inside = shipped.count - visible.count
         let note = Self.label(inside > 0 ? "\(inside) under the hood" : "", font: Theme.Font.caption, color: Theme.Color.textTertiary)
-        for button in [secondaryButton, primaryButton] {
+        for button in [secondaryButton, primaryButton, refusalButton].compactMap({ $0 }) {
             button.target = self
             button.refusesFirstResponder = true
         }
         secondaryButton.action = #selector(secondary)
         primaryButton.action = #selector(primary)
-        rows.append(NSStackView(views: [note, NSView(), secondaryButton, primaryButton]))
+        refusalButton?.action = #selector(refuse)
+        rows.append(NSStackView(views: [refusalButton ?? note, NSView(), secondaryButton, primaryButton]))
 
         stack.setViews(rows, in: .top)
         stack.orientation = .vertical
@@ -105,6 +113,7 @@ final class WhatsNewCardView: NSView {
 
     @objc private func secondary() { onSecondary?() }
     @objc private func primary() { onPrimary?() }
+    @objc private func refuse() { onRefusal?() }
 
     private static func label(_ string: String, font: NSFont, color: NSColor) -> NSTextField {
         let label = NSTextField(labelWithString: string)
