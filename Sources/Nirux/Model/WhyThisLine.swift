@@ -90,6 +90,10 @@ enum WhyThisLine {
             .filter { $0.hasConversation && repository.holds($0) }
         let blamed = GitBlame.parse(porcelain: porcelain)
         guard !records.isEmpty, !blamed.isEmpty else { return Cards() }
+        // As the agents named them, and as git does.
+        let tops = [repository.top] + records.compactMap { $0.checkout?.worktreeRoot }
+            + records.compactMap(\.cwd).filter { Repository.resolved($0) == repository.top }
+        let roots = Array(Set(tops + tops.map(Repository.resolved))).sorted()
 
         var candidates: [String: [AgentSessionRecord]] = [:]
         var targets: [String: [LineMomentSearch.Target]] = [:]
@@ -106,7 +110,8 @@ enum WhyThisLine {
         var searches: [String: LineMomentSearch] = [:]
         for (sessionID, lines) in targets.sorted(by: { ($0.value.count, $1.key) > ($1.value.count, $0.key) }).prefix(maxConversations) {
             let record = records.first { $0.sessionID == sessionID }
-            searches[sessionID] = archive?.read(sessionID: sessionID, transcriptPath: record?.transcriptPath, into: LineMomentSearch(targets: lines))
+            let search = LineMomentSearch(targets: lines, roots: roots)
+            searches[sessionID] = archive?.read(sessionID: sessionID, transcriptPath: record?.transcriptPath, into: search)
         }
 
         var cards = Cards()
@@ -115,8 +120,12 @@ enum WhyThisLine {
             let found = (candidates[line.commit] ?? []).compactMap { record in
                 searches[record.sessionID].flatMap { search in search.found[line.number].map { (record, search, $0) } }
             }
-            // The last write before the commit, of the sessions that wrote it.
-            guard let (record, search, moment) = found.max(by: { ($0.2.time ?? .distantPast) < ($1.2.time ?? .distantPast) }) else { continue }
+            // The last write before the commit was first made; one of an
+            // amend's lines was written after.
+            let firstMade = line.authored?.addingTimeInterval(LineMomentSearch.commitSlack) ?? .distantFuture
+            let before = found.filter { ($0.2.time ?? .distantPast) <= firstMade }
+            guard let (record, search, moment) = (before.isEmpty ? found : before)
+                .max(by: { ($0.2.time ?? .distantPast) < ($1.2.time ?? .distantPast) }) else { continue }
             let pullRequest = line.pullRequest.map { LineMomentSearch.PullRequest(number: $0, url: nil) }
                 ?? moment.pullRequest ?? record.pullRequest.map { .init(number: $0.number, url: $0.url) }
             let card = Moment(
@@ -138,10 +147,12 @@ enum WhyThisLine {
 
     /// The sessions that may have written a commit's lines; for a line not
     /// committed yet, the latest of its checkout. A session still open is
-    /// at work until `now`.
+    /// at work until `now` during a turn, else until its last activity.
     static func sessions(around time: Date?, _ records: [AgentSessionRecord], in repository: Repository, now: Date) -> [AgentSessionRecord] {
         let now = now.timeIntervalSince1970
-        func end(_ record: AgentSessionRecord) -> TimeInterval { record.endedAt ?? now }
+        func end(_ record: AgentSessionRecord) -> TimeInterval {
+            record.endedAt ?? ([.working, .waiting].contains(record.status) ? now : record.lastActivityAt)
+        }
         guard let time = time?.timeIntervalSince1970 else {
             return Array(records.filter { repository.isCheckout(of: $0) && now - end($0) <= uncommittedWindow }
                 .sorted { end($0) > end($1) }.prefix(closestSessions))

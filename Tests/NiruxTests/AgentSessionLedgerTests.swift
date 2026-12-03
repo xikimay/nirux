@@ -484,9 +484,10 @@ final class AgentSessionLedgerTests: XCTestCase {
     // MARK: - Why This Line
 
     /// A line's card: the session of its repository whose edit wrote it
-    /// before its commit, not a shorter one whose command only held it,
-    /// with the words said just before; a line not committed yet, from a
-    /// recent session of its checkout.
+    /// before its commit was first made, not one whose command only held it
+    /// nor one that wrote it again before an amend, with the words said just
+    /// before; a line not committed yet, from a recent session of its
+    /// checkout.
     @MainActor
     func testALineCardNamesTheSessionWhoseEditWroteIt() throws {
         let repo = stateDirectory.appendingPathComponent("repo", isDirectory: true).path
@@ -495,8 +496,9 @@ final class AgentSessionLedgerTests: XCTestCase {
         let file = repo + "/Token.swift"
         try Data("import Foundation\n\(committed)\n".utf8).write(to: URL(fileURLWithPath: file))
         let start: TimeInterval = 1_795_000_000
-        let date = "@\(Int(start) + 50) +0000"
-        let environment = ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date]
+        // Amended later: written at 50, made again at 900.
+        let (authored, amended) = ("@\(Int(start) + 50) +0000", "@\(Int(start) + 900) +0000")
+        let environment = ["HOME": repo, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_DATE": authored, "GIT_COMMITTER_DATE": amended]
         for arguments in [["init", "-q", "-b", "main"], ["add", "Token.swift"], ["commit", "-q", "-m", "Read the token (#42)"]] {
             try BranchReviewRepositoryTestCase.git(arguments, at: repo, environment: environment)
         }
@@ -520,11 +522,13 @@ final class AgentSessionLedgerTests: XCTestCase {
                 prompt, reply("later", at: 700, ["type": "text", "text": "Caching it."]), reply("w2", at: 701, edit(committed, pending))
             ],
             reader: [
-                prompt, reply("r1", at: 20, ["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": "grep -n -F '\(committed)' Token.swift"]])
+                prompt,
+                reply("r1", at: 20, ["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": "grep -n -F '\(committed)' Token.swift"]]),
+                prompt, reply("r2", at: 500, edit("import Foundation", committed))
             ]
         ]
         let ledger = makeLedger()
-        for (session, end) in [(writer, 800.0), (reader, 100.0)] {
+        for (session, end) in [(writer, 800.0), (reader, 600.0)] {
             let transcript = stateDirectory.appendingPathComponent(session + ".jsonl")
             try conversations[session, default: []].map { try JSONSerialization.data(withJSONObject: $0) + [0x0A] }
                 .reduce(Data(), +).write(to: transcript)

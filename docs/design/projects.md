@@ -725,27 +725,33 @@ conversation. Nirux quotes, or shows nothing.
   line's commit, its path then and its author and committer times. The
   space's prompted Claude sessions of that repository (its worktree, or
   another worktree of the same main checkout) at work within 5 minutes of the
-  author time (a session still open is at work until now) may all have
-  written it: up to 8, the shortest first, a task's before a Lead's that runs
-  all day. With none at work, the 4 closest within 14 days. 12 conversations
+  author time (a session still open is at work until now during a turn, else
+  until its last activity) may all have written it: up to 8, the shortest
+  first, a task's before a Lead's that runs all day. With none at work, the 4 closest within 14 days. 12 conversations
   at most for a file. A line not committed yet is looked for in the 4 latest
   sessions of its worktree that worked in the last 24 hours.
 - **Which conversation:** Nirux's copy while it holds the transcript as it is
   (a tenth of the bytes) or once the transcript is gone, else the transcript.
-- **Finding the line:** only calls that write and name the file by its path
-  from the repository's top: an `Edit`, `Write` or `MultiEdit` of it, or a
-  script or command that writes (`open(…, "w")`, `write_text`, `edit(`,
-  `sed -i`, `tee`, a redirect to the file…). A command that only reads the
-  line (`grep`) never counts. A line of at least 12 characters, blanks and
-  backslashes ignored, is found where the call's text holds it whole: one of
-  its lines, or in a script, code between quotes, where an unescaped `\n`
-  ends a line. An edit counts when its new text holds the line and its old
-  text didn't. A call more than a minute after the commit was made (its
-  committer time, which an amend or a rebase moves) belongs to a later one.
-  In a session the first write is the moment: later writes of the same text
-  (a revert, a mutation check) keep a line, they don't make it. Across
-  sessions, the last write before the commit wins. Subagent calls aren't
-  read.
+- **Finding the line:** only calls that write the file, named by its path
+  from the top of one of the repository's checkouts (the ledger's worktrees,
+  as the agents named them and resolved): an `Edit`, `Write` or `MultiEdit`
+  of it, or a command or script whose write goes to it: a redirect or `tee`,
+  `sed -i` or `perl -i` naming it, `open(…, "w")`, `Path(…).write_text`, a
+  write or edit call whose first argument quotes its path, a patch's file. A
+  command that only reads the line (`grep`), or writes elsewhere
+  (`| tee /tmp/hits`), never counts; a script that writes to a path held in
+  a variable isn't seen. A line of at least 12 characters, blanks and
+  backslashes ignored, is found where a file's new text has it as one of its
+  lines, or a command's text holds it whole: one of its lines, or code
+  between quotes, with or without `\n` escapes ending lines (a script's
+  string, a heredoc's code). An edit counts when its new text holds the line
+  and its old text didn't. A call more than a minute after the commit was
+  made (its committer time, which an amend or a rebase moves) belongs to a
+  later one. In a session the first write is the moment: later writes of the
+  same text (a revert, a mutation check) keep a line, they don't make it.
+  Across sessions, the last write before the commit was first made (its
+  author time) wins, else, for a line an amend added, the last before it was
+  made again. Subagent calls aren't read.
 - **The card:** the task (the workspace's title, else the session's), the
   time of the reply that wrote the line, the pull request (a squash merge's
   "(#N)", else the last one the session linked before the write, else the
@@ -760,8 +766,10 @@ conversation. Nirux quotes, or shows nothing.
   read reads it again after. Cards whose line no longer holds the blamed text
   when they arrive aren't placed; Monaco keeps the others on their lines as
   edits move them. An open card stays open when its moment is still its
-  line's. `Esc` closes it after Monaco's widgets and the selection took
-  theirs, before the front editor goes back.
+  line's; a reload from disk closes it until the cards are read again, then
+  shows it on the nearest line its moment wrote with the same text. `Esc` closes it after Monaco's widgets and the selection took
+  theirs, before the front editor goes back; not in a diff or a rendered
+  Markdown view.
 - **Not traced:** lines under 12 characters, Codex sessions, subagent
   transcripts, sessions of other spaces, scripts that write without naming
   the file's path from the repository's top.

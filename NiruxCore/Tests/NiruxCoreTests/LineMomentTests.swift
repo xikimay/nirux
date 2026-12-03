@@ -44,8 +44,10 @@ struct LineMomentTests {
 
     static let path = "Sources/Util/Keychain.swift"
 
+    static let roots = ["/repo", "/elsewhere/repo.feat"]
+
     func search(_ lines: [String], target: String = Self.written, before: Date? = Self.time + 3600) -> LineMomentSearch {
-        var search = LineMomentSearch(targets: [.init(line: 23, text: target, path: Self.path, before: before)])
+        var search = LineMomentSearch(targets: [.init(line: 23, text: target, path: Self.path, before: before)], roots: Self.roots)
         for line in lines { search.consume(line: Data(line.utf8)) }
         return search
     }
@@ -78,7 +80,7 @@ struct LineMomentTests {
 
     @Test func aWriteAfterTheCommitOrAnEditThatKeptTheLineDoesNotCount() {
         #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], before: Self.time - 3600).found.isEmpty)
-        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written + " // kept", old: Self.written))]).found.isEmpty)
+        #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written + "\n    return nil", old: Self.written))]).found.isEmpty)
         #expect(search([Self.prompt("p"), Self.reply(Self.edit(Self.written))], before: nil).found[23] != nil)
     }
 
@@ -89,7 +91,14 @@ struct LineMomentTests {
             Self.prompt("three"), Self.reply(Self.mention, uuid: "grep")
         ]).found[23]
         #expect(found?.messageID == "first" && found?.turns == 2)
-        #expect(search([Self.prompt("one"), Self.reply(Self.mention)]).found.isEmpty)
+        let elsewhere = [
+            "grep -n -F '\(Self.written)' \(Self.path) | tee /tmp/hits.txt",
+            "python3 -c \"assert '\(Self.written)' in open('\(Self.path)').read(); open('/tmp/ok', 'w')\"",
+            "printf '%s\\n' '\(Self.written)' > /tmp/Keychain.swift.out # \(Self.path)"
+        ]
+        for command in [Self.mention] + elsewhere.map({ Self.call("Bash", ["command": $0]) }) {
+            #expect(search([Self.prompt("one"), Self.reply(command)]).found.isEmpty, "\(command)")
+        }
         let redirect = Self.call("Bash", ["command": "printf '%s\\n' '\(Self.written)' >> \(Self.path)"])
         #expect(search([Self.prompt("one"), Self.reply(redirect, uuid: "printf")]).found[23]?.messageID == "printf")
     }
@@ -108,13 +117,19 @@ struct LineMomentTests {
         let code = #"await edit('Sources/Util/Keychain.swift', 'x', 'let name = \"a\\nb\" + suffix\nreturn name')"#
         let found = search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]), uuid: "script")], target: target).found[23]
         #expect(found?.messageID == "script")
-        // In a file's own text, `\n` is code.
+        // In a file's own text, `\n` is code, in a heredoc too.
         let edited = search([Self.prompt("p"), Self.reply(Self.edit(target), uuid: "edit")], target: target).found[23]
         #expect(edited?.messageID == "edit")
+        let heredoc = Self.call("Bash", ["command": "cat > \(Self.path) <<'EOF'\nimport Foundation\n\(target)\nEOF"])
+        #expect(search([Self.prompt("p"), Self.reply(heredoc, uuid: "cat")], target: target).found[23]?.messageID == "cat")
     }
 
     @Test func onlyCallsNamingTheFileLongEnoughLinesAndTheMainConversationAreRead() {
-        for other in ["/repo/Other.swift", "/repo/Sources/Other/Keychain.swift", "/repo/MySources/Util/Keychain.swift"] {
+        let others = [
+            "/repo/Other.swift", "/repo/Sources/Other/Keychain.swift", "/repo/MySources/Util/Keychain.swift",
+            "/repo/packages/a/Sources/Util/Keychain.swift", "/unknown/checkout/Sources/Util/Keychain.swift"
+        ]
+        for other in others {
             #expect(search([Self.prompt("p"), Self.reply(Self.call("Write", ["file_path": other, "content": Self.written]))]).found.isEmpty)
         }
         let worktree = Self.call("Write", ["file_path": "/elsewhere/repo.feat/" + Self.path, "content": Self.written])
@@ -154,7 +169,7 @@ struct LineMomentTests {
         _ = archive.update([.init(sessionID: sessionID, path: transcript.path)], now: Date())
 
         let target = LineMomentSearch.Target(line: 23, text: Self.written, path: Self.path, before: nil)
-        let read = archive.read(sessionID: sessionID, into: LineMomentSearch(targets: [target]))
+        let read = archive.read(sessionID: sessionID, into: LineMomentSearch(targets: [target], roots: Self.roots))
         #expect(read?.found[23]?.quote == "Why.")
         #expect(archive.read(sessionID: UUID().uuidString, into: LineMomentSearch()) == nil)
 
@@ -162,7 +177,7 @@ struct LineMomentTests {
         let later = "let later = Persistence.stateDirectoryOverride(in: other)"
         let search = LineMomentSearch(targets: [
             .init(line: 23, text: Self.written, path: Self.path, before: nil), .init(line: 30, text: later, path: Self.path, before: nil)
-        ])
+        ], roots: Self.roots)
         #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
         let handle = try FileHandle(forWritingTo: transcript)
         try handle.seekToEnd()

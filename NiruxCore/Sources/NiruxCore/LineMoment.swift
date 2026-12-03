@@ -31,14 +31,14 @@ public struct LineMoment: Equatable, Sendable {
 }
 
 /// Reads a conversation for the moments that wrote a file's lines. Only the
-/// calls that name the file and write are read: an edit or a write of it, or
-/// a script or command that writes (`writeMarker`, a redirect to the file).
-/// A line is found where such a call's text holds it whole, blanks and
-/// backslashes ignored: one of its lines, or in a script, code between
-/// quotes, where `\n` escapes end lines. An edit counts when its new text
-/// holds the line and its old text didn't. The first write is the moment:
-/// later writes of the same text (a revert, a mutation check) keep a line,
-/// they don't make it.
+/// calls that write the file, named by its path, are read: an edit or a
+/// write of it, or a command or script whose write goes to it
+/// (`destinations`). A line is found where such a call's text holds it whole,
+/// blanks and backslashes ignored: one of its lines, or in a command or
+/// script, code between quotes too, `\n` escapes ending lines or not. An
+/// edit counts when its new text holds the line and its old text didn't. The
+/// first write is the moment: later writes of the same text (a revert, a
+/// mutation check) keep a line, they don't make it.
 public struct LineMomentSearch: TranscriptLineParser {
     public struct Target: Equatable, Sendable {
         public let line: Int
@@ -71,20 +71,30 @@ public struct LineMomentSearch: TranscriptLineParser {
     /// which write was theirs.
     public static let minimumLength = 12
     /// Clocks of one Mac: a write logged just after the commit is its own.
-    static let commitSlack: TimeInterval = 60
+    public static let commitSlack: TimeInterval = 60
     static let writeTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+    /// Where a command or a script writes: a redirect or `tee`, a file
+    /// opened to write, a write or edit call whose first argument quotes the
+    /// path (`root + "/Sources/A.swift"` too), a patch's file.
     // swiftlint:disable:next force_try
-    static let writeMarker = try! NSRegularExpression(pattern: [
-        #"open\([^)]{0,200}['"][wa]['"]"#, #"\.write\("#, "write_text", "writeFile", #"\btee\b"#, "sed -i",
-        "perl -[a-z]{0,4}i", "apply_patch", "git apply", #"\bedit\("#, #"\bwrite\("#, "Begin Patch"
-    ].joined(separator: "|"))
+    static let destination = try! NSRegularExpression(pattern: [
+        #"(?:>>?|\btee(?:\s+-a)?)\s*['"]?([^\s'"|;&<>()]+)"#,
+        #"\bopen\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa]"#,
+        #"\bPath\(\s*['"]([^'"]+)['"]\s*\)\s*\.write_(?:text|bytes)\("#,
+        #"\b(?:writeFileSync|writeFile|appendFileSync|appendFile|edit|write)\(\s*[^,()'"`]{0,80}['"`]([^'"`]+)['"`]"#,
+        #"^\*\*\* (?:Update|Add) File:\s*(\S+)"#,
+        #"^\+\+\+ b/(\S+)"#
+    ].joined(separator: "|"), options: .anchorsMatchLines)
+    /// `sed -i` and `perl -i`: every word up to the end of the command.
+    // swiftlint:disable:next force_try
+    static let inPlace = try! NSRegularExpression(pattern: #"(?:\bsed\s+(?:-[a-zA-Z]+\s+)*-i|\bperl\s+-[a-z]*i[a-z]*)\b[^\n|;&]*"#)
     /// What ends a line quoted in code.
     static let boundaries: Set<Character> = ["\n", "'", "\"", "`"]
 
     private let paths: Set<String>
+    /// The checkouts' top folders: `root/path` names a file.
+    private let roots: [String]
     private let names: [Data]
-    /// `> file` or `>> file`, naming one of `paths` by its name.
-    private let redirect: NSRegularExpression?
     private let needles: [(target: Target, needle: String)]
     private var moments: [Int: LineMoment] = [:]
     private var turnsByLine: [Int: Set<Int>] = [:]
@@ -106,16 +116,14 @@ public struct LineMomentSearch: TranscriptLineParser {
     }
 
     public init() {
-        self.init(targets: [])
+        self.init(targets: [], roots: [])
     }
 
-    public init(targets: [Target]) {
+    /// `roots`: the top folders of the repository's checkouts.
+    public init(targets: [Target], roots: [String]) {
         paths = Set(targets.map(\.path))
-        let fileNames = Set(paths.map { ($0 as NSString).lastPathComponent }).sorted()
-        names = fileNames.map { Data($0.utf8) }
-        redirect = fileNames.isEmpty ? nil : try? NSRegularExpression(
-            pattern: #">>?\s{0,4}['"]?[^\s'"|;&]{0,300}"# + "(" + fileNames.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
-        )
+        self.roots = roots
+        names = Set(paths.map { ($0 as NSString).lastPathComponent }).sorted().map { Data($0.utf8) }
         needles = targets.compactMap { target in
             let needle = Self.normalized(target.text)
             return needle.count >= Self.minimumLength ? (target, needle) : nil
@@ -149,6 +157,30 @@ public struct LineMomentSearch: TranscriptLineParser {
             }
         }
         return String(lines)
+    }
+
+    /// Each normalized line of a file's text.
+    static func lineSet(_ text: String) -> Set<Substring> {
+        Set(lines(text, escapes: false).split(separator: "\n"))
+    }
+
+    /// Where a command or a script writes.
+    static func destinations(in text: String) -> [String] {
+        let range = NSRange(text.startIndex..., in: text)
+        let written = destination.matches(in: text, range: range).compactMap { match in
+            (1..<match.numberOfRanges).lazy.compactMap { Range(match.range(at: $0), in: text) }.first.map { String(text[$0]) }
+        }
+        let edited = inPlace.matches(in: text, range: range).flatMap { match in
+            Range(match.range, in: text).map { range in
+                text[range].split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .init(charactersIn: "'\"")) }
+            } ?? []
+        }
+        return written + edited
+    }
+
+    /// Whether `name`, a call's file or a write's destination, is `path`.
+    private func names(_ name: String, _ path: String) -> Bool {
+        name == path || name == "./" + path || name == "/" + path || roots.contains { name == $0 + "/" + path }
     }
 
     /// Whether `lines` holds `needle` as one of them, or quoted whole.
@@ -224,17 +256,22 @@ public struct LineMomentSearch: TranscriptLineParser {
     private mutating func look(at tool: String, input: [String: Any], messageID: String, time: Date?) {
         guard !needles.isEmpty else { return }
         let (new, old) = Self.texts(tool: tool, input: input)
-        let file = input["file_path"] as? String ?? input["notebook_path"] as? String
-        let named = paths.filter { path in file.map { $0 == path || $0.hasSuffix("/" + path) } ?? new.contains(path) }
-        let range = NSRange(new.startIndex..., in: new)
-        guard !named.isEmpty, Self.writeTools.contains(tool) || Self.writeMarker.firstMatch(in: new, range: range) != nil
-            || redirect?.firstMatch(in: new, range: range) != nil
-        else { return }
-        let isFile = file != nil
-        let written = Self.lines(new, escapes: !isFile)
-        let replaced = old.map { Self.lines($0, escapes: !isFile) }
-        for (target, needle) in needles
-        where named.contains(target.path) && Self.holds(written, needle) && replaced.map({ Self.holds($0, needle) }) != true {
+        let named: Set<String>
+        let wrote: (String) -> Bool
+        if let file = input["file_path"] as? String ?? input["notebook_path"] as? String {
+            guard Self.writeTools.contains(tool) else { return }
+            named = paths.filter { names(file, $0) }
+            let (written, replaced) = (Self.lineSet(new), old.map(Self.lineSet))
+            wrote = { written.contains(Substring($0)) && replaced?.contains(Substring($0)) != true }
+        } else {
+            let destinations = Self.destinations(in: new)
+            named = paths.filter { path in destinations.contains { names($0, path) } }
+            // A `\n` in a script's string ends a line; in a file a heredoc writes, it's code.
+            let texts = named.isEmpty ? [] : [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
+            wrote = { needle in texts.contains { Self.holds($0, needle) } }
+        }
+        guard !named.isEmpty else { return }
+        for (target, needle) in needles where named.contains(target.path) && wrote(needle) {
             if let before = target.before, let time, time > before.addingTimeInterval(Self.commitSlack) { continue }
             turnsByLine[target.line, default: []].insert(turn)
             if moments[target.line] != nil { continue }

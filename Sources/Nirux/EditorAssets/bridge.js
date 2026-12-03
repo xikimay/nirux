@@ -179,6 +179,8 @@
     var reveal = !!shown && !shown.moved && (shown.now.start !== shown.start || shown.now.end !== shown.end)
       && !!position && position.lineNumber === shown.placed;
     entry.reloading = true;
+    // Its decorations go with the text: the open card waits for its cards.
+    setLineCardAside(entry.model);
     reanchorAfter(path, function () { entry.model.setValue(content); });
     entry.reloading = false;
     if (view) target.restoreViewState(view);
@@ -589,6 +591,7 @@
       keepReadingTop();
     }
     closeLineCard();
+    if (path !== currentPath) lineCardAgain = null;
     hoverLineCard(0);
     currentPath = path;
     editor.setModel(entry.model);
@@ -1334,8 +1337,11 @@
   // with its moment, from Swift. Hovering such a line puts ✻ before its
   // number; a click on ✻, or the context menu, shows its card under it.
   var lineCardHover = { model: null, line: 0, ids: [] };
-  // { card, id: its decoration, model, zone, whole }
+  // { card, id: its decoration, line: where it opened, model, zone, whole }
   var openLineCard = null;
+  // The card open when its file's text was replaced, shown again once its
+  // cards are read again: { model, line, messageID, text, whole }.
+  var lineCardAgain = null;
   var lineCardKey = null;
   var lineCardOpenKey = null;
   var lineCardMarkWidth = 16;
@@ -1345,9 +1351,9 @@
     var entry = models[path];
     if (!entry) return;
     var model = entry.model;
-    var open = openLineCard && openLineCard.model === model ? openLineCard : null;
-    var openRange = open && model.getDecorationRange(open.id);
-    if (open) closeLineCard();
+    setLineCardAside(model);
+    var again = lineCardAgain && lineCardAgain.model === model ? lineCardAgain : null;
+    if (again) lineCardAgain = null;
     if (lineCardHover.model === model) hoverLineCard(0);
     // Lines as blamed only: the text may have moved while they were read.
     var kept = cards.lines.filter(function (card) {
@@ -1366,9 +1372,27 @@
     });
     if (path !== currentPath) return;
     updateLineCardKey();
-    // A card read again stays open while its moment is still the line's.
-    var again = openRange && lineCardAt(openRange.startLineNumber);
-    if (again && again.moment.messageID === open.card.moment.messageID) showLineCard(again, openRange.startLineNumber, open.whole);
+    // The card open before stays open: its moment's line nearest to where
+    // it was, if that line still holds the same text.
+    var best = null;
+    if (again) ids.forEach(function (id, index) {
+      var card = entry.lineCards[id];
+      var line = kept[index].line;
+      if (card.moment.messageID === again.messageID && card.text === again.text
+        && (!best || Math.abs(line - again.line) < Math.abs(best.line - again.line))) best = { card: card, line: line };
+    });
+    if (best) showLineCard(best.card, best.line, again.whole);
+  }
+
+  // Closes `model`'s open card until its cards come back (`setLineCards`).
+  function setLineCardAside(model) {
+    if (!openLineCard || openLineCard.model !== model) return;
+    var range = model.getDecorationRange(openLineCard.id);
+    lineCardAgain = {
+      model: model, line: range ? range.startLineNumber : openLineCard.line,
+      messageID: openLineCard.card.moment.messageID, text: openLineCard.card.text, whole: openLineCard.whole
+    };
+    closeLineCard();
   }
 
   // The card of a line of the current file, while that line is still there.
@@ -1418,6 +1442,7 @@
 
   // `whole`: the quote unclamped.
   function showLineCard(card, line, whole) {
+    lineCardAgain = null;
     var layout = editor.getLayoutInfo();
     var node = lineCardNode(card, editor.getModel().getLineContent(line), whole, function () {
       closeLineCard();
@@ -1436,7 +1461,7 @@
     zone.style.visibility = "";
     editor.changeViewZones(function (zones) {
       openLineCard = {
-        card: card, id: card.id, model: editor.getModel(), whole: whole,
+        card: card, id: card.id, line: line, model: editor.getModel(), whole: whole,
         zone: zones.addZone({ afterLineNumber: line, heightInPx: height, domNode: zone })
       };
     });
@@ -1525,7 +1550,8 @@
       + " && !inlineSuggestionVisible && !parameterHintsVisible && !renameInputVisible && !codeActionMenuVisible"
       + " && !inSnippetMode && !editorHasSelection && !editorHasMultipleSelections");
     window.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape" || event.isComposing || !openLineCard || target.hasWidgetFocus()) return;
+      if (event.key !== "Escape" || event.isComposing || !openLineCard || target.hasWidgetFocus()
+        || diffMode !== null || showsRendered()) return;
       closeLineCard();
       event.preventDefault();
       event.stopPropagation();
