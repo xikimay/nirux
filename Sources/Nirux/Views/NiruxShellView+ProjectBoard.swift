@@ -120,7 +120,7 @@ extension NiruxShellView {
             let name = profiles.first { $0.id == space }?.name ?? "This space"
             guard hasTeam(inSpace: space) else {
                 closeBoard(moved)
-                if change == .moved { showToast("\(name) has no Board: its Lead and team are off") }
+                if change == .moved { showToast(noBoardWithoutTeam(spaceID: space)) }
                 continue
             }
             // As the Boards are now: one moved before this one may have taken the space.

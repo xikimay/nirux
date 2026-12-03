@@ -81,10 +81,11 @@ extension NiruxShellView {
     /// or multi-column workspaces. `turningLeadOff` (Space Settings › Lead)
     /// is the one way a Lead closes; it closes even the last workspace of
     /// all, once confirmed: a plain one opens in its space first. `closed`:
-    /// once it closes, never when the user cancels.
+    /// once it closes, by this request or another; never when the user cancels.
     func requestCloseWorkspace(at index: Int, turningLeadOff: Bool = false, then closed: @escaping @MainActor () -> Void = {}) {
         let remaining = workspaceStore.remainingWorkspaceCount + (turningLeadOff ? 1 : 0)
-        guard let workspace = workspaces[safe: index], !workspace.isClosing else { return }
+        guard let workspace = workspaces[safe: index] else { return }
+        guard !workspace.isClosing else { return closed() }
         guard !workspace.isLead || turningLeadOff else { return refuseClosingLead() }
         guard WorkspaceClosePolicy.canClose(totalWorkspaceCount: remaining) else { return }
         let close = { [weak self] (index: Int) in
@@ -94,7 +95,7 @@ extension NiruxShellView {
                 self.saveState()
             }
             self.closeWorkspace(at: index, turningLeadOff: turningLeadOff)
-            closed()
+            if workspace.isClosing { closed() }
         }
         let columns = workspace.openColumns
         let snapshot = ProcessSnapshot()
@@ -121,9 +122,9 @@ extension NiruxShellView {
             // a save lands (worktree creation finishing, a prior close's
             // deferred removal) — re-resolve the index by identity before
             // closing.
-            guard let self, let currentIndex = self.workspaces.firstIndex(where: { $0 === workspace }),
-                  !workspace.isClosing
-            else { return }
+            guard let self else { return }
+            guard let currentIndex = self.workspaces.firstIndex(where: { $0 === workspace }), !workspace.isClosing
+            else { return closed() }
             close(currentIndex)
         }
     }

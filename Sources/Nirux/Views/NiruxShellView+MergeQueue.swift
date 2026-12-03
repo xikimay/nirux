@@ -396,8 +396,10 @@ extension NiruxShellView {
     func updateMergeQueueStatusBar() {
         let queues = sortedMergeQueues
         let running = queues.filter(\.isRunning)
-        // The last to end, so a newer stop never hides behind an older notice.
-        let ended = queues.filter { !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) }
+        // The last to end, so a newer stop never hides behind an older notice. None whose click would find no Board.
+        let ended = queues.filter {
+            !$0.isRunning && $0.engine != nil && !dismissedMergeQueueNotices.contains($0.key) && hasTeam(inSpace: $0.projectID)
+        }
             .max { ($0.saved?.savedAt ?? .distantPast) < ($1.saved?.savedAt ?? .distantPast) }
         guard let shown = running.first ?? ended, let engine = shown.engine else {
             return statusBar.showQueue(nil)
@@ -455,6 +457,7 @@ extension NiruxShellView {
         if let location = projectBoardLocation(projectID: projectID) {
             return focusProjectBoard(location)
         }
+        guard hasTeam(inSpace: projectID) else { return showToast(noBoardWithoutTeam(spaceID: projectID)) }
         guard let workspace = projectWorkspaces(of: projectID).first(where: { !$0.isInactive })
             ?? projectWorkspaces(of: projectID).first
         else { return showToast("This space has no workspace to open its board in") }

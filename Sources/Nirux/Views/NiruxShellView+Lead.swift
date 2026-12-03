@@ -65,11 +65,11 @@ extension NiruxShellView {
     /// Turning the Lead off closes its workspace, asking first when an agent
     /// runs there, as Close Workspace does: nothing else closes it. The
     /// tasks it followed stay; their questions come to the user once their
-    /// parent is gone.
+    /// parent is gone. `closed`: once no Lead is left, at once if none is.
     func stopLead(spaceID: String, then closed: @escaping @MainActor () -> Void = {}) {
         guard let lead = leadWorkspace(inSpace: spaceID),
               let index = workspaces.firstIndex(where: { $0 === lead })
-        else { return }
+        else { return closed() }
         requestCloseWorkspace(at: index, turningLeadOff: true, then: closed)
         refreshSpaceSettingsLead()
     }
