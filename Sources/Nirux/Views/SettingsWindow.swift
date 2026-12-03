@@ -10,6 +10,10 @@ import AppKit
 /// Nirux's panes come from the app (`makeAppPanes`), the space's from the
 /// shell (`SpaceSettingsSection`), which writes what they change.
 ///
+/// ⌘, opens it on the essentials alone (`makeEssentials`), without the
+/// sidebar; All Settings… brings the sidebar and every pane. Each opening
+/// builds the panes it shows, so a control reads its value as it appears.
+///
 /// It is a panel that doesn't float or hide: it doesn't keep Nirux running
 /// once the main window closes, and keys typed in it never reach a terminal
 /// (isOverlayActive).
@@ -25,6 +29,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     /// The pane on the right.
     enum Selection: Equatable {
+        /// The essentials, alone in the window.
+        case essentials
         case app(String)
         case space(SpaceSettingsSection.Tab)
     }
@@ -40,8 +46,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The panes that put the keyboard in a field of theirs once loaded.
     static let panesTakingKeyboard: [Selection] = [.space(.memory), .space(.board)]
 
-    /// Nirux's panes, built each time the window opens (the app).
+    /// Nirux's panes, built each time the sidebar comes (the app).
     var makeAppPanes: (() -> [AppPane])?
+    /// The few settings ⌘, opens on, ending on All Settings… (the app);
+    /// nil opens on the sidebar's panes.
+    var makeEssentials: (() -> NSView)?
     /// The section of the space to show when the window opens without one
     /// (the shell: the active space's).
     var makeSpaceSection: (() -> SpaceSettingsSection?)?
@@ -54,10 +63,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private(set) var panel: SettingsPanel?
     private(set) var appPanes: [AppPane] = []
+    private var essentials: NSView?
+    /// Whether the sidebar shows (All Settings…) or the essentials do; nil
+    /// until the first pane picked.
+    private var showsSidebar: Bool?
     private(set) var space: SpaceSettingsSection?
     private(set) var selection: Selection?
-    /// What the window shows when it opens with no pane asked for (⌘,): the
-    /// pane last shown, if it was a space's, only for that space.
+    /// The sidebar's pane last shown, which All Settings… shows again (and
+    /// ⌘, without essentials): a space's only for that space.
     private(set) var lastSelection: Selection?
     private var lastSpaceID: String?
     /// Nirux's pane last shown, for a space's that can't show again.
@@ -74,15 +87,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// The pane shown now.
     var selectedView: NSView? { shownPane }
 
-    /// Shows the window on `selection`, else on the pane last shown, else
-    /// on Nirux's first; builds it the first time. The sidebar has the
-    /// keyboard, so ↑ and ↓ walk the panes; Memory and Board, asked for by
-    /// name (Space Memory…, Board settings), take it once their content
-    /// comes, unless something of theirs has it already.
+    /// Shows the window on `selection`; with none, an open window keeps its
+    /// pane, a closed one opens on the essentials, else on the pane last
+    /// shown, else on Nirux's first. The sidebar has the keyboard, so ↑ and
+    /// ↓ walk the panes; Memory and Board, asked for by name (Space Memory…,
+    /// Board settings), take it once their content comes, unless something
+    /// of theirs has it already.
     func show(_ selection: Selection? = nil) {
-        if panel == nil { build() }
+        let opening = panel == nil
+        if opening { build() }
         guard let panel else { return }
-        select(selection ?? remembered ?? defaultSelection)
+        let home: Selection? = opening && makeEssentials != nil ? .essentials : self.selection
+        if let selection = selection ?? home { select(selection) } else { showAll() }
         if !panel.isVisible { panel.center() }
         panel.makeKeyAndOrderFront(nil)
         // After the window is up, which hands the sidebar the keyboard: the
@@ -104,13 +120,27 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return available(last)
     }
 
+    /// All Settings…: the sidebar, on the pane last shown there, else on
+    /// Nirux's first.
+    func showAll() {
+        guard panel != nil else { return }
+        showSidebar(true)
+        select(remembered ?? defaultSelection)
+    }
+
     /// Shows `selection`'s pane, if the window has it.
     func select(_ selection: Selection) {
+        guard selection != .essentials || makeEssentials != nil else { return }
+        if case .space = selection, space == nil { return }
+        showSidebar(selection != .essentials)
         guard let pane = view(for: selection) else { return }
         let changed = selection != self.selection
         self.selection = selection
-        lastSelection = selection
-        if case .space = selection { lastSpaceID = space?.spaceID } else { lastAppSelection = selection }
+        switch selection {
+        case .essentials: break
+        case .space: lastSelection = selection; lastSpaceID = space?.spaceID
+        case .app: lastSelection = selection; lastAppSelection = selection
+        }
         if changed || shownPane !== pane { place(pane) }
         sidebar.select(selection)
         updateTitle()
@@ -187,6 +217,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func view(for selection: Selection) -> NSView? {
         switch selection {
+        case .essentials: return essentials
         case .app(let id): return appPanes.first { $0.id == id }?.view
         case .space(let tab): return space?.view(for: tab)
         }
@@ -199,8 +230,35 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return SettingsSidebar.SpaceHeader(current: current, all: all.isEmpty ? [current] : all)
     }
 
+    /// The sidebar and Nirux's panes, built as they come, or the essentials
+    /// alone, built as they come: one or the other.
+    private func showSidebar(_ shows: Bool) {
+        guard shows != showsSidebar, let panel, let content = panel.contentView else { return }
+        let fromEssentials = showsSidebar == false
+        showsSidebar = shows
+        if shows {
+            appPanes = makeAppPanes?() ?? []
+            paneWidth = nil
+            sidebar.reload(appPanes: appPanes, space: spaceHeader)
+            essentials = nil
+        } else {
+            essentials = makeEssentials?()
+            appPanes = []
+        }
+        sidebar.view.isHidden = !shows
+        divider.isHidden = !shows
+        let leading = shows ? Self.sidebarWidth + 1 : 0
+        paneHost.frame = NSRect(x: leading, y: 0, width: max(0, content.bounds.width - leading), height: content.bounds.height)
+        // ↑ and ↓ walk the sidebar's panes; the essentials leave the keys alone.
+        panel.initialFirstResponder = shows ? sidebar.table : nil
+        if fromEssentials {
+            panel.makeFirstResponder(sidebar.table)
+        } else if !shows, panel.firstResponder === sidebar.table {
+            panel.makeFirstResponder(nil)
+        }
+    }
+
     private func build() {
-        appPanes = makeAppPanes?() ?? []
         paneWidth = nil
         if space == nil, let section = makeSpaceSection?() {
             space = section
@@ -245,13 +303,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         divider.autoresizingMask = [.height]
         paneHost.frame = NSRect(x: Self.sidebarWidth + 1, y: 0, width: bounds.width - Self.sidebarWidth - 1, height: bounds.height)
         paneHost.autoresizingMask = [.width, .height]
+        // Neither shows until the first pane picked.
+        sidebar.view.isHidden = true
         self.panel = panel
-        sidebar.reload(appPanes: appPanes, space: spaceHeader)
     }
 
     /// The pane's area: as wide as the widest pane, so the window keeps its
     /// width; as tall as the pane, or the sidebar's list.
     private func contentSize(for pane: NSView) -> NSSize {
+        if selection == .essentials { return NSSize(width: ceil(pane.fittingSize.width), height: ceil(pane.fittingSize.height)) }
         let width = paneWidth ?? {
             let panes = appPanes.map(\.view) + (space?.allViews ?? [])
             let measured = ceil(panes.map { $0.fittingSize.width }.max() ?? pane.fittingSize.width)
@@ -282,6 +342,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private func updateTitle() {
         let title: String
         switch selection {
+        case .essentials?: title = "Settings"
         case .app(let id)?: title = appPanes.first { $0.id == id }?.title ?? "Settings"
         case .space(let tab)?: title = "\(space?.title ?? "Space") — \(tab.title)"
         case nil: title = "Settings"
@@ -306,6 +367,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         shownPane = nil
         selection = nil
         appPanes = []
+        essentials = nil
+        showsSidebar = nil
         panel?.delegate = nil
         panel = nil
         onAppClose?()
