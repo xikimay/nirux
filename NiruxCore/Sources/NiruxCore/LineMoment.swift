@@ -85,6 +85,10 @@ public struct LineMomentSearch: TranscriptLineParser {
         #"^\*\*\* (?:Update|Add) File:\s*(\S+)"#,
         #"^\+\+\+ b/(\S+)"#
     ].joined(separator: "|"), options: .anchorsMatchLines)
+    /// A script that may write through a variable or a template: `edit(f, …)`,
+    /// `write(\`\${W}/…\`, …)`, `p.write_text(…)`.
+    // swiftlint:disable:next force_try
+    static let scriptWrite = try! NSRegularExpression(pattern: #"\b(?:edit|write|writeFile|writeFileSync|appendFile|appendFileSync)\(|\.write_(?:text|bytes)\("#)
     /// `sed -i` and `perl -i`: every word up to the end of the command.
     // swiftlint:disable:next force_try
     static let inPlace = try! NSRegularExpression(pattern: #"(?:\bsed\s+(?:-[a-zA-Z]+\s+)*-i|\bperl\s+-[a-z]*i[a-z]*)\b[^\n|;&]*"#)
@@ -178,6 +182,22 @@ public struct LineMomentSearch: TranscriptLineParser {
         return written + edited
     }
 
+    /// Whether `text` spells `path` whole: after a checkout's root, or where
+    /// a string starts (a quote, `./`, a template's `}/`).
+    private func spells(_ text: String, _ path: String) -> Bool {
+        var from = text.startIndex
+        while let range = text.range(of: path, options: .literal, range: from..<text.endIndex) {
+            let before = text[..<range.lowerBound]
+            if roots.contains(where: { before.hasSuffix($0 + "/") }) || Self.pathStarts.contains(where: { before.hasSuffix($0) }) {
+                return true
+            }
+            from = text.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    private static let pathStarts = ["'", "\"", "`"].flatMap { [$0, $0 + "/", $0 + "./"] } + ["}/"]
+
     /// Whether `name`, a call's file or a write's destination, is `path`.
     private func names(_ name: String, _ path: String) -> Bool {
         name == path || name == "./" + path || name == "/" + path || roots.contains { name == $0 + "/" + path }
@@ -265,7 +285,8 @@ public struct LineMomentSearch: TranscriptLineParser {
             wrote = { written.contains(Substring($0)) && replaced?.contains(Substring($0)) != true }
         } else {
             let destinations = Self.destinations(in: new)
-            named = paths.filter { path in destinations.contains { names($0, path) } }
+            let writes = Self.scriptWrite.firstMatch(in: new, range: NSRange(new.startIndex..., in: new)) != nil
+            named = paths.filter { path in destinations.contains { names($0, path) } || writes && spells(new, path) }
             // A `\n` in a script's string ends a line; in a file a heredoc writes, it's code.
             let texts = named.isEmpty ? [] : [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
             wrote = { needle in texts.contains { Self.holds($0, needle) } }

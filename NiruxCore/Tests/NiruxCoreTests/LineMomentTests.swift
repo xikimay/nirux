@@ -124,6 +124,24 @@ struct LineMomentTests {
         #expect(search([Self.prompt("p"), Self.reply(heredoc, uuid: "cat")], target: target).found[23]?.messageID == "cat")
     }
 
+    @Test func aScriptWritingThroughAVariableOrATemplateIsAWrite() {
+        let writes = [
+            "const f = '/repo/\(Self.path)'; await edit(f, 'x', '\(Self.written)')",
+            "await write(`${W}/\(Self.path)`, '\(Self.written)')",
+            "p = Path('\(Self.path)'); p.write_text('\(Self.written)')"
+        ]
+        for code in writes {
+            #expect(search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]), uuid: "s")]).found[23]?.messageID == "s", "\(code)")
+        }
+        let others = [
+            "const text = await file('/repo/\(Self.path)').text(); console.log('\(Self.written)')",
+            "await edit('/repo/packages/a/\(Self.path)', 'x', '\(Self.written)')"
+        ]
+        for code in others {
+            #expect(search([Self.prompt("p"), Self.reply(Self.call("REPL", ["code": code]))]).found.isEmpty, "\(code)")
+        }
+    }
+
     @Test func onlyCallsNamingTheFileLongEnoughLinesAndTheMainConversationAreRead() {
         let others = [
             "/repo/Other.swift", "/repo/Sources/Other/Keychain.swift", "/repo/MySources/Util/Keychain.swift",

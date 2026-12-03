@@ -739,8 +739,10 @@ conversation. Nirux quotes, or shows nothing.
   `sed -i` or `perl -i` naming it, `open(…, "w")`, `Path(…).write_text`, a
   write or edit call whose first argument quotes its path, a patch's file. A
   command that only reads the line (`grep`), or writes elsewhere
-  (`| tee /tmp/hits`), never counts; a script that writes to a path held in
-  a variable isn't seen. A line of at least 12 characters, blanks and
+  (`| tee /tmp/hits`), never counts. A script with a write call (`edit(`,
+  `write(`, `.write_text(`…) that spells the file's path whole, after a
+  checkout's root or where a string starts (a quote, `./`, a template's
+  `}/`), counts too: it may write through a variable. A line of at least 12 characters, blanks and
   backslashes ignored, is found where a file's new text has it as one of its
   lines, or a command's text holds it whole: one of its lines, or code
   between quotes, with or without `\n` escapes ending lines (a script's
