@@ -460,7 +460,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             XCTAssertEqual(GitWorktree.currentBranch(at: quiet), "quiet", "nothing moved")
             XCTAssertTrue(added.allSatisfy(\.isImported), "Nirux didn't make their checkouts")
             let reread = try JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(harness.shell.persistedState()))
-            XCTAssertEqual(reread.workspaces.filter(\.isImported).map(\.cwd).sorted(), added.map(\.cwd).sorted(), "kept across launches")
+            XCTAssertEqual(Set(reread.workspaces.filter(\.isImported).compactMap(\.id)), Set(added.map(\.id)), "kept across launches")
             let spaceID = try XCTUnwrap(added.first?.profileID)
             XCTAssertEqual(Set(added.map(\.profileID)), [spaceID])
             XCTAssertNotEqual(spaceID, WorkspaceProfile.defaultID)
