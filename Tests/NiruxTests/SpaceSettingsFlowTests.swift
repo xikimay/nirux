@@ -47,12 +47,10 @@ final class SpaceSettingsFlowTests: XCTestCase {
             XCTAssertNil(shell.teamOffer?.card, "6 open tasks")
             shell.addWorkspace(title: "task 7", cwd: harness.worktree, profileID: space.id)
             shell.selectProfile(space.id)
-            shell.setTeam(true, spaceID: space.id)
-            shell.offerTeamIfDue(now: now)
-            XCTAssertNil(shell.teamOffer?.card, "its team is on")
-            shell.setTeam(false, spaceID: space.id)
             shell.offerTeamIfDue(now: now)
             XCTAssertTrue(try XCTUnwrap(shell.teamOffer?.card).text.contains("“Team” has 7 open tasks"))
+            // Unanswered, it goes once its space no longer calls for its
+            // team, leaves the screen, or has its team.
             let seventh = try XCTUnwrap(workspace(harness, "task 7"))
             seventh.isClosing = true
             shell.offerTeamIfDue(now: now)
@@ -60,7 +58,6 @@ final class SpaceSettingsFlowTests: XCTestCase {
             seventh.isClosing = false
             shell.offerTeamIfDue(now: now)
             XCTAssertNotNil(shell.teamOffer?.card)
-            // Unanswered, it goes with its space off screen or with its team.
             shell.selectProfile(WorkspaceProfile.defaultID)
             XCTAssertNil(shell.teamOffer?.card, "its space left the screen")
             shell.selectProfile(space.id)
@@ -70,6 +67,9 @@ final class SpaceSettingsFlowTests: XCTestCase {
             shell.offerTeamIfDue(now: now)
             XCTAssertNil(shell.teamOffer?.card, "its team came")
             shell.setTeam(false, spaceID: space.id)
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "found with its team: not asked until Nirux quits")
+            shell.teamOfferAfter = nil
             shell.offerTeamIfDue(now: now)
             let card = try XCTUnwrap(shell.teamOffer?.card)
             XCTAssertIdentical(card.superview, shell)
@@ -81,11 +81,15 @@ final class SpaceSettingsFlowTests: XCTestCase {
             shell.offerTeamIfDue(now: now.addingTimeInterval(NiruxShellView.teamOfferLater))
             try XCTUnwrap(shell.teamOffer?.card.refusalButton).performClick(nil)
             XCTAssertNil(shell.teamOffer?.card)
+            shell.teamOfferAfter = nil
             shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
-            XCTAssertNil(shell.teamOffer?.card, "Don’t Ask Again")
+            XCTAssertNil(shell.teamOffer?.card, "Don’t Ask Again, saved")
             XCTAssertFalse(shell.hasTeam(inSpace: space.id))
 
             XCTAssertTrue(Persistence.updateSettings(liveLayout: nil) { $0.teamOfferAfter = [:] })
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "the answers are read once")
+            shell.teamOfferAfter = nil
             shell.offerTeamIfDue(now: now)
             try XCTUnwrap(shell.teamOffer?.card).primaryButton.performClick(nil)
             XCTAssertNil(shell.teamOffer?.card)
@@ -95,8 +99,9 @@ final class SpaceSettingsFlowTests: XCTestCase {
             XCTAssertEqual(shell.spaceSettings?.lead.teamSwitch.state, .on)
             shell.spaceSettings?.close()
             shell.setTeam(false, spaceID: space.id)
+            shell.teamOfferAfter = nil
             shell.offerTeamIfDue(now: now.addingTimeInterval(365 * 86_400))
-            XCTAssertNil(shell.teamOffer?.card, "tried once")
+            XCTAssertNil(shell.teamOffer?.card, "tried once, saved")
         }
     }
 

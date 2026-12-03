@@ -28,9 +28,12 @@ extension NiruxShellView {
         guard teamOffer == nil, spaceID != WorkspaceProfile.defaultID,
               let space = profiles.first(where: { $0.id == spaceID }),
               let reason = teamOfferReason(inSpace: spaceID),
-              !hasTeam(inSpace: spaceID),
-              (PersistedSettings.effective(Persistence.load()?.settings).teamOfferAfter[spaceID] ?? 0) <= now.timeIntervalSince1970
+              (teamOfferAnswers()[spaceID] ?? 0) <= now.timeIntervalSince1970
         else { return }
+        guard !hasTeam(inSpace: spaceID) else {
+            teamOfferAfter?[spaceID] = Date.distantFuture.timeIntervalSince1970
+            return
+        }
         let card = WhatsNewCardView(
             shipped: [], title: "Try the team in this space?",
             subtitle: "“\(space.name)” has \(reason). A Lead can start and follow its tasks, with the Board and the "
@@ -47,6 +50,12 @@ extension NiruxShellView {
         animateFloatingCard(card, appearing: true)
     }
 
+    private func teamOfferAnswers() -> [String: Double] {
+        let answers = teamOfferAfter ?? PersistedSettings.effective(Persistence.load()?.settings).teamOfferAfter
+        teamOfferAfter = answers
+        return answers
+    }
+
     private func teamOfferReason(inSpace spaceID: String) -> String? {
         let tasks = workspaces.filter { $0.profileID == spaceID && !$0.isLead && !$0.isClosing && !$0.isInactive }
         return Self.teamOfferReason(
@@ -55,7 +64,8 @@ extension NiruxShellView {
     }
 
     /// The card goes, unanswered, once its space is off screen, deleted, no
-    /// longer calls for its team, or has it.
+    /// longer calls for its team, or has it (the only file read while a
+    /// card shows: the switch and ⌃⌘L turn the team on elsewhere).
     func withdrawStaleTeamOffer(activeSpaceID: String) {
         guard let offer = teamOffer,
               offer.spaceID != activeSpaceID || !profiles.contains(where: { $0.id == offer.spaceID })
@@ -94,6 +104,7 @@ extension NiruxShellView {
         guard saved || hasTeam(inSpace: offer.spaceID) else {
             return showToast("Could not write the settings file. Check the disk and try again.")
         }
+        teamOfferAfter?[offer.spaceID] = askAfter.timeIntervalSince1970
         teamOffer = nil
         removeFloatingCard(offer.card)
     }

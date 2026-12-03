@@ -107,6 +107,9 @@ final class NiruxShellView: NSView {
     var turnReadingOfferCard: WhatsNewCardView?
     /// "Try the team in this space?" and the space it asks about.
     var teamOffer: (card: WhatsNewCardView, spaceID: String)?
+    /// The offer's answers, read from the settings once, and the spaces
+    /// found with their team, not asked until Nirux quits.
+    var teamOfferAfter: [String: Double]?
     /// Turns both options of Sonnet reading turn ends on (the app); false
     /// when they couldn't be saved.
     var turnOnTurnReading: (() -> Bool)?
