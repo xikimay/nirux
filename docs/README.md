@@ -7,6 +7,7 @@
 | [Getting started](getting-started.md) | The first launch and the first task |
 | [Workspaces and columns](workspaces-and-columns.md) | The sidebar, terminals, the editor, the browser, search |
 | [Spaces and tasks](spaces-and-tasks.md) | Spaces and their repositories, `Cmd+N`, worktrees and their cleanup, Space Memory, the Lead |
+| [Agents you keep](kept-agents.md) | Keeping a task as an agent, its wakes, what it knows, its conversations |
 | [Agent status](agent-status.md) | Status hooks, lights and notifications, resuming after a restart, usage indicators |
 | [Mission handoffs](missions.md) | How an agent and the agent it started exchange questions and results |
 | [Pull requests](pull-requests.md) | The pull request line, CI failures, review badges, Branch Review, the Board |
