@@ -30,6 +30,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWhatsNewCommand": ["What’s New"],
             "testRestartLeadCommand": [NiruxShellView.restartLeadTitle],
             "testPromoteToLeadCommand": [NiruxShellView.promoteToLeadTitle],
+            "testPromoteToAgentCommands": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Agents"],
             "testWorkspaceCommands": ["Rename Workspace", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
@@ -65,8 +66,16 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.recordSession("coverage", of: lead.workspace)
             let withLead = harness.paletteCommandTitles()
             XCTAssertEqual(withLead.count, Set(withLead).count, "two palette commands share a title: \(withLead)")
+            // Promote to Agent… on a task without a repository, Demote to
+            // Task once it is kept.
+            let folder = harness.home + "/Nirux Tasks/kept"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "kept", cwd: folder, taskFolder: folder)
+            let promotable = harness.paletteCommandTitles()
+            try XCTUnwrap(harness.shell.activeWorkspace).isResident = true
+            let kept = harness.paletteCommandTitles()
             Self.commandCoverage.checkEveryItemIsCovered(
-                offered: Array(Set(titles + withLead)), testNames: UIFlowCoverage.testNames(of: Self.self)
+                offered: Array(Set(titles + withLead + promotable + kept)), testNames: UIFlowCoverage.testNames(of: Self.self)
             )
         }
     }
@@ -248,6 +257,25 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand(NiruxShellView.promoteToLeadTitle)
             XCTAssertEqual(harness.shell.toast?.message, "No agent runs in this task: there is no conversation to promote.")
             XCTAssertEqual(harness.terminalRestarts, [])
+        }
+    }
+
+    /// Offered on the task on screen when it has no repository, with the
+    /// team off too: Promote to Agent… asks first, Demote to Task doesn't.
+    func testPromoteToAgentCommands() throws {
+        try UIFlowHarness.run { harness in
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.promoteToAgentTitle), "a workspace in a repository")
+            let folder = harness.home + "/Nirux Tasks/Notes"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Notes", cwd: folder, taskFolder: folder)
+            let notes = try XCTUnwrap(harness.shell.activeWorkspace)
+            harness.runPaletteCommand(NiruxShellView.promoteToAgentTitle)
+            XCTAssertEqual(harness.alerts, ["Keep “Notes” as an agent?"])
+            XCTAssertTrue(notes.isResident)
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.promoteToAgentTitle))
+            harness.runPaletteCommand(NiruxShellView.demoteToTaskTitle)
+            XCTAssertFalse(notes.isResident)
+            XCTAssertEqual(harness.alerts.count, 1, "asks nothing")
         }
     }
 

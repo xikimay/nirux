@@ -373,6 +373,7 @@ extension NiruxShellView {
         _ = MissionStore.shared.ensureLoaded()
         let staying = Set(workspaces.map(\.id)).subtracting(tasks.map(\.id))
         for task in tasks {
+            if task.isResident { return Self.residentMoveRefusal(MissionPromptText.quoted(task.title)) }
             let title = "“\(MissionPromptText.quoted(task.title))”"
             // Moving it would move their selection and keyboard.
             if task === activeWorkspace { return "The user has \(title) on screen: leave it to them, or ask them to move it." }

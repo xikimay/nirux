@@ -27,6 +27,14 @@ extension NiruxShellView {
         return named.count == 1 ? named[0] : nil
     }
 
+    static func residentCloseRefusal(_ title: String) -> String {
+        "The user keeps “\(title)” as an agent: only they close it."
+    }
+
+    static func residentMoveRefusal(_ title: String) -> String {
+        "The user keeps “\(title)” as an agent: only they move it to another space."
+    }
+
     func noSpaceTask(_ name: String, in space: WorkspaceProfile) -> String {
         "No task in \(space.name) is named “\(name)”, or several share that name: use its task:<id> from list_tasks."
     }
@@ -37,6 +45,7 @@ extension NiruxShellView {
         let name = LeadTools.string(arguments, "task") ?? ""
         guard let task = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         let title = MissionPromptText.quoted(task.title)
+        guard !task.isResident else { return answer(Self.residentCloseRefusal(title), true) }
         // A task whose folder is gone only closes (see finishLeadClose).
         guard task.isWaitingTask || Self.isTask(task) || !FileManager.default.fileExists(atPath: task.cwd) else {
             return answer("“\(title)” isn't a task (a worktree of one of the space's repositories, or a task's folder): "
@@ -540,7 +549,9 @@ extension NiruxShellView {
         guard let now = workspaces.firstIndex(where: { $0 === task }), let (siblings, place) = workspaceStore.siblingGroup(of: now)
         else { return answer("Nirux lost “\(MissionPromptText.quoted(task.title))” in the sidebar: call list_tasks.", true) }
         let parent = workspaceStore.activeParents(in: space.id)[now].map { MissionPromptText.quoted(workspaces[$0].title) }
-        let group = task.isInactive ? "the archived tasks" : parent.map { "the sub-tasks of “\($0)”" } ?? "the tasks of \(space.name)"
+        let group = task.isInactive ? "the archived tasks"
+            : task.isResident ? "the tasks the user keeps as agents in \(space.name)"
+            : parent.map { "the sub-tasks of “\($0)”" } ?? "the tasks of \(space.name)"
         answer("“\(MissionPromptText.quoted(task.title))” is \(place + 1) of \(siblings.count) among \(group)"
             + (moved ? "." : ", as it was."), false)
     }
@@ -572,6 +583,10 @@ extension NiruxShellView {
         let title = MissionPromptText.quoted(task.title)
         let reports = "Who it reports to doesn't change."
         let parentName = LeadTools.string(arguments, "parent")
+        // Listed among the tasks, but its agent waits for it.
+        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing && $0.profileID == task.profileID }) {
+            return answer("“\(title)” is a sub-task of “\(MissionPromptText.quoted(owner.title))”, kept by the user as an agent: it stays its sub-task.", true)
+        }
         // Its agent's tools find it under it.
         if let follower = followingTask(of: task)?.task, parentName.flatMap({ spaceTask($0, in: space) }) !== follower {
             return answer("“\(title)” is a sub-task “\(MissionPromptText.quoted(follower.title))”'s agent started and follows: it stays under it.", true)
@@ -602,6 +617,11 @@ extension NiruxShellView {
         // Archived, it isn't drawn under the parent: un-archived, it could
         // be a seventh, or a third level.
         guard !task.isInactive else { return "“\(title)” is archived: the user un-archives it first." }
+        // Kept apart, under the Lead: never listed under another task.
+        guard !task.isResident else { return "“\(title)” is kept by the user as an agent: it can't be a sub-task." }
+        guard !parent.isResident else {
+            return "“\(parentTitle)” is kept by the user as an agent: no task moves under it."
+        }
         guard Self.isTask(task) else {
             return "“\(title)” can't be a sub-task: it isn't a task (a worktree of one of the space's repositories, or a task's folder)."
         }

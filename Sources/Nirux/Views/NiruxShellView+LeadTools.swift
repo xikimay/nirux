@@ -384,9 +384,9 @@ extension NiruxShellView {
         _ = store.ensureLoaded()
         let tasks = workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }
             .filter { !$0.isLead && !$0.isClosing }
-        // As the sidebar lists them.
+        // As the sidebar lists them, a kept agent's too.
         let parentTitles = Dictionary(
-            workspaceStore.activeParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
+            workspaceStore.namedParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
             uniquingKeysWith: { first, _ in first }
         )
         var lines: [String] = []
@@ -431,6 +431,9 @@ extension NiruxShellView {
         return ([header] + lines + [repositoryLine]).joined(separator: "\n")
     }
 
+    /// list_tasks' words for a task the user keeps as an agent.
+    static let residentListing = "kept by the user as an agent: never close it"
+
     /// list_tasks' words for a task that isn't the Lead's.
     static func notYours(startedByAgent: Bool) -> String {
         startedByAgent ? "not yours (another agent started it)" : "not yours (started by the user)"
@@ -450,6 +453,7 @@ extension NiruxShellView {
             line += " · \(repository)"
         }
         if let reference { line += " · \(reference)" }
+        if task.isResident { line += " · " + Self.residentListing }
         if task.isInactive { line += " · inactive" }
         line += " · " + leadAgentState(of: task, snapshot: snapshot)
         if let pr = task.prInfo {

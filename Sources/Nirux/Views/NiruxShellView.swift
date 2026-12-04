@@ -505,6 +505,10 @@ final class NiruxShellView: NSView {
             guard let self, let task = self.workspaces[safe: index] else { return false }
             return self.offersLeadPromotion(task)
         }
+        sidebar.residentOffer = { [weak self] index in
+            guard let self, let task = self.workspaces[safe: index] else { return nil }
+            return self.residentOffer(task)
+        }
         sidebar.offersSubtask = { [weak self] index in
             guard let self, let workspace = self.workspaces[safe: index], !workspace.isClosing else { return false }
             return self.offersSubtask(workspace)

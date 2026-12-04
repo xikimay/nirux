@@ -34,6 +34,9 @@ extension DailyPass {
         /// From the import list (`WorkspaceState.isImported`): closing it
         /// leaves its worktree.
         var isImported = false
+        /// Kept as an agent (`WorkspaceState.isResident`): the user's for
+        /// good, never forgotten.
+        var isResident = false
         /// What its agent waits on the user for.
         var waitsOnUser: String?
         /// The question to the Lead it waits on.
@@ -114,6 +117,8 @@ extension DailyPass {
     }
 
     private static func forgotten(_ task: TaskActivity, now: TimeInterval, timeZone: TimeZone) -> ForgottenTask? {
+        // Kept by the user: what it waits on still opens the morning line.
+        guard !task.isResident else { return nil }
         let last = task.lastActivity
         func entry(_ kind: ForgottenTask.Kind, _ reason: String, _ move: String) -> ForgottenTask {
             var line = "- “\(MissionPromptText.quoted(task.title))”"

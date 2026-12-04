@@ -251,6 +251,16 @@ final class PersistedStateCodingTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).usesChrome)
     }
 
+    /// A task kept as an agent stays one across launches; the flag is
+    /// written only for one, so a build before it lists the others as ever.
+    func testAKeptTaskIsSavedOnlyWhileKept() throws {
+        let kept = PersistedWorkspace(title: "Notes", cwd: "/tmp", columns: [], focusedColumnIndex: 0, isResident: true)
+        XCTAssertTrue(try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(kept)).isResident)
+        let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
+        XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("isResident"))
+        XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).isResident)
+    }
+
     /// A task without a repository stays one across launches; an older
     /// file has no flag, and the folder setting takes only an absolute path.
     func testAFolderTaskAndTheTasksFolderRoundTrip() throws {
