@@ -311,9 +311,9 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// Wake Now at a shell beside the task's worker starts no Claude there
-    /// and never restarts the worker: it says why.
-    func testWakeNowStartsNoClaudeBesideTheWorker() throws {
+    /// The Claude that noted it gone from its terminal (a shell there now),
+    /// the wake goes to the task's worker, and nothing restarts.
+    func testAWakeWhoseClaudeIsGoneGoesToTheTasksWorker() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let kept = try keptAgent(harness)
@@ -323,11 +323,10 @@ final class AgentWakeFlowTests: XCTestCase {
                 guard let shellPID = pty.shellPID else { return false }
                 return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
             }
-            kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal", agentUUID: try XCTUnwrap(other.agentUUID))
-            shell.wakeNow(kept.task)
-            harness.waitUntil("Wake Now refused") { kept.task.wake?.byUser == false }
+            kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "renewal", agentUUID: try XCTUnwrap(other.agentUUID))
+            shell.checkAgentWakes()
+            harness.waitUntil("the wake in the worker's prompt") { kept.claude.input.contains("for: renewal.") }
             XCTAssertEqual(harness.terminalRestarts, [])
-            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
         }
     }
 

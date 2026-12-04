@@ -300,8 +300,9 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertNil(sleepMotion(in: sidebar))
     }
 
-    /// A step of the user's, a blocker or a paused Claude says itself
-    /// before the wake, its eyes open: the agent needs the user.
+    /// A step of the user's, a blocker, a paused Claude or a pull request
+    /// ready to merge or with checks running says itself before the wake,
+    /// its eyes open.
     func testWhatNeedsTheUserComesBeforeItsWake() throws {
         var step = row("kept", index: 0, wake: .next)
         step.planSteps = [SidebarPlanStep(title: "Sign the form", isDone: false, isForUser: true)]
@@ -325,7 +326,19 @@ final class AgentWakeMotionTests: XCTestCase {
         )
         blocked.isResident = true
         blocked.wake = paused.wake
-        for (info, line) in [(step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (paused, "Paused · Resume")] {
+        var checks = WorkspaceInfo(
+            id: "kept", index: 0, title: "kept", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
+            focusedColumn: 0, gitBranch: "feat/renewal", notification: nil, isActive: false, columns: [],
+            prInfo: PRInfo(number: 812, state: .open, isDraft: false, ciStatus: "PENDING", checks: [], reviewDecision: nil,
+                           mergeable: nil, url: "u", additions: nil, deletions: nil, changedFiles: nil),
+            diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        checks.isResident = true
+        checks.wake = paused.wake
+        for (info, line) in [
+            (step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (paused, "Paused · Resume"),
+            (checks, "#812 · checks running"),
+        ] {
             XCTAssertEqual(info.rowSummary.status.text, line)
             XCTAssertFalse(info.sleeps, line)
         }

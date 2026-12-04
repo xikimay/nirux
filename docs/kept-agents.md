@@ -14,12 +14,12 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
 - Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits and the row reads `Wake Now starts Claude`.
 - After Nirux restarts, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
-- With two Claudes in the task, the wake goes to the one that asked. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
+- With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
 - Past the space's task budget, no wake goes. The row reads `Wake held · over budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
 - The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time or budget; at your shell, it starts Claude there.
-- What waits for you, a step of yours, a blocker or an agent to resume, shows on the row before its wake.
+- What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 
 A wake line takes up to two lines, four on the selected row; a failed wake, which waits for you, takes up to four on any row. Hovering it shows it whole.
