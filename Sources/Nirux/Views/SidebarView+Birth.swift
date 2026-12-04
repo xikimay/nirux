@@ -123,15 +123,32 @@ extension SidebarView {
     static func birthSpring(
         from offset: CGFloat, at beginTime: CFTimeInterval, damping: CGFloat
     ) -> CASpringAnimation {
-        let spring = CASpringAnimation(keyPath: "transform.translation.y")
-        spring.fromValue = offset
-        spring.toValue = 0
+        let spring = birthSpring("transform.translation.y", from: offset, to: 0, at: beginTime, damping: damping)
         spring.isAdditive = true
+        return spring
+    }
+
+    /// `keyPath` from `from` to `to` on a birth's spring, starting at
+    /// `beginTime`; held at `from` until then.
+    static func birthSpring(
+        _ keyPath: String, from: Any, to: Any, at beginTime: CFTimeInterval, damping: CGFloat
+    ) -> CASpringAnimation {
+        let spring = CASpringAnimation(keyPath: keyPath)
+        spring.fromValue = from
+        spring.toValue = to
         spring.damping = damping
         spring.stiffness = 220
         spring.duration = spring.settlingDuration
         spring.beginTime = beginTime
         spring.fillMode = .backwards
         return spring
+    }
+
+    /// A view's `transform` scaled by `scale` about `centre`: an AppKit
+    /// view's layer is anchored at its corner.
+    static func scaled(_ scale: CGFloat, about centre: CGPoint) -> NSValue {
+        var transform = CATransform3DMakeTranslation(centre.x, centre.y, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        return NSValue(caTransform3D: CATransform3DTranslate(transform, -centre.x, -centre.y, 0))
     }
 }

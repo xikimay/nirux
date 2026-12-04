@@ -84,7 +84,7 @@ extension SidebarView {
         iconRail.show(railContent)
     }
 
-    /// The Lead, then the tasks the rail lists, the one on screen chosen,
+    /// The Lead, its residents, then the tasks the rail lists, the one on screen chosen,
     /// and how many tasks are archived. The tasks listed: the active ones,
     /// then of the archived ones those that the folded list shows (the one
     /// on screen, one whose agent waits on the user or broke) and one with a
@@ -98,7 +98,13 @@ extension SidebarView {
             let state = info.railState
             guard !info.isInactive || info.isActive || info.asksUser || state == .waiting else { continue }
             let item = railItem(info, state: state, initials: initials)
-            if info.isLead, content.lead == nil { content.lead = item } else if !info.isLead { content.tasks.append(item) }
+            if info.isLead {
+                if content.lead == nil { content.lead = item }
+            } else if info.isResident {
+                content.residents.append(item)
+            } else {
+                content.tasks.append(item)
+            }
             if info.isActive { content.selectedID = info.id }
         }
         return content
@@ -127,7 +133,7 @@ extension SidebarView {
         let saysLess = summary.status.tone == .branch || icon != rowIcon
         return IconRail.Item(
             id: info.id, title: info.title, icon: icon, detail: saysLess ? nil : summary.status.words,
-            label: info.isLead ? nil : initials[info.id]
+            label: info.isLead ? nil : initials[info.id], isResident: info.isResident
         )
     }
 }
