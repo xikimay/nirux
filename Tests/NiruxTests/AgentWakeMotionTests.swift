@@ -21,7 +21,7 @@ final class AgentWakeMotionTests: XCTestCase {
         let columns = asks ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil,
-            attentionReason: .askedInReply(question.text), turnQuestion: question
+            attentionReason: .askedInReply(question.text), turnQuestion: question, id: columnID
         )] : works ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
@@ -213,5 +213,48 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertNil(yes.layer?.animation(forKey: SidebarView.answerPressKey), "it answers without going down")
         sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .waking), row("task", index: 1, kept: false)])
         XCTAssertNil(sleepMotion(in: sidebar))
+    }
+
+    /// A step of the user's, a blocker or a paused Claude says itself
+    /// before the wake, its eyes open: the agent needs the user.
+    func testWhatNeedsTheUserComesBeforeItsWake() throws {
+        var step = row("kept", index: 0, wake: .next)
+        step.planSteps = [SidebarPlanStep(title: "Sign the form", isDone: false, isForUser: true)]
+        var paused = WorkspaceInfo(
+            id: "kept", index: 0, title: "kept", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 1,
+            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [{
+                var column = ColumnInfo(
+                    index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
+                    terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
+                )
+                column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
+                return column
+            }()], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        paused.isResident = true
+        paused.wake = SidebarWake(state: .next, line: "Next: Dec 12 · renewal")
+        var blocked = WorkspaceInfo(
+            id: "kept", index: 0, title: "kept", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
+            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil,
+            purpose: nil, nextStep: nil, blocker: "the bank's answer", phase: .active, lastSummary: nil, lastActivityAt: nil
+        )
+        blocked.isResident = true
+        blocked.wake = paused.wake
+        for (info, line) in [(step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (paused, "Paused · Resume")] {
+            XCTAssertEqual(info.rowSummary.status.text, line)
+            XCTAssertFalse(info.sleeps, line)
+        }
+        XCTAssertTrue(row("kept", index: 0, wake: .next).sleeps, "its wake said, its eyes shut")
+    }
+
+    /// The answer's press is a kept agent's: another task's button answers
+    /// as before.
+    func testOnlyAKeptAgentsButtonGoesDown() throws {
+        let sidebar = sidebar([row("task", index: 0, kept: false, asks: true)], clock: Clock())
+        sidebar.onTurnAnswer = { _, _, _ in }
+        let yesArea = try XCTUnwrap(sidebar.hitAreas.first { if case .turnAnswer(_, _, _, .yes) = $0.region { true } else { false } })
+        let yes = try XCTUnwrap(SidebarView.armedButtonKey(for: yesArea.region).flatMap { sidebar.approvalButtonViews[$0] })
+        waitUntil("Yes armed") { sidebar.pressApprovalButton(yesArea.region) }
+        XCTAssertNil(yes.layer?.animation(forKey: SidebarView.answerPressKey))
     }
 }

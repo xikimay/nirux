@@ -374,8 +374,9 @@ struct WorkspaceInfo: Hashable {
     var isPinned: Bool { isLead || isResident }
     /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
     var wake: SidebarWake?
-    /// A kept agent at rest until its wake: its face's eyes are closed.
-    @MainActor var sleeps: Bool { wake?.state == .next && rowSummary.mark == .idle }
+    /// A kept agent at rest until its wake, which its row says: its face's
+    /// eyes are closed.
+    @MainActor var sleeps: Bool { wake?.state == .next && rowSummary.saysWake }
     /// The task this one is listed under (a sub-task, or a Mission child):
     /// drawn indented, moved among its siblings only, never dragged.
     var parentTitle: String?

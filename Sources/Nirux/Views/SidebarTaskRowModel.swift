@@ -105,6 +105,8 @@ struct SidebarRowSummary: Hashable {
     var saidBelow: Block?
     /// The line is the task's current step in the day plan: an unselected row draws its steps' bar before it.
     var isPlanStep = false
+    /// The line is a kept agent's wake (`WorkspaceInfo.wake`).
+    var saysWake = false
 
     /// The status where no bar shows (the command bar, the catch-up card): a step worked on says Working.
     var statusAlone: String { isPlanStep && mark == .working ? "Working · " + status.text : status.words }
@@ -223,11 +225,6 @@ extension WorkspaceInfo {
         if case .answered(let answered)? = step {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
-        // A kept agent at rest says its next wake, a resumed one's too.
-        if let wake {
-            if case .failed = wake.state { return row(.error, wake.line, .error) }
-            return row(.idle, wake.line, .neutral)
-        }
         // A restored agent that hasn't resumed: selecting the row resumes it
         // too.
         if let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
@@ -248,6 +245,12 @@ extension WorkspaceInfo {
         }
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
+        }
+        // A kept agent at rest says its next wake.
+        if let wake {
+            var summary = if case .failed = wake.state { row(.error, wake.line, .error) } else { row(.idle, wake.line, .neutral) }
+            summary.saysWake = true
+            return summary
         }
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }

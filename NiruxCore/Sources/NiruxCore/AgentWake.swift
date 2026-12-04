@@ -7,6 +7,11 @@ public struct AgentWake: Codable, Hashable, Sendable {
     /// Epoch seconds.
     public var at: TimeInterval
     public var reason: String
+    /// The column that noted it, by its agent's UUID: the wake goes there.
+    public var agentUUID: String?
+    /// The user chose Wake Now: it goes as soon as its prompt is free,
+    /// whatever its time, the week budget or a failure.
+    public var byUser: Bool
     /// The last write that failed, and why: tried again
     /// `retryAfter` later, the row saying it meanwhile.
     public var failure: Failure?
@@ -21,9 +26,11 @@ public struct AgentWake: Codable, Hashable, Sendable {
         }
     }
 
-    public init(at: TimeInterval, reason: String, failure: Failure? = nil) {
+    public init(at: TimeInterval, reason: String, agentUUID: String? = nil, byUser: Bool = false, failure: Failure? = nil) {
         self.at = at
         self.reason = reason
+        self.agentUUID = agentUUID
+        self.byUser = byUser
         self.failure = failure
     }
 
@@ -42,6 +49,8 @@ public struct AgentWake: Codable, Hashable, Sendable {
 extension AgentWake {
     public enum Refusal: Error, Hashable, Sendable {
         case unreadableTime
+        /// A local time the clocks skip (summer time starts).
+        case skippedTime
         case past
         case tooSoon(earliest: TimeInterval)
         case tooFar
@@ -54,6 +63,8 @@ extension AgentWake {
             case .unreadableTime:
                 "at must be a date and a time: 2026-12-12T09:00 in your local time (\(timeZone.identifier)), "
                     + "or with an offset, 2026-12-12T08:00:00Z."
+            case .skippedTime:
+                "That time doesn't exist in \(timeZone.identifier): the clocks skip it that day. Pick another."
             case .past:
                 "That time has passed: it is \(AgentWake.stamp(now, timeZone: timeZone)) now."
             case .tooSoon(let earliest):
@@ -69,37 +80,56 @@ extension AgentWake {
         }
     }
 
-    /// wake_me's `at` and `reason`, read at `now`: a local time is in
-    /// `timeZone`.
-    public static func noted(at text: String, reason: String, now: TimeInterval, timeZone: TimeZone) -> Result<AgentWake, Refusal> {
-        guard let at = time(text, timeZone: timeZone) else { return .failure(.unreadableTime) }
+    /// wake_me's `at` and `reason`, read at `now`, for the column of
+    /// `agentUUID`: a local time is in `timeZone`. The reason is kept
+    /// as one line of visible characters (`AgentText.clean`).
+    public static func noted(
+        at text: String, reason: String, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil
+    ) -> Result<AgentWake, Refusal> {
+        let at: TimeInterval
+        switch time(text, timeZone: timeZone) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let time): at = time
+        }
         if at <= now { return .failure(.past) }
         if at - now < shortestRest { return .failure(.tooSoon(earliest: now + shortestRest)) }
         if at - now > longestRest { return .failure(.tooFar) }
-        let words = reason.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        if words.isEmpty { return .failure(.noReason) }
-        if words.count > maxReasonLength { return .failure(.longReason) }
-        return .success(AgentWake(at: at, reason: words))
+        guard let words = AgentText.clean(reason, maxLength: 4 * maxReasonLength) else { return .failure(.noReason) }
+        if words.unicodeScalars.count > maxReasonLength { return .failure(.longReason) }
+        return .success(AgentWake(at: at, reason: words, agentUUID: agentUUID))
     }
 
     /// A date and a time to the minute or the second, `T` or a space
-    /// between, with an offset or `Z`, else in `timeZone`.
-    static func time(_ text: String, timeZone: TimeZone) -> TimeInterval? {
+    /// between, with an offset or `Z`, else in `timeZone`: there, a time
+    /// that happens twice (the clocks go back) is its first, one the clocks
+    /// skip is refused.
+    static func time(_ text: String, timeZone: TimeZone) -> Result<TimeInterval, Refusal> {
+        let utc = TimeZone(identifier: "UTC")!
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
+        formatter.timeZone = utc
         formatter.isLenient = false
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         for separator in ["'T'", " "] {
             for seconds in [":ss", ""] {
                 for zone in ["XXXXX", ""] {
                     formatter.dateFormat = "yyyy-MM-dd" + separator + "HH:mm" + seconds + zone
-                    if let date = formatter.date(from: trimmed) { return date.timeIntervalSince1970 }
+                    guard let date = formatter.date(from: trimmed) else { continue }
+                    if !zone.isEmpty { return .success(date.timeIntervalSince1970) }
+                    let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+                    var written = Calendar(identifier: .gregorian), local = Calendar(identifier: .gregorian)
+                    written.timeZone = utc
+                    local.timeZone = timeZone
+                    let wanted = written.dateComponents(fields, from: date)
+                    guard let first = local.date(from: wanted), local.dateComponents(fields, from: first) == wanted else {
+                        return .failure(.skippedTime)
+                    }
+                    return .success(first.timeIntervalSince1970)
                 }
             }
         }
-        return nil
+        return .failure(.unreadableTime)
     }
 }
 
@@ -108,60 +138,84 @@ extension AgentWake {
 extension AgentWake {
     /// The agent the wake is for, as Nirux reads it now.
     public struct Agent: Hashable, Sendable {
-        /// Its Claude sits at a free prompt: its turn over, no draft, no
-        /// dialog.
-        public var promptFree: Bool
-        /// No Claude runs in its terminal, or one waits to be resumed: a
-        /// new conversation takes the wake.
-        public var needsLaunch: Bool
-        /// Its last turn's end; nil when Nirux didn't see it (a relaunch).
-        public var restingSince: TimeInterval?
+        public enum Terminal: Hashable, Sendable {
+            /// Its Claude runs. `promptFree`: its turn over, no draft,
+            /// dialog or question. `openedOnTheWake`: it started on this
+            /// wake's words, from a start Nirux took for failed.
+            case claude(promptFree: Bool, openedOnTheWake: Bool)
+            /// Its Claude waits to be resumed (Nirux relaunched).
+            case paused
+            /// Its terminal exited.
+            case exited
+            /// The user's shell, or a program of theirs, in front: a launch
+            /// would hang it up.
+            case shell
+        }
+
+        public var terminal: Terminal
         /// Its task is past its space's week budget, not let pass.
         public var overBudget: Bool
-        /// Its space starts a cold Lead afresh (`leadStartsFreshWhenCold`).
-        public var startsFreshWhenCold: Bool
+        /// Its conversation went cold as a Lead's does, where its space
+        /// starts those afresh (`ColdLead`).
+        public var startsFresh: Bool
 
-        public init(promptFree: Bool, needsLaunch: Bool, restingSince: TimeInterval?, overBudget: Bool, startsFreshWhenCold: Bool) {
-            self.promptFree = promptFree
-            self.needsLaunch = needsLaunch
-            self.restingSince = restingSince
+        public init(terminal: Terminal, overBudget: Bool, startsFresh: Bool) {
+            self.terminal = terminal
             self.overBudget = overBudget
-            self.startsFreshWhenCold = startsFreshWhenCold
+            self.startsFresh = startsFresh
         }
     }
 
     public enum Step: Hashable, Sendable {
         /// Not its time.
         case sleep
-        /// Its time, its prompt not free: a draft, a dialog, a turn.
-        case wait
+        /// Its last write failed a moment ago.
+        case retryLater
         /// Its time, its task past its week budget: until the user lets it
         /// pass or the week moves on.
         case hold
-        /// Its last write failed a moment ago.
-        case retryLater
-        /// Type it now: into its conversation, or a new one (`fresh`) once
-        /// it rested past Claude's hour-long cache; `late`: missed.
+        /// Its time, its prompt not free: a draft, a dialog, a turn.
+        case wait
+        /// Its time, its terminal the user's: Wake Now starts Claude there.
+        case waitForClaude
+        /// Resume its conversation: the wake goes in at its free prompt.
+        case resume
+        /// A start Nirux took for failed opened on it: it went in.
+        case spent
+        /// Type it now: into its conversation, or a new one (`fresh`);
+        /// `late`: missed.
         case write(fresh: Bool, late: Bool)
     }
 
-    /// What Nirux does with the wake at `now`. `byUser`: Wake Now, which
-    /// neither waits for its time nor stops at the budget or a failure.
-    public func step(_ agent: Agent, now: TimeInterval, byUser: Bool = false) -> Step {
-        if !byUser {
-            guard now >= at else { return .sleep }
-            if agent.overBudget { return .hold }
-            if let failure, now - failure.at < Self.retryAfter { return .retryLater }
-        }
+    /// Whether anything is read for it at `now`: its time came, and its
+    /// last failure is `retryAfter` old; Wake Now's at once.
+    public func isDue(now: TimeInterval) -> Bool {
+        byUser || (now >= at && (failure.map { now - $0.at >= Self.retryAfter } ?? true))
+    }
+
+    /// What Nirux does with the wake at `now`.
+    public func step(_ agent: Agent, now: TimeInterval) -> Step {
+        guard isDue(now: now) else { return now < at ? .sleep : .retryLater }
+        if case .claude(_, openedOnTheWake: true) = agent.terminal { return .spent }
+        if !byUser, agent.overBudget { return .hold }
         let late = !byUser && now - at >= Self.lateAfter
-        if agent.needsLaunch { return .write(fresh: true, late: late) }
-        guard agent.promptFree else { return .wait }
-        let cold = agent.restingSince.map { now - $0 >= UsageSummary.hourCacheLifetime } ?? true
-        return .write(fresh: agent.startsFreshWhenCold && cold, late: late)
+        switch agent.terminal {
+        case .claude(let promptFree, _): return promptFree ? .write(fresh: agent.startsFresh, late: late) : .wait
+        case .paused: return agent.startsFresh ? .write(fresh: true, late: late) : .resume
+        case .exited: return .write(fresh: true, late: late)
+        case .shell: return byUser ? .write(fresh: true, late: false) : .waitForClaude
+        }
+    }
+
+    /// Whether a process launched with `arguments` opened on this wake:
+    /// its prompt, whichever words, names its time and its reason.
+    public func opens(_ arguments: [String], timeZone: TimeZone) -> Bool {
+        let noted = Self.stamp(at, timeZone: timeZone)
+        return arguments.contains { $0.contains(noted) && $0.contains("for: \(reason).") }
     }
 
     /// What Nirux types into its prompt.
-    public func prompt(now: TimeInterval, byUser: Bool, timeZone: TimeZone) -> String {
+    public func prompt(now: TimeInterval, timeZone: TimeZone) -> String {
         let noted = Self.stamp(at, timeZone: timeZone)
         let opening = if byUser {
             "[Nirux] The user wakes you now. You had asked to wake on \(noted) for: \(reason)."
@@ -188,21 +242,28 @@ extension AgentWake {
         /// Not its time: its agent sleeps.
         case next
         case waking
+        /// Its terminal is the user's (`Agent.Terminal.shell`).
+        case waitsForClaude
         case held
         case failed(why: String)
     }
 
-    public func state(now: TimeInterval, overBudget: Bool) -> State {
-        if now < at { return .next }
+    /// `atShell`: its terminal is at the user's shell or a program of
+    /// theirs.
+    public func state(now: TimeInterval, overBudget: Bool, atShell: Bool) -> State {
+        if !byUser, now < at { return .next }
         if let failure { return .failed(why: failure.why) }
-        return overBudget ? .held : .waking
+        if byUser { return .waking }
+        if overBudget { return .held }
+        return atShell ? .waitsForClaude : .waking
     }
 
     /// Its row's line: "Next: Dec 12 · prescription renewal".
-    public func line(now: TimeInterval, overBudget: Bool, timeZone: TimeZone, locale: Locale) -> String {
-        switch state(now: now, overBudget: overBudget) {
+    public func line(now: TimeInterval, overBudget: Bool, atShell: Bool, timeZone: TimeZone, locale: Locale) -> String {
+        switch state(now: now, overBudget: overBudget, atShell: atShell) {
         case .next: "Next: \(when(now: now, timeZone: timeZone, locale: locale)) · \(reason)"
         case .waking: "Waking · waits for a free prompt"
+        case .waitsForClaude: "Wake waits · Claude isn't running: Wake Now starts it"
         case .held: "Wake held · past its week budget"
         case .failed(let why): "Wake failed · \(why)"
         }
