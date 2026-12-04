@@ -428,6 +428,16 @@ extension BoundedProcessTests {
         other.cancel()
         XCTAssertTrue(other.isCancelled)
     }
+
+    /// Work several wait for stops once none of them waits any more.
+    func testSharedWorkStopsOnceNothingWaits() {
+        let work = BoundedProcess.Cancellation()
+        let screen = work.waiter(), sheet = work.waiter()
+        screen.cancel()
+        XCTAssertFalse(work.isCancelled, "the sheet still waits")
+        sheet.cancel()
+        XCTAssertTrue(work.isCancelled)
+    }
 }
 
 /// Chunks of output, appended on the waiting thread.

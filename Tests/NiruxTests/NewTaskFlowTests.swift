@@ -766,6 +766,69 @@ final class NewTaskFlowTests: UIFlowTestCase {
         }
     }
 
+    /// The screen and the sheet waiting for the same clone: it comes to
+    /// both, and goes on while one of them still waits for it.
+    func testTheScreenAndTheSheetShareAClone() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            // github.com as git reaches it; a clone holds while `hold` is there.
+            let remotes = harness.root + "/remotes", hold = harness.root + "/hold"
+            for name in ["Widget", "Gadget"] {
+                _ = try UIFlowHarness.git(["clone", "-q", "--bare", harness.repo, "\(remotes)/acme/\(name).git"], at: harness.root)
+            }
+            let git = harness.root + "/git-stub"
+            try """
+            #!/bin/sh
+            case "$*" in *clone*) while [ -e "\(hold)" ]; do sleep 0.05; done;; esac
+            exec /usr/bin/git "$@"
+            """.write(toFile: git, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git)
+            let environment = ["GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.file://\(remotes)/.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/"]
+            let tools = WorktreeCleanup.Tools(gitPath: git, ghPath: nil, environment: environment, timeout: 30)
+            shell.worktreeCleanupTools = { tools }
+            var typed: [String] = []
+            let answer = shell.sideEffects.runModal
+            shell.sideEffects.runModal = { alert in
+                (alert.accessoryView as? NSTextField)?.stringValue = typed.isEmpty ? "" : typed.removeFirst()
+                return answer(alert)
+            }
+            _ = try Self.anchoredSpace(harness)
+            shell.sideEffects.firstRunScan = { _, found in
+                found(FirstRunScan(installedAgents: [.claude], conversations: [], repositories: [], runningAgents: 0))
+            }
+            shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+            shell.showFirstRunHelloIfDue()
+            let hello = try XCTUnwrap(shell.firstRunHello)
+            harness.waitUntil("the ways to a project") { hello.defaultButton === hello.tiles[0] }
+            @MainActor func cloneOnBoth(_ link: String) throws -> NewTaskPanel {
+                FileManager.default.createFile(atPath: hold, contents: nil)
+                typed = [link]
+                shell.pickFirstProject(.gitHub)
+                let sheet = try openSheet(harness)
+                typed = [link]
+                select(NewTaskPanel.cloneProjectTitle, in: sheet.repositoryPopup)
+                XCTAssertNotNil(sheet.awaitedProject)
+                XCTAssertEqual(sheet.awaitedProject, hello.awaitedProject, "one clone, two waiting")
+                return sheet
+            }
+
+            let sheet = try cloneOnBoth("acme/Widget")
+            try FileManager.default.removeItem(atPath: hold)
+            harness.waitUntil("the clone on the screen") { hello.project == "Widget" && hello.awaitedProject == nil }
+            harness.waitUntil("the clone in the sheet") { sheet.awaitedProject == nil }
+            XCTAssertEqual(sheet.selectedRepository?.name, "Widget", sheet.errorLabel.stringValue)
+            sheet.dismiss()
+
+            // The screen gone, the sheet still waits for it.
+            let other = try cloneOnBoth("acme/Gadget")
+            hello.continueButton.performClick(nil)
+            harness.waitUntil("the screen gone") { shell.firstRunHello == nil }
+            try FileManager.default.removeItem(atPath: hold)
+            harness.waitUntil("the clone in the sheet") { other.awaitedProject == nil }
+            XCTAssertEqual(other.selectedRepository?.name, "Gadget", other.errorLabel.stringValue)
+        }
+    }
+
     /// From the second repository on, one no space has can join a space
     /// with a repository instead of getting its own; one another space has
     /// takes its task there, General's sheet included.

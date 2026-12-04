@@ -6,12 +6,14 @@ extension NiruxShellView {
     enum MadeProject: Equatable, Sendable {
         case folder(String)
         case failed(String)
-        /// Its sheet closed: nothing waited for it any more.
+        /// Nothing waited for it any more.
         case stopped(String)
     }
 
     struct ProjectBeingMade {
         let source: NewProject.Source
+        /// Stopped once every wait handed out (`waiter()`) is: the
+        /// first-run screen's, the sheet's.
         let cancellation: BoundedProcess.Cancellation
     }
 
@@ -33,10 +35,11 @@ extension NiruxShellView {
     }
 
     /// A project on its way: a folder there already, one being cloned or
-    /// made (`deliverProject` hands it on), or why it can't be.
+    /// made (`deliverProject` hands it on) with the caller's wait for it,
+    /// or why it can't be.
     enum ProjectStart {
         case folder(String)
-        case making(folder: String, doing: String, cancellation: BoundedProcess.Cancellation)
+        case making(folder: String, doing: String, wait: BoundedProcess.Cancellation)
         case refused(String)
     }
 
@@ -75,7 +78,7 @@ extension NiruxShellView {
     func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
         switch startProject(source, picker: NewTaskPanel.chooseRepositoryTitle) {
         case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id)
-        case .making(let folder, let doing, _): panel.awaitProject(folder, doing: doing)
+        case .making(let folder, let doing, let wait): panel.awaitProject(folder, doing: doing, making: wait)
         case .refused(let reason): panel.pickFailed(reason)
         }
     }
@@ -109,7 +112,7 @@ extension NiruxShellView {
         switch projectsBeingMade[key] {
         case let making? where making.source == source:
             // Already under way: waited for as it is.
-            return .making(folder: folder, doing: doing, cancellation: making.cancellation)
+            return .making(folder: folder, doing: doing, wait: making.cancellation.waiter())
         case let other?:
             return .refused("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
                 + "\(Self.title(of: other.source)): try again once it’s done.")
@@ -119,14 +122,8 @@ extension NiruxShellView {
                 self?.projectsBeingMade[key] = nil
                 self?.deliverProject(made, folder: folder)
             }
-            return .making(folder: folder, doing: doing, cancellation: cancellation)
+            return .making(folder: folder, doing: doing, wait: cancellation.waiter())
         }
-    }
-
-    /// The sheet waiting for a clone closed: nothing else waits for it.
-    func stopProject(awaitedBy panel: NewTaskPanel) {
-        guard let folder = panel.awaitedProject else { return }
-        projectsBeingMade[folder.lowercased()]?.cancellation.cancel()
     }
 
     private static func title(of source: NewProject.Source) -> String {
@@ -141,26 +138,29 @@ extension NiruxShellView {
         showToast("\((folder as NSString).lastPathComponent) is ready in \(Self.projectsFolderTitle)")
     }
 
-    /// To the first-run screen or the sheet still waiting for it, else in a
-    /// toast: the user picked another repository meanwhile, started the
+    /// To the first-run screen and the sheet still waiting for it, else in
+    /// a toast: the user picked another repository meanwhile, started the
     /// task, or closed the sheet.
     private func deliverProject(_ made: MadeProject, folder: String) {
-        if let hello = firstRunHello, hello.awaitedProject == folder {
+        let hello = firstRunHello.flatMap { $0.awaitedProject == folder ? $0 : nil }
+        let panel = newTaskPanel.flatMap { $0.panel != nil && $0.awaitedProject == folder && !$0.isStarting && !$0.isHidden ? $0 : nil }
+        if let hello {
             switch made {
-            case .folder(let folder): return openFirstProject(folder)
-            case .failed(let message), .stopped(let message): return hello.projectFailed(message)
+            case .folder(let folder): openFirstProject(folder)
+            case .failed(let message), .stopped(let message): hello.projectFailed(message)
             }
         }
-        guard let panel = newTaskPanel, panel.panel != nil, panel.awaitedProject == folder, !panel.isStarting, !panel.isHidden else {
+        if let panel {
             switch made {
-            case .folder(let folder): return projectReady(folder)
-            case .failed(let message): return showToast(message, tone: .error)
-            case .stopped(let message): return showToast(message)
+            case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id, awaited: true)
+            case .failed(let message), .stopped(let message): panel.pickFailed(message)
             }
         }
+        guard hello == nil, panel == nil else { return }
         switch made {
-        case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id, awaited: true)
-        case .failed(let message), .stopped(let message): panel.pickFailed(message)
+        case .folder(let folder): projectReady(folder)
+        case .failed(let message): showToast(message, tone: .error)
+        case .stopped(let message): showToast(message)
         }
     }
 

@@ -53,6 +53,7 @@ enum BoundedProcess {
         private let lock = NSLock()
         private var cancelled = false
         private let parent: Cancellation?
+        private var waiters: [Cancellation] = []
 
         init(parent: Cancellation? = nil) {
             self.parent = parent
@@ -62,8 +63,17 @@ enum BoundedProcess {
             lock.withLock { cancelled = true }
         }
 
+        /// One more waiting for this work, stopping its wait on its own: the
+        /// work reads as cancelled once every waiter is.
+        func waiter() -> Cancellation {
+            let waiter = Cancellation()
+            lock.withLock { waiters.append(waiter) }
+            return waiter
+        }
+
         var isCancelled: Bool {
-            lock.withLock { cancelled } || parent?.isCancelled == true
+            let (cancelled, waiters) = lock.withLock { (cancelled, waiters) }
+            return cancelled || parent?.isCancelled == true || (!waiters.isEmpty && waiters.allSatisfy(\.isCancelled))
         }
     }
 

@@ -107,8 +107,10 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// Nothing picked yet: the first task asks for its repository instead
     /// of starting in a folder of its own.
     private(set) var asksForRepository = false
-    /// The folder of the project cloned or made for the sheet (`awaitProject`).
-    private(set) var awaitedProject: String?
+    /// The folder of the project cloned or made for the sheet
+    /// (`awaitProject`), and the sheet's wait for it.
+    private var awaited: (folder: String, making: BoundedProcess.Cancellation)?
+    var awaitedProject: String? { awaited?.folder }
     private var awaitedDoing = ""
     /// The spaces with a repository, which a new one can join.
     private(set) var joinableSpaces: [Space] = []
@@ -392,6 +394,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard let panel else { return }
         modelLoad?.cancel()
         suggestionsRead?.cancel()
+        awaited?.making.cancel()
         panel.sheetParent?.endSheet(panel)
         panel.orderOut(nil)
         self.panel = nil
@@ -496,7 +499,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             pickedRepositories.append(repository)
         }
         asksForRepository = false
-        awaitedProject = nil
+        awaited = nil
         selectedRepositoryKey = repository.key
         hideError()
         rebuildRepositoryPopup()
@@ -506,16 +509,16 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// "Choose Repository…" picked nothing a task can start in: says why.
     func pickFailed(_ message: String) {
         guard panel != nil else { return }
-        awaitedProject = nil
+        awaited = nil
         showError(message)
     }
 
     /// Says what is cloned or made for the sheet ("cloning acme/Widget into
     /// ~/Developer"), and waits for that folder until it is picked, fails,
     /// or the user picks another: typing keeps the line, Start waits.
-    func awaitProject(_ folder: String, doing: String) {
+    func awaitProject(_ folder: String, doing: String, making: BoundedProcess.Cancellation) {
         guard panel != nil else { return }
-        awaitedProject = folder
+        awaited = (folder, making)
         awaitedDoing = doing
         showError(doing.prefix(1).uppercased() + doing.dropFirst() + "…", color: Theme.Color.textSecondary)
     }
@@ -772,7 +775,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             let wasAsking = asksForRepository
             asksForRepository = false
             guard key != selectedRepositoryKey || wasAsking else { return }
-            awaitedProject = nil
+            awaited = nil
             selectedRepositoryKey = key
             repositoryChanged()
         }
