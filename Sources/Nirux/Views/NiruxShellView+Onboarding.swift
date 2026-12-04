@@ -34,6 +34,13 @@ extension NiruxShellView {
         hello.frame = bounds
         hello.autoresizingMask = [.width, .height]
         hello.onContinue = { [weak self] in self?.dismissFirstRunHello() }
+        hello.taskAgent = FirstRunScan.Agent(rawValue: defaultTaskAgent(forSpace: activeProfileID).rawValue)
+        hello.onPickProject = { [weak self] in self?.pickFirstProject($0) }
+        // The import list of what the screen found: nothing scanned twice.
+        hello.onImport = { [weak self] scan in
+            self?.dismissFirstRunHello()
+            self?.showConversationImport(scan: scan)
+        }
         addSubview(hello, positioned: .above, relativeTo: nil)
         firstRunHello = hello
         window?.makeFirstResponder(hello)
@@ -146,12 +153,19 @@ extension InstallTools {
     /// This Mac's, read from the file system as `AgentCLILocator` reads the
     /// agents.
     /// Another account's Homebrew (a Mac shared by two) installs nothing
-    /// for this one: its folder isn't writable here.
-    static func locate(home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder) -> InstallTools {
+    /// for this one, even with its folders open to a group: its locks stay
+    /// its owner's.
+    static func locate(
+        home: String, path: String = Shell.effectivePath, developerFolder: String = selectedDeveloperFolder, files: FileManager = .default
+    ) -> InstallTools {
         let brew = AgentCLILocator.executable(named: "brew", in: AgentCLILocator.searchDirectories(path: path, home: home))
+        let isOwnFolder = { (folder: String) in
+            files.isWritableFile(atPath: folder)
+                && (try? files.attributesOfItem(atPath: folder)[.ownerAccountID] as? NSNumber)?.uint32Value == getuid()
+        }
         return InstallTools(
             commandLineTools: AgentCLILocator.isExecutableFile(developerFolder + "/usr/bin/git"),
-            homebrew: brew.map { FileManager.default.isWritableFile(atPath: ($0 as NSString).deletingLastPathComponent) } ?? false
+            homebrew: brew.map { isOwnFolder(($0 as NSString).deletingLastPathComponent) } ?? false
         )
     }
 }
