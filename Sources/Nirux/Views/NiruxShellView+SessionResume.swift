@@ -166,7 +166,7 @@ extension NiruxShellView {
         guard record.isResumable else { return showToast("This session’s id can’t be resumed", tone: .error) }
         if goToHeldSession(record) { return }
         guard sessionResume.inFlight.insert(record.key).inserted else {
-            return showToast("Already resuming “\(SessionHistory.title(of: record))”…")
+            return showToast("Already resuming “\(sessionTitle(of: record))”…")
         }
         planResume(record, spaceID: spaceID, asTask: asTask)
     }
@@ -210,7 +210,7 @@ extension NiruxShellView {
         // Return and Escape cancel: the alert comes after the git reads,
         // under keys meant for a terminal.
         guard confirmDestructiveClose(
-            message: "Resume “\(SessionHistory.title(of: record))”?", details: [warning], confirmTitle: "Resume"
+            message: "Resume “\(sessionTitle(of: record))”?", details: [warning], confirmTitle: "Resume"
         ) else {
             sessionResume.inFlight.remove(record.key)
             return
@@ -290,7 +290,7 @@ extension NiruxShellView {
                     self.focusWorkspace(id: existing.id, column: existing.focusedIndex)
                     return self.launchResumedSession(record, in: existing, column: added, directory: folder)
                 }
-                self.addWorkspace(title: SessionHistory.title(of: record), cwd: folder, profileID: decision.spaceID, isImported: asTask != nil)
+                self.addWorkspace(title: self.sessionTitle(of: record), cwd: folder, profileID: decision.spaceID, isImported: asTask != nil)
                 guard let added = self.activeWorkspace, let first = added.columns.first else { return }
                 self.launchResumedSession(record, in: added, column: first, directory: folder)
             }

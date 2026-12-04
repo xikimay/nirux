@@ -288,8 +288,8 @@ final class ProjectMemoryPanel: NSObject {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
         if let agent = model.agent {
             return "\(agent) has no notes yet.\n\n"
-                + "A Claude Code agent notes what it learns as it works, in its folder’s memory; "
-                + "the space brief’s rules (Space Settings › Brief) apply to it too."
+                + "A Claude Code agent notes what it learns as it works, in its folder’s memory; Codex and Antigravity keep none there. "
+                + "Every agent follows the space brief’s rules (Space Settings › Brief) and its folder’s AGENTS.md or CLAUDE.md."
         }
         return "Agents know nothing about \(model.repository) yet.\n\n"
             + "The space brief’s rules (Space Settings › Brief) apply to every session; "

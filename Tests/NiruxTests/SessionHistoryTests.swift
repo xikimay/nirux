@@ -198,6 +198,7 @@ final class SessionHistoryPanelModelTests: XCTestCase {
         XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "heal")).map(\.record.sessionID), [first])
         XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "old name")).map(\.record.sessionID), [first])
         XCTAssertEqual(SessionHistory.candidate(of: kept, agentName: "Health").title, "Health")
+        XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "launched")).map(\.record.sessionID), [first])
     }
 
     /// Held sessions first, each part in the order given (newest first);

@@ -22,13 +22,13 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - What waits for you, a step of yours, a blocker or an agent to resume, shows on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 
-A wake line takes up to two lines on its row, four on the selected row, as a line that waits for you does; hovering it shows it whole.
+A wake line takes up to two lines, four on the selected row; a failed wake, which waits for you, takes up to four on any row. Hovering it shows it whole.
 
 ## What it knows
 
 **What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens Space Memory on its folder, titled "What <name> knows". It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.
 
-Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read; an empty list says so.
+Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read; an empty list says that only a Claude Code agent notes there.
 
 ## Its conversations
 

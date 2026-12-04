@@ -248,6 +248,37 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
+    /// What It Knows… reads its agent only while the agent is in the space
+    /// whose settings are open: moved to another space, the Memory tab reads
+    /// that space's task on screen again, and its writes go to its own brief.
+    func testWhatItKnowsReadsItsAgentOnlyInItsSpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            let memory = harness.home + "/.claude/projects/" + ProjectMemory.encodedProjectName(folder) + "/memory"
+            try FileManager.default.createDirectory(atPath: memory, withIntermediateDirectories: true)
+            try "- [Insurer](insurer.md) — who covers what\n".write(toFile: memory + "/MEMORY.md", atomically: true, encoding: .utf8)
+            try "---\nname: insurer\ndescription: Insurer\nmetadata:\n  type: user\n---\n\nCovered by Alan.\n"
+                .write(toFile: memory + "/insurer.md", atomically: true, encoding: .utf8)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            health.isResident = true
+            shell.addWorkspace(title: "Work", cwd: harness.worktree)
+            let space = shell.activeProfileID
+            shell.showWhatItKnows(health)
+            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
+            let panel = try XCTUnwrap(shell.projectMemoryPanel)
+
+            let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false)
+            shell.moveWorkspaceToSpace(workspaceID: health.id, profileID: elsewhere.id, refocusing: false)
+            XCTAssertEqual(health.profileID, elsewhere.id)
+            XCTAssertEqual(shell.spaceSettings?.spaceID, space)
+            shell.loadProjectMemoryTab(spaceID: space)
+            harness.waitUntil("the task on screen's") { panel.model != nil && panel.model?.agent == nil }
+            XCTAssertFalse(panel.rows.contains { panel.model?.knowledge.entries[safe: $0]?.title == "Insurer" })
+        }
+    }
+
     func testResumeTaskMenuItem() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

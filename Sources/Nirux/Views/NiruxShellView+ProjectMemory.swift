@@ -79,12 +79,12 @@ extension NiruxShellView {
         }
     }
 
-    /// The one What It Knows… named, while open; else, from a project's
+    /// The one What It Knows… named, while open and in this space; else, from a project's
     /// menu, its active workspace when it is the active project, else its
     /// first one.
     func projectMemoryWorkspace(inProject profileID: String) -> WorkspaceState? {
         if let named = spaceSettings.flatMap({ $0.spaceID == profileID ? $0.memoryWorkspaceID : nil }),
-           let workspace = workspaces.first(where: { $0.id == named && !$0.isClosing }) {
+           let workspace = workspaces.first(where: { $0.id == named && $0.profileID == profileID && !$0.isClosing }) {
             return workspace
         }
         if let active = activeWorkspace, active.profileID == profileID, !active.isClosing { return active }

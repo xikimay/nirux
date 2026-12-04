@@ -55,10 +55,12 @@ enum SessionHistory {
         return [branch, record.pullRequest.map(pullRequestLabel), folder(of: record).map(displayPath)].compactMap { $0 }
     }
 
-    /// What ⌘P searches: the title, then the branch, the workspace, the
+    /// What ⌘P searches: the title, then the name it was launched with when
+    /// a kept agent's name took its place, the branch, the workspace, the
     /// folder's name and the pull request ("#112").
     static func candidate(of record: AgentSessionRecord, agentName: String? = nil) -> PaletteRanking.Candidate {
         let keys = [
+            agentName == nil ? nil : record.name,
             record.checkout?.branchName,
             record.workspaceTitle,
             folder(of: record).map { URL(fileURLWithPath: $0).lastPathComponent },

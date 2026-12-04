@@ -74,6 +74,13 @@ extension NiruxShellView {
         Dictionary(workspaces.filter(\.isResident).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// A session's title, a kept agent's by its name now, as its row in
+    /// Session History says it.
+    func sessionTitle(of record: AgentSessionRecord) -> String {
+        let agent = record.workspaceID.flatMap { id in workspaces.first { $0.id == id && $0.isResident } }
+        return SessionHistory.title(of: record, agentName: agent?.title)
+    }
+
     /// The space's kept agents: its history lists their sessions of other
     /// spaces too.
     func keptAgents(inSpace spaceID: String) -> Set<String> {
