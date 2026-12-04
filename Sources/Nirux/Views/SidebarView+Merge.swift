@@ -55,6 +55,7 @@ extension SidebarView {
         mergedAt = [:]
         folds = []
         residentMoves = []
+        agentMoments = [:]
         archivedBumpAt = nil
         // The checklist card outlives rebuilds: its pull goes now.
         onboardingCardView?.layer?.removeAnimation(forKey: Self.foldPullKey)

@@ -31,6 +31,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testRestartLeadCommand": [NiruxShellView.restartLeadTitle],
             "testPromoteToLeadCommand": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentCommands": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
+            "testWakeCommands": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Agents"],
             "testWorkspaceCommands": ["Rename Workspace", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
@@ -74,8 +75,11 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let promotable = harness.paletteCommandTitles()
             try XCTUnwrap(harness.shell.activeWorkspace).isResident = true
             let kept = harness.paletteCommandTitles()
+            // Wake Now and Cancel Wake while a wake is noted.
+            try XCTUnwrap(harness.shell.activeWorkspace).wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            let waking = harness.paletteCommandTitles()
             Self.commandCoverage.checkEveryItemIsCovered(
-                offered: Array(Set(titles + withLead + promotable + kept)), testNames: UIFlowCoverage.testNames(of: Self.self)
+                offered: Array(Set(titles + withLead + promotable + kept + waking)), testNames: UIFlowCoverage.testNames(of: Self.self)
             )
         }
     }
@@ -276,6 +280,36 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand(NiruxShellView.demoteToTaskTitle)
             XCTAssertFalse(notes.isResident)
             XCTAssertEqual(harness.alerts.count, 1, "asks nothing")
+        }
+    }
+
+    /// Offered on the kept agent on screen while a wake is noted: Cancel
+    /// Wake drops it; Wake Now, its terminal at its shell, starts Claude
+    /// with the wake as its opening.
+    func testWakeCommands() throws {
+        try UIFlowHarness.run { harness in
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(harness.shell.activeWorkspace)
+            health.isResident = true
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.wakeNowTitle), "no wake noted")
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            harness.runPaletteCommand(NiruxShellView.cancelWakeTitle)
+            XCTAssertNil(health.wake)
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.cancelWakeTitle))
+
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            let claude = AgentStandIn()
+            defer { claude.remove() }
+            harness.restartedAgent = claude.command()
+            harness.waitUntil("its shell in front") {
+                guard let pty = health.columns.first?.pty, let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+            }
+            harness.runPaletteCommand(NiruxShellView.wakeNowTitle)
+            harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
+            harness.waitUntil("the wake spent") { health.wake == nil }
         }
     }
 

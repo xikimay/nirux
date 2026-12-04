@@ -248,6 +248,20 @@ extension NiruxShellView {
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
         info.isResident = workspace.isResident
+        info.wake = workspace.wake.map { wake in
+            let now = Date().timeIntervalSince1970
+            let overBudget = isOverBudget(workspace)
+            // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
+            let atShell = wakeColumn(workspace, wake: wake, snapshot: nil).flatMap { column in
+                columns.first { $0.id == column.id }.map {
+                    column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
+                }
+            } ?? false
+            return SidebarWake(
+                state: wake.state(now: now, overBudget: overBudget, atShell: atShell),
+                line: wake.line(now: now, overBudget: overBudget, atShell: atShell, timeZone: .current, locale: .current)
+            )
+        }
         info.cloud = cloud
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in
@@ -520,10 +534,13 @@ extension NiruxShellView {
         updateSidebar(snapshot: snapshot)
         if changed { saveState(snapshot: snapshot) }
         // After this drain: a turn that ended may have freed a Mission
-        // agent's prompt for a message waiting to be typed.
+        // agent's prompt for a message waiting to be typed, or a wake.
         // Codex's turn end too: it may prove the thread its OSC `done` came before.
         if events.contains(where: { $0.event.kind.statusSource == .hooks && [.stop, .stopFailure, .turnComplete].contains($0.event.name) }) {
-            DispatchQueue.main.async { [weak self] in self?.typeMissionMessages() }
+            DispatchQueue.main.async { [weak self] in
+                self?.typeMissionMessages()
+                self?.checkAgentWakes()
+            }
         }
     }
 

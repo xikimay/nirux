@@ -48,9 +48,10 @@ extension NiruxShellView {
     }
 
     /// `freshStart`: the same CLI may take over, in a new conversation.
+    /// `opening`: what its prompt says first, instead of continuing (a wake's).
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        answer: @escaping LeadAnswer
+        opening: String? = nil, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -111,7 +112,9 @@ extension NiruxShellView {
                   taskWorker(task, snapshot: latest) === column, column.pty === pty, !column.isRestartingShell,
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
-            let prompt = TaskResumeHandover.prompt(task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: context)
+            let prompt = TaskResumeHandover.prompt(
+                task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: context, opening: opening
+            )
             guard let agentLaunch = Self.launch(of: choice.agent, resume: nil, model: choice.model, in: task) else {
                 return finish("Choose a CLI Nirux can launch.", true)
             }
@@ -194,9 +197,9 @@ extension NiruxShellView {
 
 extension TaskResumeHandover {
     @MainActor static func prompt(
-        task: WorkspaceState, previous: AgentSessionRecord?, agent: CodingAgent, missions: [Mission], thread: [String]
+        task: WorkspaceState, previous: AgentSessionRecord?, agent: CodingAgent, missions: [Mission], thread: [String], opening: String? = nil
     ) -> String {
-        var lines = ["Continue the existing Nirux task “\(MissionAnswerContext.clipped(task.title, 160))” in this checkout. Preserve work in progress."]
+        var lines = [opening ?? "Continue the existing Nirux task “\(MissionAnswerContext.clipped(task.title, 160))” in this checkout. Preserve work in progress."]
         lines += thread
         for (label, value) in [("Goal", task.purpose), ("Last update", task.lastSummary), ("Next step", task.nextStep), ("Blocker", task.blocker)] {
             if let value, let text = AgentText.clean(value, maxLength: 600) { lines.append("\(label): \(text)") }
@@ -210,7 +213,7 @@ extension TaskResumeHandover {
             }
             lines.append(agent == .claude ? NiruxShellView.typedAnswerMission : NiruxShellView.waitingMission)
         }
-        if task.nextStep == nil {
+        if task.nextStep == nil, opening == nil {
             lines.append("Check the current changes and the latest instructions before continuing. Ask about any missing decision.")
         }
         return lines.joined(separator: "\n")

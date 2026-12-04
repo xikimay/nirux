@@ -80,10 +80,21 @@ enum Persistence {
     /// receiver), whose launch environment names the space the workspace
     /// was in then.
     static func savedSpaceID(ofWorkspace workspaceID: String, stateDirectory: URL) -> String? {
+        savedWorkspace(workspaceID, stateDirectory: stateDirectory)?.spaceID
+    }
+
+    /// What the last save says of `workspaceID`, read without the rest.
+    struct SavedWorkspace: Equatable {
+        let spaceID: String
+        let isResident: Bool
+    }
+
+    static func savedWorkspace(_ workspaceID: String, stateDirectory: URL) -> SavedWorkspace? {
         struct Saved: Decodable {
             struct Workspace: Decodable {
                 let id: String?
                 let profileID: String?
+                let isResident: Bool?
             }
             let workspaces: [Workspace]
         }
@@ -91,7 +102,7 @@ enum Persistence {
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
               let workspace = saved.workspaces.first(where: { $0.id == workspaceID })
         else { return nil }
-        return workspace.profileID ?? WorkspaceProfile.defaultID
+        return SavedWorkspace(spaceID: workspace.profileID ?? WorkspaceProfile.defaultID, isResident: workspace.isResident ?? false)
     }
 
     private static func backupURL(_ index: Int, in dir: URL) -> URL {
@@ -684,6 +695,8 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.isResident`. Written only when true: a build
     /// before it lists the task among the others.
     var isResident: Bool
+    /// See `WorkspaceState.wake`. A resident's only.
+    var wake: AgentWake?
     /// See `WorkspaceState.isLead`. Written only when true: a build before
     /// the Lead restores it as a plain workspace.
     var isLead: Bool
@@ -736,6 +749,7 @@ struct PersistedWorkspace: Codable {
         startedByAgent: Bool = false,
         isImported: Bool = false,
         isResident: Bool = false,
+        wake: AgentWake? = nil,
         isLead: Bool = false,
         leadAgentUUID: String? = nil,
         reportsToLead: Bool = false,
@@ -773,6 +787,7 @@ struct PersistedWorkspace: Codable {
         self.startedByAgent = startedByAgent
         self.isImported = isImported
         self.isResident = isResident
+        self.wake = wake
         self.isLead = isLead
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
@@ -788,7 +803,7 @@ struct PersistedWorkspace: Codable {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
         case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
-        case isResident
+        case isResident, wake
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
@@ -828,6 +843,7 @@ struct PersistedWorkspace: Codable {
         startedByAgent = (try? container.decodeIfPresent(Bool.self, forKey: .startedByAgent)) ?? false
         isImported = (try? container.decodeIfPresent(Bool.self, forKey: .isImported)) ?? false
         isResident = (try? container.decodeIfPresent(Bool.self, forKey: .isResident)) ?? false
+        wake = (try? container.decodeIfPresent(AgentWake.self, forKey: .wake)) ?? nil
         isLead = (try? container.decodeIfPresent(Bool.self, forKey: .isLead)) ?? false
         leadAgentUUID = (try? container.decodeIfPresent(String.self, forKey: .leadAgentUUID)) ?? nil
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
@@ -874,6 +890,7 @@ struct PersistedWorkspace: Codable {
         if startedByAgent { try container.encode(true, forKey: .startedByAgent) }
         if isImported { try container.encode(true, forKey: .isImported) }
         if isResident { try container.encode(true, forKey: .isResident) }
+        try container.encodeIfPresent(wake, forKey: .wake)
         if isLead { try container.encode(true, forKey: .isLead) }
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }

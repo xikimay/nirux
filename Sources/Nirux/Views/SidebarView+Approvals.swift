@@ -430,6 +430,7 @@ extension SidebarView {
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
         ) {
             lastButtonActionAt = time
+            if lastInfos.contains(where: { $0.isResident && $0.columns.contains { $0.id == answer.question.columnID } }) { pressDown(button) }
             onTurnAnswer?(answer.question, answer.answer, button)
         } else if let answer = Self.missionAnswerClick(
             pressed: pressed, released: released, clickCount: clickCount,

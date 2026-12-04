@@ -88,6 +88,7 @@ extension NiruxShellView {
                 firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil
             )
             workspace.isResident = persistedWS.isResident && !isLead
+            workspace.wake = workspace.isResident ? persistedWS.wake : nil
             // A Lead, or a resident, is never parked.
             workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
@@ -443,6 +444,7 @@ extension NiruxShellView {
                     startedByAgent: workspace.startedByAgent,
                     isImported: workspace.isImported,
                     isResident: workspace.isResident,
+                    wake: workspace.isResident ? workspace.wake : nil,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

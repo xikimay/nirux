@@ -22,6 +22,8 @@ final class IconRail: NSView {
         /// A task kept as an agent: its face in the ring, in place of its
         /// initials.
         var isResident = false
+        /// Its eyes shut: it rests until its wake.
+        var sleeps = false
     }
 
     struct Content: Equatable {
@@ -411,6 +413,7 @@ final class RailItemView: NSView {
         iconView.icon = item.icon
         iconView.label = item.label
         iconView.showsFace = item.isResident
+        iconView.eyesShut = item.sleeps
         iconView.isHidden = isLead
         leadIcon.isHidden = !isLead
         leadIcon.contentTintColor = item.icon.color
