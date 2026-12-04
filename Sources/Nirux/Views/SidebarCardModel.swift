@@ -194,15 +194,15 @@ extension WorkspaceInfo {
     }
 
     /// One line in the day plan's list (docs/design/plan.md): a task that
-    /// isn't on screen, says nothing in amber or red, asks nothing, isn't
-    /// going in circles or quiet, and has nothing under its line.
-    var showsPlanLine: Bool {
-        guard inDayPlan, isQuietOffScreen, cardActions.isEmpty, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }) else {
-            return false
-        }
-        let summary = rowSummary
+    /// isn't on screen, isn't amber or red (its `summary`'s dot), asks
+    /// nothing, isn't going in circles or quiet, and has nothing under its
+    /// line.
+    func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
+        guard isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
+              !SidebarFeatureDot(summary).wantsAttention, cardActions(summary).isEmpty
+        else { return false }
         if case .missionQuestion = summary.status.action { return false }
-        return ![.needsYou, .error].contains(summary.mark) && ![.needsYou, .error].contains(summary.status.tone)
+        return true
     }
 
     /// Not on screen, and no wait, failure, blocker or clean-up.
@@ -218,13 +218,15 @@ extension WorkspaceInfo {
     /// Every column at its prompt, asking nothing (`ColumnInfo.isAtRest`).
     var agentsRest: Bool { columns.allSatisfy(\.isAtRest) }
 
-    var cardActions: [SidebarCardAction] {
+    var cardActions: [SidebarCardAction] { cardActions(rowSummary) }
+
+    /// `cardActions`, its row's `summary` already read.
+    func cardActions(_ summary: SidebarRowSummary) -> [SidebarCardAction] {
         var actions: [SidebarCardAction] = []
         if let cloud, let action = cloud.action {
             actions.append(.cloud(SidebarCloudOffer(workspaceID: id, action: action, place: "on " + cloud.place)))
         }
         let names = columns.map(SidebarRenderer.columnName)
-        let summary = rowSummary
         // The Lead's row has no status line: its question gets a line here.
         let questionShown: Int? = switch summary.status.action {
         case _ where isLead: nil

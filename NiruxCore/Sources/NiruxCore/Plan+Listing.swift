@@ -1,8 +1,8 @@
 import Foundation
 
 extension Plan {
-    /// How the sidebar lists a space's tasks with its plan: the plan's lines in its own order (each feature with its
-    /// lines, the to-dos, Lead lines, planned sessions and tasks outside any feature), then the tasks it doesn't hold.
+    /// How the sidebar lists a space's tasks with its plan: the tasks it doesn't hold, then the plan's lines in its own
+    /// order (each feature with its lines, the to-dos, Lead lines, planned sessions and tasks outside any feature).
     public struct Listing: Hashable, Sendable {
         public enum Entry: Hashable, Sendable {
             /// Its lines follow unless it is folded.

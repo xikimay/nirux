@@ -6,16 +6,19 @@ enum SidebarFeatureDot: Hashable {
     /// A to-do, a Lead line or a planned session not checked yet: a ring.
     case open
 
-    /// A task's, from its row's mark.
-    init(_ mark: SidebarRowMark) {
-        self = switch mark {
-        case .working: .working
-        case .needsYou: .forUser
-        case .error: .failed
-        case .merged: .done
-        case .asking, .blocked, .readyToMerge, .idle, .finished, .checksRunning: .resting
+    /// A task's, from its row: amber or red as its mark or its status says, else its mark's colour.
+    init(_ summary: SidebarRowSummary) {
+        self = switch (summary.mark, summary.status.tone) {
+        case (.error, _), (_, .error): .failed
+        case (.needsYou, _), (_, .needsYou): .forUser
+        case (.working, _): .working
+        case (.merged, _): .done
+        default: .resting
         }
     }
+
+    /// Amber or red: a folded feature still lists the row, which is never one line.
+    var wantsAttention: Bool { self == .forUser || self == .failed }
 
     var color: NSColor {
         switch self {

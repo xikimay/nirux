@@ -6,9 +6,8 @@ struct SidebarPlanRowRenderer {
     typealias Metrics = SidebarExpandedMetrics
 
     enum Row: Equatable {
-        /// `dots`: a folded one's lines (`SidebarView.dots(of:)`); `done` of `total`: its lines done
-        /// (`SidebarView.featureProgress`).
-        case feature(Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot], done: Int, total: Int)
+        /// `dots`: a dot per line (`SidebarView.dots(of:)`), drawn folded; open, its ring counts them.
+        case feature(Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot])
         case line(Plan.Line, isNested: Bool)
         /// A Lead line under the Lead's row.
         case leadLine(Plan.Line)
@@ -52,8 +51,8 @@ struct SidebarPlanRowRenderer {
 
     func render() -> Built {
         switch row {
-        case .feature(let feature, let isFolded, let dots, let done, let total):
-            renderFeature(feature, isFolded: isFolded, dots: dots, done: done, total: total)
+        case .feature(let feature, let isFolded, let dots):
+            renderFeature(feature, isFolded: isFolded, dots: dots)
         case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
         case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: true)
         case .leadLine(let line): renderLine(line, isNested: true)
@@ -61,7 +60,8 @@ struct SidebarPlanRowRenderer {
         }
     }
 
-    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot], done: Int, total: Int) -> Built {
+    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot]) -> Built {
+        let (done, total) = (dots.count { $0 == .done }, dots.count)
         let rowY = top - Self.featureHeight
         let frame = NSRect(x: Metrics.workspaceInsetX, y: rowY, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: Self.featureHeight)
         var views: [NSView] = []

@@ -494,7 +494,7 @@ final class SidebarView: NSView {
         lastProfiles = profiles
         lastInfos = workspaces
         // Another task on screen gives the list back to its own feature.
-        if featureFold?.onScreen != onScreenTaskID { featureFold = nil }
+        if let featureFold, featureFold.onScreen != onScreenTaskID { self.featureFold = nil }
         // What was typed goes into the space it was typed in, the rows now another space's.
         if spaceChanged { finishComposing() }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
@@ -596,10 +596,10 @@ final class SidebarView: NSView {
         if draws { rebuildContent() }
     }
 
-    /// A row draws turn ends: a task's full row in the list (see
-    /// `SidebarWorkspaceCardRenderer.showsTurnEnds`).
+    /// A row draws turn ends: a task's full row in the list, not hidden
+    /// under a folded feature (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
     private func showsTurnEnds(on row: WorkspaceInfo) -> Bool {
-        listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row)
+        listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row) && !isHiddenUnderFold(row)
     }
 
     /// At a refresh: a row that turned grey while its turn end was owed
@@ -707,7 +707,7 @@ final class SidebarView: NSView {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
     }
 
-    /// The space's Lead, above the Plan and Tasks headers (docs/design/spaces.md).
+    /// The space's Lead, above the Tasks header (docs/design/spaces.md).
     var leadInfos: [WorkspaceInfo] {
         displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }

@@ -104,13 +104,16 @@ own place. The switch's tools reach an agent at its next start.
 One feature is open at a time: the one holding the task on screen (a sub-task's
 parent for it), or the one the user opened or folded while that task was on
 screen; another task coming on screen gives the list back to its own feature.
-An open feature's row says its lines done over all of them, with a small ring, a
-task's line done once its pull request merged or the task closed. A folded one
-keeps the tasks asking the user or on screen, with their sub-tasks, and shows a
-dot for each of its lines at any depth, steps aside: green while its agent
-works, amber while it waits for the user, red when it broke, violet once done,
-grey at rest, a ring for a to-do, a Lead line or a planned session not checked;
-past ten, "+N". Its tooltip and VoiceOver count them.
+A feature has a dot for each of its lines at any depth, steps aside, a task's
+sub-tasks each one of their own: green while its agent works, amber while it
+waits for the user, red when it broke, violet once done (a checked line, a task
+whose pull request merged or that closed), grey at rest (an archived task that
+didn't merge too), a ring for a to-do, a Lead line or a planned session not
+checked. Folded, it draws them (past ten, "+N") and keeps listing the tasks on
+screen or with an amber or red dot, with their sub-tasks; open, its ring and
+"done/all" count the same dots. Its tooltip and VoiceOver count them. A feature
+deleted while it was the user's pick gives the list back to the on-screen
+task's.
 
 The user writes in the plan from the sidebar. The Tasks header's "+" is a menu:
 New Task… (⌘N), New To-Do, New Feature (without the plan, New Task… at once); a feature row's "+",
@@ -146,7 +149,8 @@ they meet the plan. A task dropped in
 the plan takes its line there (one made for it when it has none); dropped among
 the tasks in no feature, it leaves the plan and takes its place in their order, unless its line
 holds steps or lines wait for it. At a feature's end, the pointer's side of its
-indent says whether the drop goes in the feature or after it. A drag let go
+indent says whether the drop goes in the feature or after it. A folded feature
+takes a drop at its end, and opens to show it. A drag let go
 over its own row stays; steps don't drag, archived tasks keep their own
 reorder, and a press that doesn't drag clicks the task as before, or opens or
 folds the feature.

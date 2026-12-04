@@ -18,22 +18,24 @@ extension SidebarView {
     /// they always were.
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
-        let (listing, families) = planListing(plan, activeInfos, leadLinesApart: leadRow)
+        // Each row's summary, read once: its dot, its fold, its line.
+        let summaries = Dictionary(activeInfos.map { ($0.id, $0.rowSummary) }, uniquingKeysWith: { first, _ in first })
+        let dots = summaries.mapValues(SidebarFeatureDot.init)
+        let (listing, families) = planListing(plan, activeInfos, dots: dots, leadLinesApart: leadRow)
         let tasks = Dictionary(lastInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func listed(_ info: WorkspaceInfo, inFeature: Bool) -> PlanRow {
+            var info = info
+            info.inFeature = inFeature
+            info.showsPlanLine = summaries[info.id].map(info.fitsOnOneLine) ?? false
+            return .workspace(info)
+        }
         func entryRows(_ entry: Plan.Listing.Entry) -> [PlanRow] {
             switch entry {
             case .feature(let feature, let isFolded):
                 let lines = feature.descendants.filter { $0.kind != .step }
-                let dots = isFolded ? lines.flatMap { Self.dots(of: $0, families: families, tasks: tasks) } : []
-                let (done, total) = Self.featureProgress(feature, tasks: tasks)
-                return [.plan(.feature(feature, isFolded: isFolded, dots: dots, done: done, total: total))]
+                return [.plan(.feature(feature, isFolded: isFolded, dots: lines.flatMap { Self.dots(of: $0, families: families, tasks: tasks, dots: dots) }))]
             case .task(let id, let inFeature):
-                return (families[id] ?? []).map { info in
-                    var info = info
-                    info.inFeature = inFeature
-                    info.inDayPlan = true
-                    return .workspace(info)
-                }
+                return (families[id] ?? []).map { listed($0, inFeature: inFeature) }
             case .line(let line, let inFeature) where line.isPlanned:
                 let after = line.after.flatMap { plan.line($0) }.flatMap { $0.isChecked ? nil : $0.title }
                 return [.plan(.planned(line, isNested: inFeature, after: after))]
@@ -59,16 +61,14 @@ extension SidebarView {
         }
         // The island lists the open ones; a checked line stays until the morning.
         let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
-        let others = listing.otherTasks.flatMap { families[$0] ?? [] }.map { info in
-            var info = info
-            info.inDayPlan = true
-            return PlanRow.workspace(info)
-        }
+        let others = listing.otherTasks.flatMap { families[$0] ?? [] }.map { listed($0, inFeature: false) }
         return (rows, others, leadLines, Set(families.keys).subtracting(listing.otherTasks))
     }
 
     /// How the plan lists `activeInfos`, and each listed task's rows: its own, then its sub-tasks'.
-    func planListing(_ plan: Plan, _ activeInfos: [WorkspaceInfo], leadLinesApart: Bool) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
+    func planListing(
+        _ plan: Plan, _ activeInfos: [WorkspaceInfo], dots: [String: SidebarFeatureDot], leadLinesApart: Bool
+    ) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
         var families: [String: [WorkspaceInfo]] = [:]
         var order: [String] = []
         for info in activeInfos {
@@ -79,16 +79,18 @@ extension SidebarView {
                 families[info.id] = [info]
             }
         }
-        // A fold keeps a task asking the user or on screen, with its sub-tasks, as the Archived fold does.
-        let shown = Set(order.filter { families[$0]?.contains { $0.asksUser || $0.isActive } == true })
+        // A fold keeps a task on screen or whose dot is amber or red, with its sub-tasks.
+        let shown = Set(order.filter { families[$0]?.contains { $0.isActive || dots[$0.id]?.wantsAttention == true } == true })
         return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown, leadLinesApart: leadLinesApart), families)
     }
 
-    /// What a folded feature's dots say of one of its lines: done once checked, as the ring counts it, else its task's and
-    /// sub-tasks' marks (a sub-task's own line adds none), or a ring. A task no longer open is done once merged or closed.
-    static func dots(of line: Plan.Line, families: [String: [WorkspaceInfo]], tasks: [String: WorkspaceInfo]) -> [SidebarFeatureDot] {
+    /// What a feature's dots, and so its ring, say of one of its lines: done once checked, else its task's and sub-tasks'
+    /// `dots` (a sub-task's own line adds none), or a ring. A task no longer open is done once merged or closed.
+    static func dots(
+        of line: Plan.Line, families: [String: [WorkspaceInfo]], tasks: [String: WorkspaceInfo], dots: [String: SidebarFeatureDot]
+    ) -> [SidebarFeatureDot] {
         guard !line.isChecked, let id = line.workspaceID else { return [line.isChecked ? .done : .open] }
-        if let family = families[id] { return family.map { SidebarFeatureDot($0.rowSummary.mark) } }
+        if let family = families[id] { return family.map { dots[$0.id] ?? .resting } }
         if tasks[id]?.isNested == true { return [] }
         return [tasks[id].map { $0.prInfo?.state == .merged } ?? true ? .done : .resting]
     }
@@ -107,7 +109,10 @@ extension SidebarView {
     /// task's.
     var openFeatureID: String? {
         let onScreen = onScreenTaskID
-        if let featureFold, featureFold.onScreen == onScreen { return featureFold.open }
+        // A feature deleted since: the on-screen task's opens.
+        if let featureFold, featureFold.onScreen == onScreen, featureFold.open.map({ plan?.line($0) != nil }) ?? true {
+            return featureFold.open
+        }
         guard let plan, let line = onScreen.flatMap(plan.line(ofWorkspace:)) else { return nil }
         return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
     }
@@ -118,13 +123,10 @@ extension SidebarView {
         return Set((plan?.lines ?? []).filter { $0.kind == .feature && $0.id != open }.map(\.id))
     }
 
-    /// A feature's lines done over all of them: a checked line, or a task's once its pull request merged or the task
-    /// closed. `tasks`: the space's open ones, archived included: an archived task that didn't merge isn't done.
-    static func featureProgress(_ feature: Plan.Line, tasks: [String: WorkspaceInfo]) -> (done: Int, total: Int) {
-        let done = feature.children.count { line in
-            line.isChecked || line.workspaceID.map { id in tasks[id].map { $0.prInfo?.state == .merged } ?? true } == true
-        }
-        return (done, feature.children.count)
+    /// A task's row the day plan hides under a folded feature, as last built.
+    func isHiddenUnderFold(_ row: WorkspaceInfo) -> Bool {
+        guard plan != nil, !row.isInactive, !row.isPinned else { return false }
+        return !(builtPlanRows + builtTaskRows).contains { if case .workspace(let info) = $0.row { info.id == row.id } else { false } }
     }
 
     /// Each task's steps, from one walk of the plan.
@@ -158,7 +160,7 @@ extension SidebarView {
                 currentY = buildWorkspaceSection(workspace: info, yOffset: currentY)
             case .plan(let plan):
                 var renderer = SidebarPlanRowRenderer(row: plan, sidebarWidth: listWidth, top: currentY)
-                if case .feature(let feature, _, _, _, _) = plan {
+                if case .feature(let feature, _, _) = plan {
                     renderer.onFold = { [weak self] in self?.toggleFeature(feature.id) }
                     renderer.onCompose = { [weak self] in self?.compose(PlanComposer(kind: .toDo, featureID: feature.id)) }
                 }
@@ -167,7 +169,7 @@ extension SidebarView {
                 let built = renderer.render()
                 built.views.forEach(addExpandedView)
                 hitAreas += built.hitAreas
-                if let plus = built.plus, case .feature(let feature, _, _, _, _) = plan { featurePlusViews[feature.id] = plus }
+                if let plus = built.plus, case .feature(let feature, _, _) = plan { featurePlusViews[feature.id] = plus }
                 currentY = built.bottomY
             case .composer(let composer, let inFeature):
                 currentY = placePlanField(composer, inFeature: inFeature, top: currentY)
