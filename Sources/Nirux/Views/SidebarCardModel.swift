@@ -193,11 +193,11 @@ extension WorkspaceInfo {
         isInactive && isQuietOffScreen && !cardActions.contains { !$0.isQuiet } && cardState != .working
     }
 
-    /// One line in a feature of the day plan (docs/design/plan.md): a task
-    /// that isn't on screen, says nothing in amber or red, and has nothing
-    /// under its line.
-    var showsFeatureLine: Bool {
-        guard inFeature, isQuietOffScreen, cardActions.isEmpty else { return false }
+    /// One line in the day plan's list (docs/design/plan.md): a task that
+    /// isn't on screen, says nothing in amber or red, and has nothing under
+    /// its line.
+    var showsPlanLine: Bool {
+        guard inDayPlan, isQuietOffScreen, cardActions.isEmpty else { return false }
         let summary = rowSummary
         return ![.needsYou, .error].contains(summary.mark) && ![.needsYou, .error].contains(summary.status.tone)
     }

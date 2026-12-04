@@ -1,0 +1,84 @@
+import AppKit
+
+/// One line of a folded feature of the day plan, as its dot says it (docs/design/plan.md).
+enum SidebarFeatureDot: Hashable {
+    case working, forUser, failed, resting, done
+    /// A to-do, a Lead line or a planned session not checked yet: a ring.
+    case open
+
+    /// A task's, from its row's mark.
+    init(_ mark: SidebarRowMark) {
+        self = switch mark {
+        case .working: .working
+        case .needsYou, .asking: .forUser
+        case .error: .failed
+        case .merged: .done
+        case .blocked, .readyToMerge, .idle, .finished, .checksRunning: .resting
+        }
+    }
+
+    var color: NSColor {
+        switch self {
+        case .working: Theme.Color.working
+        case .forUser: Theme.Color.waiting
+        case .failed: Theme.Color.error
+        case .done: Theme.Color.done
+        case .resting, .open: Theme.Color.textTertiary
+        }
+    }
+
+    var words: String {
+        switch self {
+        case .working: "working"
+        case .forUser: "for you"
+        case .failed: "failed"
+        case .resting: "resting"
+        case .done: "done"
+        case .open: "to do"
+        }
+    }
+
+    /// "1 for you, 2 working": how many of each kind, what waits for the user first.
+    static func summary(of dots: [SidebarFeatureDot]) -> String {
+        [Self.forUser, .failed, .working, .resting, .open, .done].compactMap { kind in
+            let count = dots.count { $0 == kind }
+            return count == 0 ? nil : "\(count) \(kind.words)"
+        }.joined(separator: ", ")
+    }
+}
+
+/// A folded feature's dots, one per line, at most `maxShown`.
+final class SidebarFeatureDots: NSView {
+    static let diameter: CGFloat = 6
+    static let pitch: CGFloat = 9
+    static let maxShown = 10
+
+    let dots: [SidebarFeatureDot]
+
+    init(dots: [SidebarFeatureDot]) {
+        self.dots = Array(dots.prefix(Self.maxShown))
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    static func width(of count: Int) -> CGFloat {
+        CGFloat(min(count, maxShown)) * pitch - (pitch - diameter)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for (index, dot) in dots.enumerated() {
+            let rect = NSRect(x: CGFloat(index) * Self.pitch, y: (bounds.height - Self.diameter) / 2, width: Self.diameter, height: Self.diameter)
+            if dot == .open {
+                let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.6, dy: 0.6))
+                ring.lineWidth = 1.2
+                dot.color.setStroke()
+                ring.stroke()
+            } else {
+                dot.color.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+            }
+        }
+    }
+}

@@ -406,6 +406,8 @@ struct WorkspaceInfo: Hashable {
     var cloud: SidebarCloudLine?
     /// Its line sits in a feature of the day plan (SidebarView+Plan).
     var inFeature = false
+    /// Listed by the day plan (SidebarView+Plan): a line at rest (`showsPlanLine`).
+    var inDayPlan = false
     /// Its steps in the day plan, in order.
     var planSteps: [SidebarPlanStep] = []
     /// The step its agent works on: the first not done.

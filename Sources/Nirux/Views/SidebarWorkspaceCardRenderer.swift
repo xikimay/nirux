@@ -9,7 +9,7 @@ struct SidebarWorkspaceCardRenderResult {
     let cardHoverView: NSView
     /// The "⋯" action badge — brightens while directly hovered.
     let menuBadge: SidebarBadgeView?
-    /// The title row's time (a feature's line: its steps' bar), which the "⋯" takes the place of while the pointer is
+    /// The title row's time (a plan line: its steps' bar), which the "⋯" takes the place of while the pointer is
     /// over the row.
     let trailingLabel: NSView?
     /// Initially-clear backing view per column chip (keyed by column index)
@@ -87,7 +87,7 @@ final class SidebarWorkspaceCardRenderer {
         cardHover.wantsLayer = true
         cardHover.layer?.cornerRadius = layout.isCompact ? Theme.Radius.control : Theme.Radius.card
         append(cardHover)
-        if layout.isFeatureLine {
+        if layout.isPlanLine {
             buildTitleRow(top: frame.maxY - (frame.height - Metrics.titleRowHeight) / 2)
         } else if layout.isCompact {
             buildCompactRow(frame: frame)
@@ -174,11 +174,11 @@ final class SidebarWorkspaceCardRenderer {
                 width: Metrics.menuButtonWidth, height: Metrics.menuButtonHeight
             )
         }
-        // The "⋯" shows over the time while the pointer is over the row, so the title keeps that room. A feature's
-        // line shows its steps' bar there instead.
+        // The "⋯" shows over the time while the pointer is over the row, so the title keeps that room. A plan line
+        // shows its steps' bar there instead.
         var badge: SidebarBadgeView?
         let time = trailingLabel()
-        let trailing: (view: NSView, size: NSSize)? = if layout.isFeatureLine, layout.segmentsWidth > 0 {
+        let trailing: (view: NSView, size: NSSize)? = if layout.isPlanLine, layout.segmentsWidth > 0 {
             (SidebarSegmentBar(steps: workspace.planSteps, agentWorks: layout.summary.mark == .working),
              NSSize(width: layout.segmentsWidth - Theme.Space.xs, height: 4))
         } else {
@@ -202,13 +202,13 @@ final class SidebarWorkspaceCardRenderer {
         }
         let titleEnd = badge == nil ? menuButton(frame: badgeFrame(maxX)).frame.minX - Theme.Space.sm : maxX
 
-        let title = textLabel(workspace.title, font: layout.isFeatureLine ? Theme.Font.bodyMedium : Theme.Font.title, color: Theme.Color.textPrimary)
+        let title = textLabel(workspace.title, font: layout.isPlanLine ? Theme.Font.bodyMedium : Theme.Font.title, color: Theme.Color.textPrimary)
         // The time hides under the "⋯" while the pointer is over the row: the title says it too.
         title.toolTip = [titleToolTip(), time?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        // A feature's line has no status line: its title says it.
+        // A plan line has no status line: its title says it.
         let spoken = [
             workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText,
-            layout.isFeatureLine ? layout.summary.status.words : nil
+            layout.isPlanLine ? layout.summary.status.words : nil
         ].compactMap(\.self)
         if spoken.count > 1 { title.setAccessibilityLabel(spoken.joined(separator: ", ")) }
         title.frame = NSRect(
@@ -347,7 +347,7 @@ final class SidebarWorkspaceCardRenderer {
     }
 
     /// Whether a turn's end can show on this workspace's row: a task's
-    /// row, full or a feature's line. An archived task's compact row stays
+    /// row, full or a plan line. An archived task's compact row stays
     /// quiet, and the Lead's row has no grey dot.
     static func showsTurnEnds(_ workspace: WorkspaceInfo) -> Bool {
         !workspace.isLead && !workspace.showsCompactRow

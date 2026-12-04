@@ -90,7 +90,7 @@ struct SidebarPlanDrop: Equatable {
             switch row {
             case .workspace(let info) where info.parentTitle != nil: lineID = nil
             case .workspace(let info): lineID = plan.line(ofWorkspace: info.id)?.id
-            case .plan(.feature(let line, _, _, _, _, _)):
+            case .plan(.feature(let line, _, _, _, _)):
                 featureTops.append((line.id, frame.minY - gap))
                 lineID = line.id
             case .plan(.line(let line, _)), .plan(.planned(let line, _, _)): lineID = line.id
