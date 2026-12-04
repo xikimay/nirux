@@ -16,12 +16,15 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private let columnID = UUID()
 
-    private func row(_ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false) -> WorkspaceInfo {
+    private func row(_ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil,
             attentionReason: .askedInReply(question.text), turnQuestion: question
+        )] : works ? [ColumnInfo(
+            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
+            webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
         )] : []
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
@@ -108,12 +111,13 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertTrue(try face(of: "kept", in: sidebar).eyesShut)
     }
 
-    /// Its time come, its eyes open, then blink once.
+    /// Its time come, its eyes open, then blink once; at work, it turns
+    /// green, and its work line comes on, only after the blink.
     func testWakingOpensItsEyesAndBlinksOnce() throws {
         let clock = Clock()
         let sidebar = sidebar([row("kept", index: 0, wake: .next)], clock: clock)
         let start = clock.time
-        sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .waking)])
+        sidebar.update(profiles: [], workspaces: [row("kept", index: 0, works: true)])
         let overlay = try XCTUnwrap(sleepMotion(in: sidebar))
         XCTAssertNil(overlay.layer?.sublayers?.compactMap { $0 as? CATextLayer }.first, "no z")
         for eye in try eyes(in: overlay) {
@@ -123,7 +127,15 @@ final class AgentWakeMotionTests: XCTestCase {
             let blink = try XCTUnwrap(eye.animation(forKey: SidebarWorkspaceCardRenderer.blinkKey) as? CAKeyframeAnimation)
             XCTAssertEqual(blink.beginTime, start + 0.35, accuracy: 0.001)
             XCTAssertEqual(blink.values?.count, 3, "once")
+            let green = try XCTUnwrap(eye.animation(forKey: SidebarWorkspaceCardRenderer.colourKey + "fillColor") as? CABasicAnimation)
+            XCTAssertEqual(green.beginTime + green.duration, start + SidebarView.AgentMoment.wakeDuration, accuracy: 0.001)
+            XCTAssertGreaterThan(green.beginTime, blink.beginTime + blink.duration / 2, "after the blink's middle")
+            XCTAssertNotEqual(green.fromValue as! CGColor, Theme.Color.working.cgColor)
         }
+        let line = try XCTUnwrap(sidebar.expandedViews.first { $0.identifier == SidebarWorkspaceCardRenderer.workingLineID })
+        let hold = try XCTUnwrap(line.layer?.sublayers?.first?.animation(forKey: SidebarWorkspaceCardRenderer.colourKey) as? CAKeyframeAnimation)
+        XCTAssertEqual(hold.beginTime, start)
+        XCTAssertEqual(hold.values?.first as? Int, 0, "out of sight until then")
         XCTAssertFalse(try face(of: "kept", in: sidebar).eyesShut)
     }
 
@@ -144,7 +156,7 @@ final class AgentWakeMotionTests: XCTestCase {
         let under = try XCTUnwrap(sidebar.rowFrame(workspaceID: "task"))
         let following = sidebar.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(sidebar.convert($0.frame, from: $0.superview)) }
         XCTAssertFalse(following.isEmpty)
-        for view in following {
+        for view in following + [try label("Tasks", in: sidebar)] {
             let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey) as? CASpringAnimation)
             XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(grown), accuracy: 0.5)
             XCTAssertEqual(follow.beginTime, start)

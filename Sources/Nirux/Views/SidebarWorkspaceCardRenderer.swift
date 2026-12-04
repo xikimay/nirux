@@ -415,6 +415,16 @@ final class SidebarWorkspaceCardRenderer {
         // and its pass is slow enough to stay smooth at that rate.
         run.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
         band.add(run, forKey: Self.workingLineKey)
+        if let moment = agentMoment, moment.kind == .woke, now - moment.at < moment.duration {
+            // Waking, it comes on after the blink, with the face's colour.
+            let after = CAKeyframeAnimation(keyPath: "opacity")
+            after.values = [0, 0, 1]
+            after.keyTimes = [0, NSNumber(value: Self.colourAfterWaking / moment.duration), 1]
+            after.beginTime = moment.at
+            after.duration = moment.duration
+            after.fillMode = .backwards
+            band.add(after, forKey: Self.colourKey)
+        }
         append(line)
     }
 
@@ -551,6 +561,10 @@ final class SidebarWorkspaceCardRenderer {
     static let askPopKey = "askPop"
     /// Eyes closing or opening (the prototype's 0.24 s).
     static let eyesTurnDuration: CFTimeInterval = 0.24
+    static let colourKey = "colour"
+    /// Waking, past its blink's middle: its face and work line take their
+    /// colour by the moment's end.
+    static let colourAfterWaking: CFTimeInterval = 0.65
 
     /// A kept agent's face falling asleep or waking (`agentMoment`), over
     /// the face, which waits under it: drawn as its ring and its eyes, each
@@ -570,7 +584,25 @@ final class SidebarWorkspaceCardRenderer {
         frame.arc.map(drawn.addSublayer)
         let open = NSValue(caTransform3D: CATransform3DIdentity)
         let shut = NSValue(caTransform3D: CATransform3DMakeScale(StateIcon.shutScale.width, StateIcon.shutScale.height, 1))
-        for eye in icon.eyeLayers(side: side) {
+        // Waking, the face keeps its resting grey through the blink.
+        let resting = StateIcon(.idle, stage: icon.stage)
+        func takesItsColour(_ layer: CAShapeLayer, from rest: CAShapeLayer?) {
+            guard !asleep, let rest else { return }
+            for (key, from, to) in [("strokeColor", rest.strokeColor, layer.strokeColor), ("fillColor", rest.fillColor, layer.fillColor)] where from != to {
+                let colour = CABasicAnimation(keyPath: key)
+                colour.fromValue = from
+                colour.toValue = to
+                colour.beginTime = moment.at + Self.colourAfterWaking
+                colour.duration = moment.duration - Self.colourAfterWaking
+                colour.fillMode = .backwards
+                layer.add(colour, forKey: Self.colourKey + key)
+            }
+        }
+        let rest = resting.frameLayers(side: side)
+        takesItsColour(frame.ring, from: rest?.ring)
+        frame.arc.map { takesItsColour($0, from: rest?.arc) }
+        for (eye, restEye) in zip(icon.eyeLayers(side: side), resting.eyeLayers(side: side)) {
+            takesItsColour(eye, from: restEye)
             eye.transform = (asleep ? shut : open).caTransform3DValue
             let turn = CABasicAnimation(keyPath: "transform")
             turn.fromValue = asleep ? open : shut

@@ -69,8 +69,12 @@ extension SidebarView {
             guard let row = rows.first(where: { $0.id == id })?.frame, let before = moment.rowHeight else { continue }
             let change = row.height - before
             guard abs(change) > 0.5 else { continue }
-            let under = rows.filter { !archived.contains($0.id) && $0.frame.maxY <= row.minY + 1 }.map { $0.frame.insetBy(dx: -1, dy: -1) }
-            for view in expandedViews where under.contains(where: { $0.contains(view.frame) }) {
+            let under = rows.filter { $0.frame.maxY <= row.minY + 1 }
+            for view in expandedViews where view.frame.maxY <= row.minY + 1 {
+                // A section's header goes with the first row under it.
+                guard let owner = under.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(view.frame) })
+                    ?? under.filter({ $0.frame.maxY <= view.frame.minY + 1 }).max(by: { $0.frame.maxY < $1.frame.maxY }),
+                    !archived.contains(owner.id) else { continue }
                 view.wantsLayer = true
                 view.layer?.add(Self.birthSpring(from: change, at: moment.at, damping: 26), forKey: Self.agentResizeKey)
             }
