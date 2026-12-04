@@ -190,8 +190,23 @@ extension WorkspaceInfo {
     /// One line in the archived list: parked work that asks nothing, offers
     /// no clean-up and isn't on screen.
     var showsCompactRow: Bool {
-        isInactive && !isActive && !cardActions.contains { !$0.isQuiet } && mergedCleanup == nil && blockerText == nil
-            && ![.waiting, .error, .working].contains(cardState)
+        isInactive && isQuietOffScreen && !cardActions.contains { !$0.isQuiet } && cardState != .working
+    }
+
+    /// One line in the day plan's list (docs/design/plan.md): a task that
+    /// isn't on screen, isn't amber or red (its dot), asks nothing, isn't
+    /// going in circles or quiet, and has nothing under its line.
+    func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
+        guard isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
+              !featureDot(summary).wantsAttention, cardActions(summary).isEmpty
+        else { return false }
+        if case .missionQuestion = summary.status.action { return false }
+        return true
+    }
+
+    /// Not on screen, and no wait, failure, blocker or clean-up.
+    private var isQuietOffScreen: Bool {
+        !isActive && mergedCleanup == nil && blockerText == nil && ![.waiting, .error].contains(cardState)
     }
 
     /// The block under a row's status, top to bottom; empty hides it.
@@ -202,13 +217,15 @@ extension WorkspaceInfo {
     /// Every column at its prompt, asking nothing (`ColumnInfo.isAtRest`).
     var agentsRest: Bool { columns.allSatisfy(\.isAtRest) }
 
-    var cardActions: [SidebarCardAction] {
+    var cardActions: [SidebarCardAction] { cardActions(rowSummary) }
+
+    /// `cardActions`, its row's `summary` already read.
+    func cardActions(_ summary: SidebarRowSummary) -> [SidebarCardAction] {
         var actions: [SidebarCardAction] = []
         if let cloud, let action = cloud.action {
             actions.append(.cloud(SidebarCloudOffer(workspaceID: id, action: action, place: "on " + cloud.place)))
         }
         let names = columns.map(SidebarRenderer.columnName)
-        let summary = rowSummary
         // The Lead's row has no status line: its question gets a line here.
         let questionShown: Int? = switch summary.status.action {
         case _ where isLead: nil

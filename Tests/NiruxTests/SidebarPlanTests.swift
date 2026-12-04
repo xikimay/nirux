@@ -2,11 +2,14 @@ import AppKit
 import XCTest
 @testable import Nirux
 
-/// The day plan in the sidebar (SidebarView+Plan): a feature lists its tasks and lines, folds, and leaves the rest
-/// of the list as it was.
+/// The day plan in the sidebar (SidebarView+Plan): one list, the tasks in no feature first, one feature open, and
+/// without the plan the list as it was.
 @MainActor
 final class SidebarPlanTests: XCTestCase {
-    private func row(_ id: String, index: Int, lead: Bool = false, asks: Bool = false, parent: String? = nil, next: String? = nil, pr: PRInfo? = nil) -> WorkspaceInfo {
+    private func row(
+        _ id: String, index: Int, lead: Bool = false, asks: Bool = false, active: Bool = false, parent: String? = nil, next: String? = nil,
+        pr: PRInfo? = nil, column agent: ColumnInfo? = nil
+    ) -> WorkspaceInfo {
         let column = ColumnInfo(
             index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
             terminalTitle: nil, agentStatus: asks ? .needsAttention : .idle, isEditor: false, editorFileName: nil,
@@ -14,7 +17,7 @@ final class SidebarPlanTests: XCTestCase {
         )
         var info = WorkspaceInfo(
             id: id, index: index, title: id.capitalized, profileID: WorkspaceProfile.defaultID, isInactive: false,
-            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: false, columns: [column],
+            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: active, columns: [agent ?? column],
             prInfo: pr, diffStats: nil, purpose: nil, nextStep: next, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isLead = lead
@@ -83,6 +86,8 @@ final class SidebarPlanTests: XCTestCase {
         let control = try XCTUnwrap(sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarSectionToggleView }
             .first { $0.accessibilityLabel() == header })
         XCTAssertTrue(control.accessibilityPerformPress())
+        sidebar.toggleFeature("f1")
+        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "open: the line checked yesterday left it")
         let shown = texts()
         XCTAssertLessThan(try XCTUnwrap(shown.firstIndex(of: "Reply to the printer")), try XCTUnwrap(shown.firstIndex(of: header)))
         XCTAssertLessThan(try XCTUnwrap(shown.firstIndex(of: completed)), try XCTUnwrap(shown.firstIndex(of: "Verify the PDF")))
@@ -104,24 +109,28 @@ final class SidebarPlanTests: XCTestCase {
             .map { ($0.stringValue, $0.frame.minX) }
     }
 
-    /// With the day plan on, the Plan header's "+" offers New To-Do and New Feature, and Tasks' "+" stays New Task.
-    func testThePlansPlusOffersAToDoOrAFeatureAndTasksPlusANewTask() throws {
+    /// The Tasks header's "+" is New Task at once without the day plan; with it, a menu of New Task…, New To-Do and
+    /// New Feature.
+    func testTheTasksPlusOffersATaskAToDoOrAFeatureWithThePlan() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
         var tasks = 0
         sidebar.onNewWorkspace = { tasks += 1 }
         sidebar.update(profiles: [], workspaces: rows)
-        XCTAssertNil(sidebar.planAddButton, "no Plan section without the day plan")
-        sidebar.plan = try plan()
-        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertNil(sidebar.planAddButton, "no menu without the day plan")
         XCTAssertTrue(try XCTUnwrap(sidebar.newTaskButton).accessibilityPerformPress())
         XCTAssertEqual(tasks, 1, "New Task at once")
+        sidebar.plan = try plan()
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertNil(sidebar.newTaskButton, "one header")
         XCTAssertTrue(sidebar.hitAreas.contains { if case .planAdd = $0.region { true } else { false } })
         let menu = sidebar.addToPlanMenu()
-        XCTAssertEqual(menu.items.map(\.title), ["New To-Do", "New Feature"])
-        menu.performActionForItem(at: 1)
-        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        XCTAssertEqual(menu.items.map(\.title), ["New Task…", "New To-Do", "New Feature"])
         menu.performActionForItem(at: 0)
+        XCTAssertEqual(tasks, 2)
+        menu.performActionForItem(at: 2)
+        XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .feature))
+        menu.performActionForItem(at: 1)
         XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo))
     }
 
@@ -383,11 +392,10 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(checked.last, "u1")
         XCTAssertTrue(steps.hitAreas.contains { if case .planCheck("u1") = $0.region { true } else { false } })
 
-        sidebar.toggleFeature("f1")
-        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"), "nothing on screen")
         XCTAssertTrue(try XCTUnwrap(sidebar.featurePlusViews["f1"]).accessibilityPerformPress())
         XCTAssertEqual(sidebar.planComposer, SidebarView.PlanComposer(kind: .toDo, featureID: "f1"))
-        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "unfolded to write in it")
+        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "opened to write in it")
     }
 
     /// A to-do, a Lead line, a planned session and their steps take a right-click, as a feature's row does: Make It a
@@ -454,13 +462,15 @@ final class SidebarPlanTests: XCTestCase {
     }
 
     /// A dragged line can go first or after any block of a feature or of the plan's own lines, a feature among the
-    /// plan's own lines only, a task there too or among the tasks; where it already is isn't offered.
+    /// plan's own lines only, a task there too or among the tasks, which take it where they meet the plan; where it
+    /// already is isn't offered.
     func testADraggedLineFeatureOrTaskIsOfferedEveryOtherPlace() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         let plan = try plan()
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
+        sidebar.toggleFeature("f1")
         let measured = { (item: SidebarPlanDrag.Item) in
             SidebarPlanDrop.drops(
                 for: item, plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows, tasksTop: sidebar.tasksTop,
@@ -472,17 +482,17 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "feature(\"f1\") first"], "a Lead line goes under the Lead's row or in a feature")
         XCTAssertEqual(places(.line("f1")), ["top t1"], "a feature goes among the plan's own lines")
         XCTAssertEqual(places(.task(workspaceID: "checkout")), [
-            "top first", "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
+            "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
         ])
         XCTAssertEqual(places(.task(workspaceID: "export")), [
-            "top first", "top f1", "top t1", "feature(\"f1\") l1", "tasks first", "tasks checkout", "tasks last"
+            "top f1", "top t1", "feature(\"f1\") l1", "tasks first", "tasks checkout", "tasks last"
         ])
         let drops = measured(.task(workspaceID: "checkout")).drops
         XCTAssertEqual(drops.map(\.y), drops.map(\.y).sorted(by: >), "top down")
         let inFeature = try XCTUnwrap(drops.first { $0.place == .feature("f1") })
         XCTAssertGreaterThan(inFeature.x, SidebarExpandedMetrics.workspaceInsetX, "in a feature: indented")
         let tasks = try XCTUnwrap(drops.first { $0.place == .tasks })
-        XCTAssertLessThan(tasks.y, try XCTUnwrap(drops.first { $0.place == .top && $0.after == "t1" }).y, "under the plan")
+        XCTAssertGreaterThan(tasks.y, try XCTUnwrap(drops.first { $0.place == .top && $0.after == "t1" }).y, "above the plan")
         let feature = sidebar.builtPlanRows.prefix(4).map(\.frame).reduce(NSRect.null) { $0.union($1) }
         XCTAssertEqual(measured(.line("f1")).frame, feature, "a feature drags with its lines and tasks")
     }
@@ -544,6 +554,15 @@ final class SidebarPlanTests: XCTestCase {
                 in: plan, leadRow: true, underLead: sidebar.builtLeadLines
             ).drops
         }
+        // Into a folded feature: one place, its end, and it opens to show the line.
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        let intoFolded = drops(.line("t1")).filter { $0.place == .feature("f1") }
+        XCTAssertEqual(intoFolded.map(\.after), [plan.line("f1")?.children.last?.id])
+        try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: try XCTUnwrap(intoFolded.first).y)
+        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
+        XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "opened")
+        moves = []
+
         let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
         try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: afterRenders.y)
         XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
@@ -644,9 +663,9 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(sidebar.taskPosition("checkout", after: "last"), 2)
     }
 
-    /// A folded feature counts what waits for the user at any depth: a sub-task asking, an agent stopped at the
-    /// user's step in a session under a to-do. Without a Lead row, the Lead's lines keep their place in the plan.
-    func testAFoldedFeatureCountsWhatWaitsAtAnyDepthAndLeadLinesStayWithoutALead() throws {
+    /// A folded feature has a dot for each line at any depth: a sub-task asking, an agent stopped at the user's step in
+    /// a session under a to-do. Without a Lead row, the Lead's lines keep their place in the plan.
+    func testAFoldedFeatureDotsEveryLineAndLeadLinesStayWithoutALead() throws {
         var plan = try plan()
         try plan.add(Plan.Line(id: "t2", kind: .todo, title: "Pick the paper", by: .user, at: 1), to: .under("f1"))
         try plan.add(Plan.Line(id: "s2", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("t2"))
@@ -656,18 +675,23 @@ final class SidebarPlanTests: XCTestCase {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
         sidebar.plan = plan
-        sidebar.update(profiles: [], workspaces: waiting)
+        sidebar.update(profiles: [], workspaces: waiting.map { info in
+            var info = info
+            info.planSteps = SidebarView.steps(in: plan)[info.id] ?? []
+            return info
+        })
+        let dots = try XCTUnwrap(sidebar.contentDocumentView.subviews.lazy.compactMap { $0 as? SidebarFeatureDots }.first)
+        // Export and its sub-task asking, the Lead's line, the to-do, Last's agent at the user's step.
+        XCTAssertEqual(dots.dots, [.forUser, .forUser, .open, .open, .forUser])
+        sidebar.toggleFeature("f1")
         let open = labels(sidebar)
         XCTAssertTrue(open.contains { $0.text == "Run the noon train" }, "the Lead's line, with no Lead row")
         let x = { (text: String) in open.first { $0.text == text }?.x ?? 0 }
         XCTAssertEqual(x("Last") - x("Checkout"), SidebarExpandedMetrics.nestIndent, "the session under the to-do lists in its feature")
-        sidebar.toggleFeature("f1")
-        // Export and its sub-task asking, Last's agent at the user's step, the to-do.
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("4 for you"))
     }
 
-    /// A feature's ring counts as done a checked line and a task whose pull request merged or that closed; an archived
-    /// task that didn't merge isn't done, so archiving the merged ones never takes the ring back.
+    /// A feature's ring counts its dots: done, a checked line and a task whose pull request merged or that closed; an
+    /// archived task that didn't merge isn't done, so archiving the merged ones never takes the ring back.
     func testAFeaturesRingCountsMergedAndClosedTasksAsDone() throws {
         var plan = Plan()
         try plan.add(Plan.Line(id: "f", kind: .feature, title: "Export", by: .user, at: 1), to: .top)
@@ -677,23 +701,58 @@ final class SidebarPlanTests: XCTestCase {
         try plan.add(Plan.Line(id: "d", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f"))
         try plan.add(Plan.Line(id: "e", kind: .session, title: "Gone", by: .lead, at: 1, workspaceID: "gone"), to: .under("f"))
         try plan.check("a", by: .user, at: 2)
-        let feature = try XCTUnwrap(plan.line("f"))
         let merged = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
                             url: "u", additions: nil, deletions: nil, changedFiles: nil)
-        let tasks = ["checkout": row("checkout", index: 1, pr: merged), "last": row("last", index: 4)]
-        XCTAssertTrue(SidebarView.featureProgress(feature, tasks: tasks) == (3, 5), "the to-do, the merged task, the closed one")
-        var archived = tasks
-        archived["last"] = WorkspaceInfo(
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.featureFold = .init(open: "f", onScreen: nil)
+        sidebar.update(profiles: [], workspaces: [row("checkout", index: 1, pr: merged), row("last", index: 4)])
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("3/5"), "the to-do, the merged task, the closed one")
+        let archived = WorkspaceInfo(
             id: "last", index: 4, title: "Last", profileID: WorkspaceProfile.defaultID, isInactive: true, columnCount: 0, focusedColumn: 0,
             gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil,
             blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
-        XCTAssertTrue(SidebarView.featureProgress(feature, tasks: archived) == (3, 5), "archived without a merge: not done")
-        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.update(profiles: [], workspaces: [row("checkout", index: 1, pr: merged), archived])
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("3/5"), "archived without a merge: not done")
+    }
+
+    /// A task's dot: amber or red as its row says, amber too while it asks the user, violet once its pull request merged
+    /// whatever its row says first, else its mark's colour.
+    func testATasksDot() throws {
+        let merged = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "u", additions: nil, deletions: nil, changedFiles: nil)
+        let finished = SidebarRowSummary(mark: .finished, status: SidebarStatusLine(text: "Merged", tone: .neutral), trailing: nil)
+        let failed = SidebarRowSummary(mark: .idle, status: SidebarStatusLine(text: "Conflict", tone: .error), trailing: nil)
+        XCTAssertEqual(row("a", index: 1, pr: merged).featureDot(finished), .done, "merged, its turn ended since")
+        XCTAssertEqual(row("a", index: 1).featureDot(finished), .resting)
+        XCTAssertEqual(row("a", index: 1, asks: true).featureDot(finished), .forUser, "it asks the user")
+        XCTAssertEqual(row("a", index: 1, pr: merged).featureDot(failed), .failed)
+    }
+
+    /// A folded feature keeps listing a task whose dot is amber or red, whatever made it so: a follow-up that handed it
+    /// back to the user, a pull request whose checks failed.
+    func testAFoldedFeatureKeepsItsAmberAndRedRows() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "s7", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f1"))
+        try plan.add(Plan.Line(id: "s8", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f1"))
+        let failed = PRInfo(number: 9, state: .open, isDraft: false, ciStatus: "FAILURE", checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "u", additions: nil, deletions: nil, changedFiles: nil)
+        var infos = rows
+        infos[1].followUp = .stopped("checks keep failing")
+        infos[4] = row("last", index: 4, pr: failed)
+        XCTAssertFalse(infos[1].asksUser || infos[4].asksUser, "neither asks the user")
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         sidebar.plan = plan
-        sidebar.update(profiles: [], workspaces: [row("checkout", index: 1, pr: merged), archived["last"]!])
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("3/5"), "archived tasks count too")
+        sidebar.update(profiles: [], workspaces: infos)
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        let texts = labels(sidebar).map(\.text)
+        XCTAssertTrue(texts.contains("Checkout") && texts.contains("Last"), "\(texts)")
+        XCTAssertFalse(texts.contains("Check the renders"), "the rest stays folded")
+        let dots = sidebar.contentDocumentView.subviews.compactMap { ($0 as? SidebarFeatureDots)?.dots }
+        XCTAssertEqual(dots, [[.forUser, .resting, .open, .forUser, .failed]])
     }
 
     /// Any count of steps fits the bar: the gap narrows, then goes.
@@ -706,8 +765,8 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertLessThanOrEqual(last.x + last.width, SidebarSegmentBar.maxWidth + 0.001)
     }
 
-    /// A planned session's row says what it waits for while that line is unchecked, then Start, which hands the
-    /// shell its id.
+    /// A planned session is a line, its title and Start, which hands the shell its id; VoiceOver says what it waits for
+    /// while that line is unchecked.
     func testAPlannedSessionSaysWhatItWaitsForThenStarts() throws {
         var plan = Plan()
         try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Choose the offers", by: .user, at: 1), to: .top)
@@ -718,12 +777,13 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.onStartTaskFromLine = { started.append($0) }
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("After “Choose the offers” · "))
+        let spoken = { sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() } }
+        XCTAssertTrue(spoken().contains("Pricing page, After “Choose the offers”"))
         try plan.check("t1", by: .user, at: 2)
         sidebar.plan = plan
         sidebar.update(profiles: [], workspaces: rows)
-        let texts = labels(sidebar).map(\.text)
-        XCTAssertTrue(texts.contains("Planned · ") && texts.contains("Start"), "\(texts)")
+        XCTAssertFalse(spoken().contains { $0.hasPrefix("Pricing page, After") }, "nothing to wait for")
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("Start"))
         let start = try XCTUnwrap(sidebar.contentDocumentView.subviews.first { $0.accessibilityLabel() == "Start “Pricing page”" })
         XCTAssertTrue(start.accessibilityPerformPress())
         XCTAssertEqual(started, ["p1"])
@@ -746,6 +806,71 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertTrue(labels(sidebar).map(\.text).contains("Close the old tasks"))
     }
 
+    /// One feature is open: the on-screen task's, or the one the user opened or folded while that task was on screen;
+    /// another task on screen gives the list back to its own feature. A folded one has a dot for each line.
+    func testOneFeatureIsOpenTheOnScreenTasksOrTheUsersPick() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "f2", kind: .feature, title: "Cart", by: .user, at: 1), to: .top)
+        try plan.add(Plan.Line(id: "s2", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f2"))
+        try plan.add(Plan.Line(id: "s3", kind: .session, title: "Fonts", by: .lead, at: 1, workspaceID: "fonts"), to: .under("s1"))
+        try plan.check("s2", by: .user, at: 2)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        func show(onScreen: String?) {
+            sidebar.update(profiles: [], workspaces: [
+                row("lead", index: 0, lead: true), row("checkout", index: 1, active: onScreen == "checkout"),
+                row("export", index: 2, asks: true), row("fonts", index: 3, active: onScreen == "fonts", parent: "Export"),
+                row("last", index: 4, active: onScreen == "last")
+            ])
+        }
+        func dots() -> [[SidebarFeatureDot]] { sidebar.contentDocumentView.subviews.compactMap { ($0 as? SidebarFeatureDots)?.dots } }
+        show(onScreen: nil)
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1", "f2"], "nothing on screen")
+        XCTAssertEqual(dots(), [[.forUser, .resting, .open], [.done]], "a task's sub-tasks have their dots, once; a checked line is done")
+        show(onScreen: "fonts")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f2"], "a sub-task on screen opens its parent's feature")
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("0/3"), "its ring counts the dots: the sub-task's, not its own line")
+        XCTAssertEqual(dots().count, 1)
+        sidebar.toggleFeature("f2")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "one open at a time")
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("Fonts"), "the task on screen stays under its folded feature")
+        show(onScreen: "fonts")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "the pick lasts while the same task is on screen")
+        show(onScreen: "checkout")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "its own feature")
+        show(onScreen: "fonts")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f2"], "the pick went with the task on screen then")
+        show(onScreen: "checkout")
+        sidebar.toggleFeature("f2")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1", "f2"], "folded by the user")
+        show(onScreen: "last")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f1", "f2"], "a task in no feature")
+
+        show(onScreen: "fonts")
+        sidebar.toggleFeature("f2")
+        try plan.remove("f2", by: .user)
+        sidebar.plan = plan
+        show(onScreen: "fonts")
+        XCTAssertEqual(sidebar.openFeatureID, "f1", "the picked feature is gone: the task's own opens")
+    }
+
+    /// A turn's end on a row hidden under a folded feature draws no check; in view, it does.
+    func testATurnEndUnderAFoldDrawsNoCheck() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "s7", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f1"))
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
+        sidebar.noteTurnEnded(workspaceIDs: ["checkout"])
+        XCTAssertNil(sidebar.turnEndNotedAt["checkout"], "hidden under the fold")
+        sidebar.toggleFeature("f1")
+        sidebar.noteTurnEnded(workspaceIDs: ["checkout"])
+        XCTAssertNotNil(sidebar.turnEndNotedAt["checkout"], "in view")
+    }
+
     func testAFeatureListsItsTasksAndLinesAndFolds() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
         sidebar.isExpanded = true
@@ -755,9 +880,15 @@ final class SidebarPlanTests: XCTestCase {
 
         sidebar.plan = try plan()
         sidebar.update(profiles: [], workspaces: rows)
+        let folded = labels(sidebar).map(\.text)
+        XCTAssertFalse(folded.contains("Check the renders"), "nothing on screen: folded")
+        XCTAssertTrue(folded.contains("Export") && folded.contains("Fonts"), "a task asking the user stays, with its sub-task")
+
+        sidebar.toggleFeature("f1")
         let shown = labels(sidebar)
-        let order = ["Lead", "Run the noon train", "Plan", "Export PDF", "Export", "Check the renders", "Reply to the printer", "Tasks", "Checkout", "Last"]
-        XCTAssertEqual(shown.map(\.text).filter(order.contains), order)
+        let order = ["Lead", "Run the noon train", "Tasks", "Checkout", "Last", "Export PDF", "Export", "Check the renders", "Reply to the printer"]
+        XCTAssertEqual(shown.map(\.text).filter(order.contains), order, "one list: the tasks in no feature first")
+        XCTAssertFalse(shown.contains { $0.text == "Plan" })
         let x = { (text: String) in shown.first { $0.text == text }?.x ?? 0 }
         XCTAssertEqual(x("Export") - x("Checkout"), SidebarExpandedMetrics.nestIndent, "the feature's task sits under it")
         XCTAssertEqual(x("Fonts") - x("Checkout"), SidebarExpandedMetrics.nestIndent * 2, "and its sub-task under that")
@@ -766,16 +897,86 @@ final class SidebarPlanTests: XCTestCase {
         // Checkout dropped below Last, the last of the tasks that drag, lands below it in the store too: past Export.
         XCTAssertEqual(sidebar.storePosition(1, draggedID: "checkout"), 2)
 
-        sidebar.toggleFeature("f1")
-        let folded = labels(sidebar).map(\.text)
-        XCTAssertFalse(folded.contains("Check the renders"))
-        XCTAssertTrue(folded.contains("Export") && folded.contains("Fonts"), "a task asking the user stays, with its sub-task")
-        XCTAssertTrue(folded.contains("1 for you"), "its task waits for the user")
-        XCTAssertTrue(folded.contains("Checkout"))
-
         sidebar.plan = nil
         sidebar.update(profiles: [], workspaces: rows)
         XCTAssertEqual(labels(sidebar).map(\.text), before)
+    }
+
+    /// In the plan's list, a task's row is one line, its sub-tasks' too, with its steps' bar in the time's place; it
+    /// opens on screen, once it says something in amber, or with something under its line. A planned session is a line
+    /// as tall: VoiceOver still says what it waits for.
+    func testThePlansTasksAndPlannedSessionsTakeOneLine() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "s2", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f1"))
+        try plan.add(Plan.Line(id: "a", kind: .step, title: "Reproduce", by: .agent, at: 1), to: .under("s2"))
+        try plan.add(Plan.Line(id: "b", kind: .step, title: "Check the render", by: .agent, at: 1, isForUser: true), to: .under("s2"))
+        try plan.add(Plan.Line(id: "p", kind: .session, title: "Pricing page", by: .lead, at: 1, after: "l1"), to: .under("f1"))
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        func show(_ infos: [WorkspaceInfo]) {
+            sidebar.plan = plan
+            sidebar.featureFold = .init(open: "f1", onScreen: nil)
+            sidebar.update(profiles: [], workspaces: infos.map { info in
+                var info = info
+                info.planSteps = SidebarView.steps(in: plan)[info.id] ?? []
+                return info
+            })
+        }
+        func frame(_ id: String) -> NSRect? {
+            (sidebar.builtPlanRows + sidebar.builtTaskRows).first { built in
+                if case .workspace(let info) = built.row { info.id == id } else { false }
+            }?.frame
+        }
+        func height(_ id: String) -> CGFloat? { frame(id)?.height }
+        let oneLine = SidebarExpandedMetrics.compactRowHeight
+        show(rows)
+        XCTAssertEqual(height("fonts"), oneLine, "a feature's sub-task")
+        XCTAssertEqual(height("last"), oneLine, "a feature's task at its agent's step")
+        let last = try XCTUnwrap(frame("last"))
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar && last.contains($0.frame) }, "with its steps' bar")
+        let spoken = sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(spoken.contains("Last, Next · Reproduce"), "its title says its line")
+        XCTAssertGreaterThan(try XCTUnwrap(height("export")), oneLine, "asking the user")
+        XCTAssertEqual(height("checkout"), oneLine, "a task in no feature")
+        let planned = try XCTUnwrap(sidebar.builtPlanRows.lazy.compactMap { built -> (row: SidebarPlanRowRenderer.Row, height: CGFloat)? in
+            if case .plan(let row) = built.row, case .planned = row { (row, built.frame.height) } else { nil }
+        }.first)
+        XCTAssertEqual(planned.height, oneLine, "as tall as the task it becomes")
+        XCTAssertEqual(SidebarPlanRowRenderer.height(of: planned.row), planned.height, "the list counts it as built")
+        XCTAssertFalse(labels(sidebar).map(\.text).contains("After “Check the renders” · "))
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Pricing page, After “Check the renders”" })
+
+        var handedBack = rows
+        handedBack[4].followUp = .stopped("checks keep failing")
+        show(handedBack)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "its follow-up hands it to the user")
+        var offered = rows
+        offered[4].frontPill = "Unsaved draft"
+        show(offered)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "something under its line")
+        func agent(_ status: AgentStatus) -> ColumnInfo {
+            ColumnInfo(
+                index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
+                terminalTitle: nil, agentStatus: status, isEditor: false, editorFileName: nil
+            )
+        }
+        var (quiet, circling, asking) = (agent(.working), agent(.working), agent(.idle))
+        quiet.quietFor = "20m"
+        circling.circling = .hung(count: 3)
+        asking.missionQuestion = SidebarMissionQuestion(questionID: "q", parentTitle: "Lead", text: "Which date?", handOff: nil)
+        for (column, why) in [(quiet, "gone quiet"), (circling, "maybe going in circles"), (asking, "asking the agent that started it")] {
+            var infos = rows
+            infos[4] = row("last", index: 4, column: column)
+            show(infos)
+            XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, why)
+        }
+        try plan.check("a", by: .agent, at: 2)
+        show(rows)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "stopped at the user's step")
+        var selected = rows
+        selected[3] = row("fonts", index: 3, active: true, parent: "Export")
+        show(selected)
+        XCTAssertGreaterThan(try XCTUnwrap(height("fonts")), oneLine, "on screen")
     }
 
     /// A task's steps: an unselected row says its current step, a step for the user turns it amber, and the selected
@@ -839,7 +1040,7 @@ final class SidebarPlanTests: XCTestCase {
             }
         }
         sidebar.update(profiles: [], workspaces: withSteps(rows))
-        XCTAssertTrue(labels(sidebar).map(\.text).contains("Next · Fix the height"))
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Checkout, Next · Fix the height" })
         XCTAssertFalse(labels(sidebar).map(\.text).contains("✓ 1 done"), "only the selected row lists its steps")
         var selected = rows
         selected[1] = WorkspaceInfo(

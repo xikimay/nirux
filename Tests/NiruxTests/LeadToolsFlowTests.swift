@@ -1060,7 +1060,7 @@ final class LeadToolsFlowTests: XCTestCase {
             }
             @MainActor func prerequisite() throws -> SidebarSectionToggleView {
                 let views = sidebar.contentDocumentView.subviews
-                XCTAssertTrue(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "After “Approve ink” · " })
+                XCTAssertTrue(views.contains { $0.accessibilityLabel() == "Print proofs, After “Approve ink”" })
                 XCTAssertNil(store.load().plan.line("print")?.workspaceID)
                 return try XCTUnwrap(views.compactMap { $0 as? SidebarSectionToggleView }.first { $0.accessibilityLabel() == "Check “Approve ink”" })
             }
