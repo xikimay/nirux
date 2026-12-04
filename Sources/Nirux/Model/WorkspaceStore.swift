@@ -261,6 +261,8 @@ final class WorkspaceStore {
         guard workspaces.indices.contains(index), !workspaces[index].isLead, !workspaces[index].isInactive,
               workspaces[index].isResident != isResident else { return false }
         workspaces[index].isResident = isResident
+        // A task let go has no wake: nothing would show or take it.
+        if !isResident { workspaces[index].wake = nil }
         keepTreeOrder(in: workspaces[index].profileID)
         return true
     }

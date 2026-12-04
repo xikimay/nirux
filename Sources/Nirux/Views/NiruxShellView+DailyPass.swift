@@ -207,13 +207,17 @@ extension NiruxShellView {
     typealias DailyPassQuietCheck = @MainActor (ColumnState) -> Bool
     typealias DailyPassSend = @MainActor (ColumnState, String) -> Void
 
-    /// Once a minute on the app's shell; the user's absence counts from
-    /// the Mac's last wake, its screens' wake or their unlock at the
-    /// earliest: one of them may mean the user is back, in another app.
+    /// Once a minute on the app's shell, with the kept agents' wakes; the
+    /// user's absence counts from the Mac's last wake, its screens' wake or
+    /// their unlock at the earliest: one of them may mean the user is back,
+    /// in another app.
     func startDailyPassWatch() {
         guard dailyPassTimer == nil else { return }
         dailyPassTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkDailyPasses() }
+            Task { @MainActor in
+                self?.checkDailyPasses()
+                self?.checkAgentWakes()
+            }
         }
         let system = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()

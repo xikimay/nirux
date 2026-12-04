@@ -79,8 +79,10 @@ enum NiruxMCPServer {
     static func instructions(for context: Context) -> String {
         if context.isLead { return leadInstructions + "\n\n" + instructions }
         guard context.isWorkspaceAgent else { return instructions + "\n\n" + skillInstructions }
-        guard context.hasTeam else { return instructions }
-        return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "")
+        // A kept task's role, team on or off.
+        let resident = context.isResident ? "\n\n" + ResidentTools.instructions : ""
+        guard context.hasTeam else { return instructions + resident }
+        return instructions + "\n\n" + taskInstructions + (context.tasksManageSpaces ? "\n\n" + taskSpaceInstructions : "") + resident
     }
 
     /// `--mcp-config=<this server>` and `--allowedTools=<its tools>` for
@@ -124,7 +126,7 @@ enum NiruxMCPServer {
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
     /// any other Nirux workspace, and the app checks each call.
-    static let toolNames = localToolNames + LeadTools.names + PlanTools.names
+    static let toolNames = localToolNames + LeadTools.names + PlanTools.names + [ResidentTools.wakeMe]
 
     /// Who runs the server, and where.
     struct Context: Sendable {
@@ -155,6 +157,13 @@ enum NiruxMCPServer {
         /// The space its workspace is in (`Persistence.spaceID`).
         var workspaceSpaceID: String? { Persistence.spaceID(environment: environment, stateDirectory: stateDirectory) }
 
+        /// Its workspace is a task kept as an agent at the last save: it
+        /// lists wake_me, its team on or off.
+        var isResident: Bool {
+            guard !isLead, isWorkspaceAgent, let workspaceID = nonEmpty("NIRUX_WORKSPACE_ID") else { return false }
+            return Persistence.savedWorkspace(workspaceID, stateDirectory: stateDirectory)?.isResident ?? false
+        }
+
         /// A task's agent whose space lets its tasks manage spaces, for the
         /// tools it lists and learns about.
         var tasksManageSpaces: Bool {
@@ -182,14 +191,16 @@ enum NiruxMCPServer {
         /// that start new work while its space's team is off.
         var appToolNames: [String] {
             if isLead { return LeadTools.names + PlanTools.leadNames }
-            return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames : []
+            return isWorkspaceAgent ? TaskTools.callableNames + PlanTools.taskNames + [ResidentTools.wakeMe] : []
         }
 
         /// Their definitions, for `tools/list`.
         var appToolDefinitions: [[String: Any]] {
             if isLead { return LeadTools.definitions + (plansTheDay ? PlanTools.leadDefinitions : []) }
-            guard isWorkspaceAgent, hasTeam else { return [] }
-            return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : [])
+            guard isWorkspaceAgent else { return [] }
+            let resident = isResident ? [ResidentTools.definition] : []
+            guard hasTeam else { return resident }
+            return TaskTools.definitions(managingSpaces: tasksManageSpaces) + (plansTheDay ? PlanTools.taskDefinitions : []) + resident
         }
         /// Tests shorten the Lead's calls' wait for the app.
         var leadTimeout: TimeInterval?
@@ -221,6 +232,8 @@ enum NiruxMCPServer {
     static func run(context: Context = .current()) -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         let output = ServerOutput()
+        let residence = context.isWorkspaceAgent && !context.isLead ? watchResidence(context, output: output) : nil
+        defer { residence?.cancel() }
         // An app tool's call can wait minutes for the app: it answers on its
         // own, so pings and other calls are read and answered meanwhile.
         let slowCalls = DispatchQueue(label: "nirux.mcp.lead-calls", attributes: .concurrent)
@@ -263,7 +276,7 @@ enum NiruxMCPServer {
             let version = asked.flatMap { protocolVersions.contains($0) ? $0 : nil } ?? protocolVersions[0]
             return response(id: id, result: [
                 "protocolVersion": version,
-                "capabilities": ["tools": ["listChanged": false]],
+                "capabilities": ["tools": ["listChanged": true]],
                 "serverInfo": [
                     "name": serverName, "title": "Nirux",
                     "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -301,8 +314,10 @@ enum NiruxMCPServer {
     /// A Lead's or a task's tool: checked here, then sent to the running
     /// app, which acts and answers (see LeadChannel).
     static func callAppTool(_ name: String, arguments: [String: Any], context: Context) -> ToolResult {
-        // An agent started while the team was on still lists them.
-        if !context.isLead, !context.hasTeam, !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
+        // An agent started while the team was on still lists them. A kept
+        // task's wake doesn't need the team.
+        if !context.isLead, name != ResidentTools.wakeMe, !context.hasTeam,
+           !TaskTools.followUpNames.contains(name) || LeadTools.isSpaceCall(name, arguments) {
             return ToolResult(text: teamOffAnswer(name), isError: true)
         }
         if let problem = LeadTools.problem(tool: name, arguments: arguments, subtask: !context.isLead) {
@@ -335,6 +350,23 @@ enum NiruxMCPServer {
                 isError: true
             )
         }
+    }
+
+    /// A task's agent hears when the user keeps the task as an agent or
+    /// lets it go while it runs: wake_me comes or goes from its tools, which
+    /// Claude Code lists again at its next turn. The state folder's entries
+    /// change as state.json is saved; nothing runs in between.
+    private static func watchResidence(_ context: Context, output: ServerOutput) -> DispatchSourceFileSystemObject? {
+        let descriptor = open(context.stateDirectory.path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        output.noteResidence(context.isResident)
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: descriptor, eventMask: .write, queue: DispatchQueue(label: "nirux.mcp.residence")
+        )
+        source.setEventHandler { output.noteResidence(context.isResident) }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        return source
     }
 
     static func teamOffAnswer(_ tool: String) -> String {
@@ -516,6 +548,19 @@ enum HistorySearchUsage {
 private final class ServerOutput: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
+    /// Whether its task was kept as an agent when last read.
+    private var resident: Bool?
+
+    /// Its task kept or let go since the last reading: Claude Code is told
+    /// to list the tools again.
+    func noteResidence(_ isResident: Bool) {
+        lock.lock()
+        let changed = resident.map { $0 != isResident } ?? false
+        resident = isResident
+        lock.unlock()
+        guard changed else { return }
+        write(try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/tools/list_changed"]))
+    }
 
     var isClosed: Bool {
         lock.lock()

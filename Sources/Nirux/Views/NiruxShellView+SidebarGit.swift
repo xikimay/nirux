@@ -520,10 +520,13 @@ extension NiruxShellView {
         updateSidebar(snapshot: snapshot)
         if changed { saveState(snapshot: snapshot) }
         // After this drain: a turn that ended may have freed a Mission
-        // agent's prompt for a message waiting to be typed.
+        // agent's prompt for a message waiting to be typed, or a wake.
         // Codex's turn end too: it may prove the thread its OSC `done` came before.
         if events.contains(where: { $0.event.kind.statusSource == .hooks && [.stop, .stopFailure, .turnComplete].contains($0.event.name) }) {
-            DispatchQueue.main.async { [weak self] in self?.typeMissionMessages() }
+            DispatchQueue.main.async { [weak self] in
+                self?.typeMissionMessages()
+                self?.checkAgentWakes()
+            }
         }
     }
 
