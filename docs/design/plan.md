@@ -141,7 +141,8 @@ can't go until the task is open.
 A press on a feature, a to-do, a Lead line, a planned session or a task's row
 drags it with what is listed under it, and a line shows where it goes: first in
 a feature or after one of its lines, or among the plan's own lines (a feature
-goes only there); a task also among the tasks in no feature. A task dropped in
+goes only there); a task also among the tasks in no feature, which take it where
+they meet the plan. A task dropped in
 the plan takes its line there (one made for it when it has none); dropped among
 the tasks in no feature, it leaves the plan and takes its place in their order, unless its line
 holds steps or lines wait for it. At a feature's end, the pointer's side of its
@@ -153,8 +154,9 @@ folds the feature.
 In the list, a task's row is one line, its sub-tasks' too: its mark, its
 title, and its time, or its steps' bar in the time's place; VoiceOver reads its
 title with its status. It opens as anywhere else while it is on screen, says
-something in amber or red, or has something under its line (a button, an
-offer, a question).
+something in amber or red, asks the agent that started it, may be going in
+circles or has gone quiet, or has something under its line (a button, an offer,
+a question).
 
 A task with steps has a bar of one segment per step (done in violet, the
 current one green while the agent works, amber when it is the user's), and its

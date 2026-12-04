@@ -10,10 +10,10 @@ enum SidebarFeatureDot: Hashable {
     init(_ mark: SidebarRowMark) {
         self = switch mark {
         case .working: .working
-        case .needsYou, .asking: .forUser
+        case .needsYou: .forUser
         case .error: .failed
         case .merged: .done
-        case .blocked, .readyToMerge, .idle, .finished, .checksRunning: .resting
+        case .asking, .blocked, .readyToMerge, .idle, .finished, .checksRunning: .resting
         }
     }
 

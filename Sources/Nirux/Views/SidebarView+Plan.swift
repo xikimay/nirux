@@ -2,10 +2,9 @@ import AppKit
 
 // MARK: - The day plan (docs/design/plan.md)
 
-/// While the space's day plan is on, the Plan section lists the plan in its own order (each feature with its lines and
-/// its tasks' rows nested under it, the to-dos, planned sessions and tasks outside any feature), then Tasks lists the
-/// tasks the plan doesn't hold, as before; the Lead's own lines go under its row. The user writes in it
-/// (SidebarView+PlanWriting).
+/// While the space's day plan is on, Tasks lists the tasks the plan doesn't hold, then the plan in its own order (each
+/// feature with its lines and its tasks' rows nested under it, the to-dos, planned sessions and tasks outside any
+/// feature); the Lead's own lines go under its row. The user writes in it (SidebarView+PlanWriting).
 extension SidebarView {
     enum PlanRow: Equatable {
         case workspace(WorkspaceInfo)
@@ -14,7 +13,7 @@ extension SidebarView {
         case composer(PlanComposer, inFeature: Bool)
     }
 
-    /// `activeInfos` as the Plan section's rows and the Tasks section's, the Lead's lines for under its row
+    /// `activeInfos` as the plan's rows and the tasks it doesn't hold, the Lead's lines for under its row
     /// (`leadRow`, else they keep their place in the plan), and the tasks the plan holds; without a plan, the rows as
     /// they always were.
     func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
@@ -68,7 +67,7 @@ extension SidebarView {
         return (rows, others, leadLines, Set(families.keys).subtracting(listing.otherTasks))
     }
 
-    /// How the plan and Tasks list `activeInfos`, and each listed task's rows: its own, then its sub-tasks'.
+    /// How the plan lists `activeInfos`, and each listed task's rows: its own, then its sub-tasks'.
     func planListing(_ plan: Plan, _ activeInfos: [WorkspaceInfo], leadLinesApart: Bool) -> (listing: Plan.Listing, families: [String: [WorkspaceInfo]]) {
         var families: [String: [WorkspaceInfo]] = [:]
         var order: [String] = []
@@ -85,11 +84,12 @@ extension SidebarView {
         return (plan.listing(tasks: order, folded: foldedFeatures, shown: shown, leadLinesApart: leadLinesApart), families)
     }
 
-    /// What a folded feature's dots say of one of its lines: its task's and sub-tasks' marks, or whether a to-do, a Lead
-    /// line or a planned session is checked. A task no longer open is done once merged or closed, as the ring counts it.
+    /// What a folded feature's dots say of one of its lines: done once checked, as the ring counts it, else its task's and
+    /// sub-tasks' marks (a sub-task's own line adds none), or a ring. A task no longer open is done once merged or closed.
     static func dots(of line: Plan.Line, families: [String: [WorkspaceInfo]], tasks: [String: WorkspaceInfo]) -> [SidebarFeatureDot] {
-        guard let id = line.workspaceID else { return [line.isChecked ? .done : .open] }
+        guard !line.isChecked, let id = line.workspaceID else { return [line.isChecked ? .done : .open] }
         if let family = families[id] { return family.map { SidebarFeatureDot($0.rowSummary.mark) } }
+        if tasks[id]?.isNested == true { return [] }
         return [tasks[id].map { $0.prInfo?.state == .merged } ?? true ? .done : .resting]
     }
 

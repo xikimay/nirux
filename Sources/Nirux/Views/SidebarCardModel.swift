@@ -194,11 +194,14 @@ extension WorkspaceInfo {
     }
 
     /// One line in the day plan's list (docs/design/plan.md): a task that
-    /// isn't on screen, says nothing in amber or red, and has nothing under
-    /// its line.
+    /// isn't on screen, says nothing in amber or red, asks nothing, isn't
+    /// going in circles or quiet, and has nothing under its line.
     var showsPlanLine: Bool {
-        guard inDayPlan, isQuietOffScreen, cardActions.isEmpty else { return false }
+        guard inDayPlan, isQuietOffScreen, cardActions.isEmpty, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }) else {
+            return false
+        }
         let summary = rowSummary
+        if case .missionQuestion = summary.status.action { return false }
         return ![.needsYou, .error].contains(summary.mark) && ![.needsYou, .error].contains(summary.status.tone)
     }
 

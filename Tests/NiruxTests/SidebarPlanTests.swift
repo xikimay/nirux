@@ -8,7 +8,7 @@ import XCTest
 final class SidebarPlanTests: XCTestCase {
     private func row(
         _ id: String, index: Int, lead: Bool = false, asks: Bool = false, active: Bool = false, parent: String? = nil, next: String? = nil,
-        pr: PRInfo? = nil
+        pr: PRInfo? = nil, column agent: ColumnInfo? = nil
     ) -> WorkspaceInfo {
         let column = ColumnInfo(
             index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
@@ -17,7 +17,7 @@ final class SidebarPlanTests: XCTestCase {
         )
         var info = WorkspaceInfo(
             id: id, index: index, title: id.capitalized, profileID: WorkspaceProfile.defaultID, isInactive: false,
-            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: active, columns: [column],
+            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: active, columns: [agent ?? column],
             prInfo: pr, diffStats: nil, purpose: nil, nextStep: next, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isLead = lead
@@ -460,7 +460,8 @@ final class SidebarPlanTests: XCTestCase {
     }
 
     /// A dragged line can go first or after any block of a feature or of the plan's own lines, a feature among the
-    /// plan's own lines only, a task there too or among the tasks; where it already is isn't offered.
+    /// plan's own lines only, a task there too or among the tasks, which take it where they meet the plan; where it
+    /// already is isn't offered.
     func testADraggedLineFeatureOrTaskIsOfferedEveryOtherPlace() throws {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
@@ -479,10 +480,10 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(places(.line("l1")), ["top t1", "top l2", "feature(\"f1\") first"], "a Lead line goes under the Lead's row or in a feature")
         XCTAssertEqual(places(.line("f1")), ["top t1"], "a feature goes among the plan's own lines")
         XCTAssertEqual(places(.task(workspaceID: "checkout")), [
-            "top first", "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
+            "top f1", "top t1", "feature(\"f1\") first", "feature(\"f1\") s1", "feature(\"f1\") l1", "tasks last"
         ])
         XCTAssertEqual(places(.task(workspaceID: "export")), [
-            "top first", "top f1", "top t1", "feature(\"f1\") l1", "tasks first", "tasks checkout", "tasks last"
+            "top f1", "top t1", "feature(\"f1\") l1", "tasks first", "tasks checkout", "tasks last"
         ])
         let drops = measured(.task(workspaceID: "checkout")).drops
         XCTAssertEqual(drops.map(\.y), drops.map(\.y).sorted(by: >), "top down")
@@ -767,6 +768,8 @@ final class SidebarPlanTests: XCTestCase {
         var plan = try plan()
         try plan.add(Plan.Line(id: "f2", kind: .feature, title: "Cart", by: .user, at: 1), to: .top)
         try plan.add(Plan.Line(id: "s2", kind: .session, title: "Checkout", by: .lead, at: 1, workspaceID: "checkout"), to: .under("f2"))
+        try plan.add(Plan.Line(id: "s3", kind: .session, title: "Fonts", by: .lead, at: 1, workspaceID: "fonts"), to: .under("s1"))
+        try plan.check("s2", by: .user, at: 2)
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         sidebar.plan = plan
@@ -780,7 +783,7 @@ final class SidebarPlanTests: XCTestCase {
         func dots() -> [[SidebarFeatureDot]] { sidebar.contentDocumentView.subviews.compactMap { ($0 as? SidebarFeatureDots)?.dots } }
         show(onScreen: nil)
         XCTAssertEqual(sidebar.foldedFeatures, ["f1", "f2"], "nothing on screen")
-        XCTAssertEqual(dots(), [[.forUser, .resting, .open], [.resting]], "a task's sub-tasks have their dots too")
+        XCTAssertEqual(dots(), [[.forUser, .resting, .open], [.done]], "a task's sub-tasks have their dots, once; a checked line is done")
         show(onScreen: "fonts")
         XCTAssertEqual(sidebar.foldedFeatures, ["f2"], "a sub-task on screen opens its parent's feature")
         XCTAssertEqual(dots().count, 1)
@@ -791,6 +794,9 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "the pick lasts while the same task is on screen")
         show(onScreen: "checkout")
         XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "its own feature")
+        show(onScreen: "fonts")
+        XCTAssertEqual(sidebar.foldedFeatures, ["f2"], "the pick went with the task on screen then")
+        show(onScreen: "checkout")
         sidebar.toggleFeature("f2")
         XCTAssertEqual(sidebar.foldedFeatures, ["f1", "f2"], "folded by the user")
         show(onScreen: "last")
@@ -880,6 +886,22 @@ final class SidebarPlanTests: XCTestCase {
         offered[4].frontPill = "Unsaved draft"
         show(offered)
         XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "something under its line")
+        func agent(_ status: AgentStatus) -> ColumnInfo {
+            ColumnInfo(
+                index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
+                terminalTitle: nil, agentStatus: status, isEditor: false, editorFileName: nil
+            )
+        }
+        var (quiet, circling, asking) = (agent(.working), agent(.working), agent(.idle))
+        quiet.quietFor = "20m"
+        circling.circling = .hung(count: 3)
+        asking.missionQuestion = SidebarMissionQuestion(questionID: "q", parentTitle: "Lead", text: "Which date?", handOff: nil)
+        for (column, why) in [(quiet, "gone quiet"), (circling, "maybe going in circles"), (asking, "asking the agent that started it")] {
+            var infos = rows
+            infos[4] = row("last", index: 4, column: column)
+            show(infos)
+            XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, why)
+        }
         try plan.check("a", by: .agent, at: 2)
         show(rows)
         XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "stopped at the user's step")

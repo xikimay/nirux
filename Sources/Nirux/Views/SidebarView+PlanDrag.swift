@@ -148,6 +148,8 @@ struct SidebarPlanDrop: Equatable {
             for (index, after) in ([nil] + placed.map(Optional.some)).enumerated() {
                 // Where it already is: right after the block before its own, or after its own.
                 if let ownIndex, index == ownIndex || index == ownIndex + 1 { continue }
+                // Where the tasks in no feature meet the plan, a task goes among them.
+                if case .task = item, place == .top, after == nil { continue }
                 drops.append(SidebarPlanDrop(place: place, after: after?.id, y: after.map { $0.frame.minY - gap } ?? first, x: x))
             }
         }

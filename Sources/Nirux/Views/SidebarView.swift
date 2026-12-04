@@ -493,6 +493,8 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        // Another task on screen gives the list back to its own feature.
+        if featureFold?.onScreen != onScreenTaskID { featureFold = nil }
         // What was typed goes into the space it was typed in, the rows now another space's.
         if spaceChanged { finishComposing() }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
