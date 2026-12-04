@@ -646,7 +646,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     /// repository, no template, no Lead or parent task waiting on it, for an
     /// agent with a read-only mode (Grok has none). It has nothing to report.
     var isReadOnly: Bool {
-        NiruxShellView.readOnlyAgents.contains(selectedAgent) && taskText == TaskSuggestion.explainProject.description
+        NiruxShellView.startsReadOnly(selectedAgent, description: taskText)
             && selectedRepository?.isFolder == false && selectedTemplate == nil && proposal == nil && subtaskParentID == nil
     }
 
@@ -949,21 +949,13 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
         // A task's agent proposed it: it reports there, as a sub-task only.
         let agentParent = subtaskParentID == nil ? nil : reportsToTaskAgent
-        var projectID = space.id
-        var newRepository: NewTask.NewRepository?
-        switch selectedElsewhere {
-        case .space(let other)?: projectID = other.id
-        case .newRepository(let anchor, let spaceName, let joining)?:
-            newRepository = NewTask.NewRepository(anchor: anchor, spaceName: spaceName, joining: joining?.id)
-        case nil: break
-        }
         var request = NewTask.Request(
             description: taskText, template: selectedTemplate, agent: selectedAgent, model: selectedModel,
-            projectID: projectID, place: place, fetchesFirst: !startsWithoutFetch,
+            projectID: space.id, place: place, fetchesFirst: !startsWithoutFetch,
             reportsTo: agentParent ?? (lead != nil && reportCheckbox.state == .on && opensInSheetSpace && !isReadOnly ? (reportsTo ?? lead) : nil),
             parentWorkspaceID: subtaskParentID
         )
-        request.newRepository = newRepository
+        request.route(to: selectedElsewhere)
         request.reportsToTask = agentParent != nil
         request.proposedByTaskAgent = reportsToTaskAgent
         // A plan line is its space's: one opened elsewhere stays planned.
@@ -1146,7 +1138,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 )
                 line.append(NSAttributedString(string: "  ·  \(start)", attributes: [.font: Theme.Font.body, .foregroundColor: color]))
                 if isReadOnly {
-                    line.append(NSAttributedString(string: "  ·  " + (selectedAgent == .codex ? "read-only sandbox" : "plan mode"), attributes: [.font: Theme.Font.body, .foregroundColor: color]))
+                    line.append(NSAttributedString(string: "  ·  " + NiruxShellView.readOnlyModeName(of: selectedAgent), attributes: [.font: Theme.Font.body, .foregroundColor: color]))
                 }
                 lineLabel.attributedStringValue = line
             }
@@ -1637,5 +1629,18 @@ private final class NewTaskContentView: NewTaskFlippedView {
         guard let project = NewTaskPanel.project(in: sender.draggingPasteboard) else { return false }
         onDropProject?(project)
         return true
+    }
+}
+
+extension NewTask.Request {
+    /// To the space of a repository picked outside the sheet's: another
+    /// space's, or the one born from a repository no space had once made.
+    mutating func route(to elsewhere: NewTaskPanel.Elsewhere?) {
+        switch elsewhere {
+        case .space(let other)?: projectID = other.id
+        case .newRepository(let anchor, let spaceName, let joining)?:
+            newRepository = NewTask.NewRepository(anchor: anchor, spaceName: spaceName, joining: joining?.id)
+        case nil: break
+        }
     }
 }

@@ -153,9 +153,17 @@ final class ResidentMotionTests: XCTestCase {
         // only.
         let lift = try XCTUnwrap(view(SidebarView.residentLiftID, in: sidebar))
         XCTAssertEqual(sidebar.convert(lift.frame, from: lift.superview), after["kept"])
-        XCTAssertEqual(lift.layer?.opacity, 0)
-        XCTAssertEqual(lift.layer?.backgroundColor?.alpha, 1, "the rows it passes don't show through")
-        let show = try XCTUnwrap(lift.layer?.animation(forKey: SidebarView.residentLiftKey) as? CAKeyframeAnimation)
+        // The card is a layer of its own: AppKit's layer keeps no radius,
+        // which would clip the card's shadow.
+        XCTAssertEqual(lift.layer?.cornerRadius, 0)
+        XCTAssertEqual(lift.layer?.masksToBounds, false)
+        let card = try XCTUnwrap(lift.layer?.sublayers?.first)
+        XCTAssertEqual(card.frame, lift.layer?.bounds)
+        XCTAssertEqual(card.cornerRadius, 8)
+        XCTAssertGreaterThan(card.shadowOpacity, 0)
+        XCTAssertEqual(card.opacity, 0)
+        XCTAssertEqual(card.backgroundColor?.alpha, 1, "the rows it passes don't show through")
+        let show = try XCTUnwrap(card.animation(forKey: SidebarView.residentLiftKey) as? CAKeyframeAnimation)
         XCTAssertEqual(show.beginTime, start)
         XCTAssertEqual((show.values?[1] as? NSNumber)?.doubleValue, 1)
         XCTAssertLessThanOrEqual(try XCTUnwrap(show.keyTimes?[1]).doubleValue * show.duration, 1.0 / 60, "opaque before it passes a row")
@@ -259,6 +267,22 @@ final class ResidentMotionTests: XCTestCase {
         stopped.animates = false
         XCTAssertTrue(stopped.expandedViews.allSatisfy { $0.layer?.animationKeys() == nil }, "motion went off in the middle")
         XCTAssertNil(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: stopped))
+
+        // On the rail too: its icons in place, the face grown.
+        let railRows = [row("lead", index: 0, lead: true)] + rows.map { row($0.id, index: $0.index + 1) }
+        let rising = sidebar(railRows, expanded: false, clock: Clock())
+        rising.update(profiles: [], workspaces: keeping("kept", in: railRows))
+        let rail = rising.iconRail
+        XCTAssertNotNil(rail.itemViews["kept"]?.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey))
+        @MainActor func railStill() -> Bool { ([rail.separator] + Array(rail.itemViews.values)).allSatisfy { $0.layer?.animationKeys() == nil } }
+        XCTAssertFalse(railStill())
+        rising.animates = false
+        XCTAssertTrue(railStill(), "motion went off in the middle")
+        XCTAssertTrue(rail.itemViews.values.allSatisfy { $0.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) == nil })
+        // And a move asked of the rail itself while it may not move.
+        let places = rail.placeFrames
+        XCTAssertTrue(rail.playMoves(from: places.mapValues { $0.offsetBy(dx: 0, dy: 40) }, lifting: "kept", grows: true, at: CACurrentMediaTime()))
+        XCTAssertTrue(railStill())
     }
 
     /// Folded, the rail plays it once: the kept icon rises to its place
@@ -290,6 +314,7 @@ final class ResidentMotionTests: XCTestCase {
         XCTAssertNotNil(icon.layer?.animation(forKey: SidebarView.residentAboveKey))
         let grow = try XCTUnwrap(icon.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) as? CASpringAnimation)
         XCTAssertEqual(grow.keyPath, "transform")
+        XCTAssertTrue(grow.isAdditive, "over AppKit's own transform of the icon's layer")
         XCTAssertEqual(try XCTUnwrap(rail.itemViews["first"]).layer.flatMap { $0.animation(forKey: SidebarView.residentMoveKey) as? CASpringAnimation }?.damping, 26)
         XCTAssertEqual((move(of: rail.separator)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(separatorWas.minY - rail.separator.frame.minY), accuracy: 0.5)
         XCTAssertNil(rail.itemViews["lead"]?.layer?.animation(forKey: SidebarView.residentMoveKey), "above it, nothing moves")

@@ -232,7 +232,8 @@ struct SidebarCardLayout {
         statusBelowStep = segmentsWidth == 0 && summary.mark == .working && SidebarWrappedText.lineCount(
             statusText, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
         ) > 1
-        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark)
+        // A kept agent's wake is read whole too: its reason ends the line.
+        statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake
             ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
         statusLineCount = isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
             statusText, width: max(1, statusBelowStep ? rowWidth : besideStep),

@@ -23,14 +23,21 @@ final class ProjectMemoryPanel: NSObject {
     static let saveTitle = "Save"
     static let cancelTitle = "Cancel"
 
-    static func placeholder(repository: String) -> String { "Filter what agents know about \(repository)…" }
-
     /// What the panel shows: where Claude Code keeps the memory, whether it
     /// uses it, and every item.
     struct Model: Sendable {
         let repository: String
         let location: ProjectMemory.Location
         let knowledge: ProjectMemory.Knowledge
+        /// A task kept as an agent, whose folder it reads (What It Knows…):
+        /// the panel names it.
+        var agent: String? = nil
+    }
+
+    static func title(of model: Model) -> String { model.agent.map { "What \($0) knows" } ?? tabs[0] }
+
+    static func placeholder(of model: Model) -> String {
+        model.agent.map { "Filter what \($0) knows…" } ?? "Filter what agents know about \(model.repository)…"
     }
 
     /// The Space Settings tab's view the list fills, and what fills it.
@@ -45,6 +52,10 @@ final class ProjectMemoryPanel: NSObject {
     private(set) var openButton: NSButton?
     private var scrollView: NSScrollView?
     private(set) var noticeRow: NSView?
+    /// The first tab's title, its underline, and the greyed tabs after it.
+    private(set) var tabTitle: NSTextField?
+    private var tabUnderline: NSView?
+    private var laterTabs: [NSTextField] = []
 
     /// What the panel asks the shell to do. A write returns whether it
     /// started; one that did ends with `update(model:selecting:)` or
@@ -132,7 +143,8 @@ final class ProjectMemoryPanel: NSObject {
         if background == nil || self.host !== host { createContent(in: host) }
         guard let searchField else { return }
         searchField.stringValue = ""
-        searchField.placeholderString = Self.placeholder(repository: model.repository)
+        searchField.placeholderString = Self.placeholder(of: model)
+        layoutTabs(title: Self.title(of: model))
         scopeControl?.selectedSegment = 0
         let notice = model.location.notice
         noticeLabel?.stringValue = notice ?? ""
@@ -274,6 +286,11 @@ final class ProjectMemoryPanel: NSObject {
 
     static func emptyText(model: Model, filtered: Bool) -> String {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
+        if let agent = model.agent {
+            return "\(agent) has no notes yet.\n\n"
+                + "A Claude Code agent notes what it learns as it works, in its folder’s memory; Codex and Antigravity keep none there. "
+                + "Every agent follows the space brief’s rules (Space Settings › Brief) and its folder’s AGENTS.md or CLAUDE.md."
+        }
         return "Agents know nothing about \(model.repository) yet.\n\n"
             + "The space brief’s rules (Space Settings › Brief) apply to every session; "
             + "Claude Code notes what it learns as its sessions work."
@@ -588,15 +605,33 @@ final class ProjectMemoryPanel: NSObject {
             return label
         }
         let current = label(Self.tabs[0], font: Theme.Font.bodyEmphasized, color: Theme.Color.textPrimary, x: Theme.Space.lg)
-        let underline = NSView(frame: NSRect(x: current.frame.minX, y: 0, width: current.frame.width, height: 2))
+        current.lineBreakMode = .byTruncatingTail
+        let underline = NSView()
         underline.wantsLayer = true
         underline.layer?.backgroundColor = Theme.Color.accent.cgColor
         row.addSubview(underline)
-        let history = label(Self.tabs[1], font: Theme.Font.body, color: Theme.Color.textDisabled, x: current.frame.maxX + Theme.Space.xl)
-        let later = label("later", font: Theme.Font.caption, color: Theme.Color.textDisabled, x: history.frame.maxX + Theme.Space.xs)
+        let history = label(Self.tabs[1], font: Theme.Font.body, color: Theme.Color.textDisabled, x: 0)
+        let later = label("later", font: Theme.Font.caption, color: Theme.Color.textDisabled, x: 0)
         for view in [history, later] { view.toolTip = "Coming later: what was said and decided in this space" }
         row.addSubview(Self.line(at: 0))
         background.addSubview(row)
+        (tabTitle, tabUnderline, laterTabs) = (current, underline, [history, later])
+        layoutTabs(title: Self.tabs[0])
+    }
+
+    /// The first tab says whose knowledge shows; the greyed tabs follow it.
+    private func layoutTabs(title: String) {
+        guard let current = tabTitle else { return }
+        current.stringValue = title
+        current.sizeToFit()
+        // A long name is cut before it pushes History off the row.
+        current.frame.size.width = min(current.frame.width, Self.panelSize.width / 2)
+        tabUnderline?.frame = NSRect(x: current.frame.minX, y: 0, width: current.frame.width, height: 2)
+        var x = current.frame.maxX + Theme.Space.xl
+        for tab in laterTabs {
+            tab.frame.origin.x = x
+            x = tab.frame.maxX + Theme.Space.xs
+        }
     }
 
     /// The field, under the tabs.

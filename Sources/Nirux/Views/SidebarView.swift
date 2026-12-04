@@ -1076,7 +1076,8 @@ final class SidebarView: NSView {
             if offersLeadPromotion?(workspaceIndex) == true {
                 menu.addClosureItem(title: NiruxShellView.promoteToLeadTitle) { act(.promoteToLead) }
             }
-            switch residentOffer?(workspaceIndex) {
+            let resident = residentOffer?(workspaceIndex)
+            switch resident {
             case .promote?:
                 menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) { act(.promoteToResident) }
             case .refused(let reason)?:
@@ -1084,13 +1085,16 @@ final class SidebarView: NSView {
                 item.isEnabled = false
                 item.toolTip = reason
             case .demote?:
-                menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
+                menu.addClosureItem(title: NiruxShellView.whatItKnowsTitle) { act(.whatItKnows) }
             case nil:
                 break
             }
             if workspace?.wake != nil {
                 menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) }
                 menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) }
+            }
+            if resident == .demote {
+                menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
             }
             if offersSubtask?(workspaceIndex) == true {
                 menu.addClosureItem(title: Self.newSubtaskTitle) { act(.newSubtask) }

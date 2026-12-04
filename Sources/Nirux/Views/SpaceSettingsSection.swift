@@ -93,6 +93,9 @@ final class SpaceSettingsSection: NSObject {
     /// The repository the Board tab shows, by section id (docs/design/spaces.md,
     /// S12); nil for the default one.
     var boardRepository: String?
+    /// The workspace whose folder the Memory tab reads (What It Knows…);
+    /// nil: the space's workspace on screen.
+    var memoryWorkspaceID: String?
     /// The Board tab was asked to read again while it was reading: it reads
     /// once that read lands, with this status by its buttons.
     var pendingBoardReload: String??
