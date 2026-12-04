@@ -11,6 +11,8 @@ extension NiruxShellView {
         let home: String
         let environment: [String: String]
         let managed: ProjectMemory.ManagedFolders
+        /// The kept agent whose folder it is (What It Knows…).
+        let agent: String?
     }
 
     /// Which item to select once a write is read back.
@@ -32,9 +34,25 @@ extension NiruxShellView {
     }
 
     /// Space Settings on its Memory tab, for the active space or the one
-    /// whose menu was used.
-    func showProjectMemory(profileID: String? = nil) {
-        showSpaceSettings(profileID: profileID ?? activeProfileID, tab: .memory)
+    /// whose menu was used; with `workspace`, on its folder (What It
+    /// Knows…), else on the space's workspace on screen.
+    func showProjectMemory(profileID: String? = nil, of workspace: WorkspaceState? = nil) {
+        let spaceID = workspace?.profileID ?? profileID ?? activeProfileID
+        if let settings = spaceSettings, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
+            settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
+            return settings.refuse("Finish what is open in Space Memory first")
+        }
+        showSpaceSettings(profileID: spaceID, tab: .memory, memoryWorkspaceID: workspace?.id)
+    }
+
+    /// An edit or a write under way in Space Memory stays (`onTabShown`):
+    /// true while one is, when Memory for `named` in `spaceID` would read
+    /// another space or folder.
+    func memoryKeepsItsFolder(in settings: SpaceSettingsSection, over spaceID: String, named: String?) -> Bool {
+        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost), panel.isBusy else { return false }
+        guard settings.spaceID == spaceID else { return true }
+        let shown = projectMemoryWorkspace(inProject: spaceID, named: settings.memoryWorkspaceID)
+        return projectMemoryWorkspace(inProject: spaceID, named: named) !== shown
     }
 
     /// Fills the Memory tab: what agents know about the repository of the
@@ -56,7 +74,8 @@ extension NiruxShellView {
             spaceID: spaceID,
             home: sideEffects.homeDirectory(),
             environment: ProcessInfo.processInfo.environment,
-            managed: sideEffects.claudeManagedSettings()
+            managed: sideEffects.claudeManagedSettings(),
+            agent: workspace.flatMap { $0.isResident ? $0.title : nil }
         )
         // A read that hangs (a stalled network volume) never blocks the
         // next request; only the latest one shows.
@@ -68,9 +87,19 @@ extension NiruxShellView {
         }
     }
 
-    /// From a project's menu: its active workspace when it is the active
-    /// project, else its first one.
+    /// The one What It Knows… named for the space's settings open, else as
+    /// below.
     func projectMemoryWorkspace(inProject profileID: String) -> WorkspaceState? {
+        projectMemoryWorkspace(inProject: profileID, named: spaceSettings.flatMap { $0.spaceID == profileID ? $0.memoryWorkspaceID : nil })
+    }
+
+    /// `named` while open and in this space; else, from a project's menu,
+    /// its active workspace when it is the active project, else its first
+    /// one.
+    private func projectMemoryWorkspace(inProject profileID: String, named: String?) -> WorkspaceState? {
+        if let named, let workspace = workspaces.first(where: { $0.id == named && $0.profileID == profileID && !$0.isClosing }) {
+            return workspace
+        }
         if let active = activeWorkspace, active.profileID == profileID, !active.isClosing { return active }
         return projectWorkspaces(of: profileID).first
     }
@@ -354,7 +383,8 @@ extension NiruxShellView {
         return ProjectMemoryPanel.Model(
             repository: URL(fileURLWithPath: location.projectRoot).lastPathComponent,
             location: location,
-            knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks)
+            knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks),
+            agent: context.agent
         )
     }
 }

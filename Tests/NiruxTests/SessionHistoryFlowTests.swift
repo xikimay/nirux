@@ -161,6 +161,81 @@ final class SessionHistoryFlowTests: XCTestCase {
         }
     }
 
+    /// A kept agent's conversations go by its name, as it is now, in ⌘P,
+    /// in Session History and in what a Resume says, with those it had in
+    /// another space before it moved here; its name finds them, and so does
+    /// each name they had. A task that isn't kept keeps its own. A space
+    /// whose only conversations are those of an agent moved into it has a
+    /// history.
+    func testAKeptAgentsConversationsGoByItsName() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Work", cwd: harness.worktree)
+            var renewal = Self.session(Self.flowID, title: "Wake · renewal", folder: folder, workspaceID: health.id, hoursAgo: 2)
+            renewal.workspaceTitle = "Insurance file"
+            let transcripts = harness.home + "/.claude/projects/" + ProjectMemory.encodedProjectName(folder)
+            try FileManager.default.createDirectory(atPath: transcripts, withIntermediateDirectories: true)
+            renewal.transcriptPath = transcripts + "/\(Self.flowID).jsonl"
+            try "".write(toFile: try XCTUnwrap(renewal.transcriptPath), atomically: true, encoding: .utf8)
+            let work = Self.session(Self.codexID, title: "feat/flow", folder: harness.worktree, agent: .codex, hoursAgo: 3)
+            try Self.seed([renewal, work], in: harness)
+            // Before it moved here, in another space.
+            let before = Self.session(Self.siblingID, title: "first talk", folder: folder, workspaceID: health.id, hoursAgo: 30)
+            let elsewhere = try XCTUnwrap(AgentSessionLedger.fileURL(spaceID: "moved-from", stateDirectory: Persistence.stateDirectory))
+            try FileManager.default.createDirectory(at: elsewhere.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (String(decoding: try JSONEncoder().encode(before), as: UTF8.self) + "\n").write(to: elsewhere, atomically: true, encoding: .utf8)
+            shell.sessionLedger = AgentSessionLedger()
+            @MainActor func sessions(_ typed: String = "") throws -> [String] {
+                shell.showCommandPalette()
+                let palette = try XCTUnwrap(shell.commandPalette)
+                defer { palette.dismiss() }
+                if !typed.isEmpty { harness.type(typed, into: try XCTUnwrap(palette.searchField)) }
+                return rows(under: "Sessions", in: palette).map { "\($0.title) · \($0.subtitle.components(separatedBy: " · ").first ?? "")" }
+            }
+            XCTAssertEqual(try sessions(), ["Wake · renewal · 2 h ago", "feat/flow · 3 h ago"], "not kept: as they were")
+
+            health.isResident = true
+            health.title = "Wellbeing"
+            XCTAssertEqual(try sessions(), ["Wellbeing · 2 h ago", "feat/flow · 3 h ago", "Wellbeing · yesterday"])
+            XCTAssertEqual(shell.globalSearchSessions().map(\.title), ["Wellbeing"], "searched everywhere")
+            shell.showSessionHistory()
+            let panel = try XCTUnwrap(shell.sessionHistoryPanel)
+            let table = try XCTUnwrap(panel.tableView)
+            let shown = panel.items.indices.compactMap { row -> String? in
+                guard case .row = panel.items[row] else { return nil }
+                return table.view(atColumn: 0, row: row, makeIfNecessary: true)?.subviews
+                    .compactMap { $0 as? NSTextField }.first { $0.font == Theme.Font.title }?.stringValue
+            }
+            XCTAssertEqual(shown, ["Wellbeing", "feat/flow", "Wellbeing"])
+            XCTAssertEqual(panel.rows.map(\.record.sessionID), [Self.flowID, Self.codexID, Self.siblingID])
+            panel.dismiss()
+
+            // Its name, which nothing else of theirs carries; each name they had.
+            XCTAssertEqual(try sessions("wellb"), ["Wellbeing · 2 h ago", "Wellbeing · yesterday"])
+            XCTAssertEqual(try sessions("insurance"), ["Wellbeing · 2 h ago"], "the workspace it ran in")
+            XCTAssertEqual(try sessions("first talk"), ["Wellbeing · yesterday"], "the name it was launched with")
+
+            // What a Resume says names it too.
+            shell.resumeSession(renewal, spaceID: shell.activeProfileID)
+            shell.resumeSession(renewal, spaceID: shell.activeProfileID)
+            XCTAssertEqual(shell.toast?.message, "Already resuming “Wellbeing”…")
+            harness.waitUntil("the resume over") { shell.sessionResume.inFlight.isEmpty }
+
+            // Moved to a space of its own: its conversations make its history.
+            let quiet = shell.workspaceStore.createProfile(named: "Quiet", select: false)
+            XCTAssertFalse(shell.hasSessionHistory(inSpace: quiet.id))
+            shell.moveWorkspaceToSpace(workspaceID: health.id, profileID: quiet.id, refocusing: false)
+            XCTAssertEqual(health.profileID, quiet.id)
+            XCTAssertTrue(shell.hasSessionHistory(inSpace: quiet.id))
+            health.isResident = false
+            XCTAssertFalse(shell.hasSessionHistory(inSpace: quiet.id), "not kept: they stay where they ran")
+        }
+    }
+
     /// With nothing typed, ⌘P lists the most recent sessions, then a row
     /// that unfolds the others in place.
     func testOlderSessionsFoldBehindOneRow() throws {

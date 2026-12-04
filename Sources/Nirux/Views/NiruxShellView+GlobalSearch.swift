@@ -28,6 +28,7 @@ extension NiruxShellView {
     /// scrollback to search.
     func globalSearchSessions() -> [GlobalSearchPanel.Session] {
         let spaces = [activeProfileID] + profiles.map(\.id).filter { $0 != activeProfileID }
+        let agentNames = keptAgentNames()
         let records = spaces.enumerated().flatMap { rank, spaceID in
             sessionLedger.sessions(inSpace: spaceID, matching: AgentSessionLedger.Query(agent: .claude))
                 .filter { $0.transcriptPath != nil }
@@ -40,7 +41,8 @@ extension NiruxShellView {
                 entry.record.transcriptPath.map {
                     GlobalSearchPanel.Session(
                         record: entry.record, spaceID: entry.spaceID,
-                        title: SessionHistory.title(of: entry.record), transcriptPath: $0
+                        title: SessionHistory.title(of: entry.record, agentName: entry.record.workspaceID.flatMap { agentNames[$0] }),
+                        transcriptPath: $0
                     )
                 }
             }

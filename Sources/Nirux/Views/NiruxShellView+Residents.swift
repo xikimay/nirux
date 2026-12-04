@@ -9,6 +9,7 @@ import AppKit
 extension NiruxShellView {
     static let promoteToAgentTitle = "Promote to Agent…"
     static let demoteToTaskTitle = "Demote to Task"
+    static let whatItKnowsTitle = "What It Knows…"
 
     /// What a row's menu and ⌘P offer about keeping a task as an agent.
     enum ResidentOffer: Equatable {
@@ -54,10 +55,36 @@ extension NiruxShellView {
         setResident(task, false)
     }
 
+    /// Space Memory on its folder: the notes its Claude keeps there, where
+    /// the user corrects or deletes them, beside the space brief's rules
+    /// and the folder's own instructions.
+    func showWhatItKnows(_ agent: WorkspaceState) {
+        guard residentOffer(agent) == .demote else { return showToast("“\(agent.title)” isn’t kept as an agent any more.") }
+        showProjectMemory(of: agent)
+    }
+
     private func setResident(_ task: WorkspaceState, _ isResident: Bool) {
         guard let index = workspaces.firstIndex(where: { $0 === task }), workspaceStore.setResident(at: index, isResident) else { return }
         saveState()
         updateSidebar()
+    }
+
+    /// The kept agents' names now, by workspace: their sessions go by it.
+    func keptAgentNames() -> [String: String] {
+        Dictionary(workspaces.filter(\.isResident).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// A session's title, a kept agent's by its name now, as its row in
+    /// Session History says it.
+    func sessionTitle(of record: AgentSessionRecord) -> String {
+        let agent = record.workspaceID.flatMap { id in workspaces.first { $0.id == id && $0.isResident } }
+        return SessionHistory.title(of: record, agentName: agent?.title)
+    }
+
+    /// The space's kept agents: its history lists their sessions of other
+    /// spaces too.
+    func keptAgents(inSpace spaceID: String) -> Set<String> {
+        Set(workspaces.filter { $0.isResident && $0.profileID == spaceID }.map(\.id))
     }
 
     /// The face, grey, as the palette's symbols are.
@@ -76,13 +103,21 @@ extension NiruxShellView {
                 self.requestResidentPromotion(of: task)
             }]
         case .demote?:
-            return [PaletteAction(
+            let knows = PaletteAction(
+                icon: .symbol(Theme.Symbol.projectMemory), title: Self.whatItKnowsTitle,
+                subtitle: "Read, correct or delete the notes of “\(task.title)”", shortcut: nil
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                self.showWhatItKnows(task)
+            }
+            let demote = PaletteAction(
                 icon: Self.residentPaletteIcon, title: Self.demoteToTaskTitle,
                 subtitle: "List “\(task.title)” among the tasks again", shortcut: nil
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.demoteResident(task)
-            }] + wakePaletteActions(task)
+            }
+            return [knows] + wakePaletteActions(task) + [demote]
         case .refused?, nil:
             return []
         }

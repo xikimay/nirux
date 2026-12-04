@@ -493,7 +493,7 @@ private final class SessionHistoryCellView: NSTableCellView {
         let agentIcon = PaletteIconView(.agent(row.record.agent), frame: .zero)
         addSubview(agentIcon)
         icon = agentIcon
-        titleLabel.stringValue = SessionHistory.title(of: row.record)
+        titleLabel.stringValue = SessionHistory.title(of: row.record, agentName: row.agentName)
         timeLabel.stringValue = SessionHistory.ago(now - row.record.lastActivityAt)
 
         let detail = NSMutableAttributedString()

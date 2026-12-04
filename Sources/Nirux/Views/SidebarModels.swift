@@ -569,8 +569,9 @@ enum WorkspaceSidebarAction {
     case startWaitingTask
     case moveUp, moveDown, markActive, markInactive
     case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
-    /// Promote to Agent… and Demote to Task (NiruxShellView+Residents).
-    case promoteToResident, demoteResident
+    /// Promote to Agent…, Demote to Task and What It Knows…
+    /// (NiruxShellView+Residents).
+    case promoteToResident, demoteResident, whatItKnows
     /// A kept agent's wake (NiruxShellView+Wakes).
     case wakeNow, cancelWake
     /// A finished turn's "Done · See changes".

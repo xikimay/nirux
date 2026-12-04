@@ -32,6 +32,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testPromoteToLeadCommand": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentCommands": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeCommands": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
+            "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Agents"],
             "testWorkspaceCommands": ["Rename Workspace", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
@@ -310,6 +311,23 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand(NiruxShellView.wakeNowTitle)
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
             harness.waitUntil("the wake spent") { health.wake == nil }
+        }
+    }
+
+    /// Offered on the kept agent on screen: its notes in Space Memory, named
+    /// after it. Not on a task that isn't kept.
+    func testWhatItKnowsCommand() throws {
+        try UIFlowHarness.run { harness in
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(harness.shell.activeWorkspace)
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.whatItKnowsTitle), "not kept")
+            health.isResident = true
+            harness.runPaletteCommand(NiruxShellView.whatItKnowsTitle)
+            harness.waitUntil("its notes") { harness.shell.projectMemoryPanel?.model?.agent == "Health" }
+            XCTAssertEqual(harness.shell.projectMemoryPanel?.tabTitle?.stringValue, "What Health knows")
+            XCTAssertEqual(harness.shell.projectMemoryPanel?.model?.knowledge.count(.whenRelevant), 0, "no notes yet")
         }
     }
 
