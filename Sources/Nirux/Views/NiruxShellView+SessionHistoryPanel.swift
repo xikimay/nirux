@@ -3,6 +3,11 @@ import AppKit
 // MARK: - Session History panel (⌘P › Session History…)
 
 extension NiruxShellView {
+    /// Session History shows in the menus, the palette and the sidebar once the space has a session to list.
+    func hasSessionHistory(inSpace spaceID: String) -> Bool {
+        sessionLedger.hasConversation(inSpace: spaceID)
+    }
+
     func showSessionHistory() {
         guard let window else { return }
         if sessionHistoryPanel == nil { sessionHistoryPanel = SessionHistoryPanel() }

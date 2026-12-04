@@ -92,6 +92,7 @@ extension NiruxShellView {
             workspace.purpose = persistedWS.purpose
             workspace.usesChrome = persistedWS.usesChrome
             workspace.readOnly = persistedWS.readOnly
+            workspace.isImported = persistedWS.isImported
             workspace.phase = persistedWS.phase
             workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
             workspace.lastSummary = persistedWS.lastSummary
@@ -234,11 +235,12 @@ extension NiruxShellView {
             }
         case .projectBoard:
             // Its workspace's space, whatever an older build saved (it could
-            // show another). One Board per space: a second one comes back as a
-            // terminal, as in an older build.
+            // show another). One Board per space, none in a space without its
+            // team: the other comes back as a terminal, as in an older build.
             let projectID = workspace.profileID
             let wasSwitched = persistedColumn.boardProjectID.map { $0 != projectID } ?? false
-            if projectBoardLocation(projectID: projectID) != nil
+            if !hasTeam(inSpace: projectID)
+                || projectBoardLocation(projectID: projectID) != nil
                 || workspace.columns.contains(where: { $0.projectBoard?.projectID == projectID })
                 || wasSwitched && spacesWithTheirOwnBoard.contains(projectID) {
                 workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)
@@ -438,6 +440,7 @@ extension NiruxShellView {
                     ),
                     startedOutsideNirux: workspace.startedOutsideNirux,
                     startedByAgent: workspace.startedByAgent,
+                    isImported: workspace.isImported,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

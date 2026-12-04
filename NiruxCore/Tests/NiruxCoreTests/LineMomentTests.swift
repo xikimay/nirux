@@ -222,6 +222,16 @@ struct LineMomentTests {
         }) == nil)
     }
 
+    @Test func aMomentsModelAndContextAreRead() {
+        let usage: [String: Any] = ["input_tokens": 3, "cache_creation_input_tokens": 1_200, "cache_read_input_tokens": 80_000, "output_tokens": 50]
+        var context = MomentContext(messageID: "w1")
+        for line in [
+            Self.reply(Self.said("Before."), uuid: "w0"),
+            Self.line(["type": "assistant", "uuid": "w1", "message": ["role": "assistant", "model": "claude-opus-5-5", "usage": usage, "content": []]])
+        ] { context.consume(line: Data(line.utf8)) }
+        #expect(context.model == "claude-opus-5-5" && context.contextTokens == 81_253)
+    }
+
     @Test func aKeptCopyIsReadLikeItsTranscript() throws {
         let space = FileManager.default.temporaryDirectory.appendingPathComponent("moment-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: space, withIntermediateDirectories: true)
@@ -263,5 +273,16 @@ struct LineMomentTests {
         try FileManager.default.removeItem(at: transcript)
         #expect(archive.read(sessionID: sessionID, transcriptPath: transcript.path, into: search)?.found.keys.sorted() == [23])
         #expect(archive.read(sessionID: UUID().uuidString, transcriptPath: transcript.path, into: search) == nil)
+
+        // Written out again for a resume: the conversation's lines, private.
+        #expect(archive.restore(sessionID: sessionID, to: transcript))
+        #expect(try String(contentsOf: transcript, encoding: .utf8) == lines.joined(separator: "\n") + "\n")
+        #expect(try FileManager.default.attributesOfItem(atPath: transcript.path)[.posixPermissions] as? Int == 0o600)
+        #expect(!archive.restore(sessionID: UUID().uuidString, to: space.appendingPathComponent("none.jsonl")))
+        #expect(!FileManager.default.fileExists(atPath: space.appendingPathComponent("none.jsonl").path))
+        // A copy that can't be read whole leaves what was there.
+        try Data("kept".utf8).write(to: transcript)
+        #expect(!archive.restore(sessionID: UUID().uuidString, to: transcript))
+        #expect(try String(contentsOf: transcript, encoding: .utf8) == "kept")
     }
 }

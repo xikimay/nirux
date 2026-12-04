@@ -116,7 +116,7 @@ def _ax_snapshot(width, *, folded, waiting_count=0, extra_controls=None):
         controls.extend([
             {
                 "role": "AXButton",
-                "label": "History",
+                "label": "Board",
                 "title": "",
                 "value": "",
                 "enabled": True,
@@ -358,7 +358,7 @@ class SidebarBreakpointsMetamorphicTests(unittest.TestCase):
             self.assertEqual(classify_sidebar_state(snap), "folded" if is_folded else "expanded")
             ok, detail = check_ax_controls_reachable(
                 snap,
-                required_labels=("Search, Command P", "New task", "Board") if is_folded else ("Search, Command P", "History"),
+                required_labels=("Search, Command P", "New task", "Board") if is_folded else ("Search, Command P", "Board"),
                 required_prefixes=("Space: ",),
             )
             self.assertTrue(ok, f"at {w}pt: {detail}")

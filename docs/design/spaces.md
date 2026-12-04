@@ -272,12 +272,21 @@ New flow, built on the guarded typing `tell` already uses
 
 ## The Lead
 
+- **Lead and team** (Space Settings › Lead, first row; `SpaceDefaults.team`, read through
+  `hasTeam(inSpace:)`): whether the space has its Lead, Board, merge queue, day plan and daily pass. A
+  space from before the switch has it on (no key); a space made since starts with it off, until the user
+  turns it on or starts a Lead (New Space…'s Start a Lead turns it on). Turning it off is refused while
+  one of the space's merge queues runs; otherwise it closes the Lead, asking as the Lead's own switch does (a
+  close the user cancels keeps the team), then the space's Board and its queues' notices. With it off,
+  the Board, Lead and Restart Lead leave the menus, ⌘P and the sidebar, ⌃⌘L does nothing, the empty
+  space doesn't offer Start a Lead, a workspace moved in leaves its Board behind, and a Board saved in
+  the space comes back as a terminal.
 - **Opt-in per space:** "Start a Lead" in New Space… (off unless switched on)
   and Space Settings › Lead. A workspace pinned at the top of the sidebar, in
   the default anchor's main checkout, with the selected agent and the Board column (unless
   another workspace of the space shows the Board). One per space, never in
   General; it can't be moved, dragged, parked or sent to another space.
-  ⌃⌘L (Space › Lead) focuses it, or starts it when the space has none: ⌘0
+  ⌃⌘L (Space › Lead, shown while there is one) focuses it, or starts it when the space has its team and no Lead: ⌘0
   stays the editor's font-size reset. Turning it off, or closing its
   workspace, closes it (asking first while an agent runs); the tasks it started
   then ask the user, as for any parent gone, and a new Lead doesn't take them
@@ -663,7 +672,9 @@ Mockups were validated in the design session. What changes:
 - **Popovers, not alerts,** for anything the user must read and answer.
 - **⌘P in sections:** this space, actions, other spaces. One "New…" entry.
 - **Menu bar:** Space, Agent and Help menus, so every command has a menu item
-  and its shortcut. ⌃⌘B opens the Board.
+  and its shortcut, but for the isolated browser, cookies and checkpoints (the
+  palette's alone). Board, Lead and Session History show once they have
+  something. ⌃⌘B opens the Board.
 - **Card menu:** state actions first (Review Branch, failed CI, Clean Up once
   merged), then an Organize submenu, then Rename, the context and Close.
 - **Space Settings:** one window with tabs (General, Defaults, Safety, Lead,

@@ -67,8 +67,8 @@ struct SpaceDefaults: Equatable, Sendable {
     /// (PlanTools). Nil: off.
     var dayPlan: Bool?
     /// Space Settings › Lead, "Lead and team": off, the space has no Lead, Board, merge queue, day plan or daily
-    /// pass. Nil: on, as every space had them before the switch; a space created since starts with false
-    /// (`WorkspaceStore.createProfile`).
+    /// pass. Nil: on, as every space had them before the switch, and what turning them on writes; a space created
+    /// since starts with false (`WorkspaceStore.onProfileCreated`). Older builds read a file with it as read-only.
     var team: Bool?
     /// Space Settings › Safety, one per `ClaudeSpaceSettings.Part`. Nil:
     /// its default.

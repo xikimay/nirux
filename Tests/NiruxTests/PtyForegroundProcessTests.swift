@@ -23,6 +23,10 @@ final class PtyForegroundProcessTests: XCTestCase {
         process.terminate()
         process.waitUntilExit()
         XCTAssertEqual(NiruxShellView.filesCodexHolds()?.contains(path), false)
+        // Unreadable both: another account's process holds none of this
+        // account's files (mDNSResponder runs as _mdnsresponder), root's may.
+        XCTAssertEqual(NiruxShellView.filesHeld(byProcessesNamed: { $0 == "mDNSResponder" }), [])
+        XCTAssertNil(NiruxShellView.filesHeld(byProcessesNamed: { $0 == "launchd" }))
     }
 
     func testForegroundGroupSelectsCodexAfterBackgroundSibling() {

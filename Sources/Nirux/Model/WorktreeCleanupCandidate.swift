@@ -32,12 +32,15 @@ struct WorktreeCleanupCandidate: Equatable {
     /// `workspaces`, or to a file in the folder.
     var unsavedEditors: [String]
     var inspection: WorktreeCleanup.Inspection?
+    /// One of `workspaces` came from the import list: Nirux didn't make
+    /// the worktree.
+    var hasImportedWorkspace = false
 
     enum Availability: Equatable {
         case checking
         /// Every check passed. Preselected in the bulk list only when no
         /// agent is busy or of unknown status, a workspace is open in it,
-        /// and its folder is the one made for its branch.
+        /// none imported, and its folder is the one made for its branch.
         case ready(WorktreeCleanup.Plan, preselected: Bool)
         /// The folder is gone: closing the workspaces is all that's left.
         case closeOnly
@@ -80,7 +83,7 @@ struct WorktreeCleanupCandidate: Equatable {
                 return .blocked(problems.isEmpty ? ["The pull request isn't confirmed merged."] : problems)
             }
             let preselected = agents.allSatisfy { $0.status == .idle }
-                && !workspaces.isEmpty
+                && !workspaces.isEmpty && !hasImportedWorkspace
                 && plan.worktree.folderMatchesBranch
             return .ready(plan, preselected: preselected)
         }

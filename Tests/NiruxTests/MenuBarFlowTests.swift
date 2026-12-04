@@ -45,6 +45,8 @@ final class MenuBarFlowTests: XCTestCase {
             XCTAssertEqual(shell.spaceSettings?.selectedTab, .board)
             shell.spaceSettings?.close()
 
+            harness.recordSession("space-menu", of: workspace)
+            XCTAssertEqual(bar.item(["Space", "Session History…"])?.isHidden, false)
             bar.run(["Space", "Session History…"])
             let history = try XCTUnwrap(shell.sessionHistoryPanel)
             XCTAssertTrue(history.isVisible)
@@ -107,17 +109,6 @@ final class MenuBarFlowTests: XCTestCase {
         }
     }
 
-    func testOpenIsolatedTestBrowserFromColumnsMenu() throws {
-        try UIFlowHarness.run { harness in
-            let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
-            let bar = MenuBar(shell: harness.shell)
-            bar.run(["Columns", "Open Isolated Test Browser"])
-            let browser = try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.webViewColumn)
-            XCTAssertTrue(browser.isIsolated)
-            XCTAssertEqual(URL(string: browser.currentURL)?.host, "localhost")
-        }
-    }
-
     func testAgentColumnsAndHelpMenus() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -147,16 +138,6 @@ final class MenuBarFlowTests: XCTestCase {
             bar.run(["Columns", "Open Editor"])
             let editor = try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.editorColumn)
             harness.waitUntil("the editor to open README.md") { editor.activePath == harness.repo + "/README.md" }
-
-            // Offered only with a Chromium browser to import from.
-            XCTAssertFalse(bar.isEnabled(["Columns", "Import Browser Cookies"]))
-            harness.cookieSources = [UIFlowHarness.cookieSource(.chrome)]
-            bar.run(["Columns", "Import Browser Cookies"])
-            // Disabled while the import runs, enabled again after.
-            XCTAssertFalse(bar.isEnabled(["Columns", "Import Browser Cookies"]))
-            harness.waitUntil("the import result") { harness.alerts.last == "Cookies Imported" }
-            XCTAssertTrue(bar.isEnabled(["Columns", "Import Browser Cookies"]))
-            XCTAssertEqual(harness.cookieImports.map(\.browser), [.chrome])
 
             shell.onboardingState = .dismissed
             bar.run(["Help", "Getting Started"])
@@ -189,9 +170,8 @@ extension MenuBarFlowTests {
             let space = shell.activeProfileID
             XCTAssertFalse(bar.isEnabled(["Space", "Lead"]), "a new space has no team")
             shell.setTeam(true, spaceID: space)
-            // Validating names the item after what it does.
             XCTAssertTrue(bar.isEnabled(["Space", "Lead"]))
-            bar.run(["Space", "Start a Lead"])
+            bar.run(["Space", "Lead"])
             let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
             XCTAssertTrue(shell.activeWorkspace === lead)
             XCTAssertEqual(lead.title, "Lead")
@@ -217,7 +197,7 @@ extension MenuBarFlowTests {
             XCTAssertNil(plainEnvironment["NIRUX_MISSION_HANDOFFS"])
             XCTAssertNil(plainEnvironment["ANTHROPIC_MODEL"])
             XCTAssertEqual(plainEnvironment["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "1", "its subagents on Opus all the same")
-            XCTAssertTrue(bar.isEnabled(["Space", "Start a Lead"]))
+            XCTAssertTrue(bar.isEnabled(["Space", "Lead"]))
             bar.run(["Space", "Lead"])
             XCTAssertTrue(shell.activeWorkspace === lead)
             shell.startLead(spaceID: space)
@@ -343,6 +323,67 @@ extension MenuBarFlowTests {
         }
     }
 
+    /// Board, Lead, Restart Lead and Session History… show once they have something, in the Space menu, the palette and
+    /// the sidebar; their shortcuts work all the same. ⌘1…9, the isolated browser, cookies and checkpoints are left to
+    /// the palette, or a shortcut.
+    func testTheMenusShowWhatHasSomething() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let bar = MenuBar(shell: shell)
+            shell.projectBoardClient = ProjectBoardFlowTests.FakeGitHub(openPullRequests: "[]", runs: "[]")
+            let spaceMenu = try XCTUnwrap(bar.menu.items.first { $0.submenu?.title == "Space" }?.submenu)
+            @MainActor func shown() -> [String] {
+                spaceMenu.delegate?.menuNeedsUpdate?(spaceMenu)
+                shell.updateSidebar()
+                let palette = harness.paletteCommandTitles()
+                XCTAssertEqual(palette.contains("Open Board"), shell.sidebar.navigation.hasBoard)
+                XCTAssertEqual(palette.contains("Session History…"), shell.sidebar.navigation.hasHistory)
+                let visible = spaceMenu.items.filter { !$0.isHidden }
+                XCTAssertFalse(zip(visible, visible.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
+                let optional = ["Board", NiruxApp.leadItemTitle, NiruxShellView.restartLeadTitle, "Session History…"]
+                return optional.filter { title in spaceMenu.items.contains { $0.title == title && !$0.isHidden } }
+            }
+            shell.createSpace(NewSpacePanel.Draft(name: "Quiet", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            let space = shell.activeProfileID
+            shell.setTeam(true, spaceID: space)
+            XCTAssertEqual(shown(), [], "an empty space")
+            XCTAssertFalse(shell.sidebar.navigation.hasBoard)
+            XCTAssertFalse(shell.sidebar.navigation.hasHistory)
+
+            shell.addWorkspace(title: "task", cwd: harness.worktree, profileID: space)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual(shown(), ["Board"], "a task for the Board")
+
+            try harness.withApp {
+                // Hidden, as the menu bar last showed it.
+                let menu = NSApp.mainMenu?.items.first { $0.submenu?.title == "Space" }?.submenu
+                menu?.delegate?.menuNeedsUpdate?(try XCTUnwrap(menu))
+                XCTAssertEqual(menu?.items.first { $0.action == #selector(NiruxApp.focusLead(_:)) }?.isHidden, true)
+                harness.press("l", keyCode: 0x25, [.command, .control])
+            }
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space), "⌃⌘L starts the Lead all the same")
+            XCTAssertEqual(shown(), ["Board", NiruxApp.leadItemTitle, NiruxShellView.restartLeadTitle])
+
+            harness.recordSession("menus-flow", of: lead)
+            XCTAssertEqual(shown(), ["Board", NiruxApp.leadItemTitle, NiruxShellView.restartLeadTitle, "Session History…"])
+            XCTAssertTrue(shell.sidebar.navigation.hasHistory)
+
+            let columnsMenu = try XCTUnwrap(bar.menu.items.first { $0.submenu?.title == "Columns" }?.submenu)
+            let columns = columnsMenu.items.filter { !$0.isHidden }.map(\.title)
+            for title in ["Open Isolated Test Browser", "Import Browser Cookies", "Focus Column 1"] {
+                XCTAssertFalse(columns.contains(title), title)
+            }
+            shell.focusWorkspace(id: task.id, column: nil)
+            task.addColumn()
+            XCTAssertEqual(task.focusedIndex, 1)
+            try harness.withApp { harness.press("1", keyCode: 0x12, [.command]) }
+            XCTAssertEqual(task.focusedIndex, 0, "⌘1 all the same")
+
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+            XCTAssertEqual(shown().first, "Board", "a Lead alone keeps its Board")
+        }
+    }
+
     /// "Lead and team" (Space Settings › Lead): a new space starts without it; the Lead, the Board, the day plan and
     /// Promote to Lead leave the menus, the palette and the sidebar until it is on. General keeps them.
     func testTheTeamSwitch() throws {
@@ -359,7 +400,7 @@ extension MenuBarFlowTests {
                 shell.updateSidebar()
                 let items = teamItems()
                 XCTAssertEqual(items.count, 3)
-                XCTAssertEqual(items.map(\.isHidden), [!on, !on, !on], note)
+                XCTAssertEqual(items.map(\.isHidden), [!on, true, true], "no Lead to show, \(note)")
                 XCTAssertEqual(items.first.map { bar.app.validateMenuItem($0) }, on, "Board, \(note)")
                 XCTAssertEqual(shell.columnPaletteActions().contains { $0.title == "Open Board" }, on, note)
                 XCTAssertEqual(shell.sidebar.navigation.hasBoard, on, note)
@@ -419,6 +460,8 @@ extension MenuBarFlowTests {
             check(false, "turned off")
             shell.openProjectBoard()
             XCTAssertNil(shell.projectBoardLocation(projectID: space), "no Board opens without the team")
+            shell.showProjectBoard(projectID: space)
+            XCTAssertEqual(shell.toast?.message, shell.noBoardWithoutTeam(spaceID: space), "the queue notice's click says why")
 
             // Nor does one come with a workspace moved in.
             let general = try XCTUnwrap(shell.workspaces.first { $0.profileID == WorkspaceProfile.defaultID })
@@ -426,6 +469,19 @@ extension MenuBarFlowTests {
             XCTAssertTrue(shell.workspaceStore.moveWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === general }), toProfile: space))
             XCTAssertFalse(general.columns.contains { $0.projectBoard != nil })
             XCTAssertNil(shell.projectBoardLocation(projectID: space))
+
+            // A request for a close already under way calls back at once.
+            shell.setTeam(true, spaceID: space)
+            shell.startLead(spaceID: space)
+            let lead = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
+            let leadIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead })
+            shell.closeWorkspace(at: leadIndex, turningLeadOff: true)
+            var closed = false
+            shell.requestCloseWorkspace(at: leadIndex, turningLeadOff: true) { closed = true }
+            XCTAssertTrue(closed, "already closing counts as closed")
+            var stopped = false
+            shell.stopLead(spaceID: space) { stopped = true }
+            XCTAssertTrue(stopped, "no Lead left: at once")
         }
     }
 

@@ -831,25 +831,25 @@ extension NiruxShellView {
     /// both shown. Pressable while a task is open (the Board opens beside
     /// it).
     var sidebarNavigation: SidebarNavigation {
-        sidebarNavigation(hasBoard: hasTeam(inSpace: activeProfileID))
+        sidebarNavigation(hasBoard: showsBoard(inSpace: activeProfileID), hasHistory: hasSessionHistory(inSpace: activeProfileID))
     }
 
-    private func sidebarNavigation(hasBoard: Bool) -> SidebarNavigation {
+    private func sidebarNavigation(hasBoard: Bool, hasHistory: Bool) -> SidebarNavigation {
         guard let workspace = activeWorkspace, !workspace.isClosing else {
-            return SidebarNavigation(boardShown: false, boardAvailable: false, hasBoard: hasBoard)
+            return SidebarNavigation(boardShown: false, boardAvailable: false, hasBoard: hasBoard, hasHistory: hasHistory)
         }
         let shown = workspace.columns.indices.contains { index in
             let column = workspace.columns[index]
             return column.projectBoard != nil && !column.isClosing && workspace.showsColumn(at: index)
         }
-        return SidebarNavigation(boardShown: shown, boardAvailable: true, hasBoard: hasBoard)
+        return SidebarNavigation(boardShown: shown, boardAvailable: true, hasBoard: hasBoard, hasHistory: hasHistory)
     }
 
     /// The navigator rows follow the columns in view: a Board column
     /// scrolled, resized or moved into or out of view.
     func refreshSidebarNavigation() {
-        // Whether the Board shows reads a file: it waits for the next update.
-        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard)
+        // Whether Board and History show reads files: it waits for the next update.
+        let navigation = sidebarNavigation(hasBoard: sidebar.navigation.hasBoard, hasHistory: sidebar.navigation.hasHistory)
         // Each frame of a resize lays the columns out: most change nothing.
         guard navigation != sidebar.navigation else { return }
         sidebar.navigation = navigation
