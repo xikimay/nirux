@@ -194,12 +194,11 @@ extension WorkspaceInfo {
     }
 
     /// One line in the day plan's list (docs/design/plan.md): a task that
-    /// isn't on screen, isn't amber or red (its `summary`'s dot), asks
-    /// nothing, isn't going in circles or quiet, and has nothing under its
-    /// line.
+    /// isn't on screen, isn't amber or red (its dot), asks nothing, isn't
+    /// going in circles or quiet, and has nothing under its line.
     func fitsOnOneLine(_ summary: SidebarRowSummary) -> Bool {
         guard isQuietOffScreen, circlingColumn == nil, !columns.contains(where: { $0.quietFor != nil }),
-              !SidebarFeatureDot(summary).wantsAttention, cardActions(summary).isEmpty
+              !featureDot(summary).wantsAttention, cardActions(summary).isEmpty
         else { return false }
         if case .missionQuestion = summary.status.action { return false }
         return true

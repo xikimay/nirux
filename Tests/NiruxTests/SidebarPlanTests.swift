@@ -718,6 +718,19 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertTrue(labels(sidebar).map(\.text).contains("3/5"), "archived without a merge: not done")
     }
 
+    /// A task's dot: amber or red as its row says, amber too while it asks the user, violet once its pull request merged
+    /// whatever its row says first, else its mark's colour.
+    func testATasksDot() throws {
+        let merged = PRInfo(number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                            url: "u", additions: nil, deletions: nil, changedFiles: nil)
+        let finished = SidebarRowSummary(mark: .finished, status: SidebarStatusLine(text: "Merged", tone: .neutral), trailing: nil)
+        let failed = SidebarRowSummary(mark: .idle, status: SidebarStatusLine(text: "Conflict", tone: .error), trailing: nil)
+        XCTAssertEqual(row("a", index: 1, pr: merged).featureDot(finished), .done, "merged, its turn ended since")
+        XCTAssertEqual(row("a", index: 1).featureDot(finished), .resting)
+        XCTAssertEqual(row("a", index: 1, asks: true).featureDot(finished), .forUser, "it asks the user")
+        XCTAssertEqual(row("a", index: 1, pr: merged).featureDot(failed), .failed)
+    }
+
     /// A folded feature keeps listing a task whose dot is amber or red, whatever made it so: a follow-up that handed it
     /// back to the user, a pull request whose checks failed.
     func testAFoldedFeatureKeepsItsAmberAndRedRows() throws {
@@ -817,6 +830,7 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(dots(), [[.forUser, .resting, .open], [.done]], "a task's sub-tasks have their dots, once; a checked line is done")
         show(onScreen: "fonts")
         XCTAssertEqual(sidebar.foldedFeatures, ["f2"], "a sub-task on screen opens its parent's feature")
+        XCTAssertTrue(labels(sidebar).map(\.text).contains("0/3"), "its ring counts the dots: the sub-task's, not its own line")
         XCTAssertEqual(dots().count, 1)
         sidebar.toggleFeature("f2")
         XCTAssertEqual(sidebar.foldedFeatures, ["f1"], "one open at a time")

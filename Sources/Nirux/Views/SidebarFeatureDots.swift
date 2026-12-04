@@ -50,6 +50,18 @@ enum SidebarFeatureDot: Hashable {
     }
 }
 
+extension WorkspaceInfo {
+    /// Its dot, its row's `summary` read: amber too while it asks the user, violet once its pull request merged, whatever
+    /// its row says first.
+    @MainActor
+    func featureDot(_ summary: SidebarRowSummary) -> SidebarFeatureDot {
+        let dot = SidebarFeatureDot(summary)
+        if dot.wantsAttention { return dot }
+        if asksUser { return .forUser }
+        return prInfo?.state == .merged ? .done : dot
+    }
+}
+
 /// A folded feature's dots, one per line, at most `maxShown`.
 final class SidebarFeatureDots: NSView {
     static let diameter: CGFloat = 6

@@ -20,7 +20,9 @@ extension SidebarView {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
         // Each row's summary, read once: its dot, its fold, its line.
         let summaries = Dictionary(activeInfos.map { ($0.id, $0.rowSummary) }, uniquingKeysWith: { first, _ in first })
-        let dots = summaries.mapValues(SidebarFeatureDot.init)
+        let dots = Dictionary(
+            activeInfos.compactMap { info in summaries[info.id].map { (info.id, info.featureDot($0)) } }, uniquingKeysWith: { first, _ in first }
+        )
         let (listing, families) = planListing(plan, activeInfos, dots: dots, leadLinesApart: leadRow)
         let tasks = Dictionary(lastInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func listed(_ info: WorkspaceInfo, inFeature: Bool) -> PlanRow {

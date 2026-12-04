@@ -145,10 +145,11 @@ struct SidebarPlanDrop: Equatable {
             default: break
             }
             let x = SidebarExpandedMetrics.workspaceInsetX + (place == .top || place == .tasks ? 0 : SidebarExpandedMetrics.nestIndent)
-            // Folded, its lines don't show: one place, its end, which it opens on.
+            // Folded, its lines don't show: one place, its end (under the rows it still lists), which it opens on.
             if case .feature(let id) = place, folded.contains(id) {
                 let last = plan.line(id)?.children.last?.id
-                if last != ownID { drops.append(SidebarPlanDrop(place: place, after: last, y: first, x: x)) }
+                let y = blocks.last { $0.place == place }.map { $0.frame.minY - gap } ?? first
+                if last != ownID { drops.append(SidebarPlanDrop(place: place, after: last, y: y, x: x)) }
                 continue
             }
             let placed = blocks.filter { $0.place == place }
@@ -237,7 +238,8 @@ extension SidebarView {
         guard let drop = drag.drop else { return }
         switch (drag.item, drop.place) {
         case (_, .feature(let feature)):
-            if onMovePlanItem?(drag.item, .under(feature), drop.after) == true, foldedFeatures.contains(feature) {
+            let wasFolded = foldedFeatures.contains(feature)
+            if onMovePlanItem?(drag.item, .under(feature), drop.after) == true, wasFolded {
                 featureFold = FeatureFold(open: feature, onScreen: onScreenTaskID)
             }
         case (_, .top):
