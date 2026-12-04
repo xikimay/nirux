@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Nirux
 
@@ -147,6 +148,58 @@ final class NiruxMCPServerTests: XCTestCase {
         for name in TaskTools.followUpNames {
             XCTAssertNotEqual(answer(name), NiruxMCPServer.teamOffAnswer(name), "the app answers it")
         }
+    }
+
+    /// A task the user keeps as an agent lists wake_me and learns its role,
+    /// its space's team on or off; any other task doesn't. Kept or let go
+    /// while its agent runs, Claude Code is told to list the tools again.
+    @MainActor
+    func testAKeptTaskListsWakeMeTeamOnOrOff() throws {
+        var task = context
+        task.environment["NIRUX_WORKSPACE_ID"] = "workspace"
+        task.environment["NIRUX_LAUNCH_ID"] = "launch"
+        task.leadTimeout = 0.1
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: task.stateDirectory))
+        try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let state = task.stateDirectory.appendingPathComponent("state.json")
+        func keep(_ kept: Bool) throws {
+            try Data(#"{"workspaces": [{"id": "workspace", "profileID": "space"\#(kept ? #", "isResident": true"# : "")}]}"#.utf8).write(to: state, options: .atomic)
+        }
+        let initialize: [String: Any] = ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [:]]
+        func instructions() throws -> String { try XCTUnwrap(result(try send(initialize, context: task))?["instructions"] as? String) }
+        func names() throws -> [String] {
+            try XCTUnwrap(result(try send(["jsonrpc": "2.0", "id": 1, "method": "tools/list"], context: task))?["tools"] as? [[String: Any]])
+                .compactMap { $0["name"] as? String }
+        }
+        func answer() -> String? {
+            let call: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": ResidentTools.wakeMe, "arguments": [:]]]
+            return ((try? result(send(call, context: task)))?["content"] as? [[String: String]])?.first?["text"]
+        }
+        for team in [true, false] {
+            try Data(#"{"team": \#(team), "tasksManageSpaces": true, "dayPlan": true}"#.utf8).write(to: store.fileURL)
+            try keep(false)
+            XCTAssertFalse(try names().contains(ResidentTools.wakeMe))
+            XCTAssertFalse(try instructions().contains(ResidentTools.instructions))
+            try keep(true)
+            XCTAssertTrue(try names().contains(ResidentTools.wakeMe), "team \(team)")
+            let text = try instructions()
+            XCTAssertTrue(text.hasSuffix(ResidentTools.instructions), "team \(team)")
+            XCTAssertLessThanOrEqual(text.count, 2048, "Claude Code cuts server instructions at 2,048 characters")
+            XCTAssertNotEqual(answer(), NiruxMCPServer.teamOffAnswer(ResidentTools.wakeMe), "the app answers it")
+        }
+        XCTAssertTrue(NiruxMCPServer.toolNames.contains(ResidentTools.wakeMe), "pre-allowed, as the other tools")
+        let capabilities = result(try send(initialize, context: task))?["capabilities"] as? [String: [String: Bool]]
+        XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
+
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        let watch = try XCTUnwrap(NiruxMCPServer.watchResidence(task) { changes.withLock { $0 += 1 } })
+        defer { watch.cancel() }
+        // Saved again, the same: nothing to list again.
+        try keep(true)
+        try keep(false)
+        waitUntil("let go") { changes.withLock { $0 } == 1 }
+        try keep(true)
+        waitUntil("kept again") { changes.withLock { $0 } == 2 }
     }
 
     func testHandshakeListsTheReadOnlyTools() throws {

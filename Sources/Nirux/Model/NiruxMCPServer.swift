@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// `Nirux --hook claude --mcp`: the Model Context Protocol server Nirux
 /// gives the Claude agents it launches (`claudeArguments`), over stdin and
@@ -232,7 +233,8 @@ enum NiruxMCPServer {
     static func run(context: Context = .current()) -> Int32 {
         signal(SIGPIPE, SIG_IGN)
         let output = ServerOutput()
-        let residence = context.isWorkspaceAgent && !context.isLead ? watchResidence(context, output: output) : nil
+        // Claude Code lists them again at its next turn.
+        let residence = context.isWorkspaceAgent && !context.isLead ? watchResidence(context) { output.write(toolsChanged) } : nil
         defer { residence?.cancel() }
         // An app tool's call can wait minutes for the app: it answers on its
         // own, so pings and other calls are read and answered meanwhile.
@@ -352,22 +354,27 @@ enum NiruxMCPServer {
         }
     }
 
-    /// A task's agent hears when the user keeps the task as an agent or
-    /// lets it go while it runs: wake_me comes or goes from its tools, which
-    /// Claude Code lists again at its next turn. The state folder's entries
-    /// change as state.json is saved; nothing runs in between.
-    private static func watchResidence(_ context: Context, output: ServerOutput) -> DispatchSourceFileSystemObject? {
+    /// Calls `changed` each time the user keeps `context`'s task as an
+    /// agent or lets it go, while its agent runs: wake_me comes or goes
+    /// from its tools. The state folder's entries change as state.json is
+    /// saved; nothing runs in between.
+    static func watchResidence(_ context: Context, changed: @escaping @Sendable () -> Void) -> DispatchSourceFileSystemObject? {
         let descriptor = open(context.stateDirectory.path, O_EVTONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
-        output.noteResidence(context.isResident)
+        let wasResident = OSAllocatedUnfairLock(initialState: context.isResident)
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: .write, queue: DispatchQueue(label: "nirux.mcp.residence")
         )
-        source.setEventHandler { output.noteResidence(context.isResident) }
+        source.setEventHandler {
+            let isResident = context.isResident
+            if wasResident.withLock({ was in defer { was = isResident }; return was != isResident }) { changed() }
+        }
         source.setCancelHandler { close(descriptor) }
         source.resume()
         return source
     }
+
+    static let toolsChanged = Data(#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#.utf8)
 
     static func teamOffAnswer(_ tool: String) -> String {
         "\(tool) is off because this space’s Lead and team are off. Nothing was done: do the work yourself, or tell the "
@@ -548,19 +555,6 @@ enum HistorySearchUsage {
 private final class ServerOutput: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
-    /// Whether its task was kept as an agent when last read.
-    private var resident: Bool?
-
-    /// Its task kept or let go since the last reading: Claude Code is told
-    /// to list the tools again.
-    func noteResidence(_ isResident: Bool) {
-        lock.lock()
-        let changed = resident.map { $0 != isResident } ?? false
-        resident = isResident
-        lock.unlock()
-        guard changed else { return }
-        write(try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/tools/list_changed"]))
-    }
 
     var isClosed: Bool {
         lock.lock()

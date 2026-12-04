@@ -81,18 +81,22 @@ extension NiruxShellView {
               let column = taskWorker(task, snapshot: snapshot), !column.isRestartingShell, let pty = column.pty
         else { return nil }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
+        let running = column.runningOrDeferredAgent(snapshot: snapshot)
         let defaults = SpaceDefaultsStore.defaults(forSpace: task.profileID)
-        if column.isAwaitingResume || pty.hasExited || foreground?.instance.pid == pty.shellPID {
-            guard column.isAwaitingResume ? column.deferredAgent?.launch.agent == .claude : pty.shellPID != nil || pty.hasExited else { return nil }
+        // No claude to type into: one waits to be resumed, or its terminal
+        // is back at its shell.
+        if column.isAwaitingResume || pty.hasExited || (running == nil && foreground.map { $0.instance.pid == pty.shellPID } == true) {
+            guard running == nil || running == .claude else { return nil }
             let agent = AgentWake.Agent(
                 promptFree: false, needsLaunch: true, restingSince: nil, overBudget: isOverBudget(task),
                 startsFreshWhenCold: defaults.leadStartsFreshWhenCold
             )
             return WakeTarget(column: column, foreground: nil, agent: agent)
         }
-        guard let claude = foreground, claude.interactiveAgent == .claude else { return nil }
+        guard running == .claude, let claude = foreground, claude.interactiveAgent == .claude else { return nil }
         // A question to the user stays on top: the wake waits for its answer.
-        let free = pty.missionPromptRefusal(runningSince: now, snapshot: snapshot) == nil && pty.agentQuestion(foreground: claude) == nil
+        let free = pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot) == nil
+            && pty.agentQuestion(foreground: claude) == nil
         let latest = usageMonitor?.report?.latestSessions[task.id]
         let lastResponse = column.claudeSessionID(of: claude).flatMap { session in
             latest.flatMap { $0.key == UsageSessionKey(.claude, session) ? $0.lastResponseAt : nil }
