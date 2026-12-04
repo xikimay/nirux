@@ -32,8 +32,21 @@ final class TurnQuestionFlowTests: UIFlowTestCase {
         task.addColumn(command: "exec -a claude /bin/sleep 600", cwd: harness.worktree)
         let pty = try XCTUnwrap(task.columns.last?.pty)
         shell.focusWorkspace(id: elsewhere.id)
-        harness.waitUntil("its claude in front") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        var looks = 0
+        UIFlowHarness.waitUntil("its claude in front (looked \(looks) times, last seen: \(Self.running(in: pty)))") {
+            looks += 1
+            return pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+        }
         return (task, task.columns.count - 1, pty, elsewhere)
+    }
+
+    /// What a terminal runs, as a timeout tells it: its shell, the process
+    /// in front with its arguments, and every process under the shell.
+    private static func running(in pty: PtySession) -> String {
+        guard let shell = pty.shellPID else { return pty.hasExited ? "its shell exited" : "no shell started yet" }
+        let snapshot = ProcessSnapshot()
+        let front = pty.foregroundProcess(snapshot: snapshot).map { "\($0.name) \($0.arguments)" } ?? "nothing"
+        return "shell \(shell), \(front) in front, under it \(snapshot.tree(of: shell).map { "\($0.process.pid) \($0.name)" })"
     }
 
     /// A question dialog's options reach its task's row while the dialog
