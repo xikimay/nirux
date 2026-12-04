@@ -105,6 +105,8 @@ struct SidebarRowSummary: Hashable {
     var saidBelow: Block?
     /// The line is the task's current step in the day plan: an unselected row draws its steps' bar before it.
     var isPlanStep = false
+    /// The line is a kept agent's wake (`WorkspaceInfo.wake`).
+    var saysWake = false
 
     /// The status where no bar shows (the command bar, the catch-up card): a step worked on says Working.
     var statusAlone: String { isPlanStep && mark == .working ? "Working · " + status.text : status.words }
@@ -246,6 +248,12 @@ extension WorkspaceInfo {
         }
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
+        // A kept agent at rest says its next wake, not its finished turn: it falls asleep on it.
+        if let wake {
+            var summary = if case .failed = wake.state { row(.error, wake.line, .error) } else { row(.idle, wake.line, .neutral) }
+            summary.saysWake = true
+            return summary
+        }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }

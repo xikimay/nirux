@@ -132,6 +132,10 @@ final class WorkspaceState {
     /// Listed above the space's Plan and Tasks: its Lead, then its
     /// residents.
     var isPinned: Bool { isLead || isResident }
+    /// A resident's next wake, noted by its agent (wake_me): Nirux types
+    /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
+    /// launches; a task let go loses it.
+    var wake: AgentWake?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

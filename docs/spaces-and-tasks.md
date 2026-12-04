@@ -96,6 +96,26 @@ Nirux then makes a new folder named after the task in `~/Nirux Tasks` (Settings 
 
 Claude Code, Codex and Antigravity ask whether to trust each new folder, and the row reads `Needs you · Trust this folder?` until you answer in its terminal. Trusting `~/Nirux Tasks` once in Claude Code covers every folder in it. Antigravity trusts exact folders, so it also asks in each new worktree.
 
+### Agents you keep
+
+**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent: its row stays on top, and its folder stays when a conversation ends. **Demote to Task** makes it a task again.
+
+A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its row then reads `Next: Dec 12 · prescription renewal`, and its face closes its eyes. At that time Nirux types the reason into its prompt. The agent reads its notes, then asks you something, or notes its next wake and rests again. "Every morning" works this way: at each wake, the agent notes the next morning.
+
+- One wake at a time: a new one replaces the last. A local time the clocks skip (summer time starts) is refused; one they play twice is its first.
+- Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
+- Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits and the row reads `Wake Now starts Claude`.
+- After Nirux restarts, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
+- With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
+- If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
+- Past the space's task budget, no wake goes. The row reads `Wake held · over budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
+- An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time or budget; at your shell, it starts Claude there.
+- What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
+- Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
+
+With motion on, the eyes close and a small "z" floats off as the agent falls asleep; they open and blink once when it wakes, before it turns green. A question makes its row grow and its buttons come in one after another; the button you click goes down under it. With Reduce Motion, or **Animate the interface** off, the row only changes state.
+
 ### Templates
 
 A template is text added to the handover file. Each space has its own templates, edited in Space Settings › Templates. A new space offers three: Bugfix, Feature (full review cycle) and Investigation (no code).

@@ -24,6 +24,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testResumeTaskMenuItem": ["Resume with…"],
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
+            "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
@@ -96,7 +97,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let promotable = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
             shell.workspaces[keptIndex].isResident = true
             let kept = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
-            let titles = (menus + [leadMenu, promotable, kept]).flatMap(\.items)
+            // A wake noted: Wake Now and Cancel Wake.
+            shell.workspaces[keptIndex].wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            shell.updateSidebar()
+            let waking = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
+            let titles = (menus + [leadMenu, promotable, kept, waking]).flatMap(\.items)
                 .filter { !$0.isSeparatorItem && !spaces.contains(ObjectIdentifier($0)) }.map(\.title)
             Self.menuCoverage.checkEveryItemIsCovered(
                 offered: Array(Set(titles)), testNames: UIFlowCoverage.testNames(of: Self.self)
@@ -114,6 +119,40 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
             XCTAssertEqual(menus[2].items.prefix(4).map(\.title), ["Review Branch", "Clean Up Worktree…", "", "Organize"])
+        }
+    }
+
+    /// A kept agent's menu while a wake is noted: Cancel Wake drops it;
+    /// Wake Now, its terminal at its shell, starts Claude with the wake as
+    /// its opening.
+    func testWakeMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            health.isResident = true
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === health }), columnIndex: nil)
+            }
+            XCTAssertFalse(try menu().items.contains { $0.title == NiruxShellView.wakeNowTitle }, "no wake noted")
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            harness.perform([NiruxShellView.cancelWakeTitle], in: try menu())
+            XCTAssertNil(health.wake)
+
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            let claude = AgentStandIn()
+            defer { claude.remove() }
+            harness.restartedAgent = claude.command()
+            harness.waitUntil("its shell in front") {
+                guard let pty = health.columns.first?.pty, let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+            }
+            harness.perform([NiruxShellView.wakeNowTitle], in: try menu())
+            harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
+            harness.waitUntil("the wake spent") { health.wake == nil }
         }
     }
 

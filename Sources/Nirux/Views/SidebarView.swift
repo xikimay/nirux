@@ -483,6 +483,7 @@ final class SidebarView: NSView {
         } else if !lastProfiles.isEmpty || !lastInfos.isEmpty {
             noteRowMoments(from: lastInfos, to: workspaces)
             noteResidentMoves(from: lastInfos, to: workspaces)
+            noteAgentMoments(from: lastInfos, to: workspaces)
         }
         lastProfiles = profiles
         lastInfos = workspaces
@@ -524,6 +525,9 @@ final class SidebarView: NSView {
     /// The rows that just joined the pinned ones or left them (see
     /// SidebarView+Residents).
     var residentMoves: [ResidentMove] = []
+    /// A kept agent fell asleep, woke, asked or was answered (see
+    /// SidebarView+Wakes), by workspace.
+    var agentMoments: [String: AgentMoment] = [:]
     var archivedBumpAt: CFTimeInterval?
     weak var archivedCountLabel: NSTextField?
 
@@ -1077,6 +1081,10 @@ final class SidebarView: NSView {
                 menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
             case nil:
                 break
+            }
+            if workspace?.wake != nil {
+                menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) }
+                menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) }
             }
             if offersSubtask?(workspaceIndex) == true {
                 menu.addClosureItem(title: Self.newSubtaskTitle) { act(.newSubtask) }

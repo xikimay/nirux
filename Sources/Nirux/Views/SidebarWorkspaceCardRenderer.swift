@@ -41,6 +41,9 @@ final class SidebarWorkspaceCardRenderer {
     /// When the task was kept as an agent, while its face still draws
     /// itself (see SidebarView+Residents).
     private let promotedAt: CFTimeInterval?
+    /// When the kept agent fell asleep, woke, asked or was answered, while
+    /// its row shows it (see SidebarView+Wakes).
+    private let agentMoment: SidebarView.AgentMoment?
     /// The clock the row's movements are timed from (`CACurrentMediaTime`).
     private let now: CFTimeInterval
 
@@ -59,7 +62,8 @@ final class SidebarWorkspaceCardRenderer {
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
-        promotedAt: CFTimeInterval? = nil, now: CFTimeInterval = CACurrentMediaTime(), onCheckStep: ((String) -> Void)? = nil
+        promotedAt: CFTimeInterval? = nil, agentMoment: SidebarView.AgentMoment? = nil, now: CFTimeInterval = CACurrentMediaTime(),
+        onCheckStep: ((String) -> Void)? = nil
     ) {
         self.onCheckStep = onCheckStep
         layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth)
@@ -69,6 +73,7 @@ final class SidebarWorkspaceCardRenderer {
         self.readyAt = readyAt
         self.mergedAt = mergedAt
         self.promotedAt = promotedAt
+        self.agentMoment = agentMoment
         self.now = now
     }
 
@@ -276,9 +281,13 @@ final class SidebarWorkspaceCardRenderer {
         // Only the row's own mark waits for the user: a compact row's is
         // merged or grey. The status line says it to VoiceOver.
         let icon = mark == .needsYou ? workspace.stateIcon(summary: layout.summary) : StateIcon(mark: mark, station: workspace.station)
-        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center, face: workspace.isResident)
+        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center, face: workspace.isResident, eyesShut: workspace.sleeps)
         append(host)
-        if workspace.isResident { buildFaceArrival(over: host, icon: icon) }
+        if workspace.isResident {
+            buildFaceArrival(over: host, icon: icon)
+            buildSleepMotion(over: host, icon: icon)
+            if mark == .needsYou { buildAskPop(of: host) }
+        }
         // Drawn once, when the checks pass in front of the user.
         if mark == .readyToMerge { buildCheck(over: host, startedAt: readyAt, holds: false) }
         return Self.drawsTurnEnd(over: mark) ? host : nil
@@ -287,11 +296,14 @@ final class SidebarWorkspaceCardRenderer {
     /// A state icon centred on `center`, in a host that takes no click (as
     /// the dot didn't) and has a layer of its own: a check drawn over it
     /// fades it meanwhile. The rows, the Lead's row and the catch-up card.
-    static func stateIconView(_ icon: StateIcon, size: CGFloat, center: NSPoint, face: Bool = false) -> SidebarBackgroundView {
+    static func stateIconView(
+        _ icon: StateIcon, size: CGFloat, center: NSPoint, face: Bool = false, eyesShut: Bool = false
+    ) -> SidebarBackgroundView {
         let host = SidebarBackgroundView(frame: NSRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
         host.wantsLayer = true
         let view = StateIconView(icon, size: size)
         view.showsFace = face
+        view.eyesShut = eyesShut
         view.frame = host.bounds
         view.setAccessibilityElement(false)
         host.addSubview(view)
@@ -403,6 +415,16 @@ final class SidebarWorkspaceCardRenderer {
         // and its pass is slow enough to stay smooth at that rate.
         run.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
         band.add(run, forKey: Self.workingLineKey)
+        if let moment = agentMoment, moment.kind == .woke, now - moment.at < moment.duration {
+            // Waking, it comes on after the blink, with the face's colour.
+            let after = CAKeyframeAnimation(keyPath: "opacity")
+            after.values = [0, 0, 1]
+            after.keyTimes = [0, NSNumber(value: Self.colourAfterWaking / moment.duration), 1]
+            after.beginTime = moment.at
+            after.duration = moment.duration
+            after.fillMode = .backwards
+            band.add(after, forKey: Self.colourKey)
+        }
         append(line)
     }
 
@@ -530,6 +552,156 @@ final class SidebarWorkspaceCardRenderer {
         append(host)
     }
 
+    static let sleepMotionID = NSUserInterfaceItemIdentifier("nirux.sidebar.sleep")
+    static let eyesKey = "eyes"
+    static let blinkKey = "blink"
+    static let floatKey = "float"
+    static let arriveKey = "arrive"
+    static let arriveSpringKey = "arrive.spring"
+    static let askPopKey = "askPop"
+    /// Eyes closing or opening (the prototype's 0.24 s).
+    static let eyesTurnDuration: CFTimeInterval = 0.24
+    static let colourKey = "colour"
+    /// Waking, past its blink's middle: its face and work line take their
+    /// colour by the moment's end.
+    static let colourAfterWaking: CFTimeInterval = 0.65
+
+    /// A kept agent's face falling asleep or waking (`agentMoment`), over
+    /// the face, which waits under it: drawn as its ring and its eyes, each
+    /// closing or opening about its own centre. Gone at its deadline,
+    /// whether or not the animations ran.
+    private func buildSleepMotion(over face: NSView, icon: StateIcon) {
+        guard animates, let moment = agentMoment, [.fellAsleep, .woke].contains(moment.kind), now - moment.at < moment.duration,
+              icon.admitsLabel, let frame = icon.frameLayers(side: face.frame.width) else { return }
+        let side = face.frame.width
+        let asleep = moment.kind == .fellAsleep
+        let host = SidebarBackgroundView(frame: face.frame)
+        host.identifier = Self.sleepMotionID
+        host.wantsLayer = true
+        let drawn = CALayer()
+        drawn.frame = host.bounds
+        drawn.addSublayer(frame.ring)
+        frame.arc.map(drawn.addSublayer)
+        let open = NSValue(caTransform3D: CATransform3DIdentity)
+        let shut = NSValue(caTransform3D: CATransform3DMakeScale(StateIcon.shutScale.width, StateIcon.shutScale.height, 1))
+        // Waking, the face keeps its resting grey through the blink.
+        let resting = StateIcon(.idle, stage: icon.stage)
+        func takesItsColour(_ layer: CAShapeLayer, from rest: CAShapeLayer?) {
+            guard !asleep, let rest else { return }
+            for (key, from, to) in [("strokeColor", rest.strokeColor, layer.strokeColor), ("fillColor", rest.fillColor, layer.fillColor)] where from != to {
+                let colour = CABasicAnimation(keyPath: key)
+                colour.fromValue = from
+                colour.toValue = to
+                colour.beginTime = moment.at + Self.colourAfterWaking
+                colour.duration = moment.duration - Self.colourAfterWaking
+                colour.fillMode = .backwards
+                layer.add(colour, forKey: Self.colourKey + key)
+            }
+        }
+        let rest = resting.frameLayers(side: side)
+        takesItsColour(frame.ring, from: rest?.ring)
+        frame.arc.map { takesItsColour($0, from: rest?.arc) }
+        for (eye, restEye) in zip(icon.eyeLayers(side: side), resting.eyeLayers(side: side)) {
+            takesItsColour(eye, from: restEye)
+            eye.transform = (asleep ? shut : open).caTransform3DValue
+            let turn = CABasicAnimation(keyPath: "transform")
+            turn.fromValue = asleep ? open : shut
+            turn.toValue = asleep ? shut : open
+            turn.beginTime = moment.at
+            turn.duration = Self.eyesTurnDuration
+            turn.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.3, 1)
+            turn.fillMode = .backwards
+            eye.add(turn, forKey: Self.eyesKey)
+            if !asleep {
+                let blink = CAKeyframeAnimation(keyPath: "transform")
+                blink.values = [open, NSValue(caTransform3D: CATransform3DMakeScale(1.3, 0.15, 1)), open]
+                blink.keyTimes = [0, 0.4, 1]
+                blink.timingFunctions = [CAMediaTimingFunction(name: .easeIn), CAMediaTimingFunction(name: .easeOut)]
+                blink.beginTime = moment.at + 0.35
+                blink.duration = 0.5
+                eye.add(blink, forKey: Self.blinkKey)
+            }
+            drawn.addSublayer(eye)
+        }
+        drawn.opacity = 0
+        let show = CABasicAnimation(keyPath: "opacity")
+        show.fromValue = 1
+        show.toValue = 1
+        let wait = CABasicAnimation(keyPath: "opacity")
+        wait.fromValue = 0
+        wait.toValue = 0
+        for animation in [show, wait] {
+            animation.beginTime = moment.at
+            animation.duration = moment.duration
+            animation.fillMode = .backwards
+        }
+        drawn.add(show, forKey: "show")
+        face.layer?.add(wait, forKey: Self.faceWaitKey)
+        host.layer?.addSublayer(drawn)
+        if asleep { host.layer?.addSublayer(floatingZ(side: side, from: moment.at + 0.35)) }
+        append(host)
+    }
+
+    /// A small "z" rising off the face's top right, growing, then gone.
+    private func floatingZ(side: CGFloat, from start: CFTimeInterval) -> CALayer {
+        let z = CATextLayer()
+        z.string = "z"
+        z.font = Theme.Font.iconMark
+        z.fontSize = Theme.Font.iconMark.pointSize
+        z.foregroundColor = Theme.Color.textSecondary.cgColor
+        z.alignmentMode = .center
+        z.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+        z.bounds = CGRect(x: 0, y: 0, width: 8, height: 9)
+        z.position = CGPoint(x: side * 0.9, y: side * 0.8)
+        z.opacity = 0
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0, 0.85, 0]
+        fade.keyTimes = [0, 0.3, 1]
+        let rise = CABasicAnimation(keyPath: "transform")
+        rise.fromValue = NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(0, -4, 0), 0.7, 0.7, 1))
+        rise.toValue = NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(7, 10, 0), 1.15, 1.15, 1))
+        let float = CAAnimationGroup()
+        float.animations = [fade, rise]
+        float.beginTime = start
+        float.duration = 1.5
+        float.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        z.add(float, forKey: Self.floatKey)
+        return z
+    }
+
+    /// `view` comes in on `kind`'s moment, `delay` after it: faded in and
+    /// risen `rising` points on a birth's spring.
+    private func arrive(_ view: NSView, after delay: CFTimeInterval, on kind: SidebarView.AgentMoment.Kind, rising: CGFloat) {
+        guard animates, let moment = agentMoment, moment.kind == kind, now - moment.at < moment.duration else { return }
+        view.wantsLayer = true
+        view.layer?.add(SidebarView.birthAppearance(at: moment.at + delay), forKey: Self.arriveKey)
+        view.layer?.add(SidebarView.birthSpring(from: -rising, at: moment.at + delay, damping: 18), forKey: Self.arriveSpringKey)
+    }
+
+    /// A kept agent that asks: what its row grew by comes in, its buttons
+    /// one after another.
+    private func arriveOneAfterAnother(_ added: ArraySlice<NSView>) {
+        guard workspace.isResident else { return }
+        var button = 0
+        for view in added {
+            if view is SidebarBadgeView {
+                arrive(view, after: 0.2 + 0.05 * CFTimeInterval(button), on: .asked, rising: 6)
+                button += 1
+            } else {
+                arrive(view, after: 0.12, on: .asked, rising: 4)
+            }
+        }
+    }
+
+    /// The face turns amber with a small pop.
+    private func buildAskPop(of host: NSView) {
+        guard animates, let moment = agentMoment, moment.kind == .asked, now - moment.at < moment.duration else { return }
+        let centre = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+        let pop = SidebarView.birthSpring("transform", from: SidebarView.scaled(0.8, about: centre), to: SidebarView.scaled(1, about: centre),
+                                          at: moment.at, damping: 14)
+        host.layer?.add(pop, forKey: Self.askPopKey)
+    }
+
     /// A green check is stroked where the row's mark is. At a turn's end
     /// (`holds`) it stays about a second, then gives way to the grey dot;
     /// when a pull request becomes ready, it gives way at once to the
@@ -628,6 +800,7 @@ final class SidebarWorkspaceCardRenderer {
         if layout.summary.mark == .finished { label.setAccessibilityLabel("Done: \(status.text)") }
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
+        if workspace.sleeps { arrive(label, after: 0, on: .fellAsleep, rising: 5) }
         guard let action = status.action else { return nil }
         let url: String
         switch action {
@@ -826,6 +999,8 @@ final class SidebarWorkspaceCardRenderer {
             append(separator)
             top -= 1 + Metrics.actionBlockGap
         }
+        let before = views.count
+        defer { arriveOneAfterAnother(views[before...]) }
         for (position, action) in actions.enumerated() {
             if position > 0 { top -= Metrics.actionRowGap }
             buildAction(action, top: top)
