@@ -361,13 +361,14 @@ enum NiruxMCPServer {
     static func watchResidence(_ context: Context, changed: @escaping @Sendable (Bool) -> Void) -> DispatchSourceFileSystemObject? {
         let descriptor = open(context.stateDirectory.path, O_EVTONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
-        let wasResident = OSAllocatedUnfairLock(initialState: context.isResident)
+        let reading = OSAllocatedUnfairLock(initialState: ResidenceReading(
+            file: context.stateDirectory.appendingPathComponent("state.json"), isResident: context.isResident
+        ))
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: .write, queue: DispatchQueue(label: "nirux.mcp.residence")
         )
         source.setEventHandler {
-            let isResident = context.isResident
-            if wasResident.withLock({ was in defer { was = isResident }; return was != isResident }) { changed(isResident) }
+            if let isResident = reading.withLock({ $0.reread { context.isResident } }) { changed(isResident) }
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()
@@ -573,5 +574,48 @@ private final class ServerOutput: @unchecked Sendable {
         } catch {
             closed = true
         }
+    }
+}
+
+/// A task's residence as its MCP server last read it: read again only once
+/// state.json itself changed (its inode, time or size), as every save,
+/// backup and Mission file stirs the folder.
+struct ResidenceReading {
+    private struct Stamp: Equatable {
+        let inode: UInt64
+        let modified: timespec
+        let size: Int64
+
+        init?(_ path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            (inode, modified, size) = (info.st_ino, info.st_mtimespec, info.st_size)
+        }
+
+        static func == (lhs: Stamp, rhs: Stamp) -> Bool {
+            lhs.inode == rhs.inode && lhs.size == rhs.size
+                && lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec
+        }
+    }
+
+    let file: URL
+    private(set) var isResident: Bool
+    private var stamp: Stamp?
+
+    init(file: URL, isResident: Bool) {
+        self.file = file
+        self.isResident = isResident
+        stamp = Stamp(file.path)
+    }
+
+    /// The residence `read` gives when it changed; `read` runs only once
+    /// the file did.
+    mutating func reread(_ read: () -> Bool) -> Bool? {
+        let now = Stamp(file.path)
+        guard now != stamp else { return nil }
+        stamp = now
+        let was = isResident
+        isResident = read()
+        return isResident == was ? nil : isResident
     }
 }

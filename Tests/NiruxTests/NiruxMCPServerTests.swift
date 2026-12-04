@@ -209,6 +209,31 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(changes.withLock { $0 }, [false, true])
     }
 
+    /// The state folder stirs with every save, backup and Mission file:
+    /// the residence is read again only once state.json itself changed.
+    func testTheResidenceIsReadAgainOnlyOnceStateJSONChanged() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-residence-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let state = folder.appendingPathComponent("state.json")
+        try Data(#"{"workspaces": []}"#.utf8).write(to: state, options: .atomic)
+        var reading = ResidenceReading(file: state, isResident: false)
+        var reads = 0
+        func reread(_ resident: Bool) -> Bool? {
+            reading.reread {
+                reads += 1
+                return resident
+            }
+        }
+        try Data("[]".utf8).write(to: folder.appendingPathComponent("missions.json"), options: .atomic)
+        XCTAssertNil(reread(true))
+        XCTAssertEqual(reads, 0, "another file")
+        try Data(#"{"workspaces": [ ]}"#.utf8).write(to: state, options: .atomic)
+        XCTAssertEqual(reread(true), true)
+        XCTAssertNil(reread(true))
+        XCTAssertEqual(reads, 1)
+    }
+
     func testHandshakeListsTheReadOnlyTools() throws {
         // Claude probes a newer protocol first and falls back on this error.
         let probe = try send(["jsonrpc": "2.0", "id": "probe", "method": "server/discover"])
