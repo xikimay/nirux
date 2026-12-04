@@ -139,6 +139,29 @@ extension NiruxShellView {
 
     // MARK: Its row
 
+    static let wakeNowTitle = "Wake Now"
+    static let cancelWakeTitle = "Cancel Wake"
+
+    /// ⌘P's, for the kept agent in front while a wake is noted.
+    func wakePaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
+        guard let wake = task.wake else { return [] }
+        let noted = AgentWake.stamp(wake.at, timeZone: .current)
+        return [
+            PaletteAction(
+                icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: "Wake “\(task.title)” now, not on \(noted)", shortcut: nil
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                self.wakeNow(task)
+            },
+            PaletteAction(
+                icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)", shortcut: nil
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                self.cancelWake(of: task)
+            }
+        ]
+    }
+
     func wakeNow(_ task: WorkspaceState) {
         switch wake(task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), byUser: true) {
         case .write?:

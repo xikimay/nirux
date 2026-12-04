@@ -110,6 +110,17 @@ struct AgentWakeTests {
         #expect(french.hasPrefix("ven.") && french.hasSuffix("09:00"), "\(french)")
     }
 
+    @Test func itsLineSaysWhereItStands() {
+        let wake = AgentWake(at: 1_797_062_400, reason: "prescription renewal")
+        let locale = Locale(identifier: "en_US")
+        #expect(wake.line(now: now, overBudget: true, timeZone: paris, locale: locale) == "Next: Dec 12 · prescription renewal")
+        #expect(wake.line(now: wake.at, overBudget: false, timeZone: paris, locale: locale) == "Waking · waits for a free prompt")
+        #expect(wake.line(now: wake.at, overBudget: true, timeZone: paris, locale: locale) == "Wake held · past its week budget")
+        let failed = AgentWake(at: wake.at, reason: "r", failure: .init(at: wake.at, why: "Try again."))
+        #expect(failed.line(now: wake.at, overBudget: true, timeZone: paris, locale: locale) == "Wake failed · Try again.")
+        #expect(failed.state(now: wake.at - 1, overBudget: false) == .next)
+    }
+
     @Test func itKeepsItsFailureAcrossASave() throws {
         let wake = AgentWake(at: now, reason: "r", failure: .init(at: now, why: "busy"))
         #expect(try JSONDecoder().decode(AgentWake.self, from: JSONEncoder().encode(wake)) == wake)

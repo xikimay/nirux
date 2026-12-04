@@ -248,6 +248,14 @@ extension NiruxShellView {
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
         info.isResident = workspace.isResident
+        info.wake = workspace.wake.map { wake in
+            let now = Date().timeIntervalSince1970
+            let overBudget = isOverBudget(workspace)
+            return SidebarWake(
+                state: wake.state(now: now, overBudget: overBudget),
+                line: wake.line(now: now, overBudget: overBudget, timeZone: .current, locale: .current)
+            )
+        }
         info.cloud = cloud
         info.frontPill = workspace.frontPill
         info.shipping = workspace.prInfo.flatMap { pullRequest in

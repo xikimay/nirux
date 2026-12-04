@@ -172,7 +172,8 @@ struct StateIcon: Hashable, Sendable {
     /// A task kept as an agent (Promote to Agent…): two eyes in the ring,
     /// where a label goes, in the label's colour. An icon with a glyph to
     /// show (amber, red) draws it instead, as for a label.
-    func drawFace(in context: CGContext, rect: CGRect) {
+    /// `shut`: asleep until its wake (`WorkspaceInfo.sleeps`).
+    func drawFace(in context: CGContext, rect: CGRect, shut: Bool = false) {
         draw(in: context, rect: rect, labelled: true)
         guard admitsLabel else { return }
         let side = min(rect.width, rect.height)
@@ -180,7 +181,7 @@ struct StateIcon: Hashable, Sendable {
         context.beginPath()
         context.translateBy(x: rect.midX - side / 2, y: rect.midY - side / 2)
         context.scaleBy(x: side / 16, y: side / 16)
-        context.addPath(Self.eyes)
+        context.addPath(Self.eyes(shut: shut))
         context.setFillColor(labelColor.cgColor)
         context.fillPath()
         context.restoreGState()
@@ -189,9 +190,25 @@ struct StateIcon: Hashable, Sendable {
     /// The eyes as a layer `side` points wide, in the label's colour, for
     /// a host that opens them.
     func eyesLayer(side: CGFloat) -> CAShapeLayer {
-        let layer = Self.layer(Self.eyes, side: side)
+        let layer = Self.layer(Self.eyes(shut: false), side: side)
         layer.fillColor = labelColor.cgColor
         return layer
+    }
+
+    /// Each eye open as a layer of its own, centred on it, for a host that
+    /// closes or opens them (`shutScale`) in a face `side` points wide.
+    func eyeLayers(side: CGFloat) -> [CAShapeLayer] {
+        let unit = side / 16
+        return Self.eyeCentres.map { centre in
+            let layer = CAShapeLayer()
+            layer.bounds = CGRect(x: 0, y: 0, width: Self.eyeSize.width * unit, height: Self.eyeSize.height * unit)
+            // Level with the ring's centre: the grid's y-down doesn't move it.
+            layer.position = CGPoint(x: centre.x * unit, y: centre.y * unit)
+            let radius = Self.eyeSize.width * unit / 2
+            layer.path = CGPath(roundedRect: layer.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            layer.fillColor = labelColor.cgColor
+            return layer
+        }
     }
 
     /// The ring or disc in the state's colour without a glyph, the station
@@ -247,10 +264,20 @@ struct StateIcon: Hashable, Sendable {
         ellipseIn: CGRect(x: 8 - ringRadius, y: 8 - ringRadius, width: 2 * ringRadius, height: 2 * ringRadius), transform: nil
     )
     /// Two upright capsules either side of the centre.
-    private static var eyes: CGPath {
+    private static let eyeCentres = [CGPoint(x: 5.9, y: 8), CGPoint(x: 10.1, y: 8)]
+    private static let eyeSize = CGSize(width: 1.8, height: 3)
+    /// A shut eye's size, of its open one's: flatter, wider.
+    static let shutScale = CGSize(width: 1.4, height: 0.28)
+
+    private static func eyes(shut: Bool) -> CGPath {
+        let size = shut ? CGSize(width: eyeSize.width * shutScale.width, height: eyeSize.height * shutScale.height) : eyeSize
+        let radius = min(size.width, size.height) / 2
         let path = CGMutablePath()
-        for x: CGFloat in [5, 9.2] {
-            path.addRoundedRect(in: CGRect(x: x, y: 6.5, width: 1.8, height: 3), cornerWidth: 0.9, cornerHeight: 0.9)
+        for centre in eyeCentres {
+            path.addRoundedRect(
+                in: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height),
+                cornerWidth: radius, cornerHeight: radius
+            )
         }
         return path
     }
@@ -437,6 +464,10 @@ final class StateIconView: NSView {
     var showsFace = false {
         didSet { if showsFace != oldValue { needsDisplay = true } }
     }
+    /// The face's eyes shut: asleep until its wake.
+    var eyesShut = false {
+        didSet { if eyesShut != oldValue { needsDisplay = true } }
+    }
 
     /// The label drawn now: none while the glyph or the face shows.
     var shownLabel: String? { icon.admitsLabel && !showsFace ? label : nil }
@@ -460,7 +491,7 @@ final class StateIconView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        if showsFace { return icon.drawFace(in: context, rect: bounds) }
+        if showsFace { return icon.drawFace(in: context, rect: bounds, shut: eyesShut) }
         let label = shownLabel
         icon.draw(in: context, rect: bounds, labelled: label != nil)
         guard let label else { return }

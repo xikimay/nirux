@@ -506,6 +506,12 @@ extension NiruxShellView {
         case .demoteResident:
             demoteResident(workspaces[workspaceIndex])
             return
+        case .wakeNow:
+            wakeNow(workspaces[workspaceIndex])
+            return
+        case .cancelWake:
+            cancelWake(of: workspaces[workspaceIndex])
+            return
         case .startWaitingTask:
             startWaitingTask(workspaces[workspaceIndex])
             return

@@ -183,6 +183,31 @@ extension AgentWake {
         return formatter.string(from: Date(timeIntervalSince1970: time))
     }
 
+    /// Where it stands, as its row says it.
+    public enum State: Hashable, Sendable {
+        /// Not its time: its agent sleeps.
+        case next
+        case waking
+        case held
+        case failed(why: String)
+    }
+
+    public func state(now: TimeInterval, overBudget: Bool) -> State {
+        if now < at { return .next }
+        if let failure { return .failed(why: failure.why) }
+        return overBudget ? .held : .waking
+    }
+
+    /// Its row's line: "Next: Dec 12 · prescription renewal".
+    public func line(now: TimeInterval, overBudget: Bool, timeZone: TimeZone, locale: Locale) -> String {
+        switch state(now: now, overBudget: overBudget) {
+        case .next: "Next: \(when(now: now, timeZone: timeZone, locale: locale)) · \(reason)"
+        case .waking: "Waking · waits for a free prompt"
+        case .held: "Wake held · past its week budget"
+        case .failed(let why): "Wake failed · \(why)"
+        }
+    }
+
     /// When, on its row: the time today, the weekday and time within the
     /// week, else the day ("Dec 12").
     public func when(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {

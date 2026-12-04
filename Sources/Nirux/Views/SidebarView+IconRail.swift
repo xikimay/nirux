@@ -133,7 +133,7 @@ extension SidebarView {
         let saysLess = summary.status.tone == .branch || icon != rowIcon
         return IconRail.Item(
             id: info.id, title: info.title, icon: icon, detail: saysLess ? nil : summary.status.words,
-            label: info.isLead ? nil : initials[info.id], isResident: info.isResident
+            label: info.isLead ? nil : initials[info.id], isResident: info.isResident, sleeps: info.sleeps
         )
     }
 }

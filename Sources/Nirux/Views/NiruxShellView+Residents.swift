@@ -82,7 +82,7 @@ extension NiruxShellView {
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.demoteResident(task)
-            }]
+            }] + wakePaletteActions(task)
         case .refused?, nil:
             return []
         }

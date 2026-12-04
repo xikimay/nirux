@@ -111,6 +111,7 @@ extension SidebarView {
         applyBirthMotion()
         applyMergeMotion()
         applyResidentMotion()
+        applyAgentResizeMotion()
         if revealsOnboardingCardOnNextBuild, onboardingCard != nil {
             revealsOnboardingCardOnNextBuild = false
             revealOnboardingCard()
@@ -720,6 +721,7 @@ extension SidebarView {
             readyAt: readyAt[workspace.id],
             mergedAt: mergedAt[workspace.id],
             promotedAt: promotedAt(workspace.id),
+            agentMoment: agentMoments[workspace.id],
             now: clock(),
             onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
         ).render()
