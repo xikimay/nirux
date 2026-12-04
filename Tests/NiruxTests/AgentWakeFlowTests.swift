@@ -174,7 +174,7 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(kept.task.wake, AgentWake(at: now - 1, reason: "renewal"), "still noted")
-            XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Waking · waits for a free prompt")
+            XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake waits · prompt busy")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
         }
     }
@@ -349,7 +349,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(harness.terminalRestarts, [])
             XCTAssertNotNil(task.wake)
             let row = try row(of: task, in: shell)
-            XCTAssertEqual(row.rowSummary.status.text, "Wake waits · Claude isn't running: Wake Now starts it")
+            XCTAssertEqual(row.rowSummary.status.text, "Wake Now starts Claude")
             XCTAssertFalse(row.sleeps)
 
             let claude = AgentStandIn()
@@ -488,7 +488,7 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
             shell.checkAgentWakes(now: now)
             XCTAssertNotNil(kept.task.wake, "held")
-            XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake held · past its week budget")
+            XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake held · over budget")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
             shell.wakeNow(kept.task)

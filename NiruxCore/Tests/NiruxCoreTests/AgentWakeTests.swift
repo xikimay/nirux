@@ -118,7 +118,7 @@ struct AgentWakeTests {
         #expect(wake.step(agent(.shell), now: now) == .waitForClaude)
         #expect(wake.state(now: now, overBudget: false, atShell: true) == .waitsForClaude)
         #expect(wake.line(now: now, overBudget: false, atShell: true, timeZone: paris, locale: Locale(identifier: "en_US"))
-            == "Wake waits · Claude isn't running: Wake Now starts it")
+            == "Wake Now starts Claude")
     }
 
     @Test func aStartThatAnsweredLateTookIt() {
@@ -174,8 +174,8 @@ struct AgentWakeTests {
         let wake = AgentWake(at: 1_797_062_400, reason: "prescription renewal")
         let locale = Locale(identifier: "en_US")
         #expect(wake.line(now: now, overBudget: true, atShell: true, timeZone: paris, locale: locale) == "Next: Dec 12 · prescription renewal")
-        #expect(wake.line(now: wake.at, overBudget: false, atShell: false, timeZone: paris, locale: locale) == "Waking · waits for a free prompt")
-        #expect(wake.line(now: wake.at, overBudget: true, atShell: true, timeZone: paris, locale: locale) == "Wake held · past its week budget")
+        #expect(wake.line(now: wake.at, overBudget: false, atShell: false, timeZone: paris, locale: locale) == "Wake waits · prompt busy")
+        #expect(wake.line(now: wake.at, overBudget: true, atShell: true, timeZone: paris, locale: locale) == "Wake held · over budget")
         let failed = AgentWake(at: wake.at, reason: "r", failure: .init(at: wake.at, why: "Try again."))
         #expect(failed.line(now: wake.at, overBudget: true, atShell: false, timeZone: paris, locale: locale) == "Wake failed · Try again.")
         #expect(failed.state(now: wake.at - 1, overBudget: false, atShell: false) == .next)

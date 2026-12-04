@@ -32,7 +32,7 @@ final class AgentWakeMotionTests: XCTestCase {
             diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isResident = kept
-        info.wake = wake.map { SidebarWake(state: $0, line: $0 == .next ? "Next: Dec 12 · renewal" : "Waking · waits for a free prompt") }
+        info.wake = wake.map { SidebarWake(state: $0, line: $0 == .next ? "Next: Dec 12 · renewal" : "Wake waits · prompt busy") }
         return info
     }
 

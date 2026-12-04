@@ -262,9 +262,9 @@ extension AgentWake {
     public func line(now: TimeInterval, overBudget: Bool, atShell: Bool, timeZone: TimeZone, locale: Locale) -> String {
         switch state(now: now, overBudget: overBudget, atShell: atShell) {
         case .next: "Next: \(when(now: now, timeZone: timeZone, locale: locale)) · \(reason)"
-        case .waking: "Waking · waits for a free prompt"
-        case .waitsForClaude: "Wake waits · Claude isn't running: Wake Now starts it"
-        case .held: "Wake held · past its week budget"
+        case .waking: "Wake waits · prompt busy"
+        case .waitsForClaude: "Wake Now starts Claude"
+        case .held: "Wake held · over budget"
         case .failed(let why): "Wake failed · \(why)"
         }
     }
