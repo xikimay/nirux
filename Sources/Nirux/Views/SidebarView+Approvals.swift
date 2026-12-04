@@ -430,6 +430,7 @@ extension SidebarView {
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
         ) {
             lastButtonActionAt = time
+            pressDown(button)
             onTurnAnswer?(answer.question, answer.answer, button)
         } else if let answer = Self.missionAnswerClick(
             pressed: pressed, released: released, clickCount: clickCount,

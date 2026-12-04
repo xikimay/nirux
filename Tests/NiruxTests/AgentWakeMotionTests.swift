@@ -168,7 +168,19 @@ final class AgentWakeMotionTests: XCTestCase {
         for (position, time) in arrivals.enumerated() { XCTAssertEqual(time, start + 0.2 + 0.05 * Double(position), accuracy: 0.001) }
         XCTAssertNotNil(try face(of: "kept", in: sidebar).superview?.layer?.animation(forKey: SidebarWorkspaceCardRenderer.askPopKey))
 
+        // Answered: its button goes down and comes back up.
         clock.time += 5
+        var answers: [String] = []
+        sidebar.onTurnAnswer = { _, answer, _ in answers.append("\(answer)") }
+        let yesArea = try XCTUnwrap(sidebar.hitAreas.first { if case .turnAnswer(_, _, _, .yes) = $0.region { true } else { false } })
+        let yes = try XCTUnwrap(SidebarView.armedButtonKey(for: yesArea.region).flatMap { sidebar.approvalButtonViews[$0] })
+        waitUntil("Yes armed") { sidebar.pressApprovalButton(yesArea.region) }
+        XCTAssertEqual(answers.count, 1)
+        let press = try XCTUnwrap(yes.layer?.animation(forKey: SidebarView.answerPressKey) as? CAKeyframeAnimation)
+        XCTAssertEqual(press.beginTime, clock.time)
+        XCTAssertEqual((press.values?[1] as? NSValue)?.caTransform3DValue.m11 ?? 1, 0.9, accuracy: 0.001)
+        XCTAssertEqual((press.values?.last as? NSValue)?.caTransform3DValue.m11, 1, "back up")
+
         let answered = clock.time
         sidebar.update(profiles: [], workspaces: rest)
         let back = try XCTUnwrap(sidebar.rowFrame(workspaceID: "task"))
@@ -193,6 +205,11 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertTrue(sidebar.expandedViews.allSatisfy {
             $0.layer?.animation(forKey: SidebarView.agentResizeKey) == nil && $0.layer?.animation(forKey: SidebarWorkspaceCardRenderer.arriveKey) == nil
         })
+        let yesArea = try XCTUnwrap(sidebar.hitAreas.first { if case .turnAnswer(_, _, _, .yes) = $0.region { true } else { false } })
+        let yes = try XCTUnwrap(SidebarView.armedButtonKey(for: yesArea.region).flatMap { sidebar.approvalButtonViews[$0] })
+        sidebar.onTurnAnswer = { _, _, _ in }
+        waitUntil("Yes armed") { sidebar.pressApprovalButton(yesArea.region) }
+        XCTAssertNil(yes.layer?.animation(forKey: SidebarView.answerPressKey), "it answers without going down")
         sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .waking), row("task", index: 1, kept: false)])
         XCTAssertNil(sleepMotion(in: sidebar))
     }

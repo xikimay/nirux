@@ -38,6 +38,23 @@ extension SidebarView {
     }
 
     static let agentResizeKey = "agentResize"
+    static let answerPressKey = "answerPress"
+
+    /// An answer's button goes down under the click and comes back up; the
+    /// row takes its size back once its question is gone.
+    func pressDown(_ button: NSView?) {
+        guard animates, let button else { return }
+        button.wantsLayer = true
+        let centre = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+        let press = CAKeyframeAnimation(keyPath: "transform")
+        press.values = [1, 0.9, 1].map { Self.scaled($0, about: centre) }
+        press.keyTimes = [0, 0.3, 1]
+        press.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.3, 1)]
+        press.beginTime = clock()
+        press.duration = 0.3
+        press.fillMode = .backwards
+        button.layer?.add(press, forKey: Self.answerPressKey)
+    }
 
     /// Between two refreshes of the same space, before the rows are rebuilt.
     func noteAgentMoments(from previous: [WorkspaceInfo], to infos: [WorkspaceInfo]) {
