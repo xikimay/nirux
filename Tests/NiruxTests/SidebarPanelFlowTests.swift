@@ -148,13 +148,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// Promote to Agent… on a task without a repository asks first, then
-    /// keeps its row under the Lead's, across a relaunch, where nothing
-    /// archives it; its sub-task lists among the tasks. Demote to Task asks
-    /// nothing and lists it where it was. A
-    /// task in a repository and the Lead don't offer it; a sub-task shows it
-    /// dimmed, saying why, while its task is open, kept or archived: its
-    /// task closed, it is a task like the others.
+    /// Promote to Agent… on a task without a repository asks first (a task
+    /// changed under the alert says so and stays as it was), then keeps its
+    /// row under the Lead's, across a relaunch, where nothing archives it;
+    /// its sub-task lists among the tasks. Demote to Task asks nothing and
+    /// lists it where it was. A task in a repository and the Lead don't
+    /// offer it; a sub-task shows it dimmed, saying why, while its task is
+    /// open, kept or archived: its task closed, it is a task like the others.
     func testPromoteToAgentMenuItems() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -190,6 +190,16 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
             XCTAssertEqual(harness.alerts.last, "Keep “Notes” as an agent?")
             XCTAssertFalse(notes.isResident, "cancelled")
+            let modal = shell.sideEffects.runModal
+            shell.sideEffects.runModal = { alert in
+                notes.isInactive = true
+                return modal(alert)
+            }
+            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+            shell.sideEffects.runModal = modal
+            XCTAssertFalse(notes.isResident, "archived under the alert")
+            XCTAssertEqual(shell.toast?.message, "“Notes” changed meanwhile. Nothing was promoted.")
+            notes.isInactive = false
             harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
             XCTAssertTrue(notes.isResident)
             XCTAssertEqual(listed(), [lead.workspace.title, "Notes", "Work", "Child"])

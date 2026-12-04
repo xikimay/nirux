@@ -154,7 +154,11 @@ final class ResidentMotionTests: XCTestCase {
         let lift = try XCTUnwrap(view(SidebarView.residentLiftID, in: sidebar))
         XCTAssertEqual(sidebar.convert(lift.frame, from: lift.superview), after["kept"])
         XCTAssertEqual(lift.layer?.opacity, 0)
-        XCTAssertEqual(lift.layer?.animation(forKey: SidebarView.residentLiftKey)?.beginTime, start)
+        XCTAssertEqual(lift.layer?.backgroundColor?.alpha, 1, "the rows it passes don't show through")
+        let show = try XCTUnwrap(lift.layer?.animation(forKey: SidebarView.residentLiftKey) as? CAKeyframeAnimation)
+        XCTAssertEqual(show.beginTime, start)
+        XCTAssertEqual((show.values?[1] as? NSNumber)?.doubleValue, 1)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(show.keyTimes?[1]).doubleValue * show.duration, 1.0 / 60, "opaque before it passes a row")
         XCTAssertEqual((move(of: lift)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(before["kept"]!.maxY - after["kept"]!.maxY), accuracy: 0.5)
 
         // Its face draws itself over the one it gives way to.

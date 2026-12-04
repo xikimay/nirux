@@ -45,7 +45,7 @@ extension NiruxShellView {
         alert.addButton(withTitle: "Cancel")
         guard runModal(alert) == .alertFirstButtonReturn else { return }
         // Read again: the task may have closed or moved under the modal.
-        guard residentOffer(task) == .promote else { return }
+        guard residentOffer(task) == .promote else { return showToast("“\(task.title)” changed meanwhile. Nothing was promoted.") }
         setResident(task, true)
     }
 

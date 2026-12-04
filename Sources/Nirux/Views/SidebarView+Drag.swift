@@ -254,7 +254,7 @@ extension SidebarView {
     }
 
     /// A card picked up off the list: raised, outlined, its shadow all
-    /// around; it hides what it passes over.
+    /// around.
     static func liftCard(_ layer: CALayer) {
         layer.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
         layer.cornerRadius = 8

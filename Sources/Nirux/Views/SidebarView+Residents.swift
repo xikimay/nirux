@@ -124,11 +124,14 @@ extension SidebarView {
         lift.wantsLayer = true
         guard let layer = lift.layer else { return }
         Self.liftCard(layer)
-        // Shown by its animation only.
+        // Opaque, as the drag ghost isn't: the rows it passes don't show
+        // through. Shown by its animation only, opaque within a frame,
+        // before it passes anything.
+        layer.backgroundColor = Theme.Color.raised.cgColor
         layer.opacity = 0
         let show = CAKeyframeAnimation(keyPath: "opacity")
         show.values = [0, 1, 1, 0]
-        show.keyTimes = [0, 0.15, 0.7, 1]
+        show.keyTimes = [0, 0.025, 0.7, 1]
         show.duration = Self.residentRiseDuration
         show.beginTime = start
         layer.add(show, forKey: Self.residentLiftKey)
