@@ -38,6 +38,8 @@ extension SidebarView {
     }
 
     static let agentResizeKey = "agentResize"
+    /// One per kept agent: two resizing in the same refresh add up.
+    static func agentResizeKey(of id: String) -> String { agentResizeKey + "." + id }
     static let answerPressKey = "answerPress"
 
     /// An answer's button goes down under the click and comes back up; the
@@ -96,7 +98,7 @@ extension SidebarView {
                     ?? under.filter({ $0.frame.maxY <= view.frame.minY + 1 }).max(by: { $0.frame.maxY < $1.frame.maxY }),
                     !archived.contains(owner.id) else { continue }
                 view.wantsLayer = true
-                view.layer?.add(Self.birthSpring(from: change, at: moment.at, damping: 26), forKey: Self.agentResizeKey)
+                view.layer?.add(Self.birthSpring(from: change, at: moment.at, damping: 26), forKey: Self.agentResizeKey(of: id))
             }
         }
     }

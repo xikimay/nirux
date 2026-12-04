@@ -141,9 +141,55 @@ final class AgentWakeMotionTests: XCTestCase {
         let following = falling.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(falling.convert($0.frame, from: $0.superview)) }
         XCTAssertFalse(following.isEmpty)
         for view in following {
-            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey) as? CASpringAnimation)
+            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept")) as? CASpringAnimation)
             XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(change), accuracy: 0.5)
             XCTAssertEqual(follow.beginTime, start)
+        }
+    }
+
+    /// Two kept agents changing size in the same refresh (two "every
+    /// morning" agents falling asleep at once): the views under both follow
+    /// both, a spring for each; those between them follow the first only.
+    func testTwoAgentsResizingTogetherAddUp() throws {
+        let clock = Clock()
+        let long = "Next: Mon 9:00 AM · quarterly review of the insurance"
+        let awake = [row("first", index: 0), row("second", index: 1), row("task", index: 2, kept: false)]
+        let sidebar = sidebar(awake, clock: clock)
+        let ids = ["first", "second", "task"]
+        let before = try ids.map { try XCTUnwrap(sidebar.rowFrame(workspaceID: $0)) }
+        let start = clock.time
+        sidebar.update(profiles: [], workspaces: [
+            row("first", index: 0, wake: .next, line: long), row("second", index: 1, wake: .next, line: long), awake[2]
+        ])
+        let after = try ids.map { try XCTUnwrap(sidebar.rowFrame(workspaceID: $0)) }
+        let (first, second) = (after[0].height - before[0].height, after[1].height - before[1].height)
+        XCTAssertGreaterThan(first, 0.5)
+        XCTAssertGreaterThan(second, 0.5)
+        @MainActor func views(in row: NSRect) -> [NSView] {
+            sidebar.expandedViews.filter { row.insetBy(dx: -1, dy: -1).contains(sidebar.convert($0.frame, from: $0.superview)) }
+        }
+        @MainActor func offsets(of view: NSView) -> [String: Double] {
+            let keys = view.layer?.animationKeys()?.filter { $0.hasPrefix(SidebarView.agentResizeKey) } ?? []
+            return Dictionary(uniqueKeysWithValues: keys.map { key in
+                let spring = view.layer?.animation(forKey: key) as? CASpringAnimation
+                XCTAssertEqual(spring?.beginTime, start)
+                XCTAssertEqual(spring?.isAdditive, true)
+                return (key, (spring?.fromValue as? NSNumber)?.doubleValue ?? 0)
+            })
+        }
+        let under = views(in: after[2])
+        XCTAssertFalse(under.isEmpty)
+        for view in under {
+            let moves = offsets(of: view)
+            XCTAssertEqual(Set(moves.keys), [SidebarView.agentResizeKey(of: "first"), SidebarView.agentResizeKey(of: "second")])
+            XCTAssertEqual(moves.values.reduce(0, +), Double(first + second), accuracy: 0.5)
+        }
+        let between = views(in: after[1])
+        XCTAssertFalse(between.isEmpty)
+        for view in between {
+            let moves = offsets(of: view)
+            XCTAssertEqual(Array(moves.keys), [SidebarView.agentResizeKey(of: "first")])
+            XCTAssertEqual(moves.values.first ?? 0, Double(first), accuracy: 0.5)
         }
     }
 
@@ -193,7 +239,7 @@ final class AgentWakeMotionTests: XCTestCase {
         let following = sidebar.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(sidebar.convert($0.frame, from: $0.superview)) }
         XCTAssertFalse(following.isEmpty)
         for view in following + [try label("Tasks", in: sidebar)] {
-            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey) as? CASpringAnimation)
+            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept")) as? CASpringAnimation)
             XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(grown), accuracy: 0.5)
             XCTAssertEqual(follow.beginTime, start)
             XCTAssertTrue(follow.isAdditive)
@@ -225,7 +271,7 @@ final class AgentWakeMotionTests: XCTestCase {
         let back = try XCTUnwrap(sidebar.rowFrame(workspaceID: "task"))
         let rising = sidebar.expandedViews.filter { back.insetBy(dx: -1, dy: -1).contains(sidebar.convert($0.frame, from: $0.superview)) }
         for view in rising {
-            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey) as? CASpringAnimation)
+            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept")) as? CASpringAnimation)
             XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, -Double(grown), accuracy: 0.5)
             XCTAssertEqual(follow.beginTime, answered)
         }
@@ -242,7 +288,8 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertNil(try label("Next: Dec 12 · renewal", in: sidebar).layer?.animation(forKey: SidebarWorkspaceCardRenderer.arriveKey))
         sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .next, asks: true), row("task", index: 1, kept: false)])
         XCTAssertTrue(sidebar.expandedViews.allSatisfy {
-            $0.layer?.animation(forKey: SidebarView.agentResizeKey) == nil && $0.layer?.animation(forKey: SidebarWorkspaceCardRenderer.arriveKey) == nil
+            let keys = $0.layer?.animationKeys() ?? []
+            return !keys.contains { $0.hasPrefix(SidebarView.agentResizeKey) } && !keys.contains(SidebarWorkspaceCardRenderer.arriveKey)
         })
         let yesArea = try XCTUnwrap(sidebar.hitAreas.first { if case .turnAnswer(_, _, _, .yes) = $0.region { true } else { false } })
         let yes = try XCTUnwrap(SidebarView.armedButtonKey(for: yesArea.region).flatMap { sidebar.approvalButtonViews[$0] })
