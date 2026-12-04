@@ -333,14 +333,21 @@ final class FirstRunHelloView: NSView {
     }
 
     private func turn(to page: Page, subtitle line: String) {
-        // The keyboard on what hides stays on the screen.
-        let hadKeyboard = (window?.firstResponder as? NSView).map { $0.isDescendant(of: tileList) || $0.isDescendant(of: taskList) } ?? false
-        self.page = page
-        subtitle.stringValue = line
-        progress.isHidden = page != .scan
-        rows.forEach { $0.isHidden = page != .scan }
-        tileList.isHidden = page != .ways
-        taskList.isHidden = project == nil
+        keepingKeyboard(on: [tileList, taskList]) {
+            self.page = page
+            subtitle.stringValue = line
+            progress.isHidden = page != .scan
+            rows.forEach { $0.isHidden = page != .scan }
+            tileList.isHidden = page != .ways
+            taskList.isHidden = project == nil
+        }
+    }
+
+    /// The keyboard on one of `views` stays on the screen through `change`,
+    /// which hides, disables or removes them.
+    private func keepingKeyboard(on views: [NSView], through change: () -> Void) {
+        let hadKeyboard = (window?.firstResponder as? NSView).map { held in views.contains { held.isDescendant(of: $0) } } ?? false
+        change()
         if hadKeyboard { window?.makeFirstResponder(self) }
     }
 
@@ -382,7 +389,8 @@ final class FirstRunHelloView: NSView {
     }
 
     private func setTaskRows(_ newRows: [FirstRunTaskRow]) {
-        for row in taskRows where !newRows.contains(where: { $0 === row }) { row.removeFromSuperview() }
+        let leaving = taskRows.filter { row in !newRows.contains { $0 === row } }
+        keepingKeyboard(on: leaving) { leaving.forEach { $0.removeFromSuperview() } }
         taskRows = newRows
         for row in newRows where row.superview == nil { taskList.addSubview(row) }
     }
@@ -420,7 +428,7 @@ final class FirstRunHelloView: NSView {
         let chosen = taskRows.filter(\.isChecked).map(\.suggestion)
         guard !chosen.isEmpty, !isLaunching else { return }
         isLaunching = true
-        taskRows.forEach { $0.checkbox.isEnabled = false }
+        keepingKeyboard(on: taskRows) { taskRows.forEach { $0.checkbox.isEnabled = false } }
         setMessage(nil)
         updateFooter()
         onLaunch?(chosen)

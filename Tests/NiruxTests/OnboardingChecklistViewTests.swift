@@ -479,17 +479,20 @@ extension OnboardingChecklistViewTests {
 
         hello.taskRows[0].checkbox.performClick(nil)
         hello.taskRows[2].checkbox.performClick(nil)
+        XCTAssertTrue(window.makeFirstResponder(hello.taskRows[0].checkbox))
         hello.keyDown(with: held)
         XCTAssertTrue(hello.performKeyEquivalent(with: held))
         XCTAssertEqual(launched, [], "a held Return starts nothing")
         hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
         XCTAssertEqual(launched, [["Explain this project", "TODO: Empty carts"]], "the checked ones, in order")
         XCTAssertEqual(hello.launchButton.title, "Starting…")
+        XCTAssertTrue(window.firstResponder === hello, "the keyboard on a row stays on the screen while they start")
         XCTAssertFalse(hello.continueButton.isEnabled, "the screen waits for how it went")
         hello.started(.explainProject)
         XCTAssertEqual(hello.taskRows.map(\.suggestion), [issue, todo])
 
         hello.launchFailed("Couldn’t fetch origin/main: offline")
+        XCTAssertTrue(window.firstResponder === hello.launchButton, "then on Launch")
         XCTAssertEqual(hello.message.stringValue, "Couldn’t fetch origin/main: offline")
         XCTAssertFalse(hello.message.isHidden)
         XCTAssertEqual(hello.launchButton.title, "Launch 1")
@@ -514,6 +517,9 @@ extension OnboardingChecklistViewTests {
         XCTAssertTrue(keyWindow.firstResponder === hello)
         hello.showFirstTasks([.explainProject], readOnlyMode: nil)
         XCTAssertTrue(keyWindow.firstResponder === hello.launchButton)
+        XCTAssertTrue(keyWindow.makeFirstResponder(hello.taskRows[0].checkbox))
+        hello.readingProject(named: "shop", reading: BoundedProcess.Cancellation())
+        XCTAssertTrue(keyWindow.firstResponder === hello, "from a row that goes to the screen")
 
         // The screen leaving stops a clone it waits for.
         hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)

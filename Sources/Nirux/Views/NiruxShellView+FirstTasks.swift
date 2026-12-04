@@ -33,9 +33,9 @@ extension NiruxShellView {
         guard let hello = firstRunHello else { return }
         switch asked {
         case .source(let source)?:
-            switch startProject(source, picker: FirstRunHelloView.Way.folder.title) {
+            switch startProject(source, picker: FirstRunHelloView.Way.folder.title, for: .firstRunScreen) {
             case .folder(let folder): openFirstProject(folder)
-            case .making(let folder, let doing, let cancellation): hello.awaitProject(folder, doing: doing, making: cancellation)
+            case .making(let folder, let doing, let wait): hello.awaitProject(folder, doing: doing, making: wait)
             case .refused(let reason): hello.projectFailed(reason)
             }
         case .refused(let reason)?: hello.projectFailed(reason)
