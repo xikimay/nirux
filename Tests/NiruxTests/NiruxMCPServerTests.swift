@@ -195,15 +195,18 @@ final class NiruxMCPServerTests: XCTestCase {
         let capabilities = result(try send(initialize, context: task))?["capabilities"] as? [String: [String: Bool]]
         XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
 
-        let changes = OSAllocatedUnfairLock(initialState: 0)
-        let watch = try XCTUnwrap(NiruxMCPServer.watchResidence(task) { changes.withLock { $0 += 1 } })
+        let changes = OSAllocatedUnfairLock(initialState: [Bool]())
+        let watch = try XCTUnwrap(NiruxMCPServer.watchResidence(task) { kept in changes.withLock { $0.append(kept) } })
         defer { watch.cancel() }
-        // Saved again, the same: nothing to list again.
+        // Saved again, the same: nothing to list again. A save may stir
+        // the folder more than once: each change is told once.
         try keep(true)
         try keep(false)
-        waitUntil("let go") { changes.withLock { $0 } == 1 }
+        waitUntil("let go") { changes.withLock { $0.last } == false }
+        try keep(false)
         try keep(true)
-        waitUntil("kept again") { changes.withLock { $0 } == 2 }
+        waitUntil("kept again") { changes.withLock { $0.last } == true }
+        XCTAssertEqual(changes.withLock { $0 }, [false, true])
     }
 
     func testHandshakeListsTheReadOnlyTools() throws {

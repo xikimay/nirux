@@ -234,7 +234,7 @@ enum NiruxMCPServer {
         signal(SIGPIPE, SIG_IGN)
         let output = ServerOutput()
         // Claude Code lists them again at its next turn.
-        let residence = context.isWorkspaceAgent && !context.isLead ? watchResidence(context) { output.write(toolsChanged) } : nil
+        let residence = context.isWorkspaceAgent && !context.isLead ? watchResidence(context) { _ in output.write(toolsChanged) } : nil
         defer { residence?.cancel() }
         // An app tool's call can wait minutes for the app: it answers on its
         // own, so pings and other calls are read and answered meanwhile.
@@ -354,11 +354,11 @@ enum NiruxMCPServer {
         }
     }
 
-    /// Calls `changed` each time the user keeps `context`'s task as an
-    /// agent or lets it go, while its agent runs: wake_me comes or goes
-    /// from its tools. The state folder's entries change as state.json is
-    /// saved; nothing runs in between.
-    static func watchResidence(_ context: Context, changed: @escaping @Sendable () -> Void) -> DispatchSourceFileSystemObject? {
+    /// Calls `changed` with its task's residence each time the user keeps
+    /// `context`'s task as an agent or lets it go, while its agent runs:
+    /// wake_me comes or goes from its tools. The state folder's entries
+    /// change as state.json is saved; nothing runs in between.
+    static func watchResidence(_ context: Context, changed: @escaping @Sendable (Bool) -> Void) -> DispatchSourceFileSystemObject? {
         let descriptor = open(context.stateDirectory.path, O_EVTONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         let wasResident = OSAllocatedUnfairLock(initialState: context.isResident)
@@ -367,7 +367,7 @@ enum NiruxMCPServer {
         )
         source.setEventHandler {
             let isResident = context.isResident
-            if wasResident.withLock({ was in defer { was = isResident }; return was != isResident }) { changed() }
+            if wasResident.withLock({ was in defer { was = isResident }; return was != isResident }) { changed(isResident) }
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()
