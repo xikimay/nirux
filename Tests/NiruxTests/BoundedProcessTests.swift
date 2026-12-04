@@ -437,6 +437,8 @@ extension BoundedProcessTests {
         XCTAssertFalse(work.isCancelled, "the sheet still waits")
         sheet.cancel()
         XCTAssertTrue(work.isCancelled)
+        _ = work.waiter()
+        XCTAssertTrue(work.isCancelled, "for good")
     }
 }
 

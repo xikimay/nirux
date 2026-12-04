@@ -1133,7 +1133,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             sheet.drop(.folder(harness.repo))
             harness.waitUntil("the dropped folder picked") { sheet.selectedRepository?.name == "repo" }
 
-            // Closing the sheet stops a clone nothing else waits for.
+            // Closing the sheet stops a clone nothing else waits for, asked twice.
+            clone("acme/Slow", in: sheet)
             clone("acme/Slow", in: sheet)
             sheet.cancelButton.performClick(nil)
             harness.waitUntil("the clone stopped") { shell.toast?.message == "Cloning acme/Slow stopped." }

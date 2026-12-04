@@ -10,11 +10,21 @@ extension NiruxShellView {
         case stopped(String)
     }
 
+    enum ProjectWaiter { case firstRunScreen, sheet }
+
     struct ProjectBeingMade {
         let source: NewProject.Source
-        /// Stopped once every wait handed out (`waiter()`) is: the
-        /// first-run screen's, the sheet's.
+        /// Stopped once every wait on it is.
         let cancellation: BoundedProcess.Cancellation
+        var waits: [ProjectWaiter: BoundedProcess.Cancellation] = [:]
+
+        /// `waiter`'s wait: the one it has until that stops, else a new one.
+        mutating func wait(for waiter: ProjectWaiter) -> BoundedProcess.Cancellation {
+            if let wait = waits[waiter], !wait.isCancelled { return wait }
+            let wait = cancellation.waiter()
+            waits[waiter] = wait
+            return wait
+        }
     }
 
     /// Past it a clone stops, and its partial folder goes to the Trash.
@@ -76,7 +86,7 @@ extension NiruxShellView {
 
     /// Selects `source`'s repository in the sheet, cloned or made first.
     func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
-        switch startProject(source, picker: NewTaskPanel.chooseRepositoryTitle) {
+        switch startProject(source, picker: NewTaskPanel.chooseRepositoryTitle, for: .sheet) {
         case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id)
         case .making(let folder, let doing, let wait): panel.awaitProject(folder, doing: doing, making: wait)
         case .refused(let reason): panel.pickFailed(reason)
@@ -84,9 +94,9 @@ extension NiruxShellView {
     }
 
     /// Clones or makes `source`'s project off the main thread, one at a
-    /// time per folder. `picker`: the button that picks a folder there, for
-    /// what's in the way.
-    func startProject(_ source: NewProject.Source, picker: String) -> ProjectStart {
+    /// time per folder, for `waiter` to wait for. `picker`: the button that
+    /// picks a folder there, for what's in the way.
+    func startProject(_ source: NewProject.Source, picker: String, for waiter: ProjectWaiter) -> ProjectStart {
         let parent = sideEffects.homeDirectory() + "/" + NewProject.parentFolderName
         let tools = worktreeCleanupTools()
         let cancellation = BoundedProcess.Cancellation()
@@ -110,19 +120,23 @@ extension NiruxShellView {
         // Case ignored, as the disk ignores it.
         let key = folder.lowercased()
         switch projectsBeingMade[key] {
-        case let making? where making.source == source:
+        case var making? where making.source == source:
             // Already under way: waited for as it is.
-            return .making(folder: folder, doing: doing, wait: making.cancellation.waiter())
+            let wait = making.wait(for: waiter)
+            projectsBeingMade[key] = making
+            return .making(folder: folder, doing: doing, wait: wait)
         case let other?:
             return .refused("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
                 + "\(Self.title(of: other.source)): try again once it’s done.")
         case nil:
-            projectsBeingMade[key] = ProjectBeingMade(source: source, cancellation: cancellation)
+            var making = ProjectBeingMade(source: source, cancellation: cancellation)
+            let wait = making.wait(for: waiter)
+            projectsBeingMade[key] = making
             Self.offMain(make) { [weak self] made in
                 self?.projectsBeingMade[key] = nil
                 self?.deliverProject(made, folder: folder)
             }
-            return .making(folder: folder, doing: doing, wait: cancellation.waiter())
+            return .making(folder: folder, doing: doing, wait: wait)
         }
     }
 

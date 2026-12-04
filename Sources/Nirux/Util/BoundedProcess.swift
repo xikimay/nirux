@@ -64,7 +64,7 @@ enum BoundedProcess {
         }
 
         /// One more waiting for this work, stopping its wait on its own: the
-        /// work reads as cancelled once every waiter is.
+        /// work is cancelled once every waiter is, for good.
         func waiter() -> Cancellation {
             let waiter = Cancellation()
             lock.withLock { waiters.append(waiter) }
@@ -72,8 +72,10 @@ enum BoundedProcess {
         }
 
         var isCancelled: Bool {
-            let (cancelled, waiters) = lock.withLock { (cancelled, waiters) }
-            return cancelled || parent?.isCancelled == true || (!waiters.isEmpty && waiters.allSatisfy(\.isCancelled))
+            lock.withLock {
+                if !cancelled, !waiters.isEmpty, waiters.allSatisfy(\.isCancelled) { cancelled = true }
+                return cancelled
+            } || parent?.isCancelled == true
         }
     }
 
