@@ -62,10 +62,6 @@ extension NiruxShellView {
         let step = wake.step(target.agent, now: now)
         switch step {
         case .write(fresh: true, _):
-            guard target.isWorker else {
-                failed(wake, of: task, why: "Only the task's worker terminal can start a new Claude.")
-                break
-            }
             startAfresh(task, for: wake, saying: wake.prompt(now: now, timeZone: .current), model: target.model)
         case .write(fresh: false, _):
             guard let claude = target.foreground else { break }
@@ -85,9 +81,6 @@ extension NiruxShellView {
 
     private struct WakeTarget {
         let column: ColumnState
-        /// Its column is the task's worker, the only one a new Claude starts
-        /// in (`resumeTask` restarts that one).
-        let isWorker: Bool
         /// Its `claude`, running.
         let foreground: ForegroundProcess?
         /// The model its Claude runs, or ran.
@@ -95,13 +88,15 @@ extension NiruxShellView {
         let agent: AgentWake.Agent
     }
 
-    /// The column a wake goes to: the one that noted it, else the task's
-    /// worker; without `snapshot` (its row), its only terminal.
+    /// The column a wake goes to: the one that noted it while its Claude
+    /// runs or waits to resume there, else the task's worker; without
+    /// `snapshot` (its row), the one that noted it or its only terminal.
     func wakeColumn(_ task: WorkspaceState, wake: AgentWake, snapshot: ProcessSnapshot?) -> ColumnState? {
         let terminals = task.columns.filter { $0.pty != nil && !$0.isClosing }
-        if let uuid = wake.agentUUID, let noted = terminals.first(where: { $0.agentUUID == uuid }) { return noted }
-        guard let snapshot else { return terminals.count == 1 ? terminals.first : nil }
-        return taskWorker(task, snapshot: snapshot)
+        let noted = wake.agentUUID.flatMap { uuid in terminals.first { $0.agentUUID == uuid } }
+        guard let snapshot else { return noted ?? (terminals.count == 1 ? terminals.first : nil) }
+        if let noted, noted.runningOrDeferredAgent(snapshot: snapshot) == .claude { return noted }
+        return taskWorker(task, snapshot: snapshot) ?? noted
     }
 
     /// Its column as a wake reads it: nil while its task switches CLI or
@@ -120,15 +115,15 @@ extension NiruxShellView {
             let cold = isWorker && ColdLead.startsFresh(
                 latest: latest, sessionID: paused.sessionID, runningSince: 0, now: now, spaceAllows: spaceAllows(), holdings: LeadHoldings()
             )
-            return WakeTarget(column: column, isWorker: isWorker, foreground: nil, model: paused.model, agent: .init(terminal: .paused, overBudget: overBudget, startsFresh: cold))
+            return WakeTarget(column: column, foreground: nil, model: paused.model, agent: .init(terminal: .paused, overBudget: overBudget, startsFresh: cold))
         }
         if pty.hasExited {
-            return WakeTarget(column: column, isWorker: isWorker, foreground: nil, model: nil, agent: .init(terminal: .exited, overBudget: overBudget, startsFresh: true))
+            return WakeTarget(column: column, foreground: nil, model: nil, agent: .init(terminal: .exited, overBudget: overBudget, startsFresh: true))
         }
         guard let foreground = pty.foregroundProcess(snapshot: snapshot) else { return nil }
         switch column.runningOrDeferredAgent(snapshot: snapshot) {
         case nil:
-            return WakeTarget(column: column, isWorker: isWorker, foreground: nil, model: nil, agent: .init(terminal: .shell, overBudget: overBudget, startsFresh: true))
+            return WakeTarget(column: column, foreground: nil, model: nil, agent: .init(terminal: .shell, overBudget: overBudget, startsFresh: true))
         case .claude? where foreground.interactiveAgent == .claude:
             break
         default:
@@ -144,7 +139,7 @@ extension NiruxShellView {
         )
         let terminal = AgentWake.Agent.Terminal.claude(promptFree: free, openedOnTheWake: wake.opens(foreground.arguments, timeZone: .current))
         return WakeTarget(
-            column: column, isWorker: isWorker, foreground: foreground, model: AgentModels.launchModel(arguments: foreground.arguments),
+            column: column, foreground: foreground, model: AgentModels.launchModel(arguments: foreground.arguments),
             agent: .init(terminal: terminal, overBudget: overBudget, startsFresh: cold)
         )
     }
@@ -178,27 +173,17 @@ extension NiruxShellView {
     private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?) {
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task, task.wake == wake else { return }
-            guard failed else {
+            if !failed {
                 task.wake = nil
-                self.saveState()
-                self.updateSidebar()
-                return
+            } else if wake.byUser {
+                task.wake?.byUser = false
+                self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
+            } else {
+                task.wake?.failure = .init(at: Date().timeIntervalSince1970, why: message)
             }
-            self.failed(wake, of: task, why: message)
+            self.saveState()
+            self.updateSidebar()
         }
-    }
-
-    /// Wake Now's failure says why and lets the wake wait for its time
-    /// again; the wake's own stays on it, tried again `retryAfter` later.
-    private func failed(_ wake: AgentWake, of task: WorkspaceState, why: String) {
-        if wake.byUser {
-            task.wake?.byUser = false
-            showToast("“\(task.title)” didn't wake: \(why)", tone: .error)
-        } else {
-            task.wake?.failure = .init(at: Date().timeIntervalSince1970, why: why)
-        }
-        saveState()
-        updateSidebar()
     }
 
     // MARK: Its row
@@ -236,7 +221,7 @@ extension NiruxShellView {
         case .wait?:
             showToast("“\(task.title)” wakes once it rests: it is working, or its prompt holds a draft, a dialog or a question.")
         case nil:
-            showToast("Nirux can't reach the Claude of “\(task.title)” now: it wakes once it can.", tone: .error)
+            showToast("Nirux can't reach the Claude of “\(task.title)” now: it wakes once it can.")
         default:
             break
         }

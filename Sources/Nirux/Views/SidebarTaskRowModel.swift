@@ -246,14 +246,14 @@ extension WorkspaceInfo {
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
         }
-        // A kept agent at rest says its next wake.
+        let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
+        if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
+        // A kept agent at rest says its next wake, not its finished turn: it falls asleep on it.
         if let wake {
             var summary = if case .failed = wake.state { row(.error, wake.line, .error) } else { row(.idle, wake.line, .neutral) }
             summary.saysWake = true
             return summary
         }
-        let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
-        if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
