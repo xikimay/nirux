@@ -188,6 +188,10 @@ final class NiruxMCPServerTests: XCTestCase {
             XCTAssertNotEqual(answer(), NiruxMCPServer.teamOffAnswer(ResidentTools.wakeMe), "the app answers it")
         }
         XCTAssertTrue(NiruxMCPServer.toolNames.contains(ResidentTools.wakeMe), "pre-allowed, as the other tools")
+        let call = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": ResidentTools.wakeMe, "arguments": [:]]
+        ])
+        XCTAssertTrue(NiruxMCPServer.isAppToolCall(call, context: task), "the app takes it")
         let capabilities = result(try send(initialize, context: task))?["capabilities"] as? [String: [String: Bool]]
         XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
 

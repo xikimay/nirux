@@ -27,7 +27,10 @@ final class AgentWakeFlowTests: XCTestCase {
         addTeardownBlock { claude.remove() }
         let agentUUID = UUID().uuidString
         task.addColumn(command: claude.command(), agentUUID: agentUUID, cwd: folder)
-        let pty = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID }?.pty)
+        let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
+        // A turn's end would post a system notification, which xctest can't.
+        column.onAgentAttention = { _ in }
+        let pty = try XCTUnwrap(column.pty)
         harness.waitUntil("its claude") { pty.runningAgent(snapshot: ProcessSnapshot()) == .claude }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] {
@@ -138,6 +141,32 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(kept.task.wake, AgentWake(at: now - 1, reason: "renewal"), "still noted")
             XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Waking · waits for a free prompt")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
+        }
+    }
+
+    /// Its time comes during a turn: the wake waits, and goes once that
+    /// turn ends, through the app's hook drain, before the minute's check.
+    func testAWakeDueDuringATurnGoesAtItsEnd() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            addTeardownBlock { @MainActor in AgentHookCenter.shared.resolver = nil }
+            let kept = try keptAgent(harness)
+            @MainActor func hook(_ name: AgentHookEvent.Name) throws {
+                let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot()))
+                let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
+                    kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude.instance,
+                    source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+                ))
+                shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+            }
+            try hook(.sessionStart)
+            try hook(.userPromptSubmit)
+            kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
+            shell.checkAgentWakes()
+            XCTAssertNotNil(kept.task.wake, "it works")
+            try hook(.stop)
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
         }
     }
 
