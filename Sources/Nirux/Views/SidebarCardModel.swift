@@ -190,20 +190,21 @@ extension WorkspaceInfo {
     /// One line in the archived list: parked work that asks nothing, offers
     /// no clean-up and isn't on screen.
     var showsCompactRow: Bool {
-        isInactive && isQuietOffScreen && cardState != .working
+        isInactive && isQuietOffScreen && !cardActions.contains { !$0.isQuiet } && cardState != .working
     }
 
     /// One line in a feature of the day plan (docs/design/plan.md): a task
-    /// that isn't on screen and asks the user nothing.
+    /// that isn't on screen, says nothing in amber or red, and has nothing
+    /// under its line.
     var showsFeatureLine: Bool {
-        inFeature && isQuietOffScreen && !asksUser
+        guard inFeature, isQuietOffScreen, cardActions.isEmpty else { return false }
+        let summary = rowSummary
+        return ![.needsYou, .error].contains(summary.mark) && ![.needsYou, .error].contains(summary.status.tone)
     }
 
-    /// Not on screen, and nothing on it for the user: no wait, failure,
-    /// blocker, clean-up or button.
+    /// Not on screen, and no wait, failure, blocker or clean-up.
     private var isQuietOffScreen: Bool {
-        !isActive && !cardActions.contains { !$0.isQuiet } && mergedCleanup == nil && blockerText == nil
-            && ![.waiting, .error].contains(cardState)
+        !isActive && mergedCleanup == nil && blockerText == nil && ![.waiting, .error].contains(cardState)
     }
 
     /// The block under a row's status, top to bottom; empty hides it.

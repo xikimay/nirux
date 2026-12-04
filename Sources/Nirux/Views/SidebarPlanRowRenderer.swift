@@ -22,6 +22,8 @@ struct SidebarPlanRowRenderer {
     static let ringSize: CGFloat = 12
     /// A task row's with one status line: it lights up in place.
     static let plannedHeight = Metrics.rowPaddingY * 2 + Metrics.titleRowHeight + Metrics.statusGap + Metrics.statusRowHeight
+    /// In a feature: a task's line's.
+    static let plannedLineHeight = Metrics.compactRowHeight
 
     let row: Row
     let sidebarWidth: CGFloat
@@ -41,7 +43,7 @@ struct SidebarPlanRowRenderer {
         case .feature: featureHeight
         case .completed(let entry): lineHeight + CGFloat(steps(of: entry.line).count) * stepHeight
         case .line(let line, _), .leadLine(let line): lineHeight + CGFloat(steps(of: line).count) * stepHeight
-        case .planned(let line, let isNested, _): (isNested ? lineHeight : plannedHeight) + CGFloat(steps(of: line).count) * stepHeight
+        case .planned(let line, let isNested, _): (isNested ? plannedLineHeight : plannedHeight) + CGFloat(steps(of: line).count) * stepHeight
         }
     }
 
@@ -201,7 +203,7 @@ struct SidebarPlanRowRenderer {
     /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it. In a
     /// feature, one line: its title, then Start; what it waits for goes to the title's tooltip.
     private func renderPlanned(_ line: Plan.Line, isNested: Bool, after: String?) -> Built {
-        let height = isNested ? Self.lineHeight : Self.plannedHeight
+        let height = isNested ? Self.plannedLineHeight : Self.plannedHeight
         let rowY = top - height
         let indent = isNested ? Metrics.nestIndent : 0
         let x = Metrics.textX + indent

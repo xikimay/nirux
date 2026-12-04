@@ -145,10 +145,11 @@ reorder, and a press that doesn't drag clicks the task as before, or folds the
 feature.
 
 In a feature, a task's row is one line, its sub-tasks' too: its mark, its
-title, its steps' bar and its time. It opens as anywhere else while it is on
-screen, asks the user, broke, or has something to press. A planned session there
-is one line as well, its title and Start; what it waits for is in its title's
-tooltip.
+title, and its time, or its steps' bar in the time's place. It opens as
+anywhere else while it is on screen, says something in amber or red, or has
+something under its line (a button, an offer, a question). A planned session
+there is one line as tall, its title and Start; what it waits for is in its
+title's tooltip.
 
 Elsewhere, a task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in

@@ -781,9 +781,9 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(labels(sidebar).map(\.text), before)
     }
 
-    /// In a feature, a task's row is one line, its sub-tasks' too, with its steps' bar; it opens on screen, or once it
-    /// asks the user, and out of any feature it stays whole. A planned session there is one line too: VoiceOver still
-    /// says what it waits for.
+    /// In a feature, a task's row is one line, its sub-tasks' too, with its steps' bar in the time's place; it opens on
+    /// screen, once it says something in amber, or with something under its line, and out of any feature it stays
+    /// whole. A planned session there is a line as tall: VoiceOver still says what it waits for.
     func testAFeaturesTasksAndPlannedSessionsTakeOneLine() throws {
         var plan = try plan()
         try plan.add(Plan.Line(id: "s2", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f1"))
@@ -800,26 +800,38 @@ final class SidebarPlanTests: XCTestCase {
                 return info
             })
         }
-        func height(_ id: String) -> CGFloat? {
+        func frame(_ id: String) -> NSRect? {
             (sidebar.builtPlanRows + sidebar.builtTaskRows).first { built in
                 if case .workspace(let info) = built.row { info.id == id } else { false }
-            }?.frame.height
+            }?.frame
         }
+        func height(_ id: String) -> CGFloat? { frame(id)?.height }
         let oneLine = SidebarExpandedMetrics.compactRowHeight
         show(rows)
         XCTAssertEqual(height("fonts"), oneLine, "a feature's sub-task")
         XCTAssertEqual(height("last"), oneLine, "a feature's task at its agent's step")
-        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar }, "with its steps' bar")
+        let last = try XCTUnwrap(frame("last"))
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar && last.contains($0.frame) }, "with its steps' bar")
+        let spoken = sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(spoken.contains("Last, Next · Reproduce"), "its title says its line")
         XCTAssertGreaterThan(try XCTUnwrap(height("export")), oneLine, "asking the user")
         XCTAssertGreaterThan(try XCTUnwrap(height("checkout")), oneLine, "out of any feature")
         let planned = try XCTUnwrap(sidebar.builtPlanRows.lazy.compactMap { built -> (row: SidebarPlanRowRenderer.Row, height: CGFloat)? in
             if case .plan(let row) = built.row, case .planned = row { (row, built.frame.height) } else { nil }
         }.first)
-        XCTAssertEqual(planned.height, SidebarPlanRowRenderer.lineHeight)
+        XCTAssertEqual(planned.height, oneLine, "as tall as the task it becomes")
         XCTAssertEqual(SidebarPlanRowRenderer.height(of: planned.row), planned.height, "the list counts it as built")
         XCTAssertFalse(labels(sidebar).map(\.text).contains("After “Check the renders” · "))
         XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Pricing page, After “Check the renders”" })
 
+        var handedBack = rows
+        handedBack[4].followUp = .stopped("checks keep failing")
+        show(handedBack)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "its follow-up hands it to the user")
+        var offered = rows
+        offered[4].frontPill = "Unsaved draft"
+        show(offered)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "something under its line")
         try plan.check("a", by: .agent, at: 2)
         show(rows)
         XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "stopped at the user's step")
