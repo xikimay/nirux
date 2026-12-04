@@ -583,6 +583,10 @@ extension NiruxShellView {
         let title = MissionPromptText.quoted(task.title)
         let reports = "Who it reports to doesn't change."
         let parentName = LeadTools.string(arguments, "parent")
+        // Listed among the tasks, but its agent waits for it.
+        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing }) {
+            return answer("“\(title)” is a sub-task of “\(MissionPromptText.quoted(owner.title))”, kept by the user as an agent: it stays its sub-task.", true)
+        }
         // Its agent's tools find it under it.
         if let follower = followingTask(of: task)?.task, parentName.flatMap({ spaceTask($0, in: space) }) !== follower {
             return answer("“\(title)” is a sub-task “\(MissionPromptText.quoted(follower.title))”'s agent started and follows: it stays under it.", true)
@@ -617,10 +621,6 @@ extension NiruxShellView {
         guard !task.isResident else { return "“\(title)” is kept by the user as an agent: it can't be a sub-task." }
         guard !parent.isResident else {
             return "“\(parentTitle)” is kept by the user as an agent: no task is listed under it."
-        }
-        // Listed among the tasks, but its agent waits for it.
-        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing }) {
-            return "“\(title)” is a sub-task of “\(MissionPromptText.quoted(owner.title))”, kept by the user as an agent: it stays its sub-task."
         }
         guard Self.isTask(task) else {
             return "“\(title)” can't be a sub-task: it isn't a task (a worktree of one of the space's repositories, or a task's folder)."

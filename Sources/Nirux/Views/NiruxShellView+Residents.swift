@@ -39,7 +39,7 @@ extension NiruxShellView {
         let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
         let alert = NSAlert()
         alert.messageText = "Keep “\(task.title)” as an agent?"
-        alert.informativeText = "Its row stays at the top of “\(space)”, apart from the tasks. It is never archived; only you close it or move it. "
+        alert.informativeText = "Its row stays at the top of “\(space)”, apart from the tasks. It is never archived; only you close it or move it to another space. "
             + "Same folder, same conversation, same terminal. Demote to Task undoes it."
         alert.addButton(withTitle: "Promote to Agent")
         alert.addButton(withTitle: "Cancel")

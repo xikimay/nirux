@@ -77,6 +77,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let taken = try harness.callLeadTool(LeadTools.setTaskParent, ["task": "Draft", "parent": "Work"], lead: lead)
             XCTAssertTrue(taken.isError, taken.text)
             XCTAssertTrue(taken.text.contains("is a sub-task of “Notes”, kept by the user as an agent"), taken.text)
+            let freed = try harness.callLeadTool(LeadTools.setTaskParent, ["task": "Draft"], lead: lead)
+            XCTAssertEqual(freed.text, taken.text)
             XCTAssertEqual(draft.parentWorkspaceID, notes.id)
 
             @MainActor func forgotten() throws -> Bool {
