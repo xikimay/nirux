@@ -176,6 +176,7 @@ final class AgentWakeMotionTests: XCTestCase {
         let yes = try XCTUnwrap(SidebarView.armedButtonKey(for: yesArea.region).flatMap { sidebar.approvalButtonViews[$0] })
         waitUntil("Yes armed") { sidebar.pressApprovalButton(yesArea.region) }
         XCTAssertEqual(answers.count, 1)
+        XCTAssertNotNil(yes.superview, "the button on screen")
         let press = try XCTUnwrap(yes.layer?.animation(forKey: SidebarView.answerPressKey) as? CAKeyframeAnimation)
         XCTAssertEqual(press.beginTime, clock.time)
         XCTAssertEqual((press.values?[1] as? NSValue)?.caTransform3DValue.m11 ?? 1, 0.9, accuracy: 0.001)
