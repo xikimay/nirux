@@ -189,7 +189,7 @@ final class SidebarWorkspaceCardRenderer {
         let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
         // The time hides under the "⋯" while the pointer is over the row: the title says it too.
         title.toolTip = [titleToolTip(), titleTrailing?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        let spoken = [workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText].compactMap { $0 }
+        let spoken = [workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText].compactMap(\.self)
         if spoken.count > 1 { title.setAccessibilityLabel(spoken.joined(separator: ", ")) }
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
@@ -483,18 +483,21 @@ final class SidebarWorkspaceCardRenderer {
     /// mark: it grows out of the dot with the birth's spring while its ring
     /// is stroked from the top, the mark under it showing once it is done.
     /// Timed from `promotedAt`, so a rebuild in the middle carries on; once
-    /// it is over the face alone is built. Not over a glyph (amber, red).
+    /// it is over the face alone is built. Not over a glyph (amber, red)
+    /// or a disc.
     private func buildFaceArrival(over face: NSView, icon: StateIcon) {
-        guard animates, let promotedAt, now - promotedAt < Self.faceArrivalDuration, icon.admitsLabel else { return }
         let side = face.frame.width
+        guard animates, let promotedAt, now - promotedAt < Self.faceArrivalDuration, icon.admitsLabel,
+              let frame = icon.frameLayers(side: side) else { return }
         let host = SidebarBackgroundView(frame: face.frame)
         host.identifier = Self.faceArrivalID
         host.wantsLayer = true
         let drawn = CALayer()
         drawn.frame = host.bounds
-        let ring = icon.ringLayer(side: side, fromTop: true)
-        ring.lineCap = .round
+        let ring = frame.ring
+        if ring.lineDashPattern == nil { ring.lineCap = .round }
         drawn.addSublayer(ring)
+        frame.arc.map(drawn.addSublayer)
         drawn.addSublayer(icon.eyesLayer(side: side))
         // Gone once its time is over, whether or not the animations ran.
         drawn.opacity = 0

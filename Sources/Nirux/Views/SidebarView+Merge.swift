@@ -75,9 +75,10 @@ extension SidebarView {
         var archived = false
         for old in previous {
             guard let new = current[old.id] else {
-                // Closed, or its worktree cleaned up. Not the Lead, whose
-                // row sits apart from the tasks.
-                if !old.isInactive, !old.isLead { fold(old, at: now) }
+                // Closed, or its worktree cleaned up. Not the Lead's row or
+                // a kept one, apart from the tasks: the headers under them
+                // don't come up.
+                if !old.isInactive, !old.isLead, !old.isResident { fold(old, at: now) }
                 continue
             }
             if !old.isInactive, new.isInactive, fold(old, at: now) { archived = true }

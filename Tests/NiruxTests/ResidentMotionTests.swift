@@ -62,6 +62,32 @@ final class ResidentMotionTests: XCTestCase {
         views(in: sidebar, inside: frame).flatMap(\.subviews).compactMap { $0 as? StateIconView }.filter(\.showsFace)
     }
 
+    /// Its face draws the frame its icon then shows: at a station, the
+    /// dimmed ring and the station's arc.
+    func testAKeptRowsFaceDrawsItsStation() throws {
+        let clock = Clock()
+        var rows = [row("lead", index: 0, lead: true), row("task", index: 1), row("kept", index: 2)]
+        rows[2].boardProgress = SidebarBoardProgress(station: .reviews)
+        let sidebar = sidebar(rows, clock: clock)
+        sidebar.update(profiles: [], workspaces: keeping("kept", in: rows))
+        let arrival = try XCTUnwrap(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar))
+        let drawn = try XCTUnwrap(arrival.layer?.sublayers?.first?.sublayers?.compactMap { $0 as? CAShapeLayer })
+        XCTAssertEqual(drawn.count, 3, "ring, arc, eyes")
+        XCTAssertEqual(try XCTUnwrap(drawn.first?.strokeColor?.alpha), 0.45, accuracy: 0.001)
+    }
+
+    /// A kept row closing goes at once, as the Lead's: the headers under it
+    /// wouldn't come up with the rows.
+    func testAKeptRowClosingDoesNotFold() {
+        let clock = Clock()
+        let rows = keeping("kept", in: [row("lead", index: 0, lead: true), row("kept", index: 1), row("task", index: 2)])
+        let sidebar = sidebar(rows, clock: clock)
+        clock.time += 5
+        sidebar.update(profiles: [], workspaces: [rows[0], rows[2]])
+        XCTAssertTrue(sidebar.folds.isEmpty)
+        XCTAssertTrue(sidebar.expandedViews.allSatisfy { $0.layer?.animation(forKey: SidebarView.foldPullKey) == nil })
+    }
+
     /// VoiceOver names a kept row an agent, as the rail does.
     func testAKeptRowIsSpokenAsAnAgent() {
         let rows = keeping("kept", in: [row("lead", index: 0, lead: true), row("kept", index: 1), row("task", index: 2)])

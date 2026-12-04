@@ -175,7 +175,7 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         let store = MissionStore.shared
         let parentTitles = Dictionary(
-            workspaceStore.activeParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
+            workspaceStore.namedParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
             uniquingKeysWith: { first, _ in first }
         )
         return workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }.compactMap { task in

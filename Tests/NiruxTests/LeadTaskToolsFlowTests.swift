@@ -74,6 +74,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try FileManager.default.createDirectory(atPath: draftFolder, withIntermediateDirectories: true)
             shell.addWorkspace(title: "Draft", cwd: draftFolder, profileID: lead.space, parentWorkspaceID: notes.id, taskFolder: draftFolder)
             let draft = try XCTUnwrap(shell.workspaces.first { $0.title == "Draft" })
+            let listed = try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.components(separatedBy: "\n")
+            XCTAssertTrue(try XCTUnwrap(listed.first { $0.contains("“Draft”") }).contains("sub-task of “Notes”"), "\(listed)")
             let taken = try harness.callLeadTool(LeadTools.setTaskParent, ["task": "Draft", "parent": "Work"], lead: lead)
             XCTAssertTrue(taken.isError, taken.text)
             XCTAssertTrue(taken.text.contains("is a sub-task of “Notes”, kept by the user as an agent"), taken.text)

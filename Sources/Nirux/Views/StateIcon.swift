@@ -282,6 +282,29 @@ struct StateIcon: Hashable, Sendable {
         return layer
     }
 
+    /// The frame `drawFrameOnGrid` draws around a label, as layers `side`
+    /// points wide: the ring stroked from 12 o'clock (dimmed under a
+    /// station, dashed while waiting), and the station's arc. Nil for a disc.
+    func frameLayers(side: CGFloat) -> (ring: CAShapeLayer, arc: CAShapeLayer?)? {
+        let (dimmed, dashed, hasArc): (Bool, Bool, Bool)
+        switch kind {
+        case .merged: return nil
+        case .working, .idle: (dimmed, dashed, hasArc) = (stage > 0, false, true)
+        case .waiting: (dimmed, dashed, hasArc) = (false, true, true)
+        case .asking, .readyToMerge, .finished, .blocked, .needsYou, .error: (dimmed, dashed, hasArc) = (false, false, false)
+        }
+        let ring = ringLayer(side: side, fromTop: true)
+        ring.strokeColor = color.withAlphaComponent(dimmed ? 0.45 : 1).cgColor
+        if dashed { ring.lineDashPattern = Self.dash.map { NSNumber(value: Double($0 * side / 16)) } }
+        guard hasArc, stage > 0 else { return (ring, nil) }
+        let arc = Self.layer(Self.arcs[stage - 1], side: side)
+        arc.fillColor = nil
+        arc.strokeColor = color.cgColor
+        arc.lineWidth = ring.lineWidth
+        arc.lineCap = .round
+        return (ring, arc)
+    }
+
     /// Its station's pie as a layer `side` points wide, as drawn inside the
     /// ring; nil without a station.
     func pieLayer(side: CGFloat) -> CAShapeLayer? {

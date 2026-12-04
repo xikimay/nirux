@@ -384,9 +384,9 @@ extension NiruxShellView {
         _ = store.ensureLoaded()
         let tasks = workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }
             .filter { !$0.isLead && !$0.isClosing }
-        // As the sidebar lists them.
+        // As the sidebar lists them, a kept agent's too.
         let parentTitles = Dictionary(
-            workspaceStore.activeParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
+            workspaceStore.namedParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
             uniquingKeysWith: { first, _ in first }
         )
         var lines: [String] = []

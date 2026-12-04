@@ -478,6 +478,21 @@ final class WorkspaceStore {
         return parents.filter { nested.contains($0.key) }
     }
 
+    /// `activeParents`, with each resident's sub-tasks (listed among the
+    /// tasks) and that resident: the task each one is a sub-task of, as the
+    /// Lead's lists name it.
+    func namedParents(in profileID: String) -> [Int: Int] {
+        let residents = Dictionary(
+            workspaces.indices.filter { workspaces[$0].profileID == profileID && workspaces[$0].isResident }.map { (workspaces[$0].id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return activeParents(in: profileID).merging(workspaces.indices.compactMap { index in
+            let task = workspaces[index]
+            guard task.profileID == profileID, !task.isPinned, !task.isInactive, let parent = task.parentWorkspaceID.flatMap({ residents[$0] }) else { return nil }
+            return (index, parent)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The store keeps a space's active workspaces in the sidebar's order,
     /// each followed by its children: a child its parent lets go (closed,
     /// archived, moved away) stays where it was listed.

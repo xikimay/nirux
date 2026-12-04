@@ -116,6 +116,20 @@ final class StateIconTests: XCTestCase {
 
     /// A task kept as an agent shows its face where a label goes: two eyes
     /// in the ring; an icon with a glyph to show draws the glyph instead.
+    /// A face drawing itself draws the frame its icon then shows: dimmed
+    /// under a station, with its arc; dashed while waiting; a disc has none.
+    func testAFacesFrameLayersAreTheDrawnFrame() throws {
+        let plain = try XCTUnwrap(StateIcon(.idle).frameLayers(side: 16))
+        XCTAssertEqual(plain.ring.strokeColor?.alpha, StateIcon(.idle).color.cgColor.alpha)
+        XCTAssertNil(plain.ring.lineDashPattern)
+        XCTAssertNil(plain.arc)
+        let atCode = try XCTUnwrap(StateIcon(.working, stage: 1).frameLayers(side: 16))
+        XCTAssertEqual(try XCTUnwrap(atCode.ring.strokeColor?.alpha), 0.45, accuracy: 0.001)
+        XCTAssertNotNil(atCode.arc)
+        XCTAssertNotNil(try XCTUnwrap(StateIcon(.waiting).frameLayers(side: 16)).ring.lineDashPattern)
+        XCTAssertNil(StateIcon(.merged).frameLayers(side: 16))
+    }
+
     func testAFaceTakesTheLabelsPlace() throws {
         let view = StateIconView(StateIcon(.idle), size: 32)
         view.label = "NT"

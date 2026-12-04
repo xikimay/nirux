@@ -70,7 +70,7 @@ extension NiruxShellView {
         case .promote?:
             return [PaletteAction(
                 icon: Self.residentPaletteIcon, title: Self.promoteToAgentTitle,
-                subtitle: "Keep “\(task.title)” at the top of the space, under the Lead", shortcut: nil
+                subtitle: "Keep “\(task.title)” at the top of the space", shortcut: nil
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.requestResidentPromotion(of: task)
