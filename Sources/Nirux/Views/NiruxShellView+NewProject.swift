@@ -26,32 +26,64 @@ extension NiruxShellView {
         pickProject(source, for: panel)
     }
 
-    /// "Clone from GitHub…".
-    func askGitHubLink(for panel: NewTaskPanel) {
+    /// A project asked for in an alert: what to make, or why that can't be.
+    enum AskedProject {
+        case source(NewProject.Source)
+        case refused(String)
+    }
+
+    /// A project on its way: a folder there already, one being cloned or
+    /// made (`deliverProject` hands it on), or why it can't be.
+    enum ProjectStart {
+        case folder(String)
+        case making(folder: String, doing: String, cancellation: BoundedProcess.Cancellation)
+        case refused(String)
+    }
+
+    /// "Clone from GitHub…"; nil when cancelled.
+    func askGitHubLink() -> AskedProject? {
         guard let typed = askLine(
             "Clone from GitHub", detail: "Paste a link to a GitHub repository: it’s cloned into \(Self.projectsFolderTitle).",
             placeholder: "https://github.com/owner/repository", confirm: "Clone"
-        ) else { return }
+        ) else { return nil }
         guard let link = NewProject.GitHubLink(typed) else {
-            return panel.pickFailed("“\(typed.trimmingCharacters(in: .whitespacesAndNewlines))” isn’t a link to a GitHub repository.")
+            return .refused("“\(typed.trimmingCharacters(in: .whitespacesAndNewlines))” isn’t a link to a GitHub repository.")
         }
-        pickProject(.gitHub(link), for: panel)
+        return .source(.gitHub(link))
     }
 
-    /// "New Project…".
-    func askProjectName(for panel: NewTaskPanel) {
+    /// "New Project…"; nil when cancelled.
+    func askProjectName() -> AskedProject? {
         guard let typed = askLine(
             "New Project", detail: "A new folder in \(Self.projectsFolderTitle), with git.", placeholder: "Name", confirm: "Create"
-        ) else { return }
+        ) else { return nil }
         guard let name = NewProject.folderName(typed) else {
-            return panel.pickFailed("A project’s name names its folder: not empty, no “/” or “:”, not starting with “.”.")
+            return .refused("A project’s name names its folder: not empty, no “/” or “:”, not starting with “.”.")
         }
-        pickProject(.named(name), for: panel)
+        return .source(.named(name))
+    }
+
+    func pickProject(_ asked: AskedProject?, for panel: NewTaskPanel) {
+        switch asked {
+        case .source(let source)?: pickProject(source, for: panel)
+        case .refused(let reason)?: panel.pickFailed(reason)
+        case nil: break
+        }
+    }
+
+    /// Selects `source`'s repository in the sheet, cloned or made first.
+    func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
+        switch startProject(source, picker: NewTaskPanel.chooseRepositoryTitle) {
+        case .folder(let folder): pickRepository(folder, for: panel, spaceID: panel.space.id)
+        case .making(let folder, let doing, _): panel.awaitProject(folder, doing: doing)
+        case .refused(let reason): panel.pickFailed(reason)
+        }
     }
 
     /// Clones or makes `source`'s project off the main thread, one at a
-    /// time per folder, then selects its repository in the sheet.
-    func pickProject(_ source: NewProject.Source, for panel: NewTaskPanel) {
+    /// time per folder. `picker`: the button that picks a folder there, for
+    /// what's in the way.
+    func startProject(_ source: NewProject.Source, picker: String) -> ProjectStart {
         let parent = sideEffects.homeDirectory() + "/" + NewProject.parentFolderName
         let tools = worktreeCleanupTools()
         let cancellation = BoundedProcess.Cancellation()
@@ -60,34 +92,35 @@ extension NiruxShellView {
         let make: @Sendable () -> MadeProject
         switch source {
         case .folder(let folder):
-            return pickRepository(folder, for: panel, spaceID: panel.space.id)
+            return .folder(folder)
         case .gitHub(let link):
             folder = parent + "/" + link.folderName
             doing = "cloning \(link.ownerAndName) into \(Self.projectsFolderTitle)"
-            make = { Self.clone(link, into: parent, tools: tools, cancellation: cancellation) }
+            make = { Self.clone(link, into: parent, tools: tools, picker: picker, cancellation: cancellation) }
         case .named(let name):
             folder = parent + "/" + name
             doing = "making \(name) in \(Self.projectsFolderTitle)"
-            make = { Self.makeProject(named: name, in: parent, tools: tools) }
+            make = { Self.makeProject(named: name, in: parent, tools: tools, picker: picker) }
         }
         // Before anything is made: its space couldn't be.
-        guard projectStore.availability == .writable else { return panel.pickFailed(Self.anchorsLockedMessage) }
+        guard projectStore.availability == .writable else { return .refused(Self.anchorsLockedMessage) }
         // Case ignored, as the disk ignores it.
         let key = folder.lowercased()
-        switch projectsBeingMade[key]?.source {
-        case source?:
-            break  // Already under way: the sheet waits for that one.
+        switch projectsBeingMade[key] {
+        case let making? where making.source == source:
+            // Already under way: waited for as it is.
+            return .making(folder: folder, doing: doing, cancellation: making.cancellation)
         case let other?:
-            return panel.pickFailed("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
-                + "\(Self.title(of: other)): try again once it’s done.")
+            return .refused("\(Self.projectsFolderTitle)/\((folder as NSString).lastPathComponent) is still being made for "
+                + "\(Self.title(of: other.source)): try again once it’s done.")
         case nil:
             projectsBeingMade[key] = ProjectBeingMade(source: source, cancellation: cancellation)
             Self.offMain(make) { [weak self] made in
                 self?.projectsBeingMade[key] = nil
                 self?.deliverProject(made, folder: folder)
             }
+            return .making(folder: folder, doing: doing, cancellation: cancellation)
         }
-        panel.awaitProject(folder, doing: doing)
     }
 
     /// The sheet waiting for a clone closed: nothing else waits for it.
@@ -108,9 +141,16 @@ extension NiruxShellView {
         showToast("\((folder as NSString).lastPathComponent) is ready in \(Self.projectsFolderTitle)")
     }
 
-    /// To the sheet still waiting for it, else in a toast: the user picked
-    /// another repository meanwhile, started the task, or closed the sheet.
+    /// To the first-run screen or the sheet still waiting for it, else in a
+    /// toast: the user picked another repository meanwhile, started the
+    /// task, or closed the sheet.
     private func deliverProject(_ made: MadeProject, folder: String) {
+        if let hello = firstRunHello, hello.awaitedProject == folder {
+            switch made {
+            case .folder(let folder): return openFirstProject(folder)
+            case .failed(let message), .stopped(let message): return hello.projectFailed(message)
+            }
+        }
         guard let panel = newTaskPanel, panel.panel != nil, panel.awaitedProject == folder, !panel.isStarting, !panel.isHidden else {
             switch made {
             case .folder(let folder): return projectReady(folder)
@@ -129,7 +169,7 @@ extension NiruxShellView {
     /// existing folder is picked when it is a clone of the same repository,
     /// else left as it is; a clone that didn't finish goes to the Trash.
     nonisolated static func clone(
-        _ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools,
+        _ link: NewProject.GitHubLink, into parent: String, tools: WorktreeCleanup.Tools, picker: String,
         cancellation: BoundedProcess.Cancellation = .init()
     ) -> MadeProject {
         let folder = parent + "/" + link.folderName
@@ -138,8 +178,8 @@ extension NiruxShellView {
             let origin = WorktreeCleanup.git(["remote", "get-url", "origin"], in: folder, tools: tools)
             let isClone = FileManager.default.fileExists(atPath: folder + "/.git") && origin.status == 0
                 && GitHubRepository(remoteURL: origin.stdout)?.hasOwnerAndName(of: GitHubRepository(owner: link.owner, name: link.name)) == true
-            return isClone ? withCommit(folder, link: link, tools: tools) : .failed("\(shown) already exists and isn’t a clone of "
-                + "\(link.ownerAndName): Nirux leaves it as it is. Rename it, or pick it with Choose Repository….")
+            return isClone ? withCommit(folder, link: link, tools: tools, picker: picker) : .failed("\(shown) already exists and isn’t a clone of "
+                + "\(link.ownerAndName): Nirux leaves it as it is. Rename it, or pick it with \(picker).")
         }
         do {
             try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
@@ -163,7 +203,7 @@ extension NiruxShellView {
             tools.environment.merge(GitHub.CLI.environment) { _, neutral in neutral }
             cloned = run(gh, ["repo", "clone", link.ownerAndName, folder, "--", "--quiet"])
         }
-        if cloned?.terminationStatus == 0 { return withCommit(folder, link: link, tools: tools) }
+        if cloned?.terminationStatus == 0 { return withCommit(folder, link: link, tools: tools, picker: picker) }
         // Not left half made (a checkout that failed, a clone stopped): the
         // next try would take it for the clone.
         let trashed = FileManager.default.fileExists(atPath: folder) && (try? tools.trash(URL(fileURLWithPath: folder))) != nil
@@ -178,22 +218,24 @@ extension NiruxShellView {
 
     /// The clone, once it has a commit a task can branch from: not an empty
     /// repository, nor a clone stopped midway.
-    private nonisolated static func withCommit(_ folder: String, link: NewProject.GitHubLink, tools: WorktreeCleanup.Tools) -> MadeProject {
+    private nonisolated static func withCommit(
+        _ folder: String, link: NewProject.GitHubLink, tools: WorktreeCleanup.Tools, picker: String
+    ) -> MadeProject {
         guard WorktreeCleanup.git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], in: folder, tools: tools).status != 0 else {
             return .folder(folder)
         }
         return .failed("\(link.ownerAndName) has no commit in \(projectsFolderTitle)/\(link.folderName) yet, and a task branches from one: "
-            + "commit or pull there, then pick it with Choose Repository….")
+            + "commit or pull there, then pick it with \(picker).")
     }
 
     /// A new folder in `parent`, never one that exists, with git and an
     /// empty first commit: a task branches from a commit. Trashed if git
     /// fails, so the same name can be tried again.
-    nonisolated static func makeProject(named name: String, in parent: String, tools: WorktreeCleanup.Tools) -> MadeProject {
+    nonisolated static func makeProject(named name: String, in parent: String, tools: WorktreeCleanup.Tools, picker: String) -> MadeProject {
         let folder = parent + "/" + name
         let shown = projectsFolderTitle + "/" + name
         guard !FileManager.default.fileExists(atPath: folder) else {
-            return .failed("\(shown) already exists: pick another name, or pick it with Choose Repository….")
+            return .failed("\(shown) already exists: pick another name, or pick it with \(picker).")
         }
         do {
             try FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)

@@ -288,11 +288,11 @@ extension OnboardingChecklistViewTests {
         }
     }
 
-    private static func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+    private static func key(_ characters: String, code: UInt16, in window: NSWindow, isARepeat: Bool = false) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters,
-            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code
         ))
     }
 
@@ -365,6 +365,197 @@ extension OnboardingChecklistViewTests {
         still.arrive()
         still.show(scan())
         XCTAssertEqual(layers(of: still).flatMap { $0.animationKeys() ?? [] }, [], "nothing moves without motion")
+    }
+
+    /// Conversations found: "See What I Found" leads, with Return and the
+    /// keyboard, Continue quiet beside it. None found, or no list to open:
+    /// Continue alone.
+    func testTheFirstRunScreenOffersWhatItFound() throws {
+        let hello = hello(moving: false)
+        let window = NSWindow(contentRect: hello.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = hello
+        window.makeFirstResponder(hello)
+        var imported: [Int] = []
+        var continued = 0
+        hello.onImport = { imported.append($0.conversations.count) }
+        hello.onContinue = { continued += 1 }
+        hello.arrive()
+        XCTAssertTrue(window.firstResponder === hello.continueButton, "Continue alone until the scan answers")
+
+        hello.show(scan())
+        XCTAssertTrue(hello.importButton.superview === hello.footer)
+        XCTAssertTrue(window.firstResponder === hello.importButton, "the keyboard follows")
+        XCTAssertEqual(hello.continueButton.kind, .secondary)
+        XCTAssertEqual(hello.continueButton.keyEquivalent, "")
+        XCTAssertLessThan(hello.continueButton.frame.maxX, hello.importButton.frame.minX)
+        XCTAssertEqual(hello.importButton.frame.maxX, hello.footer.bounds.maxX)
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(imported, [3], "Return opens the list of what the screen found")
+        XCTAssertTrue(hello.continueButton.accessibilityPerformPress())
+        XCTAssertEqual(continued, 1)
+
+        for (offers, conversations) in [(true, 0), (false, 3)] {
+            let other = self.hello(moving: false)
+            if offers { other.onImport = { _ in XCTFail("nothing to see") } }
+            other.arrive()
+            other.show(scan(conversations: conversations))
+            XCTAssertNil(other.importButton.superview)
+            XCTAssertTrue(other.defaultButton === other.continueButton)
+            XCTAssertEqual(other.continueButton.kind, .primary)
+        }
+    }
+
+    /// No conversation, and the agent tasks start with: three ways to a
+    /// project take the rows' place, Return on the first. The project's
+    /// tasks come checked; Launch says how many it starts, disabled at none.
+    /// Started ones leave the list; one that can't start stops there, with
+    /// why.
+    func testTheFirstRunScreenStartsFromScratch() throws {
+        let missing = hello(moving: false)
+        missing.onPickProject = { _ in }
+        missing.taskAgent = .claude
+        missing.arrive()
+        missing.show(scan(agents: [.codex], conversations: 0, running: 0))
+        XCTAssertTrue(missing.defaultButton === missing.continueButton, "Getting Started installs the agent first")
+        XCTAssertTrue(missing.tileList.isHidden)
+
+        let hello = hello(moving: false)
+        var picked: [FirstRunHelloView.Way] = []
+        hello.onPickProject = { picked.append($0) }
+        hello.taskAgent = .claude
+        hello.arrive()
+        hello.show(scan(agents: [.claude], conversations: 0, running: 0))
+        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.waysLine)
+        XCTAssertTrue(hello.rows.allSatisfy(\.isHidden), "the tiles in their place")
+        XCTAssertFalse(hello.tileList.isHidden)
+        XCTAssertEqual(hello.tiles.map { $0.accessibilityLabel() }, ["Open a Folder…", "Clone from GitHub…", "New Project…"])
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0])
+        XCTAssertEqual(hello.continueButton.kind, .secondary)
+        // A held Return presses nothing, through keyDown or a key
+        // equivalent; a fresh one does, through either.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hello
+        let held = try Self.key("\r", code: 0x24, in: window, isARepeat: true)
+        hello.keyDown(with: held)
+        XCTAssertTrue(hello.performKeyEquivalent(with: held))
+        XCTAssertEqual(picked, [])
+        XCTAssertTrue(hello.performKeyEquivalent(with: try Self.key("\r", code: 0x24, in: window)))
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        hello.tiles[2].performClick(nil)
+        hello.tiles[1].performClick(nil)
+        XCTAssertEqual(picked, [.folder, .folder, .newProject, .gitHub])
+
+        let cloning = BoundedProcess.Cancellation()
+        hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
+        XCTAssertEqual(hello.subtitle.stringValue, "Cloning acme/Widget into ~/Developer…")
+        XCTAssertEqual(hello.awaitedProject, "/Users/me/Developer/Widget")
+        XCTAssertTrue(hello.tileList.isHidden)
+        XCTAssertFalse(hello.launchButton.isEnabled)
+        hello.projectFailed("~/Developer/Widget already exists")
+        XCTAssertNil(hello.awaitedProject)
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0], "another way can be taken")
+        XCTAssertEqual(hello.message.stringValue, "~/Developer/Widget already exists")
+
+        hello.readingProject(named: "shop", reading: BoundedProcess.Cancellation())
+        XCTAssertEqual(hello.subtitle.stringValue, "Reading shop…")
+        XCTAssertTrue(hello.rows.allSatisfy(\.isHidden))
+        XCTAssertTrue(hello.defaultButton === hello.launchButton)
+        XCTAssertFalse(hello.launchButton.isEnabled, "nothing to launch while it reads")
+
+        var launched: [[String]] = []
+        hello.onLaunch = { launched.append($0.map(\.title)) }
+        let issue = TaskSuggestion(title: "#7 Login fails", description: "Login fails (#7)")
+        let todo = TaskSuggestion(title: "TODO: Empty carts", description: "Empty carts")
+        hello.showFirstTasks([.explainProject, issue, todo], readOnlyMode: "plan mode")
+        XCTAssertEqual(hello.subtitle.stringValue, "First tasks for shop")
+        XCTAssertEqual(hello.launchButton.title, "Launch 3")
+        hello.taskRows[1].checkbox.performClick(nil)
+        XCTAssertEqual(hello.launchButton.title, "Launch 2")
+        for row in hello.taskRows where row.isChecked { row.checkbox.performClick(nil) }
+        XCTAssertEqual(hello.launchButton.title, "Launch")
+        XCTAssertFalse(hello.launchButton.isEnabled)
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(launched, [], "none checked, none started")
+
+        hello.taskRows[0].checkbox.performClick(nil)
+        hello.taskRows[2].checkbox.performClick(nil)
+        hello.keyDown(with: held)
+        XCTAssertTrue(hello.performKeyEquivalent(with: held))
+        XCTAssertEqual(launched, [], "a held Return starts nothing")
+        hello.keyDown(with: try Self.key("\r", code: 0x24, in: window))
+        XCTAssertEqual(launched, [["Explain this project", "TODO: Empty carts"]], "the checked ones, in order")
+        XCTAssertEqual(hello.launchButton.title, "Starting…")
+        XCTAssertFalse(hello.continueButton.isEnabled, "the screen waits for how it went")
+        hello.started(.explainProject)
+        XCTAssertEqual(hello.taskRows.map(\.suggestion), [issue, todo])
+
+        hello.launchFailed("Couldn’t fetch origin/main: offline")
+        XCTAssertEqual(hello.message.stringValue, "Couldn’t fetch origin/main: offline")
+        XCTAssertFalse(hello.message.isHidden)
+        XCTAssertEqual(hello.launchButton.title, "Launch 1")
+        XCTAssertTrue(hello.continueButton.isEnabled)
+        hello.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(hello.taskList.frame.maxY, hello.message.frame.minY)
+        XCTAssertLessThanOrEqual(hello.message.frame.maxY, hello.footer.frame.minY)
+        XCTAssertTrue(hello.bounds.contains(hello.footer.frame))
+
+        hello.projectFailed("“notes” isn’t in a git repository: pick a repository.")
+        XCTAssertTrue(hello.defaultButton === hello.tiles[0], "another way can be taken")
+        XCTAssertEqual(hello.subtitle.stringValue, FirstRunHelloView.waysLine)
+        XCTAssertTrue(hello.taskList.isHidden)
+        hello.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(hello.tileList.frame.maxY, hello.message.frame.minY)
+
+        // The keyboard follows: from a pressed tile to the screen while
+        // Launch waits, then to Launch.
+        let keyWindow = window
+        XCTAssertTrue(keyWindow.makeFirstResponder(hello.tiles[2]))
+        hello.readingProject(named: "notes", reading: BoundedProcess.Cancellation())
+        XCTAssertTrue(keyWindow.firstResponder === hello)
+        hello.showFirstTasks([.explainProject], readOnlyMode: nil)
+        XCTAssertTrue(keyWindow.firstResponder === hello.launchButton)
+
+        // The screen leaving stops a clone it waits for.
+        hello.awaitProject("/Users/me/Developer/Widget", doing: "cloning acme/Widget into ~/Developer", making: cloning)
+        hello.leave()
+        XCTAssertTrue(cloning.isCancelled)
+    }
+
+    /// The list opens on the screen's scan: nothing is scanned twice.
+    func testSeeWhatIFoundOpensTheImportListOfTheScreensScan() throws {
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        shell.stopHeartbeat()
+        shell.sideEffects.reducesMotion = { true }
+        shell.sideEffects.afterCommit = { _, step in step() }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("hello-\(UUID().uuidString)").path
+        shell.sideEffects.homeDirectory = { home }
+        shell.sideEffects.firstRunScan = { [unowned self] _, found in found(scan()) }
+        let window = NSWindow(contentRect: shell.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = shell
+        shell.decideOnboardingChecklist(persisted: nil, hasUnreadableState: false)
+        shell.showFirstRunHelloIfDue()
+        let hello = try XCTUnwrap(shell.firstRunHello)
+
+        XCTAssertTrue(hello.importButton.accessibilityPerformPress())
+        XCTAssertNil(shell.firstRunHello)
+        let panel = try XCTUnwrap(shell.conversationImportPanel)
+        waitUntil("the list") { panel.isLoaded }
+        XCTAssertEqual(panel.sections.flatMap(\.rows).count, 3, "an empty home scanned again would list none")
+
+        // A Return held from the screen opens nothing; a fresh one opens.
+        // Made key, the sheet's default button takes Return, as on screen.
+        var opened: [[String]] = []
+        panel.onImport = { opened.append($0) }
+        XCTAssertFalse(panel.checkedIDs.isEmpty, "preselected")
+        let sheet = try XCTUnwrap(panel.panel)
+        sheet.makeKeyAndOrderFront(nil)
+        let held = try Self.key("\r", code: 0x24, in: sheet, isARepeat: true)
+        XCTAssertTrue(sheet.performKeyEquivalent(with: held))
+        XCTAssertEqual(opened, [])
+        XCTAssertNotNil(shell.conversationImportPanel)
+        XCTAssertTrue(sheet.performKeyEquivalent(with: try Self.key("\r", code: 0x24, in: sheet)))
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertNil(shell.conversationImportPanel)
     }
 
     func testAFreshInstallOpensOnTheFirstRunScreen() throws {
