@@ -106,6 +106,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Waking · waits for a free prompt`.
 - Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits and the row reads `Wake waits · Claude isn't running: Wake Now starts it`.
 - After Nirux restarts, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
+- With two Claudes in the task, the wake goes to the one that asked. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
 - Past the space's task budget, no wake goes. The row reads `Wake held · past its week budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.

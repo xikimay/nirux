@@ -295,6 +295,42 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Gone cold in a terminal beside the task's worker, a Claude wakes in
+    /// its conversation: a new one starts only in the worker.
+    func testAColdClaudeBesideTheWorkerWakesInItsConversation() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let first = try keptAgent(harness)
+            let second = try keptAgent(harness, in: first.task)
+            let now = Date().timeIntervalSince1970
+            shell.usageMonitor = Self.monitor(harness, [Self.conversation(second.agentUUID, of: second.task, context: 300_000, lastResponse: now)])
+            second.task.wake = AgentWake(at: now - 60, reason: "renewal", agentUUID: second.agentUUID)
+            shell.checkAgentWakes(now: now + 2 * UsageSummary.hourCacheLifetime)
+            harness.waitUntil("the wake in its prompt") { second.claude.input.contains("for: renewal.") }
+            XCTAssertEqual(harness.terminalRestarts, [])
+        }
+    }
+
+    /// Wake Now at a shell beside the task's worker starts no Claude there
+    /// and never restarts the worker: it says why.
+    func testWakeNowStartsNoClaudeBesideTheWorker() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let other = try XCTUnwrap(kept.task.columns.first { $0.agentUUID != kept.agentUUID })
+            let pty = try XCTUnwrap(other.pty)
+            harness.waitUntil("its shell in front") {
+                guard let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+            }
+            kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal", agentUUID: try XCTUnwrap(other.agentUUID))
+            shell.wakeNow(kept.task)
+            harness.waitUntil("Wake Now refused") { kept.task.wake?.byUser == false }
+            XCTAssertEqual(harness.terminalRestarts, [])
+            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+        }
+    }
+
     /// Its terminal is the user's shell: a wake never launches Claude over
     /// it (that would hang up the user's jobs); its row says so, and Wake
     /// Now, the user's choice, starts it.
