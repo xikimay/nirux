@@ -646,8 +646,8 @@ final class SidebarWorkspaceCardRenderer {
     private func floatingZ(side: CGFloat, from start: CFTimeInterval) -> CALayer {
         let z = CATextLayer()
         z.string = "z"
-        z.font = NSFont.systemFont(ofSize: 7, weight: .semibold)
-        z.fontSize = 7
+        z.font = Theme.Font.iconMark
+        z.fontSize = Theme.Font.iconMark.pointSize
         z.foregroundColor = Theme.Color.textSecondary.cgColor
         z.alignmentMode = .center
         z.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
