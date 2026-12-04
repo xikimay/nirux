@@ -699,6 +699,8 @@ final class SidebarWorkspaceCardRenderer {
         let centre = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
         let pop = SidebarView.birthSpring("transform", from: SidebarView.scaled(0.8, about: centre), to: SidebarView.scaled(1, about: centre),
                                           at: moment.at, damping: 14)
+        // Over AppKit's own transform of the host's layer, never in its place.
+        pop.isAdditive = true
         host.layer?.add(pop, forKey: Self.askPopKey)
     }
 

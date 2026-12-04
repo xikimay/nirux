@@ -53,6 +53,8 @@ extension SidebarView {
         press.beginTime = clock()
         press.duration = 0.3
         press.fillMode = .backwards
+        // Over AppKit's own transform of the button's layer, never in its place.
+        press.isAdditive = true
         button.layer?.add(press, forKey: Self.answerPressKey)
     }
 
@@ -73,16 +75,17 @@ extension SidebarView {
         }
     }
 
-    /// After a rebuild: the views under a kept agent's row that asked or was
-    /// answered move from where they were. Not in a list that scrolls
-    /// (which rows kept their place on screen depends on the scroll).
+    /// After a rebuild: the views under a kept agent's row that changed size
+    /// (it asked or was answered, its wake line came or went) move from
+    /// where they were. Not in a list that scrolls (which rows kept their
+    /// place on screen depends on the scroll).
     func applyAgentResizeMotion() {
         guard animates, isExpanded, contentDocumentView.frame.height <= bounds.height + 0.5 else { return }
         let now = clock()
         let rows = builtRows()
         // The Archived block is laid out from the sidebar's bottom: it never moves.
         let archived = Set(lastInfos.filter(\.isInactive).map(\.id))
-        for (id, moment) in agentMoments where [.asked, .answered].contains(moment.kind) && now - moment.at < moment.duration {
+        for (id, moment) in agentMoments where now - moment.at < AgentMoment.resizeDuration {
             guard let row = rows.first(where: { $0.id == id })?.frame, let before = moment.rowHeight else { continue }
             let change = row.height - before
             guard abs(change) > 0.5 else { continue }

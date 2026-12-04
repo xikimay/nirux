@@ -16,7 +16,10 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private let columnID = UUID()
 
-    private func row(_ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false) -> WorkspaceInfo {
+    private func row(
+        _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
+        line: String = "Next: Dec 12 · renewal"
+    ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
@@ -32,7 +35,7 @@ final class AgentWakeMotionTests: XCTestCase {
             diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isResident = kept
-        info.wake = wake.map { SidebarWake(state: $0, line: $0 == .next ? "Next: Dec 12 · renewal" : "Wake waits · prompt busy") }
+        info.wake = wake.map { SidebarWake(state: $0, line: $0 == .next ? line : "Wake waits · prompt busy") }
         return info
     }
 
@@ -111,6 +114,39 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertTrue(try face(of: "kept", in: sidebar).eyesShut)
     }
 
+    /// Its wake is read whole at the sidebar's default width: a reason too
+    /// long for one line takes a second, never cut. Falling asleep, the
+    /// rows under its row follow its new size.
+    func testItsWakeIsReadWhole() throws {
+        let clock = Clock()
+        let long = "Next: Mon 9:00 AM · quarterly review of the insurance"
+        let rest = [row("kept", index: 0, wake: .next), row("task", index: 1, kept: false)]
+        let sidebar = sidebar(rest, clock: clock)
+        let before = try XCTUnwrap(sidebar.rowFrame(workspaceID: "kept"))
+        let start = clock.time
+        sidebar.update(profiles: [], workspaces: [row("kept", index: 0, wake: .next, line: long), rest[1]])
+        let line = try label(long, in: sidebar)
+        XCTAssertGreaterThan(line.attributedStringValue.size().width, line.frame.width, "too long for one line")
+        XCTAssertEqual(line.frame.height, 2 * SidebarExpandedMetrics.statusRowHeight)
+        let grown = try XCTUnwrap(sidebar.rowFrame(workspaceID: "kept")).height - before.height
+        XCTAssertEqual(grown, SidebarExpandedMetrics.statusRowHeight, accuracy: 0.5)
+
+        // The same, falling asleep: the rows under it follow.
+        let falling = self.sidebar([row("kept", index: 0), rest[1]], clock: clock)
+        let awake = try XCTUnwrap(falling.rowFrame(workspaceID: "kept"))
+        falling.update(profiles: [], workspaces: [row("kept", index: 0, wake: .next, line: long), rest[1]])
+        let change = try XCTUnwrap(falling.rowFrame(workspaceID: "kept")).height - awake.height
+        XCTAssertGreaterThan(change, 0.5)
+        let under = try XCTUnwrap(falling.rowFrame(workspaceID: "task"))
+        let following = falling.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(falling.convert($0.frame, from: $0.superview)) }
+        XCTAssertFalse(following.isEmpty)
+        for view in following {
+            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey) as? CASpringAnimation)
+            XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(change), accuracy: 0.5)
+            XCTAssertEqual(follow.beginTime, start)
+        }
+    }
+
     /// Its time come, its eyes open, then blink once; at work, it turns
     /// green, and its work line comes on, only after the blink.
     func testWakingOpensItsEyesAndBlinksOnce() throws {
@@ -166,7 +202,8 @@ final class AgentWakeMotionTests: XCTestCase {
         let arrivals = buttons.compactMap { $0.layer?.animation(forKey: SidebarWorkspaceCardRenderer.arriveKey)?.beginTime }.sorted()
         XCTAssertEqual(arrivals.count, 4, "Yes, No, Reply…, Dismiss; not the row's own")
         for (position, time) in arrivals.enumerated() { XCTAssertEqual(time, start + 0.2 + 0.05 * Double(position), accuracy: 0.001) }
-        XCTAssertNotNil(try face(of: "kept", in: sidebar).superview?.layer?.animation(forKey: SidebarWorkspaceCardRenderer.askPopKey))
+        let pop = try XCTUnwrap(try face(of: "kept", in: sidebar).superview?.layer?.animation(forKey: SidebarWorkspaceCardRenderer.askPopKey))
+        XCTAssertTrue((pop as? CAPropertyAnimation)?.isAdditive == true, "over AppKit's own transform of the face's layer")
 
         // Answered: its button goes down and comes back up.
         clock.time += 5
@@ -181,6 +218,7 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(press.beginTime, clock.time)
         XCTAssertEqual((press.values?[1] as? NSValue)?.caTransform3DValue.m11 ?? 1, 0.9, accuracy: 0.001)
         XCTAssertEqual((press.values?.last as? NSValue)?.caTransform3DValue.m11, 1, "back up")
+        XCTAssertTrue(press.isAdditive, "over AppKit's own transform of the button's layer")
 
         let answered = clock.time
         sidebar.update(profiles: [], workspaces: rest)
