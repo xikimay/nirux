@@ -618,6 +618,10 @@ extension NiruxShellView {
         guard !parent.isResident else {
             return "“\(parentTitle)” is kept by the user as an agent: no task is listed under it."
         }
+        // Listed among the tasks, but its agent waits for it.
+        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing }) {
+            return "“\(title)” is a sub-task of “\(MissionPromptText.quoted(owner.title))”, kept by the user as an agent: it stays its sub-task."
+        }
         guard Self.isTask(task) else {
             return "“\(title)” can't be a sub-task: it isn't a task (a worktree of one of the space's repositories, or a task's folder)."
         }

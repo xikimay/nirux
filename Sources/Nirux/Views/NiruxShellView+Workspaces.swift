@@ -208,14 +208,12 @@ extension NiruxShellView {
         return key
     }
 
-    /// The card menu's and the menu bar's New Sub-task…: a task, active,
-    /// not kept as an agent (no task lists under one; its agent's own
-    /// start_task still works). A task without a repository has its
-    /// sub-tasks in folders inside its own, while that folder is there; a
-    /// worktree's work in its repository, so its space must have that
-    /// repository (General never has one).
+    /// The card menu's and the menu bar's New Sub-task…: a task, active.
+    /// A task without a repository has its sub-tasks in folders inside its
+    /// own, while that folder is there; a worktree's work in its repository,
+    /// so its space must have that repository (General never has one).
     func offersSubtask(_ workspace: WorkspaceState) -> Bool {
-        !workspace.isResident && subtaskPlace(of: workspace) != nil
+        subtaskPlace(of: workspace) != nil
     }
 
     /// Where `offersSubtask`'s sub-tasks work: the task's folder, or its

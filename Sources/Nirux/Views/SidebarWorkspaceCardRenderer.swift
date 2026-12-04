@@ -189,7 +189,8 @@ final class SidebarWorkspaceCardRenderer {
         let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
         // The time hides under the "⋯" while the pointer is over the row: the title says it too.
         title.toolTip = [titleToolTip(), titleTrailing?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        if let subtask = workspace.subtaskText { title.setAccessibilityLabel("\(workspace.title), \(subtask)") }
+        let spoken = [workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText].compactMap { $0 }
+        if spoken.count > 1 { title.setAccessibilityLabel(spoken.joined(separator: ", ")) }
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
             width: max(0, titleEnd - layout.indentX), height: Metrics.titleRowHeight + 1

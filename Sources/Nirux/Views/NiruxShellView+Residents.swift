@@ -28,8 +28,9 @@ extension NiruxShellView {
         guard !workspace.isClosing, !workspace.isInactive else { return nil }
         if workspace.isResident { return .demote }
         guard !workspace.isLead, workspace.isFolderTask else { return nil }
-        guard let parent = workspaces.first(where: { $0.id == workspace.parentWorkspaceID && !$0.isClosing }) else { return .promote }
-        return .refused(parent.isResident ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
+        guard isSubtask(workspace) else { return .promote }
+        let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
+        return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
     }
 
     /// Promote to Agent, once the user confirms.

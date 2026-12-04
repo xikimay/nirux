@@ -62,6 +62,17 @@ final class ResidentMotionTests: XCTestCase {
         views(in: sidebar, inside: frame).flatMap(\.subviews).compactMap { $0 as? StateIconView }.filter(\.showsFace)
     }
 
+    /// VoiceOver names a kept row an agent, as the rail does.
+    func testAKeptRowIsSpokenAsAnAgent() {
+        let rows = keeping("kept", in: [row("lead", index: 0, lead: true), row("kept", index: 1), row("task", index: 2)])
+        func spoken(_ view: NSView) -> [String] {
+            [(view as? NSTextField)?.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap(spoken)
+        }
+        let labels = sidebar(rows, clock: Clock()).expandedViews.flatMap(spoken)
+        XCTAssertTrue(labels.contains("kept, agent"), "\(labels)")
+        XCTAssertFalse(labels.contains { $0.hasPrefix("task,") }, "\(labels)")
+    }
+
     /// Kept: the row starts where it was and rises, above the others and
     /// lifted, to its place on top; every other row, and the Tasks header
     /// it passes, starts where it was. Its face grows while its ring is

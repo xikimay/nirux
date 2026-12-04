@@ -29,7 +29,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
     /// A task the user keeps as an agent is theirs: close_task and
     /// move_task_to_space refuse it, list_tasks and move_task say so,
-    /// set_task_parent lists it under no task and no task under it, and the
+    /// set_task_parent lists it under no task, no task under it, and leaves
+    /// its own sub-task to it, and the
     /// daily pass never counts it among the forgotten tasks.
     func testATaskKeptAsAnAgentIsLeftAlone() throws {
         try UIFlowHarness.run { harness in
@@ -69,6 +70,14 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 XCTAssertTrue(refused.text.contains("kept by the user as an agent"), refused.text)
             }
             XCTAssertNil(notes.parentWorkspaceID)
+            let draftFolder = folder + "/Draft"
+            try FileManager.default.createDirectory(atPath: draftFolder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Draft", cwd: draftFolder, profileID: lead.space, parentWorkspaceID: notes.id, taskFolder: draftFolder)
+            let draft = try XCTUnwrap(shell.workspaces.first { $0.title == "Draft" })
+            let taken = try harness.callLeadTool(LeadTools.setTaskParent, ["task": "Draft", "parent": "Work"], lead: lead)
+            XCTAssertTrue(taken.isError, taken.text)
+            XCTAssertTrue(taken.text.contains("is a sub-task of “Notes”, kept by the user as an agent"), taken.text)
+            XCTAssertEqual(draft.parentWorkspaceID, notes.id)
 
             @MainActor func forgotten() throws -> Bool {
                 shell.dailyPassStates.removeValue(forKey: lead.space)

@@ -150,8 +150,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
 
     /// Promote to Agent… on a task without a repository asks first, then
     /// keeps its row under the Lead's, across a relaunch, where nothing
-    /// archives it and no sub-task starts under it; its sub-task lists among
-    /// the tasks. Demote to Task asks nothing and lists it where it was. A
+    /// archives it; its sub-task lists among the tasks. Demote to Task asks
+    /// nothing and lists it where it was. A
     /// task in a repository and the Lead don't offer it; a sub-task shows it
     /// dimmed, saying why, while its task is open, kept or archived: its
     /// task closed, it is a task like the others.
@@ -185,7 +185,6 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(dimmed.toolTip, NiruxShellView.subtaskResidentRefusal)
             let before = listed()
             XCTAssertEqual(before, [lead.workspace.title, "Work", "Notes", "Child"])
-            XCTAssertTrue(try menu(notes).items.contains { $0.title == SidebarView.newSubtaskTitle })
 
             harness.alertResponses = [.alertSecondButtonReturn]
             harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
@@ -200,7 +199,6 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let underKept = try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
             XCTAssertFalse(underKept.isEnabled)
             XCTAssertEqual(underKept.toolTip, NiruxShellView.subtaskOfAgentRefusal, "its task waits for it")
-            XCTAssertFalse(try menu(notes).items.contains { $0.title == SidebarView.newSubtaskTitle }, "no task lists under it")
             let organize = try XCTUnwrap(try menu(notes).items.first { $0.title == "Organize" }?.submenu)
             XCTAssertFalse(organize.items.contains { $0.title == "Archive" }, "nothing archives it")
             shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === notes }))
