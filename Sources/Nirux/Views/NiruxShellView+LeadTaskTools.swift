@@ -584,7 +584,7 @@ extension NiruxShellView {
         let reports = "Who it reports to doesn't change."
         let parentName = LeadTools.string(arguments, "parent")
         // Listed among the tasks, but its agent waits for it.
-        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing }) {
+        if let owner = workspaces.first(where: { $0.id == task.parentWorkspaceID && $0.isResident && !$0.isClosing && $0.profileID == task.profileID }) {
             return answer("“\(title)” is a sub-task of “\(MissionPromptText.quoted(owner.title))”, kept by the user as an agent: it stays its sub-task.", true)
         }
         // Its agent's tools find it under it.
@@ -620,7 +620,7 @@ extension NiruxShellView {
         // Kept apart, under the Lead: never listed under another task.
         guard !task.isResident else { return "“\(title)” is kept by the user as an agent: it can't be a sub-task." }
         guard !parent.isResident else {
-            return "“\(parentTitle)” is kept by the user as an agent: no task is listed under it."
+            return "“\(parentTitle)” is kept by the user as an agent: no task moves under it."
         }
         guard Self.isTask(task) else {
             return "“\(title)” can't be a sub-task: it isn't a task (a worktree of one of the space's repositories, or a task's folder)."

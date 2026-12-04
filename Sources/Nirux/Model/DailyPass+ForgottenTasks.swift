@@ -117,6 +117,7 @@ extension DailyPass {
     }
 
     private static func forgotten(_ task: TaskActivity, now: TimeInterval, timeZone: TimeZone) -> ForgottenTask? {
+        // Kept by the user: what it waits on still opens the morning line.
         guard !task.isResident else { return nil }
         let last = task.lastActivity
         func entry(_ kind: ForgottenTask.Kind, _ reason: String, _ move: String) -> ForgottenTask {
