@@ -181,6 +181,26 @@ final class SessionHistoryPanelModelTests: XCTestCase {
         XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(agent: .codex)), [ended(codex)])
     }
 
+    /// A kept agent's sessions go by its name now, whatever they were
+    /// launched or last seen as; searching that name finds them, and so do
+    /// the names they had. Another workspace's keep theirs.
+    func testAKeptAgentsSessionsGoByItsNameNow() {
+        var kept = record(first, title: "launched as")
+        kept.workspaceID = "health"
+        kept.workspaceTitle = "Old name"
+        var other = record(second, title: "billing")
+        other.workspaceID = "billing"
+        let rows = SessionHistory.rows(
+            [kept, other], holder: { _ in nil }, place: { _ in nil }, liveState: { _, _ in nil }, agentNames: ["health": "Health"]
+        )
+        XCTAssertEqual(rows.map(\.agentName), ["Health", nil])
+        XCTAssertEqual(rows.map { SessionHistory.title(of: $0.record, agentName: $0.agentName) }, ["Health", "billing"])
+        XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "heal")).map(\.record.sessionID), [first])
+        XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "old name")).map(\.record.sessionID), [first])
+        XCTAssertEqual(SessionHistory.candidate(of: kept, agentName: "Health").title, "Health")
+        XCTAssertEqual(SessionHistory.filtered(rows, by: SessionHistoryFilter(text: "launched")).map(\.record.sessionID), [first])
+    }
+
     /// Held sessions first, each part in the order given (newest first);
     /// an id a launch line can't hold is left out.
     func testHeldSessionsComeFirst() {

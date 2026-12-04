@@ -43,17 +43,7 @@ extension NiruxShellView {
         // Capture lists in the inner closures too: they are @Sendable, and
         // Swift 6.1 rejects one reading a weak var it didn't capture itself.
         panel.onRepositorySelected = { [weak self, weak panel] repository in
-            // Another space's repository: that space's board and templates;
-            // a new one: the templates of the space it joins, and no board.
-            var infoSpaceID = spaceID
-            var readsBoard = true
-            switch repository?.elsewhere {
-            case .space(let other)?: infoSpaceID = other.id
-            case .newRepository(_, let spaceName, let joining)?:
-                infoSpaceID = joining?.id ?? self?.emptySpace(named: spaceName)?.id ?? spaceID
-                readsBoard = false
-            case nil: break
-            }
+            let (infoSpaceID, readsBoard) = self?.taskSpace(of: repository, fromSpace: spaceID) ?? (spaceID, true)
             let anchors = self?.profiles.first { $0.id == infoSpaceID }?.anchors ?? []
             // Its agent follows, as its templates do.
             if let agent = self?.defaultTaskAgent(forSpace: infoSpaceID) { panel?.showDefaultAgent(agent) }
@@ -109,11 +99,11 @@ extension NiruxShellView {
         }
         panel.onCloneProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askGitHubLink(for: panel)
+            self.pickProject(self.askGitHubLink(), for: panel)
         }
         panel.onNewProject = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.askProjectName(for: panel)
+            self.pickProject(self.askProjectName(), for: panel)
         }
         panel.onDropProject = { [weak self, weak panel] source in
             guard let self, let panel else { return }
@@ -201,36 +191,78 @@ extension NiruxShellView {
     /// Selects `folder`'s repository in the sheet, as "Choose Repository…";
     /// `awaited`: only while the sheet still waits for that project.
     func pickRepository(_ folder: String, for panel: NewTaskPanel, spaceID: String, awaited: Bool = false) {
-        Self.pickAnchor(folder, asRepository: true) { [weak self, weak panel] pick in
+        pickRepository(folder, fromSpace: spaceID) { [weak self, weak panel] pick in
             guard let self else { return }
             // The sheet stopped waiting while the folder was read.
             if awaited, panel.map({ $0.panel == nil || $0.isStarting || $0.awaitedProject != folder }) ?? true {
-                return self.projectReady(folder)
+                return projectReady(folder)
             }
-            guard let panel else { return }
             switch pick {
-            case .missing(let folder):
-                panel.pickFailed("That folder is gone: \(folder.abbreviatedPath())")
-            case .notARepository(let folder):
-                panel.pickFailed("“\((folder as NSString).lastPathComponent)” isn’t in a git repository: "
-                    + "pick a repository, or No Repository.")
-            case .anchor(let anchor):
-                guard let key = anchor.key, let folder = anchor.folder else {
-                    return panel.pickFailed("“\(anchor.name)” has no checkout to start a task in.")
-                }
-                let elsewhere: NewTaskPanel.Elsewhere?
-                if let owner = self.spaceHolding(anchor) {
-                    elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
-                } else if self.projectStore.availability == .writable {
-                    let name = self.emptySpace(named: anchor.name)?.name ?? self.workspaceStore.uniqueProfileName(anchor.name)
-                    elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
-                } else {
-                    return panel.pickFailed(Self.anchorsLockedMessage)
-                }
-                panel.choose(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere))
+            case .picked(let repository):
+                panel?.choose(repository)
+            case .notARepository(let name):
+                panel?.pickFailed("“\(name)” isn’t in a git repository: pick a repository, or No Repository.")
+            case .failed(let message):
+                panel?.pickFailed(message)
             }
         }
     }
+
+    enum RepositoryPick {
+        case picked(NewTaskPanel.Repository)
+        /// The folder's name.
+        case notARepository(String)
+        case failed(String)
+    }
+
+    /// The repository holding `folder`, read off the main thread, as a
+    /// task takes it from `spaceID`: the space's own, another space's (the
+    /// task opens there), or one no space has (a space is born from it at
+    /// the start).
+    func pickRepository(_ folder: String, fromSpace spaceID: String, completion: @escaping @MainActor @Sendable (RepositoryPick) -> Void) {
+        Self.pickAnchor(folder, asRepository: true) { [weak self] pick in
+            guard let self else { return }
+            switch pick {
+            case .missing(let folder):
+                completion(.failed("That folder is gone: \(folder.abbreviatedPath())"))
+            case .notARepository(let folder):
+                completion(.notARepository((folder as NSString).lastPathComponent))
+            case .anchor(let anchor):
+                guard let key = anchor.key, let folder = anchor.folder else {
+                    return completion(.failed("“\(anchor.name)” has no checkout to start a task in."))
+                }
+                let elsewhere: NewTaskPanel.Elsewhere?
+                if let owner = spaceHolding(anchor) {
+                    elsewhere = owner.id == spaceID ? nil : .space(NewTaskPanel.Space(id: owner.id, name: owner.name, isGeneral: false))
+                } else if projectStore.availability == .writable {
+                    let name = emptySpace(named: anchor.name)?.name ?? workspaceStore.uniqueProfileName(anchor.name)
+                    elsewhere = .newRepository(anchor, spaceName: name, joining: nil)
+                } else {
+                    return completion(.failed(Self.anchorsLockedMessage))
+                }
+                completion(.picked(NewTaskPanel.Repository(key: key, name: anchor.name, folder: folder, elsewhere: elsewhere)))
+            }
+        }
+    }
+
+    /// The space whose templates, board and default agent `repository`'s
+    /// task takes: another space's; for one no space has, the space it
+    /// joins or an empty one of its name, else `spaceID`, and no board.
+    func taskSpace(of repository: NewTaskPanel.Repository?, fromSpace spaceID: String) -> (id: String, readsBoard: Bool) {
+        switch repository?.elsewhere {
+        case .space(let other)?: (other.id, true)
+        case .newRepository(_, let spaceName, let joining)?: (joining?.id ?? emptySpace(named: spaceName)?.id ?? spaceID, false)
+        case nil: (spaceID, true)
+        }
+    }
+
+    /// "Explain this project" starts in its agent's read-only mode, for an
+    /// agent that has one.
+    static func startsReadOnly(_ agent: CodingAgent, description: String) -> Bool {
+        readOnlyAgents.contains(agent) && description == TaskSuggestion.explainProject.description
+    }
+
+    static func readOnlyModeName(of agent: CodingAgent) -> String { agent == .codex ? "read-only sandbox" : "plan mode" }
 
     /// A task whose repository no space had opens where
     /// `placeNewRepository` puts that repository.

@@ -65,10 +65,13 @@ final class IconRail: NSView {
             guard animates != oldValue else { return }
             for item in items { itemViews[item.id]?.moves = animates }
             guard !animates else { return }
-            // A birth under way stops where it is: its icon in place.
+            // A birth or a kept agent's move under way stops where it is:
+            // its icon in place, its face grown.
+            let moving = [SidebarView.birthKey, SidebarView.residentMoveKey, SidebarView.residentAboveKey]
             for layer in list.subviews.compactMap(\.layer) {
-                layer.animationKeys()?.filter { $0.hasPrefix(SidebarView.birthKey) }.forEach(layer.removeAnimation)
+                layer.animationKeys()?.filter { key in moving.contains { key.hasPrefix($0) } }.forEach(layer.removeAnimation)
             }
+            for view in itemViews.values { view.iconView.layer?.removeAnimation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) }
         }
     }
 
@@ -233,20 +236,21 @@ final class IconRail: NSView {
     /// since `frames` (`placeFrames`) slide from there on a birth's
     /// springs, `id` above the others; its face, if `grows`, grows out of
     /// the dot. Nothing slides in a list that scrolls, as for a
-    /// birth. False when the rail doesn't show `id`.
+    /// birth. False when the rail doesn't show `id`; without motion,
+    /// nothing plays.
     @discardableResult
     func playMoves(from frames: [String: NSRect], lifting id: String, grows: Bool, at start: CFTimeInterval) -> Bool {
+        guard animates else { return true }
         layoutSubtreeIfNeeded()
         guard let lifted = itemViews[id], lifted.superview != nil else { return false }
         if grows, let icon = lifted.iconView.layer {
             let centre = CGPoint(x: icon.bounds.midX, y: icon.bounds.midY)
-            icon.add(
-                SidebarView.birthSpring(
-                    "transform", from: SidebarView.scaled(0.35, about: centre), to: SidebarView.scaled(1, about: centre),
-                    at: start, damping: 16
-                ),
-                forKey: SidebarWorkspaceCardRenderer.faceGrowKey
+            let grow = SidebarView.birthSpring(
+                "transform", from: SidebarView.scaled(0.35, about: centre), to: SidebarView.scaled(1, about: centre), at: start, damping: 16
             )
+            // Over AppKit's own transform of the view's layer, never in its place.
+            grow.isAdditive = true
+            icon.add(grow, forKey: SidebarWorkspaceCardRenderer.faceGrowKey)
         }
         guard list.frame.height <= scroll.contentSize.height + 0.5 else { return true }
         var views: [String: NSView] = itemViews

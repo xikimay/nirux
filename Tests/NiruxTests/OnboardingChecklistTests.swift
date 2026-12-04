@@ -252,9 +252,9 @@ final class OnboardingChecklistTests: XCTestCase {
         XCTAssertEqual(checklist(hooksWait: true).hooksRow.title, "Status hooks installed", "already there from before")
     }
 
-    /// Homebrew in a folder this account can't write (another account's,
-    /// on a shared Mac) offers no Install Codex.
-    func testInstallToolsOfferHomebrewOnlyWhereThisAccountWrites() throws {
+    /// Homebrew another account owns (a shared Mac), even in a folder this
+    /// one can write, or in a folder it can't, offers no Install Codex.
+    func testInstallToolsOfferHomebrewOnlyWhereItBelongsToThisAccount() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tools-\(UUID().uuidString)").path
         let bin = root + "/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
@@ -264,6 +264,7 @@ final class OnboardingChecklistTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.createFile(atPath: bin + "/brew", contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755]))
         XCTAssertTrue(InstallTools.locate(home: root, path: bin, developerFolder: root).homebrew)
+        XCTAssertFalse(InstallTools.locate(home: root, path: bin, developerFolder: root, files: AnotherAccountsFiles()).homebrew)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin)
         XCTAssertFalse(InstallTools.locate(home: root, path: bin, developerFolder: root).homebrew)
     }
@@ -271,5 +272,12 @@ final class OnboardingChecklistTests: XCTestCase {
     func testShortcutsUseAppVocabulary() {
         XCTAssertEqual(OnboardingChecklist.shortcuts.map(\.key), ["⌘P", "⌘T", "⌘N"])
         XCTAssertEqual(OnboardingChecklist.shortcuts.map(\.label), ["palette", "column", "new"])
+    }
+}
+
+/// Answers as if another account owned every file.
+private final class AnotherAccountsFiles: FileManager, @unchecked Sendable {
+    override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+        try super.attributesOfItem(atPath: path).merging([.ownerAccountID: NSNumber(value: getuid() + 1)]) { $1 }
     }
 }

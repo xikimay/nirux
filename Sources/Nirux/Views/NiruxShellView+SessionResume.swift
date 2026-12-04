@@ -77,17 +77,20 @@ extension NiruxShellView {
     func sessionsPaletteSection(snapshot: ProcessSnapshot, now: TimeInterval) -> PaletteSection {
         let spaceID = activeProfileID
         let holders = agentSessionHolders(snapshot: snapshot)
-        let records = sessionLedger.sessions(inSpace: spaceID, matching: AgentSessionLedger.Query(state: .ended))
+        let agentNames = keptAgentNames()
+        let records = sessionLedger
+            .sessions(inSpace: spaceID, orOf: keptAgents(inSpace: spaceID), matching: AgentSessionLedger.Query(state: .ended))
             .lazy
             .filter { $0.isResumable && HeldAgentSession.find($0.sessionID, in: holders) == nil }
             .prefix(SessionHistory.paletteLimit)
         let rows = records.map { record in
-            PaletteAction(
+            let agentName = record.workspaceID.flatMap { agentNames[$0] }
+            return PaletteAction(
                 icon: .agent(record.agent),
-                title: SessionHistory.title(of: record),
+                title: SessionHistory.title(of: record, agentName: agentName),
                 subtitle: SessionHistory.subtitle(of: record, now: now) { $0.abbreviatedPath() },
                 shortcut: nil,
-                ranking: SessionHistory.candidate(of: record)
+                ranking: SessionHistory.candidate(of: record, agentName: agentName)
             ) { [weak self] in
                 self?.resumeSession(record, spaceID: spaceID)
             }
@@ -163,7 +166,7 @@ extension NiruxShellView {
         guard record.isResumable else { return showToast("This session’s id can’t be resumed", tone: .error) }
         if goToHeldSession(record) { return }
         guard sessionResume.inFlight.insert(record.key).inserted else {
-            return showToast("Already resuming “\(SessionHistory.title(of: record))”…")
+            return showToast("Already resuming “\(sessionTitle(of: record))”…")
         }
         planResume(record, spaceID: spaceID, asTask: asTask)
     }
@@ -207,7 +210,7 @@ extension NiruxShellView {
         // Return and Escape cancel: the alert comes after the git reads,
         // under keys meant for a terminal.
         guard confirmDestructiveClose(
-            message: "Resume “\(SessionHistory.title(of: record))”?", details: [warning], confirmTitle: "Resume"
+            message: "Resume “\(sessionTitle(of: record))”?", details: [warning], confirmTitle: "Resume"
         ) else {
             sessionResume.inFlight.remove(record.key)
             return
@@ -287,7 +290,7 @@ extension NiruxShellView {
                     self.focusWorkspace(id: existing.id, column: existing.focusedIndex)
                     return self.launchResumedSession(record, in: existing, column: added, directory: folder)
                 }
-                self.addWorkspace(title: SessionHistory.title(of: record), cwd: folder, profileID: decision.spaceID, isImported: asTask != nil)
+                self.addWorkspace(title: self.sessionTitle(of: record), cwd: folder, profileID: decision.spaceID, isImported: asTask != nil)
                 guard let added = self.activeWorkspace, let first = added.columns.first else { return }
                 self.launchResumedSession(record, in: added, column: first, directory: folder)
             }

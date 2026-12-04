@@ -25,6 +25,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
+            "testWhatItKnowsMenuItem": [NiruxShellView.whatItKnowsTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
@@ -153,6 +154,155 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.perform([NiruxShellView.wakeNowTitle], in: try menu())
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
             harness.waitUntil("the wake spent") { health.wake == nil }
+        }
+    }
+
+    /// A kept agent's menu, another task on screen: What It Knows… opens
+    /// its notes in Space Memory, named after it; a note corrected and one
+    /// deleted there are so on disk. A task that isn't kept is offered
+    /// nothing; one demoted since says why.
+    func testWhatItKnowsMenuItem() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            let memory = harness.home + "/.claude/projects/" + ProjectMemory.encodedProjectName(folder) + "/memory"
+            try FileManager.default.createDirectory(atPath: memory, withIntermediateDirectories: true)
+            try "- [Insurer](insurer.md) — who covers what\n- [Old plan](old-plan.md) — the 2025 plan\n"
+                .write(toFile: memory + "/MEMORY.md", atomically: true, encoding: .utf8)
+            for (slug, name, body) in [("insurer", "Insurer", "Covered by Alan."), ("old-plan", "Old plan", "Basic tier.")] {
+                try "---\nname: \(slug)\ndescription: \(name)\nmetadata:\n  type: user\n---\n\n\(body)\n"
+                    .write(toFile: memory + "/\(slug).md", atomically: true, encoding: .utf8)
+            }
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Garden", cwd: harness.worktree)
+            let garden = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Work", cwd: harness.worktree)
+            let work = try XCTUnwrap(shell.activeWorkspace)
+            garden.isResident = true
+            let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false)
+            shell.moveWorkspaceToSpace(workspaceID: garden.id, profileID: elsewhere.id, refocusing: false)
+            @MainActor func menu(_ task: WorkspaceState) throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
+            }
+            @MainActor func text(_ path: String) -> String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+            for task in [health, work] {
+                XCTAssertFalse(try menu(task).items.contains { $0.title == NiruxShellView.whatItKnowsTitle }, task.title)
+            }
+
+            health.isResident = true
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            let titles = try menu(health).items.map(\.title)
+            let agentItems = [
+                NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle
+            ]
+            XCTAssertEqual(titles.filter(agentItems.contains), agentItems)
+            harness.perform([NiruxShellView.whatItKnowsTitle], in: try menu(health))
+            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
+            let panel = try XCTUnwrap(shell.projectMemoryPanel)
+            XCTAssertTrue(shell.activeWorkspace === work, "the task on screen stays")
+            XCTAssertEqual(panel.tabTitle?.stringValue, "What Health knows")
+            @MainActor func notes() -> [String] { panel.rows.compactMap { panel.model?.knowledge.entries[safe: $0]?.title } }
+            XCTAssertEqual(Set(notes()).intersection(["Insurer", "Old plan"]), ["Insurer", "Old plan"])
+            @MainActor func pick(_ title: String) throws {
+                let row = try XCTUnwrap(notes().firstIndex(of: title), "\(title) in \(notes())")
+                panel.tableView?.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            }
+
+            // Corrected.
+            try pick("Insurer")
+            try XCTUnwrap(panel.editButton).performClick(nil)
+            let preview = try XCTUnwrap(panel.preview)
+            XCTAssertTrue(preview.isEditing)
+            preview.textView.string = "Covered by Alan, since March."
+            try XCTUnwrap(panel.saveButton).performClick(nil)
+            harness.waitUntil("the corrected note") { text(memory + "/insurer.md").contains("Covered by Alan, since March.") }
+            harness.waitUntil("the write read back") { !panel.isWriting }
+
+            // An edit open there stays: Space Memory for the task on screen
+            // waits, and says why.
+            let settings = try XCTUnwrap(shell.spaceSettings)
+            var refusals: [String] = []
+            settings.askInSheet = { alert, _, reply in
+                refusals.append(alert.messageText)
+                reply(.alertFirstButtonReturn)
+            }
+            try XCTUnwrap(panel.editButton).performClick(nil)
+            shell.showProjectMemory()
+            XCTAssertEqual(refusals, ["Finish what is open in Space Memory first"])
+            // An agent of another space waits too: its settings would take the window.
+            shell.showWhatItKnows(garden)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertEqual(shell.spaceSettings?.spaceID, health.profileID)
+            // Another pane of the space keeps Health's folder for Memory's next read;
+            // Health's own notes don't wait.
+            shell.showSpaceSettings(profileID: health.profileID, tab: .brief)
+            XCTAssertTrue(shell.projectMemoryWorkspace(inProject: health.profileID) === health)
+            shell.showWhatItKnows(health)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertEqual(settings.selectedTab, .memory)
+            XCTAssertTrue(preview.isEditing)
+            XCTAssertEqual(panel.model?.agent, "Health")
+            try XCTUnwrap(panel.cancelButton).performClick(nil)
+            // Health on screen and Brief opened since, Memory reads Health with
+            // nothing named: its What It Knows… doesn't wait either.
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === health }))
+            shell.showSpaceSettings(profileID: health.profileID, tab: .brief)
+            XCTAssertNil(settings.memoryWorkspaceID)
+            try pick("Insurer")
+            try XCTUnwrap(panel.editButton).performClick(nil)
+            shell.showWhatItKnows(health)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertTrue(preview.isEditing)
+            try XCTUnwrap(panel.cancelButton).performClick(nil)
+
+            // Deleted, once confirmed.
+            try pick("Old plan")
+            try XCTUnwrap(panel.deleteButton).performClick(nil)
+            harness.waitUntil("the deleted note") { !notes().contains("Old plan") }
+            XCTAssertEqual(harness.alerts.last, "Delete “Old plan”?")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: memory + "/old-plan.md"))
+            XCTAssertFalse(text(memory + "/MEMORY.md").contains("old-plan.md"))
+            XCTAssertTrue(text(memory + "/MEMORY.md").contains("insurer.md"))
+
+            // Demoted since its menu opened.
+            let stale = try menu(health)
+            health.isResident = false
+            harness.perform([NiruxShellView.whatItKnowsTitle], in: stale)
+            XCTAssertEqual(shell.toast?.message, "“Health” isn’t kept as an agent any more.")
+            XCTAssertFalse(try menu(health).items.contains { $0.title == NiruxShellView.whatItKnowsTitle })
+        }
+    }
+
+    /// What It Knows… reads its agent only while the agent is in the space
+    /// whose settings are open: moved to another space, the Memory tab reads
+    /// that space's task on screen again, and its writes go to its own brief.
+    func testWhatItKnowsReadsItsAgentOnlyInItsSpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            let memory = harness.home + "/.claude/projects/" + ProjectMemory.encodedProjectName(folder) + "/memory"
+            try FileManager.default.createDirectory(atPath: memory, withIntermediateDirectories: true)
+            try "- [Insurer](insurer.md) — who covers what\n".write(toFile: memory + "/MEMORY.md", atomically: true, encoding: .utf8)
+            try "---\nname: insurer\ndescription: Insurer\nmetadata:\n  type: user\n---\n\nCovered by Alan.\n"
+                .write(toFile: memory + "/insurer.md", atomically: true, encoding: .utf8)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            health.isResident = true
+            shell.addWorkspace(title: "Work", cwd: harness.worktree)
+            let space = shell.activeProfileID
+            shell.showWhatItKnows(health)
+            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
+            let panel = try XCTUnwrap(shell.projectMemoryPanel)
+
+            let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false)
+            shell.moveWorkspaceToSpace(workspaceID: health.id, profileID: elsewhere.id, refocusing: false)
+            XCTAssertEqual(health.profileID, elsewhere.id)
+            XCTAssertEqual(shell.spaceSettings?.spaceID, space)
+            shell.loadProjectMemoryTab(spaceID: space)
+            harness.waitUntil("the task on screen's") { panel.model != nil && panel.model?.agent == nil }
+            XCTAssertFalse(panel.rows.contains { panel.model?.knowledge.entries[safe: $0]?.title == "Insurer" })
         }
     }
 
