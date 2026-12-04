@@ -41,7 +41,7 @@ struct SidebarPlanRowRenderer {
         case .feature: featureHeight
         case .completed(let entry): lineHeight + CGFloat(steps(of: entry.line).count) * stepHeight
         case .line(let line, _), .leadLine(let line): lineHeight + CGFloat(steps(of: line).count) * stepHeight
-        case .planned(let line, _, _): plannedHeight + CGFloat(steps(of: line).count) * stepHeight
+        case .planned(let line, let isNested, _): (isNested ? lineHeight : plannedHeight) + CGFloat(steps(of: line).count) * stepHeight
         }
     }
 
@@ -198,33 +198,48 @@ struct SidebarPlanRowRenderer {
         return title
     }
 
-    /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it.
+    /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it. In a
+    /// feature, one line: its title, then Start; what it waits for goes to the title's tooltip.
     private func renderPlanned(_ line: Plan.Line, isNested: Bool, after: String?) -> Built {
-        let rowY = top - Self.plannedHeight
+        let height = isNested ? Self.lineHeight : Self.plannedHeight
+        let rowY = top - height
         let indent = isNested ? Metrics.nestIndent : 0
         let x = Metrics.textX + indent
         let maxX = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
-        let titleY = top - Metrics.rowPaddingY - Metrics.titleRowHeight
-        let mark = SidebarPlanMark(kind: .session, isChecked: false)
-        mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: titleY + (Metrics.titleRowHeight - 12) / 2, width: 12, height: 12)
-        let title = Self.label(line.title, font: Theme.Font.title, color: Theme.Color.textSecondary)
-        title.frame = NSRect(x: x, y: titleY, width: max(0, maxX - x), height: Metrics.titleRowHeight + 1)
-        title.toolTip = ([Self.origin(of: line)] + (line.detail.map { [$0] } ?? [])).joined(separator: "\n\n")
-
-        let statusY = titleY - Metrics.statusGap - Metrics.statusRowHeight
+        let waits = after.map { "After “\($0)”" }
         let start = Self.label("Start", font: Theme.Font.body, color: Theme.Color.accent)
         let startWidth = ceil(start.fittingSize.width)
-        let waiting = Self.label(after.map { "After “\($0)” · " } ?? "Planned · ", font: Theme.Font.body, color: Theme.Color.textTertiary)
-        let waitingWidth = min(ceil(waiting.fittingSize.width), max(0, maxX - x - startWidth))
-        waiting.frame = NSRect(x: x, y: statusY, width: waitingWidth, height: Metrics.statusRowHeight)
-        start.frame = NSRect(x: x + waitingWidth, y: statusY, width: startWidth, height: Metrics.statusRowHeight)
+        let mark = SidebarPlanMark(kind: .session, isChecked: false)
+        let title: NSTextField
+        var waiting: NSTextField?
+        if isNested {
+            let textY = rowY + (height - 15) / 2
+            mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: rowY + (height - 12) / 2, width: 12, height: 12)
+            start.frame = NSRect(x: maxX - startWidth, y: textY, width: startWidth, height: 15)
+            title = Self.label(line.title, font: Theme.Font.bodyMedium, color: Theme.Color.textSecondary)
+            title.frame = NSRect(x: x, y: textY, width: max(0, start.frame.minX - Theme.Space.sm - x), height: 15)
+            if let waits { title.setAccessibilityLabel("\(line.title), \(waits)") }
+        } else {
+            let titleY = top - Metrics.rowPaddingY - Metrics.titleRowHeight
+            mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: titleY + (Metrics.titleRowHeight - 12) / 2, width: 12, height: 12)
+            title = Self.label(line.title, font: Theme.Font.title, color: Theme.Color.textSecondary)
+            title.frame = NSRect(x: x, y: titleY, width: max(0, maxX - x), height: Metrics.titleRowHeight + 1)
+            let statusY = titleY - Metrics.statusGap - Metrics.statusRowHeight
+            let label = Self.label(waits.map { $0 + " · " } ?? "Planned · ", font: Theme.Font.body, color: Theme.Color.textTertiary)
+            let waitingWidth = min(ceil(label.fittingSize.width), max(0, maxX - x - startWidth))
+            label.frame = NSRect(x: x, y: statusY, width: waitingWidth, height: Metrics.statusRowHeight)
+            start.frame = NSRect(x: x + waitingWidth, y: statusY, width: startWidth, height: Metrics.statusRowHeight)
+            waiting = label
+        }
+        title.toolTip = ([Self.origin(of: line)] + (isNested ? [waits] : []).compactMap { $0 } + (line.detail.map { [$0] } ?? []))
+            .joined(separator: "\n\n")
         let button = SidebarSectionToggleView(frame: start.frame)
         button.setAccessibilityLabel("Start “\(line.title)”")
         button.toolTip = "Opens the New sheet with this session"
         button.onPress = onStart
         let steps = renderSteps(of: line, x: x, top: rowY)
-        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: Self.plannedHeight)]
-        return ([mark, title, waiting, start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
+        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: height)]
+        return ([mark, title] + [waiting].compactMap { $0 } + [start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
     }
 
     /// A line's row, under its buttons: its right-click menu.

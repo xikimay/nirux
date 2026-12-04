@@ -144,7 +144,13 @@ over its own row stays; steps don't drag, archived tasks keep their own
 reorder, and a press that doesn't drag clicks the task as before, or folds the
 feature.
 
-A task with steps keeps its row calm. Unselected, its line is its current
+In a feature, a task's row is one line, its sub-tasks' too: its mark, its
+title, its steps' bar and its time. It opens as anywhere else while it is on
+screen, asks the user, broke, or has something to press. A planned session there
+is one line as well, its title and Start; what it waits for is in its title's
+tooltip.
+
+Elsewhere, a task with steps keeps its row calm. Unselected, its line is its current
 step (its first open step) behind a bar of one segment per step (done in
 violet, the current one green while the agent works, amber when it is the
 user's): "Next" becomes the first open step, "Working" the step worked on, and

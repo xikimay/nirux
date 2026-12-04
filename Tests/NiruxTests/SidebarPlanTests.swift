@@ -6,7 +6,10 @@ import XCTest
 /// of the list as it was.
 @MainActor
 final class SidebarPlanTests: XCTestCase {
-    private func row(_ id: String, index: Int, lead: Bool = false, asks: Bool = false, parent: String? = nil, next: String? = nil, pr: PRInfo? = nil) -> WorkspaceInfo {
+    private func row(
+        _ id: String, index: Int, lead: Bool = false, asks: Bool = false, active: Bool = false, parent: String? = nil, next: String? = nil,
+        pr: PRInfo? = nil
+    ) -> WorkspaceInfo {
         let column = ColumnInfo(
             index: 0, processName: "claude", abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
             terminalTitle: nil, agentStatus: asks ? .needsAttention : .idle, isEditor: false, editorFileName: nil,
@@ -14,7 +17,7 @@ final class SidebarPlanTests: XCTestCase {
         )
         var info = WorkspaceInfo(
             id: id, index: index, title: id.capitalized, profileID: WorkspaceProfile.defaultID, isInactive: false,
-            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: false, columns: [column],
+            columnCount: 1, focusedColumn: 0, gitBranch: "feat/\(id)", notification: nil, isActive: active, columns: [column],
             prInfo: pr, diffStats: nil, purpose: nil, nextStep: next, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isLead = lead
@@ -776,6 +779,54 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.plan = nil
         sidebar.update(profiles: [], workspaces: rows)
         XCTAssertEqual(labels(sidebar).map(\.text), before)
+    }
+
+    /// In a feature, a task's row is one line, its sub-tasks' too, with its steps' bar; it opens on screen, or once it
+    /// asks the user, and out of any feature it stays whole. A planned session there is one line too: VoiceOver still
+    /// says what it waits for.
+    func testAFeaturesTasksAndPlannedSessionsTakeOneLine() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "s2", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .under("f1"))
+        try plan.add(Plan.Line(id: "a", kind: .step, title: "Reproduce", by: .agent, at: 1), to: .under("s2"))
+        try plan.add(Plan.Line(id: "b", kind: .step, title: "Check the render", by: .agent, at: 1, isForUser: true), to: .under("s2"))
+        try plan.add(Plan.Line(id: "p", kind: .session, title: "Pricing page", by: .lead, at: 1, after: "l1"), to: .under("f1"))
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 700))
+        sidebar.isExpanded = true
+        func show(_ infos: [WorkspaceInfo]) {
+            sidebar.plan = plan
+            sidebar.update(profiles: [], workspaces: infos.map { info in
+                var info = info
+                info.planSteps = SidebarView.steps(in: plan)[info.id] ?? []
+                return info
+            })
+        }
+        func height(_ id: String) -> CGFloat? {
+            (sidebar.builtPlanRows + sidebar.builtTaskRows).first { built in
+                if case .workspace(let info) = built.row { info.id == id } else { false }
+            }?.frame.height
+        }
+        let oneLine = SidebarExpandedMetrics.compactRowHeight
+        show(rows)
+        XCTAssertEqual(height("fonts"), oneLine, "a feature's sub-task")
+        XCTAssertEqual(height("last"), oneLine, "a feature's task at its agent's step")
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0 is SidebarSegmentBar }, "with its steps' bar")
+        XCTAssertGreaterThan(try XCTUnwrap(height("export")), oneLine, "asking the user")
+        XCTAssertGreaterThan(try XCTUnwrap(height("checkout")), oneLine, "out of any feature")
+        let planned = try XCTUnwrap(sidebar.builtPlanRows.lazy.compactMap { built -> (row: SidebarPlanRowRenderer.Row, height: CGFloat)? in
+            if case .plan(let row) = built.row, case .planned = row { (row, built.frame.height) } else { nil }
+        }.first)
+        XCTAssertEqual(planned.height, SidebarPlanRowRenderer.lineHeight)
+        XCTAssertEqual(SidebarPlanRowRenderer.height(of: planned.row), planned.height, "the list counts it as built")
+        XCTAssertFalse(labels(sidebar).map(\.text).contains("After “Check the renders” · "))
+        XCTAssertTrue(sidebar.contentDocumentView.subviews.contains { $0.accessibilityLabel() == "Pricing page, After “Check the renders”" })
+
+        try plan.check("a", by: .agent, at: 2)
+        show(rows)
+        XCTAssertGreaterThan(try XCTUnwrap(height("last")), oneLine, "stopped at the user's step")
+        var selected = rows
+        selected[3] = row("fonts", index: 3, active: true, parent: "Export")
+        show(selected)
+        XCTAssertGreaterThan(try XCTUnwrap(height("fonts")), oneLine, "on screen")
     }
 
     /// A task's steps: an unselected row says its current step, a step for the user turns it amber, and the selected

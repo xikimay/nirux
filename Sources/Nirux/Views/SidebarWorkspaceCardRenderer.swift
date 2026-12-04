@@ -77,7 +77,9 @@ final class SidebarWorkspaceCardRenderer {
         cardHover.wantsLayer = true
         cardHover.layer?.cornerRadius = layout.isCompact ? Theme.Radius.control : Theme.Radius.card
         append(cardHover)
-        if layout.isCompact {
+        if layout.isFeatureLine {
+            buildTitleRow(top: frame.maxY - (frame.height - Metrics.titleRowHeight) / 2)
+        } else if layout.isCompact {
             buildCompactRow(frame: frame)
         } else if workspace.isLead {
             buildLeadRow(frame: frame)
@@ -180,12 +182,21 @@ final class SidebarWorkspaceCardRenderer {
             append(usage)
             maxX = usage.frame.minX - Theme.Space.sm
         }
+        if layout.isFeatureLine, layout.segmentsWidth > 0 {
+            let width = layout.segmentsWidth - Theme.Space.xs
+            let bar = SidebarSegmentBar(steps: workspace.planSteps, agentWorks: layout.summary.mark == .working)
+            bar.frame = NSRect(x: maxX - width, y: rowY + (Metrics.titleRowHeight - 4) / 2, width: width, height: 4)
+            append(bar)
+            maxX = bar.frame.minX - Theme.Space.sm
+        }
         let titleEnd = badge == nil ? menuButton(frame: badgeFrame(maxX)).frame.minX - Theme.Space.sm : maxX
 
-        let title = textLabel(workspace.title, font: Theme.Font.title, color: Theme.Color.textPrimary)
+        let title = textLabel(workspace.title, font: layout.isFeatureLine ? Theme.Font.bodyMedium : Theme.Font.title, color: Theme.Color.textPrimary)
         // The time hides under the "⋯" while the pointer is over the row: the title says it too.
         title.toolTip = [titleToolTip(), titleTrailing?.toolTip].compactMap { $0 }.joined(separator: "\n")
-        if let subtask = workspace.subtaskText { title.setAccessibilityLabel("\(workspace.title), \(subtask)") }
+        // A feature's line has no status line: its title says it.
+        let spoken = [workspace.subtaskText, layout.isFeatureLine ? layout.summary.status.words : nil].compactMap { $0 }
+        if !spoken.isEmpty { title.setAccessibilityLabel(([workspace.title] + spoken).joined(separator: ", ")) }
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
             width: max(0, titleEnd - layout.indentX), height: Metrics.titleRowHeight + 1
