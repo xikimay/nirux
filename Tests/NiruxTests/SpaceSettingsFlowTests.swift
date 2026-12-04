@@ -56,6 +56,10 @@ final class SpaceSettingsFlowTests: XCTestCase {
             shell.offerTeamIfDue(now: now)
             XCTAssertNil(shell.teamOffer?.card, "back under 7 open tasks")
             seventh.isClosing = false
+            seventh.isResident = true
+            shell.offerTeamIfDue(now: now)
+            XCTAssertNil(shell.teamOffer?.card, "a task kept as an agent calls for no team")
+            seventh.isResident = false
             shell.offerTeamIfDue(now: now)
             XCTAssertNotNil(shell.teamOffer?.card)
             shell.selectProfile(WorkspaceProfile.defaultID)

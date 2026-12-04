@@ -122,6 +122,20 @@ final class WorkspaceState {
     /// Clean Up Merged Worktrees… proposes cleaning it. Kept across
     /// launches.
     var isImported = false
+    /// A task without a repository the user keeps as an agent (Promote to
+    /// Agent…): it stays above the tasks, under the Lead, and is never
+    /// archived, nor closed by the Lead or proposed by the daily pass. Its
+    /// folder, conversation and terminal stay as they were. "Resident" in
+    /// code: "agent" names Claude Code or Codex, "profile" a space. Kept
+    /// across launches.
+    var isResident = false
+    /// Listed above the space's Plan and Tasks: its Lead, then its
+    /// residents.
+    var isPinned: Bool { isLead || isResident }
+    /// A resident's next wake, noted by its agent (wake_me): Nirux types
+    /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
+    /// launches; a task let go loses it.
+    var wake: AgentWake?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

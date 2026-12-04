@@ -57,7 +57,8 @@ extension NiruxShellView {
     }
 
     private func teamOfferReason(inSpace spaceID: String) -> String? {
-        let tasks = workspaces.filter { $0.profileID == spaceID && !$0.isLead && !$0.isClosing && !$0.isInactive }
+        // The tasks kept as agents call for no team.
+        let tasks = workspaces.filter { $0.profileID == spaceID && !$0.isPinned && !$0.isClosing && !$0.isInactive }
         return Self.teamOfferReason(
             openTasks: tasks.count, greenPullRequests: tasks.filter { $0.prInfo.map(Self.isGreen) == true }.count
         )

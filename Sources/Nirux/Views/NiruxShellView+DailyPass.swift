@@ -175,7 +175,7 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         let store = MissionStore.shared
         let parentTitles = Dictionary(
-            workspaceStore.activeParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
+            workspaceStore.namedParents(in: space.id).map { (workspaces[$0.key].id, workspaces[$0.value].title) },
             uniquingKeysWith: { first, _ in first }
         )
         return workspaceStore.visibleWorkspaceIndices(in: space.id).map { workspaces[$0] }.compactMap { task in
@@ -190,6 +190,7 @@ extension NiruxShellView {
                 id: task.id, title: task.title, branch: task.gitBranch, parentTitle: parentTitles[task.id],
                 notYours: leads.isEmpty ? Self.notYours(startedByAgent: task.startedByAgent) : nil, isFolderTask: task.isFolderTask,
                 isImported: task.isImported,
+                isResident: task.isResident,
                 waitsOnUser: waiting.map { $0.dialog ?? "in its terminal" },
                 question: question.map { DailyPass.TaskActivity.Question(id: $0.id, handedToUser: $0.handedToUserBecause != nil) },
                 pullRequest: task.prInfo, pullRequestReadAt: task.pullRequestReadAt, lastTurnAt: task.lastActivityAt,
@@ -206,13 +207,17 @@ extension NiruxShellView {
     typealias DailyPassQuietCheck = @MainActor (ColumnState) -> Bool
     typealias DailyPassSend = @MainActor (ColumnState, String) -> Void
 
-    /// Once a minute on the app's shell; the user's absence counts from
-    /// the Mac's last wake, its screens' wake or their unlock at the
-    /// earliest: one of them may mean the user is back, in another app.
+    /// Once a minute on the app's shell, with the kept agents' wakes; the
+    /// user's absence counts from the Mac's last wake, its screens' wake or
+    /// their unlock at the earliest: one of them may mean the user is back,
+    /// in another app.
     func startDailyPassWatch() {
         guard dailyPassTimer == nil else { return }
         dailyPassTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkDailyPasses() }
+            Task { @MainActor in
+                self?.checkDailyPasses()
+                self?.checkAgentWakes()
+            }
         }
         let system = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()

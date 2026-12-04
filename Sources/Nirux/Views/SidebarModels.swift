@@ -313,6 +313,12 @@ struct SidebarPermissionApproval: Hashable {
     }
 }
 
+/// A kept agent's wake on its row (`AgentWake.line`).
+struct SidebarWake: Hashable {
+    let state: AgentWake.State
+    let line: String
+}
+
 struct WorkspaceInfo: Hashable {
     /// Stable workspace identity (WorkspaceState.id). Used to re-resolve
     /// `index` when the store may have mutated since this snapshot.
@@ -360,6 +366,17 @@ struct WorkspaceInfo: Hashable {
     var shipping: ChangelogStore.Shipping?
     /// The space's Lead: first, never moved, dragged or parked.
     var isLead = false
+    /// A task kept as an agent (`WorkspaceState.isResident`): under the
+    /// Lead, with a face; moved among the others only, never dragged or
+    /// parked.
+    var isResident = false
+    /// Listed above the Plan and Tasks headers.
+    var isPinned: Bool { isLead || isResident }
+    /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
+    var wake: SidebarWake?
+    /// A kept agent at rest until its wake, which its row says: its face's
+    /// eyes are closed.
+    @MainActor var sleeps: Bool { wake?.state == .next && rowSummary.saysWake }
     /// The task this one is listed under (a sub-task, or a Mission child):
     /// drawn indented, moved among its siblings only, never dragged.
     var parentTitle: String?
@@ -552,6 +569,10 @@ enum WorkspaceSidebarAction {
     case startWaitingTask
     case moveUp, moveDown, markActive, markInactive
     case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
+    /// Promote to Agent… and Demote to Task (NiruxShellView+Residents).
+    case promoteToResident, demoteResident
+    /// A kept agent's wake (NiruxShellView+Wakes).
+    case wakeNow, cancelWake
     /// A finished turn's "Done · See changes".
     case seeChanges
     /// Nirux Cloud (NiruxShellView+CloudHandoff).

@@ -23,6 +23,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testOrganizeMenuItems": ["Organize"],
             "testResumeTaskMenuItem": ["Resume with…"],
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
+            "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
+            "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
@@ -86,7 +88,20 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let leadMenu = shell.sidebar.workspaceActionMenu(
                 workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === lead.workspace }), columnIndex: nil
             )
-            let titles = (menus + [leadMenu]).flatMap(\.items)
+            // A task without a repository: Promote to Agent…; kept, Demote
+            // to Task.
+            let folder = harness.home + "/Nirux Tasks/kept"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "kept", cwd: folder, taskFolder: folder)
+            let keptIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "kept" })
+            let promotable = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
+            shell.workspaces[keptIndex].isResident = true
+            let kept = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
+            // A wake noted: Wake Now and Cancel Wake.
+            shell.workspaces[keptIndex].wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            shell.updateSidebar()
+            let waking = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
+            let titles = (menus + [leadMenu, promotable, kept, waking]).flatMap(\.items)
                 .filter { !$0.isSeparatorItem && !spaces.contains(ObjectIdentifier($0)) }.map(\.title)
             Self.menuCoverage.checkEveryItemIsCovered(
                 offered: Array(Set(titles)), testNames: UIFlowCoverage.testNames(of: Self.self)
@@ -104,6 +119,40 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
             XCTAssertEqual(menus[2].items.prefix(4).map(\.title), ["Review Branch", "Clean Up Worktree…", "", "Organize"])
+        }
+    }
+
+    /// A kept agent's menu while a wake is noted: Cancel Wake drops it;
+    /// Wake Now, its terminal at its shell, starts Claude with the wake as
+    /// its opening.
+    func testWakeMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            health.isResident = true
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === health }), columnIndex: nil)
+            }
+            XCTAssertFalse(try menu().items.contains { $0.title == NiruxShellView.wakeNowTitle }, "no wake noted")
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            harness.perform([NiruxShellView.cancelWakeTitle], in: try menu())
+            XCTAssertNil(health.wake)
+
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            let claude = AgentStandIn()
+            defer { claude.remove() }
+            harness.restartedAgent = claude.command()
+            harness.waitUntil("its shell in front") {
+                guard let pty = health.columns.first?.pty, let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+            }
+            harness.perform([NiruxShellView.wakeNowTitle], in: try menu())
+            harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
+            harness.waitUntil("the wake spent") { health.wake == nil }
         }
     }
 
@@ -135,6 +184,92 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.toast?.message, "No agent runs in this task: there is no conversation to promote.")
             XCTAssertTrue(harness.alerts.isEmpty)
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    /// Promote to Agent… on a task without a repository asks first (a task
+    /// changed under the alert says so and stays as it was), then keeps its
+    /// row under the Lead's, across a relaunch, where nothing archives it;
+    /// its sub-task lists among the tasks. Demote to Task asks nothing and
+    /// lists it where it was. A task in a repository and the Lead don't
+    /// offer it; a sub-task shows it dimmed, saying why, while its task is
+    /// open, kept or archived: its task closed, it is a task like the others.
+    func testPromoteToAgentMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let (notesFolder, childFolder) = (harness.home + "/Nirux Tasks/Notes", harness.home + "/Nirux Tasks/Child")
+            for folder in [notesFolder, childFolder] {
+                try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            }
+            shell.addWorkspace(title: "Work", cwd: harness.worktree, profileID: lead.space)
+            shell.addWorkspace(title: "Notes", cwd: notesFolder, profileID: lead.space, taskFolder: notesFolder)
+            let notes = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Child", cwd: childFolder, profileID: lead.space, parentWorkspaceID: notes.id, taskFolder: childFolder)
+            @MainActor func named(_ title: String) throws -> WorkspaceState {
+                try XCTUnwrap(shell.workspaces.first { $0.title == title && !$0.isClosing })
+            }
+            @MainActor func menu(_ task: WorkspaceState) throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
+            }
+            @MainActor func listed() -> [String] {
+                shell.workspaceStore.visibleWorkspaceIndices(in: lead.space).map { shell.workspaces[$0].title }
+            }
+            for other in [try named("Work"), lead.workspace] {
+                XCTAssertFalse(try menu(other).items.contains { $0.title == NiruxShellView.promoteToAgentTitle }, other.title)
+            }
+            let dimmed = try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(dimmed.isEnabled)
+            XCTAssertEqual(dimmed.toolTip, NiruxShellView.subtaskResidentRefusal)
+            let before = listed()
+            XCTAssertEqual(before, [lead.workspace.title, "Work", "Notes", "Child"])
+
+            harness.alertResponses = [.alertSecondButtonReturn]
+            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+            XCTAssertEqual(harness.alerts.last, "Keep “Notes” as an agent?")
+            XCTAssertFalse(notes.isResident, "cancelled")
+            let modal = shell.sideEffects.runModal
+            shell.sideEffects.runModal = { alert in
+                notes.isInactive = true
+                return modal(alert)
+            }
+            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+            shell.sideEffects.runModal = modal
+            XCTAssertFalse(notes.isResident, "archived under the alert")
+            XCTAssertEqual(shell.toast?.message, "“Notes” changed meanwhile. Nothing was promoted.")
+            notes.isInactive = false
+            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+            XCTAssertTrue(notes.isResident)
+            XCTAssertEqual(listed(), [lead.workspace.title, "Notes", "Work", "Child"])
+            XCTAssertEqual(shell.sidebar.residentInfos.map(\.title), ["Notes"])
+            XCTAssertEqual(shell.sidebar.activeTaskInfos.map(\.title), ["Work", "Child"])
+            XCTAssertEqual(shell.sidebar.activeTaskInfos.last?.isNested, false, "its sub-task among the tasks")
+            let underKept = try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(underKept.isEnabled)
+            XCTAssertEqual(underKept.toolTip, NiruxShellView.subtaskOfAgentRefusal, "its task waits for it")
+            let organize = try XCTUnwrap(try menu(notes).items.first { $0.title == "Organize" }?.submenu)
+            XCTAssertFalse(organize.items.contains { $0.title == "Archive" }, "nothing archives it")
+            shell.handleWorkspaceSidebarAction(.markInactive, workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === notes }))
+            XCTAssertFalse(notes.isInactive)
+
+            shell.saveState()
+            shell.restoreState()
+            XCTAssertTrue(try named("Notes").isResident, "kept across a relaunch")
+            XCTAssertEqual(listed(), [lead.workspace.title, "Notes", "Work", "Child"])
+
+            let asked = harness.alerts.count
+            harness.perform([NiruxShellView.demoteToTaskTitle], in: try menu(named("Notes")))
+            XCTAssertFalse(try named("Notes").isResident)
+            XCTAssertEqual(harness.alerts.count, asked, "asks nothing")
+            XCTAssertEqual(listed(), before, "where it was")
+            XCTAssertTrue(try menu(named("Notes")).items.contains { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle }).isEnabled, "under its task again")
+            let child = try named("Child")
+            try named("Notes").isInactive = true
+            XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "archived, its task may come back")
+            child.parentWorkspaceID = "a closed task"
+            XCTAssertEqual(shell.residentOffer(child), .promote)
         }
     }
 

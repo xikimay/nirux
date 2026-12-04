@@ -26,11 +26,14 @@ extension SidebarView {
             approvalButtonArming.removeAll()
             guard !isRailHidden else { return }
             applyBirthMotion()
+            applyRailResidentMotion()
             return
         }
 
-        // The space's Lead goes above the Plan and Tasks headers (docs/design/spaces.md).
+        // The space's Lead, then its residents, go above the Plan and Tasks
+        // headers (docs/design/spaces.md).
         let leadInfos = self.leadInfos
+        let residentInfos = self.residentInfos
         let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         inPlanIDs = planned.inPlan
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
@@ -42,7 +45,7 @@ extension SidebarView {
             let archived = archivedListHeight(listedInactiveInfos, width: width)
             let height = expandedContentHeight(
                 hasPicker: activeProfile != nil,
-                leadInfos: leadInfos,
+                pinnedInfos: leadInfos + residentInfos,
                 planned: planned,
                 archivedHeight: inactiveInfos.isEmpty ? nil : archived,
                 onboardingHeight: onboardingCardHeight(listWidth: width),
@@ -63,13 +66,14 @@ extension SidebarView {
             yOffset -= SidebarExpandedMetrics.pickerBottomGap
         }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
-        if !leadInfos.isEmpty {
+        if !leadInfos.isEmpty || !residentInfos.isEmpty {
             let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
             builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
                 guard case .plan(.leadLine(let line)) = row else { return nil }
                 return (line.id, frame)
             }
-            yOffset = lead.bottomY + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
+            yOffset = buildWorkspaceGroup(residentInfos, yOffset: lead.bottomY)
+                + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
         }
         if plan != nil {
             yOffset = buildSectionHeader(.plan, top: yOffset)
@@ -106,6 +110,8 @@ extension SidebarView {
         followActiveWorkspace(docHeight: docHeight)
         applyBirthMotion()
         applyMergeMotion()
+        applyResidentMotion()
+        applyAgentResizeMotion()
         if revealsOnboardingCardOnNextBuild, onboardingCard != nil {
             revealsOnboardingCardOnNextBuild = false
             revealOnboardingCard()
@@ -138,7 +144,7 @@ extension SidebarView {
     }
 
     /// Each row's workspace id and frame, as built.
-    private func builtRows() -> [(id: String, frame: NSRect)] {
+    func builtRows() -> [(id: String, frame: NSRect)] {
         hitAreas.compactMap { area in
             guard case .workspace(let index) = area.region, let id = builtRowIDs[index] else { return nil }
             return (id, area.frame)
@@ -221,7 +227,7 @@ extension SidebarView {
     /// `archivedHeight`: the archived list's (`archivedListHeight`), nil
     /// without an Archived row.
     private func expandedContentHeight(
-        hasPicker: Bool, leadInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>),
+        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>),
         archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
@@ -230,8 +236,8 @@ extension SidebarView {
         if plan != nil {
             height += Metrics.tasksHeaderHeight + planRowsHeight(planned.plan, width: width) - Metrics.workspaceGap + Metrics.leadGap
         }
-        if !leadInfos.isEmpty {
-            height += Metrics.groupHeight(for: leadInfos, sidebarWidth: width) + planRowsHeight(planned.lead, width: width)
+        if !pinnedInfos.isEmpty {
+            height += Metrics.groupHeight(for: pinnedInfos, sidebarWidth: width) + planRowsHeight(planned.lead, width: width)
                 - Metrics.workspaceGap + Metrics.leadGap
         }
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
@@ -714,6 +720,8 @@ extension SidebarView {
             turnEndedAt: turnEndNotedAt[workspace.id],
             readyAt: readyAt[workspace.id],
             mergedAt: mergedAt[workspace.id],
+            promotedAt: promotedAt(workspace.id),
+            agentMoment: agentMoments[workspace.id],
             now: clock(),
             onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
         ).render()

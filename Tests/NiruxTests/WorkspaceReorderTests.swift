@@ -21,6 +21,33 @@ final class WorkspaceReorderTests: XCTestCase {
         store.visibleWorkspaceIndices.map { store.workspaces[$0].id }
     }
 
+    /// Under the Lead, the tasks kept as agents are a group of their own: a
+    /// move keeps each among its own, none is archived; demoted, a task is
+    /// back where the store keeps it. Never the Lead, nor an archived task.
+    @MainActor
+    func testKeptTasksAreAGroupOfTheirOwnUnderTheLead() throws {
+        let store = WorkspaceStore()
+        for title in ["a", "kept", "b", "also", "lead", "old"] {
+            store.appendWorkspace(WorkspaceState(id: title, title: title, cwd: "/tmp/\(title)", isLead: title == "lead"), activate: false)
+        }
+        let index = { (id: String) in try XCTUnwrap(store.workspaces.firstIndex { $0.id == id }) }
+        XCTAssertTrue(store.setWorkspaceInactive(at: try index("old"), true))
+        XCTAssertFalse(store.setResident(at: try index("lead"), true), "the Lead")
+        XCTAssertFalse(store.setResident(at: try index("old"), true), "archived")
+        XCTAssertTrue(store.setResident(at: try index("kept"), true))
+        XCTAssertTrue(store.setResident(at: try index("also"), true))
+        XCTAssertFalse(store.setResident(at: try index("also"), true), "already kept")
+        XCTAssertEqual(visibleIDs(store), ["lead", "kept", "also", "a", "b", "old"])
+
+        XCTAssertTrue(store.moveWorkspace(at: try index("also"), toPosition: 0))
+        XCTAssertEqual(visibleIDs(store), ["lead", "also", "kept", "a", "b", "old"])
+        XCTAssertFalse(store.moveWorkspace(at: try index("a"), toPosition: 0), "first of the tasks already")
+        XCTAssertFalse(store.setWorkspaceInactive(at: try index("kept"), true), "never archived")
+
+        XCTAssertTrue(store.setResident(at: try index("kept"), false))
+        XCTAssertEqual(visibleIDs(store), ["lead", "also", "a", "kept", "b", "old"])
+    }
+
     @MainActor
     func testMoveToPositionMovesDownMultipleSteps() {
         let store = makeStore(titles: ["a", "b", "c", "d"])

@@ -19,11 +19,18 @@ final class IconRail: NSView {
         /// The task's initials (`TaskInitials`), in the ring while the icon
         /// has no glyph; nil for the Lead.
         var label: String?
+        /// A task kept as an agent: its face in the ring, in place of its
+        /// initials.
+        var isResident = false
+        /// Its eyes shut: it rests until its wake.
+        var sleeps = false
     }
 
     struct Content: Equatable {
         /// The space's Lead, first, apart.
         var lead: Item?
+        /// The tasks kept as agents, under it, apart too.
+        var residents: [Item] = []
         var tasks: [Item]
         /// The task on screen, or the Lead.
         var selectedID: String?
@@ -83,12 +90,13 @@ final class IconRail: NSView {
     }
 
     private(set) var content = Content(lead: nil, tasks: [])
-    /// The Lead, then the tasks, top to bottom.
-    private var items: [Item] { (content.lead.map { [$0] } ?? []) + content.tasks }
+    /// The Lead, its residents, then the tasks, top to bottom.
+    private var items: [Item] { (content.lead.map { [$0] } ?? []) + content.residents + content.tasks }
     private let glass: GlassView
     private let scroll = NSScrollView()
     private let list = FlippedView()
-    /// Between the Lead and the tasks, when both show.
+    /// Between the pinned icons (the Lead, its residents) and the tasks,
+    /// when both show.
     let separator = NSView()
     /// One view per item, reused by id.
     private(set) var itemViews: [String: RailItemView] = [:]
@@ -144,6 +152,7 @@ final class IconRail: NSView {
     func show(_ content: Content) {
         var content = content
         var seen = Set(content.lead.map { [$0.id] } ?? [])
+        content.residents = content.residents.filter { seen.insert($0.id).inserted }
         content.tasks = content.tasks.filter { seen.insert($0.id).inserted }
         guard content != self.content else { return }
         if content.selectedID != self.content.selectedID { revealPending = true }
@@ -168,7 +177,7 @@ final class IconRail: NSView {
         }
         // VoiceOver reads the icons in their views' order, not by position.
         list.subviews = [separator] + items.compactMap { itemViews[$0.id] }
-        separator.isHidden = content.lead == nil || content.tasks.isEmpty
+        separator.isHidden = (content.lead == nil && content.residents.isEmpty) || content.tasks.isEmpty
         let count = content.archivedCount
         archivedButton.isHidden = count == 0
         archivedButton.toolTip = "Archived tasks (\(count))"
@@ -205,6 +214,53 @@ final class IconRail: NSView {
                 SidebarView.birthSpring(from: -Self.pitch, at: opens, damping: 26), forKey: SidebarView.birthPushKey(id)
             )
         }
+        return true
+    }
+
+    /// Each icon's place and the separator's, by id (the separator's under
+    /// `separatorID`), in the list's coordinates: what `playMoves` starts
+    /// from.
+    var placeFrames: [String: NSRect] {
+        layoutSubtreeIfNeeded()
+        var frames = itemViews.mapValues(\.frame)
+        if !separator.isHidden { frames[Self.separatorID] = separator.frame }
+        return frames
+    }
+
+    static let separatorID = "separator"
+
+    /// A task was kept as an agent, or demoted: the icons that changed place
+    /// since `frames` (`placeFrames`) slide from there on a birth's
+    /// springs, `id` above the others; its face, if `grows`, grows out of
+    /// the dot. Nothing slides in a list that scrolls, as for a
+    /// birth. False when the rail doesn't show `id`.
+    @discardableResult
+    func playMoves(from frames: [String: NSRect], lifting id: String, grows: Bool, at start: CFTimeInterval) -> Bool {
+        layoutSubtreeIfNeeded()
+        guard let lifted = itemViews[id], lifted.superview != nil else { return false }
+        if grows, let icon = lifted.iconView.layer {
+            let centre = CGPoint(x: icon.bounds.midX, y: icon.bounds.midY)
+            icon.add(
+                SidebarView.birthSpring(
+                    "transform", from: SidebarView.scaled(0.35, about: centre), to: SidebarView.scaled(1, about: centre),
+                    at: start, damping: 16
+                ),
+                forKey: SidebarWorkspaceCardRenderer.faceGrowKey
+            )
+        }
+        guard list.frame.height <= scroll.contentSize.height + 0.5 else { return true }
+        var views: [String: NSView] = itemViews
+        if !separator.isHidden { views[Self.separatorID] = separator }
+        for (key, view) in views {
+            // The list is flipped, its layers too: up the screen is -y.
+            guard let old = frames[key], abs(old.minY - view.frame.minY) > 0.5 else { continue }
+            view.wantsLayer = true
+            view.layer?.add(
+                SidebarView.birthSpring(from: old.minY - view.frame.minY, at: start, damping: SidebarView.residentDamping),
+                forKey: SidebarView.residentMoveKey
+            )
+        }
+        lifted.layer?.add(SidebarView.riseAbove(at: start), forKey: SidebarView.residentAboveKey)
         return true
     }
 
@@ -250,6 +306,7 @@ final class IconRail: NSView {
             y += Self.pitch
         }
         if let lead = content.lead { place(lead) }
+        content.residents.forEach(place)
         if !separator.isHidden {
             separator.frame = NSRect(x: (Self.width - 18) / 2, y: y + Self.gap / 2, width: 18, height: 1)
             y += Self.gap
@@ -355,6 +412,8 @@ final class RailItemView: NSView {
         self.isSelected = isSelected
         iconView.icon = item.icon
         iconView.label = item.label
+        iconView.showsFace = item.isResident
+        iconView.eyesShut = item.sleeps
         iconView.isHidden = isLead
         leadIcon.isHidden = !isLead
         leadIcon.contentTintColor = item.icon.color
@@ -363,7 +422,7 @@ final class RailItemView: NSView {
         updateBreath()
         let name = isLead ? "Lead" : item.title
         toolTip = "\(name) · \(item.detail ?? item.icon.accessibilityText)"
-        let label = "\(name), \(item.icon.accessibilityText)"
+        let label = "\(name)\(item.isResident ? ", agent" : ""), \(item.icon.accessibilityText)"
         if label != accessibilityLabel() {
             let isChange = accessibilityLabel() != nil
             setAccessibilityLabel(label)
