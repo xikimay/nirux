@@ -130,6 +130,34 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertEqual(reloaded.sessions(inSpace: "space-2").first?.status, .idle)
     }
 
+    /// A kept agent moved to another space: that space lists the sessions
+    /// it had before beside its own, newest first; another workspace's
+    /// stay in the space they ran in.
+    @MainActor
+    func testAWorkspacesSessionsInOtherSpacesJoinTheSpaceItLivesIn() throws {
+        let ledger = makeLedger()
+        startSession("before", in: ledger, at: 10)
+        ledger.closeAllSessions(at: 15)
+        startSession("now", in: ledger, space: "space-2", at: 20, column: "column-2")
+        for (event, source) in [(AgentHookEvent.Name.sessionStart, "startup"), (.userPromptSubmit, nil)] {
+            ledger.record(AgentSessionObservation(
+                agent: .claude, sessionID: "else", event: event, source: source, timestamp: 30, agentProcess: process, name: nil,
+                cwd: "/other", transcriptPath: nil, checkout: nil, pullRequest: nil, workspaceID: "ws-2", workspaceTitle: "other",
+                agentUUID: "column-3", columnIndex: 0
+            ), spaceID: "space-1")
+        }
+
+        XCTAssertEqual(ledger.sessions(inSpace: "space-2").map(\.sessionID), ["now"])
+        XCTAssertEqual(ledger.sessions(inSpace: "space-2", orOf: ["ws-1"]).map(\.sessionID), ["now", "before"])
+        let ended = AgentSessionLedger.Query(state: .ended)
+        XCTAssertEqual(ledger.sessions(inSpace: "space-2", orOf: ["ws-1"], matching: ended).map(\.sessionID), ["before"])
+        XCTAssertEqual(ledger.sessions(inSpace: "space-1", orOf: ["ws-2"]).map(\.sessionID), ["else", "before"], "its own space's, once")
+        XCTAssertFalse(ledger.hasConversation(inSpace: "space-3"))
+        XCTAssertTrue(ledger.hasConversation(of: ["ws-1"], outside: "space-3"))
+        XCTAssertFalse(ledger.hasConversation(of: ["ws-2"], outside: "space-1"), "its only session is space-1's own")
+        XCTAssertFalse(ledger.hasConversation(of: ["ws-unknown"], outside: "space-3"))
+    }
+
     // MARK: - Open and ended sessions
 
     @MainActor

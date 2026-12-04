@@ -21,10 +21,12 @@ enum SessionHistory {
         count == 1 ? "Show 1 More Session" : "Show \(count) More Sessions"
     }
 
-    /// The name it was launched with (a worktree's branch), else the
-    /// workspace it ran in, else its branch or folder.
-    static func title(of record: AgentSessionRecord) -> String {
+    /// A kept agent's: its name now (`agentName`); else the name it was
+    /// launched with (a worktree's branch), else the workspace it ran in,
+    /// else its branch or folder.
+    static func title(of record: AgentSessionRecord, agentName: String? = nil) -> String {
         let candidates = [
+            agentName,
             record.name,
             record.workspaceTitle,
             record.checkout?.branchName,
@@ -55,14 +57,14 @@ enum SessionHistory {
 
     /// What ⌘P searches: the title, then the branch, the workspace, the
     /// folder's name and the pull request ("#112").
-    static func candidate(of record: AgentSessionRecord) -> PaletteRanking.Candidate {
+    static func candidate(of record: AgentSessionRecord, agentName: String? = nil) -> PaletteRanking.Candidate {
         let keys = [
             record.checkout?.branchName,
             record.workspaceTitle,
             folder(of: record).map { URL(fileURLWithPath: $0).lastPathComponent },
             record.pullRequest.map { "#\($0.number)" }
         ]
-        return PaletteRanking.Candidate(title: title(of: record), keys: keys.compactMap { $0 })
+        return PaletteRanking.Candidate(title: title(of: record, agentName: agentName), keys: keys.compactMap { $0 })
     }
 
     /// The checkout it ran in, else the folder it last reported.
@@ -204,6 +206,8 @@ struct SessionHistoryRow: Equatable {
     /// What its column's agent does now, as ⌘P shows it: the history only
     /// knows the last event it saw.
     var liveState: QuickSwitchAgentState?
+    /// The kept agent it ran in, by its name now: its title.
+    var agentName: String?
 
     var isOpen: Bool { held != nil }
 }
@@ -211,17 +215,20 @@ struct SessionHistoryRow: Equatable {
 extension SessionHistory {
     /// The panel's rows: `records` (newest first, as the ledger gives them)
     /// that can be resumed, the held ones first. `holder` finds the column
-    /// of a session, `place` names it, `liveState` reads its agent.
+    /// of a session, `place` names it, `liveState` reads its agent;
+    /// `agentNames`: the kept agents', by workspace.
     static func rows(
         _ records: [AgentSessionRecord],
         holder: (AgentSessionRecord) -> HeldAgentSession?,
         place: (HeldAgentSession) -> String?,
-        liveState: (AgentSessionRecord, HeldAgentSession) -> QuickSwitchAgentState?
+        liveState: (AgentSessionRecord, HeldAgentSession) -> QuickSwitchAgentState?,
+        agentNames: [String: String] = [:]
     ) -> [SessionHistoryRow] {
         let rows = records.filter(\.isResumable).map { record in
             let held = holder(record)
             return SessionHistoryRow(
-                record: record, held: held, place: held.flatMap(place), liveState: held.flatMap { liveState(record, $0) }
+                record: record, held: held, place: held.flatMap(place), liveState: held.flatMap { liveState(record, $0) },
+                agentName: record.workspaceID.flatMap { agentNames[$0] }
             )
         }
         return rows.filter(\.isOpen) + rows.filter { !$0.isOpen }
@@ -235,7 +242,7 @@ extension SessionHistory {
         let text = filter.text.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return admitted }
         func ranked(_ part: [SessionHistoryRow]) -> [SessionHistoryRow] {
-            let order = PaletteRanking.rank(query: text, sections: [part.map { candidate(of: $0.record) }])
+            let order = PaletteRanking.rank(query: text, sections: [part.map { candidate(of: $0.record, agentName: $0.agentName) }])
             return order.first?.rows.map { part[$0] } ?? []
         }
         return ranked(admitted.filter(\.isOpen)) + ranked(admitted.filter { !$0.isOpen })

@@ -177,15 +177,32 @@ final class AgentSessionLedger {
 
     // MARK: - Reading
 
-    func sessions(inSpace spaceID: String, matching query: Query = Query()) -> [AgentSessionRecord] {
+    /// The space's sessions, and those `workspaces` had in other spaces
+    /// (a kept agent moved since).
+    func sessions(inSpace spaceID: String, orOf workspaces: Set<String> = [], matching query: Query = Query()) -> [AgentSessionRecord] {
         loadIfNeeded()
-        return Self.matching(spaces[spaceID].map { Array($0.records.values) } ?? [], query)
+        let own = spaces[spaceID].map { Array($0.records.values) } ?? []
+        return Self.matching(own + records(of: workspaces, outside: spaceID), query)
     }
 
     /// `sessions(inSpace:)` isn't empty, without listing them: the sidebar asks on each update.
     func hasConversation(inSpace spaceID: String) -> Bool {
         loadIfNeeded()
         return spaces[spaceID]?.records.values.contains(where: \.hasConversation) ?? false
+    }
+
+    /// `workspaces` had a conversation in another space than `spaceID`.
+    func hasConversation(of workspaces: Set<String>, outside spaceID: String) -> Bool {
+        loadIfNeeded()
+        return records(of: workspaces, outside: spaceID).contains(where: \.hasConversation)
+    }
+
+    /// A session lives in one space at a time (`dropMovedCopies`).
+    private func records(of workspaces: Set<String>, outside spaceID: String) -> [AgentSessionRecord] {
+        guard !workspaces.isEmpty else { return [] }
+        return spaces.filter { $0.key != spaceID }.values.flatMap { space in
+            space.records.values.filter { $0.workspaceID.map(workspaces.contains) == true }
+        }
     }
 
     func pullRequestURLs(workspaceID: String) -> Set<String> {

@@ -77,17 +77,20 @@ extension NiruxShellView {
     func sessionsPaletteSection(snapshot: ProcessSnapshot, now: TimeInterval) -> PaletteSection {
         let spaceID = activeProfileID
         let holders = agentSessionHolders(snapshot: snapshot)
-        let records = sessionLedger.sessions(inSpace: spaceID, matching: AgentSessionLedger.Query(state: .ended))
+        let agentNames = keptAgentNames()
+        let records = sessionLedger
+            .sessions(inSpace: spaceID, orOf: keptAgents(inSpace: spaceID), matching: AgentSessionLedger.Query(state: .ended))
             .lazy
             .filter { $0.isResumable && HeldAgentSession.find($0.sessionID, in: holders) == nil }
             .prefix(SessionHistory.paletteLimit)
         let rows = records.map { record in
-            PaletteAction(
+            let agentName = record.workspaceID.flatMap { agentNames[$0] }
+            return PaletteAction(
                 icon: .agent(record.agent),
-                title: SessionHistory.title(of: record),
+                title: SessionHistory.title(of: record, agentName: agentName),
                 subtitle: SessionHistory.subtitle(of: record, now: now) { $0.abbreviatedPath() },
                 shortcut: nil,
-                ranking: SessionHistory.candidate(of: record)
+                ranking: SessionHistory.candidate(of: record, agentName: agentName)
             ) { [weak self] in
                 self?.resumeSession(record, spaceID: spaceID)
             }

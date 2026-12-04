@@ -5,7 +5,7 @@ import AppKit
 extension NiruxShellView {
     /// Session History shows in the menus, the palette and the sidebar once the space has a session to list.
     func hasSessionHistory(inSpace spaceID: String) -> Bool {
-        sessionLedger.hasConversation(inSpace: spaceID)
+        sessionLedger.hasConversation(inSpace: spaceID) || sessionLedger.hasConversation(of: keptAgents(inSpace: spaceID), outside: spaceID)
     }
 
     func showSessionHistory() {
@@ -41,7 +41,7 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         let holders = agentSessionHolders(snapshot: snapshot)
         return SessionHistory.rows(
-            sessionLedger.sessions(inSpace: spaceID),
+            sessionLedger.sessions(inSpace: spaceID, orOf: keptAgents(inSpace: spaceID)),
             holder: { [self] record in
                 HeldAgentSession.find(record.sessionID, in: holders) ?? recordedColumn(of: record)
             },
@@ -52,7 +52,8 @@ extension NiruxShellView {
                 else { return nil }
                 let waits = quickSwitch.agentWait(column, snapshot, now, stuckAgentWaitThreshold).map { [$0] } ?? []
                 return .summary(waits: waits, isWorking: column.pty?.cachedAgentState == .working)
-            }
+            },
+            agentNames: keptAgentNames()
         )
     }
 

@@ -163,6 +163,52 @@ final class SessionHistoryFlowTests: XCTestCase {
 
     /// With nothing typed, ⌘P lists the most recent sessions, then a row
     /// that unfolds the others in place.
+    /// A kept agent's conversations go by its name, as it is now, in ⌘P
+    /// and in Session History, with those it had in another space before it
+    /// moved here; a task that isn't kept keeps its own.
+    func testAKeptAgentsConversationsGoByItsName() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Work", cwd: harness.worktree)
+            var renewal = Self.session(Self.flowID, title: "Wake · renewal", folder: folder, workspaceID: health.id, hoursAgo: 2)
+            renewal.workspaceTitle = "Health insurance"
+            let work = Self.session(Self.codexID, title: "feat/flow", folder: harness.worktree, agent: .codex, hoursAgo: 3)
+            try Self.seed([renewal, work], in: harness)
+            // Before it moved here, in another space.
+            let before = Self.session(Self.siblingID, title: "first talk", folder: folder, workspaceID: health.id, hoursAgo: 30)
+            let elsewhere = try XCTUnwrap(AgentSessionLedger.fileURL(spaceID: "moved-from", stateDirectory: Persistence.stateDirectory))
+            try FileManager.default.createDirectory(at: elsewhere.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (String(decoding: try JSONEncoder().encode(before), as: UTF8.self) + "\n").write(to: elsewhere, atomically: true, encoding: .utf8)
+            shell.sessionLedger = AgentSessionLedger()
+            @MainActor func sessions() throws -> [String] {
+                shell.showCommandPalette()
+                defer { shell.commandPalette?.dismiss() }
+                return rows(under: "Sessions", in: try XCTUnwrap(shell.commandPalette)).map(\.title)
+            }
+            XCTAssertEqual(try sessions(), ["Wake · renewal", "feat/flow"], "not kept: as they were")
+
+            health.isResident = true
+            health.title = "Health"
+            XCTAssertEqual(try sessions(), ["Health", "feat/flow", "Health"])
+            shell.showSessionHistory()
+            let panel = try XCTUnwrap(shell.sessionHistoryPanel)
+            XCTAssertEqual(panel.rows.map { SessionHistory.title(of: $0.record, agentName: $0.agentName) }, ["Health", "feat/flow", "Health"])
+            XCTAssertEqual(panel.rows.map(\.record.sessionID), [Self.flowID, Self.codexID, Self.siblingID])
+            panel.dismiss()
+
+            // Searching its name finds them, its old one too.
+            shell.showCommandPalette()
+            let palette = try XCTUnwrap(shell.commandPalette)
+            harness.type("health", into: try XCTUnwrap(palette.searchField))
+            XCTAssertEqual(rows(under: "Sessions", in: palette).count, 2)
+            palette.dismiss()
+        }
+    }
+
     func testOlderSessionsFoldBehindOneRow() throws {
         try UIFlowHarness.run { harness in
             let records = (0..<7).map { index in
