@@ -131,19 +131,26 @@ final class AgentWakeMotionTests: XCTestCase {
         let grown = try XCTUnwrap(sidebar.rowFrame(workspaceID: "kept")).height - before.height
         XCTAssertEqual(grown, SidebarExpandedMetrics.statusRowHeight, accuracy: 0.5)
 
-        // The same, falling asleep: the rows under it follow.
-        let falling = self.sidebar([row("kept", index: 0), rest[1]], clock: clock)
-        let awake = try XCTUnwrap(falling.rowFrame(workspaceID: "kept"))
-        falling.update(profiles: [], workspaces: [row("kept", index: 0, wake: .next, line: long), rest[1]])
-        let change = try XCTUnwrap(falling.rowFrame(workspaceID: "kept")).height - awake.height
-        XCTAssertGreaterThan(change, 0.5)
-        let under = try XCTUnwrap(falling.rowFrame(workspaceID: "task"))
-        let following = falling.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(falling.convert($0.frame, from: $0.superview)) }
-        XCTAssertFalse(following.isEmpty)
-        for view in following {
-            let follow = try XCTUnwrap(view.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept")) as? CASpringAnimation)
-            XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(change), accuracy: 0.5)
-            XCTAssertEqual(follow.beginTime, start)
+        // Falling asleep on it, or awake (a failed wake after "Wake waits"):
+        // the rows under it follow.
+        var failed = row("kept", index: 0, wake: .waking)
+        let why = "its terminal closed before its prompt was free"
+        failed.wake = SidebarWake(state: .failed(why: why), line: "Wake failed · " + why)
+        for (from, to) in [(row("kept", index: 0), row("kept", index: 0, wake: .next, line: long)), (row("kept", index: 0, wake: .waking), failed)] {
+            let changing = self.sidebar([from, rest[1]], clock: clock)
+            let was = try XCTUnwrap(changing.rowFrame(workspaceID: "kept"))
+            changing.update(profiles: [], workspaces: [to, rest[1]])
+            let change = try XCTUnwrap(changing.rowFrame(workspaceID: "kept")).height - was.height
+            XCTAssertGreaterThan(change, 0.5)
+            let under = try XCTUnwrap(changing.rowFrame(workspaceID: "task"))
+            let following = changing.expandedViews.filter { under.insetBy(dx: -1, dy: -1).contains(changing.convert($0.frame, from: $0.superview)) }
+            XCTAssertFalse(following.isEmpty)
+            for view in following {
+                let spring = view.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept"))
+                let follow = try XCTUnwrap(spring as? CASpringAnimation, to.wake?.line ?? "")
+                XCTAssertEqual((follow.fromValue as? NSNumber)?.doubleValue ?? 0, Double(change), accuracy: 0.5)
+                XCTAssertEqual(follow.beginTime, start)
+            }
         }
     }
 

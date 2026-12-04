@@ -175,8 +175,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             }
             shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
             let health = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Garden", cwd: harness.worktree)
+            let garden = try XCTUnwrap(shell.activeWorkspace)
             shell.addWorkspace(title: "Work", cwd: harness.worktree)
             let work = try XCTUnwrap(shell.activeWorkspace)
+            garden.isResident = true
+            let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false)
+            shell.moveWorkspaceToSpace(workspaceID: garden.id, profileID: elsewhere.id, refocusing: false)
             @MainActor func menu(_ task: WorkspaceState) throws -> NSMenu {
                 shell.updateSidebar()
                 return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
@@ -226,8 +231,30 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             try XCTUnwrap(panel.editButton).performClick(nil)
             shell.showProjectMemory()
             XCTAssertEqual(refusals, ["Finish what is open in Space Memory first"])
+            // An agent of another space waits too: its settings would take the window.
+            shell.showWhatItKnows(garden)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertEqual(shell.spaceSettings?.spaceID, health.profileID)
+            // Another pane of the space keeps Health's folder for Memory's next read;
+            // Health's own notes don't wait.
+            shell.showSpaceSettings(profileID: health.profileID, tab: .brief)
+            XCTAssertTrue(shell.projectMemoryWorkspace(inProject: health.profileID) === health)
+            shell.showWhatItKnows(health)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertEqual(settings.selectedTab, .memory)
             XCTAssertTrue(preview.isEditing)
             XCTAssertEqual(panel.model?.agent, "Health")
+            try XCTUnwrap(panel.cancelButton).performClick(nil)
+            // Health on screen and Brief opened since, Memory reads Health with
+            // nothing named: its What It Knows… doesn't wait either.
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === health }))
+            shell.showSpaceSettings(profileID: health.profileID, tab: .brief)
+            XCTAssertNil(settings.memoryWorkspaceID)
+            try pick("Insurer")
+            try XCTUnwrap(panel.editButton).performClick(nil)
+            shell.showWhatItKnows(health)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertTrue(preview.isEditing)
             try XCTUnwrap(panel.cancelButton).performClick(nil)
 
             // Deleted, once confirmed.

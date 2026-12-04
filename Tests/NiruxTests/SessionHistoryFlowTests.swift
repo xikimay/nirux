@@ -177,6 +177,10 @@ final class SessionHistoryFlowTests: XCTestCase {
             shell.addWorkspace(title: "Work", cwd: harness.worktree)
             var renewal = Self.session(Self.flowID, title: "Wake · renewal", folder: folder, workspaceID: health.id, hoursAgo: 2)
             renewal.workspaceTitle = "Insurance file"
+            let transcripts = harness.home + "/.claude/projects/" + ProjectMemory.encodedProjectName(folder)
+            try FileManager.default.createDirectory(atPath: transcripts, withIntermediateDirectories: true)
+            renewal.transcriptPath = transcripts + "/\(Self.flowID).jsonl"
+            try "".write(toFile: try XCTUnwrap(renewal.transcriptPath), atomically: true, encoding: .utf8)
             let work = Self.session(Self.codexID, title: "feat/flow", folder: harness.worktree, agent: .codex, hoursAgo: 3)
             try Self.seed([renewal, work], in: harness)
             // Before it moved here, in another space.
@@ -197,6 +201,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             health.isResident = true
             health.title = "Wellbeing"
             XCTAssertEqual(try sessions(), ["Wellbeing · 2 h ago", "feat/flow · 3 h ago", "Wellbeing · yesterday"])
+            XCTAssertEqual(shell.globalSearchSessions().map(\.title), ["Wellbeing"], "searched everywhere")
             shell.showSessionHistory()
             let panel = try XCTUnwrap(shell.sessionHistoryPanel)
             let table = try XCTUnwrap(panel.tableView)

@@ -10,7 +10,8 @@ extension NiruxShellView {
     /// `boardRepository`: the section the Board pane reads first, when the
     /// window opens for this space (`showBoardSettings`).
     /// `memoryWorkspaceID`: the workspace whose folder the Memory pane
-    /// reads until the window is opened on a pane again.
+    /// reads until the window is opened on a pane again, once no edit or
+    /// write is under way there.
     func showSpaceSettings(
         profileID: String, tab: SpaceSettingsSection.Tab? = .general, boardRepository: String? = nil, memoryWorkspaceID: String? = nil
     ) {
@@ -32,7 +33,9 @@ extension NiruxShellView {
         settingsWindow.setSpace(settings)
         spaceSettings = settings
         if let boardRepository { settings.boardRepository = boardRepository }
-        if tab != nil { settings.memoryWorkspaceID = memoryWorkspaceID }
+        if tab != nil, !memoryKeepsItsFolder(in: settings, over: profileID, named: memoryWorkspaceID) {
+            settings.memoryWorkspaceID = memoryWorkspaceID
+        }
         let title = Self.spaceSettingsTitle(profileID, in: profiles)
         if let tab {
             settings.show(tab: tab, title: title)

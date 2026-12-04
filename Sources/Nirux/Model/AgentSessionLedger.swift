@@ -193,8 +193,11 @@ final class AgentSessionLedger {
 
     /// `workspaces` had a conversation in another space than `spaceID`.
     func hasConversation(of workspaces: Set<String>, outside spaceID: String) -> Bool {
+        guard !workspaces.isEmpty else { return false }
         loadIfNeeded()
-        return records(of: workspaces, outside: spaceID).contains(where: \.hasConversation)
+        return spaces.contains { entry in
+            entry.key != spaceID && entry.value.records.values.contains { $0.hasConversation && $0.workspaceID.map(workspaces.contains) == true }
+        }
     }
 
     /// A session lives in one space at a time (`dropMovedCopies`).

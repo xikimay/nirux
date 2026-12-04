@@ -13,6 +13,9 @@ extension SidebarView {
     struct AgentMoment: Equatable {
         enum Kind: Equatable {
             case fellAsleep, woke, asked, answered
+            /// Its wake line changed size, the agent neither falling asleep
+            /// nor waking (a failed wake).
+            case resized
         }
 
         let kind: Kind
@@ -32,7 +35,7 @@ extension SidebarView {
             switch kind {
             case .fellAsleep: Self.fallAsleepDuration
             case .woke: Self.wakeDuration
-            case .asked, .answered: Self.resizeDuration
+            case .asked, .answered, .resized: Self.resizeDuration
             }
         }
     }
@@ -69,9 +72,13 @@ extension SidebarView {
         lazy var heights = Dictionary(builtRows().map { ($0.id, $0.frame.height) }, uniquingKeysWith: { first, _ in first })
         for info in infos where info.isResident && !info.isInactive {
             guard let old = was[info.id] else { continue }
-            let (asked, asks) = (old.rowSummary.mark == .needsYou, info.rowSummary.mark == .needsYou)
+            let (before, after) = (old.rowSummary, info.rowSummary)
+            let (asked, asks) = (before.mark == .needsYou, after.mark == .needsYou)
+            // A moment still playing carries on over a new line.
+            let resized = (before.saysWake || after.saysWake) && before.status.text != after.status.text && agentMoments[info.id] == nil
             let kind: AgentMoment.Kind? = asks != asked ? (asks ? .asked : .answered)
-                : info.sleeps != old.sleeps ? (info.sleeps ? .fellAsleep : .woke) : nil
+                : info.sleeps != old.sleeps ? (info.sleeps ? .fellAsleep : .woke)
+                : resized ? .resized : nil
             guard let kind else { continue }
             agentMoments[info.id] = AgentMoment(kind: kind, at: now, rowHeight: heights[info.id])
         }

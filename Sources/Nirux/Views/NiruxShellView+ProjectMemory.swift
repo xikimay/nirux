@@ -38,13 +38,21 @@ extension NiruxShellView {
     /// Knows…), else on the space's workspace on screen.
     func showProjectMemory(profileID: String? = nil, of workspace: WorkspaceState? = nil) {
         let spaceID = workspace?.profileID ?? profileID ?? activeProfileID
-        // An edit or a write under way stays (`onTabShown`), over another folder's.
-        if let settings = spaceSettings, settings.spaceID == spaceID, settings.memoryWorkspaceID != workspace?.id,
-           let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost), panel.isBusy {
-            settings.show(tab: .memory, title: Self.spaceSettingsTitle(spaceID, in: profiles))
+        if let settings = spaceSettings, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
+            settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
             return settings.refuse("Finish what is open in Space Memory first")
         }
         showSpaceSettings(profileID: spaceID, tab: .memory, memoryWorkspaceID: workspace?.id)
+    }
+
+    /// An edit or a write under way in Space Memory stays (`onTabShown`):
+    /// true while one is, when Memory for `named` in `spaceID` would read
+    /// another space or folder.
+    func memoryKeepsItsFolder(in settings: SpaceSettingsSection, over spaceID: String, named: String?) -> Bool {
+        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost), panel.isBusy else { return false }
+        guard settings.spaceID == spaceID else { return true }
+        let shown = projectMemoryWorkspace(inProject: spaceID, named: settings.memoryWorkspaceID)
+        return projectMemoryWorkspace(inProject: spaceID, named: named) !== shown
     }
 
     /// Fills the Memory tab: what agents know about the repository of the
@@ -79,12 +87,17 @@ extension NiruxShellView {
         }
     }
 
-    /// The one What It Knows… named, while open and in this space; else, from a project's
-    /// menu, its active workspace when it is the active project, else its
-    /// first one.
+    /// The one What It Knows… named for the space's settings open, else as
+    /// below.
     func projectMemoryWorkspace(inProject profileID: String) -> WorkspaceState? {
-        if let named = spaceSettings.flatMap({ $0.spaceID == profileID ? $0.memoryWorkspaceID : nil }),
-           let workspace = workspaces.first(where: { $0.id == named && $0.profileID == profileID && !$0.isClosing }) {
+        projectMemoryWorkspace(inProject: profileID, named: spaceSettings.flatMap { $0.spaceID == profileID ? $0.memoryWorkspaceID : nil })
+    }
+
+    /// `named` while open and in this space; else, from a project's menu,
+    /// its active workspace when it is the active project, else its first
+    /// one.
+    private func projectMemoryWorkspace(inProject profileID: String, named: String?) -> WorkspaceState? {
+        if let named, let workspace = workspaces.first(where: { $0.id == named && $0.profileID == profileID && !$0.isClosing }) {
             return workspace
         }
         if let active = activeWorkspace, active.profileID == profileID, !active.isClosing { return active }
