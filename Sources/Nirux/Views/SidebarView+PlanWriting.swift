@@ -20,12 +20,12 @@ extension SidebarView {
     /// What the field held: nothing, a line now in the plan, or a line Nirux refused, still in the field.
     enum Typed { case nothing, added(String), refused }
 
-    /// The "+" of the Tasks header.
+    /// The "+" of the Tasks header without the day plan.
     func newTaskPressed() {
         onNewWorkspace?()
     }
 
-    /// The "+" of the Plan header: a menu of New To-Do and New Feature.
+    /// The "+" of the Tasks header with the day plan: a menu of New Task…, New To-Do and New Feature.
     func addToPlanPressed() {
         guard let button = planAddButton else { return }
         addToPlanMenu().popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: button.frame.minY), in: contentDocumentView)
@@ -33,22 +33,24 @@ extension SidebarView {
 
     func addToPlanMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(withTitle: "New Task…", action: #selector(newTaskFromMenu), keyEquivalent: "")
         menu.addItem(withTitle: "New To-Do", action: #selector(newToDoFromMenu), keyEquivalent: "")
         menu.addItem(withTitle: "New Feature", action: #selector(newFeatureFromMenu), keyEquivalent: "")
         menu.items.forEach { $0.target = self }
         return menu
     }
 
+    @objc private func newTaskFromMenu() { newTaskPressed() }
     @objc private func newToDoFromMenu() { compose(PlanComposer(kind: .toDo)) }
     @objc private func newFeatureFromMenu() { compose(PlanComposer(kind: .feature)) }
 
-    /// Shows the field, in view and with the keyboard; in a folded feature, unfolds it. What the field shows goes into
+    /// Shows the field, in view and with the keyboard; in a folded feature, opens it. What the field shows goes into
     /// the plan first: refused, it stays there. A refused line waiting in another space comes along as its text.
     func compose(_ composer: PlanComposer) {
         if shownComposer != nil, case .refused = addTyped() { return revealField() }
         var composer = composer
         composer.spaceID = shownSpaceID
-        if let id = composer.featureID { foldedFeatures.remove(id) }
+        if let id = composer.featureID { featureFold = FeatureFold(open: id, onScreen: onScreenTaskID) }
         planComposer = composer
         renderNow()
         revealField()

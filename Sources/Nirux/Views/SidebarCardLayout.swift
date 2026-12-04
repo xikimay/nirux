@@ -147,7 +147,10 @@ struct SidebarCardLayout {
 
     let workspace: WorkspaceInfo
     let sidebarWidth: CGFloat
+    /// One line: an archived row's, or the day plan's (`isPlanLine`).
     let isCompact: Bool
+    /// A task in the day plan's list, on its title's line with its steps' bar.
+    let isPlanLine: Bool
     let state: SidebarCardState
     let summary: SidebarRowSummary
     /// The selected row's columns line, right end, left to right: the
@@ -164,7 +167,8 @@ struct SidebarCardLayout {
     let statusBelowStep: Bool
     let statusLineLimit: Int
     let statusLineCount: Int
-    /// The day plan steps' bar before the status line of an unselected row, with its gap; 0 without.
+    /// The day plan steps' bar before the status line of an unselected row, or in the time's place on a plan line, with
+    /// its gap; 0 without.
     let segmentsWidth: CGFloat
     /// The selected row's steps under its status line: "✓ N done", then each open one.
     let planStepLines: Int
@@ -173,7 +177,8 @@ struct SidebarCardLayout {
     init(workspace: WorkspaceInfo, sidebarWidth: CGFloat) {
         self.workspace = workspace
         self.sidebarWidth = sidebarWidth
-        isCompact = workspace.showsCompactRow
+        isPlanLine = workspace.showsPlanLine
+        isCompact = workspace.showsCompactRow || isPlanLine
         state = workspace.cardState
         let includesNextStep = isCompact || workspace.isLead
         var summary = workspace.rowSummary(includesNextStep: includesNextStep)
@@ -216,8 +221,8 @@ struct SidebarCardLayout {
         if workspace.isActive, summary.isPlanStep, summary.mark == .working { phrase = "Working" }
         statusText = SidebarWorkspaceCardRenderer.statusText(summary, shown: phrase)
         // Working on a step, or waiting at the user's: the bar says which.
-        let showsBar = !workspace.planSteps.isEmpty && (summary.isPlanStep || summary.mark == .working)
-            && !workspace.isActive && !isCompact && !workspace.isLead
+        let showsBar = !workspace.planSteps.isEmpty && !workspace.isActive && !workspace.isLead
+            && (isPlanLine || !isCompact && (summary.isPlanStep || summary.mark == .working))
         segmentsWidth = showsBar ? SidebarSegmentBar.width(count: workspace.planSteps.count) + Theme.Space.xs : 0
         let doneSteps = workspace.planSteps.filter(\.isDone).count
         planStepLines = workspace.isActive && !isCompact && !workspace.isLead && !workspace.planSteps.isEmpty

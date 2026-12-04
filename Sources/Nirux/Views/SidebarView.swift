@@ -211,8 +211,14 @@ final class SidebarView: NSView {
     var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
     /// A task's row dropped among the tasks the plan doesn't hold: its line leaves the plan.
     var onTaskLeavesPlan: ((String) -> Bool)?
-    /// Features the user folded, kept until the app quits.
-    var foldedFeatures: Set<String> = []
+    /// The feature the user opened (nil: they folded it) while `onScreen` was the task on screen; another task on
+    /// screen gives the list back to its own feature (SidebarView+Plan).
+    struct FeatureFold: Hashable {
+        var open: String?
+        var onScreen: String?
+    }
+
+    var featureFold: FeatureFold?
     var doneYesterday: [Plan.DayLine] = []
     var showsDoneYesterday = false
     private var planSpaceID: String?
@@ -487,6 +493,8 @@ final class SidebarView: NSView {
         }
         lastProfiles = profiles
         lastInfos = workspaces
+        // Another task on screen gives the list back to its own feature.
+        if let featureFold, featureFold.onScreen != onScreenTaskID { self.featureFold = nil }
         // What was typed goes into the space it was typed in, the rows now another space's.
         if spaceChanged { finishComposing() }
         if spacesChanged { NotificationCenter.default.post(name: Self.spacesDidChangeNotification, object: self) }
@@ -588,10 +596,10 @@ final class SidebarView: NSView {
         if draws { rebuildContent() }
     }
 
-    /// A row draws turn ends: a task's full row in the list (see
-    /// `SidebarWorkspaceCardRenderer.showsTurnEnds`).
+    /// A row draws turn ends: a task's full row in the list, not hidden
+    /// under a folded feature (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
     private func showsTurnEnds(on row: WorkspaceInfo) -> Bool {
-        listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row)
+        listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row) && !isHiddenUnderFold(row)
     }
 
     /// At a refresh: a row that turned grey while its turn end was owed
@@ -637,7 +645,7 @@ final class SidebarView: NSView {
         if isExpanded {
             hasher.combine(catchUp)
             hasher.combine(plan)
-            hasher.combine(foldedFeatures)
+            hasher.combine(featureFold)
             hasher.combine(doneYesterday)
             hasher.combine(showsDoneYesterday)
             hasher.combine(leadLinesInIsland)
@@ -699,7 +707,7 @@ final class SidebarView: NSView {
         lastInfos.filter { !$0.isInactive } + lastInfos.filter { $0.isInactive }
     }
 
-    /// The space's Lead, above the Plan and Tasks headers (docs/design/spaces.md).
+    /// The space's Lead, above the Tasks header (docs/design/spaces.md).
     var leadInfos: [WorkspaceInfo] {
         displayedWorkspaceInfos.filter { !$0.isInactive && $0.isLead }
     }
@@ -1363,9 +1371,9 @@ extension SidebarView {
         }
     }
 
-    /// A day plan feature folds or unfolds its lines (SidebarView+Plan).
+    /// A day plan feature opens, folding the open one, or folds (SidebarView+Plan).
     func toggleFeature(_ id: String) {
-        if foldedFeatures.remove(id) == nil { foldedFeatures.insert(id) }
+        featureFold = FeatureFold(open: openFeatureID == id ? nil : id, onScreen: onScreenTaskID)
         renderNow()
     }
 

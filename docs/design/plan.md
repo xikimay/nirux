@@ -89,25 +89,34 @@ descriptions.
 
 ## In the sidebar
 
-While the space's day plan is on, the sidebar has two sections. Plan lists the
-plan in its own order: each feature (a fold row with its lines done over all of
-them and a small ring, a task's line done once its pull request merged or the
-task closed, then its tasks' rows, nested as sub-tasks are, its
-to-dos, its Lead lines ("Lead") and its planned sessions), and outside any
+While the space's day plan is on, the sidebar has one list under "Tasks". First
+the tasks the plan doesn't hold, in their own order: a task started outside any
+feature waits there, in view, until it goes into one. Then the plan in its own
+order: each feature (a fold row, then its tasks' rows, nested as sub-tasks are,
+its to-dos, its Lead lines ("Lead") and its planned sessions), and outside any
 feature the to-dos, planned sessions and tasks with a line, each in its line's
 place: a planned session lights up where it was planned, and a line under
-another lists after it. Tasks lists the tasks the plan doesn't hold, in their
-own order, as without the plan. The Lead's lines outside any feature sit under
-its row, indented, or keep their place in the plan while the space has no Lead.
-A task with a line leaves its own place. A folded
-feature keeps the tasks asking the user or on screen, with their sub-tasks,
-and says how many of its lines wait for the user: its to-dos, its tasks and
-sub-tasks asking, an agent stopped at the user's step (amber while one of
-those is an agent). Folds last until the app quits. The switch's tools reach an
-agent at its next start.
+another lists after it. The Lead's lines outside any feature sit under its row,
+indented, or keep their place in the plan while the space has no Lead; kept
+agents' rows sit under the Lead's, above the list. A task with a line leaves its
+own place. The switch's tools reach an agent at its next start.
 
-The user writes in the plan from the sidebar. The Plan header's "+" is a menu:
-New To-Do, New Feature (Tasks' "+" stays New Task…, ⌘N); a feature row's "+",
+One feature is open at a time: the one holding the task on screen (a sub-task's
+parent for it), or the one the user opened or folded while that task was on
+screen; another task coming on screen gives the list back to its own feature.
+A feature has a dot for each of its lines at any depth, steps aside, a task's
+sub-tasks each one of their own: green while its agent works, amber while it
+waits for the user, red when it broke, violet once done (a checked line, a task
+whose pull request merged or that closed), grey at rest (an archived task that
+didn't merge too), a ring for a to-do, a Lead line or a planned session not
+checked. Folded, it draws them (past ten, "+N") and keeps listing the tasks on
+screen or with an amber or red dot, with their sub-tasks; open, its ring and
+"done/all" count the same dots. Its tooltip and VoiceOver count them. A feature
+deleted while it was the user's pick gives the list back to the on-screen
+task's.
+
+The user writes in the plan from the sidebar. The Tasks header's "+" is a menu:
+New Task… (⌘N), New To-Do, New Feature (without the plan, New Task… at once); a feature row's "+",
 shown while it is hovered, writes a to-do at its end. A field opens at the end
 of the feature, or of the plan (after the Lead's lines there, without a Lead
 row): Return adds the line and opens the next, Tab makes
@@ -135,19 +144,27 @@ can't go until the task is open.
 A press on a feature, a to-do, a Lead line, a planned session or a task's row
 drags it with what is listed under it, and a line shows where it goes: first in
 a feature or after one of its lines, or among the plan's own lines (a feature
-goes only there); a task also among the tasks. A task dropped in the plan
-takes its line there (one made for it when it has none); dropped among the
-tasks, it leaves the plan and takes its place in their order, unless its line
+goes only there); a task also among the tasks in no feature, which take it where
+they meet the plan. A task dropped in
+the plan takes its line there (one made for it when it has none); dropped among
+the tasks in no feature, it leaves the plan and takes its place in their order, unless its line
 holds steps or lines wait for it. At a feature's end, the pointer's side of its
-indent says whether the drop goes in the feature or after it. A drag let go
+indent says whether the drop goes in the feature or after it. A folded feature
+takes a drop at its end, and opens to show it. A drag let go
 over its own row stays; steps don't drag, archived tasks keep their own
-reorder, and a press that doesn't drag clicks the task as before, or folds the
-feature.
+reorder, and a press that doesn't drag clicks the task as before, or opens or
+folds the feature.
 
-A task with steps keeps its row calm. Unselected, its line is its current
-step (its first open step) behind a bar of one segment per step (done in
-violet, the current one green while the agent works, amber when it is the
-user's): "Next" becomes the first open step, "Working" the step worked on, and
+In the list, a task's row is one line, its sub-tasks' too: its mark, its
+title, and its time, or its steps' bar in the time's place; VoiceOver reads its
+title with its status. It opens as anywhere else while it is on screen, says
+something in amber or red, asks the agent that started it, may be going in
+circles or has gone quiet, or has something under its line (a button, an offer,
+a question).
+
+A task with steps has a bar of one segment per step (done in violet, the
+current one green while the agent works, amber when it is the user's), and its
+status is its current step (its first open step): "Next" becomes the first open step, "Working" the step worked on, and
 a step for the user turns the row amber ("Needs you") until its pull request
 merges or closes. Selected, the row lists its steps under its line: "✓ N
 done", then each open one, the current one marked; the Lead's next step gives
@@ -158,8 +175,8 @@ archived list keep it); ⌘J and the waiting count stay with agents' questions
 and approvals, which they answer in place. The Board doesn't read the steps
 yet.
 
-A planned session is a pale row with a dashed ring: "Planned · Start", or
-"After “…” · Start" while the line it waits for is unchecked. Start opens the
+A planned session is a pale line with a dashed ring, its title and Start; while
+the line it waits for is unchecked, its tooltip and VoiceOver say "After “…”". Start opens the
 New sheet with its title, detail and open steps; the task started there takes the line's
 place, so the row lights up where it was (a task that opens in another space
 leaves it planned). The Lead does the same with `start_task`'s `plan_line`;

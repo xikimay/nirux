@@ -6,9 +6,8 @@ struct SidebarPlanRowRenderer {
     typealias Metrics = SidebarExpandedMetrics
 
     enum Row: Equatable {
-        /// `forUser`: its unchecked to-dos and tasks asking the user; `waits`: one of those tasks; `done` of `total`: its
-        /// lines done (`SidebarView.featureProgress`).
-        case feature(Plan.Line, isFolded: Bool, forUser: Int, waits: Bool, done: Int, total: Int)
+        /// `dots`: a dot per line (`SidebarView.dots(of:)`), drawn folded; open, its ring counts them.
+        case feature(Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot])
         case line(Plan.Line, isNested: Bool)
         /// A Lead line under the Lead's row.
         case leadLine(Plan.Line)
@@ -20,8 +19,8 @@ struct SidebarPlanRowRenderer {
     static let featureHeight: CGFloat = 28
     static let lineHeight: CGFloat = 22
     static let ringSize: CGFloat = 12
-    /// A task row's with one status line: it lights up in place.
-    static let plannedHeight = Metrics.rowPaddingY * 2 + Metrics.titleRowHeight + Metrics.statusGap + Metrics.statusRowHeight
+    /// A task's line's: it lights up in place.
+    static let plannedHeight = Metrics.compactRowHeight
 
     let row: Row
     let sidebarWidth: CGFloat
@@ -52,8 +51,8 @@ struct SidebarPlanRowRenderer {
 
     func render() -> Built {
         switch row {
-        case .feature(let feature, let isFolded, let forUser, let waits, let done, let total):
-            renderFeature(feature, isFolded: isFolded, forUser: forUser, waits: waits, done: done, total: total)
+        case .feature(let feature, let isFolded, let dots):
+            renderFeature(feature, isFolded: isFolded, dots: dots)
         case .completed(let entry): renderLine(entry.line, isNested: true, completed: entry)
         case .line(let line, let isNested): renderLine(line, isNested: isNested, namesLead: true)
         case .leadLine(let line): renderLine(line, isNested: true)
@@ -61,7 +60,8 @@ struct SidebarPlanRowRenderer {
         }
     }
 
-    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, forUser: Int, waits: Bool, done: Int, total: Int) -> Built {
+    private func renderFeature(_ feature: Plan.Line, isFolded: Bool, dots: [SidebarFeatureDot]) -> Built {
+        let (done, total) = (dots.count { $0 == .done }, dots.count)
         let rowY = top - Self.featureHeight
         let frame = NSRect(x: Metrics.workspaceInsetX, y: rowY, width: sidebarWidth - Metrics.workspaceInsetX * 2, height: Self.featureHeight)
         var views: [NSView] = []
@@ -72,20 +72,28 @@ struct SidebarPlanRowRenderer {
         views.append(chevron)
 
         var right = frame.maxX - Metrics.cardPaddingX
-        let ring = SidebarProgressRing(done: done, total: total)
-        ring.frame = NSRect(x: right - Self.ringSize, y: rowY + (Self.featureHeight - Self.ringSize) / 2, width: Self.ringSize, height: Self.ringSize)
-        views.append(ring)
-        right = ring.frame.minX - Theme.Space.xs
-        var trailing = ["\(done)/\(total)"]
-        if isFolded, forUser > 0 { trailing.insert("\(forUser) for you", at: 0) }
-        // Amber only while an agent in it waits for the user.
-        let forUserColor = waits ? Theme.Color.waiting : Theme.Color.textSecondary
-        for (index, text) in trailing.reversed().enumerated() {
-            let label = Self.label(text, font: Theme.Font.captionDigits, color: index == trailing.count - 1 && isFolded && forUser > 0 ? forUserColor : Theme.Color.textTertiary)
+        // Folded: a dot per line, what doesn't fit as "+N". Open: its lines done and its ring.
+        let more = dots.count - SidebarFeatureDots.maxShown
+        let counts: [String] = isFolded ? (more > 0 ? ["+\(more)"] : []) : ["\(done)/\(total)"]
+        if !isFolded {
+            let ring = SidebarProgressRing(done: done, total: total)
+            ring.frame = NSRect(x: right - Self.ringSize, y: rowY + (Self.featureHeight - Self.ringSize) / 2, width: Self.ringSize, height: Self.ringSize)
+            views.append(ring)
+            right = ring.frame.minX - Theme.Space.xs
+        }
+        for text in counts {
+            let label = Self.label(text, font: Theme.Font.captionDigits, color: Theme.Color.textTertiary)
             let width = ceil(label.fittingSize.width)
             label.frame = NSRect(x: right - width, y: rowY + (Self.featureHeight - 14) / 2, width: width, height: 14)
             views.append(label)
-            right = label.frame.minX - Theme.Space.sm
+            right = label.frame.minX - Theme.Space.xs
+        }
+        if isFolded, !dots.isEmpty {
+            let dotsView = SidebarFeatureDots(dots: dots)
+            let width = SidebarFeatureDots.width(of: dots.count)
+            dotsView.frame = NSRect(x: right - width, y: rowY, width: width, height: Self.featureHeight)
+            views.append(dotsView)
+            right = dotsView.frame.minX - Theme.Space.sm
         }
         let plus = SidebarBadgeView(text: "", textColor: Theme.Color.textSecondary, fillColor: .clear, font: Theme.Font.caption)
         plus.symbolName = Theme.Symbol.add
@@ -108,8 +116,9 @@ struct SidebarPlanRowRenderer {
         views.append(title)
 
         let toggle = SidebarSectionToggleView(frame: frame)
-        toggle.setAccessibilityLabel("\(feature.title), feature, \(done) of \(total) done")
-        toggle.toolTip = isFolded ? "Unfold" : "Fold"
+        let words = isFolded ? SidebarFeatureDot.summary(of: dots) : ""
+        toggle.setAccessibilityLabel((["\(feature.title), feature, \(done) of \(total) done"] + (words.isEmpty ? [] : [words])).joined(separator: ", "))
+        toggle.toolTip = isFolded ? ["Open", words].filter { !$0.isEmpty }.joined(separator: " · ") : "Fold"
         toggle.setAccessibilityExpanded(!isFolded)
         toggle.onPress = onFold
         views += [toggle, plus]
@@ -198,33 +207,32 @@ struct SidebarPlanRowRenderer {
         return title
     }
 
-    /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it.
+    /// A planned session: pale, "Planned · Start", or what it waits for; Start opens the New sheet with it. In a
+    /// feature, one line: its title, then Start; what it waits for goes to the title's tooltip.
     private func renderPlanned(_ line: Plan.Line, isNested: Bool, after: String?) -> Built {
-        let rowY = top - Self.plannedHeight
+        let height = Self.plannedHeight
+        let rowY = top - height
         let indent = isNested ? Metrics.nestIndent : 0
         let x = Metrics.textX + indent
         let maxX = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX
-        let titleY = top - Metrics.rowPaddingY - Metrics.titleRowHeight
-        let mark = SidebarPlanMark(kind: .session, isChecked: false)
-        mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: titleY + (Metrics.titleRowHeight - 12) / 2, width: 12, height: 12)
-        let title = Self.label(line.title, font: Theme.Font.title, color: Theme.Color.textSecondary)
-        title.frame = NSRect(x: x, y: titleY, width: max(0, maxX - x), height: Metrics.titleRowHeight + 1)
-        title.toolTip = ([Self.origin(of: line)] + (line.detail.map { [$0] } ?? [])).joined(separator: "\n\n")
-
-        let statusY = titleY - Metrics.statusGap - Metrics.statusRowHeight
+        let waits = after.map { "After “\($0)”" }
         let start = Self.label("Start", font: Theme.Font.body, color: Theme.Color.accent)
         let startWidth = ceil(start.fittingSize.width)
-        let waiting = Self.label(after.map { "After “\($0)” · " } ?? "Planned · ", font: Theme.Font.body, color: Theme.Color.textTertiary)
-        let waitingWidth = min(ceil(waiting.fittingSize.width), max(0, maxX - x - startWidth))
-        waiting.frame = NSRect(x: x, y: statusY, width: waitingWidth, height: Metrics.statusRowHeight)
-        start.frame = NSRect(x: x + waitingWidth, y: statusY, width: startWidth, height: Metrics.statusRowHeight)
+        let mark = SidebarPlanMark(kind: .session, isChecked: false)
+        let textY = rowY + (height - 15) / 2
+        mark.frame = NSRect(x: Metrics.markCenterX - 6 + indent, y: rowY + (height - 12) / 2, width: 12, height: 12)
+        start.frame = NSRect(x: maxX - startWidth, y: textY, width: startWidth, height: 15)
+        let title = Self.label(line.title, font: Theme.Font.bodyMedium, color: Theme.Color.textSecondary)
+        title.frame = NSRect(x: x, y: textY, width: max(0, start.frame.minX - Theme.Space.sm - x), height: 15)
+        if let waits { title.setAccessibilityLabel("\(line.title), \(waits)") }
+        title.toolTip = ([Self.origin(of: line), waits].compactMap { $0 } + (line.detail.map { [$0] } ?? [])).joined(separator: "\n\n")
         let button = SidebarSectionToggleView(frame: start.frame)
         button.setAccessibilityLabel("Start “\(line.title)”")
         button.toolTip = "Opens the New sheet with this session"
         button.onPress = onStart
         let steps = renderSteps(of: line, x: x, top: rowY)
-        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: Self.plannedHeight)]
-        return ([mark, title, waiting, start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
+        let areas = [SidebarHitArea(frame: start.frame, region: .planStart(line.id)), lineArea(line, y: rowY, height: height)]
+        return ([mark, title, start, button] + steps.views, areas + steps.hitAreas, steps.bottomY, nil)
     }
 
     /// A line's row, under its buttons: its right-click menu.
