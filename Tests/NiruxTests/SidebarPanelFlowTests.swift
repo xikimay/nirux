@@ -1497,18 +1497,22 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.waitUntil("the sub-task opens") { shell.workspaces.contains { $0.parentWorkspaceID == drawn.id } }
             XCTAssertEqual(store.load().plan.line(sync)?.children.count, 4, "a sub-task goes in no feature")
 
-            harness.perform(["Make It a Task…"], in: try XCTUnwrap(shell.sidebar.planLineMenu(logs)))
+            XCTAssertNil(shell.startTask(fromPlanLine: logs, inSpace: space))
             harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.planLine == logs }
             start(try XCTUnwrap(shell.newTaskPanel))
             harness.waitUntil("the task takes the to-do's place") { store.load().plan.line(logs)?.workspaceID != nil }
             XCTAssertEqual(store.load().plan.line(sync)?.children.count, 4, "started from a line: its place, no other")
 
+            shell.focusWorkspace(id: onScreen.id)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.onScreenFeatureID, sync, "a feature's task on screen")
             let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false).id
             let other = try XCTUnwrap(shell.showNewPanel(spaceID: elsewhere))
             XCTAssertNil(other.planFeature, "a sheet opened in another space")
             other.dismiss()
 
             shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = false }
+            shell.updateSidebar()
             harness.waitUntil("the day plan is off") { shell.sidebar.plan == nil }
             XCTAssertNil(try XCTUnwrap(shell.showNewPanel()).planFeature, "the day plan off")
             shell.newTaskPanel?.dismiss()

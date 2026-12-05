@@ -634,8 +634,8 @@ final class SidebarPlanTests: XCTestCase {
     /// feature's indent; where a feature task goes among the tasks counts the features' tasks in the store's order.
     func testADropAtAFeaturesEndGoesByThePointersSide() throws {
         let inset = SidebarExpandedMetrics.workspaceInsetX
-        let inFeature = SidebarPlanDrop(place: .feature("f1"), after: "l1", y: 100, x: inset + SidebarExpandedMetrics.nestIndent)
-        let tasks = SidebarPlanDrop(place: .tasks, after: nil, y: 100.2, x: inset)
+        let inFeature = SidebarPlanDrop(place: .feature("f1"), slot: .after("l1"), y: 100, x: inset + SidebarExpandedMetrics.nestIndent)
+        let tasks = SidebarPlanDrop(place: .tasks, slot: .first, y: 100.2, x: inset)
         let away = NSRect(x: 0, y: 400, width: 200, height: 40)
         XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: inset + 2, y: 101), staying: away), tasks)
         XCTAssertEqual(SidebarPlanDrop.nearest([inFeature, tasks], to: NSPoint(x: 150, y: 101), staying: away), inFeature)
@@ -643,8 +643,8 @@ final class SidebarPlanTests: XCTestCase {
         // Just above the dragged row, the end of the feature right above it takes it on the indent's side; anywhere
         // else at its edges it stays.
         let own = NSRect(x: 0, y: 200, width: 200, height: 22)
-        let featureEnd = SidebarPlanDrop(place: .feature("f1"), after: "l1", y: 223, x: inset + SidebarExpandedMetrics.nestIndent)
-        let below = SidebarPlanDrop(place: .feature("f2"), after: nil, y: 199, x: inset + SidebarExpandedMetrics.nestIndent)
+        let featureEnd = SidebarPlanDrop(place: .feature("f1"), slot: .after("l1"), y: 223, x: inset + SidebarExpandedMetrics.nestIndent)
+        let below = SidebarPlanDrop(place: .feature("f2"), slot: .first, y: 199, x: inset + SidebarExpandedMetrics.nestIndent)
         XCTAssertEqual(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: 150, y: 223), staying: own), featureEnd)
         XCTAssertNil(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: inset + 2, y: 223), staying: own), "left of the indent")
         XCTAssertNil(SidebarPlanDrop.nearest([featureEnd, below], to: NSPoint(x: 150, y: 199), staying: own), "just under it")
