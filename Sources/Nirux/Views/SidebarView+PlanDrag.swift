@@ -105,9 +105,9 @@ struct SidebarPlanDrop: Equatable {
             if let child = above.child { add(.feature(child.feature), child.id, frame) }
         }
         var root: String?
+        // A task's sub-tasks and the lines under its line go with its row.
         for (row, frame) in taskRows {
-            guard case .workspace(let info) = row else { continue }
-            if info.parentTitle == nil { root = info.id }
+            if case .workspace(let info) = row, info.parentTitle == nil { root = info.id }
             if let root { add(.tasks, root, frame) }
         }
 
@@ -132,14 +132,17 @@ struct SidebarPlanDrop: Equatable {
         case .line(let id): id
         case .task(let id): plan.line(ofWorkspace: id)?.id ?? id
         }
-        let own = blocks.first { $0.id == ownID }
+        // Among the tasks in no feature, a task's block is its row's.
+        let own = blocks.first { block in
+            if case .task(let id) = item, block.place == .tasks { block.id == id } else { block.id == ownID && block.place != .tasks }
+        }
         let kind: Plan.Line.Kind? = if case .line(let id) = item { plan.line(id)?.kind } else { nil }
         let places: [(place: Place, first: CGFloat)] = [(.top, planTop - gap)] + featureTops.map { (.feature($0.id), $0.y) }
             + [(.tasks, tasksTop - gap)]
         let folded = Set(featureTops.filter(\.isFolded).map(\.id))
         for (place, first) in places {
             switch (item, place) {
-            case (.line, .tasks): continue
+            case (.line, .tasks), (.task, .top): continue
             case (.line, .feature) where kind == .feature: continue
             case (.line, .top) where kind == .lead && leadRow: continue
             default: break
@@ -157,8 +160,6 @@ struct SidebarPlanDrop: Equatable {
             for (index, after) in ([nil] + placed.map(Optional.some)).enumerated() {
                 // Where it already is: right after the block before its own, or after its own.
                 if let ownIndex, index == ownIndex || index == ownIndex + 1 { continue }
-                // Where the tasks in no feature meet the plan, a task goes among them.
-                if case .task = item, place == .top, after == nil { continue }
                 drops.append(SidebarPlanDrop(place: place, after: after?.id, y: after.map { $0.frame.minY - gap } ?? first, x: x))
             }
         }
@@ -223,8 +224,8 @@ extension SidebarView {
     }
 
     /// A drop moves the line, the feature, or the task's line (one made for a task the plan doesn't hold yet), and opens
-    /// the folded feature it went in; a task dropped among the tasks in no feature leaves the plan and takes its place in
-    /// their order. A press that didn't drag clicks the task's row, or opens or folds the feature.
+    /// the folded feature it went in; a task dropped among the tasks in no feature leaves its feature and takes its place
+    /// in their order. A press that didn't drag clicks the task's row, or opens or folds the feature.
     private func deliverPlanDrop(_ drag: SidebarPlanDrag) {
         guard drag.isDragging else {
             switch drag.item {
@@ -245,8 +246,8 @@ extension SidebarView {
         case (_, .top):
             onMovePlanItem?(drag.item, .top, drop.after)
         case (.task(let id), .tasks):
-            // Out of the plan first: refused, it keeps its place in the plan.
-            if inPlanIDs.contains(id), onTaskLeavesPlan?(id) != true { break }
+            // Out of its feature first: refused, it keeps its place.
+            if inFeatureIDs.contains(id), onTaskLeavesFeature?(id) != true { break }
             if let index = lastInfos.first(where: { $0.id == id })?.index { onWorkspaceReordered?(index, taskPosition(id, after: drop.after)) }
         case (.line, .tasks):
             return
@@ -254,11 +255,11 @@ extension SidebarView {
         renderNow()
     }
 
-    /// Where a task dropped among the tasks the plan doesn't hold, after `after` (first for nil), goes in their store's
-    /// order, which counts the plan's tasks too.
+    /// Where a task dropped among the tasks in no feature, after `after` (first for nil), goes in their store's order,
+    /// which counts the features' tasks too.
     func taskPosition(_ id: String, after: String?) -> Int {
         let others = activeTaskInfos.filter { !$0.isNested && $0.id != id }.map(\.id)
         if let after, let index = others.firstIndex(of: after) { return index + 1 }
-        return others.firstIndex { !inPlanIDs.contains($0) } ?? others.count
+        return others.firstIndex { !inFeatureIDs.contains($0) } ?? others.count
     }
 }
