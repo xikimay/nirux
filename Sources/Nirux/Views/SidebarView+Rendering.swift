@@ -35,7 +35,7 @@ extension SidebarView {
         let leadInfos = self.leadInfos
         let residentInfos = self.residentInfos
         let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
-        inPlanIDs = planned.inPlan
+        inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
         let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
         let activeProfile = lastProfiles.first(where: { $0.isActive })
@@ -224,7 +224,7 @@ extension SidebarView {
     /// `archivedHeight`: the archived list's (`archivedListHeight`), nil
     /// without an Archived row.
     private func expandedContentHeight(
-        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>),
+        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>),
         archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics

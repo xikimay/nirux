@@ -39,6 +39,8 @@ extension NiruxShellView {
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
         let panel = NewTaskPanel { try await listModels($0, environment) }
         newTaskPanel = panel
+        // Started while a feature's task is on screen, it goes in that feature.
+        if spaceID == activeProfileID, parentTask == nil { panel.planFeature = sidebar.onScreenFeatureID }
         let stateDirectory = Persistence.stateDirectory
         // Capture lists in the inner closures too: they are @Sendable, and
         // Swift 6.1 rejects one reading a weak var it didn't capture itself.
@@ -521,6 +523,8 @@ extension NiruxShellView {
         // Opened in another space, it leaves the line planned.
         if let line = request.planLine, decision.spaceID == request.projectID {
             linkPlanLine(line, toWorkspace: childWorkspaceID, title: title, inSpace: request.projectID)
+        } else if let feature = request.planFeature, decision.spaceID == request.projectID {
+            fileTask(childWorkspaceID, inFeature: feature, title: title, inSpace: request.projectID)
         }
         // The agent that proposed it hears what the user started.
         if let proposer = request.proposedByTaskAgent {

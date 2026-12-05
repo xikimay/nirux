@@ -209,8 +209,8 @@ final class SidebarView: NSView {
     var onDeletePlanLine: ((String) -> Void)?
     /// A line, or a task's row, dropped in another place of the plan: right after the line given there, or first.
     var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
-    /// A task's row dropped among the tasks the plan doesn't hold: its line leaves the plan.
-    var onTaskLeavesPlan: ((String) -> Bool)?
+    /// A task's row dropped among the tasks in no feature: it leaves its feature.
+    var onTaskLeavesFeature: ((String) -> Bool)?
     /// The feature the user opened (nil: they folded it) while `onScreen` was the task on screen; another task on
     /// screen gives the list back to its own feature (SidebarView+Plan).
     struct FeatureFold: Hashable {
@@ -236,8 +236,8 @@ final class SidebarView: NSView {
         showsDoneYesterday.toggle()
         renderNow()
     }
-    /// Tasks whose rows sit in the Plan section: they drag in the plan (SidebarView+PlanDrag), not among the tasks.
-    var inPlanIDs: Set<String> = []
+    /// Tasks listed in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks in no feature.
+    var inFeatureIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
     /// The workspace each row of the last build stands for, by the index
     /// its hit area carries: `lastInfos` is already the next build's when
@@ -934,6 +934,9 @@ final class SidebarView: NSView {
                 onRuleProposalsClicked?(String(url.dropFirst(Self.ruleProposalsActionPrefix.count)))
             } else if let target = Self.resumeTarget(url) {
                 onDeferredAgentResume?(target.workspaceIndex, target.columnIndex, target.columnID)
+            } else if url.hasPrefix(Self.moveToFeatureActionPrefix) {
+                featureMenu(moving: String(url.dropFirst(Self.moveToFeatureActionPrefix.count)))
+                    .popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if let workspaceID = Self.prFeedbackActionWorkspaceID(url) {
                 prFeedbackMenu?(workspaceID)?.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             } else if let (workspaceIndex, url) = Self.openActionTarget(url),
@@ -1257,6 +1260,13 @@ final class SidebarView: NSView {
     /// The Lead row's "Rule proposed · Review", for its space.
     static func ruleProposalsActionURL(spaceID: String) -> String {
         ruleProposalsActionPrefix + spaceID
+    }
+
+    private static let moveToFeatureActionPrefix = "action:move-to-feature:"
+
+    /// The card's "In no feature · Move to…": a menu of the day plan's features.
+    static func moveToFeatureActionURL(workspaceID: String) -> String {
+        moveToFeatureActionPrefix + workspaceID
     }
 
     /// The card's "Asking …" / "Needs you · a question" row.

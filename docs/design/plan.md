@@ -90,13 +90,16 @@ descriptions.
 ## In the sidebar
 
 While the space's day plan is on, the sidebar has one list under "Tasks". First
-the tasks the plan doesn't hold, in their own order: a task started outside any
-feature waits there, in view, until it goes into one. Then the plan in its own
-order: each feature (a fold row, then its tasks' rows, nested as sub-tasks are,
-its to-dos, its Lead lines ("Lead") and its planned sessions), and outside any
-feature the to-dos, planned sessions and tasks with a line, each in its line's
-place: a planned session lights up where it was planned, and a line under
-another lists after it. The Lead's lines outside any feature sit under its row,
+the tasks in no feature, in their own order: the plan doesn't hold them, or holds
+them outside any feature. A task started from the New sheet while a feature's
+task is on screen (a sub-task's parent for it) goes at that feature's end; one
+started elsewhere waits there, in view, until it goes into one. On screen, its
+card offers "In no feature · Move to…": a menu of the features, the one picked
+taking it at its end and opening. Then the plan in its own order: each feature
+(a fold row, then its tasks' rows, nested as sub-tasks are, its to-dos, its Lead
+lines ("Lead") and its planned sessions), and outside any feature the to-dos and
+planned sessions, each in its line's place: a planned session lights up where it
+was planned, and a line under another lists after it. The Lead's lines outside any feature sit under its row,
 indented, or keep their place in the plan while the space has no Lead; kept
 agents' rows sit under the Lead's, above the list. A task with a line leaves its
 own place. The switch's tools reach an agent at its next start.
@@ -144,11 +147,11 @@ can't go until the task is open.
 A press on a feature, a to-do, a Lead line, a planned session or a task's row
 drags it with what is listed under it, and a line shows where it goes: first in
 a feature or after one of its lines, or among the plan's own lines (a feature
-goes only there); a task also among the tasks in no feature, which take it where
-they meet the plan. A task dropped in
-the plan takes its line there (one made for it when it has none); dropped among
-the tasks in no feature, it leaves the plan and takes its place in their order, unless its line
-holds steps or lines wait for it. At a feature's end, the pointer's side of its
+goes only there); a task goes in a feature or among the tasks in no feature. A
+task dropped in a feature takes its line there (one made for it when it has
+none); dropped among the tasks in no feature, it takes its place in their order,
+and its line leaves the plan, or goes to the plan's end when it holds steps,
+lines under it, the Lead's proposals or lines waiting for it. At a feature's end, the pointer's side of its
 indent says whether the drop goes in the feature or after it. A folded feature
 takes a drop at its end, and opens to show it. A drag let go
 over its own row stays; steps don't drag, archived tasks keep their own

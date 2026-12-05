@@ -76,6 +76,8 @@ enum NewTask {
         var proposedByTaskAgent: MissionParent?
         /// The day plan's line it starts from: its row takes the line's place.
         var planLine: String?
+        /// The day plan's feature it goes in, at its end, without a line to start from.
+        var planFeature: String?
         /// The sheet's Use Chrome, for a Claude Code task (see
         /// `WorkspaceState.usesChrome`).
         var usesChrome = false

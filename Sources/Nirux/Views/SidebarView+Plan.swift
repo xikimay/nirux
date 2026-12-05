@@ -2,9 +2,9 @@ import AppKit
 
 // MARK: - The day plan (docs/design/plan.md)
 
-/// While the space's day plan is on, Tasks lists the tasks the plan doesn't hold, then the plan in its own order (each
-/// feature with its lines and its tasks' rows nested under it, the to-dos, planned sessions and tasks outside any
-/// feature); the Lead's own lines go under its row. The user writes in it (SidebarView+PlanWriting).
+/// While the space's day plan is on, Tasks lists the tasks in no feature, then the plan in its own order (each feature
+/// with its lines and its tasks' rows nested under it, the to-dos and planned sessions outside any feature); the Lead's
+/// own lines go under its row. The user writes in it (SidebarView+PlanWriting).
 extension SidebarView {
     enum PlanRow: Equatable {
         case workspace(WorkspaceInfo)
@@ -13,10 +13,10 @@ extension SidebarView {
         case composer(PlanComposer, inFeature: Bool)
     }
 
-    /// `activeInfos` as the plan's rows and the tasks it doesn't hold, the Lead's lines for under its row
-    /// (`leadRow`, else they keep their place in the plan), and the tasks the plan holds; without a plan, the rows as
-    /// they always were.
-    func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inPlan: Set<String>) {
+    /// `activeInfos` as the plan's rows and the tasks in no feature, the Lead's lines for under its row (`leadRow`, else
+    /// they keep their place in the plan), and the tasks listed in a feature; without a plan, the rows as they always
+    /// were.
+    func planRows(_ activeInfos: [WorkspaceInfo], leadRow: Bool) -> (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>) {
         guard let plan else { return ([], activeInfos.map(PlanRow.workspace), [], []) }
         // Each row's summary, read once: its dot, its fold, its line.
         let summaries = Dictionary(activeInfos.map { ($0.id, $0.rowSummary) }, uniquingKeysWith: { first, _ in first })
@@ -25,9 +25,11 @@ extension SidebarView {
         )
         let (listing, families) = planListing(plan, activeInfos, dots: dots, leadLinesApart: leadRow)
         let tasks = Dictionary(lastInfos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let hasFeatures = plan.lines.contains { $0.kind == .feature }
         func listed(_ info: WorkspaceInfo, inFeature: Bool) -> PlanRow {
             var info = info
             info.inFeature = inFeature
+            info.offersFeatures = hasFeatures && !inFeature && !info.isNested
             info.showsPlanLine = summaries[info.id].map(info.fitsOnOneLine) ?? false
             return .workspace(info)
         }
@@ -36,6 +38,8 @@ extension SidebarView {
             case .feature(let feature, let isFolded):
                 let lines = feature.descendants.filter { $0.kind != .step }
                 return [.plan(.feature(feature, isFolded: isFolded, dots: lines.flatMap { Self.dots(of: $0, families: families, tasks: tasks, dots: dots) }))]
+            case .task(_, false):
+                return []
             case .task(let id, let inFeature):
                 return (families[id] ?? []).map { listed($0, inFeature: inFeature) }
             case .line(let line, let inFeature) where line.isPlanned:
@@ -63,8 +67,12 @@ extension SidebarView {
         }
         // The island lists the open ones; a checked line stays until the morning.
         let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
-        let others = listing.otherTasks.flatMap { families[$0] ?? [] }.map { listed($0, inFeature: false) }
-        return (rows, others, leadLines, Set(families.keys).subtracting(listing.otherTasks))
+        // The tasks in no feature: the plan doesn't hold them, or holds them outside any feature.
+        let loose = listing.entries.compactMap { entry -> String? in if case .task(let id, false) = entry { id } else { nil } }
+        let unsorted = Set(listing.otherTasks + loose)
+        let others = activeInfos.filter { !$0.isNested && unsorted.contains($0.id) }.flatMap { families[$0.id] ?? [] }
+            .map { listed($0, inFeature: false) }
+        return (rows, others, leadLines, Set(families.keys).subtracting(unsorted))
     }
 
     /// How the plan lists `activeInfos`, and each listed task's rows: its own, then its sub-tasks'.
@@ -107,6 +115,12 @@ extension SidebarView {
         return nil
     }
 
+    /// The feature holding the task on screen: it opens, and a task started meanwhile goes in it.
+    var onScreenFeatureID: String? {
+        guard let plan, let line = onScreenTaskID.flatMap(plan.line(ofWorkspace:)) else { return nil }
+        return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
+    }
+
     /// The one feature open: the one the user opened or folded last while this task was on screen, else the on-screen
     /// task's.
     var openFeatureID: String? {
@@ -115,8 +129,26 @@ extension SidebarView {
         if let featureFold, featureFold.onScreen == onScreen, featureFold.open.map({ plan?.line($0) != nil }) ?? true {
             return featureFold.open
         }
-        guard let plan, let line = onScreen.flatMap(plan.line(ofWorkspace:)) else { return nil }
-        return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
+        return onScreenFeatureID
+    }
+
+    /// The day plan's features, for a task in none (its card's Move to…): the one picked takes it at its end, and opens.
+    func featureMenu(moving workspaceID: String) -> NSMenu {
+        let menu = NSMenu()
+        for feature in plan?.lines ?? [] where feature.kind == .feature {
+            let item = NSMenuItem(title: feature.title, action: #selector(moveToFeature(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = [workspaceID, feature.id]
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func moveToFeature(_ item: NSMenuItem) {
+        guard let ids = item.representedObject as? [String], ids.count == 2 else { return }
+        guard onMovePlanItem?(.task(workspaceID: ids[0]), .under(ids[1]), plan?.line(ids[1])?.children.last?.id) == true else { return }
+        featureFold = FeatureFold(open: ids[1], onScreen: onScreenTaskID)
+        renderNow()
     }
 
     /// Every feature but the open one.

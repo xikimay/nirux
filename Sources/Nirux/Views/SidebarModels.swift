@@ -408,6 +408,8 @@ struct WorkspaceInfo: Hashable {
     var inFeature = false
     /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
     var showsPlanLine = false
+    /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….
+    var offersFeatures = false
     /// Its steps in the day plan, in order.
     var planSteps: [SidebarPlanStep] = []
     /// The step its agent works on: the first not done.

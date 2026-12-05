@@ -1126,6 +1126,19 @@ final class SidebarWorkspaceCardRenderer {
                 frame: label.frame.insetBy(dx: -2, dy: -2),
                 region: .link(url: SidebarView.ruleProposalsActionURL(spaceID: workspace.profileID), label: label)
             ))
+        case .moveToFeature:
+            let label = NSTextField.sidebarLine(Self.actionText("In no feature", link: "Move to…"))
+            label.toolTip = "Puts the task in one of the day plan's features."
+            label.setAccessibilityLabel("In no feature, move to a feature")
+            label.frame = NSRect(
+                x: layout.indentX, y: top - Metrics.actionLineHeight,
+                width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight
+            )
+            append(label)
+            hitAreas.append(SidebarHitArea(
+                frame: label.frame.insetBy(dx: -2, dy: -2),
+                region: .link(url: SidebarView.moveToFeatureActionURL(workspaceID: workspace.id), label: label)
+            ))
         case .dailyPass(let note):
             let label = NSTextField.sidebarLine(NSAttributedString(string: note, attributes: [
                 .font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary

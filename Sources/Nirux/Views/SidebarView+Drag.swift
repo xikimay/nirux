@@ -72,13 +72,13 @@ extension SidebarView {
         // press on either is a click. A card drags among the cards with no
         // parent.
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isPinned, !dragged.isNested,
-              !inPlanIDs.contains(dragged.id)
+              !inFeatureIDs.contains(dragged.id)
         else { return nil }
-        // With the day plan, the plan's tasks and their sub-tasks are listed in it and drag in the plan.
+        // With the day plan, a feature's tasks and their sub-tasks are listed in it and drag in the plan.
         let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned }
         var inPlan = false
         let listed = section.filter { info in
-            if !info.isNested { inPlan = inPlanIDs.contains(info.id) }
+            if !info.isNested { inPlan = inFeatureIDs.contains(info.id) }
             return !inPlan
         }
         let group = listed.filter { !$0.isNested }
@@ -141,11 +141,11 @@ extension SidebarView {
         return y
     }
 
-    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, the day plan's included.
+    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, the features' included.
     func storePosition(_ target: Int, draggedID: String) -> Int {
-        guard !inPlanIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
+        guard !inFeatureIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
         let tasks = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned && !$0.isNested }
-        let dragging = tasks.filter { !inPlanIDs.contains($0.id) }
+        let dragging = tasks.filter { !inFeatureIDs.contains($0.id) }
         guard dragging.indices.contains(target) else { return target }
         return tasks.firstIndex { $0.id == dragging[target].id } ?? target
     }
