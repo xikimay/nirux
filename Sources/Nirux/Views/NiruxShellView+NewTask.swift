@@ -39,7 +39,7 @@ extension NiruxShellView {
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
         let panel = NewTaskPanel { try await listModels($0, environment) }
         newTaskPanel = panel
-        // Started while a feature's task is on screen, it goes in that feature: the one the sidebar opens.
+        // Started while a feature's task is on screen (as the sidebar lists it), it goes in that feature.
         if spaceID == activeProfileID, parentTask == nil { panel.planFeature = sidebar.onScreenFeatureID }
         let stateDirectory = Persistence.stateDirectory
         // Capture lists in the inner closures too: they are @Sendable, and
