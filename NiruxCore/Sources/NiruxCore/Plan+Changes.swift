@@ -52,8 +52,8 @@ extension Plan {
         try update { try $0.put(line, in: place, by: line.origin.by, at: line.origin.at, change: .add) }
     }
 
-    /// Moves a line to `index` among the lines of `place`, counted once it left its own place.
-    public mutating func move(_ id: String, to place: Place, index: Int, by author: Author, at time: TimeInterval) throws {
+    /// Moves a line to `index` among the lines of `place`, counted once it left its own place; nil: last there.
+    public mutating func move(_ id: String, to place: Place, index: Int?, by author: Author, at time: TimeInterval) throws {
         guard author == .user else { throw Refusal.notAllowed(.move) }
         try update { plan in
             guard let path = plan.lines.path(to: id) else { throw Refusal.noLine(id) }

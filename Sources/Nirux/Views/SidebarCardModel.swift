@@ -300,6 +300,7 @@ extension WorkspaceInfo {
         if isActive, let reviewBadges {
             actions.append(.reviewBadges(reviewBadges))
         }
+        if isActive, offersFeatures { actions.append(.moveToFeature) }
         return actions
     }
 }
@@ -354,6 +355,8 @@ enum SidebarCardAction: Hashable {
     /// A task past its space's budget (D4): Continue, Fresh start or
     /// Close…; its follow-ups wait meanwhile.
     case budget(SidebarBudgetOffer)
+    /// A task in no feature of the day plan: Move to… lists the features.
+    case moveToFeature
 
     /// A nested row keeps its indent over it: it neither asks the user nor
     /// needs the width.
@@ -366,7 +369,9 @@ enum SidebarCardAction: Hashable {
     /// proposed rule waits on nothing: it stays as quiet.
     var isQuiet: Bool {
         switch self {
-        case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud: return true
+        case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
+             .moveToFeature:
+            return true
         case .missionQuestion(_, let question): return question.handOff == nil
         case .approval, .resume, .interrupt, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation: return false
         }
