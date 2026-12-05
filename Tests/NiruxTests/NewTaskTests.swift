@@ -2,6 +2,25 @@ import XCTest
 @testable import Nirux
 
 final class NewTaskTests: XCTestCase {
+    // MARK: - Space
+
+    /// A plan line, a feature and a Lead are their space's: a task that opens in another space keeps none of them.
+    func testARequestPlacedInAnotherSpaceKeepsNothingOfItsSpace() {
+        var request = NewTask.Request(
+            description: "Draw the chart", template: nil, agent: .claude, projectID: "a",
+            place: .folder(parent: "/tmp", name: "chart", makesParent: false), fetchesFirst: false
+        )
+        request.planLine = "line"
+        request.planFeature = "feature"
+        let here = request.placed(inSpace: "a")
+        XCTAssertEqual(here.planLine, "line")
+        XCTAssertEqual(here.planFeature, "feature")
+        let elsewhere = request.placed(inSpace: "b")
+        XCTAssertEqual(elsewhere.projectID, "b")
+        XCTAssertNil(elsewhere.planLine)
+        XCTAssertNil(elsewhere.planFeature)
+    }
+
     // MARK: - Names
 
     func testBranchIsAFeatureSlugOfTheFirstLine() {

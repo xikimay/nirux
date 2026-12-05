@@ -194,6 +194,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private var proposedBy: String?
     /// The day plan's line the sheet starts a task from (see `NewTask.Request.planLine`).
     var planLine: String?
+    /// The day plan's feature the task goes in (see `NewTask.Request.planFeature`).
+    var planFeature: String?
 
     /// "Report to the Lead" shows with a Lead, unless the sub-task a task's
     /// agent proposed is checked: that one reports to the agent.
@@ -557,6 +559,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         guard panel != nil else { return }
         self.proposal = proposal
         planLine = proposal.planLine
+        // It goes where its proposer put it.
+        planFeature = nil
         descriptionView.string = proposal.sheetDescription
         if let selection = proposal.selection, let index = CodingAgent.launchable.firstIndex(of: selection.agent) {
             choseAgent = true
@@ -963,6 +967,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.proposedByTaskAgent = reportsToTaskAgent
         // A plan line is its space's: one opened elsewhere stays planned.
         request.planLine = opensInSheetSpace ? planLine : nil
+        request.planFeature = opensInSheetSpace && planLine == nil && subtaskParentID == nil ? planFeature : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
         request.readOnly = isReadOnly
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {

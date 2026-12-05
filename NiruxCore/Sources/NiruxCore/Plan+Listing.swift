@@ -1,8 +1,9 @@
 import Foundation
 
 extension Plan {
-    /// How the sidebar lists a space's tasks with its plan: the tasks it doesn't hold, then the plan's lines in its own
-    /// order (each feature with its lines, the to-dos, Lead lines, planned sessions and tasks outside any feature).
+    /// How the sidebar lists a space's tasks with its plan: the plan's lines in its own order (each feature with its
+    /// lines, the to-dos, Lead lines, planned sessions and tasks outside any feature), and the tasks it doesn't hold. The
+    /// sidebar lists the tasks outside any feature with those, first.
     public struct Listing: Hashable, Sendable {
         public enum Entry: Hashable, Sendable {
             /// Its lines follow unless it is folded.
@@ -23,8 +24,9 @@ extension Plan {
 
     /// `tasks`: the space's open tasks in the sidebar's order, sub-tasks left out; `shown`: those a folded feature
     /// still lists; `leadLinesApart`: the Lead's lines outside any feature go under its row instead of in their place.
-    /// A task with a line takes the line's place, folded or not, so a planned session lights up where it was planned; a
-    /// line whose task isn't listed (archived, closed) shows nowhere. Lines under a line list after it.
+    /// A task with a line takes the line's place, folded or not, so a planned session in a feature lights up where it was
+    /// planned (the sidebar lists one outside any with the tasks it doesn't hold); a line whose task isn't listed
+    /// (archived, closed) shows nowhere. Lines under a line list after it.
     public func listing(tasks: [String], folded: Set<String>, shown: Set<String> = [], leadLinesApart: Bool = true) -> Listing {
         let listed = Set(tasks)
         var listing = Listing()

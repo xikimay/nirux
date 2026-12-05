@@ -76,6 +76,8 @@ enum NewTask {
         var proposedByTaskAgent: MissionParent?
         /// The day plan's line it starts from: its row takes the line's place.
         var planLine: String?
+        /// The day plan's feature it goes in, at its end, without a line to start from.
+        var planFeature: String?
         /// The sheet's Use Chrome, for a Claude Code task (see
         /// `WorkspaceState.usesChrome`).
         var usesChrome = false
@@ -87,6 +89,19 @@ enum NewTask {
         /// made, a space is born from it, or it joins the one chosen.
         var newRepository: NewRepository?
         var opensInFront: Bool { !startedByLead && !startedByTaskAgent }
+
+        /// The request opened in `spaceID`: a plan line, a feature and a Lead are their space's, so one opened
+        /// elsewhere stays planned, goes in no feature, and reports to no one.
+        func placed(inSpace spaceID: String) -> Self {
+            var placed = self
+            placed.projectID = spaceID
+            if spaceID != projectID {
+                placed.planLine = nil
+                placed.planFeature = nil
+                placed.reportsTo = nil
+            }
+            return placed
+        }
 
         /// What the task's row shows; nil for a blank description and no
         /// title.

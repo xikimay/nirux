@@ -1411,28 +1411,114 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let sync = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Sync", inSpace: space))
             let logs = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Read the logs", inSpace: space))
             let mail = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Answer the mail", inSpace: space))
-            shell.movePlanItem(.line(call), to: .under(sync), after: logs, inSpace: space)
+            shell.movePlanItem(.line(call), to: .under(sync), at: .after(logs), inSpace: space)
             XCTAssertEqual(store.load().plan.line(sync)?.children.map(\.id), [logs, call, mail])
             XCTAssertEqual(shell.sidebar.plan?.line(sync)?.children.map(\.id), [logs, call, mail], "shown at once")
 
             let task = try XCTUnwrap(shell.workspaces.first)
-            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), after: nil, inSpace: space)
+            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), at: .first, inSpace: space)
             let line = try XCTUnwrap(store.load().plan.line(ofWorkspace: task.id))
             XCTAssertEqual(store.load().plan.line(sync)?.children.first?.id, line.id, "a line made for it, first in the feature")
             XCTAssertEqual(line.kind, .session)
             XCTAssertEqual(line.origin.by, .user)
-            shell.movePlanItem(.task(workspaceID: task.id), to: .top, after: nil, inSpace: space)
+            shell.movePlanItem(.task(workspaceID: task.id), to: .top, at: .first, inSpace: space)
             XCTAssertEqual(store.load().plan.lines.first?.id, line.id, "out of the feature")
 
-            // Dropped among the tasks, it leaves the plan, unless its line holds steps.
+            // Dropped among the tasks in no feature, it leaves the plan; with a step, its line goes to the plan's end.
+            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), at: .first, inSpace: space)
             try store.update { try $0.add(Plan.Line(id: "step", kind: .step, title: "Read the trace", by: .user, at: 1), to: .under(line.id)) }
-            XCTAssertFalse(shell.takeTaskOutOfPlan(task.id, inSpace: space))
-            XCTAssertEqual(shell.quickSwitch.hint?.text, "“\(line.title)” stays in the plan: it has a step.")
-            XCTAssertNotNil(store.load().plan.line("step"))
+            XCTAssertTrue(shell.takeTaskOutOfFeature(task.id, inSpace: space))
+            XCTAssertEqual(store.load().plan.lines.last?.id, line.id, "out of its feature")
+            XCTAssertNotNil(store.load().plan.line("step"), "with its step")
             try store.update { try $0.remove("step", by: .user) }
-            XCTAssertTrue(shell.takeTaskOutOfPlan(task.id, inSpace: space))
+            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), at: .first, inSpace: space)
+            try store.update { try $0.add(Plan.Line(id: "next", kind: .session, title: "Ship it", by: .user, at: 1, after: line.id), to: .under(sync)) }
+            XCTAssertTrue(shell.takeTaskOutOfFeature(task.id, inSpace: space))
+            XCTAssertEqual(store.load().plan.lines.last?.id, line.id, "a line waits for it")
+            try store.update { try $0.remove("next", by: .user) }
+            XCTAssertTrue(shell.takeTaskOutOfFeature(task.id, inSpace: space))
             XCTAssertNil(store.load().plan.line(ofWorkspace: task.id))
             XCTAssertNil(shell.sidebar.plan?.line(ofWorkspace: task.id), "shown at once")
+        }
+    }
+
+    /// A task in no feature moves to the end of the one picked in Move to…, as the plan stands then. A task started from
+    /// the New sheet while a feature's task is on screen goes at the end of that feature; a sub-task, a task started from a
+    /// plan line, a sheet opened in another space and the day plan off file none.
+    func testANewTaskGoesInTheFeatureOfTheTaskOnScreen() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let space = shell.activeProfileID
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = true }
+            let store = try XCTUnwrap(Plan.Store(spaceID: space))
+            typealias Draft = SidebarView.PlanComposer
+            let sync = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Sync", inSpace: space))
+            let logs = try XCTUnwrap(shell.addPlanLine(Draft(kind: .toDo, featureID: sync), title: "Read the logs", inSpace: space))
+            let onScreen = shell.workspaces[shell.activeWSIndex]
+            shell.updateSidebar()
+            XCTAssertNil(shell.sidebar.onScreenFeatureID, "in no feature")
+            XCTAssertNil(try XCTUnwrap(shell.showNewPanel()).planFeature, "started from a task in no feature: in none")
+            shell.newTaskPanel?.dismiss()
+
+            // A line the sidebar hasn't shown yet: the task still goes last.
+            try store.update { try $0.add(Plan.Line(id: "clock", kind: .todo, title: "Check the clock", by: .lead, at: 1), to: .under(sync)) }
+            shell.sidebar.featureMenu(moving: onScreen.id).performActionForItem(at: 0)
+            let filed = try XCTUnwrap(store.load().plan.line(sync)?.children)
+            XCTAssertEqual(filed.map(\.title), ["Read the logs", "Check the clock", onScreen.title])
+            XCTAssertEqual(filed.last?.workspaceID, onScreen.id)
+
+            @MainActor func start(_ sheet: NewTaskPanel, _ text: String? = nil) {
+                if let text {
+                    sheet.descriptionView.string = text
+                    sheet.descriptionView.didChangeText()
+                }
+                sheet.repositoryPopup.selectItem(withTitle: NewTaskPanel.noRepositoryTitle)
+                sheet.repositoryPopup.sendAction(sheet.repositoryPopup.action, to: sheet.repositoryPopup.target)
+                harness.waitUntil("the sheet can start") { sheet.startButton.isEnabled }
+                sheet.startButton.performClick(nil)
+            }
+            let sheet = try XCTUnwrap(shell.showNewPanel())
+            XCTAssertEqual(sheet.planFeature, sync)
+            start(sheet, "Draw the sync chart")
+            harness.waitUntil("the task goes in the feature") { store.load().plan.line(sync)?.children.count == 4 }
+            let line = try XCTUnwrap(store.load().plan.line(sync)?.children.last)
+            XCTAssertEqual(line.kind, .session)
+            XCTAssertNotEqual(line.workspaceID, onScreen.id)
+            let drawn = try XCTUnwrap(shell.workspaces.first { $0.id == line.workspaceID }, "the new task's")
+            XCTAssertEqual(line.origin.by, .user)
+
+            let charts = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Charts", inSpace: space))
+            shell.movePlanItem(.task(workspaceID: drawn.id), to: .under(charts), at: .first, inSpace: space)
+            shell.focusWorkspace(id: onScreen.id)
+            shell.updateSidebar()
+            let subtask = try XCTUnwrap(shell.showNewSubtaskPanel(under: drawn))
+            XCTAssertEqual(subtask.planFeature, charts, "its parent's, not the task on screen's, until it starts as a sub-task")
+            subtask.descriptionView.string = "Draw the axes"
+            subtask.descriptionView.didChangeText()
+            harness.waitUntil("the sub-task sheet can start") { subtask.startButton.isEnabled }
+            subtask.startButton.performClick(nil)
+            harness.waitUntil("the sub-task opens") { shell.workspaces.contains { $0.parentWorkspaceID == drawn.id } }
+            XCTAssertEqual(store.load().plan.line(charts)?.children.count, 1, "a sub-task goes in no feature")
+
+            XCTAssertNil(shell.startTask(fromPlanLine: logs, inSpace: space))
+            harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.planLine == logs }
+            start(try XCTUnwrap(shell.newTaskPanel))
+            harness.waitUntil("the task takes the to-do's place") { store.load().plan.line(logs)?.workspaceID != nil }
+            XCTAssertEqual(store.load().plan.line(sync)?.children.count, 3, "started from a line: its place, no other")
+
+            shell.focusWorkspace(id: onScreen.id)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.onScreenFeatureID, sync, "a feature's task on screen")
+            let elsewhere = shell.workspaceStore.createProfile(named: "Elsewhere", select: false).id
+            let other = try XCTUnwrap(shell.showNewPanel(spaceID: elsewhere))
+            XCTAssertNil(other.planFeature, "a sheet opened in another space")
+            other.dismiss()
+
+            shell.changeSpaceDefaults(spaceID: space) { $0.dayPlan = false }
+            shell.updateSidebar()
+            harness.waitUntil("the day plan is off") { shell.sidebar.plan == nil }
+            XCTAssertNil(try XCTUnwrap(shell.showNewPanel()).planFeature, "the day plan off")
+            shell.newTaskPanel?.dismiss()
         }
     }
 
