@@ -873,6 +873,8 @@ final class SidebarPlanTests: XCTestCase {
         var plan = try plan()
         try plan.add(Plan.Line(id: "s9", kind: .session, title: "Last", by: .lead, at: 1, workspaceID: "last"), to: .top)
         try plan.add(Plan.Line(id: "p9", kind: .session, title: "Ship the fix", by: .lead, at: 1), to: .under("s9"))
+        try plan.add(Plan.Line(id: "s10", kind: .session, title: "Gone", by: .lead, at: 1, workspaceID: "gone"), to: .under("s9"))
+        try plan.add(Plan.Line(id: "p10", kind: .session, title: "Read the trace", by: .lead, at: 1), to: .under("s10"))
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         sidebar.plan = plan
@@ -882,8 +884,8 @@ final class SidebarPlanTests: XCTestCase {
             return true
         }
         sidebar.update(profiles: [], workspaces: rows)
-        let listed = ["Tasks", "Checkout", "Last", "Ship the fix", "Export PDF"]
-        XCTAssertEqual(labels(sidebar).map(\.text).filter(listed.contains), listed, "the line under Last's lists under its row")
+        let listed = ["Tasks", "Checkout", "Last", "Ship the fix", "Read the trace", "Export PDF"]
+        XCTAssertEqual(labels(sidebar).map(\.text).filter(listed.contains), listed, "the lines under Last's, a closed task's between, under its row")
         XCTAssertEqual(sidebar.inFeatureIDs, ["export"])
         let ship = try XCTUnwrap(sidebar.builtTaskRows.first {
             if case .plan(.planned(let line, _, _)) = $0.row { line.id == "p9" } else { false }

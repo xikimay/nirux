@@ -125,12 +125,9 @@ extension SidebarView {
         return nil
     }
 
-    /// The feature holding the task on screen: it opens.
-    var onScreenFeatureID: String? { featureID(holding: onScreenTaskID) }
-
-    /// The feature holding `workspaceID`'s line, at any depth.
-    func featureID(holding workspaceID: String?) -> String? {
-        guard let plan, let line = workspaceID.flatMap(plan.line(ofWorkspace:)) else { return nil }
+    /// The feature holding the task on screen: it opens, and a task started meanwhile goes in it.
+    var onScreenFeatureID: String? {
+        guard let plan, let line = onScreenTaskID.flatMap(plan.line(ofWorkspace:)) else { return nil }
         return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
     }
 
