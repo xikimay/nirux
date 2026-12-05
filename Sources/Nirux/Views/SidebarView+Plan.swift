@@ -49,11 +49,23 @@ extension SidebarView {
                 return [.plan(.line(line, isNested: inFeature))]
             }
         }
+        // The tasks in no feature: the plan doesn't hold them, or holds them outside any feature.
+        let loose = listing.entries.compactMap { entry -> String? in if case .task(let id, false) = entry { id } else { nil } }
+        let unsorted = Set(listing.otherTasks + loose)
+        // A line under one of their lines lists under its row, with it.
+        var linesUnder: [String: [PlanRow]] = [:]
+        func holder(of line: Plan.Line) -> String? {
+            plan.lineage(of: line.id)?.dropLast().last { $0.workspaceID != nil }?.workspaceID.flatMap { unsorted.contains($0) ? $0 : nil }
+        }
         var rows: [PlanRow] = []
         // Where each feature's rows end: a field written in it goes there.
         var featureEnds: [String: Int] = [:]
         var feature: String?
         for entry in listing.entries {
+            if case .line(let line, false) = entry, let holder = holder(of: line) {
+                linesUnder[holder, default: []] += entryRows(entry)
+                continue
+            }
             switch entry {
             case .feature(let line, _): feature = line.id
             case .task(_, let inFeature), .line(_, let inFeature): if !inFeature { feature = nil }
@@ -67,11 +79,9 @@ extension SidebarView {
         }
         // The island lists the open ones; a checked line stays until the morning.
         let leadLines = listing.leadLines.filter { !leadLinesInIsland || $0.isChecked }.map { PlanRow.plan(.leadLine($0)) }
-        // The tasks in no feature: the plan doesn't hold them, or holds them outside any feature.
-        let loose = listing.entries.compactMap { entry -> String? in if case .task(let id, false) = entry { id } else { nil } }
-        let unsorted = Set(listing.otherTasks + loose)
-        let others = activeInfos.filter { !$0.isNested && unsorted.contains($0.id) }.flatMap { families[$0.id] ?? [] }
-            .map { listed($0, inFeature: false) }
+        let others = activeInfos.filter { !$0.isNested && unsorted.contains($0.id) }.flatMap { info in
+            (families[info.id] ?? []).map { listed($0, inFeature: false) } + (linesUnder[info.id] ?? [])
+        }
         return (rows, others, leadLines, Set(families.keys).subtracting(unsorted))
     }
 
@@ -115,9 +125,12 @@ extension SidebarView {
         return nil
     }
 
-    /// The feature holding the task on screen: it opens, and a task started meanwhile goes in it.
-    var onScreenFeatureID: String? {
-        guard let plan, let line = onScreenTaskID.flatMap(plan.line(ofWorkspace:)) else { return nil }
+    /// The feature holding the task on screen: it opens.
+    var onScreenFeatureID: String? { featureID(holding: onScreenTaskID) }
+
+    /// The feature holding `workspaceID`'s line, at any depth.
+    func featureID(holding workspaceID: String?) -> String? {
+        guard let plan, let line = workspaceID.flatMap(plan.line(ofWorkspace:)) else { return nil }
         return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
     }
 

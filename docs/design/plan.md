@@ -91,7 +91,8 @@ descriptions.
 
 While the space's day plan is on, the sidebar has one list under "Tasks". First
 the tasks in no feature, in their own order: the plan doesn't hold them, or holds
-them outside any feature. A task started from the New sheet while a feature's
+them outside any feature, the lines under such a task's line listed under its
+row. A task started from the New sheet while a feature's
 task is on screen (a sub-task's parent for it) goes at that feature's end; one
 started elsewhere waits there, in view, until it goes into one. On screen, its
 card offers "In no feature · Move to…": a menu of the features, the one picked

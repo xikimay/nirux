@@ -1431,6 +1431,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(store.load().plan.lines.last?.id, line.id, "out of its feature")
             XCTAssertNotNil(store.load().plan.line("step"), "with its step")
             try store.update { try $0.remove("step", by: .user) }
+            shell.movePlanItem(.task(workspaceID: task.id), to: .under(sync), after: nil, inSpace: space)
+            try store.update { try $0.add(Plan.Line(id: "next", kind: .session, title: "Ship it", by: .user, at: 1, after: line.id), to: .under(sync)) }
+            XCTAssertTrue(shell.takeTaskOutOfFeature(task.id, inSpace: space))
+            XCTAssertEqual(store.load().plan.lines.last?.id, line.id, "a line waits for it")
+            try store.update { try $0.remove("next", by: .user) }
             XCTAssertTrue(shell.takeTaskOutOfFeature(task.id, inSpace: space))
             XCTAssertNil(store.load().plan.line(ofWorkspace: task.id))
             XCTAssertNil(shell.sidebar.plan?.line(ofWorkspace: task.id), "shown at once")
@@ -1453,8 +1458,6 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(try XCTUnwrap(shell.showNewPanel()).planFeature, "started from a task in no feature: in none")
             shell.newTaskPanel?.dismiss()
             shell.movePlanItem(.task(workspaceID: onScreen.id), to: .under(sync), after: logs, inSpace: space)
-            shell.updateSidebar()
-            harness.waitUntil("its feature is the one on screen") { shell.sidebar.onScreenFeatureID == sync }
 
             let sheet = try XCTUnwrap(shell.showNewPanel())
             XCTAssertEqual(sheet.planFeature, sync)
