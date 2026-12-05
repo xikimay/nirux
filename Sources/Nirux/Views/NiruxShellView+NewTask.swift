@@ -39,9 +39,11 @@ extension NiruxShellView {
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
         let panel = NewTaskPanel { try await listModels($0, environment) }
         newTaskPanel = panel
-        // Started while a feature's task is on screen (as the sidebar lists it), it goes in that feature; a sub-task, in
-        // none (`NewTaskPanel.draftRequest`).
-        if spaceID == activeProfileID { panel.planFeature = sidebar.onScreenFeatureID }
+        // Started while a feature's task is on screen (as the sidebar lists it), or from a sub-task sheet of one, it goes
+        // in that feature; a sub-task, in none (`NewTaskPanel.draftRequest`).
+        if spaceID == activeProfileID {
+            panel.planFeature = parentTask.map { sidebar.featureID(holding: $0.workspaceID) } ?? sidebar.onScreenFeatureID
+        }
         let stateDirectory = Persistence.stateDirectory
         // Capture lists in the inner closures too: they are @Sendable, and
         // Swift 6.1 rejects one reading a weak var it didn't capture itself.
@@ -516,7 +518,9 @@ extension NiruxShellView {
         // Opened in another space, it leaves the line planned.
         if let line = request.planLine, decision.spaceID == request.projectID {
             linkPlanLine(line, toWorkspace: childWorkspaceID, title: title, inSpace: request.projectID)
-        } else if let feature = request.planFeature, decision.spaceID == request.projectID, planStore(ofSpace: request.projectID) != nil {
+        } else if let feature = request.planFeature, decision.spaceID == request.projectID,
+                  dayPlans.reading(ofSpace: request.projectID)?.active.line(feature) != nil {
+            // The plan off or the feature gone meanwhile, it lists with the tasks in no feature, Move to… on its card.
             movePlanItem(.task(workspaceID: childWorkspaceID), to: .under(feature), at: .last, inSpace: request.projectID)
         }
         // The agent that proposed it hears what the user started.

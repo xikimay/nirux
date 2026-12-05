@@ -60,6 +60,7 @@ extension SidebarView {
                 walk(line.children, holder: line.workspaceID.flatMap { unsorted.contains($0) ? $0 : nil } ?? holder)
             }
         }
+        // A feature's lines list in it.
         walk(plan.lines.filter { $0.kind != .feature }, holder: nil)
         var linesUnder: [String: [PlanRow]] = [:]
         var rows: [PlanRow] = []
@@ -131,8 +132,11 @@ extension SidebarView {
     }
 
     /// The feature holding the task on screen: it opens, and a task started meanwhile goes in it.
-    var onScreenFeatureID: String? {
-        guard let plan, let line = onScreenTaskID.flatMap(plan.line(ofWorkspace:)) else { return nil }
+    var onScreenFeatureID: String? { featureID(holding: onScreenTaskID) }
+
+    /// The feature holding `workspaceID`'s line, at any depth.
+    func featureID(holding workspaceID: String?) -> String? {
+        guard let plan, let line = workspaceID.flatMap(plan.line(ofWorkspace:)) else { return nil }
         return plan.lineage(of: line.id)?.first { $0.kind == .feature }?.id
     }
 

@@ -1487,21 +1487,24 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let drawn = try XCTUnwrap(shell.workspaces.first { $0.id == line.workspaceID }, "the new task's")
             XCTAssertEqual(line.origin.by, .user)
 
+            let charts = try XCTUnwrap(shell.addPlanLine(Draft(kind: .feature), title: "Charts", inSpace: space))
+            shell.movePlanItem(.task(workspaceID: drawn.id), to: .under(charts), at: .first, inSpace: space)
+            shell.focusWorkspace(id: onScreen.id)
             shell.updateSidebar()
             let subtask = try XCTUnwrap(shell.showNewSubtaskPanel(under: drawn))
-            XCTAssertEqual(subtask.planFeature, sync, "the sheet's, until it starts as a sub-task")
+            XCTAssertEqual(subtask.planFeature, charts, "its parent's, not the task on screen's, until it starts as a sub-task")
             subtask.descriptionView.string = "Draw the axes"
             subtask.descriptionView.didChangeText()
             harness.waitUntil("the sub-task sheet can start") { subtask.startButton.isEnabled }
             subtask.startButton.performClick(nil)
             harness.waitUntil("the sub-task opens") { shell.workspaces.contains { $0.parentWorkspaceID == drawn.id } }
-            XCTAssertEqual(store.load().plan.line(sync)?.children.count, 4, "a sub-task goes in no feature")
+            XCTAssertEqual(store.load().plan.line(charts)?.children.count, 1, "a sub-task goes in no feature")
 
             XCTAssertNil(shell.startTask(fromPlanLine: logs, inSpace: space))
             harness.waitUntil("the New sheet with the to-do") { shell.newTaskPanel?.planLine == logs }
             start(try XCTUnwrap(shell.newTaskPanel))
             harness.waitUntil("the task takes the to-do's place") { store.load().plan.line(logs)?.workspaceID != nil }
-            XCTAssertEqual(store.load().plan.line(sync)?.children.count, 4, "started from a line: its place, no other")
+            XCTAssertEqual(store.load().plan.line(sync)?.children.count, 3, "started from a line: its place, no other")
 
             shell.focusWorkspace(id: onScreen.id)
             shell.updateSidebar()

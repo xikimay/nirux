@@ -87,7 +87,7 @@ extension NiruxShellView {
                 if taken.under.isEmpty, taken.proposals.isEmpty, taken.waiting.isEmpty {
                     try plan.remove(line.id, by: .user)
                 } else {
-                    try plan.move(line.id, to: .top, after: plan.lines.last?.id, by: .user, at: Date().timeIntervalSince1970)
+                    try plan.move(line.id, to: .top, index: nil, by: .user, at: Date().timeIntervalSince1970)
                 }
             }
             return true

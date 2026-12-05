@@ -19,7 +19,7 @@ struct SidebarPlanRowRenderer {
     static let featureHeight: CGFloat = 28
     static let lineHeight: CGFloat = 22
     static let ringSize: CGFloat = 12
-    /// A task's line's: it lights up in place.
+    /// A planned session's: in a feature, its task's row takes its place.
     static let plannedHeight = Metrics.compactRowHeight
 
     let row: Row
