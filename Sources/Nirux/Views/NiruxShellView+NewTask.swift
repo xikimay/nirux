@@ -40,7 +40,7 @@ extension NiruxShellView {
         let panel = NewTaskPanel { try await listModels($0, environment) }
         newTaskPanel = panel
         // Started while a feature's task is on screen (a sub-task's parent for it), it goes in that feature.
-        if spaceID == activeProfileID, parentTask == nil, let onScreen = activeWorkspace {
+        if spaceID == activeProfileID, parentTask == nil, let onScreen = activeWorkspace, !onScreen.isInactive {
             panel.planFeature = sidebar.featureID(holding: onScreen.parentWorkspaceID ?? onScreen.id)
         }
         let stateDirectory = Persistence.stateDirectory

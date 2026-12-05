@@ -885,6 +885,14 @@ final class SidebarPlanTests: XCTestCase {
         let listed = ["Tasks", "Checkout", "Last", "Ship the fix", "Export PDF"]
         XCTAssertEqual(labels(sidebar).map(\.text).filter(listed.contains), listed, "the line under Last's lists under its row")
         XCTAssertEqual(sidebar.inFeatureIDs, ["export"])
+        let ship = try XCTUnwrap(sidebar.builtTaskRows.first {
+            if case .plan(.planned(let line, _, _)) = $0.row { line.id == "p9" } else { false }
+        }).frame
+        let afterLast = try XCTUnwrap(SidebarPlanDrop.drops(
+            for: .task(workspaceID: "checkout"), plan: sidebar.builtPlanRows, planTop: sidebar.planTop, tasks: sidebar.builtTaskRows,
+            tasksTop: sidebar.tasksTop, in: plan, leadRow: true, underLead: sidebar.builtLeadLines
+        ).drops.first { $0.place == .tasks && $0.after == "last" })
+        XCTAssertLessThan(afterLast.y, ship.minY, "after Last's line too")
         let offer = "In no feature, move to a feature"
         let spoken = { sidebar.contentDocumentView.subviews.compactMap { $0.accessibilityLabel() } }
         XCTAssertFalse(spoken().contains(offer), "only on screen")

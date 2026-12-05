@@ -55,7 +55,7 @@ extension SidebarView {
         // A line under one of their lines lists under its row, with it.
         var linesUnder: [String: [PlanRow]] = [:]
         func holder(of line: Plan.Line) -> String? {
-            plan.lineage(of: line.id)?.dropLast().last { $0.workspaceID != nil }?.workspaceID.flatMap { unsorted.contains($0) ? $0 : nil }
+            plan.lineage(of: line.id)?.dropLast().last { $0.workspaceID.map(unsorted.contains) == true }?.workspaceID
         }
         var rows: [PlanRow] = []
         // Where each feature's rows end: a field written in it goes there.

@@ -105,9 +105,9 @@ struct SidebarPlanDrop: Equatable {
             if let child = above.child { add(.feature(child.feature), child.id, frame) }
         }
         var root: String?
+        // A task's sub-tasks and the lines under its line go with its row.
         for (row, frame) in taskRows {
-            guard case .workspace(let info) = row else { continue }
-            if info.parentTitle == nil { root = info.id }
+            if case .workspace(let info) = row, info.parentTitle == nil { root = info.id }
             if let root { add(.tasks, root, frame) }
         }
 

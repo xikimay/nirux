@@ -1461,6 +1461,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
 
             let sheet = try XCTUnwrap(shell.showNewPanel())
             XCTAssertEqual(sheet.planFeature, sync)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.onScreenFeatureID, sync, "and it opens in the sidebar")
             sheet.descriptionView.string = "Draw the sync chart"
             sheet.repositoryPopup.selectItem(withTitle: NewTaskPanel.noRepositoryTitle)
             sheet.repositoryPopup.sendAction(sheet.repositoryPopup.action, to: sheet.repositoryPopup.target)
