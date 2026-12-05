@@ -52,17 +52,22 @@ extension SidebarView {
         // The tasks in no feature: the plan doesn't hold them, or holds them outside any feature.
         let loose = listing.entries.compactMap { entry -> String? in if case .task(let id, false) = entry { id } else { nil } }
         let unsorted = Set(listing.otherTasks + loose)
-        // A line under one of their lines lists under its row, with it.
-        var linesUnder: [String: [PlanRow]] = [:]
-        func holder(of line: Plan.Line) -> String? {
-            plan.lineage(of: line.id)?.dropLast().last { $0.workspaceID.map(unsorted.contains) == true }?.workspaceID
+        // A line under one of their lines lists under its row, with it: each line's task, from one walk of the plan.
+        var holders: [String: String] = [:]
+        func walk(_ lines: [Plan.Line], holder: String?) {
+            for line in lines {
+                if let holder { holders[line.id] = holder }
+                walk(line.children, holder: line.workspaceID.flatMap { unsorted.contains($0) ? $0 : nil } ?? holder)
+            }
         }
+        walk(plan.lines.filter { $0.kind != .feature }, holder: nil)
+        var linesUnder: [String: [PlanRow]] = [:]
         var rows: [PlanRow] = []
         // Where each feature's rows end: a field written in it goes there.
         var featureEnds: [String: Int] = [:]
         var feature: String?
         for entry in listing.entries {
-            if case .line(let line, false) = entry, let holder = holder(of: line) {
+            if case .line(let line, false) = entry, let holder = holders[line.id] {
                 linesUnder[holder, default: []] += entryRows(entry)
                 continue
             }
@@ -156,7 +161,7 @@ extension SidebarView {
 
     @objc private func moveToFeature(_ item: NSMenuItem) {
         guard let ids = item.representedObject as? [String], ids.count == 2 else { return }
-        guard onMovePlanItem?(.task(workspaceID: ids[0]), .under(ids[1]), plan?.line(ids[1])?.children.last?.id) == true else { return }
+        guard onMovePlanItem?(.task(workspaceID: ids[0]), .under(ids[1]), .last) == true else { return }
         featureFold = FeatureFold(open: ids[1], onScreen: onScreenTaskID)
         renderNow()
     }

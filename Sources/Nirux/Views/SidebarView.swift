@@ -207,8 +207,8 @@ final class SidebarView: NSView {
     var onStartTaskFromLine: ((String) -> Void)?
     /// Delete, on a line's right-click menu.
     var onDeletePlanLine: ((String) -> Void)?
-    /// A line, or a task's row, dropped in another place of the plan: right after the line given there, or first.
-    var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, String?) -> Bool)?
+    /// A line, or a task's row, moved to another place of the plan, in the slot given there.
+    var onMovePlanItem: ((SidebarPlanDrag.Item, Plan.Place, SidebarPlanSlot) -> Bool)?
     /// A task's row dropped among the tasks in no feature: it leaves its feature.
     var onTaskLeavesFeature: ((String) -> Bool)?
     /// The feature the user opened (nil: they folded it) while `onScreen` was the task on screen; another task on

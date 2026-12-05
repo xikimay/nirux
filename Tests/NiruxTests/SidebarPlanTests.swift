@@ -510,8 +510,8 @@ final class SidebarPlanTests: XCTestCase {
         sidebar.layoutSubtreeIfNeeded()
         sidebar.rowPressHolds = { _ in true }
         var moves: [String] = []
-        sidebar.onMovePlanItem = { item, place, after in
-            moves.append("\(item) \(place) \(after ?? "first")")
+        sidebar.onMovePlanItem = { item, place, slot in
+            moves.append("\(item) \(place) \(slot)")
             return true
         }
         var reordered: [[Int]] = []
@@ -552,15 +552,15 @@ final class SidebarPlanTests: XCTestCase {
         // Into a folded feature: one place, its end, and it opens to show the line.
         XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
         let intoFolded = drops(.line("t1")).filter { $0.place == .feature("f1") }
-        XCTAssertEqual(intoFolded.map(\.after), [plan.line("f1")?.children.last?.id])
+        XCTAssertEqual(intoFolded.map(\.slot), [.last])
         try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: try XCTUnwrap(intoFolded.first).y)
-        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
+        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") last"])
         XCTAssertFalse(sidebar.foldedFeatures.contains("f1"), "opened")
         moves = []
 
         let afterRenders = try XCTUnwrap(drops(.line("t1")).first { $0.after == "l1" })
         try drag({ if case .planLine("t1") = $0 { true } else { false } }, to: afterRenders.y)
-        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") l1"])
+        XCTAssertEqual(moves, ["line(\"t1\") under(\"f1\") after(\"l1\")"])
         XCTAssertNil(sidebar.planDrag)
 
         let first = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first { $0.place == .feature("f1") })
@@ -568,7 +568,7 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") under(\"f1\") first")
         let afterExport = try XCTUnwrap(drops(.task(workspaceID: "checkout")).first { $0.place == .feature("f1") && $0.after == "s1" })
         try drag({ if case .workspace(1) = $0 { true } else { false } }, to: afterExport.y)
-        XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") under(\"f1\") s1", "after a line of the feature")
+        XCTAssertEqual(moves.last, "task(workspaceID: \"checkout\") under(\"f1\") after(\"s1\")", "after a line of the feature")
         try drag({ if case .workspace(1) = $0 { true } else { false } }, to: nil)
         XCTAssertEqual(clicked, [1], "a press that doesn't drag clicks the task")
         let checkout = try XCTUnwrap(sidebar.hitAreas.first { if case .workspace(1) = $0.region { true } else { false } }).frame
@@ -589,7 +589,7 @@ final class SidebarPlanTests: XCTestCase {
         // A feature drags among the plan's own lines; pressed without a drag, it folds.
         let afterReply = try XCTUnwrap(drops(.line("f1")).first { $0.after == "t1" })
         try drag({ if case .featureFold("f1") = $0 { true } else { false } }, to: afterReply.y)
-        XCTAssertEqual(moves.last, "line(\"f1\") top t1")
+        XCTAssertEqual(moves.last, "line(\"f1\") top after(\"t1\")")
         XCTAssertFalse(sidebar.foldedFeatures.contains("f1"))
         try drag({ if case .featureFold("f1") = $0 { true } else { false } }, to: nil)
         XCTAssertTrue(sidebar.foldedFeatures.contains("f1"))
@@ -601,10 +601,10 @@ final class SidebarPlanTests: XCTestCase {
         try ordered.add(.init(id: "step", kind: .step, title: "Check the cover", by: .lead, at: 1), to: .under("l3"))
         sidebar.plan = ordered
         sidebar.renderNow()
-        sidebar.onMovePlanItem = { [weak sidebar] item, place, after in
+        sidebar.onMovePlanItem = { [weak sidebar] item, place, slot in
             guard case .line(let id) = item else { return false }
             do {
-                try ordered.move(id, to: place, after: after, by: .user, at: 2)
+                try ordered.move(id, to: place, in: slot, by: .user, at: 2)
                 sidebar?.plan = ordered
                 return true
             } catch {
@@ -866,6 +866,28 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertNotNil(sidebar.turnEndNotedAt["checkout"], "in view")
     }
 
+    /// A planned session outside any feature, once started, lists its task with the tasks in no feature: no planned row
+    /// stays in the plan.
+    func testAStartedSessionOutsideAnyFeatureListsFirst() throws {
+        var plan = try plan()
+        try plan.add(Plan.Line(id: "p9", kind: .session, title: "Ship the fix", by: .lead, at: 1), to: .top)
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
+        sidebar.isExpanded = true
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        let planned = { sidebar.builtPlanRows.contains { if case .plan(.planned(let line, _, _)) = $0.row { line.id == "p9" } else { false } } }
+        let first = { sidebar.builtTaskRows.contains { if case .workspace(let info) = $0.row { info.id == "last" } else { false } } }
+        XCTAssertTrue(planned())
+        XCTAssertTrue(first(), "not in the plan yet")
+
+        try plan.link("p9", toWorkspace: "last", by: .user)
+        sidebar.plan = plan
+        sidebar.update(profiles: [], workspaces: rows)
+        XCTAssertFalse(planned(), "no planned row left")
+        XCTAssertTrue(first(), "with the tasks in no feature")
+        XCTAssertFalse(sidebar.inFeatureIDs.contains("last"))
+    }
+
     /// A task the plan holds outside any feature lists with the tasks in no feature, in their order, the lines under its
     /// line under its row; on screen, its card offers Move to…, a menu of the features that puts it at the end of the one
     /// picked, and opens it.
@@ -878,9 +900,9 @@ final class SidebarPlanTests: XCTestCase {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 300, height: 900))
         sidebar.isExpanded = true
         sidebar.plan = plan
-        var moves: [(item: SidebarPlanDrag.Item, place: Plan.Place, after: String?)] = []
-        sidebar.onMovePlanItem = { item, place, after in
-            moves.append((item, place, after))
+        var moves: [(item: SidebarPlanDrag.Item, place: Plan.Place, slot: SidebarPlanSlot)] = []
+        sidebar.onMovePlanItem = { item, place, slot in
+            moves.append((item, place, slot))
             return true
         }
         sidebar.update(profiles: [], workspaces: rows)
@@ -909,12 +931,15 @@ final class SidebarPlanTests: XCTestCase {
         XCTAssertEqual(moves.count, 1)
         XCTAssertEqual(moves.first?.item, .task(workspaceID: "last"))
         XCTAssertEqual(moves.first?.place, .under("f1"))
-        XCTAssertEqual(moves.first?.after, plan.line("f1")?.children.last?.id, "at its end")
+        XCTAssertEqual(moves.first?.slot, .last, "at its end, as the plan stands (SidebarPanelFlowTests)")
         XCTAssertEqual(sidebar.openFeatureID, "f1", "and it opens")
 
         sidebar.plan = Plan()
         sidebar.update(profiles: [], workspaces: onScreen)
         XCTAssertFalse(spoken().contains(offer), "no feature to go in")
+        sidebar.plan = nil
+        sidebar.update(profiles: [], workspaces: onScreen)
+        XCTAssertFalse(spoken().contains(offer), "the day plan off")
     }
 
     func testAFeatureListsItsTasksAndLinesAndFolds() throws {

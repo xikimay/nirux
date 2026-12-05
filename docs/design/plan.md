@@ -20,7 +20,8 @@ sidebar that exists today.
   feature is one line with a small progress ring.
 - **Four kinds of lines in a feature**, or outside any: a to-do for the user, a
   line of the Lead's own work, a planned session (its pale "Planned · Start"
-  row lights up in place when it starts), a running session.
+  row lights up in place when it starts in a feature; outside any, its task
+  lists first, with the tasks in no feature), a running session.
 - **Steps** under a line, for its agent or for the user. A step for the user
   stops the agent: the row turns amber. A step that grows becomes a sub-task,
   in its place.
@@ -99,8 +100,9 @@ card offers "In no feature · Move to…": a menu of the features, the one picke
 taking it at its end and opening. Then the plan in its own order: each feature
 (a fold row, then its tasks' rows, nested as sub-tasks are, its to-dos, its Lead
 lines ("Lead") and its planned sessions), and outside any feature the to-dos and
-planned sessions, each in its line's place: a planned session lights up where it
-was planned, and a line under another lists after it. The Lead's lines outside any feature sit under its row,
+planned sessions, each in its line's place, a line under another after it. A
+planned session that starts lights up where it was planned in a feature; outside
+any, its task lists with the tasks in no feature. The Lead's lines outside any feature sit under its row,
 indented, or keep their place in the plan while the space has no Lead; kept
 agents' rows sit under the Lead's, above the list. A task with a line leaves its
 own place. The switch's tools reach an agent at its next start.
@@ -138,7 +140,8 @@ unchecks it; a click on the user's step in a task's list checks it.
 A right-click on a to-do, a Lead line or a step offers Make It a Task…: the
 New sheet with its title, detail and open steps, as a planned session's Start
 opens it, and the task started there takes the line's place with its steps
-(a to-do's become its agent's). A checked line takes no task. Delete, there
+(a to-do's become its agent's): its row shows there in a feature, else with the
+tasks in no feature. A checked line takes no task. Delete, there
 and on a planned session or a feature, takes the line with what is under it;
 when that is more than the line (lines under it, the Lead's proposals there,
 sessions waiting for it), it asks first and names them. A task under it keeps
@@ -182,8 +185,9 @@ yet.
 A planned session is a pale line with a dashed ring, its title and Start; while
 the line it waits for is unchecked, its tooltip and VoiceOver say "After “…”". Start opens the
 New sheet with its title, detail and open steps; the task started there takes the line's
-place, so the row lights up where it was (a task that opens in another space
-leaves it planned). The Lead does the same with `start_task`'s `plan_line`;
+place, so in a feature the row lights up where it was, and outside any it lists
+with the tasks in no feature (a task that opens in another space leaves it
+planned). The Lead does the same with `start_task`'s `plan_line`;
 with `after`, the waiting task's row ("Waits for #418 to merge") takes the
 place at once. Checking the line a planned session waits for (or adding one
 after a checked line) starts it as `start_task` would, for the space's Lead,

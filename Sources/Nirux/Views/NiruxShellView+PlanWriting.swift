@@ -41,10 +41,10 @@ extension NiruxShellView {
         return result
     }
 
-    /// The user drags a line, or a task's row, to another place of the plan: right after `after` there, or first. A
-    /// task with no line gets one there. Whether it moved; refused, it says why.
+    /// The user moves a line, or a task's row, to another place of the plan, in `slot` as the plan stands then. A task
+    /// with no line gets one there. Whether it moved; refused, it says why.
     @discardableResult
-    func movePlanItem(_ item: SidebarPlanDrag.Item, to place: Plan.Place, after: String?, inSpace spaceID: String) -> Bool {
+    func movePlanItem(_ item: SidebarPlanDrag.Item, to place: Plan.Place, at slot: SidebarPlanSlot, inSpace spaceID: String) -> Bool {
         guard let store = planStore(ofSpace: spaceID) else {
             showTransientHint(Self.dayPlanIsOff)
             return false
@@ -65,7 +65,7 @@ extension NiruxShellView {
                         try plan.add(Plan.Line(id: id, kind: .session, title: task.title, by: .user, at: now, workspaceID: workspaceID), to: place)
                     }
                 }
-                try plan.move(id, to: place, after: after, by: .user, at: now)
+                try plan.move(id, to: place, in: slot, by: .user, at: now)
             }
             return true
         } catch {
@@ -94,22 +94,6 @@ extension NiruxShellView {
         } catch {
             showTransientHint(String(describing: error))
             return false
-        }
-    }
-
-    /// A task started while a feature's task was on screen goes at the feature's end; the user hears when it can't.
-    func fileTask(_ workspaceID: String, inFeature featureID: String, title: String, inSpace spaceID: String) {
-        guard let store = planStore(ofSpace: spaceID) else { return }
-        do {
-            try updatePlanShown(store, inSpace: spaceID) { plan in
-                let id = plan.freshID(Self.newPlanID)
-                try plan.add(
-                    Plan.Line(id: id, kind: .session, title: title, by: .user, at: Date().timeIntervalSince1970, workspaceID: workspaceID),
-                    to: .under(featureID)
-                )
-            }
-        } catch {
-            showTransientHint("“\(title)” started, but it didn't go in its feature: \(error)")
         }
     }
 

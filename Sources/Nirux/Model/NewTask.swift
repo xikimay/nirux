@@ -90,6 +90,19 @@ enum NewTask {
         var newRepository: NewRepository?
         var opensInFront: Bool { !startedByLead && !startedByTaskAgent }
 
+        /// The request opened in `spaceID`: a plan line, a feature and a Lead are their space's, so one opened
+        /// elsewhere stays planned, goes in no feature, and reports to no one.
+        func placed(inSpace spaceID: String) -> Self {
+            var placed = self
+            placed.projectID = spaceID
+            if spaceID != projectID {
+                placed.planLine = nil
+                placed.planFeature = nil
+                placed.reportsTo = nil
+            }
+            return placed
+        }
+
         /// What the task's row shows; nil for a blank description and no
         /// title.
         var workspaceTitle: String? { title ?? NewTask.workspaceTitle(description: description) }
