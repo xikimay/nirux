@@ -15,6 +15,7 @@ extension SidebarView {
         }
         defer { taskPreview.refresh() }
         lastLayoutSize = bounds.size
+        isRebuildAsked = false
         rebuildSkippedDuringDrag = false
         // Before the rows go: what the list hangs by.
         let anchor = scrollAnchor()

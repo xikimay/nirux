@@ -243,7 +243,10 @@ final class SidebarView: NSView {
     /// its hit area carries: `lastInfos` is already the next build's when
     /// a rebuild reads where the list was (`scrollAnchor`).
     var builtRowIDs: [Int: String] = [:]
+    /// The size the rows were last built for, and a rebuild asked of the
+    /// next layout pass whatever the size: idle passes build nothing.
     var lastLayoutSize: NSSize?
+    var isRebuildAsked = false
 
     /// First-launch checklist, shown below the workspaces while set; nil
     /// hides it. Owned by NiruxShellView.
@@ -442,7 +445,7 @@ final class SidebarView: NSView {
             contentScrollView.frame = bounds
             isTilingScrollView = false
         }
-        guard bounds.size != lastLayoutSize else { return }
+        guard isRebuildAsked || bounds.size != lastLayoutSize else { return }
         rebuildContent()
     }
 
@@ -469,6 +472,7 @@ final class SidebarView: NSView {
     @objc private func clipResized() {
         guard !isTilingScrollView, contentScrollView.frame.size == bounds.size,
               contentScrollView.contentSize.width != listWidth else { return }
+        isRebuildAsked = true
         needsLayout = true
     }
 
