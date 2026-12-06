@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct ProcessInstance: Codable, Hashable {
     let pid: pid_t
@@ -38,6 +39,7 @@ final class ProcessSnapshot {
     private var commMap: [pid_t: String] = [:]
     private var instanceMap: [pid_t: ProcessInstance] = [:]
     private var capturedArguments: [pid_t: [String]]?
+    private let cachedArguments = OSAllocatedUnfairLock(initialState: [pid_t: (maxArgs: Int, args: [String])]())
 
     init() {
         PollingDiagnostics.recordProcessTableScan()
@@ -45,6 +47,12 @@ final class ProcessSnapshot {
             var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
             return sysctl(&mib, 4, buffer, &size, nil, 0) == 0 ? 0 : errno
         }
+        let n = procs.count
+        childrenMap.reserveCapacity(n / 4)
+        processGroupMap.reserveCapacity(n / 2)
+        terminalForegroundProcessGroupMap.reserveCapacity(n)
+        commMap.reserveCapacity(n)
+        instanceMap.reserveCapacity(n)
         // A zombie isn't running: until its parent reads its exit, it would
         // stay in front of its terminal.
         for i in procs.indices where Int32(procs[i].kp_proc.p_stat) != SZOMB {
@@ -113,15 +121,22 @@ final class ProcessSnapshot {
         instanceMap[entry.pid] = ProcessInstance(pid: entry.pid, startedAt: entry.startedAt)
     }
 
+    private func resolvedArguments(of pid: pid_t, maxArgs: Int) -> [String] {
+        if let capturedArguments {
+            return capturedArguments[pid] ?? []
+        }
+        if let hit = cachedArguments.withLock({ $0[pid] }), hit.maxArgs >= maxArgs {
+            return hit.args.count > maxArgs ? Array(hit.args.prefix(maxArgs)) : hit.args
+        }
+        let fetched = Self.arguments(of: pid, maxArgs: maxArgs)
+        cachedArguments.withLock { $0[pid] = (maxArgs, fetched) }
+        return fetched
+    }
+
     func foregroundProcess(shellPID: pid_t) -> ForegroundProcess? {
         let pid = foregroundPID(shellPID: shellPID)
         guard let instance = instanceMap[pid] else { return nil }
-        let arguments: [String]
-        if let capturedArguments {
-            arguments = capturedArguments[pid] ?? []
-        } else {
-            arguments = Self.arguments(of: pid, maxArgs: 32)
-        }
+        let arguments = resolvedArguments(of: pid, maxArgs: 32)
         guard let name = Self.execName(from: arguments) ?? commMap[pid] else { return nil }
         return ForegroundProcess(instance: instance, name: name, arguments: arguments)
     }
@@ -187,14 +202,7 @@ final class ProcessSnapshot {
             let pid = pending[next]
             next += 1
             guard visited.insert(pid).inserted else { continue }
-            let arguments: [String]
-            if let capturedArguments {
-                arguments = capturedArguments[pid] ?? []
-            } else {
-                // Room for runtime flags before the script (`node
-                // --no-warnings=… --max-old-space-size=… …/gemini`).
-                arguments = Self.arguments(of: pid, maxArgs: 8)
-            }
+            let arguments = resolvedArguments(of: pid, maxArgs: 8)
             if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
@@ -220,9 +228,11 @@ final class ProcessSnapshot {
             let pid = pending[next]
             next += 1
             guard visited.insert(pid).inserted else { continue }
-            let arguments = capturedArguments.map { $0[pid] ?? [] } ?? Self.arguments(of: pid, maxArgs: 32)
-            if !skipped.contains(pid), let name = Self.execName(from: arguments) ?? commMap[pid], names.contains(name) {
-                found.append(arguments)
+            if !skipped.contains(pid) {
+                let arguments = resolvedArguments(of: pid, maxArgs: 32)
+                if let name = Self.execName(from: arguments) ?? commMap[pid], names.contains(name) {
+                    found.append(arguments)
+                }
             }
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
