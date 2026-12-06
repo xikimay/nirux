@@ -22,14 +22,14 @@ enum WorkspaceFileScanner {
     static let maxFiles = 5000
     static let maxDepth = 8
 
-    /// Returns relative paths (POSIX-style) under `cwd`, sorted by name.
-    static func scan(cwd: String) -> [String] {
+    /// Returns relative paths (POSIX-style) under `cwd`, at most `maxFiles`,
+    /// in Finder's order.
+    static func scan(cwd: String, locale: Locale = .current) -> [String] {
         var results: [String] = []
         results.reserveCapacity(512)
         let cleanRoot = cwd.hasSuffix("/") && cwd.count > 1 ? String(cwd.dropLast()) : cwd
         scanRecursive(absDir: cleanRoot, relativePrefix: "", depth: 0, results: &results)
-        results.sort(by: comparePaths)
-        return results
+        return sorted(results, locale: locale)
     }
 
     private static func scanRecursive(
@@ -39,60 +39,60 @@ enum WorkspaceFileScanner {
         results: inout [String]
     ) {
         guard depth <= maxDepth, results.count < maxFiles else { return }
-        guard let dir = opendir(absDir) else { return }
-        defer { closedir(dir) }
-
-        while let raw = readdir(dir) {
-            let d = raw.pointee
-            let len = Int(d.d_namlen)
-            guard len > 0 else { continue }
-            let dType = d.d_type
-            let entryOpt: (name: String, isDot: Bool)? = withUnsafePointer(to: d.d_name) { ptr in
-                ptr.withMemoryRebound(to: UInt8.self, capacity: len) { bytes in
-                    let first = bytes[0]
-                    if first == 0x2E {
-                        if len == 1 || (len == 2 && bytes[1] == 0x2E) { return nil }
-                        if dType == UInt8(DT_DIR) { return nil }
-                    }
-                    let name = String(decoding: UnsafeBufferPointer(start: bytes, count: len), as: UTF8.self)
-                    return (name, first == 0x2E)
-                }
-            }
-            guard let (entry, isDot) = entryOpt else { continue }
-            if skipFiles.contains(entry) { continue }
-
+        DirectoryEntries.forEach(in: absDir) { entry, type in
+            if skipFiles.contains(entry) { return true }
             let isDir: Bool
-            if dType == UInt8(DT_DIR) {
+            if type == UInt8(DT_DIR) {
                 isDir = true
-            } else if dType == UInt8(DT_REG) {
+            } else if type == UInt8(DT_REG) {
                 isDir = false
             } else {
                 var info = stat()
-                let absPath = absDir + "/" + entry
-                guard stat(absPath, &info) == 0 else { continue }
+                guard stat(absDir + "/" + entry, &info) == 0 else { return true }
                 isDir = (info.st_mode & S_IFMT) == S_IFDIR
             }
-
             if isDir {
-                if isDot || skipDirs.contains(entry) { continue }
-                let absSub = absDir + "/" + entry
-                let relSub = relativePrefix.isEmpty ? entry + "/" : relativePrefix + entry + "/"
-                scanRecursive(absDir: absSub, relativePrefix: relSub, depth: depth + 1, results: &results)
-                if results.count >= maxFiles { return }
+                if entry.hasPrefix(".") || skipDirs.contains(entry) { return true }
+                scanRecursive(absDir: absDir + "/" + entry, relativePrefix: relativePrefix + entry + "/", depth: depth + 1, results: &results)
             } else {
-                results.append(relativePrefix.isEmpty ? entry : relativePrefix + entry)
-                if results.count >= maxFiles { return }
+                results.append(relativePrefix + entry)
             }
+            return results.count < maxFiles
         }
     }
 
-    /// Natural case-insensitive ASCII comparison matching Finder/localizedStandardCompare
-    /// for printable ASCII paths; falls back to localizedStandardCompare for any other byte
-    /// (a control character, which it ignores, or one beyond ASCII).
-    private static func comparePaths(_ lhs: String, _ rhs: String) -> Bool {
+    /// Languages whose order of printable ASCII names (`printableASCIIOrder`)
+    /// was checked against Foundation's (FuzzyMatchTests).
+    static let byteOrderLanguages: Set<String> = [
+        "en", "fr", "de", "es", "it", "pt", "nl", "sv", "fi", "pl", "ru", "uk", "el", "ja", "zh", "ko"
+    ]
+
+    /// Finder's order (`localizedStandardCompare`'s) for `locale`. In a
+    /// language checked against Foundation, printable ASCII names compare
+    /// byte by byte; any other name, language or chosen collation sorts
+    /// through Foundation.
+    static func sorted(_ paths: [String], locale: Locale) -> [String] {
+        let byBytes = locale.collation == .standard
+            && locale.language.languageCode.map { byteOrderLanguages.contains($0.identifier) } == true
+        return paths.sorted { lhs, rhs in
+            let order = (byBytes ? printableASCIIOrder(lhs, rhs) : nil) ?? finderOrder(lhs, rhs, locale: locale)
+            return order == .orderedAscending
+        }
+    }
+
+    /// `localizedStandardCompare` in any locale.
+    static func finderOrder(_ lhs: String, _ rhs: String, locale: Locale) -> ComparisonResult {
+        lhs.compare(rhs, options: [.caseInsensitive, .numeric, .widthInsensitive, .forcedOrdering], locale: locale)
+    }
+
+    /// Finder's order of two printable ASCII names: digits as numbers,
+    /// letters in either case, a case or a leading zero deciding last. Nil
+    /// for any other byte (a control character, which Finder ignores, or
+    /// one beyond ASCII) and for a run of more than 18 digits.
+    static func printableASCIIOrder(_ lhs: String, _ rhs: String) -> ComparisonResult? {
         var a = lhs
         var b = rhs
-        let asciiOrder: ComparisonResult? = a.withUTF8 { ab in
+        return a.withUTF8 { ab in
             b.withUTF8 { bb in
                 let isPrintable = { (byte: UInt8) in byte >= 0x20 && byte < 0x7F }
                 guard ab.allSatisfy(isPrintable), bb.allSatisfy(isPrintable) else { return nil }
@@ -115,6 +115,8 @@ enum WorkspaceFileScanner {
                         let bSig = j
                         while i < ac && ab[i] >= 0x30 && ab[i] <= 0x39 { i += 1 }
                         while j < bc && bb[j] >= 0x30 && bb[j] <= 0x39 { j += 1 }
+                        // Beyond 18 digits Foundation's number no longer holds the run.
+                        guard i - aStart <= 18, j - bStart <= 18 else { return nil }
                         let aLen = i - aSig
                         let bLen = j - bSig
                         if aLen != bLen { return aLen < bLen ? .orderedAscending : .orderedDescending }
@@ -146,8 +148,6 @@ enum WorkspaceFileScanner {
                 return firstCaseDiff ?? .orderedSame
             }
         }
-        if let asciiOrder { return asciiOrder == .orderedAscending }
-        return lhs.localizedStandardCompare(rhs) == .orderedAscending
     }
 
     /// Where localizedStandardCompare puts ASCII punctuation, in order;
