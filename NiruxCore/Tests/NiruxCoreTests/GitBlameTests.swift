@@ -30,6 +30,15 @@ struct GitBlameTests {
         ])
     }
 
+    @Test func malformedHeadersAreSkippedAndSourceTextKeepsUnicodeAndTabs() {
+        let hash = String(repeating: "d", count: 40)
+        let input = "bad header\n\tignored\n" + hash + "  1  42\nfilename Café.swift\n\t\t☕️ café\r\n" + hash + " x 43\n\tfin"
+        let lines = GitBlame.parse(porcelain: input)
+        #expect(lines.map(\.number) == [42, 43])
+        #expect(lines.map(\.text) == ["\t☕️ café", "fin"])
+        #expect(lines.map(\.path) == ["Café.swift", "Café.swift"])
+    }
+
     @Test func aSHA256RepositorysLinesAreRead() {
         let commit = String(repeating: "c", count: 64)
         let porcelain = ["\(commit) 1 1 1", "author-time 1795000000", "committer-time 1795000000", "filename a.swift", "\tlet a = 1", ""]
