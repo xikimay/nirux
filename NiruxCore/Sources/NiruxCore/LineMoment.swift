@@ -299,12 +299,10 @@ public struct LineMomentSearch: TranscriptLineParser {
     private static let wordKeys = [Data(#""type":"text""#.utf8), Data(#""type":"thinking""#.utf8)]
     private static let metadataKeys = [#""type":"custom-title""#, #""type":"ai-title""#, #""type":"pr-link""#].map { Data($0.utf8) }
 
-    private static let progressPrefix = Data(#"{"type":"progress","#.utf8)
-    private static let snapshotPrefix = Data(#"{"type":"file-history-snapshot","#.utf8)
 
     public mutating func consume(line: Data) {
         position += 1
-        if pending.isEmpty && (line.starts(with: Self.progressPrefix) || line.starts(with: Self.snapshotPrefix)) {
+        if pending.isEmpty && Self.isProgressOrSnapshot(line) {
             return
         }
         // Most lines are read no further than these keys.
@@ -369,10 +367,9 @@ public struct LineMomentSearch: TranscriptLineParser {
 
     private static let fractionalISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
-    private static func parseTimestamp(_ value: Any?) -> Date? {
+    static func parseTimestamp(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
-        if let secs = ISO8601Timestamp.parse(text) { return Date(timeIntervalSince1970: secs) }
-        return try? fractionalISO.parse(text)
+        return ISO8601Timestamp.date(text) ?? (try? fractionalISO.parse(text))
     }
 
     private mutating func read(reply object: [String: Any]) {

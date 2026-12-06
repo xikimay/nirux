@@ -52,6 +52,15 @@ extension Data {
 /// nil for any other form, which the callers read with it.
 public enum ISO8601Timestamp {
     public static func parse(_ text: String) -> TimeInterval? {
+        sinceReferenceDate(text).map { $0 + 978_307_200 }
+    }
+
+    /// The date as Date.ISO8601FormatStyle builds it: from the reference date.
+    public static func date(_ text: String) -> Date? {
+        sinceReferenceDate(text).map(Date.init(timeIntervalSinceReferenceDate:))
+    }
+
+    private static func sinceReferenceDate(_ text: String) -> TimeInterval? {
         var copy = text
         return copy.withUTF8 { buf -> TimeInterval? in
             let n = buf.count
@@ -76,9 +85,8 @@ public enum ISO8601Timestamp {
                 }
             }
             let seconds = daysFromCivil(year: year, month: month, day: day) * 86_400 + Int64(hour * 3600 + minute * 60 + second)
-            // Through Date's reference date, as Date.ISO8601FormatStyle adds the fraction.
-            let sinceReference = Double(seconds - 978_307_200) + Double(fraction) / Double(scale)
-            return sinceReference + 978_307_200
+            // As Date.ISO8601FormatStyle adds the fraction.
+            return Double(seconds - 978_307_200) + Double(fraction) / Double(scale)
         }
     }
 
