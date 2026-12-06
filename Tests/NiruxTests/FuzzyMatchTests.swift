@@ -38,4 +38,14 @@ final class FuzzyMatchTests: XCTestCase {
         let long = FuzzyMatch.score(query: "open", candidate: "Open Something Quite Long Indeed")!
         XCTAssertGreaterThan(short, long)
     }
+
+    /// The file picker lists a folder in Finder's order, punctuation included.
+    func testTheFileListIsInFindersOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-scan-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: root + "/a", withIntermediateDirectories: true)
+        let names = ["a_b", "a-b", "a.b", "a b", "a(b", "A-c", "a~b", "a$b", "file10", "file9", "File8", "a/b", "G", "g\u{0F}"]
+        for name in names { FileManager.default.createFile(atPath: root + "/" + name, contents: Data()) }
+        XCTAssertEqual(WorkspaceFileScanner.scan(cwd: root), names.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+    }
 }
