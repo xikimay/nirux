@@ -69,10 +69,10 @@ enum WorkspaceFileScanner {
 
     /// Finder's order (`localizedStandardCompare`'s) for `locale`. In a
     /// language checked against Foundation, printable ASCII names compare
-    /// byte by byte; any other name, language or chosen collation sorts
-    /// through Foundation.
+    /// byte by byte; any other name, language, variant (POSIX orders by code
+    /// point) or chosen collation sorts through Foundation.
     static func sorted(_ paths: [String], locale: Locale) -> [String] {
-        let byBytes = locale.collation == .standard
+        let byBytes = locale.collation == .standard && locale.variant == nil
             && locale.language.languageCode.map { byteOrderLanguages.contains($0.identifier) } == true
         return paths.sorted { lhs, rhs in
             let order = (byBytes ? printableASCIIOrder(lhs, rhs) : nil) ?? finderOrder(lhs, rhs, locale: locale)

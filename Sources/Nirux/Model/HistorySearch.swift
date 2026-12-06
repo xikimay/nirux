@@ -134,14 +134,7 @@ enum HistorySearch {
                 lineNumber += 1
                 guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
                 if titles.read(bytes) { return }
-                let allMatched: Bool
-                if Folding.isPureASCII(bytes) {
-                    allMatched = patterns.allSatisfy { TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
-                } else {
-                    Folding.fold(bytes, into: &folded)
-                    allMatched = patterns.allSatisfy { Folding.contains(folded, $0) }
-                }
-                guard allMatched,
+                guard mayHold(bytes, patterns, folded: &folded),
                       !TranscriptSearch.isToolResult(bytes),
                       let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object),
                       query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true,
@@ -336,6 +329,19 @@ extension HistorySearch {
 }
 
 // MARK: - Folding
+
+extension HistorySearch {
+    /// Whether `bytes` may hold each pattern (a folded term): a line of ASCII
+    /// as it is, any other folded first, into `folded`. An empty pattern, a
+    /// term that folds away, holds nothing back.
+    static func mayHold(_ bytes: UnsafeRawBufferPointer, _ patterns: [[UInt8]], folded: inout [UInt8]) -> Bool {
+        if Folding.isPureASCII(bytes) {
+            return patterns.allSatisfy { $0.isEmpty || TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
+        }
+        Folding.fold(bytes, into: &folded)
+        return patterns.allSatisfy { Folding.contains(folded, $0) }
+    }
+}
 
 extension HistorySearch {
     /// Case and accents folded byte by byte over UTF-8, so that a line's

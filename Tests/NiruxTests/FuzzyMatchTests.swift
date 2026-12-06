@@ -74,7 +74,8 @@ final class FuzzyMatchTests: XCTestCase {
         names.formUnion(["x18446744073709551616", "x1", "x9223372036854775808", "a01", "A1", "a1", "A01", "G", "g", "file9", "File10"])
         let corpus = Array(names)
         for language in Array(WorkspaceFileScanner.byteOrderLanguages) + [
-            "en_US@rg=frzzzz", "tr", "da", "nb", "cs", "sk", "hu", "et", "lt", "lv", "hr", "es@collation=traditional"
+            "en_US@rg=frzzzz", "en_US_POSIX", "zh-Hant", "tr", "da", "nb", "cs", "sk", "hu", "et", "lt", "lv", "hr", "cy", "az", "sq",
+            "es@collation=traditional"
         ] {
             let locale = Locale(identifier: language)
             let byFoundation = corpus.sorted { WorkspaceFileScanner.finderOrder($0, $1, locale: locale) == .orderedAscending }
