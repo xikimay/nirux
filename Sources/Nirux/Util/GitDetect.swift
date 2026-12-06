@@ -105,7 +105,7 @@ enum GitDetect {
     /// What moves the repository, its configs or its refs away from where
     /// the reader looks: with any of them set, git reads the checkout.
     private static let movingVariables = [
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM",
         "GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
         "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"
     ]
@@ -412,12 +412,11 @@ enum GitDetect {
         startFolderPath: String?,
         timeout: TimeInterval
     ) -> GitContextDetectionResult? {
-        guard let foundRoot = findGitRoot(containing: workingDirectory) else {
-            return .notRepository
-        }
-        let remainder = workingDirectory.dropFirst(foundRoot.count)
-        if remainder == "/.git" || remainder.hasPrefix("/.git/") {
-            return nil
+        let foundRoot: String
+        switch workTree(of: workingDirectory) {
+        case .root(let root): foundRoot = root
+        case .noRepository: return .notRepository
+        case .leftToGit: return nil
         }
         // The root as the git path gives it: links resolved, then standardized (/var, not /private/var).
         let layout = GitRepositoryLayout.resolve(worktreeRoot: foundRoot)
@@ -429,7 +428,7 @@ enum GitDetect {
 
         guard let status = BoundedProcess.run(
             executableURL: URL(fileURLWithPath: "/usr/bin/git"),
-            arguments: ["status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=normal"],
+            arguments: ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=normal"],
             currentDirectoryURL: URL(fileURLWithPath: workingDirectory),
             environment: readOnlyEnvironment,
             timeout: timeout
@@ -528,8 +527,9 @@ enum GitDetect {
                         let valueLen = len - 14
                         if valueLen == 10, memcmp(rec + 14, "(detached)", 10) == 0 {
                             branch = "HEAD"
-                        } else if valueLen > 0 {
-                            branch = String(decoding: UnsafeBufferPointer(start: rec + 14, count: valueLen), as: UTF8.self)
+                        } else {
+                            // A name that isn't UTF-8 stays nil: git's own read fails on it.
+                            branch = String(bytes: UnsafeBufferPointer(start: rec + 14, count: valueLen), encoding: .utf8)
                         }
                     }
                     continue
@@ -581,7 +581,8 @@ enum GitDetect {
                 if sawHead, branch != nil { break }
             }
         }
-        guard sawHead, let branch, !branch.isEmpty else { return nil }
+        // "(null)": HEAD names a ref outside refs/heads (a tag, a remote branch), which git shortens.
+        guard sawHead, let branch, !branch.isEmpty, branch != "(null)" else { return nil }
         return PorcelainV2Summary(branch: branch, head: head, isDirty: isDirty, hasTrackedDiff: hasTrackedDiff)
     }
 
@@ -597,9 +598,11 @@ enum GitDetect {
         }
         let packedPath = commonDirectory + "/packed-refs"
         guard lstat(packedPath, &info) == 0 else { return false }
-        guard let packed = ProjectMemory.readText(packedPath, limit: 8 << 20) else { return true }
-        let lines = packed.hasSuffix("\n") ? packed : packed + "\n"
-        return names.dropFirst().contains { lines.contains(" " + $0 + "\n") }
+        // Larger than this, git searches it.
+        let limit = 8 << 20
+        guard var packed = ProjectMemory.readData(packedPath, limit: limit + 1), packed.count <= limit else { return true }
+        if packed.last != 0x0A { packed.append(0x0A) }
+        return names.dropFirst().contains { packed.range(of: Data((" " + $0 + "\n").utf8)) != nil }
     }
 
     private static func indexAfterSpaces(_ ptr: UnsafePointer<UInt8>, length: Int, count target: Int) -> Int? {
@@ -615,18 +618,52 @@ enum GitDetect {
         return nil
     }
 
-    private static func findGitRoot(containing directory: String) -> String? {
-        var current = directory
+    private enum WorkTreeSearch {
+        case root(String)
+        case noRepository
+        case leftToGit
+    }
+
+    /// The folder git takes for `directory`'s work tree: git walks up the
+    /// real path, stops at a mount point, takes a `.git` file as it is and
+    /// a `.git` folder only when it holds a repository. Left to git where
+    /// it may decide otherwise: a `.git` folder that doesn't look whole, a
+    /// folder that is a git directory itself, a mount point.
+    private static func workTree(of directory: String) -> WorkTreeSearch {
+        guard var current = directory.realPath else { return .leftToGit }
+        var device: dev_t?
+        var info = stat()
         while true {
-            var info = stat()
-            let dotGit = current == "/" ? "/.git" : current + "/.git"
-            if lstat(dotGit, &info) == 0 {
-                return current
+            guard lstat(current, &info) == 0, device == nil || device == info.st_dev else { return .leftToGit }
+            device = info.st_dev
+            let folder = current == "/" ? "" : current
+            // Through a link; one that leads nowhere is skipped, as git does.
+            if stat(folder + "/.git", &info) == 0 {
+                switch info.st_mode & S_IFMT {
+                case S_IFREG: return .root(current)
+                case S_IFDIR where holdsRepository(folder + "/.git"): return .root(current)
+                default: return .leftToGit
+                }
             }
-            if current == "/" { return nil }
-            guard let slash = current.lastIndex(of: "/") else { return nil }
+            if lstat(folder + "/HEAD", &info) == 0 { return .leftToGit }
+            guard current != "/", let slash = current.lastIndex(of: "/") else { return .noRepository }
             current = slash == current.startIndex ? "/" : String(current[..<slash])
         }
+    }
+
+    /// What git checks before taking a folder for a repository: a HEAD
+    /// naming a branch or a commit, objects and refs. A common directory
+    /// named elsewhere is left to git.
+    private static func holdsRepository(_ folder: String) -> Bool {
+        var info = stat()
+        guard access(folder + "/objects", X_OK) == 0, access(folder + "/refs", X_OK) == 0,
+              lstat(folder + "/commondir", &info) != 0,
+              lstat(folder + "/HEAD", &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              let head = ProjectMemory.readData(folder + "/HEAD", limit: 255)
+        else { return false }
+        let commit = head.prefix(40)
+        return head.starts(with: Data("ref: refs/".utf8))
+            || commit.count == 40 && commit.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x46).contains($0) || (0x61...0x66).contains($0) }
     }
 
     private struct ParsedRepoConfig: Sendable {
@@ -808,146 +845,210 @@ enum GitDetect {
     private static func parseGitConfig(atPath path: String, stamp: FileStamp?) -> ParsedRepoConfig {
         var result = ParsedRepoConfig()
         guard stamp != nil else { return result }
-        guard let text = ProjectMemory.readText(path, limit: 512 * 1024) else {
+        let limit = 512 * 1024
+        guard let data = ProjectMemory.readData(path, limit: limit + 1), data.count <= limit,
+              let entries = configEntries(data)
+        else {
             result.requiresGitFallback = true
             result.layoutNeedsGit = true
+            result.includesFiles = true
             return result
         }
-        // Wherever the parse below stops.
-        result.includesFiles = text.range(of: "[include", options: .caseInsensitive) != nil
-        var section = ""
-        var subsection: String?
-        for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix(";") { continue }
-            if trimmed.hasSuffix("\\") {
+        /// A key alone is true; a value other than these may be.
+        func isFalse(_ value: [UInt8]?) -> Bool {
+            value.map { ["false", "no", "off", "0", ""].contains(String(decoding: $0, as: UTF8.self).lowercased()) } ?? false
+        }
+        for entry in entries {
+            let value = entry.value.flatMap { String(bytes: $0, encoding: .utf8) }
+            // A name that isn't UTF-8 is never looked up.
+            let name = entry.subsection.flatMap { String(bytes: $0, encoding: .utf8) }
+            switch (entry.section, entry.subsection == nil, entry.key) {
+            case ("include", _, _), ("includeif", _, _):
+                result.includesFiles = true
                 result.requiresGitFallback = true
-                return result
-            }
-            if trimmed.hasPrefix("[") {
-                guard let close = trimmed.lastIndex(of: "]") else {
-                    result.requiresGitFallback = true
-                    return result
-                }
-                let header = trimmed[trimmed.index(after: trimmed.startIndex)..<close]
-                if let quoteStart = header.firstIndex(of: "\"") {
-                    section = header[..<quoteStart].trimmingCharacters(in: .whitespaces).lowercased()
-                    let afterQuote = header[header.index(after: quoteStart)...]
-                    guard let quoteEnd = afterQuote.lastIndex(of: "\"") else {
-                        result.requiresGitFallback = true
-                        return result
-                    }
-                    subsection = unescapeGitConfig(afterQuote[..<quoteEnd])
-                } else {
-                    section = header.trimmingCharacters(in: .whitespaces).lowercased()
-                    subsection = nil
-                }
-                // `[branch.name]` is the old spelling of a subsection.
-                if section == "include" || section == "includeif" || section == "url" || section.contains(".") {
-                    result.requiresGitFallback = true
-                }
-                continue
-            }
-            guard let eq = trimmed.firstIndex(of: "=") else { continue }
-            let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
-            let rawValue = trimmed[trimmed.index(after: eq)...]
-            guard let value = parseGitConfigValue(rawValue) else {
+            case ("url", _, _):
                 result.requiresGitFallback = true
-                return result
-            }
-            switch section {
-            case "core":
-                if key == "worktree" || (key == "bare" && value.lowercased() == "true") {
-                    result.layoutNeedsGit = true
+            // `[branch.name]` is the old spelling of a subsection.
+            case (let section, _, _) where section.contains("."):
+                result.requiresGitFallback = true
+            case ("core", true, "worktree"):
+                result.layoutNeedsGit = true
+            case ("core", true, "bare") where !isFalse(entry.value):
+                result.layoutNeedsGit = true
+            case ("extensions", true, "worktreeconfig") where !isFalse(entry.value):
+                result.requiresGitFallback = true
+            case ("extensions", true, "refstorage") where value != "files":
+                result.layoutNeedsGit = true
+            case ("remote", true, "pushdefault"), ("remote", false, "url"), ("remote", false, "pushurl"),
+                 ("branch", false, "remote"), ("branch", false, "pushremote"):
+                // An empty value resets a list or names no remote: git's to read.
+                guard let value, !value.isEmpty else {
                     result.requiresGitFallback = true
+                    continue
                 }
-            case "extensions":
-                if key == "worktreeconfig" && value.lowercased() == "true" {
-                    result.requiresGitFallback = true
-                } else if key == "refstorage" && value.lowercased() != "files" {
-                    result.layoutNeedsGit = true
-                    result.requiresGitFallback = true
-                }
-            case "remote":
-                if let name = subsection {
-                    if key == "url", result.remoteURL[name] == nil {
-                        result.remoteURL[name] = value
-                    } else if key == "pushurl", result.remotePushURL[name] == nil {
-                        result.remotePushURL[name] = value
-                    }
-                } else if key == "pushdefault" {
-                    result.pushDefault = value
-                }
-            case "branch":
-                if let name = subsection {
-                    if key == "remote" {
-                        result.branchRemote[name] = value
-                    } else if key == "pushremote" {
-                        result.branchPushRemote[name] = value
-                    }
+                switch (entry.key, name) {
+                case ("pushdefault", _): result.pushDefault = value
+                case ("url", let name?): result.remoteURL[name] = result.remoteURL[name] ?? value
+                case ("pushurl", let name?): result.remotePushURL[name] = result.remotePushURL[name] ?? value
+                case ("remote", let name?): result.branchRemote[name] = value
+                case ("pushremote", let name?): result.branchPushRemote[name] = value
+                default: break
                 }
             default:
                 break
             }
         }
+        if result.layoutNeedsGit { result.requiresGitFallback = true }
         return result
     }
 
-    private static func unescapeGitConfig(_ slice: Substring) -> String {
-        guard slice.contains("\\") else { return String(slice) }
-        var out = ""
-        out.reserveCapacity(slice.count)
-        var escaped = false
-        for ch in slice {
-            if escaped {
-                out.append(ch)
-                escaped = false
-            } else if ch == "\\" {
-                escaped = true
-            } else {
-                out.append(ch)
-            }
-        }
-        return out
+    struct ConfigEntry: Equatable {
+        /// Lowercased, as the key.
+        let section: String
+        let subsection: [UInt8]?
+        let key: String
+        /// Nil for a key alone.
+        let value: [UInt8]?
     }
 
-    private static func parseGitConfigValue(_ raw: Substring) -> String? {
-        var out = ""
-        var inQuotes = false
-        var escaped = false
-        var trailingWhitespace = ""
-        var started = false
-        for ch in raw {
-            if escaped {
-                switch ch {
-                case "\\", "\"": out.append(ch)
-                case "n": out.append("\n")
-                case "t": out.append("\t")
-                case "b": out.append("\u{08}")
-                default: return nil
+    /// A config file's settings as git's `config.c` reads them; nil where
+    /// git reports a bad line, and for a NUL byte, which ends git's value
+    /// early.
+    static func configEntries(_ data: Data) -> [ConfigEntry]? {
+        let bytes = [UInt8](data)
+        guard !bytes.contains(0) else { return nil }
+        // git skips a whole byte order mark, and fails on part of one.
+        var at = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+        if at == 0, bytes.first == 0xEF { return nil }
+        var atEnd = false
+        func next() -> UInt8 {
+            guard at < bytes.count else {
+                atEnd = true
+                return 0x0A
+            }
+            let byte = bytes[at]
+            at += 1
+            if byte == 0x0D, at < bytes.count, bytes[at] == 0x0A {
+                at += 1
+                return 0x0A
+            }
+            return byte
+        }
+        func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }
+        func isAlpha(_ byte: UInt8) -> Bool { (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) }
+        func isKeyByte(_ byte: UInt8) -> Bool { isAlpha(byte) || (0x30...0x39).contains(byte) || byte == 0x2D }
+        func lowered(_ byte: UInt8) -> UInt8 { (0x41...0x5A).contains(byte) ? byte | 0x20 : byte }
+
+        func header() -> (section: String, subsection: [UInt8]?)? {
+            var section: [UInt8] = []
+            while true {
+                var byte = next()
+                if atEnd { return nil }
+                if byte == 0x5D { return section.isEmpty ? nil : (String(decoding: section, as: UTF8.self), nil) }
+                guard isSpace(byte) else {
+                    guard isKeyByte(byte) || byte == 0x2E else { return nil }
+                    section.append(lowered(byte))
+                    continue
                 }
-                escaped = false
-                started = true
-                trailingWhitespace.removeAll(keepingCapacity: true)
-            } else if ch == "\\" {
-                if !trailingWhitespace.isEmpty { out.append(trailingWhitespace); trailingWhitespace.removeAll(keepingCapacity: true) }
-                escaped = true
-                started = true
-            } else if ch == "\"" {
-                if !trailingWhitespace.isEmpty { out.append(trailingWhitespace); trailingWhitespace.removeAll(keepingCapacity: true) }
-                inQuotes.toggle()
-                started = true
-            } else if !inQuotes, ch == "#" || ch == ";" {
-                break
-            } else if !inQuotes, ch == " " || ch == "\t" {
-                if started { trailingWhitespace.append(ch) }
-            } else {
-                if !trailingWhitespace.isEmpty { out.append(trailingWhitespace); trailingWhitespace.removeAll(keepingCapacity: true) }
-                out.append(ch)
-                started = true
+                repeat {
+                    if byte == 0x0A { return nil }
+                    byte = next()
+                } while isSpace(byte)
+                guard byte == 0x22, !section.isEmpty else { return nil }
+                var subsection: [UInt8] = []
+                while true {
+                    byte = next()
+                    if byte == 0x0A { return nil }
+                    if byte == 0x22 { break }
+                    if byte == 0x5C {
+                        byte = next()
+                        if byte == 0x0A { return nil }
+                    }
+                    subsection.append(byte)
+                }
+                return next() == 0x5D ? (String(decoding: section, as: UTF8.self), subsection) : nil
             }
         }
-        return (inQuotes || escaped) ? nil : out
+
+        func value() -> [UInt8]? {
+            var value: [UInt8] = []
+            var isQuoted = false
+            var isComment = false
+            var keptLength = 0
+            while true {
+                var byte = next()
+                if byte == 0x0A {
+                    guard !isQuoted else { return nil }
+                    if keptLength > 0 { value.removeSubrange(keptLength...) }
+                    return value
+                }
+                if isComment { continue }
+                if isSpace(byte), !isQuoted {
+                    if keptLength == 0 { keptLength = value.count }
+                    if !value.isEmpty { value.append(byte) }
+                    continue
+                }
+                if !isQuoted, byte == 0x23 || byte == 0x3B {
+                    isComment = true
+                    continue
+                }
+                keptLength = 0
+                if byte == 0x5C {
+                    byte = next()
+                    switch byte {
+                    case 0x0A: continue
+                    case 0x74: byte = 0x09
+                    case 0x62: byte = 0x08
+                    case 0x6E: byte = 0x0A
+                    case 0x5C, 0x22: break
+                    default: return nil
+                    }
+                } else if byte == 0x22 {
+                    isQuoted.toggle()
+                    continue
+                }
+                value.append(byte)
+            }
+        }
+
+        var entries: [ConfigEntry] = []
+        var section: (section: String, subsection: [UInt8]?)?
+        var isComment = false
+        while true {
+            var byte = next()
+            if byte == 0x0A {
+                if atEnd { return entries }
+                isComment = false
+                continue
+            }
+            if isComment || isSpace(byte) { continue }
+            if byte == 0x23 || byte == 0x3B {
+                isComment = true
+                continue
+            }
+            if byte == 0x5B {
+                guard let header = header() else { return nil }
+                section = header
+                continue
+            }
+            // A key before any section is git's to make sense of.
+            guard isAlpha(byte), let section else { return nil }
+            var key = [lowered(byte)]
+            byte = next()
+            while !atEnd, isKeyByte(byte) {
+                key.append(lowered(byte))
+                byte = next()
+            }
+            while byte == 0x20 || byte == 0x09 { byte = next() }
+            let read: [UInt8]?
+            if byte == 0x0A {
+                read = nil
+            } else {
+                guard byte == 0x3D, let value = value() else { return nil }
+                read = value
+            }
+            entries.append(ConfigEntry(section: section.section, subsection: section.subsection, key: String(decoding: key, as: UTF8.self), value: read))
+        }
     }
 
     private struct CommandOutput {

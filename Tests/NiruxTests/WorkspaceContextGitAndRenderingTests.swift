@@ -803,6 +803,72 @@ extension WorkspaceContextTests {
         XCTAssertEqual(try observedAsGitSays(old).upstreamRepository, GitHubRepository(owner: "owner", name: "fork"))
     }
 
+    /// git finds the repository from the real folder: through a link into
+    /// one, through a link in one repository into another, and past a
+    /// `.git` folder that holds none.
+    func testTheReaderFindsTheRepositoryGitFinds() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try makeRepository(root, "first")
+        let second = try makeRepository(root, "second")
+        try runGit(["checkout", "-q", "-b", "second-branch"], at: second)
+        let inside = second.appendingPathComponent("inside", isDirectory: true)
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+
+        let outside = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: outside, withDestinationURL: inside)
+        XCTAssertEqual(try observedAsGitSays(outside).branch, "second-branch")
+        let across = first.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: across, withDestinationURL: inside)
+        XCTAssertEqual(try observedAsGitSays(across).branch, "second-branch")
+
+        let empty = first.appendingPathComponent("empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        XCTAssertEqual(try observedAsGitSays(empty).identity.repositoryRoot, try observedAsGitSays(first).identity.repositoryRoot)
+    }
+
+    /// Configs written every way git reads them: the reader reads each as
+    /// git does, or leaves it to git.
+    func testTheReaderReadsOddConfigsAsGitDoes() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let origin = "[remote \"origin\"]\n"
+        let cases: [(name: String, config: String, pushesTo: String?)] = [
+            ("one-line headers", "[branch \"%B\"] remote = up\n[remote \"up\"] url = git@github.com:owner/one-line.git\n", "one-line"),
+            ("a remote default on its header's line",
+             "[remote] pushDefault = fork\n[remote \"fork\"]\n\turl = git@github.com:owner/fork.git\n[branch \"%B\"]\n\tremote = origin\n"
+                + origin + "\turl = git@github.com:owner/origin.git\n", "fork"),
+            // git 2.46 and later reset the list there.
+            ("an empty url", origin + "\turl = git@github.com:owner/reset.git\n\turl =\n\turl = git@github.com:owner/after.git\n", nil),
+            ("a key with no =", origin + "\turl\n", nil),
+            ("] and # in quotes", origin + "\turl = \"git@github.com:owner/quoted]#;.git\" # a comment ]\n", nil),
+            ("tabs", "\t[branch\t\"%B\"]\n\t\tremote\t=\torigin\t\n" + origin + "\turl\t=\tgit@github.com:owner/tabs.git\t\n", "tabs"),
+            ("a continued value", origin + "\turl = git@github.com:owner/\\\ncontinued.git\n", "continued"),
+            ("several urls", origin + "\turl = git@github.com:owner/first.git\n\turl = git@github.com:owner/second.git\n", "first"),
+            ("quotes before the value", origin + "\tpushurl = \"\" git@github.com:owner/after-quotes.git\n", "after-quotes"),
+            ("lines ending in CR LF", origin.replacingOccurrences(of: "\n", with: "\r\n") + "\turl = git@github.com:owner/crlf.git\r\n", "crlf"),
+            ("an escaped subsection", "[remote \"esc\\aped\"]\n\turl = git@github.com:owner/escaped.git\n[branch \"%B\"]\n\tremote = escaped\n", "escaped"),
+            ("a lone carriage return", origin + "\turl = git@github.com:owner/cr.git\r[branch \"%B\"]\n\tremote = up\n", nil),
+            ("a bad line", "[remote \"origin\"\n\turl = git@github.com:owner/bad.git\n", nil),
+            ("a key before any section", "remote = origin\n", nil),
+        ]
+        for (index, (name, config, pushesTo)) in cases.enumerated() {
+            let repository = try makeRepository(root, "case-\(index)")
+            let branch = try observedAsGitSays(repository).branch
+            let file = repository.appendingPathComponent(".git/config")
+            let original = try String(contentsOf: file, encoding: .utf8)
+            let pushes = config.contains("[branch") ? "" : "[branch \"\(branch)\"]\n\tremote = origin\n"
+            try (config.replacingOccurrences(of: "%B", with: branch) + "\n" + pushes + original).write(to: file, atomically: true, encoding: .utf8)
+            let read = GitDetect.observe(at: repository.path)
+            XCTAssertEqual(read, gitAlone(repository), name)
+            if let pushesTo, case .observed(let context) = read {
+                XCTAssertEqual(context.upstreamRepository, GitHubRepository(owner: "owner", name: pushesTo), name)
+            } else if pushesTo != nil {
+                XCTFail("\(name): \(read)")
+            }
+        }
+    }
+
     /// A config that is a link, and a file a worktree's config includes:
     /// git's answer follows a change in either.
     func testTheReaderSeesLinkedAndIncludedConfigsChange() throws {
@@ -858,6 +924,35 @@ extension WorkspaceContextTests {
         for path in [target.path, link.path] {
             XCTAssertTrue(GitDetect.configCheck(at: path).includesFiles, path)
         }
+    }
+
+    /// HEAD on a tag or a remote branch, a branch named in bytes that
+    /// aren't UTF-8, a packed tag beyond what the reader reads: git's answer.
+    func testTheReaderLeavesOddHeadsToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let elsewhere = try makeRepository(root, "elsewhere")
+        try runGit(["tag", "v1"], at: elsewhere)
+        try runGit(["update-ref", "refs/remotes/origin/main", "HEAD"], at: elsewhere)
+        try runGit(["symbolic-ref", "HEAD", "refs/tags/v1"], at: elsewhere)
+        XCTAssertEqual(try observedAsGitSays(elsewhere).branch, "v1")
+        try runGit(["symbolic-ref", "HEAD", "refs/remotes/origin/main"], at: elsewhere)
+        XCTAssertEqual(try observedAsGitSays(elsewhere).branch, "origin/main")
+
+        let bytes = try makeRepository(root, "bytes")
+        try Data("ref: refs/heads/caf".utf8 + [0xFF] + Data("\n".utf8)).write(to: bytes.appendingPathComponent(".git/HEAD"))
+        XCTAssertEqual(GitDetect.observe(at: bytes.path), gitAlone(bytes))
+        XCTAssertEqual(gitAlone(bytes), .failure)
+
+        let packed = try makeRepository(root, "packed")
+        let head = try XCTUnwrap(try observedAsGitSays(packed).identity.head)
+        var refs = "# pack-refs with: peeled fully-peeled sorted \n"
+        for index in 0..<140_000 { refs += head + " refs/tags/filler-" + String(format: "%07d", index) + "\n" }
+        refs += head + " refs/tags/same\n"
+        try refs.write(to: packed.appendingPathComponent(".git/packed-refs"), atomically: true, encoding: .utf8)
+        XCTAssertGreaterThan(refs.utf8.count, 8 << 20)
+        try runGit(["checkout", "-q", "-b", "same"], at: packed)
+        XCTAssertEqual(try observedAsGitSays(packed).branch, "heads/same")
     }
 
     /// The temporary folder is reached through a link (/var), as a
