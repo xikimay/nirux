@@ -57,4 +57,23 @@ struct GitBlameTests {
             .init(number: 2, commit: zero, path: "New.swift", authored: nil, committed: nil, pullRequest: nil, text: "let b = 2")
         ])
     }
+
+    /// As Int() and Characters read them: a number past Int's range skips
+    /// its line, "+42" is 42, an unreadable time after a good one is none,
+    /// and a mark after a header's space joins it.
+    @Test func headersAreReadAsIntAndCharactersReadThem() {
+        let (a, b, c) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40), String(repeating: "c", count: 40))
+        let porcelain = [
+            "\(a) 1 99999999999999999999 1", "\tskipped",
+            "\(a) 1 +42 1", "author-time 100", "author-time x", "committer-time 200", "filename a.swift", "\tforty-two",
+            "\(b) 1 7 1", "filename \u{301}b.swift", "\tseven",
+            "\(c) 1 8 1", "filename \"\u{301}c.swift\"", "\teight"
+        ].joined(separator: "\n")
+        let lines = GitBlame.parse(porcelain: porcelain)
+        #expect(lines.map(\.number) == [42, 7, 8])
+        #expect(lines.map(\.text) == ["forty-two", "seven", "eight"])
+        #expect(lines.first?.authored == nil)
+        #expect(lines.first?.committed == Date(timeIntervalSince1970: 200))
+        #expect(lines.map(\.path) == ["a.swift", "", "\"\u{301}c.swift\""])
+    }
 }

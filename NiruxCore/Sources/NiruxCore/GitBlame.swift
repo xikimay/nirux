@@ -72,6 +72,11 @@ public enum GitBlame {
                         ))
                     }
                     currentCommit = nil
+                } else if rowLen > 0, !isASCII(base + pos, count: rowLen) {
+                    readRow(
+                        String(decoding: UnsafeBufferPointer(start: base + pos, count: rowLen), as: UTF8.self),
+                        commit: &currentCommit, number: &currentNumber, commits: &commits
+                    )
                 } else if rowLen > 0 {
                     let spaceIdx: Int?
                     if let sp = memchr(base + pos, 0x20, rowLen) {
@@ -96,13 +101,9 @@ public enum GitBlame {
                         }
                     } else if let sha = currentCommit {
                         if keyLen == 11 && memcmp(base + pos, "author-time", 11) == 0 {
-                            if let secs = parseTimeInterval(base + valStart, count: valLen) {
-                                commits[sha]?.authored = Date(timeIntervalSince1970: secs)
-                            }
+                            commits[sha]?.authored = parseTimeInterval(base + valStart, count: valLen).map(Date.init(timeIntervalSince1970:))
                         } else if keyLen == 14 && memcmp(base + pos, "committer-time", 14) == 0 {
-                            if let secs = parseTimeInterval(base + valStart, count: valLen) {
-                                commits[sha]?.committed = Date(timeIntervalSince1970: secs)
-                            }
+                            commits[sha]?.committed = parseTimeInterval(base + valStart, count: valLen).map(Date.init(timeIntervalSince1970:))
                         } else if keyLen == 7 && memcmp(base + pos, "summary", 7) == 0 {
                             let value = String(decoding: UnsafeBufferPointer(start: base + valStart, count: valLen), as: UTF8.self)
                             commits[sha]?.pullRequest = squashedPullRequest(value)
@@ -135,6 +136,8 @@ public enum GitBlame {
         return false
     }
 
+    /// The header's second number as Int() reads it: a sign, digits, nil
+    /// past Int's range.
     @inline(__always)
     private static func secondInt(_ ptr: UnsafePointer<UInt8>, count: Int) -> Int? {
         var i = 0
@@ -142,17 +145,50 @@ public enum GitBlame {
         while i < count && ptr[i] != 0x20 { i += 1 }
         while i < count && ptr[i] == 0x20 { i += 1 }
         guard i < count else { return nil }
-        var sign = 1
-        if ptr[i] == 0x2D { sign = -1; i += 1 }
+        let negative = ptr[i] == 0x2D
+        if negative || ptr[i] == 0x2B { i += 1 }
         let start = i
-        var val = 0
+        var value = 0
         while i < count && ptr[i] != 0x20 {
-            let d = Int(ptr[i]) - 0x30
-            guard d >= 0 && d <= 9 else { return nil }
-            val = val * 10 + d
+            let digit = Int(ptr[i]) - 0x30
+            guard (0...9).contains(digit) else { return nil }
+            let (shifted, over) = value.multipliedReportingOverflow(by: 10)
+            let (next, past) = negative ? shifted.subtractingReportingOverflow(digit) : shifted.addingReportingOverflow(digit)
+            guard !over, !past else { return nil }
+            value = next
             i += 1
         }
-        return i > start ? val * sign : nil
+        return i > start ? value : nil
+    }
+
+    @inline(__always)
+    private static func isASCII(_ ptr: UnsafePointer<UInt8>, count: Int) -> Bool {
+        for i in 0..<count where ptr[i] >= 0x80 { return false }
+        return true
+    }
+
+    /// A header row past ASCII, read by Characters: a mark after a space
+    /// joins it, so the space splits nothing there.
+    private static func readRow(_ row: String, commit current: inout String?, number: inout Int, commits: inout [String: Commit]) {
+        let fields = row.split(separator: " ", maxSplits: 1)
+        guard let key = fields.first else { return }
+        let value = fields.count > 1 ? String(fields[1]) : ""
+        guard let sha = current else {
+            let header = value.split(separator: " ")
+            if key.count == 40 || key.count == 64, key.allSatisfy(\.isHexDigit), header.count >= 2, let line = Int(header[1]) {
+                current = String(key)
+                number = line
+                if commits[String(key)] == nil { commits[String(key)] = Commit(isCommitted: key.contains { $0 != "0" }) }
+            }
+            return
+        }
+        switch key {
+        case "author-time": commits[sha]?.authored = TimeInterval(value).map(Date.init(timeIntervalSince1970:))
+        case "committer-time": commits[sha]?.committed = TimeInterval(value).map(Date.init(timeIntervalSince1970:))
+        case "summary": commits[sha]?.pullRequest = squashedPullRequest(value)
+        case "filename": commits[sha]?.path = unquoted(value)
+        default: break
+        }
     }
 
     @inline(__always)
@@ -199,7 +235,7 @@ public enum GitBlame {
     /// A path git still quotes with `core.quotePath` off (a tab, a quote, a
     /// backslash), as C does: `"a\tb.swift"`.
     public static func unquoted(_ path: String) -> String {
-        guard path.utf8.count >= 2, path.utf8.first == 0x22, path.utf8.last == 0x22 else { return path }
+        guard path.count >= 2, path.hasPrefix("\""), path.hasSuffix("\"") else { return path }
         let quoted = Array(path.utf8.dropFirst().dropLast())
         var bytes: [UInt8] = []
         bytes.reserveCapacity(quoted.count)
