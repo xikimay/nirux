@@ -555,21 +555,21 @@ final class ColumnState {
         if let shellArgs { scheduleShellStart(cwd: cwd, args: shellArgs, environment: environment) }
     }
 
-    /// Delay shell start so the terminal surface is created first. Weak: a
-    /// column closed meanwhile forks no shell.
-    private func scheduleShellStart(cwd: String, args: [String], environment: [String: String]) {
+    /// A resumed agent starts once its terminal has a grid, by the deadline at the latest. A new
+    /// column keeps its deadline while AppKit lays out the window and wires its callbacks.
+    private func scheduleShellStart(cwd: String, args: [String], environment: [String: String], resuming: Bool = false) {
         isShellStartScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak pty] in
-            MainActor.assumeIsolated { self?.onShellStarting?() }
-            pty?.start(
-                shell: PtySession.defaultShell,
-                args: args,
-                cwd: cwd,
-                cols: 80,
-                rows: 24,
-                environment: environment
-            )
+        let start: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, let pty, pty.shellPID == nil, !pty.hasExited else { return }
+            pty.onInitialViewport = nil
+            onShellStarting?()
+            pty.start(shell: PtySession.defaultShell, args: args, cwd: cwd, cols: 80, rows: 24, environment: environment)
         }
+        if resuming {
+            pty?.onInitialViewport = { start() }
+            if pty?.hasInitialViewport == true { DispatchQueue.main.async(execute: start) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: start)
     }
 
     /// Take the agent this column waits to start: its notice goes and the
@@ -589,7 +589,7 @@ final class ColumnState {
         ensureTerminalController()
         let args = Self.commandShellArgs(command)
         terminalSpec = (spec.cwd, args, spec.environment)
-        scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment)
+        scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment, resuming: true)
     }
 
     /// Where, and with what environment, the column's shell starts.
@@ -1010,6 +1010,10 @@ final class ColumnState {
 extension ColumnState: TerminalSurfaceLifecycleDelegate {
     func terminalDidAttachSurface(_ surface: TerminalSurface) { surfaceChanged(attached: true) }
     func terminalDidDetachSurface() { surfaceChanged(attached: false) }
+}
+
+extension ColumnState: TerminalSurfaceResizeDelegate {
+    func terminalDidResize(columns: Int, rows: Int) { pty?.noteLaidOutGrid(cols: columns, rows: rows) }
 }
 
 // MARK: - Clipboard confirmation
