@@ -11,14 +11,9 @@ extension NiruxShellView {
         )
         refreshTaskBudgets()
         monitor.onReport = { [weak self] report in
-            guard let self else { return }
-            let budgetsChanged = self.updateTaskBudgets()
-            if budgetsChanged || report.week.total.weightedTokens > 0 || self.didShowUsageInSidebar {
-                self.didShowUsageInSidebar = report.week.total.weightedTokens > 0
-                self.updateSidebar()
-            }
-            if self.usageWindow?.window?.isVisible == true { self.updateUsageWindow() }
-            self.startColdLeadsAfresh(now: report.generatedAt)
+            self?.refreshTaskBudgets()
+            if let self, usageWindow?.window?.isVisible == true { updateUsageWindow() }
+            self?.startColdLeadsAfresh(now: report.generatedAt)
             onReport(report)
         }
         usageMonitor = monitor
@@ -28,19 +23,10 @@ extension NiruxShellView {
     /// Each space's task budget, read as each usage report lands: the
     /// sidebar asks several times a second, and the setting is on disk.
     func refreshTaskBudgets() {
-        if updateTaskBudgets() {
-            updateSidebar()
-        }
-    }
-
-    @discardableResult
-    private func updateTaskBudgets() -> Bool {
-        let updated = Dictionary(workspaceStore.profiles.compactMap { profile in
+        taskBudgets = Dictionary(workspaceStore.profiles.compactMap { profile in
             SpaceDefaultsStore.defaults(forSpace: profile.id).weeklyTaskBudget.map { (profile.id, $0) }
         }) { first, _ in first }
-        guard updated != taskBudgets else { return false }
-        taskBudgets = updated
-        return true
+        updateSidebar()
     }
 
     /// Its row's usage; a task's has its space's budget, unless the user let
