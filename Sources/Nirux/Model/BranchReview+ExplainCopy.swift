@@ -460,12 +460,41 @@ extension BranchReview {
         /// another run's, maybe another Nirux's (the installed app and a
         /// dev build share the temporary folder), and stays; one without a
         /// lock file goes only once it is `age` old.
+        private static func matchingTempEntries(in directoryPath: String, prefix: String) -> [String] {
+            guard let dir = opendir(directoryPath) else { return [] }
+            defer { closedir(dir) }
+            let prefixBytes = Array(prefix.utf8)
+            let prefixLen = prefixBytes.count
+            var matches: [String] = []
+            while let entry = readdir(dir) {
+                let nameLen = Int(entry.pointee.d_namlen)
+                guard nameLen >= prefixLen else { continue }
+                let matched = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                    ptr.withMemoryRebound(to: UInt8.self, capacity: nameLen) { namePtr in
+                        prefixBytes.withUnsafeBytes { pfx in
+                            memcmp(namePtr, pfx.baseAddress!, prefixLen) == 0
+                        }
+                    }
+                }
+                if matched {
+                    let name = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                        ptr.withMemoryRebound(to: UInt8.self, capacity: nameLen) {
+                            String(decoding: UnsafeBufferPointer(start: $0, count: nameLen), as: UTF8.self)
+                        }
+                    }
+                    matches.append(name)
+                }
+            }
+            return matches
+        }
+
         static func sweep(
             in parent: URL = FileManager.default.temporaryDirectory, olderThan age: TimeInterval = leftoverAge,
             now: Date = Date()
         ) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path) else { return }
-            for name in names where name.hasPrefix(folderPrefix) {
+            let names = matchingTempEntries(in: parent.path, prefix: folderPrefix)
+            guard !names.isEmpty else { return }
+            for name in names {
                 let path = parent.appendingPathComponent(name).path
                 if name.hasSuffix(lockSuffix) {
                     // A lock whose folder is gone: a run that stopped
