@@ -245,12 +245,7 @@ enum GitDetect {
             fileURLWithPath: repositoryRoot
         ).standardizedFileURL.path
         let resolvedRepositoryRoot = repositoryRoot.realPath
-        // A task's handover and local settings get written where its agent
-        // starts.
-        let startFolder = startFolderPath?.realPath.flatMap { folder -> String? in
-            guard let root = resolvedRepositoryRoot, folder.hasPrefix(root + "/") else { return nil }
-            return String(folder.dropFirst(root.count + 1))
-        }
+        let startFolder = relativeStartFolder(startFolderPath, in: resolvedRepositoryRoot)
         return .observed(GitContext(
             branch: branch,
             identity: GitIdentity(
@@ -278,7 +273,6 @@ enum GitDetect {
             if let cached = fastUpstreamRepository(
                 at: repositoryRoot,
                 branch: branch,
-                isUnborn: false,
                 gitPath: gitPath,
                 timeout: timeout
             ) {
@@ -320,50 +314,14 @@ enum GitDetect {
         return .repository(repository)
     }
 
-    private static let gitWorkerQueue = DispatchQueue(
-        label: "nirux.git-detect",
-        qos: .utility,
-        attributes: .concurrent
-    )
-
-    private struct LimiterState {
-        var running = 0
-        var pending: [@Sendable () -> Void] = []
-    }
-
-    private static let gitMaxConcurrency = 4
-    private static let gitLimiter = OSAllocatedUnfairLock(initialState: LimiterState())
-
-    private static func scheduleGitWork(_ work: @escaping @Sendable () -> Void) {
-        let shouldStart = gitLimiter.withLock { state -> Bool in
-            if state.running < gitMaxConcurrency {
-                state.running += 1
-                return true
-            }
-            state.pending.append(work)
-            return false
-        }
-        guard shouldStart else { return }
-        gitWorkerQueue.async {
-            var current: (@Sendable () -> Void)? = work
-            while let job = current {
-                job()
-                current = gitLimiter.withLock { state in
-                    if state.pending.isEmpty {
-                        state.running -= 1
-                        return nil
-                    }
-                    return state.pending.removeFirst()
-                }
-            }
-        }
-    }
+    /// Four gits at a time; one past 3 s gives its place up.
+    static let workers = BoundedWorkQueue(label: "nirux.git-detect", width: 4, patience: 3)
 
     static func runLimited<T: Sendable>(
         _ work: @escaping @Sendable () -> T,
         completion: @escaping @MainActor @Sendable (T) -> Void
     ) {
-        scheduleGitWork {
+        workers.async {
             let result = work()
             DispatchQueue.main.async {
                 completion(result)
@@ -376,9 +334,7 @@ enum GitDetect {
         let startFolder: String?
     }
 
-    private static let inFlightObservations = OSAllocatedUnfairLock(
-        initialState: [ObserveCoalesceKey: [@MainActor @Sendable (GitContextDetectionResult) -> Void]]()
-    )
+    private static let observations = SharedReads<ObserveCoalesceKey, GitContextDetectionResult>(on: workers)
 
     /// `startFolder` is required: a workspace's observations must all pass
     /// its `cwd`, or their contexts (`isDirty`) disagree and the pull
@@ -388,23 +344,18 @@ enum GitDetect {
         startFolder: String?,
         completion: @escaping @MainActor @Sendable (GitContextDetectionResult) -> Void
     ) {
-        let key = ObserveCoalesceKey(path: path, startFolder: startFolder)
-        let shouldLaunch = inFlightObservations.withLock { map -> Bool in
-            if map[key] != nil {
-                map[key]!.append(completion)
-                return false
-            }
-            map[key] = [completion]
-            return true
-        }
-        guard shouldLaunch else { return }
-        scheduleGitWork {
-            let callbacks = inFlightObservations.withLock { $0.removeValue(forKey: key) ?? [] }
-            let result = observe(at: path, startFolder: startFolder)
-            DispatchQueue.main.async {
-                for cb in callbacks { cb(result) }
-            }
-        }
+        observations.read(
+            ObserveCoalesceKey(path: path, startFolder: startFolder),
+            { observe(at: path, startFolder: startFolder) },
+            completion: completion
+        )
+    }
+
+    /// Where a task's handover and local settings get written: the folder
+    /// its agent starts in, relative to the work tree at `root` (both real).
+    private static func relativeStartFolder(_ path: String?, in root: String?) -> String? {
+        guard let root, let folder = path?.realPath, folder.hasPrefix(root + "/") else { return nil }
+        return String(folder.dropFirst(root.count + 1))
     }
 
     private static func fastObserve(
@@ -435,10 +386,7 @@ enum GitDetect {
         ) else { return .failure }
         guard status.terminationStatus == 0 else { return nil }
 
-        let startFolder = startFolderPath?.realPath.flatMap { folder -> String? in
-            guard folder.hasPrefix(resolvedRepositoryRoot + "/") else { return nil }
-            return String(folder.dropFirst(resolvedRepositoryRoot.count + 1))
-        }
+        let startFolder = relativeStartFolder(startFolderPath, in: resolvedRepositoryRoot)
         guard let parsed = parsePorcelainV2(status.standardOutput, startFolder: startFolder) else {
             return nil
         }
@@ -706,11 +654,10 @@ enum GitDetect {
     private static func fastUpstreamRepository(
         at repositoryRoot: String,
         branch: String,
-        isUnborn: Bool,
         gitPath: String,
         timeout: TimeInterval
     ) -> UpstreamRepositoryObservation? {
-        if branch == "HEAD" || isUnborn { return .absent }
+        if branch == "HEAD" { return .absent }
         let layout = GitRepositoryLayout.resolve(worktreeRoot: repositoryRoot)
         guard let commonDir = layout.commonDirectory else { return nil }
         var refInfo = stat()

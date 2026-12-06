@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 enum PRDetect {
     private struct GitHubCLIContext {
@@ -28,44 +27,8 @@ enum PRDetect {
         return !branch.isEmpty
     }
 
-    private static let ghWorkerQueue = DispatchQueue(
-        label: "nirux.pr-detect",
-        qos: .utility,
-        attributes: .concurrent
-    )
-
-    private struct LimiterState {
-        var running = 0
-        var pending: [@Sendable () -> Void] = []
-    }
-
-    private static let ghMaxConcurrency = 2
-    private static let ghLimiter = OSAllocatedUnfairLock(initialState: LimiterState())
-
-    private static func scheduleGHWork(_ work: @escaping @Sendable () -> Void) {
-        let shouldStart = ghLimiter.withLock { state -> Bool in
-            if state.running < ghMaxConcurrency {
-                state.running += 1
-                return true
-            }
-            state.pending.append(work)
-            return false
-        }
-        guard shouldStart else { return }
-        ghWorkerQueue.async {
-            var current: (@Sendable () -> Void)? = work
-            while let job = current {
-                job()
-                current = ghLimiter.withLock { state in
-                    if state.pending.isEmpty {
-                        state.running -= 1
-                        return nil
-                    }
-                    return state.pending.removeFirst()
-                }
-            }
-        }
-    }
+    /// Two at a time; one past 10 s gives its place up.
+    private static let ghWorkers = BoundedWorkQueue(label: "nirux.pr-detect", width: 2, patience: 10)
 
     /// Fetch PR info for the given branch. Runs `gh` CLI.
     static func fetchAsync(
@@ -79,7 +42,7 @@ enum PRDetect {
             DispatchQueue.main.async { completion(.failure) }
             return
         }
-        scheduleGHWork {
+        ghWorkers.async {
             let result: FetchResult
             if let knownContext, knownContext.branch == branch {
                 if let ghPath = GitHub.CLI.installedPath() {
@@ -244,9 +207,7 @@ enum PRDetect {
         let knownContext: GitContext?
     }
 
-    private static let inFlightDiffStats = OSAllocatedUnfairLock(
-        initialState: [DiffStatsCoalesceKey: [@MainActor @Sendable (DiffStatsResult) -> Void]]()
-    )
+    private static let diffStatsReads = SharedReads<DiffStatsCoalesceKey, DiffStatsResult>(on: GitDetect.workers)
 
     /// Get diff stats via git
     static func diffStatsAsync(
@@ -255,24 +216,10 @@ enum PRDetect {
         knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (DiffStatsResult) -> Void
     ) {
-        let key = DiffStatsCoalesceKey(cwd: cwd, startFolder: startFolder, knownContext: knownContext)
-        let shouldLaunch = inFlightDiffStats.withLock { map -> Bool in
-            if map[key] != nil {
-                map[key]!.append(completion)
-                return false
-            }
-            map[key] = [completion]
-            return true
-        }
-        guard shouldLaunch else { return }
-        GitDetect.runLimited(
-            {
-                let callbacks = inFlightDiffStats.withLock { $0.removeValue(forKey: key) ?? [] }
-                return (callbacks, diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext))
-            },
-            completion: { callbacks, result in
-                for cb in callbacks { cb(result) }
-            }
+        diffStatsReads.read(
+            DiffStatsCoalesceKey(cwd: cwd, startFolder: startFolder, knownContext: knownContext),
+            { diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext) },
+            completion: completion
         )
     }
 

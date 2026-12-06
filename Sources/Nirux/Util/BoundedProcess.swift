@@ -298,13 +298,6 @@ enum BoundedProcess {
         }
     }
 
-    /// Reads every pipe until EOF, polling them together so a child that
-    /// fills one pipe while another is being read can never stall. Once the
-    /// process has exited, only what it left buffered is taken: later bytes
-    /// come from descendants still holding the pipe, and waiting for their
-    /// EOF would wait on them (a hook's background job, say). Standard
-    /// output past `maxStandardOutputBytes` stops the process, as a timeout
-    /// or a cancellation does; what it wrote until then is kept.
     private static func isExecutableFile(atPath path: String) -> Bool {
         var info = stat()
         guard stat(path, &info) == 0, (info.st_mode & S_IFMT) != S_IFDIR else { return false }
@@ -313,6 +306,13 @@ enum BoundedProcess {
 
     private static let readBufferSize = 16 * 1024
 
+    /// Reads every pipe until EOF, polling them together so a child that
+    /// fills one pipe while another is being read can never stall. Once the
+    /// process has exited, only what it left buffered is taken: later bytes
+    /// come from descendants still holding the pipe, and waiting for their
+    /// EOF would wait on them (a hook's background job, say). Standard
+    /// output past `maxStandardOutputBytes` stops the process, as a timeout
+    /// or a cancellation does; what it wrote until then is kept.
     private static func drain(
         output: Pipe,
         errorOutput: Pipe?,
