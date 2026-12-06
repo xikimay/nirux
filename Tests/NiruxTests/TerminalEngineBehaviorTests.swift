@@ -89,6 +89,7 @@ final class TerminalEngineBehaviorTests: XCTestCase {
             cwd: "/tmp",
             deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: nil, lastStatus: nil)
         )
+        column.ensureDeferredViews()
         let terminal = try XCTUnwrap(column.terminalView)
         XCTAssertEqual(terminal.registeredDraggedTypes, [])
         XCTAssertTrue(column.view.registeredDraggedTypes.contains(.fileURL))

@@ -95,7 +95,7 @@ final class ColumnState {
 
     /// Terminal title from OSC 0/2 (agent context, vim filename, etc.)
     var terminalTitle: String? {
-        didSet { terminalHeader?.title = terminalTitle ?? "" }
+        didSet { title = terminalTitle ?? "" }
     }
 
     // MARK: - Header (pushes the terminal down)
@@ -110,10 +110,15 @@ final class ColumnState {
     /// ("claude · ~/repo", "claude (not resumed) · ~/repo"): its title and
     /// its folder's last two parts. Empty before its first refresh.
     var titleText: String {
-        guard let terminalHeader else { return "" }
-        let title = deferredAgent == nil || terminalHeader.title.isEmpty
-            ? terminalHeader.title : "\(terminalHeader.title) (not resumed)"
-        return [title, folder.abbreviatedPath(maxComponents: 2)].filter { !$0.isEmpty }.joined(separator: " · ")
+        guard pty != nil else { return "" }
+        let shown = deferredAgent == nil || title.isEmpty ? title : "\(title) (not resumed)"
+        return [shown, folder.abbreviatedPath(maxComponents: 2)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The terminal header's title, kept while a sleeping column has no
+    /// header yet (`updateHeaderTitle`).
+    private(set) var title = "" {
+        didSet { terminalHeader?.title = title }
     }
 
     /// The terminal's folder, whole, as last read (`updateHeaderTitle`): its
@@ -203,6 +208,8 @@ final class ColumnState {
         header.icon = .symbol(Theme.Symbol.terminal)
         header.menuProvider = { Self.terminalMenu() }
         header.isHidden = true
+        header.title = title
+        header.titleToolTip = folder.isEmpty ? nil : folder
         view.addSubview(header)
         terminalHeader = header
     }
@@ -222,18 +229,18 @@ final class ColumnState {
     /// tooltip, the folder. The snapshot is only evaluated for shell
     /// titles, which fall back to the foreground process name.
     func updateHeaderTitle(snapshot: @autoclosure () -> ProcessSnapshot) {
-        guard let header = terminalHeader else { return }
+        guard pty != nil else { return }
         if let deferredAgent {
-            header.title = deferredAgent.launch.agent.rawValue
+            title = deferredAgent.launch.agent.rawValue
         } else if let termTitle = terminalTitle, !termTitle.isEmpty, !Shell.isShell(termTitle) {
-            header.title = termTitle
+            title = termTitle
         } else {
-            header.title = pty?.foregroundProcessName(snapshot: snapshot()) ?? "shell"
+            title = pty?.foregroundProcessName(snapshot: snapshot()) ?? "shell"
         }
         // An agent waiting to resume: the folder it will launch in.
         let path = deferredAgent != nil ? launchDirectory : pty?.childCwd
         folder = path?.abbreviatedPath(maxComponents: .max) ?? ""
-        header.titleToolTip = folder.isEmpty ? nil : folder
+        terminalHeader?.titleToolTip = folder.isEmpty ? nil : folder
     }
 
     /// The terminal header's agent icon and status, from the sidebar's
@@ -247,6 +254,7 @@ final class ColumnState {
 
     /// Position the header and optionally resize terminal to fit. Called from layoutAndScroll.
     func layoutWithHeader(width: CGFloat, height: CGFloat, resizeTerminal: Bool = true) {
+        if needsDeferredViews, width > 0, height > 0 { ensureDeferredViews() }
         let barHeight = headerHeight
         terminalHeader?.isHidden = (barHeight == 0)
 
@@ -271,6 +279,7 @@ final class ColumnState {
     /// Show (or hide, with nil) the "open this dev server" chip, the
     /// header's last accessory: it keeps its room before the usage label.
     func setLocalServerChip(_ url: LocalServerURL?) {
+        if url != nil, needsDeferredViews { ensureDeferredViews() }
         if localServerChip == nil {
             guard url != nil, let header = terminalHeader else { return }
             let chip = LocalServerChipView(frame: .zero)
@@ -331,6 +340,9 @@ final class ColumnState {
     /// False while a restored deferred-agent column sleeps behind its overlay,
     /// avoiding eager libghostty `TerminalController` creation at launch.
     private var hasAttachedTerminalController = false
+    /// True while a sleeping deferred-agent column has not yet materialized its
+    /// `TerminalView`, `ColumnHeaderView`, or `ShellExitedOverlay` subviews.
+    private(set) var needsDeferredViews = false
     /// Whether the shell last said the column is on screen.
     private var terminalOnScreen = false
     /// The desktop's blur under the terminal, in place of the canvas fill,
@@ -338,7 +350,24 @@ final class ColumnState {
     /// screen, once the terminal draws.
     private(set) var terminalFrost: NSVisualEffectView?
 
+    func ensureDeferredViews() {
+        guard needsDeferredViews else { return }
+        needsDeferredViews = false
+        let terminal = TerminalView(frame: .zero)
+        terminal.autoresizingMask = []
+        terminal.delegate = self
+        terminal.unregisterDraggedTypes()
+        view.addSubview(terminal)
+        terminalView = terminal
+        setupHeader()
+        if let deferredAgent {
+            showDeferredAgentNotice(deferredAgent)
+            updateHeaderTitle(snapshot: ProcessSnapshot())
+        }
+    }
+
     func ensureTerminalController() {
+        ensureDeferredViews()
         guard !hasAttachedTerminalController, let terminal = terminalView, let ptySession = pty else { return }
         hasAttachedTerminalController = true
         let cwd = terminalSpec?.cwd ?? ""
@@ -359,16 +388,19 @@ final class ColumnState {
     /// (`TerminalOpacity`), with the minimum contrast its own config allows;
     /// a column without a terminal stays opaque.
     func showTerminalOpacity(_ opacity: Double, onScreen: Bool) {
-        guard let terminal = terminalView else { return }
+        guard terminalView != nil || needsDeferredViews else { return }
         terminalOnScreen = onScreen
         if opacity != terminalOpacity {
             terminalOpacity = opacity
-            if let controller = terminal.controller {
+            if let controller = terminalView?.controller {
                 controller.setTerminalConfiguration(TerminalOpacity.configuration(
                     opacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
                 ))
             }
         }
+        guard terminalView != nil else { return }
+        // A sleeping column's terminal too: the frost waits for its surface.
+        if opacity < 1, onScreen { ensureTerminalController() }
         updateTerminalFrost()
     }
 
@@ -458,20 +490,20 @@ final class ColumnState {
             }
         }
 
-        let terminal = TerminalView(frame: .zero)
-        terminal.delegate = self
-        // libghostty-spm takes drops on the terminal itself: Nirux's own
-        // drop view underneath keeps them (paths into the PTY, none while
-        // the agent waits to resume).
-        terminal.unregisterDraggedTypes()
-        view.addSubview(terminal)
-        terminalView = terminal
         if shellArgs != nil {
+            let terminal = TerminalView(frame: .zero)
+            terminal.delegate = self
+            // libghostty-spm takes drops on the terminal itself: Nirux's own
+            // drop view underneath keeps them (paths into the PTY, none while
+            // the agent waits to resume).
+            terminal.unregisterDraggedTypes()
+            view.addSubview(terminal)
+            terminalView = terminal
             ensureTerminalController()
+            setupHeader()
+        } else {
+            needsDeferredViews = true
         }
-
-        // Header (above the terminal, not overlapping)
-        setupHeader()
 
         // Forward cwd changes
         ptySession.onCwdChanged = { [weak self] path in

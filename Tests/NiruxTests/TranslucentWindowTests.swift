@@ -151,6 +151,21 @@ final class TranslucentWindowTests: XCTestCase {
         XCTAssertEqual(page.view.layer?.backgroundColor?.alpha, 1)
     }
 
+    /// A column whose agent waits to resume lies on the blur too: its
+    /// terminal draws there before any shell runs.
+    func testASleepingColumnLiesOnTheBlurToo() throws {
+        _ = NSApplication.shared
+        let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: nil, lastStatus: nil)
+        let column = ColumnState(cwd: NSTemporaryDirectory(), deferredAgent: launch)
+        column.ensureDeferredViews()
+        column.showTerminalOpacity(0.8, onScreen: true)
+        XCTAssertNil(column.terminalFrost, "before its first frame, the opaque fill")
+        XCTAssertNotNil(column.terminalView?.controller, "a terminal whose surface can come")
+        column.surfaceChanged(attached: true)
+        XCTAssertNotNil(column.terminalFrost)
+        XCTAssertTrue(column.isAwaitingResume)
+    }
+
     /// The shell gives every terminal the opacity, one opened later too; the
     /// window lets the desktop through at interface Opaque; Reduce
     /// transparency keeps the terminals opaque.

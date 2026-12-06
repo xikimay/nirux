@@ -142,6 +142,18 @@ final class LazyRestoreTests: XCTestCase {
 
     // MARK: - When agents resume
 
+    /// Off screen, a workspace whose terminals all sleep stays hidden; one
+    /// that holds anything else shows, as before.
+    func testOnlyAWorkspaceWhoseTerminalsAllSleepHidesOffScreen() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            let sleeping = shell.workspaces[1]
+            XCTAssertTrue(sleeping.containerView.isHidden)
+            sleeping.addColumn(webViewURL: "about:blank")
+            shell.relayout(animated: false)
+            XCTAssertFalse(sleeping.containerView.isHidden, "a page runs there")
+        }
+    }
+
     /// A space's prompt log, review findings and checklist log lose what is
     /// past their days at launch, whether or not anything reads them.
     func testLaunchTrimsTheSpacesLogs() throws {
@@ -491,6 +503,7 @@ final class LazyRestoreTests: XCTestCase {
         try withRestoredShell(state) { shell, recorder in
             // Out of view: the notice stays until asked.
             let waiting = try column(shell, 1, 0)
+            waiting.ensureDeferredViews()
             let notice = try XCTUnwrap(waiting.deferredAgentOverlay)
             XCTAssertEqual(notice.content, .notResumed(
                 processName: "claude", summary: "Fix the login form · last seen waiting for you"
