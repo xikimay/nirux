@@ -42,15 +42,17 @@ enum ScrollbackSearch {
         return withNormalized(text) { haystack in
             var ring = [Int](repeating: 0, count: limit)
             var total = 0
-            forEachMatch(of: pattern, in: haystack) { idx in
+            ASCIICaseScan.forEachMatch(of: pattern, in: haystack) { idx in
                 ring[total % limit] = idx
                 total += 1
+                return true
             }
             guard total > 0 else { return Result(matches: [], total: 0) }
             let keptCount = min(total, limit)
             let firstRing = total <= limit ? 0 : (total % limit)
             let first = ring[firstRing]
 
+            // Lines up to the first kept match, then match to match.
             var line = 1 + countNewlines(in: haystack, from: 0, to: first)
             var position = first
             var matches: [Match] = []
@@ -72,6 +74,12 @@ enum ScrollbackSearch {
         }
     }
 
+    /// Where a match found earlier stands in `text`, which changed since:
+    /// output printed after it adds matches below it, and the scrollback
+    /// limit drops lines, matches with them, above it. Matches only move
+    /// up, so of the ones with its `context`, the first at or above its old
+    /// `fromBottom`, else the nearest below; when none is left, its old
+    /// place. With the text's match count.
     static func relocate(
         context: Int, fromBottom: Int, of needle: String, in text: String
     ) -> (fromBottom: Int, total: Int) {
@@ -79,7 +87,7 @@ enum ScrollbackSearch {
         guard !pattern.isEmpty else { return (0, 0) }
         return withNormalized(text) { haystack in
             var starts: [Int] = []
-            forEachMatch(of: pattern, in: haystack) { starts.append($0) }
+            ASCIICaseScan.forEachMatch(of: pattern, in: haystack) { starts.append($0); return true }
             let total = starts.count
             let old = min(max(fromBottom, 0), max(total - 1, 0))
             let isIt = { (rank: Int) in Self.context(at: starts[total - 1 - rank], length: pattern.count, in: haystack) == context }
@@ -128,17 +136,12 @@ enum ScrollbackSearch {
     }
 
     private static func pattern(_ needle: String) -> [UInt8] {
-        Array(needle.utf8).map(lowercasedASCII)
+        Array(needle.utf8).map(ASCIICaseScan.lowercased)
     }
 
     @inline(__always)
     private static func isContinuation(_ byte: UInt8) -> Bool {
         byte & 0xC0 == 0x80
-    }
-
-    @inline(__always)
-    private static func lowercasedASCII(_ byte: UInt8) -> UInt8 {
-        (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
     }
 
     /// Runs `body` over the text's bytes with each row trimmed of trailing spaces,
@@ -181,65 +184,13 @@ enum ScrollbackSearch {
         }
     }
 
-    /// SIMD16 / memchr first-byte scan yielding overlapping match offsets oldest first.
-    private static func forEachMatch(of pattern: [UInt8], in haystack: UnsafeBufferPointer<UInt8>, _ visit: (Int) -> Void) {
-        let pLen = pattern.count
-        guard let hBase = haystack.baseAddress, haystack.count >= pLen else { return }
-        let limit = haystack.count - pLen
-        let first = pattern[0]
-        let isLetter = first >= 0x61 && first <= 0x7A
-
-        pattern.withUnsafeBufferPointer { pBuf in
-            @inline(__always) func tailMatches(at idx: Int) -> Bool {
-                var j = 1
-                while j < pLen {
-                    if lowercasedASCII(hBase[idx + j]) != pBuf[j] { return false }
-                    j += 1
-                }
-                return true
-            }
-
-            if !isLetter {
-                var pos = 0
-                let searchEnd = limit + 1
-                while pos < searchEnd, let found = memchr(hBase + pos, Int32(first), searchEnd - pos) {
-                    let idx = hBase.distance(to: found.assumingMemoryBound(to: UInt8.self))
-                    if tailMatches(at: idx) { visit(idx) }
-                    pos = idx + 1
-                }
-                return
-            }
-
-            let target = SIMD16<UInt8>(repeating: first)
-            let caseBit = SIMD16<UInt8>(repeating: 0x20)
-            var pos = 0
-            let simdEnd = (limit + 1) - 16
-            while pos <= simdEnd {
-                var chunk = SIMD16<UInt8>()
-                withUnsafeMutableBytes(of: &chunk) { dst in
-                    _ = memcpy(dst.baseAddress!, hBase + pos, 16)
-                }
-                let eq = (chunk | caseBit) .== target
-                if any(eq) {
-                    for lane in 0..<16 where eq[lane] {
-                        let idx = pos + lane
-                        if tailMatches(at: idx) { visit(idx) }
-                    }
-                }
-                pos += 16
-            }
-            while pos <= limit {
-                if (hBase[pos] | 0x20) == first && tailMatches(at: pos) { visit(pos) }
-                pos += 1
-            }
-        }
-    }
-
     /// A long line keeps `excerptLead` characters before the match and is
     /// cut to `excerptLength` characters, ellipses included; leading spaces
     /// go. Only the bytes around the match are decoded: a soft-wrapped line
     /// can be megabytes long (a minified file, a JSON log).
     private static func excerpt(at start: Int, length: Int, in haystack: UnsafeBufferPointer<UInt8>) -> (String, NSRange) {
+        // Enough bytes for the characters kept, at four bytes each, plus
+        // one character cut by the window's edge.
         let leadBytes = excerptLead * 4 + 4
         let tailBytes = excerptLength * 4 + 4
         let leadWindow = max(0, start - leadBytes)
@@ -257,6 +208,8 @@ enum ScrollbackSearch {
         }
         let leadIsCut = lineStart == nil && leadWindow > 0
         let tailIsCut = lineEnd == nil && tailWindow < haystack.count
+        // A cut window starts and ends on a code point, and the character
+        // it may have split (a modifier, a combining mark) goes.
         var leadStart = lineStart ?? leadWindow
         while leadIsCut, leadStart < start, isContinuation(haystack[leadStart]) { leadStart += 1 }
         var end = lineEnd ?? tailWindow

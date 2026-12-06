@@ -63,8 +63,7 @@ extension BranchReview {
             data.withUnsafeBytes { raw in
                 guard let base = raw.baseAddress, raw.count > 0 else { return }
                 let count = raw.count
-                if count >= sectionHead.count,
-                   sectionHead.withUnsafeBytes({ memcmp(base, $0.baseAddress!, sectionHead.count) == 0 }) {
+                if raw.starts(with: sectionHead) {
                     starts.append(data.startIndex)
                 }
                 sectionMarker.withUnsafeBytes { needle in

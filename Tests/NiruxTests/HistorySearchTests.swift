@@ -121,6 +121,30 @@ final class HistorySearchTests: XCTestCase {
 
     // MARK: - Order and bounds
 
+    /// A line of ASCII alone skips the folding: what it finds is what the
+    /// folding finds.
+    func testTheASCIIShortcutFindsWhatTheFoldingFinds() {
+        let terms = ["ete", "été", "ÉTÉ", "Straße", "STRASSE", "a-b", "say \"x\"", "ﬁ", "Ω", "e\\t"]
+        let patterns = terms.map { HistorySearch.Folding.folded(TranscriptSearch.jsonEscaped($0)) }
+        let alphabet = Array("eEtTsS-\"\\ ").map(String.init)
+        var lines = [""]
+        for _ in 1...4 { lines += lines.flatMap { line in alphabet.map { line + $0 } } }
+        lines += ["strasse", "STRASSE", "say \\\"x\\\"", "fi", "a-b"]
+        var folded: [UInt8] = []
+        for line in Set(lines) {
+            let bytes = Array(line.utf8)
+            bytes.withUnsafeBytes { raw in
+                HistorySearch.Folding.fold(raw, into: &folded)
+                for (term, pattern) in zip(terms, patterns) {
+                    XCTAssertEqual(
+                        TranscriptSearch.containsIgnoringASCIICase(raw, pattern), HistorySearch.Folding.contains(folded, pattern),
+                        "\(term) in \(line)"
+                    )
+                }
+            }
+        }
+    }
+
     func testNewestFirstAcrossConversationsWithBeforeForOlderOnes() throws {
         // ".002" reads as a hair below 2 ms.
         let older = try transcript("older", [
