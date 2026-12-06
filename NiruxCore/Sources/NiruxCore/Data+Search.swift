@@ -11,21 +11,6 @@ extension Data {
         }
     }
 
-    public func lastIndex(of byte: UInt8, before end: Index) -> Index? {
-        withUnsafeBytes { buffer in
-            let limit = end - startIndex
-            guard let base = buffer.baseAddress, limit > 0 else { return nil }
-            let clamped = Swift.min(limit, buffer.count)
-            let ptr = base.assumingMemoryBound(to: UInt8.self)
-            var i = clamped - 1
-            while i >= 0 {
-                if ptr[i] == byte { return startIndex + i }
-                i -= 1
-            }
-            return nil
-        }
-    }
-
     /// memmem(3), for the same reason.
     public func contains(_ other: Data) -> Bool {
         withUnsafeBytes { buffer in
@@ -62,76 +47,38 @@ extension Data {
     }
 }
 
-/// Fast pure-ASCII RFC 3339 / ISO 8601 timestamp parser (Hinnant civil-to-days).
+/// The timestamps the agents write, `2026-11-20T10:00:05.123Z` (a fraction
+/// of 1 to 6 digits, or none), as `Date.ISO8601FormatStyle` reads them;
+/// nil for any other form, which the callers read with it.
 public enum ISO8601Timestamp {
     public static func parse(_ text: String) -> TimeInterval? {
         var copy = text
         return copy.withUTF8 { buf -> TimeInterval? in
             let n = buf.count
-            guard n >= 20 else { return nil }
-            guard buf[4] == 0x2D, buf[7] == 0x2D,
-                  (buf[10] == 0x54 || buf[10] == 0x74 || buf[10] == 0x20),
-                  buf[13] == 0x3A, buf[16] == 0x3A
-            else { return nil }
-            guard let year = digits4(buf, 0),
+            guard n >= 20, buf[4] == 0x2D, buf[7] == 0x2D, buf[10] == 0x54, buf[13] == 0x3A, buf[16] == 0x3A,
+                  buf[n - 1] == 0x5A,
+                  let year = digits4(buf, 0),
                   let month = digits2(buf, 5), month >= 1, month <= 12,
                   let day = digits2(buf, 8), day >= 1, day <= daysInMonth(year: year, month: month),
                   let hour = digits2(buf, 11), hour <= 23,
                   let minute = digits2(buf, 14), minute <= 59,
-                  let second = digits2(buf, 17), second <= 60
+                  let second = digits2(buf, 17), second <= 59
             else { return nil }
-
-            var pos = 19
-            var fraction = 0.0
-            if pos < n && (buf[pos] == 0x2E || buf[pos] == 0x2C) {
-                pos += 1
-                let fracStart = pos
-                var scale = 0.1
-                while pos < n {
-                    let b = buf[pos]
-                    guard b >= 0x30 && b <= 0x39 else { break }
-                    if pos - fracStart < 9 {
-                        fraction += Double(b - 0x30) * scale
-                        scale *= 0.1
-                    }
-                    pos += 1
+            var fraction = 0
+            var scale = 1
+            if n > 20 {
+                guard buf[19] == 0x2E, n - 21 >= 1, n - 21 <= 6 else { return nil }
+                for i in 20..<(n - 1) {
+                    let digit = Int(buf[i]) - 0x30
+                    guard digit >= 0, digit <= 9 else { return nil }
+                    fraction = fraction * 10 + digit
+                    scale *= 10
                 }
-                guard pos > fracStart else { return nil }
             }
-
-            let tzOffsetSeconds: Int
-            guard pos < n else { return nil }
-            let tz = buf[pos]
-            if tz == 0x5A || tz == 0x7A {
-                guard pos + 1 == n else { return nil }
-                tzOffsetSeconds = 0
-            } else if tz == 0x2B || tz == 0x2D {
-                let sign = tz == 0x2B ? 1 : -1
-                pos += 1
-                let rem = n - pos
-                let offH: Int
-                let offM: Int
-                if rem == 5 && buf[pos + 2] == 0x3A {
-                    guard let h = digits2(buf, pos), let m = digits2(buf, pos + 3) else { return nil }
-                    offH = h; offM = m
-                } else if rem == 4 {
-                    guard let h = digits2(buf, pos), let m = digits2(buf, pos + 2) else { return nil }
-                    offH = h; offM = m
-                } else if rem == 2 {
-                    guard let h = digits2(buf, pos) else { return nil }
-                    offH = h; offM = 0
-                } else {
-                    return nil
-                }
-                guard offH <= 23, offM <= 59 else { return nil }
-                tzOffsetSeconds = sign * (offH * 3600 + offM * 60)
-            } else {
-                return nil
-            }
-
-            let days = daysFromCivil(year: year, month: month, day: day)
-            let secs = days * 86_400 + Int64(hour * 3600 + minute * 60 + second - tzOffsetSeconds)
-            return Double(secs) + fraction
+            let seconds = daysFromCivil(year: year, month: month, day: day) * 86_400 + Int64(hour * 3600 + minute * 60 + second)
+            // Through Date's reference date, as Date.ISO8601FormatStyle adds the fraction.
+            let sinceReference = Double(seconds - 978_307_200) + Double(fraction) / Double(scale)
+            return sinceReference + 978_307_200
         }
     }
 

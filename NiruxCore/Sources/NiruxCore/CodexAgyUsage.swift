@@ -19,10 +19,13 @@ struct UTF8JSONSlice {
     }
 }
 
-/// Strict, zero-allocation single-pass UTF-8 JSON object scanner used by
-/// transcript usage parsers. Returns `false` on any escape inside kept
-/// strings or unusual numeric syntax so callers fall back to
-/// `JSONSerialization` for exact compatibility.
+/// A single-pass JSON object scanner over UTF-8 bytes, for the usage
+/// parsers. It reads what JSONSerialization reads and gives the same
+/// values, or fails: an escape in a kept string, a \u escape anywhere, a
+/// kept key twice (JSONSerialization keeps the first), an exponent, a
+/// number of more than 18 digits, a kept boolean written as a number, or
+/// anything JSONSerialization refuses. On a failure the parser reads the
+/// line with JSONSerialization.
 struct UTF8JSONScanner {
     let base: UnsafePointer<UInt8>
     let count: Int
@@ -107,9 +110,10 @@ struct UTF8JSONScanner {
         return OptionalString(value: nil)
     }
 
+    /// A number fails: JSONSerialization's 0 and 1 read as booleans.
     mutating func readBoolOrSkip() -> Bool?? {
         skipWhitespace()
-        guard pos < count else { return nil }
+        guard pos < count, base[pos] != 0x2D, !(0x30...0x39).contains(base[pos]) else { return nil }
         if pos + 4 <= count, memcmp(base + pos, "true", 4) == 0 {
             pos += 4
             return .some(true)
@@ -122,8 +126,9 @@ struct UTF8JSONScanner {
         return .some(nil)
     }
 
-    /// Reads a plain non-negative JSON integer, or skips a non-number JSON value.
-    /// Returns `nil` (triggering fallback) for floats, exponents, or negatives.
+    /// Reads a non-negative integer, clamped as `TokenCounts.count` does,
+    /// or skips a value that isn't a number. Fails on a float, an exponent or
+    /// a negative number.
     mutating func readNonNegIntOrSkip() -> Int?? {
         skipWhitespace()
         guard pos < count else { return nil }
@@ -154,32 +159,59 @@ struct UTF8JSONScanner {
                     break
                 }
             }
-            return .some(val)
+            return .some(min(val, Int(Int32.max)))
         }
         if first == 0x2D { return nil }
         guard skipValue() else { return nil }
         return .some(nil)
     }
 
+    /// Fails on a control character and on an escape other than the
+    /// one-letter ones.
     mutating func skipString() -> Bool {
         guard pos < count, base[pos] == 0x22 else { return false }
         pos += 1
         while pos < count {
-            if let q = memchr(base + pos, 0x22, count - pos) {
-                let qPos = UnsafePointer(q.assumingMemoryBound(to: UInt8.self)) - base
-                var backslashes = 0
-                var k = qPos - 1
-                while k >= pos && base[k] == 0x5C {
-                    backslashes += 1
-                    k -= 1
-                }
-                pos = qPos + 1
-                if backslashes & 1 == 0 { return true }
-            } else {
-                return false
+            let b = base[pos]
+            if b == 0x22 {
+                pos += 1
+                return true
             }
+            if b < 0x20 { return false }
+            if b == 0x5C {
+                guard pos + 1 < count else { return false }
+                switch base[pos + 1] {
+                case 0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74: pos += 2
+                default: return false
+                }
+                continue
+            }
+            pos += 1
         }
         return false
+    }
+
+    /// JSON's grammar without an exponent, 18 digits at most: JSONSerialization
+    /// decides the rest (it refuses 1e400 but reads -1e400).
+    mutating func skipNumber() -> Bool {
+        if pos < count, base[pos] == 0x2D { pos += 1 }
+        let start = pos
+        guard pos < count, (0x30...0x39).contains(base[pos]) else { return false }
+        if base[pos] == 0x30 {
+            pos += 1
+        } else {
+            while pos < count, (0x30...0x39).contains(base[pos]) { pos += 1 }
+        }
+        var digits = pos - start
+        if pos < count, base[pos] == 0x2E {
+            pos += 1
+            let fraction = pos
+            while pos < count, (0x30...0x39).contains(base[pos]) { pos += 1 }
+            guard pos > fraction else { return false }
+            digits += pos - fraction
+        }
+        if pos < count, base[pos] == 0x65 || base[pos] == 0x45 { return false }
+        return digits <= 18
     }
 
     mutating func skipValue(depth: Int = 0) -> Bool {
@@ -229,19 +261,51 @@ struct UTF8JSONScanner {
             guard pos + 4 <= count, memcmp(base + pos, "null", 4) == 0 else { return false }
             pos += 4; return true
         case 0x2D, 0x30...0x39:
-            pos += 1
-            while pos < count {
-                let c = base[pos]
-                if (c >= 0x30 && c <= 0x39) || c == 0x2E || c == 0x65 || c == 0x45 || c == 0x2B || c == 0x2D {
-                    pos += 1
-                } else {
-                    break
-                }
-            }
-            return true
+            return skipNumber()
         default:
             return false
         }
+    }
+
+    /// The kept keys of one object seen so far.
+    struct KeptKeys {
+        private var seen: UInt16 = 0
+
+        /// False when the key numbered `index` came already.
+        mutating func first(_ index: Int) -> Bool {
+            let bit = UInt16(1) << index
+            defer { seen |= bit }
+            return seen & bit == 0
+        }
+    }
+
+    /// Whether `count` bytes are UTF-8 as JSONSerialization accepts it: no
+    /// overlong form, no surrogate, nothing past U+10FFFF.
+    static func isValidUTF8(_ base: UnsafePointer<UInt8>, count: Int) -> Bool {
+        var i = 0
+        while i < count {
+            let b = base[i]
+            if b < 0x80 {
+                i += 1
+                continue
+            }
+            let length: Int
+            var low: UInt8 = 0x80, high: UInt8 = 0xBF
+            switch b {
+            case 0xC2...0xDF: length = 2
+            case 0xE0: length = 3; low = 0xA0
+            case 0xE1...0xEC, 0xEE...0xEF: length = 3
+            case 0xED: length = 3; high = 0x9F
+            case 0xF0: length = 4; low = 0x90
+            case 0xF1...0xF3: length = 4
+            case 0xF4: length = 4; high = 0x8F
+            default: return false
+            }
+            guard i + length <= count, (low...high).contains(base[i + 1]) else { return false }
+            for k in 2..<max(2, length) where !(0x80...0xBF).contains(base[i + k]) { return false }
+            i += length
+        }
+        return true
     }
 }
 
@@ -265,8 +329,14 @@ public struct CodexRolloutUsageParser: TranscriptLineParser, Sendable {
     public init() {}
 
     public mutating func consume(line: Data) {
+        consume(line: line, scanning: true)
+    }
+
+    /// `scanning: false` reads each line with JSONSerialization: the
+    /// scanner's reference in tests.
+    mutating func consume(line: Data, scanning: Bool) {
         guard Self.markers.contains(where: { line.contains($0) }) else { return }
-        if !line.contains(Self.rateLimitsMarker), fastConsume(line: line) { return }
+        if scanning, !line.contains(Self.rateLimitsMarker), fastConsume(line: line) { return }
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let payload = object["payload"] as? [String: Any] else { return }
         switch (object["type"] as? String, payload["type"] as? String) {
@@ -283,9 +353,12 @@ public struct CodexRolloutUsageParser: TranscriptLineParser, Sendable {
         }
     }
 
-    private mutating func fastConsume(line: Data) -> Bool {
+    /// Reads `line` with `UTF8JSONScanner`; false when the scanner can't
+    /// read it exactly as JSONSerialization does, and nothing changed.
+    mutating func fastConsume(line: Data) -> Bool {
         line.withUnsafeBytes { raw in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return true }
+            guard UTF8JSONScanner.isValidUTF8(base, count: raw.count) else { return false }
             var scanner = UTF8JSONScanner(base: base, count: raw.count)
             var topType: UTF8JSONSlice?
             var timestampSlice: UTF8JSONSlice?
@@ -306,21 +379,22 @@ public struct CodexRolloutUsageParser: TranscriptLineParser, Sendable {
                 var output: Int?
                 var cached: Int?
                 var cacheWrite: Int?
+                var keys = UTF8JSONScanner.KeptKeys()
                 let ok = s.scanObject { k, sub in
                     if k.equals("input_tokens") {
-                        guard let n = sub.readNonNegIntOrSkip() else { return false }
+                        guard keys.first(0), let n = sub.readNonNegIntOrSkip() else { return false }
                         input = n; return true
                     }
                     if k.equals("output_tokens") {
-                        guard let n = sub.readNonNegIntOrSkip() else { return false }
+                        guard keys.first(1), let n = sub.readNonNegIntOrSkip() else { return false }
                         output = n; return true
                     }
                     if k.equals("cached_input_tokens") {
-                        guard let n = sub.readNonNegIntOrSkip() else { return false }
+                        guard keys.first(2), let n = sub.readNonNegIntOrSkip() else { return false }
                         cached = n; return true
                     }
                     if k.equals("cache_write_input_tokens") {
-                        guard let n = sub.readNonNegIntOrSkip() else { return false }
+                        guard keys.first(3), let n = sub.readNonNegIntOrSkip() else { return false }
                         cacheWrite = n; return true
                     }
                     return sub.skipValue()
@@ -332,54 +406,56 @@ public struct CodexRolloutUsageParser: TranscriptLineParser, Sendable {
                 return .some(TokenCounts(input: max(0, inp - cr - cw), output: output ?? 0, cacheWrite: cw, cacheRead: cr))
             }
 
+            var lineKeys = UTF8JSONScanner.KeptKeys()
             let ok = scanner.scanObject { key, s in
                 if key.equals("type") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(0), let v = s.readPlainStringOrSkip() else { return false }
                     topType = v.value; return true
                 }
                 if key.equals("timestamp") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(1), let v = s.readPlainStringOrSkip() else { return false }
                     timestampSlice = v.value; return true
                 }
                 if key.equals("payload") {
+                    guard lineKeys.first(2) else { return false }
                     s.skipWhitespace()
                     guard s.peek == 0x7B else { return s.skipValue() }
                     hasPayload = true
-                    payloadType = nil; payloadID = nil; payloadCwd = nil; payloadModel = nil
-                    hasInfo = false; infoCtxWindow = nil; totalCounts = nil; lastCounts = nil
+                    var payloadKeys = UTF8JSONScanner.KeptKeys()
                     return s.scanObject { pk, ps in
                         if pk.equals("type") {
-                            guard let v = ps.readPlainStringOrSkip() else { return false }
+                            guard payloadKeys.first(0), let v = ps.readPlainStringOrSkip() else { return false }
                             payloadType = v.value; return true
                         }
                         if pk.equals("id") {
-                            guard let v = ps.readPlainStringOrSkip() else { return false }
+                            guard payloadKeys.first(1), let v = ps.readPlainStringOrSkip() else { return false }
                             payloadID = v.value; return true
                         }
                         if pk.equals("cwd") {
-                            guard let v = ps.readPlainStringOrSkip() else { return false }
+                            guard payloadKeys.first(2), let v = ps.readPlainStringOrSkip() else { return false }
                             payloadCwd = v.value; return true
                         }
                         if pk.equals("model") {
-                            guard let v = ps.readPlainStringOrSkip() else { return false }
+                            guard payloadKeys.first(3), let v = ps.readPlainStringOrSkip() else { return false }
                             payloadModel = v.value; return true
                         }
                         if pk.equals("info") {
+                            guard payloadKeys.first(4) else { return false }
                             ps.skipWhitespace()
                             guard ps.peek == 0x7B else { return ps.skipValue() }
                             hasInfo = true
-                            infoCtxWindow = nil; totalCounts = nil; lastCounts = nil
+                            var infoKeys = UTF8JSONScanner.KeptKeys()
                             return ps.scanObject { ik, iscan in
                                 if ik.equals("model_context_window") {
-                                    guard let n = iscan.readNonNegIntOrSkip() else { return false }
+                                    guard infoKeys.first(0), let n = iscan.readNonNegIntOrSkip() else { return false }
                                     infoCtxWindow = n; return true
                                 }
                                 if ik.equals("total_token_usage") {
-                                    guard let c = readCodexCounts(&iscan) else { return false }
+                                    guard infoKeys.first(1), let c = readCodexCounts(&iscan) else { return false }
                                     totalCounts = c; return true
                                 }
                                 if ik.equals("last_token_usage") {
-                                    guard let c = readCodexCounts(&iscan) else { return false }
+                                    guard infoKeys.first(2), let c = readCodexCounts(&iscan) else { return false }
                                     lastCounts = c; return true
                                 }
                                 return iscan.skipValue()
@@ -402,13 +478,7 @@ public struct CodexRolloutUsageParser: TranscriptLineParser, Sendable {
                 if let infoCtxWindow { contextWindow = infoCtxWindow }
                 if let last = lastCounts, last.context + last.output > 0, totalCounts == nil || totalCounts != lastTotal {
                     lastTotal = totalCounts
-                    let ts: TimeInterval
-                    if let timestampSlice {
-                        let tsStr = timestampSlice.makeString(base: base)
-                        ts = ISO8601Timestamp.parse(tsStr) ?? UsageEvent.time(tsStr)
-                    } else {
-                        ts = 0
-                    }
+                    let ts = timestampSlice.map { UsageEvent.time($0.makeString(base: base)) } ?? 0
                     events.append(UsageEvent(timestamp: ts, model: model, counts: last))
                 }
             }

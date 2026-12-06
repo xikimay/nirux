@@ -105,11 +105,17 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
     }
 
     public mutating func consume(line: Data) {
+        consume(line: line, scanning: true)
+    }
+
+    /// `scanning: false` reads each line with JSONSerialization: the
+    /// scanner's reference in tests.
+    mutating func consume(line: Data, scanning: Bool) {
         if cwd != nil, line.withUnsafeBytes({ Self.isSkippablePrefix($0) }) { return }
         let hasUsage = line.contains(Self.usageMarker) && line.contains(Self.assistantMarker)
         guard hasUsage || line.contains(Self.compactMarker)
             || (cwd == nil && line.contains(Self.cwdMarker)) else { return }
-        if !line.contains(Self.iterationsMarker), fastConsume(line: line) { return }
+        if scanning, !line.contains(Self.iterationsMarker), fastConsume(line: line) { return }
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
         if cwd == nil, let value = object["cwd"] as? String, !value.isEmpty { cwd = value }
         guard subagentID != nil || object["isSidechain"] as? Bool != true else { return }
@@ -137,9 +143,12 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
         return false
     }
 
-    private mutating func fastConsume(line: Data) -> Bool {
+    /// Reads `line` with `UTF8JSONScanner`; false when the scanner can't
+    /// read it exactly as JSONSerialization does, and nothing changed.
+    mutating func fastConsume(line: Data) -> Bool {
         line.withUnsafeBytes { raw in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return true }
+            guard UTF8JSONScanner.isValidUTF8(base, count: raw.count) else { return false }
             var scanner = UTF8JSONScanner(base: base, count: raw.count)
             var typeSlice: UTF8JSONSlice?
             var subtypeSlice: UTF8JSONSlice?
@@ -158,93 +167,95 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
             var cacheReadTokens: Int?
             var hourCacheWriteTokens: Int?
 
+            var lineKeys = UTF8JSONScanner.KeptKeys()
             let ok = scanner.scanObject { key, s in
                 if key.equals("type") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(0), let v = s.readPlainStringOrSkip() else { return false }
                     typeSlice = v.value
                     return true
                 }
                 if key.equals("subtype") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(1), let v = s.readPlainStringOrSkip() else { return false }
                     subtypeSlice = v.value
                     return true
                 }
                 if key.equals("cwd") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(2), let v = s.readPlainStringOrSkip() else { return false }
                     cwdSlice = v.value
                     return true
                 }
                 if key.equals("timestamp") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(3), let v = s.readPlainStringOrSkip() else { return false }
                     timestampSlice = v.value
                     return true
                 }
                 if key.equals("requestId") {
-                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    guard lineKeys.first(4), let v = s.readPlainStringOrSkip() else { return false }
                     requestIDSlice = v.value
                     return true
                 }
                 if key.equals("isSidechain") {
-                    guard let b = s.readBoolOrSkip() else { return false }
+                    guard lineKeys.first(5), let b = s.readBoolOrSkip() else { return false }
                     isSidechain = b == true
                     return true
                 }
                 if key.equals("isApiErrorMessage") {
-                    guard let b = s.readBoolOrSkip() else { return false }
+                    guard lineKeys.first(6), let b = s.readBoolOrSkip() else { return false }
                     isApiError = b == true
                     return true
                 }
                 if key.equals("message") {
+                    guard lineKeys.first(7) else { return false }
                     s.skipWhitespace()
                     guard s.peek == 0x7B else { return s.skipValue() }
                     hasMessage = true
-                    msgModel = nil; msgID = nil; hasUsageObj = false
-                    inputTokens = nil; outputTokens = nil; cacheWriteTokens = nil
-                    cacheReadTokens = nil; hourCacheWriteTokens = nil
+                    var messageKeys = UTF8JSONScanner.KeptKeys()
                     return s.scanObject { mKey, ms in
                         if mKey.equals("model") {
-                            guard let v = ms.readPlainStringOrSkip() else { return false }
+                            guard messageKeys.first(0), let v = ms.readPlainStringOrSkip() else { return false }
                             msgModel = v.value
                             return true
                         }
                         if mKey.equals("id") {
-                            guard let v = ms.readPlainStringOrSkip() else { return false }
+                            guard messageKeys.first(1), let v = ms.readPlainStringOrSkip() else { return false }
                             msgID = v.value
                             return true
                         }
                         if mKey.equals("usage") {
+                            guard messageKeys.first(2) else { return false }
                             ms.skipWhitespace()
                             guard ms.peek == 0x7B else { return ms.skipValue() }
                             hasUsageObj = true
-                            inputTokens = nil; outputTokens = nil; cacheWriteTokens = nil
-                            cacheReadTokens = nil; hourCacheWriteTokens = nil
+                            var usageKeys = UTF8JSONScanner.KeptKeys()
                             return ms.scanObject { uKey, us in
                                 if uKey.equals("input_tokens") {
-                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    guard usageKeys.first(0), let n = us.readNonNegIntOrSkip() else { return false }
                                     inputTokens = n
                                     return true
                                 }
                                 if uKey.equals("output_tokens") {
-                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    guard usageKeys.first(1), let n = us.readNonNegIntOrSkip() else { return false }
                                     outputTokens = n
                                     return true
                                 }
                                 if uKey.equals("cache_creation_input_tokens") {
-                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    guard usageKeys.first(2), let n = us.readNonNegIntOrSkip() else { return false }
                                     cacheWriteTokens = n
                                     return true
                                 }
                                 if uKey.equals("cache_read_input_tokens") {
-                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    guard usageKeys.first(3), let n = us.readNonNegIntOrSkip() else { return false }
                                     cacheReadTokens = n
                                     return true
                                 }
                                 if uKey.equals("cache_creation") {
+                                    guard usageKeys.first(4) else { return false }
                                     us.skipWhitespace()
                                     guard us.peek == 0x7B else { return us.skipValue() }
+                                    var cacheKeys = UTF8JSONScanner.KeptKeys()
                                     return us.scanObject { cKey, cs in
                                         if cKey.equals("ephemeral_1h_input_tokens") {
-                                            guard let n = cs.readNonNegIntOrSkip() else { return false }
+                                            guard cacheKeys.first(0), let n = cs.readNonNegIntOrSkip() else { return false }
                                             hourCacheWriteTokens = n
                                             return true
                                         }
@@ -290,13 +301,7 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
                 model = nil
             }
             guard counts.context > 0 else { return true }
-            let timestamp: TimeInterval
-            if let timestampSlice {
-                let tsStr = timestampSlice.makeString(base: base)
-                timestamp = ISO8601Timestamp.parse(tsStr) ?? UsageEvent.time(tsStr)
-            } else {
-                timestamp = 0
-            }
+            let timestamp = timestampSlice.map { UsageEvent.time($0.makeString(base: base)) } ?? 0
             let id = (msgID ?? requestIDSlice)?.makeString(base: base)
             applyParsedResponse(id: id, model: model, counts: counts, context: counts.context, timestamp: timestamp)
             return true
