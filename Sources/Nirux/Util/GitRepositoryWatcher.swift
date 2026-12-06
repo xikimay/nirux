@@ -453,9 +453,15 @@ private final class SharedStreamPool {
         let becameEmpty = subscription.box.remove(id: subscription.id)
         guard becameEmpty, let entry = entries[subscription.key], entry.box === subscription.box else { return }
         entries.removeValue(forKey: subscription.key)
-        FSEventStreamStop(entry.stream)
-        FSEventStreamInvalidate(entry.stream)
-        FSEventStreamRelease(entry.stream)
+        // On the stream's own queue, where its callbacks run: none can run
+        // while it is freed. Its address crosses over, used there only.
+        let address = UInt(bitPattern: entry.stream)
+        Self.eventQueue.async {
+            guard let stream = FSEventStreamRef(bitPattern: address) else { return }
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+        }
     }
 }
 
