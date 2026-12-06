@@ -206,10 +206,10 @@ enum TranscriptSearch {
         }
 
         mutating func line(_ bytes: UnsafeRawBufferPointer) {
-            guard !TranscriptSearch.isSkippablePrefix(bytes),
-                  !TranscriptSearch.isToolResult(bytes) else { return }
-            if titles.read(bytes) { return }
+            guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
+            if !TranscriptSearch.isMessageTypePrefix(bytes), titles.read(bytes) { return }
             guard TranscriptSearch.containsIgnoringASCIICase(bytes, pattern),
+                  !TranscriptSearch.isToolResult(bytes),
                   let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object)
             else { return }
             let found = ScrollbackSearch.search(needle, in: message.text, limit: limit)
@@ -262,6 +262,23 @@ enum TranscriptSearch {
         let text: String
         /// When it was written, if the line says.
         let timestamp: Date?
+    }
+
+    private static let assistantTypePrefix = Array("{\"type\":\"assistant\",".utf8)
+    private static let userTypePrefix = Array("{\"type\":\"user\",".utf8)
+
+    static func isMessageTypePrefix(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard let base = bytes.baseAddress else { return false }
+        let count = bytes.count
+        if count >= assistantTypePrefix.count,
+           assistantTypePrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, assistantTypePrefix.count) == 0 }) {
+            return true
+        }
+        if count >= userTypePrefix.count,
+           userTypePrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, userTypePrefix.count) == 0 }) {
+            return true
+        }
+        return false
     }
 
     private static let toolResultMarker = Array("\"type\":\"tool_result\"".utf8)

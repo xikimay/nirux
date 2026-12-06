@@ -132,9 +132,8 @@ enum HistorySearch {
             var lineNumber = 0
             let reading = TranscriptSearch.readLines(transcriptAt: transcript.path, budget: &budget, maxBytes: maxBytes) { bytes in
                 lineNumber += 1
-                guard !TranscriptSearch.isSkippablePrefix(bytes),
-                      !TranscriptSearch.isToolResult(bytes) else { return }
-                if titles.read(bytes) { return }
+                guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
+                if !TranscriptSearch.isMessageTypePrefix(bytes), titles.read(bytes) { return }
                 let allMatched: Bool
                 if Folding.isPureASCII(bytes) {
                     allMatched = patterns.allSatisfy { TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
@@ -143,6 +142,7 @@ enum HistorySearch {
                     allMatched = patterns.allSatisfy { Folding.contains(folded, $0) }
                 }
                 guard allMatched,
+                      !TranscriptSearch.isToolResult(bytes),
                       let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object),
                       query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true,
                       query.terms.allSatisfy({ firstMatch(of: $0, in: message.text) != nil })
