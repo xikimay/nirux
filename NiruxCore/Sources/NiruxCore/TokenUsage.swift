@@ -36,11 +36,44 @@ public struct TokenCounts: Hashable, Sendable {
     /// List prices of each family's current model (2026-11), per Opus 5.5
     /// input token ($4/M); other agents' models price as Opus.
     static func price(_ model: String?) -> (input: Double, output: Double, cacheRead: Double) {
-        let name = model?.lowercased() ?? ""
-        if name.contains("fable") || name.contains("mythos") { return (2, 10, 0.05) }
-        if name.contains("sonnet") { return (0.5, 2.5, 0.025) }
-        if name.contains("haiku") { return (0.025, 0.125, 0.0025) }
+        guard let model, !model.isEmpty else { return (1, 5, 0.05) }
+        if containsASCIILower(model, needle: fableBytes) || containsASCIILower(model, needle: mythosBytes) {
+            return (2, 10, 0.05)
+        }
+        if containsASCIILower(model, needle: sonnetBytes) { return (0.5, 2.5, 0.025) }
+        if containsASCIILower(model, needle: haikuBytes) { return (0.025, 0.125, 0.0025) }
         return (1, 5, 0.05)
+    }
+
+    func weighted(price: (input: Double, output: Double, cacheRead: Double)) -> Double {
+        let writes = 1.25 * Double(cacheWrite - hourCacheWrite) + 2 * Double(hourCacheWrite)
+        return price.input * (Double(input) + writes) + price.cacheRead * Double(cacheRead) + price.output * Double(output)
+    }
+
+    private static let fableBytes: [UInt8] = Array("fable".utf8)
+    private static let mythosBytes: [UInt8] = Array("mythos".utf8)
+    private static let sonnetBytes: [UInt8] = Array("sonnet".utf8)
+    private static let haikuBytes: [UInt8] = Array("haiku".utf8)
+
+    private static func containsASCIILower(_ string: String, needle: [UInt8]) -> Bool {
+        func scan(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
+            let n = needle.count
+            guard buf.count >= n else { return false }
+            let first = needle[0]
+            let limit = buf.count - n
+            var i = 0
+            while i <= limit {
+                if (buf[i] | 0x20) == first {
+                    var j = 1
+                    while j < n && (buf[i + j] | 0x20) == needle[j] { j += 1 }
+                    if j == n { return true }
+                }
+                i += 1
+            }
+            return false
+        }
+        var copy = string
+        return copy.withUTF8(scan)
     }
 
     /// A count read from JSON: nil unless a number (a boolean isn't one),
@@ -107,11 +140,13 @@ public struct UsageEvent: Hashable, Sendable {
     /// fractional seconds; 0 for anything else.
     static func time(_ value: Any?) -> TimeInterval {
         guard let text = value as? String else { return 0 }
-        let date = (try? fractionalTime.parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
+        if let parsed = ISO8601Timestamp.parse(text) { return parsed }
+        let date = (try? fractionalTime.parse(text)) ?? (try? wholeTime.parse(text))
         return date?.timeIntervalSince1970 ?? 0
     }
 
     private static let fractionalTime = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeTime = Date.ISO8601FormatStyle()
 }
 
 public enum UsageAgent: String, Hashable, Sendable, CaseIterable {
