@@ -106,10 +106,76 @@ final class AgentSessionLedgerTests: XCTestCase {
     /// A version Foundation reads as a number (`true` is 1) isn't
     /// unreadable: the line stays whole, as a newer build's.
     func testALineWithAnOddVersionStaysWhole() {
-        let line = #"{"agent":"claude","sessionID":"s1","v":true}"#
+        let line = completeLine(["v": "true"])
         let parsed = AgentSessionLedger.parse(Data((line + "\n").utf8))
         XCTAssertEqual(parsed.unreadableLines, 0)
+        XCTAssertTrue(parsed.records.isEmpty)
         XCTAssertEqual(Array(parsed.foreignLines.values), [Data(line.utf8)])
+    }
+
+    /// A record is read as JSONDecoder reads it, each field given a value of
+    /// another type, a number too big, or null.
+    func testALineIsReadAsJSONDecoderReadsIt() throws {
+        let values = [
+            "true", "false", "0", "1", "1.0", "1e0", "1.5", "-1", "9223372036854775807", "9223372036854775808",
+            "9007199254740993", "1e400", "null", #""1""#, #""idle""#, "[]", "{}"
+        ]
+        var lines = [completeLine([:])]
+        for key in Self.completeFields.map(\.key) where key != "agent" && key != "sessionID" {
+            lines += values.map { completeLine([key: $0]) }
+        }
+        for key in ["number", "url", "state"] {
+            lines += values.map { completeLine(["pullRequest": pullRequest([key: $0])]) }
+        }
+        for key in ["branch", "worktreeRoot", "head"] {
+            lines += values.map { completeLine(["checkout": checkout([key: $0])]) }
+        }
+        for line in lines {
+            let data = Data(line.utf8)
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let parsed = AgentSessionLedger.parse(data)
+            guard let version = object?["v"] as? Int, version > 0 else {
+                XCTAssertEqual(parsed.unreadableLines, 1, line)
+                continue
+            }
+            let decoded = version <= AgentSessionLedger.schemaVersion
+                ? try? JSONDecoder().decode(AgentSessionRecord.self, from: data) : nil
+            XCTAssertEqual(parsed.records["claude:s1"], decoded, line)
+            XCTAssertEqual(parsed.foreignLines["claude:s1"], decoded == nil ? data : nil, line)
+        }
+        let biggest = AgentSessionLedger.parse(Data(completeLine([
+            "columnIndex": "9223372036854775807", "pullRequest": pullRequest(["number": "9007199254740993"])
+        ]).utf8)).records["claude:s1"]
+        XCTAssertEqual(biggest?.columnIndex, Int.max)
+        XCTAssertEqual(biggest?.pullRequest?.number, 9_007_199_254_740_993)
+    }
+
+    private static let completeFields: KeyValuePairs = [
+        "v": "1", "agent": #""claude""#, "sessionID": #""s1""#, "agentModel": #""opus""#, "name": #""name""#,
+        "cwd": #""/repo""#, "transcriptPath": #""/t.jsonl""#, "checkout": "", "pullRequest": "",
+        "startedAt": "1", "lastStartAt": "2", "lastActivityAt": "3.5", "endedAt": "4", "status": #""idle""#,
+        "hasConversation": "true", "workspaceID": #""w""#, "workspaceTitle": #""t""#, "agentUUID": #""u""#, "columnIndex": "2"
+    ]
+
+    /// A line with every field, as JSON text, `changed` written as given.
+    private func completeLine(_ changed: [String: String]) -> String {
+        let fields = Self.completeFields.map { key, value in
+            let raw = changed[key] ?? (key == "checkout" ? checkout([:]) : key == "pullRequest" ? pullRequest([:]) : value)
+            return "\"\(key)\":\(raw)"
+        }
+        return "{" + fields.joined(separator: ",") + "}"
+    }
+
+    private func checkout(_ changed: [String: String]) -> String {
+        let fields: KeyValuePairs = [
+            "branch": #""b""#, "worktreeRoot": #""/w""#, "mainCheckout": #""/m""#, "repository": #""github.com/o/r""#, "head": #""abc""#
+        ]
+        return "{" + fields.map { "\"\($0)\":\(changed[$0] ?? $1)" }.joined(separator: ",") + "}"
+    }
+
+    private func pullRequest(_ changed: [String: String]) -> String {
+        let fields: KeyValuePairs = ["number": "7", "url": #""https://example.test/7""#, "state": #""OPEN""#]
+        return "{" + fields.map { "\"\($0)\":\(changed[$0] ?? $1)" }.joined(separator: ",") + "}"
     }
 
     /// A session's older line, damaged, still counts as unreadable when a

@@ -373,6 +373,7 @@ final class AgentSessionLedger {
         parsed.endsWithNewline = data.isEmpty || data.last == 0x0A
         guard !data.isEmpty else { return parsed }
         var seen = Set<String>()
+        let decoder = JSONDecoder()
         data.withUnsafeBytes { rawBuf in
             guard let base = rawBuf.baseAddress else { return }
             let total = rawBuf.count
@@ -399,10 +400,11 @@ final class AgentSessionLedger {
                         return
                     }
                     let key = AgentSessionRecord.key(agent: agent, sessionID: sessionID)
+                    // The last line of a session wins: an older one is only read.
                     guard seen.insert(key).inserted else { return }
-                    if version <= schemaVersion, hasOnlyKnownKeys(object),
-                       let codingAgent = CodingAgent(rawValue: agent), codingAgent.sendsHooks,
-                       let record = decodeRecord(object, version: version, agent: codingAgent, sessionID: sessionID) {
+                    // Records come from hooks: one of an agent without them is a newer build's.
+                    if version <= schemaVersion, hasOnlyKnownKeys(object), CodingAgent(rawValue: agent)?.sendsHooks == true,
+                       let record = try? decoder.decode(AgentSessionRecord.self, from: view) {
                         parsed.records[key] = record
                     } else {
                         parsed.foreignLines[key] = Data(bytes: ptr + lineStart, count: len)
@@ -411,101 +413,6 @@ final class AgentSessionLedger {
             }
         }
         return parsed
-    }
-
-    @inline(__always)
-    private nonisolated static func intField(_ value: Any?) -> Int? {
-        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        let d = num.doubleValue
-        guard d.isFinite, d == floor(d), d >= Double(Int.min), d <= Double(Int.max) else { return nil }
-        return Int(d)
-    }
-
-    @inline(__always)
-    private nonisolated static func doubleField(_ value: Any?) -> TimeInterval? {
-        guard let num = value as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        return num.doubleValue
-    }
-
-    @inline(__always)
-    private nonisolated static func boolField(_ value: Any?) -> Bool? {
-        guard let num = value as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return nil }
-        return num.boolValue
-    }
-
-    private nonisolated static func optionalString(_ object: [String: Any], _ key: String) -> (ok: Bool, value: String?) {
-        guard let raw = object[key], !(raw is NSNull) else { return (true, nil) }
-        guard let s = raw as? String else { return (false, nil) }
-        return (true, s)
-    }
-
-    private nonisolated static func decodeRecord(
-        _ object: [String: Any], version: Int, agent: CodingAgent, sessionID: String
-    ) -> AgentSessionRecord? {
-        guard let startedAt = doubleField(object["startedAt"]),
-              let lastStartAt = doubleField(object["lastStartAt"]),
-              let lastActivityAt = doubleField(object["lastActivityAt"]),
-              let statusRaw = object["status"] as? String,
-              let status = AgentSessionRecord.Status(rawValue: statusRaw),
-              let hasConversation = boolField(object["hasConversation"])
-        else { return nil }
-        let endedAt: TimeInterval?
-        if let rawEnded = object["endedAt"], !(rawEnded is NSNull) {
-            guard let v = doubleField(rawEnded) else { return nil }
-            endedAt = v
-        } else {
-            endedAt = nil
-        }
-        let agentModel = optionalString(object, "agentModel"); guard agentModel.ok else { return nil }
-        let name = optionalString(object, "name"); guard name.ok else { return nil }
-        let cwd = optionalString(object, "cwd"); guard cwd.ok else { return nil }
-        let transcriptPath = optionalString(object, "transcriptPath"); guard transcriptPath.ok else { return nil }
-        let workspaceID = optionalString(object, "workspaceID"); guard workspaceID.ok else { return nil }
-        let workspaceTitle = optionalString(object, "workspaceTitle"); guard workspaceTitle.ok else { return nil }
-        let agentUUID = optionalString(object, "agentUUID"); guard agentUUID.ok else { return nil }
-        let columnIndex: Int?
-        if let rawCol = object["columnIndex"], !(rawCol is NSNull) {
-            guard let v = intField(rawCol) else { return nil }
-            columnIndex = v
-        } else {
-            columnIndex = nil
-        }
-        let checkout: AgentSessionRecord.Checkout?
-        if let rawCO = object["checkout"], !(rawCO is NSNull) {
-            guard let co = rawCO as? [String: Any],
-                  let branch = co["branch"] as? String,
-                  let wtRoot = co["worktreeRoot"] as? String
-            else { return nil }
-            let mainCO = optionalString(co, "mainCheckout"); guard mainCO.ok else { return nil }
-            let repo = optionalString(co, "repository"); guard repo.ok else { return nil }
-            let head = optionalString(co, "head"); guard head.ok else { return nil }
-            checkout = AgentSessionRecord.Checkout(
-                branch: branch, worktreeRoot: wtRoot, mainCheckout: mainCO.value,
-                repository: repo.value, head: head.value
-            )
-        } else {
-            checkout = nil
-        }
-        let pullRequest: AgentSessionRecord.PullRequest?
-        if let rawPR = object["pullRequest"], !(rawPR is NSNull) {
-            guard let pr = rawPR as? [String: Any],
-                  let number = intField(pr["number"]),
-                  let url = pr["url"] as? String,
-                  let state = pr["state"] as? String
-            else { return nil }
-            pullRequest = AgentSessionRecord.PullRequest(number: number, url: url, state: state)
-        } else {
-            pullRequest = nil
-        }
-        return AgentSessionRecord(
-            schemaVersion: version, agent: agent, sessionID: sessionID,
-            agentModel: agentModel.value, name: name.value, cwd: cwd.value,
-            transcriptPath: transcriptPath.value, checkout: checkout, pullRequest: pullRequest,
-            startedAt: startedAt, lastStartAt: lastStartAt, lastActivityAt: lastActivityAt,
-            endedAt: endedAt, status: status, hasConversation: hasConversation,
-            workspaceID: workspaceID.value, workspaceTitle: workspaceTitle.value,
-            agentUUID: agentUUID.value, columnIndex: columnIndex
-        )
     }
 
     /// Keys a newer build added without a new `v` would be lost in a
