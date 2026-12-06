@@ -328,6 +328,9 @@ final class ColumnState {
     /// The terminal's background opacity (Settings › Appearance ›
     /// Terminals); 1, opaque on the canvas fill.
     private(set) var terminalOpacity: Double = 1
+    /// False while a restored deferred-agent column sleeps behind its overlay,
+    /// avoiding eager libghostty `TerminalController` creation at launch.
+    private var hasAttachedTerminalController = false
     /// Whether the shell last said the column is on screen.
     private var terminalOnScreen = false
     /// The desktop's blur under the terminal, in place of the canvas fill,
@@ -335,17 +338,36 @@ final class ColumnState {
     /// screen, once the terminal draws.
     private(set) var terminalFrost: NSVisualEffectView?
 
+    func ensureTerminalController() {
+        guard !hasAttachedTerminalController, let terminal = terminalView, let ptySession = pty else { return }
+        hasAttachedTerminalController = true
+        let cwd = terminalSpec?.cwd ?? ""
+        let controller = TerminalAppearance.makeController()
+        if terminalOpacity != 1 {
+            controller.setTerminalConfiguration(TerminalOpacity.configuration(
+                terminalOpacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
+            ))
+        }
+        terminal.controller = controller
+        terminal.configuration = TerminalSurfaceOptions(
+            backend: .inMemory(ptySession.terminalSession),
+            workingDirectory: cwd
+        )
+    }
+
     /// Shows the terminal's background at `opacity` over the desktop's blur
     /// (`TerminalOpacity`), with the minimum contrast its own config allows;
     /// a column without a terminal stays opaque.
     func showTerminalOpacity(_ opacity: Double, onScreen: Bool) {
         guard let terminal = terminalView else { return }
         terminalOnScreen = onScreen
-        if opacity != terminalOpacity, let controller = terminal.controller {
+        if opacity != terminalOpacity {
             terminalOpacity = opacity
-            controller.setTerminalConfiguration(TerminalOpacity.configuration(
-                opacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
-            ))
+            if let controller = terminal.controller {
+                controller.setTerminalConfiguration(TerminalOpacity.configuration(
+                    opacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
+                ))
+            }
         }
         updateTerminalFrost()
     }
@@ -437,11 +459,6 @@ final class ColumnState {
         }
 
         let terminal = TerminalView(frame: .zero)
-        terminal.controller = TerminalAppearance.makeController()
-        terminal.configuration = TerminalSurfaceOptions(
-            backend: .inMemory(ptySession.terminalSession),
-            workingDirectory: cwd
-        )
         terminal.delegate = self
         // libghostty-spm takes drops on the terminal itself: Nirux's own
         // drop view underneath keeps them (paths into the PTY, none while
@@ -449,6 +466,9 @@ final class ColumnState {
         terminal.unregisterDraggedTypes()
         view.addSubview(terminal)
         terminalView = terminal
+        if shellArgs != nil {
+            ensureTerminalController()
+        }
 
         // Header (above the terminal, not overlapping)
         setupHeader()
@@ -525,6 +545,7 @@ final class ColumnState {
     func takeDeferredAgent() -> DeferredAgentLaunch? {
         guard let deferredAgent else { return nil }
         self.deferredAgent = nil
+        ensureTerminalController()
         hideDeferredAgentNotice()
         return deferredAgent
     }
@@ -533,6 +554,7 @@ final class ColumnState {
     /// like any agent column restored at launch. Once only.
     func startShell(command: String) {
         guard !isShellStartScheduled, let spec = terminalSpec else { return }
+        ensureTerminalController()
         let args = Self.commandShellArgs(command)
         terminalSpec = (spec.cwd, args, spec.environment)
         scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment)
@@ -901,6 +923,7 @@ final class ColumnState {
     /// scrollback.
     func restartShell(running command: String? = nil) {
         guard !isRestartingShell, pty?.hasExited == true, let spec = terminalSpec else { return }
+        ensureTerminalController()
         shellExitedOverlay?.isHidden = true
         let size = pty?.lastSize ?? (cols: 80, rows: 24)
         pty?.start(

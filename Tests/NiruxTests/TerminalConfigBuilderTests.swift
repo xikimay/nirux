@@ -387,6 +387,21 @@ final class TerminalConfigLibghosttyTests: XCTestCase {
         XCTAssertTrue(config().contains("background = #222222"))
     }
 
+    /// A config that is a link (a dotfiles folder): an edit of the file it
+    /// points to reaches the next terminal.
+    func testALinkedConfigsEditsReachTheNextTerminal() throws {
+        let home = try makeHome([:])
+        let defaults = try makeDefaults()
+        let target = home + "/dotfiles-ghostty"
+        try "font-size = 15\n".write(toFile: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: home + "/.config/ghostty/config", withDestinationPath: target)
+        let config = { TerminalAppearance.currentConfig(environment: [:], home: home, defaults: defaults) }
+        XCTAssertTrue(config().contains("font-size = 15"))
+
+        try "font-size = 16\n".write(toFile: target, atomically: true, encoding: .utf8)
+        XCTAssertTrue(config().contains("font-size = 16"))
+    }
+
     func testDeprecatedAndColorspaceKeysAreAccepted() {
         let result = sanitize("bold-is-bright = true\ncursor-invert-fg-bg = true\nselection-invert-fg-bg = true\n"
             + "window-colorspace = display-p3\n")

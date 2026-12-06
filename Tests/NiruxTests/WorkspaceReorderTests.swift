@@ -48,6 +48,17 @@ final class WorkspaceReorderTests: XCTestCase {
         XCTAssertEqual(visibleIDs(store), ["lead", "also", "a", "kept", "b", "old"])
     }
 
+    /// A loop of parents (a hand-edited state) lists at the top level, in
+    /// the store's order.
+    @MainActor
+    func testALoopOfParentsListsInTheStoresOrder() {
+        let store = WorkspaceStore()
+        for (id, parent) in [("a", "b"), ("b", "a"), ("c", nil)] as [(String, String?)] {
+            store.appendWorkspace(WorkspaceState(id: id, title: id, cwd: "/tmp/\(id)", parentWorkspaceID: parent), activate: false)
+        }
+        XCTAssertEqual(visibleIDs(store), ["a", "b", "c"])
+    }
+
     @MainActor
     func testMoveToPositionMovesDownMultipleSteps() {
         let store = makeStore(titles: ["a", "b", "c", "d"])

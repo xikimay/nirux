@@ -436,7 +436,11 @@ final class NiruxShellView: NSView {
     private var windowObservers: [NSObjectProtocol] = []
     var lastVisibleStripSize: NSSize = .zero
 
-    override init(frame: NSRect) {
+    override convenience init(frame: NSRect) {
+        self.init(frame: frame, willRestoreState: false)
+    }
+
+    init(frame: NSRect, willRestoreState: Bool) {
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true
@@ -470,15 +474,9 @@ final class NiruxShellView: NSView {
         addSubview(statusBar)
         statusBar.onContentChange = { [weak self] in self?.relayout(animated: false) }
 
-        let workspace = WorkspaceState(
-            title: NewTask.folderTitle(NSHomeDirectory(), home: NSHomeDirectory()),
-            cwd: NSHomeDirectory(),
-            profileID: activeProfileID,
-            missionHandoffsEnabled: Self.currentMissionHandoffsEnabled()
-        )
-        wireWorkspace(workspace)
-        workspaces.append(workspace)
-        verticalStrip.addSubview(workspace.containerView)
+        if !willRestoreState {
+            installInitialHomeWorkspace()
+        }
         sidebar.onOpenTaskThread = { [weak self] id, card in
             guard let self else { return }
             let space = activeProfileID
@@ -630,10 +628,25 @@ final class NiruxShellView: NSView {
             guard self.activeWSIndex == wsIndex else { return }
             self.goToColumn(colIndex)
         }
-        updateSidebar()
-        relayoutForNewSize()
+        if !willRestoreState {
+            updateSidebar()
+            relayoutForNewSize()
+        }
 
         startHeartbeat()
+    }
+
+    func installInitialHomeWorkspace() {
+        let home = NSHomeDirectory()
+        let workspace = WorkspaceState(
+            title: NewTask.folderTitle(home, home: home),
+            cwd: home,
+            profileID: activeProfileID,
+            missionHandoffsEnabled: Self.currentMissionHandoffsEnabled()
+        )
+        wireWorkspace(workspace)
+        workspaceStore.appendWorkspace(workspace, activate: true)
+        verticalStrip.addSubview(workspace.containerView)
     }
 
     @available(*, unavailable)
