@@ -511,8 +511,7 @@ public struct MissionMailbox: Sendable {
 
     /// The milliseconds a claimed letter's name starts with.
     private static func claimedStamp(of name: String) -> Double? {
-        guard let dash = name.firstIndex(of: "-") else { return nil }
-        return Double(name[..<dash])
+        name.split(separator: "-", maxSplits: 1).first.flatMap { Double($0) }
     }
 
     private static func claimedParts(of name: String) -> (stamp: Double, id: String)? {
