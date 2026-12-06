@@ -30,7 +30,7 @@ FileManager.default NiruxCore/Sources/NiruxCore/KnowledgeStore.swift 4
 FileManager.default NiruxCore/Sources/NiruxCore/MissionDelivery.swift 19
 FileManager.default NiruxCore/Sources/NiruxCore/NiruxOneShotUsage.swift 3
 FileManager.default NiruxCore/Sources/NiruxCore/PrivateFileWrite.swift 1
-FileManager.default NiruxCore/Sources/NiruxCore/QuotaReadingLog.swift 4
+FileManager.default NiruxCore/Sources/NiruxCore/QuotaReadingLog.swift 3
 FileManager.default NiruxCore/Sources/NiruxCore/TaskThread+Store.swift 2
 FileManager.default NiruxCore/Sources/nirux-changelog/main.swift 1
 NSHomeDirectory() NiruxCore/Sources/NiruxCore/String+Path.swift 1

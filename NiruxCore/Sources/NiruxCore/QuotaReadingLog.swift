@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Claude's plan usage readings over the last days, as its status line
 /// reported them: one line per reading in a file per UTC day,
@@ -37,31 +38,70 @@ public enum QuotaReadingLog {
         _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 
+    private struct FileKey: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
+    private struct CachedFile: Sendable {
+        let key: FileKey
+        let entries: [(window: String, reading: QuotaReading)]
+    }
+
+    private static let fileCache = OSAllocatedUnfairLock(initialState: [String: CachedFile]())
+
     /// The readings since `since`, by window, oldest first.
     public static func read(in folder: String, since: TimeInterval) -> [String: [QuotaReading]] {
         var readings: [String: [QuotaReading]] = [:]
-        for path in files(in: folder) where (FileStatus(path)?.modifiedAt ?? 0) >= since {
-            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n") {
-                guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-                      let window = object["window"] as? String,
-                      let time = (object["time"] as? NSNumber)?.doubleValue, time >= since,
-                      let used = (object["used"] as? NSNumber)?.doubleValue,
-                      let resetsAt = (object["resets_at"] as? NSNumber)?.doubleValue else { continue }
-                readings[window, default: []].append(QuotaReading(time: time, usedPercent: used, resetsAt: resetsAt))
+        for path in files(in: folder) {
+            guard let st = FileStatus(path), st.isFile, st.modifiedAt >= since else { continue }
+            let key = FileKey(device: st.device, inode: st.inode, size: st.size, mtimeSec: st.mtimeSec, mtimeNsec: st.mtimeNsec)
+            let entries: [(window: String, reading: QuotaReading)]
+            if let hit = fileCache.withLock({ $0[path] }), hit.key == key {
+                entries = hit.entries
+            } else {
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { continue }
+                var parsed: [(window: String, reading: QuotaReading)] = []
+                data.forEachLine { line in
+                    if let entry = parseLine(line) { parsed.append(entry) }
+                }
+                let snapshot = parsed
+                fileCache.withLock { cache in
+                    if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+                    cache[path] = CachedFile(key: key, entries: snapshot)
+                }
+                entries = snapshot
+            }
+            for entry in entries where entry.reading.time >= since {
+                readings[entry.window, default: []].append(entry.reading)
             }
         }
         return readings.mapValues { $0.sorted { $0.time < $1.time } }
     }
 
+    private static func parseLine(_ line: Data) -> (String, QuotaReading)? {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let window = object["window"] as? String,
+              let time = (object["time"] as? NSNumber)?.doubleValue,
+              let used = (object["used"] as? NSNumber)?.doubleValue,
+              let resetsAt = (object["resets_at"] as? NSNumber)?.doubleValue
+        else { return nil }
+        return (window, QuotaReading(time: time, usedPercent: used, resetsAt: resetsAt))
+    }
+
     public static func removeAll(in folder: String) {
-        for path in files(in: folder) { try? FileManager.default.removeItem(atPath: path) }
+        for path in files(in: folder) {
+            try? FileManager.default.removeItem(atPath: path)
+            _ = fileCache.withLock { $0.removeValue(forKey: path) }
+        }
     }
 
     private static func files(in folder: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
-            .filter { $0.hasPrefix(filePrefix) && $0.hasSuffix(".jsonl") }
-            .map { folder + "/" + $0 }
+        PosixDirectory.list(folder)
+            .compactMap { $0.name.hasPrefix(filePrefix) && $0.name.hasSuffix(".jsonl") ? folder + "/" + $0.name : nil }
     }
 
     private static func prune(_ folder: String, before cutoff: TimeInterval) {
