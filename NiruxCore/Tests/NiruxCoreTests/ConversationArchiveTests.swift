@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct ConversationArchiveTests {
@@ -216,5 +216,15 @@ struct ConversationArchiveTests {
         #expect(archive.update([], now: Date()).deleted == 0)
         #expect(archive.update([], now: Date() + 3601).deleted == 1)
         #expect(!FileManager.default.fileExists(atPath: leftover.path))
+    }
+
+    /// A key or a type spelled with an escape is kept as Foundation reads it.
+    @Test func aLineWithAnEscapedKeyOrTypeIsKeptAsFoundationReadsIt() {
+        var lines = ConversationLines()
+        let escapedUUID = #"{"type":"progress","\u0075uid":"u1"}"#
+        let escapedType = #"{"type":"\u0073ummary","text":"s"}"#
+        let other = #"{"type":"progress","data":"\u0041"}"#
+        for line in [escapedUUID, escapedType, other] { lines.consume(line: Data(line.utf8)) }
+        #expect(String(decoding: lines.kept, as: UTF8.self) == escapedUUID + "\n" + escapedType + "\n")
     }
 }

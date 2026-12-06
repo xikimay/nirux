@@ -301,28 +301,30 @@ struct ConversationLines: TranscriptLineParser {
     var kept = Data()
     private static let uuidKey = Data(#""uuid":"#.utf8)
     private static let uuidWord = Data(#""uuid""#.utf8)
-    private static let progressPrefix = Data(#"{"type":"progress","#.utf8)
-    private static let snapshotPrefix = Data(#"{"type":"file-history-snapshot","#.utf8)
     private static let typePrefix = Data(#"{"type":""#.utf8)
     private static let toolUseResultWord = Data(#""toolUseResult""#.utf8)
     private static let keptTypeMarkers = ConversationArchive.keptTypes.map { Data("\"\($0)\"".utf8) }
+    private static let unicodeEscape = Data([0x5C, 0x75])
 
     mutating func consume(line: Data) {
-        if line.starts(with: Self.progressPrefix) || line.starts(with: Self.snapshotPrefix) {
-            guard line.contains(Self.uuidWord) else { return }
-        } else if line.starts(with: Self.typePrefix) {
-            if !line.contains(Self.uuidWord) {
-                let typeStart = line.index(line.startIndex, offsetBy: Self.typePrefix.count)
-                let typeEnd = line.firstIndex(of: 0x22, from: typeStart) ?? line.endIndex
-                let typeName = String(decoding: line[typeStart..<typeEnd], as: UTF8.self)
-                if !ConversationArchive.keptTypes.contains(typeName),
-                   !Self.keptTypeMarkers.contains(where: { line.contains($0) }) {
-                    return
+        // A key or a type spelled with an escape is read whole.
+        if !line.contains(Self.unicodeEscape) {
+            if Self.isProgressOrSnapshot(line) {
+                guard line.contains(Self.uuidWord) else { return }
+            } else if line.starts(with: Self.typePrefix) {
+                if !line.contains(Self.uuidWord) {
+                    let typeStart = line.index(line.startIndex, offsetBy: Self.typePrefix.count)
+                    let typeEnd = line.firstIndex(of: 0x22, from: typeStart) ?? line.endIndex
+                    let typeName = String(decoding: line[typeStart..<typeEnd], as: UTF8.self)
+                    if !ConversationArchive.keptTypes.contains(typeName),
+                       !Self.keptTypeMarkers.contains(where: { line.contains($0) }) {
+                        return
+                    }
                 }
+            } else {
+                let mayKeep = line.contains(Self.uuidWord) || Self.keptTypeMarkers.contains { line.contains($0) }
+                guard mayKeep else { return }
             }
-        } else {
-            let mayKeep = line.contains(Self.uuidWord) || Self.keptTypeMarkers.contains { line.contains($0) }
-            guard mayKeep else { return }
         }
         guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             // Foundation refuses some JSON that Node writes (a lone surrogate
