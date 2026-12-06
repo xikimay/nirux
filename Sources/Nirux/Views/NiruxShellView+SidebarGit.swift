@@ -764,8 +764,10 @@ extension NiruxShellView {
             let cwd = workspace.focusedWorkingDirectory
             guard let observation = workspace.beginPullRequestObservation(for: requestedContext) else { continue }
             gitRefresh.notePullRequestRefresh(workspace)
-            if !workspace.isInactive { startDiffStatsRefresh(for: workspace, at: cwd, context: requestedContext) }
-            fetchPullRequest(branch, cwd, workspace.cwd) { [weak self, weak workspace] result in
+            if !workspace.isInactive {
+                startDiffStatsRefresh(for: workspace, at: cwd, context: requestedContext, reuseContext: true)
+            }
+            fetchPullRequest(branch, cwd, workspace.cwd, requestedContext) { [weak self, weak workspace] result in
                 guard let workspace else { return }
                 guard self?.followsPullRequest(workspace) == true else {
                     workspace.finishPullRequestObservation(observation)
@@ -827,10 +829,19 @@ extension NiruxShellView {
         }
     }
 
-    private func startDiffStatsRefresh(for workspace: WorkspaceState, at cwd: String, context: GitContext) {
+    private func startDiffStatsRefresh(
+        for workspace: WorkspaceState,
+        at cwd: String,
+        context: GitContext,
+        reuseContext: Bool = false
+    ) {
         guard let observation = workspace.beginDiffStatsObservation(at: cwd, for: context) else { return }
         gitRefresh.noteDiffStatsRefresh(workspace)
-        PRDetect.diffStatsAsync(cwd: cwd, startFolder: workspace.cwd) { [weak self, weak workspace] result in
+        PRDetect.diffStatsAsync(
+            cwd: cwd,
+            startFolder: workspace.cwd,
+            knownContext: reuseContext ? context : nil
+        ) { [weak self, weak workspace] result in
             guard let workspace else { return }
             self?.gitRefresh.finishDiffStatsRefresh(workspace)
             guard !workspace.isInactive,

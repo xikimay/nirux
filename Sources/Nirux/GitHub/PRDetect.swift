@@ -27,15 +27,38 @@ enum PRDetect {
         return !branch.isEmpty
     }
 
+    private static let ghWorkerQueue = DispatchQueue(
+        label: "nirux.pr-detect",
+        qos: .utility,
+        attributes: .concurrent
+    )
+    private static let ghConcurrency = DispatchSemaphore(value: 2)
+
     /// Fetch PR info for the given branch. Runs `gh` CLI.
     static func fetchAsync(
         branch: String,
         cwd: String,
         startFolder: String?,
+        knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (FetchResult) -> Void
     ) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = fetch(branch: branch, cwd: cwd, startFolder: startFolder)
+        if let knownContext, knownContext.branch == branch, knownContext.upstreamRepository == nil {
+            DispatchQueue.main.async { completion(.failure) }
+            return
+        }
+        ghWorkerQueue.async {
+            ghConcurrency.wait()
+            let result: FetchResult
+            if let knownContext, knownContext.branch == branch {
+                if let ghPath = GitHub.CLI.installedPath() {
+                    result = fetch(branch: branch, ghPath: ghPath, context: knownContext)
+                } else {
+                    result = .failure
+                }
+            } else {
+                result = fetch(branch: branch, cwd: cwd, startFolder: startFolder)
+            }
+            ghConcurrency.signal()
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -188,34 +211,44 @@ enum PRDetect {
     static func diffStatsAsync(
         cwd: String,
         startFolder: String?,
+        knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (DiffStatsResult) -> Void
     ) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = diffStats(cwd: cwd, startFolder: startFolder)
-            DispatchQueue.main.async { completion(result) }
+        if let knownContext, !knownContext.identity.hasTrackedDiff {
+            DispatchQueue.main.async { completion(.observed(context: knownContext, stats: nil)) }
+            return
         }
+        GitDetect.runLimited(
+            { diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext) },
+            completion: completion
+        )
     }
 
     static func diffPathsAsync(cwd: String, completion: @escaping @MainActor @Sendable ([String]) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = diffPaths(cwd: cwd)
-            DispatchQueue.main.async { completion(result) }
-        }
+        GitDetect.runLimited({ diffPaths(cwd: cwd) }, completion: completion)
     }
 
     static func diffStats(
         cwd: String,
         startFolder: String? = nil,
+        knownContext: GitContext? = nil,
         gitPath: String = "/usr/bin/git"
     ) -> DiffStatsResult {
         let context: GitContext
-        switch GitDetect.observe(at: cwd, startFolder: startFolder, gitPath: gitPath) {
-        case .observed(let observedContext):
-            context = observedContext
-        case .notRepository:
-            return .notApplicable
-        case .failure:
-            return .failure
+        if let knownContext {
+            context = knownContext
+        } else {
+            switch GitDetect.observe(at: cwd, startFolder: startFolder, gitPath: gitPath) {
+            case .observed(let observedContext):
+                context = observedContext
+            case .notRepository:
+                return .notApplicable
+            case .failure:
+                return .failure
+            }
+        }
+        guard context.identity.hasTrackedDiff else {
+            return .observed(context: context, stats: nil)
         }
         guard let output = gitOutput(
             arguments: noIndexRefresh + ["diff", "--shortstat"],

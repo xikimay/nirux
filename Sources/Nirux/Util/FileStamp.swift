@@ -3,7 +3,7 @@ import Foundation
 
 /// What tells a file changed: which file, its size, and when it was last
 /// written. Nil when nothing is there.
-struct FileStamp: Equatable, Sendable {
+struct FileStamp: Hashable, Sendable {
     let device: Int64
     let inode: UInt64
     let size: Int64

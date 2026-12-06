@@ -257,6 +257,21 @@ final class WorkspaceContextTests: XCTestCase {
         XCTAssertNil(workspace.diffStats)
     }
 
+    /// An untracked file, then a tracked file's change: the context reads
+    /// equal, and the one kept says a tracked file changed, which diff stats
+    /// skip git on.
+    func testAnEqualContextKeepsATrackedChange() throws {
+        let workspace = WorkspaceState(title: "context", cwd: "/tmp")
+        func context(trackedChange: Bool) -> GitContext {
+            GitContext(branch: "task", identity: GitIdentity(repositoryRoot: "/repo", head: "head", isDirty: true, hasTrackedDiff: trackedChange))
+        }
+        for trackedChange in [false, true] {
+            let observation = try XCTUnwrap(workspace.beginGitContextObservation(at: "/repo"))
+            workspace.applyGitContextObservation(.observed(context(trackedChange: trackedChange)), observation: observation)
+        }
+        XCTAssertEqual(workspace.gitContext?.identity.hasTrackedDiff, true)
+    }
+
     func testOlderGitObservationCannotReplaceNewerContext() throws {
         let workspace = WorkspaceState(title: "context", cwd: "/tmp")
         let oldContext = GitContext(
