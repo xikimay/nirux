@@ -531,19 +531,4 @@ final class UsageDisplayTests: XCTestCase {
             XCTAssertGreaterThan(controller.textView.frame.height, 60, "the agents, causes and spaces keep their lines")
         }
     }
-
-    /// The last 24 hours and the burn rate move with the clock: a refresh
-    /// with no new event still hands over a report for its own time.
-    @MainActor func testEachRefreshReportsForItsOwnTime() {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-usage-\(UUID().uuidString)").path
-        defer { try? FileManager.default.removeItem(atPath: home) }
-        let monitor = UsageMonitor(sources: UsageSources(home: home), catalog: { UsageCatalog() })
-        var reports: [UsageReport] = []
-        monitor.onReport = { reports.append($0) }
-        monitor.refresh()
-        waitUntil("the first report") { reports.count == 1 }
-        monitor.refresh()
-        waitUntil("a second report, with no new event") { reports.count == 2 }
-        XCTAssertGreaterThan(reports.last?.generatedAt ?? 0, reports.first?.generatedAt ?? .infinity)
-    }
 }

@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import os
 
@@ -129,37 +128,28 @@ struct SpaceDefaultsStore: Sendable {
         return defaults
     }
 
-    private struct CacheEntry: Sendable {
-        let stamp: FileStamp?
-        let readable: Bool
-        let loaded: Loaded
-    }
-
-    private static let loadCache = OSAllocatedUnfairLock(initialState: [String: CacheEntry]())
+    /// Each readable file's last reading, by its stamp taken before the read.
+    private static let loadCache = OSAllocatedUnfairLock(initialState: [String: (stamp: FileStamp, loaded: Loaded)]())
 
     func load() -> Loaded {
         let path = fileURL.path
-        let stamp = FileStamp(fileURL)
-        let readable = stamp != nil && access(path, R_OK) == 0
-        if let cached = Self.loadCache.withLock({ $0[path] }),
-           cached.stamp == stamp, cached.readable == readable {
+        let stamp = FileStamp(readableFile: path)
+        if let stamp, let cached = Self.loadCache.withLock({ $0[path] }), cached.stamp == stamp {
             return cached.loaded
         }
         let loaded: Loaded
-        if stamp == nil {
-            loaded = Loaded(defaults: SpaceDefaults(), status: .missing)
-        } else {
-            switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
-            case .missing: loaded = Loaded(defaults: SpaceDefaults(), status: .missing)
-            case .notARegularFile: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.notARegularFile))
-            case .tooLarge: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.tooLarge))
-            case .unreadableBytes: loaded = Loaded(defaults: Self.unreadDefaults, status: .unreadable)
-            case .data(let data): loaded = Self.decode(data)
-            }
+        switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
+        case .missing: loaded = Loaded(defaults: SpaceDefaults(), status: .missing)
+        case .notARegularFile: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.notARegularFile))
+        case .tooLarge: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.tooLarge))
+        case .unreadableBytes: loaded = Loaded(defaults: Self.unreadDefaults, status: .unreadable)
+        case .data(let data): loaded = Self.decode(data)
         }
-        Self.loadCache.withLock { cache in
-            if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
-            cache[path] = CacheEntry(stamp: stamp, readable: readable, loaded: loaded)
+        if let stamp {
+            Self.loadCache.withLock { cache in
+                if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+                cache[path] = (stamp, loaded)
+            }
         }
         return loaded
     }

@@ -50,6 +50,21 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertEqual(permissions, 0o600)
     }
 
+    /// Another Nirux rewrote the file since this one's last save: the next
+    /// save with the same spaces compares with the disk again and puts them back.
+    @MainActor
+    func testASaveAfterAnotherWriterComparesWithTheDisk() throws {
+        let store = savedStore([main, work])
+        let other = ProjectStore(fileURL: fileURL)
+        _ = other.load(mirror: nil, markerPresent: false)
+        XCTAssertTrue(other.save([main]))
+
+        XCTAssertTrue(store.save([main, work]))
+
+        guard case .ok(let file, _) = ProjectStore.read(fileURL) else { return XCTFail("file not readable") }
+        XCTAssertEqual(file.projects, [main, work])
+    }
+
     @MainActor
     func testWithTheMarkerTheFileWinsOverTheMirror() {
         _ = savedStore([main, work, home])

@@ -40,8 +40,8 @@ enum Persistence {
         // would restore AND re-save the installed app's file, duplicating
         // live agent sessions, so RealStateGuard stops them without it.
         // (HOME is not respected by Application Support resolution — this is.)
-        if let raw = getenv("NIRUX_STATE_DIR"), raw[0] != 0 {
-            let dir = URL(fileURLWithPath: String(cString: raw), isDirectory: true)
+        if let override = stateDirectoryOverride() {
+            let dir = URL(fileURLWithPath: override, isDirectory: true)
             ensureDirectoryExists(dir, logErrors: false)
             return dir.appendingPathComponent("state.json")
         }
@@ -51,9 +51,11 @@ enum Persistence {
     }
 
     /// The folder NIRUX_STATE_DIR moves the state to; nil when the state is
-    /// the real one. RealStateGuard asks the same question at launch.
-    static func stateDirectoryOverride(in environment: [String: String]) -> String? {
-        guard let override = environment["NIRUX_STATE_DIR"], !override.isEmpty else { return nil }
+    /// the real one. RealStateGuard asks the same question at launch. Without
+    /// `environment`, this process's, read without copying it whole.
+    static func stateDirectoryOverride(in environment: [String: String]? = nil) -> String? {
+        let override = environment.map { $0["NIRUX_STATE_DIR"] } ?? getenv("NIRUX_STATE_DIR").map { String(cString: $0) }
+        guard let override, !override.isEmpty else { return nil }
         return override
     }
 
@@ -133,9 +135,8 @@ enum Persistence {
             // Stable key order keeps unchanged state byte-identical.
             encoder.outputFormatting = .sortedKeys
             let data = try encoder.encode(state)
-            let stampBefore = regularReadableStamp(url)
             let existing: Data?
-            if let stampBefore, let cached = loadCache.lookup(path: url.path, stamp: stampBefore) {
+            if let stamp = FileStamp(readableFile: url.path), let cached = loadCache.lookup(path: url.path, stamp: stamp) {
                 existing = cached.contents
             } else {
                 existing = try? Data(contentsOf: url)
@@ -147,8 +148,10 @@ enum Persistence {
                 } else {
                     try data.write(to: url, options: .atomic)
                 }
-                if let newStamp = regularReadableStamp(url) {
-                    loadCache.store(.init(path: url.path, stamp: newStamp, contents: data, state: state, decodedFromContents: true))
+                // Read back: another process may have replaced it already. Decoded at the
+                // next load, as the decoder normalizes what `state` may hold.
+                if let written = FileStamp.read(url.path), written.contents == data {
+                    loadCache.store(.init(path: url.path, stamp: written.stamp, contents: data, resolution: .undecoded))
                 } else {
                     loadCache.clear()
                 }
@@ -243,37 +246,40 @@ enum Persistence {
         return true
     }
 
-    private static func regularReadableStamp(_ url: URL) -> FileStamp? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG,
-              access(url.path, R_OK) == 0
-        else { return nil }
-        return FileStamp(info)
-    }
-
     /// `now` decides which daily snapshots are dated in the future.
     static func load(now: Date = Date()) -> PersistedState? {
         let url = stateURL
         let dir = url.deletingLastPathComponent()
-        let stamp = regularReadableStamp(url)
-        if let stamp, let cached = loadCache.lookup(path: url.path, stamp: stamp), cached.decodedFromContents {
-            return cached.state
+        let stamp = FileStamp(readableFile: url.path)
+        var entry = stamp.flatMap { loadCache.lookup(path: url.path, stamp: $0) }
+        if entry == nil {
+            let contents: Data
+            do {
+                contents = try Data(contentsOf: url)
+            } catch {
+                // Missing file is normal on first run — don't log it.
+                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                NSLog("[Nirux Persistence] Failed to load state.json: %@", error.localizedDescription)
+                return recoverFromCopies(in: dir, now: now)
+            }
+            entry = loadCache.lookup(path: url.path, contents: contents)
+                ?? .init(path: url.path, stamp: stamp, contents: contents, resolution: .undecoded)
         }
-        let contents: Data
-        do {
-            contents = try Data(contentsOf: url)
-        } catch {
-            // Missing file is normal on first run — don't log it.
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            NSLog("[Nirux Persistence] Failed to load state.json: %@", error.localizedDescription)
-            return recoverFromCopies(in: dir, now: now)
+        guard let entry else { return nil }
+        switch entry.resolution {
+        case .decoded(let state):
+            return state
+        case .recovered(let state):
+            return state
+        case .undecoded:
+            let decoded = decode(entry.contents, name: url.lastPathComponent)
+            let state = decoded ?? recoverFromCopies(in: dir, now: now)
+            loadCache.store(.init(
+                path: url.path, stamp: entry.stamp, contents: entry.contents,
+                resolution: decoded.map { .decoded($0) } ?? .recovered(state)
+            ))
+            return state
         }
-        if let cached = loadCache.lookup(path: url.path, contents: contents) { return cached.state }
-        let decoded = decode(contents, name: url.lastPathComponent)
-        let state = decoded ?? recoverFromCopies(in: dir, now: now)
-        loadCache.store(.init(path: url.path, stamp: stamp, contents: contents, state: state, decodedFromContents: decoded != nil))
-        return state
     }
 
     /// Corruption recovery: the rotating backups newest-first, then the daily

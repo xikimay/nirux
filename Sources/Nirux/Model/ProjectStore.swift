@@ -139,7 +139,7 @@ final class ProjectStore {
             isFileCurrent = false
             return false
         }
-        let diskStamp = FileStamp(fileURL)
+        let diskStamp = FileStamp(readableFile: fileURL.path)
         if let diskStamp, let lastSynced,
            lastSynced.stamp == diskStamp,
            lastSynced.profiles == profiles,
@@ -196,8 +196,11 @@ final class ProjectStore {
             )
             try data.write(to: fileURL, options: .atomic)
             Self.restrictPermissions(fileURL)
-            if let newStamp = FileStamp(fileURL) {
-                lastSynced = (newStamp, profiles, deletedIDs)
+            // Read back: another process may have replaced it already.
+            if let written = FileStamp.read(fileURL.path), written.contents == data {
+                lastSynced = (written.stamp, profiles, deletedIDs)
+            } else {
+                lastSynced = nil
             }
             isFileCurrent = true
         } catch {
