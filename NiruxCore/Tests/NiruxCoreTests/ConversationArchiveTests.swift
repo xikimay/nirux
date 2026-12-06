@@ -119,6 +119,24 @@ struct ConversationArchiveTests {
         #expect(String(decoding: data, as: UTF8.self) == Self.lines[1] + "\n" + cut + "\n")
     }
 
+    @Test func archiveLinesCrossChunksAndKeepOnlyTerminatedLines() throws {
+        struct Lines: TranscriptLineParser {
+            var rows: [Data] = []
+            mutating func consume(line: Data) { rows.append(line) }
+        }
+        let space = try spaceFolder()
+        defer { try? FileManager.default.removeItem(at: space) }
+        let archive = ConversationArchive(spaceFolder: space)
+        try FileManager.default.createDirectory(at: archive.folder, withIntermediateDirectories: true)
+        let path = try #require(archive.copyURL(sessionID: Self.sessionID))
+        let rows = [Data(repeating: 65, count: (1 << 20) - 1), Data(), Data(repeating: 66, count: (3 << 20) + 7)]
+        var data = Data()
+        for row in rows { data.append(row); data.append(10) }
+        data.append(67)
+        try (data as NSData).compressed(using: .lzfse).write(to: path)
+        #expect(archive.read(sessionID: Self.sessionID, into: Lines())?.rows == rows)
+    }
+
     @Test func aReadThatKeepsNothingDoesNotEndTheCopy() throws {
         let space = try spaceFolder()
         let archive = ConversationArchive(spaceFolder: space)

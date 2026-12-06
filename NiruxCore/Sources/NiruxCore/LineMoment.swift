@@ -175,14 +175,52 @@ public struct LineMomentSearch: TranscriptLineParser {
 
     /// Without blanks and backslashes.
     public static func normalized(_ text: String) -> String {
+        var copy = text
+        let ascii: String? = copy.withUTF8 { buf in
+            for b in buf where b >= 0x80 { return nil }
+            var out: [UInt8] = []
+            out.reserveCapacity(buf.count)
+            for b in buf {
+                if b != 0x5C && !isASCIIWhitespace(b) { out.append(b) }
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+        if let ascii { return ascii }
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: text.unicodeScalars.filter { !$0.properties.isWhitespace && $0 != "\\" })
         return String(scalars)
     }
 
+    @inline(__always)
+    private static func isASCIIWhitespace(_ b: UInt8) -> Bool {
+        b == 0x20 || (b >= 0x09 && b <= 0x0D)
+    }
+
     /// `text` normalized line by line, its lines joined by newlines; with
     /// `escapes`, code quoting lines, whose unescaped `\n` ends one too.
     static func lines(_ text: String, escapes: Bool) -> String {
+        var copy = text
+        let ascii: String? = copy.withUTF8 { buf in
+            for b in buf where b >= 0x80 { return nil }
+            var out: [UInt8] = []
+            out.reserveCapacity(buf.count)
+            var index = 0
+            while index < buf.count {
+                let b = buf[index]
+                index += 1
+                if b == 0x0A {
+                    out.append(0x0A)
+                } else if b == 0x5C {
+                    guard escapes, index < buf.count, buf[index] == 0x6E || buf[index] == 0x5C else { continue }
+                    if buf[index] == 0x6E { out.append(0x0A) }
+                    index += 1
+                } else if !isASCIIWhitespace(b) {
+                    out.append(b)
+                }
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+        if let ascii { return ascii }
         let scalars = Array(text.unicodeScalars)
         var lines = String.UnicodeScalarView()
         var index = 0
@@ -261,17 +299,23 @@ public struct LineMomentSearch: TranscriptLineParser {
     private static let wordKeys = [Data(#""type":"text""#.utf8), Data(#""type":"thinking""#.utf8)]
     private static let metadataKeys = [#""type":"custom-title""#, #""type":"ai-title""#, #""type":"pr-link""#].map { Data($0.utf8) }
 
+    private static let progressPrefix = Data(#"{"type":"progress","#.utf8)
+    private static let snapshotPrefix = Data(#"{"type":"file-history-snapshot","#.utf8)
+
     public mutating func consume(line: Data) {
         position += 1
+        if pending.isEmpty && (line.starts(with: Self.progressPrefix) || line.starts(with: Self.snapshotPrefix)) {
+            return
+        }
         // Most lines are read no further than these keys.
-        let isAssistant = line.range(of: Self.assistantKey) != nil
-        if !pending.isEmpty, !isAssistant, line.range(of: Self.toolUseKey) != nil {
+        let isAssistant = line.contains(Self.assistantKey)
+        if !pending.isEmpty, !isAssistant, line.contains(Self.toolUseKey) {
             return settle(results: line)
         }
-        let isPrompt = !isAssistant && line.range(of: Self.userKey) != nil && line.range(of: Self.toolResultKey) == nil
-        let isMetadata = !isAssistant && !isPrompt && Self.metadataKeys.contains { line.range(of: $0) != nil }
+        let isPrompt = !isAssistant && line.contains(Self.userKey) && !line.contains(Self.toolResultKey)
+        let isMetadata = !isAssistant && !isPrompt && Self.metadataKeys.contains { line.contains($0) }
         let mayMatter = isPrompt || isMetadata
-            || isAssistant && (Self.wordKeys.contains { line.range(of: $0) != nil } || names.contains { line.range(of: $0) != nil })
+            || isAssistant && (Self.wordKeys.contains { line.contains($0) } || names.contains { line.contains($0) })
         guard mayMatter, let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               object["isSidechain"] as? Bool != true
         else { return }
@@ -323,9 +367,23 @@ public struct LineMomentSearch: TranscriptLineParser {
         return !blocks.contains { $0["type"] as? String == "tool_result" }
     }
 
+    private static let fractionalISO = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    private static func parseTimestamp(_ value: Any?) -> Date? {
+        guard let text = value as? String else { return nil }
+        if let secs = ISO8601Timestamp.parse(text) { return Date(timeIntervalSince1970: secs) }
+        return try? fractionalISO.parse(text)
+    }
+
     private mutating func read(reply object: [String: Any]) {
         guard let blocks = (object["message"] as? [String: Any])?["content"] as? [[String: Any]] else { return }
-        let time = (object["timestamp"] as? String).flatMap { try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0) }
+        var cachedTime: Date??
+        func replyTime() -> Date? {
+            if let cachedTime { return cachedTime }
+            let parsed = Self.parseTimestamp(object["timestamp"])
+            cachedTime = .some(parsed)
+            return parsed
+        }
         for block in blocks {
             switch block["type"] as? String {
             case "text":
@@ -334,7 +392,7 @@ public struct LineMomentSearch: TranscriptLineParser {
                 if let text = block["thinking"] as? String, !text.allSatisfy(\.isWhitespace) { lastWords = (text, true) }
             case "tool_use":
                 guard let name = block["name"] as? String, let input = block["input"] as? [String: Any] else { continue }
-                let hits = look(at: name, input: input, messageID: object["uuid"] as? String ?? "", time: time)
+                let hits = look(at: name, input: input, messageID: object["uuid"] as? String ?? "", time: replyTime)
                 if !hits.isEmpty { pending.append((block["id"] as? String ?? "", !Self.writeTools.contains(name), hits)) }
             default:
                 continue
@@ -342,30 +400,33 @@ public struct LineMomentSearch: TranscriptLineParser {
         }
     }
 
-    private func look(at tool: String, input: [String: Any], messageID: String, time: Date?) -> [Hit] {
+    private func look(at tool: String, input: [String: Any], messageID: String, time: () -> Date?) -> [Hit] {
         guard !needles.isEmpty else { return [] }
-        let (new, old) = Self.texts(tool: tool, input: input)
         let named: Set<String>
         let wrote: (String) -> Bool
         if let file = input["file_path"] as? String ?? input["notebook_path"] as? String {
             guard Self.writeTools.contains(tool) else { return [] }
             named = paths.filter { names(file, $0) }
+            guard !named.isEmpty else { return [] }
+            let (new, old) = Self.texts(tool: tool, input: input)
             let (written, replaced) = (Self.lineSet(new), old.map(Self.lineSet))
             wrote = { written.contains(Substring($0)) && replaced?.contains(Substring($0)) != true }
         } else {
+            let (new, _) = Self.texts(tool: tool, input: input)
             let destinations = Self.destinations(in: new)
             let writes = Self.scriptWrite.firstMatch(in: new, range: NSRange(new.startIndex..., in: new)) != nil
             named = paths.filter { path in destinations.contains { names($0, path) } || writes && spells(new, path) }
+            guard !named.isEmpty else { return [] }
             // A `\n` in a script's string ends a line; in a file a heredoc writes, it's code.
-            let texts = named.isEmpty ? [] : [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
-            let kept = named.isEmpty ? [] : Self.anchors(in: new)
+            let texts = [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
+            let kept = Self.anchors(in: new)
             wrote = { needle in !kept.contains(Substring(needle)) && texts.contains { Self.holds($0, needle) } }
         }
-        guard !named.isEmpty else { return [] }
+        let resolvedTime = time()
         return needles.compactMap { target, needle in
             guard named.contains(target.path), wrote(needle) else { return nil }
-            if let before = target.before, let time, time > before.addingTimeInterval(Self.commitSlack) { return nil }
-            let moment = LineMoment(messageID: messageID, time: time, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false)
+            if let before = target.before, let resolvedTime, resolvedTime > before.addingTimeInterval(Self.commitSlack) { return nil }
+            let moment = LineMoment(messageID: messageID, time: resolvedTime, quote: lastWords?.text, quoteIsThinking: lastWords?.isThinking ?? false)
             return Hit(line: target.line, moment: moment, turn: turn, position: position)
         }
     }
