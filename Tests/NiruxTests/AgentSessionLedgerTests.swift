@@ -103,6 +103,24 @@ final class AgentSessionLedgerTests: XCTestCase {
         XCTAssertEqual(reloaded.session(agent: .claude, sessionID: "s1")?.status, .working)
     }
 
+    /// A version Foundation reads as a number (`true` is 1) isn't
+    /// unreadable: the line stays whole, as a newer build's.
+    func testALineWithAnOddVersionStaysWhole() {
+        let line = #"{"agent":"claude","sessionID":"s1","v":true}"#
+        let parsed = AgentSessionLedger.parse(Data((line + "\n").utf8))
+        XCTAssertEqual(parsed.unreadableLines, 0)
+        XCTAssertEqual(Array(parsed.foreignLines.values), [Data(line.utf8)])
+    }
+
+    /// A session's older line, damaged, still counts as unreadable when a
+    /// newer one replaces it: the file is rewritten without it.
+    func testADamagedOlderLineOfASessionCountsAsUnreadable() {
+        let damaged = #"{"agent":"claude","sessionID":"s1","v":1,"name":oops}"#
+        let newer = #"{"agent":"claude","sessionID":"s1","v":1}"#
+        let parsed = AgentSessionLedger.parse(Data((damaged + "\n" + newer + "\n").utf8))
+        XCTAssertEqual(parsed.unreadableLines, 1)
+    }
+
     @MainActor
     func testAnInvalidSpaceIDRecordsNothing() {
         let ledger = makeLedger()
