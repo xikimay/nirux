@@ -119,7 +119,7 @@ enum TranscriptSearch {
             var previous: UInt8 = 0
             if pread(descriptor, &previous, 1, off_t(offset - 1)) == 1 { splitter.isSkippingLine = previous != 0x0A }
         }
-        var chunk = Data(count: max(1, chunkSize))
+        var chunk = Data(count: min(max(1, chunkSize), max(1, end - offset)))
         var isCut = false
         while offset < end {
             if budget.isSpent || isCancelled() {
@@ -131,7 +131,9 @@ enum TranscriptSearch {
             guard count > 0 else { break }
             offset += count
             budget.bytes -= count
-            chunk.prefix(count).withUnsafeBytes { splitter.consume($0, line: line) }
+            autoreleasepool {
+                chunk.prefix(count).withUnsafeBytes { splitter.consume($0, line: line) }
+            }
         }
         // A line cut by `end` isn't whole.
         if !isCut, end == size { splitter.finish(line: line) }
@@ -156,11 +158,16 @@ enum TranscriptSearch {
                 } else if partial.isEmpty {
                     if piece.count <= maxLineBytes { line(piece) }
                 } else {
-                    var whole = partial
-                    whole.append(contentsOf: piece)
-                    if whole.count <= maxLineBytes { whole.withUnsafeBytes { line($0) } }
+                    partial.append(contentsOf: piece)
+                    if partial.count <= maxLineBytes { partial.withUnsafeBytes { line($0) } }
                 }
-                partial = Data()
+                if !partial.isEmpty {
+                    if partial.count <= 256 * 1024 {
+                        partial.removeAll(keepingCapacity: true)
+                    } else {
+                        partial = Data()
+                    }
+                }
                 start = newline + 1
             }
             let rest = UnsafeRawBufferPointer(rebasing: buffer[start...])
@@ -199,10 +206,10 @@ enum TranscriptSearch {
         }
 
         mutating func line(_ bytes: UnsafeRawBufferPointer) {
+            guard !TranscriptSearch.isSkippablePrefix(bytes),
+                  !TranscriptSearch.isToolResult(bytes) else { return }
             if titles.read(bytes) { return }
-            // Most lines can't match, and tool output is most of the bytes:
-            // skip their JSON.
-            guard TranscriptSearch.containsIgnoringASCIICase(bytes, pattern), !TranscriptSearch.isToolResult(bytes),
+            guard TranscriptSearch.containsIgnoringASCIICase(bytes, pattern),
                   let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object)
             else { return }
             let found = ScrollbackSearch.search(needle, in: message.text, limit: limit)
@@ -227,7 +234,8 @@ enum TranscriptSearch {
 
         /// True when `bytes` is a title line, now read.
         mutating func read(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            guard TranscriptSearch.contains(bytes, Self.marker), let object = TranscriptSearch.object(bytes) else {
+            guard TranscriptSearch.contains(bytes, Self.customMarker) || TranscriptSearch.contains(bytes, Self.aiMarker),
+                  let object = TranscriptSearch.object(bytes) else {
                 return false
             }
             switch object["type"] as? String {
@@ -242,8 +250,9 @@ enum TranscriptSearch {
             (value as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }
         }
 
-        /// `"type":"custom-title"` and `"type":"ai-title"` lines.
-        private static let marker = Array("-title\"".utf8)
+        /// `"custom-title"` and `"ai-title"` avoid false-matching HTML/CSS `-title"`.
+        private static let customMarker = Array("\"custom-title\"".utf8)
+        private static let aiMarker = Array("\"ai-title\"".utf8)
     }
 
     /// A message of the conversation: what the user typed, or Claude's
@@ -279,9 +288,26 @@ enum TranscriptSearch {
         return marker.withUnsafeBytes { memmem(base, bytes.count, $0.baseAddress, marker.count) != nil }
     }
 
+    private static let progressPrefix = Array(#"{"type":"progress","#.utf8)
+    private static let snapshotPrefix = Array(#"{"type":"file-history-snapshot","#.utf8)
+
+    static func isSkippablePrefix(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard let base = bytes.baseAddress else { return true }
+        let c = bytes.count
+        if c >= progressPrefix.count && progressPrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, progressPrefix.count) == 0 }) {
+            return true
+        }
+        if c >= snapshotPrefix.count && snapshotPrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, snapshotPrefix.count) == 0 }) {
+            return true
+        }
+        return false
+    }
+
     /// The line's JSON object, if it is one.
     static func object(_ bytes: UnsafeRawBufferPointer) -> [String: Any]? {
-        (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any]
+        guard let base = bytes.baseAddress else { return nil }
+        let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: bytes.count, deallocator: .none)
+        return (try? JSONSerialization.jsonObject(with: view)) as? [String: Any]
     }
 
     /// A line's `timestamp`.
@@ -355,24 +381,53 @@ enum TranscriptSearch {
         return kind == "human"
     }
 
-    /// `pattern` in `bytes`, ASCII letters in either case: `memchr`
-    /// finds each place its first byte, in either case, starts.
-    private static func containsIgnoringASCIICase(_ buffer: UnsafeRawBufferPointer, _ pattern: [UInt8]) -> Bool {
-        guard let first = pattern.first, let base = buffer.baseAddress, buffer.count >= pattern.count else {
-            return false
+    /// `pattern` in `bytes`, ASCII letters in either case, using SIMD16 for
+    /// ASCII letter leads and memchr otherwise (zero allocations per line).
+    static func containsIgnoringASCIICase(_ buffer: UnsafeRawBufferPointer, _ pattern: [UInt8]) -> Bool {
+        let pLen = pattern.count
+        guard pLen > 0, let rawBase = buffer.baseAddress, buffer.count >= pLen else {
+            return pLen == 0
         }
-        let lastStart = buffer.count - pattern.count
-        for candidate in Set([first, uppercasedASCII(first)]) {
-            var from = 0
-            while from <= lastStart, let found = memchr(base + from, Int32(candidate), lastStart + 1 - from) {
-                let index = base.distance(to: UnsafeRawPointer(found))
-                if (1..<pattern.count).allSatisfy({ lowercasedASCII(buffer[index + $0]) == pattern[$0] }) {
-                    return true
+        let base = rawBase.assumingMemoryBound(to: UInt8.self)
+        let lastStart = buffer.count - pLen
+        let first = pattern[0]
+        return pattern.withUnsafeBufferPointer { pBuf in
+            @inline(__always) func tailMatches(_ idx: Int) -> Bool {
+                var j = 1
+                while j < pLen {
+                    if lowercasedASCII(base[idx + j]) != pBuf[j] { return false }
+                    j += 1
                 }
+                return true
+            }
+            if first >= 0x61 && first <= 0x7A {
+                let target = SIMD16<UInt8>(repeating: first)
+                let caseBit = SIMD16<UInt8>(repeating: 0x20)
+                var pos = 0
+                let simdEnd = (lastStart + 1) - 16
+                while pos <= simdEnd {
+                    var chunk = SIMD16<UInt8>()
+                    withUnsafeMutableBytes(of: &chunk) { _ = memcpy($0.baseAddress!, base + pos, 16) }
+                    let eq = (chunk | caseBit) .== target
+                    if any(eq) {
+                        for lane in 0..<16 where eq[lane] && tailMatches(pos + lane) { return true }
+                    }
+                    pos += 16
+                }
+                while pos <= lastStart {
+                    if (base[pos] | 0x20) == first && tailMatches(pos) { return true }
+                    pos += 1
+                }
+                return false
+            }
+            var from = 0
+            while from <= lastStart, let found = memchr(base + from, Int32(first), lastStart + 1 - from) {
+                let index = base.distance(to: found.assumingMemoryBound(to: UInt8.self))
+                if tailMatches(index) { return true }
                 from = index + 1
             }
+            return false
         }
-        return false
     }
 
     /// How JSON.stringify writes `text` inside a string: quotes, backslashes
