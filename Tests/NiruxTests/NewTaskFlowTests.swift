@@ -1142,11 +1142,10 @@ final class NewTaskFlowTests: UIFlowTestCase {
 
             // A project done once the sheet is closed: a toast.
             sheet = try openSheet(harness)
-            let toasts = shell.toastGeneration
             clone("acme/Widget", in: sheet)
             sheet.cancelButton.performClick(nil)
-            harness.waitUntil("the clone's toast") { shell.toastGeneration > toasts }
-            XCTAssertEqual(shell.toast?.message, "Widget is ready in ~/Developer")
+            // Its own toast: the stopped clone's going away counts a toast too.
+            harness.waitUntil("the clone's toast") { shell.toast?.message == "Widget is ready in ~/Developer" }
             XCTAssertNil(shell.newTaskPanel)
 
             // Outside the sheet: it opens on the project made.

@@ -89,8 +89,10 @@ extension SidebarView {
     /// where they were. Not in a list that scrolls (which rows kept their
     /// place on screen depends on the scroll).
     func applyAgentResizeMotion() {
-        guard animates, isExpanded, contentDocumentView.frame.height <= bounds.height + 0.5 else { return }
+        guard animates, isExpanded, !agentMoments.isEmpty,
+              contentDocumentView.frame.height <= bounds.height + 0.5 else { return }
         let now = clock()
+        guard agentMoments.values.contains(where: { now - $0.at < AgentMoment.resizeDuration }) else { return }
         let rows = builtRows()
         // The Archived block is laid out from the sidebar's bottom: it never moves.
         let archived = Set(lastInfos.filter(\.isInactive).map(\.id))

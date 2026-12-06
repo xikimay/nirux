@@ -132,8 +132,9 @@ extension SidebarView {
         // The checklist card outlives rebuilds: its pull, if any, is
         // given again below.
         onboardingCardView?.layer?.removeAnimation(forKey: Self.foldPullKey)
-        guard isExpanded, animates else { return }
+        guard isExpanded, animates, !folds.isEmpty || archivedBumpAt != nil else { return }
         let now = clock()
+        bumpArchivedCount(now: now)
         let height = contentDocumentView.bounds.height
         // A list taller than the sidebar scrolls: where rows were on screen
         // depended on the scroll, so nothing folds or comes up; the rows
@@ -141,6 +142,7 @@ extension SidebarView {
         let fits = contentDocumentView.frame.height <= bounds.height + 0.5
         let live = folds.filter { now - $0.startedAt < Self.foldMotionDuration && $0.fitted && fits }
             .sorted { $0.startedAt < $1.startedAt }
+        guard !live.isEmpty else { return }
         // Each task that was under a fold comes up from where it was, by
         // its own way (the rows above may have changed too: another one
         // selected grows by its links), from the first fold that moved it:
@@ -178,21 +180,24 @@ extension SidebarView {
                 x: fold.frame.minX, y: height - top - fold.frame.height, width: fold.frame.width, height: fold.frame.height
             ))
         }
-        if let archivedBumpAt, now - archivedBumpAt < Self.bumpDuration, let count = archivedCountLabel {
-            // A label has no layer of its own until it is asked for one.
-            count.wantsLayer = true
-            guard let label = count.layer else { return }
-            // About its centre: an AppKit view's layer is anchored at its
-            // bottom-left corner.
-            let centre = CGPoint(x: label.bounds.midX, y: label.bounds.midY)
-            let bump = CAKeyframeAnimation(keyPath: "transform")
-            bump.values = [1, 1.45, 1].map { Self.scaled($0, about: centre) }
-            bump.keyTimes = [0, 0.4, 1]
-            bump.duration = Self.bumpDuration
-            bump.beginTime = archivedBumpAt
-            bump.fillMode = .backwards
-            label.add(bump, forKey: Self.archivedBumpKey)
-        }
+    }
+
+    /// The Archived count's bump, in a list that scrolls too.
+    private func bumpArchivedCount(now: CFTimeInterval) {
+        guard let archivedBumpAt, now - archivedBumpAt < Self.bumpDuration, let count = archivedCountLabel else { return }
+        // A label has no layer of its own until it is asked for one.
+        count.wantsLayer = true
+        guard let label = count.layer else { return }
+        // About its centre: an AppKit view's layer is anchored at its
+        // bottom-left corner.
+        let centre = CGPoint(x: label.bounds.midX, y: label.bounds.midY)
+        let bump = CAKeyframeAnimation(keyPath: "transform")
+        bump.values = [1, 1.45, 1].map { Self.scaled($0, about: centre) }
+        bump.keyTimes = [0, 0.4, 1]
+        bump.duration = Self.bumpDuration
+        bump.beginTime = archivedBumpAt
+        bump.fillMode = .backwards
+        label.add(bump, forKey: Self.archivedBumpKey)
     }
 
     /// From `distance` lower up to its place, from `beginTime`. Added to
