@@ -63,84 +63,19 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     public static func trim(in store: KnowledgeStore, now: TimeInterval) {
         store.locked("uses.lock", attempts: 300) {
             let url = store.folder.appendingPathComponent(fileName)
-            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes + 65_536).contents else { return }
-            let cutoff = now - Double(keptDays) * 86_400
-            var validCount = 0
-            var keptLines: [Data] = []
-            var fallbackDecoder: JSONDecoder?
-            var fallbackEncoder: JSONEncoder?
-            data.forEachLine { line in
-                switch Self.fastValidate(line) {
-                case .valid(let time):
-                    validCount += 1
-                    if time > cutoff { keptLines.append(line) }
-                case .invalid:
-                    return
-                case .fallback:
-                    let decoder = fallbackDecoder ?? { let d = JSONDecoder(); fallbackDecoder = d; return d }()
-                    if let use = try? decoder.decode(KnowledgeUse.self, from: line) {
-                        validCount += 1
-                        if use.time > cutoff {
-                            let encoder = fallbackEncoder ?? { let e = JSONEncoder(); fallbackEncoder = e; return e }()
-                            if let reencoded = try? encoder.encode(use) { keptLines.append(reencoded) }
-                        }
-                    }
-                }
-            }
-            let slice = keptLines.suffix(maxKeptLines)
-            guard slice.count < validCount else { return }
-            var totalBytes = slice.count
-            for line in slice { totalBytes += line.count }
-            var out = Data()
-            out.reserveCapacity(totalBytes)
-            for line in slice {
-                out.append(line)
-                out.append(0x0A)
-            }
-            try? KnowledgeStore.writePrivately(out, to: url)
+            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes + 65_536).contents,
+                  let trimmed = KnowledgeLog.trimmed(
+                      data, as: KnowledgeUse.self, keys: logKeys, time: \.time,
+                      keptFor: Double(keptDays) * 86_400, maxKept: maxKeptLines, now: now
+                  )
+            else { return }
+            try? KnowledgeStore.writePrivately(trimmed, to: url)
         }
     }
 
-    private enum FastLine { case valid(TimeInterval), invalid, fallback }
-
-    private static func fastValidate(_ line: Data) -> FastLine {
-        line.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return .invalid }
-            var s = UTF8JSONScanner(base: base, count: raw.count)
-            var time: Double?
-            var hasBrick = false
-            var hasKind = false
-            var hasAgent = false
-            let ok = s.scanObject { key, sub in
-                if key.equals("t") {
-                    guard let v = sub.readFiniteDouble() else { return false }
-                    time = v; return true
-                }
-                if key.equals("brick") {
-                    guard sub.skipIfString() else { return false }
-                    hasBrick = true; return true
-                }
-                if key.equals("kind") {
-                    sub.skipWhitespace()
-                    guard let k = sub.readPlainString(),
-                          k.equals("got") || k.equals("corrected")
-                    else { return false }
-                    hasKind = true; return true
-                }
-                if key.equals("agent") {
-                    guard sub.skipIfString() else { return false }
-                    hasAgent = true; return true
-                }
-                if key.equals("task") {
-                    return sub.skipIfStringOrNull()
-                }
-                return sub.skipValue()
-            }
-            guard ok, s.isAtEndAfterWhitespace else { return .fallback }
-            guard let time, hasBrick, hasKind, hasAgent else { return .invalid }
-            return .valid(time)
-        }
-    }
+    static let logKeys: KnowledgeLog.Keys = [
+        ("t", .time), ("brick", .string), ("kind", .word(["got", "corrected"])), ("task", .optionalString), ("agent", .string)
+    ]
 
     /// Per brick: the tasks it reached, and those where a correction followed.
     public static func reach(_ uses: [KnowledgeUse]) -> [String: (tasks: Int, corrections: Int)] {
