@@ -325,21 +325,60 @@ enum GitDetect {
         qos: .utility,
         attributes: .concurrent
     )
-    private static let gitConcurrency = DispatchSemaphore(value: 4)
+
+    private struct LimiterState {
+        var running = 0
+        var pending: [@Sendable () -> Void] = []
+    }
+
+    private static let gitMaxConcurrency = 4
+    private static let gitLimiter = OSAllocatedUnfairLock(initialState: LimiterState())
+
+    private static func scheduleGitWork(_ work: @escaping @Sendable () -> Void) {
+        let shouldStart = gitLimiter.withLock { state -> Bool in
+            if state.running < gitMaxConcurrency {
+                state.running += 1
+                return true
+            }
+            state.pending.append(work)
+            return false
+        }
+        guard shouldStart else { return }
+        gitWorkerQueue.async {
+            var current: (@Sendable () -> Void)? = work
+            while let job = current {
+                job()
+                current = gitLimiter.withLock { state in
+                    if state.pending.isEmpty {
+                        state.running -= 1
+                        return nil
+                    }
+                    return state.pending.removeFirst()
+                }
+            }
+        }
+    }
 
     static func runLimited<T: Sendable>(
         _ work: @escaping @Sendable () -> T,
         completion: @escaping @MainActor @Sendable (T) -> Void
     ) {
-        gitWorkerQueue.async {
-            gitConcurrency.wait()
+        scheduleGitWork {
             let result = work()
-            gitConcurrency.signal()
             DispatchQueue.main.async {
                 completion(result)
             }
         }
     }
+
+    private struct ObserveCoalesceKey: Hashable, Sendable {
+        let path: String
+        let startFolder: String?
+    }
+
+    private static let inFlightObservations = OSAllocatedUnfairLock(
+        initialState: [ObserveCoalesceKey: [@MainActor @Sendable (GitContextDetectionResult) -> Void]]()
+    )
 
     /// `startFolder` is required: a workspace's observations must all pass
     /// its `cwd`, or their contexts (`isDirty`) disagree and the pull
@@ -349,7 +388,23 @@ enum GitDetect {
         startFolder: String?,
         completion: @escaping @MainActor @Sendable (GitContextDetectionResult) -> Void
     ) {
-        runLimited({ observe(at: path, startFolder: startFolder) }, completion: completion)
+        let key = ObserveCoalesceKey(path: path, startFolder: startFolder)
+        let shouldLaunch = inFlightObservations.withLock { map -> Bool in
+            if map[key] != nil {
+                map[key]!.append(completion)
+                return false
+            }
+            map[key] = [completion]
+            return true
+        }
+        guard shouldLaunch else { return }
+        scheduleGitWork {
+            let callbacks = inFlightObservations.withLock { $0.removeValue(forKey: key) ?? [] }
+            let result = observe(at: path, startFolder: startFolder)
+            DispatchQueue.main.async {
+                for cb in callbacks { cb(result) }
+            }
+        }
     }
 
     private static func fastObserve(

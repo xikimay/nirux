@@ -608,4 +608,43 @@ final class WorkspaceContextTests: XCTestCase {
         XCTAssertTrue(workspace.finishPullRequestObservation(pullRequestObservation))
         XCTAssertNotNil(workspace.beginPullRequestObservation(for: context))
     }
+
+    /// A request made while an observation runs gets one of its own: the
+    /// running one may have read the checkout before the change behind the
+    /// request.
+    func testARequestDuringAnObservationGetsANewOne() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-observe-\(UUID().uuidString)").path
+        let repo = root + "/repo"
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try UIFlowHarness.git(["init", "-q", "-b", "one"], at: repo)
+        try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"], at: repo)
+        try UIFlowHarness.git(["branch", "two"], at: repo)
+        // git status asks this hook after reading the branch: it holds each
+        // observation there until `go` exists.
+        let hook = root + "/fsmonitor"
+        try """
+        #!/bin/sh
+        touch '\(root)/held'
+        while [ -d '\(root)' ] && [ ! -e '\(root)/go' ]; do sleep 0.01; done
+        exit 1
+        """.write(toFile: hook, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
+        try UIFlowHarness.git(["config", "core.fsmonitor", hook], at: repo)
+        func branch(_ result: GitContextDetectionResult?) -> String? {
+            guard case .observed(let context)? = result else { return nil }
+            return context.branch
+        }
+
+        var first: GitContextDetectionResult?
+        var second: GitContextDetectionResult?
+        GitDetect.contextAsync(at: repo, startFolder: repo) { first = $0 }
+        waitUntil("the first observation held") { FileManager.default.fileExists(atPath: root + "/held") }
+        try UIFlowHarness.git(["symbolic-ref", "HEAD", "refs/heads/two"], at: repo)
+        GitDetect.contextAsync(at: repo, startFolder: repo) { second = $0 }
+        FileManager.default.createFile(atPath: root + "/go", contents: nil)
+        waitUntil("both answered") { first != nil && second != nil }
+        XCTAssertEqual(branch(first), "one")
+        XCTAssertEqual(branch(second), "two")
+    }
 }

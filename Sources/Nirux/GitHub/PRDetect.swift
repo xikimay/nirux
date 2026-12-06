@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum PRDetect {
     private struct GitHubCLIContext {
@@ -32,7 +33,39 @@ enum PRDetect {
         qos: .utility,
         attributes: .concurrent
     )
-    private static let ghConcurrency = DispatchSemaphore(value: 2)
+
+    private struct LimiterState {
+        var running = 0
+        var pending: [@Sendable () -> Void] = []
+    }
+
+    private static let ghMaxConcurrency = 2
+    private static let ghLimiter = OSAllocatedUnfairLock(initialState: LimiterState())
+
+    private static func scheduleGHWork(_ work: @escaping @Sendable () -> Void) {
+        let shouldStart = ghLimiter.withLock { state -> Bool in
+            if state.running < ghMaxConcurrency {
+                state.running += 1
+                return true
+            }
+            state.pending.append(work)
+            return false
+        }
+        guard shouldStart else { return }
+        ghWorkerQueue.async {
+            var current: (@Sendable () -> Void)? = work
+            while let job = current {
+                job()
+                current = ghLimiter.withLock { state in
+                    if state.pending.isEmpty {
+                        state.running -= 1
+                        return nil
+                    }
+                    return state.pending.removeFirst()
+                }
+            }
+        }
+    }
 
     /// Fetch PR info for the given branch. Runs `gh` CLI.
     static func fetchAsync(
@@ -46,8 +79,7 @@ enum PRDetect {
             DispatchQueue.main.async { completion(.failure) }
             return
         }
-        ghWorkerQueue.async {
-            ghConcurrency.wait()
+        scheduleGHWork {
             let result: FetchResult
             if let knownContext, knownContext.branch == branch {
                 if let ghPath = GitHub.CLI.installedPath() {
@@ -58,7 +90,6 @@ enum PRDetect {
             } else {
                 result = fetch(branch: branch, cwd: cwd, startFolder: startFolder)
             }
-            ghConcurrency.signal()
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -207,6 +238,16 @@ enum PRDetect {
         return GitHubRepository(repositoryURL: url, owner: login, name: name)
     }
 
+    private struct DiffStatsCoalesceKey: Hashable, Sendable {
+        let cwd: String
+        let startFolder: String?
+        let knownContext: GitContext?
+    }
+
+    private static let inFlightDiffStats = OSAllocatedUnfairLock(
+        initialState: [DiffStatsCoalesceKey: [@MainActor @Sendable (DiffStatsResult) -> Void]]()
+    )
+
     /// Get diff stats via git
     static func diffStatsAsync(
         cwd: String,
@@ -218,9 +259,24 @@ enum PRDetect {
             DispatchQueue.main.async { completion(.observed(context: knownContext, stats: nil)) }
             return
         }
+        let key = DiffStatsCoalesceKey(cwd: cwd, startFolder: startFolder, knownContext: knownContext)
+        let shouldLaunch = inFlightDiffStats.withLock { map -> Bool in
+            if map[key] != nil {
+                map[key]!.append(completion)
+                return false
+            }
+            map[key] = [completion]
+            return true
+        }
+        guard shouldLaunch else { return }
         GitDetect.runLimited(
-            { diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext) },
-            completion: completion
+            {
+                let callbacks = inFlightDiffStats.withLock { $0.removeValue(forKey: key) ?? [] }
+                return (callbacks, diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext))
+            },
+            completion: { callbacks, result in
+                for cb in callbacks { cb(result) }
+            }
         )
     }
 
