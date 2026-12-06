@@ -244,6 +244,32 @@ final class SidebarView: NSView {
     /// a rebuild reads where the list was (`scrollAnchor`).
     var builtRowIDs: [Int: String] = [:]
     var lastLayoutSize: NSSize?
+    var nonCardExpandedViews: [NSView] = []
+    var cachedCards: [String: CachedWorkspaceCard] = [:]
+    var reusableCards: [String: CachedWorkspaceCard] = [:]
+    var previousHoveredWorkspaceIndex: Int?
+    var allowCardReuseThisBuild = false
+    var cardAgeNowDate = Date()
+
+    struct CachedWorkspaceCardKey: Equatable {
+        let workspace: WorkspaceInfo
+        let cardAge: String?
+        let width: CGFloat
+        let animates: Bool
+    }
+
+    struct CachedWorkspaceCard {
+        let key: CachedWorkspaceCardKey
+        var yOffset: CGFloat
+        var bottomY: CGFloat
+        let views: [NSView]
+        var hitAreas: [SidebarHitArea]
+        let cardHoverView: NSView
+        let trailingLabel: NSView?
+        let menuBadge: SidebarBadgeView?
+        let columnHoverViews: [Int: NSView]
+        let approvalButtons: [String: SidebarBadgeView]
+    }
 
     /// First-launch checklist, shown below the workspaces while set; nil
     /// hides it. Owned by NiruxShellView.

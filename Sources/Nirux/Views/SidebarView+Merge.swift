@@ -224,8 +224,7 @@ extension SidebarView {
         // Gone unless its fold runs.
         picture.opacity = 0
         ghost.layer?.addSublayer(picture)
-        addSubviewDoc(ghost)
-        expandedViews.append(ghost)
+        addExpandedView(ghost)
         // About its top edge: the picture's anchor is its centre.
         let close = CABasicAnimation(keyPath: "transform")
         close.fromValue = NSValue(caTransform3D: CATransform3DIdentity)

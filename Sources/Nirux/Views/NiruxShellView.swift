@@ -98,6 +98,7 @@ final class NiruxShellView: NSView {
     var usageMonitor: UsageMonitor?
     /// Each space's task budget (`refreshTaskBudgets`), by space ID; none: off.
     var taskBudgets: [String: Int] = [:]
+    var didShowUsageInSidebar = false
     var usageWindow: UsageWindowController?
     var whatsNewWindow: WhatsNewWindowController?
     /// The nightlies' changelog; nil in a build that doesn't update.
