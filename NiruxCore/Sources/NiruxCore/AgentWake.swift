@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A kept agent's next wake (wake_me): at `at`, Nirux types `reason` into
 /// its prompt. It notes one at a time; "every morning" is tomorrow
@@ -228,13 +229,38 @@ extension AgentWake {
         return opening + " Read your notes, then end on a question if the user is needed, or note your next wake with wake_me."
     }
 
+    /// Everything a formatter is built from: a locale's identifier leaves
+    /// out the user's own settings (a 24-hour clock).
+    private struct FormatterKey: Hashable {
+        let timeZone: TimeZone
+        let locale: Locale
+        let template: String
+    }
+
+    private struct FormatterCache {
+        var calendars: [TimeZone: Calendar] = [:]
+        var stampFormatters: [TimeZone: DateFormatter] = [:]
+        var whenFormatters: [FormatterKey: DateFormatter] = [:]
+    }
+
+    private static let cache = OSAllocatedUnfairLock(uncheckedState: FormatterCache())
+
     /// "Dec 12 at 09:00", for the agent: the same words on every Mac.
     public static func stamp(_ time: TimeInterval, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "MMM d 'at' HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: time))
+        cache.withLockUnchecked { state in
+            let formatter: DateFormatter
+            if let kept = state.stampFormatters[timeZone] {
+                formatter = kept
+            } else {
+                if state.stampFormatters.count >= 16 { state.stampFormatters.removeAll(keepingCapacity: true) }
+                formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = timeZone
+                formatter.dateFormat = "MMM d 'at' HH:mm"
+                state.stampFormatters[timeZone] = formatter
+            }
+            return formatter.string(from: Date(timeIntervalSince1970: time))
+        }
     }
 
     /// Where it stands, as its row says it.
@@ -272,15 +298,33 @@ extension AgentWake {
     /// When, on its row: the time today, the weekday and time within the
     /// week, else the day ("Dec 12").
     public func when(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
         let date = Date(timeIntervalSince1970: at)
-        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
-        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate(days <= 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
-        return formatter.string(from: date)
+        return Self.cache.withLockUnchecked { state in
+            let calendar: Calendar
+            if let kept = state.calendars[timeZone] {
+                calendar = kept
+            } else {
+                if state.calendars.count >= 16 { state.calendars.removeAll(keepingCapacity: true) }
+                var created = Calendar(identifier: .gregorian)
+                created.timeZone = timeZone
+                state.calendars[timeZone] = created
+                calendar = created
+            }
+            let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
+            let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
+            let key = FormatterKey(timeZone: timeZone, locale: locale, template: days <= 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
+            let formatter: DateFormatter
+            if let kept = state.whenFormatters[key] {
+                formatter = kept
+            } else {
+                if state.whenFormatters.count >= 32 { state.whenFormatters.removeAll(keepingCapacity: true) }
+                formatter = DateFormatter()
+                formatter.locale = locale
+                formatter.timeZone = timeZone
+                formatter.setLocalizedDateFormatFromTemplate(key.template)
+                state.whenFormatters[key] = formatter
+            }
+            return formatter.string(from: date)
+        }
     }
 }
