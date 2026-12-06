@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One Claude session's token usage, as read from its transcript.
@@ -82,6 +83,9 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
     private static let assistantMarker = Data("\"assistant\"".utf8)
     private static let compactMarker = Data("compact_boundary".utf8)
     private static let cwdMarker = Data("\"cwd\"".utf8)
+    private static let progressPrefix = Array("{\"type\":\"progress\",".utf8)
+    private static let snapshotPrefix = Array("{\"type\":\"file-history-snapshot\",".utf8)
+    private static let iterationsMarker = Data("\"iterations\"".utf8)
 
     /// The usage only.
     public init() {
@@ -101,10 +105,12 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
     }
 
     public mutating func consume(line: Data) {
+        if cwd != nil, line.withUnsafeBytes({ Self.isSkippablePrefix($0) }) { return }
         let hasUsage = line.contains(Self.usageMarker) && line.contains(Self.assistantMarker)
         guard hasUsage || line.contains(Self.compactMarker)
-            || (cwd == nil && line.contains(Self.cwdMarker)),
-            let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
+            || (cwd == nil && line.contains(Self.cwdMarker)) else { return }
+        if !line.contains(Self.iterationsMarker), fastConsume(line: line) { return }
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
         if cwd == nil, let value = object["cwd"] as? String, !value.isEmpty { cwd = value }
         guard subagentID != nil || object["isSidechain"] as? Bool != true else { return }
         switch object["type"] as? String {
@@ -117,31 +123,202 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
         }
     }
 
-    private mutating func consumeResponse(_ object: [String: Any]) {
-        guard object["isApiErrorMessage"] as? Bool != true,
-              let message = object["message"] as? [String: Any],
-              let rawUsage = message["usage"] as? [String: Any],
-              let counts = TokenCounts(claudeUsage: rawUsage) else { return }
-        let model = (message["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        // Error placeholders Claude Code writes itself carry this model
-        // and zero counts: no request was made.
-        guard model != "<synthetic>", counts.context > 0 else { return }
-        let context = Self.contextCounts(usage: rawUsage, response: counts).context
+    private static func isSkippablePrefix(_ raw: UnsafeRawBufferPointer) -> Bool {
+        guard let base = raw.baseAddress else { return false }
+        let count = raw.count
+        if count >= progressPrefix.count,
+           progressPrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, progressPrefix.count) == 0 }) {
+            return true
+        }
+        if count >= snapshotPrefix.count,
+           snapshotPrefix.withUnsafeBytes({ memcmp(base, $0.baseAddress!, snapshotPrefix.count) == 0 }) {
+            return true
+        }
+        return false
+    }
+
+    private mutating func fastConsume(line: Data) -> Bool {
+        line.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return true }
+            var scanner = UTF8JSONScanner(base: base, count: raw.count)
+            var typeSlice: UTF8JSONSlice?
+            var subtypeSlice: UTF8JSONSlice?
+            var cwdSlice: UTF8JSONSlice?
+            var timestampSlice: UTF8JSONSlice?
+            var requestIDSlice: UTF8JSONSlice?
+            var isSidechain = false
+            var isApiError = false
+            var hasMessage = false
+            var msgModel: UTF8JSONSlice?
+            var msgID: UTF8JSONSlice?
+            var hasUsageObj = false
+            var inputTokens: Int?
+            var outputTokens: Int?
+            var cacheWriteTokens: Int?
+            var cacheReadTokens: Int?
+            var hourCacheWriteTokens: Int?
+
+            let ok = scanner.scanObject { key, s in
+                if key.equals("type") {
+                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    typeSlice = v.value
+                    return true
+                }
+                if key.equals("subtype") {
+                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    subtypeSlice = v.value
+                    return true
+                }
+                if key.equals("cwd") {
+                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    cwdSlice = v.value
+                    return true
+                }
+                if key.equals("timestamp") {
+                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    timestampSlice = v.value
+                    return true
+                }
+                if key.equals("requestId") {
+                    guard let v = s.readPlainStringOrSkip() else { return false }
+                    requestIDSlice = v.value
+                    return true
+                }
+                if key.equals("isSidechain") {
+                    guard let b = s.readBoolOrSkip() else { return false }
+                    isSidechain = b == true
+                    return true
+                }
+                if key.equals("isApiErrorMessage") {
+                    guard let b = s.readBoolOrSkip() else { return false }
+                    isApiError = b == true
+                    return true
+                }
+                if key.equals("message") {
+                    s.skipWhitespace()
+                    guard s.peek == 0x7B else { return s.skipValue() }
+                    hasMessage = true
+                    msgModel = nil; msgID = nil; hasUsageObj = false
+                    inputTokens = nil; outputTokens = nil; cacheWriteTokens = nil
+                    cacheReadTokens = nil; hourCacheWriteTokens = nil
+                    return s.scanObject { mKey, ms in
+                        if mKey.equals("model") {
+                            guard let v = ms.readPlainStringOrSkip() else { return false }
+                            msgModel = v.value
+                            return true
+                        }
+                        if mKey.equals("id") {
+                            guard let v = ms.readPlainStringOrSkip() else { return false }
+                            msgID = v.value
+                            return true
+                        }
+                        if mKey.equals("usage") {
+                            ms.skipWhitespace()
+                            guard ms.peek == 0x7B else { return ms.skipValue() }
+                            hasUsageObj = true
+                            inputTokens = nil; outputTokens = nil; cacheWriteTokens = nil
+                            cacheReadTokens = nil; hourCacheWriteTokens = nil
+                            return ms.scanObject { uKey, us in
+                                if uKey.equals("input_tokens") {
+                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    inputTokens = n
+                                    return true
+                                }
+                                if uKey.equals("output_tokens") {
+                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    outputTokens = n
+                                    return true
+                                }
+                                if uKey.equals("cache_creation_input_tokens") {
+                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    cacheWriteTokens = n
+                                    return true
+                                }
+                                if uKey.equals("cache_read_input_tokens") {
+                                    guard let n = us.readNonNegIntOrSkip() else { return false }
+                                    cacheReadTokens = n
+                                    return true
+                                }
+                                if uKey.equals("cache_creation") {
+                                    us.skipWhitespace()
+                                    guard us.peek == 0x7B else { return us.skipValue() }
+                                    return us.scanObject { cKey, cs in
+                                        if cKey.equals("ephemeral_1h_input_tokens") {
+                                            guard let n = cs.readNonNegIntOrSkip() else { return false }
+                                            hourCacheWriteTokens = n
+                                            return true
+                                        }
+                                        return cs.skipValue()
+                                    }
+                                }
+                                return us.skipValue()
+                            }
+                        }
+                        return ms.skipValue()
+                    }
+                }
+                return s.skipValue()
+            }
+            guard ok, scanner.isAtEndAfterWhitespace else { return false }
+            if cwd == nil, let cwdSlice, cwdSlice.count > 0 {
+                cwd = cwdSlice.makeString(base: base)
+            }
+            guard subagentID != nil || !isSidechain else { return true }
+            guard let typeSlice else { return true }
+            if typeSlice.equals("system") {
+                if let subtypeSlice, subtypeSlice.equals("compact_boundary") {
+                    usage.contextTokens = nil
+                }
+                return true
+            }
+            guard typeSlice.equals("assistant"), !isApiError, hasMessage, hasUsageObj else { return true }
+            guard inputTokens != nil || outputTokens != nil || cacheWriteTokens != nil || cacheReadTokens != nil else { return true }
+            let cacheWrite = cacheWriteTokens ?? 0
+            let hourWrite = min(hourCacheWriteTokens ?? 0, cacheWrite)
+            let counts = TokenCounts(
+                input: inputTokens ?? 0,
+                output: outputTokens ?? 0,
+                cacheWrite: cacheWrite,
+                cacheRead: cacheReadTokens ?? 0,
+                hourCacheWrite: hourWrite
+            )
+            let model: String?
+            if let msgModel, msgModel.count > 0 {
+                if msgModel.equals("<synthetic>") { return true }
+                model = msgModel.makeString(base: base)
+            } else {
+                model = nil
+            }
+            guard counts.context > 0 else { return true }
+            let timestamp: TimeInterval
+            if let timestampSlice {
+                let tsStr = timestampSlice.makeString(base: base)
+                timestamp = ISO8601Timestamp.parse(tsStr) ?? UsageEvent.time(tsStr)
+            } else {
+                timestamp = 0
+            }
+            let id = (msgID ?? requestIDSlice)?.makeString(base: base)
+            applyParsedResponse(id: id, model: model, counts: counts, context: counts.context, timestamp: timestamp)
+            return true
+        }
+    }
+
+    private mutating func applyParsedResponse(
+        id: String?, model: String?, counts: TokenCounts, context: Int, timestamp: TimeInterval
+    ) {
         let event = UsageEvent(
-            timestamp: UsageEvent.time(object["timestamp"]),
+            timestamp: timestamp,
             model: model,
             counts: counts,
             contextTokens: context,
             subagentID: subagentID
         )
-
-        let id = (message["id"] as? String) ?? (object["requestId"] as? String)
         if let id, let latest, latest.id == id {
             usage.totals += counts - latest.counts
             self.latest = (id, counts)
             if recordsEvents { events[events.count - 1] = event }
         } else if let id, countedIDs.contains(id) {
-            return // a stray repeat of a response already counted
+            return
         } else {
             usage.totals += counts
             usage.responses += 1
@@ -156,6 +333,20 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
         usage.contextTokens = context
         usage.peakContextTokens = max(usage.peakContextTokens, context)
         if let model { usage.model = model }
+    }
+
+    private mutating func consumeResponse(_ object: [String: Any]) {
+        guard object["isApiErrorMessage"] as? Bool != true,
+              let message = object["message"] as? [String: Any],
+              let rawUsage = message["usage"] as? [String: Any],
+              let counts = TokenCounts(claudeUsage: rawUsage) else { return }
+        let model = (message["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // Error placeholders Claude Code writes itself carry this model
+        // and zero counts: no request was made.
+        guard model != "<synthetic>", counts.context > 0 else { return }
+        let context = Self.contextCounts(usage: rawUsage, response: counts).context
+        let id = (message["id"] as? String) ?? (object["requestId"] as? String)
+        applyParsedResponse(id: id, model: model, counts: counts, context: context, timestamp: UsageEvent.time(object["timestamp"]))
     }
 
     /// What Claude Code measures the context from (its statusline's
