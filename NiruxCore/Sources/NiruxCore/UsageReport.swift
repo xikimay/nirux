@@ -34,16 +34,7 @@ public struct UsageReport: Equatable, Sendable {
             self.sources = sources
             self.tasks = tasks
             self.spaces = spaces
-        }
-
-        init(_ sessions: [UsageSession], since: TimeInterval) {
-            self.since = since
-            total = sessions.summary(since: since)
-            sources = sessions.summaries(since: since, by: Source.init)
-            tasks = sessions.summaries(since: since) { session, _ in session.attribution.taskID }
-            spaces = sessions.summaries(since: since) { session, _ in session.attribution.spaceID }
-        }
-    }
+        }    }
 
     public struct Day: Equatable, Sendable {
         public var start: TimeInterval
@@ -119,7 +110,7 @@ public struct UsageReport: Equatable, Sendable {
         var minutes: [Int: Double] = [:]
         var burn: [String: Double] = [:]
         var dayTasksClaude = Array(repeating: [String: Double](), count: starts.count)
-        var priceCache: [String: (input: Double, output: Double, cacheRead: Double)] = [:]
+        var prices = ModelPrices()
 
         for session in sessions {
             if let limit = session.rateLimits, bestCodexLimit.map({ limit.reportedAt > $0.reportedAt }) ?? true {
@@ -129,68 +120,23 @@ public struct UsageReport: Equatable, Sendable {
                 recentCodexReadings.append(reading)
             }
 
-            let agent = session.key.agent
-            let isClaude = agent == .claude
-            let isInputRewrite = agent == .codex || agent == .agy
+            let isClaude = session.key.agent == .claude
             let taskID = session.attribution.taskID
             let spaceID = session.attribution.spaceID
             let claudeTaskKey = taskID ?? ""
-            var mainStream: (lastUse: TimeInterval, cacheLifetime: TimeInterval)?
-            var subStreams: [String: (lastUse: TimeInterval?, cacheLifetime: TimeInterval, key: String)] = [:]
             var lastMainTimestamp = -Double.infinity
             var hasMainEvent = false
 
-            for event in session.events {
+            session.walkResponses { event, afterCacheExpiry, subKey in
                 let ts = event.timestamp
-                let afterCacheExpiry: Bool
-                let subKey: String?
-                if let subID = event.subagentID {
-                    let stream = subStreams[subID]
-                    afterCacheExpiry = stream?.lastUse.map { ts - $0 >= stream!.cacheLifetime } ?? false
-                    let cachedKey = stream?.key ?? (session.key.id + "/" + subID)
-                    subKey = cachedKey
-                    if ts > 0 {
-                        let lifetime = event.counts.cacheWrite == 0 ? stream?.cacheLifetime
-                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
-                        subStreams[subID] = (ts, lifetime ?? UsageSummary.cacheLifetime, cachedKey)
-                    } else if stream == nil {
-                        subStreams[subID] = (nil, UsageSummary.cacheLifetime, cachedKey)
-                    }
-                } else {
+                if event.subagentID == nil {
                     hasMainEvent = true
-                    if ts > lastMainTimestamp { lastMainTimestamp = ts }
-                    afterCacheExpiry = mainStream.map { ts - $0.lastUse >= $0.cacheLifetime } ?? false
-                    subKey = nil
-                    if ts > 0 {
-                        let lifetime = event.counts.cacheWrite == 0 ? mainStream?.cacheLifetime
-                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
-                        mainStream = (ts, lifetime ?? UsageSummary.cacheLifetime)
-                    }
+                    lastMainTimestamp = max(lastMainTimestamp, ts)
                 }
-
-                guard ts >= minSince else { continue }
-                let price: (input: Double, output: Double, cacheRead: Double)
-                if let model = event.model {
-                    if let cached = priceCache[model] {
-                        price = cached
-                    } else {
-                        let computed = TokenCounts.price(model)
-                        priceCache[model] = computed
-                        price = computed
-                    }
-                } else {
-                    price = (1, 5, 0.05)
-                }
+                guard ts >= minSince else { return }
+                let price = prices.of(event.model)
                 let weighted = event.counts.weighted(price: price)
-                let coldWeighted: Double?
-                if afterCacheExpiry {
-                    let rewrite = isInputRewrite
-                        ? TokenCounts(input: event.counts.input)
-                        : TokenCounts(cacheWrite: event.counts.cacheWrite, hourCacheWrite: event.counts.hourCacheWrite)
-                    coldWeighted = rewrite.context >= UsageSummary.coldRewriteTokens ? rewrite.weighted(price: price) : nil
-                } else {
-                    coldWeighted = nil
-                }
+                let coldWeighted = afterCacheExpiry ? UsageSummary.coldRewriteWeighted(event, of: session.key.agent, price: price) : nil
                 let source = Source(session, event)
 
                 if ts >= daySince {
