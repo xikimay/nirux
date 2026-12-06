@@ -28,6 +28,14 @@ public struct UsageReport: Equatable, Sendable {
         public var tasks: [String: UsageSummary]
         public var spaces: [String: UsageSummary]
 
+        init(since: TimeInterval, total: UsageSummary, sources: [Source: UsageSummary], tasks: [String: UsageSummary], spaces: [String: UsageSummary]) {
+            self.since = since
+            self.total = total
+            self.sources = sources
+            self.tasks = tasks
+            self.spaces = spaces
+        }
+
         init(_ sessions: [UsageSession], since: TimeInterval) {
             self.since = since
             total = sessions.summary(since: since)
@@ -89,51 +97,154 @@ public struct UsageReport: Equatable, Sendable {
     public init(sessions: [UsageSession], now: TimeInterval, calendar: Calendar = .current) {
         generatedAt = now
         let starts = Self.dayStarts(now: now, calendar: calendar)
-        day = Period(sessions, since: now - 86_400)
-        week = Period(sessions, since: starts[0])
+        let weekSince = starts[0]
+        let daySince = now - 86_400
+        let burnSince = now - Self.burnSpan
+        let minSince = min(weekSince, daySince)
 
-        struct DaySource: Hashable { let day: Int, source: Source }
-        let byDay = sessions.summaries(since: starts[0]) { session, event in
-            starts.lastIndex { $0 <= event.timestamp }.map { DaySource(day: $0, source: Source(session, event)) }
-        }
-        days = starts.indices.map { index in
-            Day(start: starts[index], sources: Dictionary(uniqueKeysWithValues: Source.allCases.compactMap { source in
-                byDay[DaySource(day: index, source: source)].map { (source, $0.weightedTokens) }
-            }))
-        }
+        var dayTotal = UsageSummary()
+        var daySources: [Source: UsageSummary] = [:]
+        var dayTasks: [String: UsageSummary] = [:]
+        var daySpaces: [String: UsageSummary] = [:]
 
+        var weekTotal = UsageSummary()
+        var weekSources: [Source: UsageSummary] = [:]
+        var weekTasks: [String: UsageSummary] = [:]
+        var weekSpaces: [String: UsageSummary] = [:]
+
+        var daySourceTotals = Array(repeating: [Source: Double](), count: starts.count)
         var latest: [String: LatestSession] = [:]
-        for session in sessions {
-            guard let task = session.attribution.taskID,
-                  let last = session.events.lazy.filter({ $0.subagentID == nil }).map(\.timestamp).max(),
-                  last > latest[task]?.lastResponseAt ?? -.infinity else { continue }
-            latest[task] = LatestSession(
-                key: session.key, contextTokens: session.contextTokens, contextWindow: session.contextWindow, lastResponseAt: last,
-                subagents: session.subagents
-            )
-        }
-        latestSessions = latest
-        codexLimits = sessions.compactMap(\.rateLimits).max { $0.reportedAt < $1.reportedAt }
-        codexReadings = CodexRateLimits.quotaReadings(sessions.flatMap(\.rateLimitReadings).filter { $0.reportedAt >= starts[0] })
+        var bestCodexLimit: CodexRateLimits?
+        var recentCodexReadings: [CodexRateLimits] = []
         var minutes: [Int: Double] = [:]
         var burn: [String: Double] = [:]
-        for session in sessions where session.key.agent == .claude {
-            for event in session.events where event.timestamp >= now - 86_400 && event.timestamp <= now {
-                let weighted = event.counts.weighted(model: event.model)
-                minutes[Int(event.timestamp / 60), default: 0] += weighted
-                if event.timestamp >= now - Self.burnSpan { burn[session.attribution.taskID ?? "", default: 0] += weighted }
+        var dayTasksClaude = Array(repeating: [String: Double](), count: starts.count)
+        var priceCache: [String: (input: Double, output: Double, cacheRead: Double)] = [:]
+
+        for session in sessions {
+            if let limit = session.rateLimits, bestCodexLimit.map({ limit.reportedAt > $0.reportedAt }) ?? true {
+                bestCodexLimit = limit
+            }
+            for reading in session.rateLimitReadings where reading.reportedAt >= weekSince {
+                recentCodexReadings.append(reading)
+            }
+
+            let agent = session.key.agent
+            let isClaude = agent == .claude
+            let isInputRewrite = agent == .codex || agent == .agy
+            let taskID = session.attribution.taskID
+            let spaceID = session.attribution.spaceID
+            let claudeTaskKey = taskID ?? ""
+            var mainStream: (lastUse: TimeInterval, cacheLifetime: TimeInterval)?
+            var subStreams: [String: (lastUse: TimeInterval?, cacheLifetime: TimeInterval, key: String)] = [:]
+            var lastMainTimestamp = -Double.infinity
+            var hasMainEvent = false
+
+            for event in session.events {
+                let ts = event.timestamp
+                let afterCacheExpiry: Bool
+                let subKey: String?
+                if let subID = event.subagentID {
+                    let stream = subStreams[subID]
+                    afterCacheExpiry = stream?.lastUse.map { ts - $0 >= stream!.cacheLifetime } ?? false
+                    let cachedKey = stream?.key ?? (session.key.id + "/" + subID)
+                    subKey = cachedKey
+                    if ts > 0 {
+                        let lifetime = event.counts.cacheWrite == 0 ? stream?.cacheLifetime
+                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
+                        subStreams[subID] = (ts, lifetime ?? UsageSummary.cacheLifetime, cachedKey)
+                    } else if stream == nil {
+                        subStreams[subID] = (nil, UsageSummary.cacheLifetime, cachedKey)
+                    }
+                } else {
+                    hasMainEvent = true
+                    if ts > lastMainTimestamp { lastMainTimestamp = ts }
+                    afterCacheExpiry = mainStream.map { ts - $0.lastUse >= $0.cacheLifetime } ?? false
+                    subKey = nil
+                    if ts > 0 {
+                        let lifetime = event.counts.cacheWrite == 0 ? mainStream?.cacheLifetime
+                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
+                        mainStream = (ts, lifetime ?? UsageSummary.cacheLifetime)
+                    }
+                }
+
+                guard ts >= minSince else { continue }
+                let price: (input: Double, output: Double, cacheRead: Double)
+                if let model = event.model {
+                    if let cached = priceCache[model] {
+                        price = cached
+                    } else {
+                        let computed = TokenCounts.price(model)
+                        priceCache[model] = computed
+                        price = computed
+                    }
+                } else {
+                    price = (1, 5, 0.05)
+                }
+                let weighted = event.counts.weighted(price: price)
+                let coldWeighted: Double?
+                if afterCacheExpiry {
+                    let rewrite = isInputRewrite
+                        ? TokenCounts(input: event.counts.input)
+                        : TokenCounts(cacheWrite: event.counts.cacheWrite, hourCacheWrite: event.counts.hourCacheWrite)
+                    coldWeighted = rewrite.context >= UsageSummary.coldRewriteTokens ? rewrite.weighted(price: price) : nil
+                } else {
+                    coldWeighted = nil
+                }
+                let source = Source(session, event)
+
+                if ts >= daySince {
+                    dayTotal.addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    daySources[source, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    if let taskID {
+                        dayTasks[taskID, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    }
+                    if let spaceID {
+                        daySpaces[spaceID, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    }
+                    if isClaude && ts <= now {
+                        minutes[Int(ts / 60), default: 0] += weighted
+                        if ts >= burnSince { burn[claudeTaskKey, default: 0] += weighted }
+                    }
+                }
+
+                if ts >= weekSince {
+                    weekTotal.addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    weekSources[source, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    if let taskID {
+                        weekTasks[taskID, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    }
+                    if let spaceID {
+                        weekSpaces[spaceID, default: UsageSummary()].addPrecomputed(event, of: session.key, weighted: weighted, coldRewriteWeighted: coldWeighted, subagentKey: subKey)
+                    }
+                    var dayIdx = starts.count - 1
+                    while dayIdx >= 0 && starts[dayIdx] > ts { dayIdx -= 1 }
+                    if dayIdx >= 0 {
+                        daySourceTotals[dayIdx][source, default: 0] += weighted
+                        if isClaude {
+                            dayTasksClaude[dayIdx][claudeTaskKey, default: 0] += weighted
+                        }
+                    }
+                }
+            }
+
+            if let taskID, hasMainEvent, lastMainTimestamp > latest[taskID]?.lastResponseAt ?? -.infinity {
+                latest[taskID] = LatestSession(
+                    key: session.key, contextTokens: session.contextTokens, contextWindow: session.contextWindow,
+                    lastResponseAt: lastMainTimestamp, subagents: session.subagents
+                )
             }
         }
+
+        day = Period(since: daySince, total: dayTotal, sources: daySources, tasks: dayTasks, spaces: daySpaces)
+        week = Period(since: weekSince, total: weekTotal, sources: weekSources, tasks: weekTasks, spaces: weekSpaces)
+        days = starts.indices.map { Day(start: starts[$0], sources: daySourceTotals[$0]) }
+        latestSessions = latest
+        codexLimits = bestCodexLimit
+        codexReadings = CodexRateLimits.quotaReadings(recentCodexReadings)
         claudeMinutes = minutes
         claudeBurn = burn
-        var dayTasks = Array(repeating: [String: Double](), count: starts.count)
-        for session in sessions where session.key.agent == .claude {
-            for event in session.events where event.timestamp >= starts[0] {
-                guard let index = starts.lastIndex(where: { $0 <= event.timestamp }) else { continue }
-                dayTasks[index][session.attribution.taskID ?? "", default: 0] += event.counts.weighted(model: event.model)
-            }
-        }
-        claudeDayTasks = dayTasks
+        claudeDayTasks = dayTasksClaude
     }
 
     private static func dayStarts(now: TimeInterval, calendar: Calendar) -> [TimeInterval] {

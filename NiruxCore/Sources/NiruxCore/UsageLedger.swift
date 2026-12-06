@@ -179,8 +179,38 @@ public struct UsageSummary: Equatable, Sendable {
     /// The context past which Nirux offers a compaction or a fresh start.
     public static let heavyContextTokens = 280_000
 
-    mutating func add(_ event: UsageEvent, of session: UsageSessionKey, afterCacheExpiry: Bool) {
-        let weighted = event.counts.weighted(model: event.model)
+    mutating func add(
+        _ event: UsageEvent,
+        of session: UsageSessionKey,
+        afterCacheExpiry: Bool,
+        weighted: Double? = nil,
+        price: (input: Double, output: Double, cacheRead: Double)? = nil,
+        subagentKey: String? = nil
+    ) {
+        let resolvedPrice = price ?? TokenCounts.price(event.model)
+        let weighted = weighted ?? event.counts.weighted(price: resolvedPrice)
+        let rewrite = (session.agent == .codex || session.agent == .agy)
+            ? TokenCounts(input: event.counts.input)
+            : TokenCounts(cacheWrite: event.counts.cacheWrite, hourCacheWrite: event.counts.hourCacheWrite)
+        let coldWeighted = (afterCacheExpiry && rewrite.context >= Self.coldRewriteTokens)
+            ? rewrite.weighted(price: resolvedPrice)
+            : nil
+        addPrecomputed(
+            event,
+            of: session,
+            weighted: weighted,
+            coldRewriteWeighted: coldWeighted,
+            subagentKey: subagentKey ?? event.subagentID.map { session.id + "/" + $0 }
+        )
+    }
+
+    mutating func addPrecomputed(
+        _ event: UsageEvent,
+        of session: UsageSessionKey,
+        weighted: Double,
+        coldRewriteWeighted: Double?,
+        subagentKey: String?
+    ) {
         calls += 1
         totals += event.counts
         weightedTokens += weighted
@@ -191,16 +221,13 @@ public struct UsageSummary: Equatable, Sendable {
             heavyContextWeightedTokens += weighted
             heavyContextExcessWeightedTokens += weighted * Double(event.contextTokens - Self.heavyContextTokens) / Double(event.contextTokens)
         }
-        if let subagentID = event.subagentID {
+        if let subagentKey {
             subagentWeightedTokens += weighted
-            subagents.insert(session.id + "/" + subagentID)
+            subagents.insert(subagentKey)
         }
-        let rewrite = [.codex, .agy].contains(session.agent)
-            ? TokenCounts(input: event.counts.input)
-            : TokenCounts(cacheWrite: event.counts.cacheWrite, hourCacheWrite: event.counts.hourCacheWrite)
-        if afterCacheExpiry, rewrite.context >= Self.coldRewriteTokens {
+        if let coldRewriteWeighted {
             coldRewrites += 1
-            coldRewriteWeightedTokens += rewrite.weighted(model: event.model)
+            coldRewriteWeightedTokens += coldRewriteWeighted
         }
     }
 }
@@ -213,21 +240,54 @@ extension Sequence where Element == UsageSession {
         by key: (UsageSession, UsageEvent) -> Key?
     ) -> [Key: UsageSummary] {
         var summaries: [Key: UsageSummary] = [:]
+        var priceCache: [String: (input: Double, output: Double, cacheRead: Double)] = [:]
         for session in self {
-            // Idle gaps run across the whole history, per stream: a
-            // subagent's pause says nothing of the session's cache.
-            var streams: [String?: (lastUse: TimeInterval, cacheLifetime: TimeInterval)] = [:]
+            var mainStream: (lastUse: TimeInterval, cacheLifetime: TimeInterval)?
+            var subStreams: [String: (lastUse: TimeInterval?, cacheLifetime: TimeInterval, key: String)] = [:]
             for event in session.events {
-                let stream = streams[event.subagentID]
-                let afterCacheExpiry = stream.map { event.timestamp - $0.lastUse >= $0.cacheLifetime } ?? false
-                if event.timestamp > 0 {
-                    // The latest write sets it: Claude Code switches between the two mid-session.
-                    let lifetime = event.counts.cacheWrite == 0 ? stream?.cacheLifetime
-                        : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
-                    streams[event.subagentID] = (event.timestamp, lifetime ?? UsageSummary.cacheLifetime)
+                let afterCacheExpiry: Bool
+                let subKey: String?
+                if let subID = event.subagentID {
+                    let stream = subStreams[subID]
+                    afterCacheExpiry = stream?.lastUse.map { event.timestamp - $0 >= stream!.cacheLifetime } ?? false
+                    let cachedKey = stream?.key ?? (session.key.id + "/" + subID)
+                    subKey = cachedKey
+                    if event.timestamp > 0 {
+                        let lifetime = event.counts.cacheWrite == 0 ? stream?.cacheLifetime
+                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
+                        subStreams[subID] = (event.timestamp, lifetime ?? UsageSummary.cacheLifetime, cachedKey)
+                    } else if stream == nil {
+                        subStreams[subID] = (nil, UsageSummary.cacheLifetime, cachedKey)
+                    }
+                } else {
+                    afterCacheExpiry = mainStream.map { event.timestamp - $0.lastUse >= $0.cacheLifetime } ?? false
+                    subKey = nil
+                    if event.timestamp > 0 {
+                        let lifetime = event.counts.cacheWrite == 0 ? mainStream?.cacheLifetime
+                            : event.counts.hourCacheWrite > 0 ? UsageSummary.hourCacheLifetime : UsageSummary.cacheLifetime
+                        mainStream = (event.timestamp, lifetime ?? UsageSummary.cacheLifetime)
+                    }
                 }
                 guard event.timestamp >= since, let group = key(session, event) else { continue }
-                summaries[group, default: UsageSummary()].add(event, of: session.key, afterCacheExpiry: afterCacheExpiry)
+                let price: (input: Double, output: Double, cacheRead: Double)
+                if let model = event.model {
+                    if let cached = priceCache[model] {
+                        price = cached
+                    } else {
+                        let computed = TokenCounts.price(model)
+                        priceCache[model] = computed
+                        price = computed
+                    }
+                } else {
+                    price = (1, 5, 0.05)
+                }
+                summaries[group, default: UsageSummary()].add(
+                    event,
+                    of: session.key,
+                    afterCacheExpiry: afterCacheExpiry,
+                    price: price,
+                    subagentKey: subKey
+                )
             }
         }
         return summaries
