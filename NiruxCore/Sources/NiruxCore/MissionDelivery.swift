@@ -246,26 +246,12 @@ public struct MissionMailbox: Sendable {
     /// Where each letter waits, was claimed or is owed, by its id.
     public func places() -> [String: MissionLetterPlace] {
         var places: [String: MissionLetterPlace] = [:]
-        var claimedEntries: [(stamp: Double, conversation: String, id: String)] = []
         for conversation in conversations() {
-            if let waiting = try? folder(.waiting, of: conversation) {
-                let place = MissionLetterPlace.waiting(conversation: conversation)
-                for name in Self.names(in: waiting) { places[String(name.dropLast(5))] = place }
-            }
-            if let owed = try? folder(.owed, of: conversation) {
-                let place = MissionLetterPlace.owed(conversation: conversation)
-                for name in Self.names(in: owed) { places[String(name.dropLast(5))] = place }
-            }
-            if let claimed = try? folder(.claimed, of: conversation) {
-                for name in Self.names(in: claimed) {
-                    guard let (stamp, id) = Self.claimedParts(of: name) else { continue }
-                    claimedEntries.append((stamp, conversation, id))
-                }
+            for (state, place) in [(State.waiting, MissionLetterPlace.waiting(conversation: conversation)), (.owed, .owed(conversation: conversation))] {
+                for name in (try? folder(state, of: conversation)).map(Self.names) ?? [] { places[String(name.dropLast(5))] = place }
             }
         }
-        for entry in claimedEntries.sorted(by: { ($0.stamp, $0.conversation, $0.id) < ($1.stamp, $1.conversation, $1.id) }) {
-            places[entry.id] = .claimed(conversation: entry.conversation, at: entry.stamp / 1000)
-        }
+        for claim in claims() { places[claim.letter.id] = .claimed(conversation: claim.conversation, at: claim.claimedAt) }
         return places
     }
 
@@ -568,12 +554,12 @@ public struct MissionMailbox: Sendable {
     }
 
     private static func age(of file: URL, now: TimeInterval) -> TimeInterval {
-        now - (FileStatus(file.path)?.modifiedAt ?? now)
+        now - (FileStatus(file.path)?.modified.timeIntervalSince1970 ?? now)
     }
 
     /// When a letter was posted; an unreadable one, when it was written.
     private static func postedAt(_ file: URL, decoder: JSONDecoder = JSONDecoder()) -> TimeInterval {
-        letter(at: file, decoder: decoder)?.postedAt ?? FileStatus(file.path)?.modifiedAt ?? 0
+        letter(at: file, decoder: decoder)?.postedAt ?? FileStatus(file.path)?.modified.timeIntervalSince1970 ?? 0
     }
 
     private static func names(in folder: URL) -> [String] {

@@ -625,4 +625,10 @@ struct FileStatus {
 
     var isFile: Bool { type == S_IFREG }
     var isFolder: Bool { type == S_IFDIR }
+
+    /// The modification date as FileManager builds it, through the reference
+    /// date: `modifiedAt` can differ in its last bit.
+    var modified: Date {
+        Date(timeIntervalSinceReferenceDate: TimeInterval(mtimeSec) - Date.timeIntervalBetween1970AndReferenceDate + TimeInterval(mtimeNsec) / 1e9)
+    }
 }
