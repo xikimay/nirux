@@ -29,6 +29,28 @@ struct UsageReportTests {
         ])
     }
 
+    @Test func periodsKeepStreamHistoryAcrossCutoffsAndRepriceModelChanges() {
+        let now = 1_795_262_400.0
+        let since = now - 86_400
+        let counts = TokenCounts(input: 45, cacheWrite: 20_000)
+        let session = UsageSession(key: .init(.claude, "s"), events: [
+            .init(timestamp: since - 600, model: "haiku", counts: counts),
+            .init(timestamp: since, model: "sonnet", counts: counts),
+            .init(timestamp: now, model: nil, counts: counts, subagentID: "child"),
+            .init(timestamp: now + 60, model: "fable", counts: counts)
+        ])
+        let report = UsageReport(sessions: [session], now: now)
+        let sonnet = counts.weighted(model: "sonnet")
+        let standard = counts.weighted(model: nil)
+        let fable = counts.weighted(model: "fable")
+        #expect(report.day.total.weightedTokens == sonnet + standard + fable)
+        #expect(report.day.total.coldRewrites == 2)
+        #expect(report.day.total.coldRewriteWeightedTokens == 62_500)
+        #expect(report.day.spaces.isEmpty && report.day.tasks.isEmpty)
+        #expect(report.claudeBurn == ["": standard])
+        #expect(report.claudeMinutes == [Int(since / 60): sonnet, Int(now / 60): standard])
+    }
+
     @Test func aReportSplitsSpendBySourceDayTaskAndSpace() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "UTC"))

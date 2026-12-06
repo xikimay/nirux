@@ -162,6 +162,17 @@ final class NiruxShellView: NSView {
     var gitRefresh = GitRefreshCoordinator()
     /// See scheduleMetadataRefresh(): one process-table scan per window.
     var isMetadataRefreshScheduled = false
+    var isMetadataSnapshotInFlight = false
+    var isHeartbeatSnapshotInFlight = false
+    /// When the last metadata refresh was asked, and when the newest
+    /// reading on screen was taken: a reading from the background older than
+    /// either is replaced (see `newest(_:)`).
+    var metadataRequestedAt: TimeInterval = 0
+    var shownReadingAt: TimeInterval = 0
+    /// Reads the process table off the main thread; tests hold a reading back.
+    var readsProcesses: @Sendable () -> ProcessSnapshot = { ProcessSnapshot() }
+    /// At the main thread's pace under load: the heartbeat's tick waits on it.
+    static let processSnapshotQueue = DispatchQueue(label: "nirux.process-snapshot", qos: .userInitiated)
     /// Restored agents on screen resume after a wait (see
     /// NiruxShellView+LazyRestore.swift).
     var isOnScreenResumeScheduled = false
@@ -629,31 +640,48 @@ final class NiruxShellView: NSView {
 
     func startHeartbeat() {
         guard heartbeatTimer == nil else { return }
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let snapshot = ProcessSnapshot()
-                self.heartbeatTick &+= 1
-                // Git and PR reads are event-driven; the tick only starts
-                // the ones that are due (see GitRefreshPolicy).
-                let now = Date().timeIntervalSince1970
-                self.refreshGitAndPullRequests()
-                self.sweepMergeWaits(now: now)
-                self.checkMissionWaits(snapshot: snapshot, now: now)
-                self.refreshMetadata(snapshot: snapshot)
-                self.refreshPinnedTaskThread()
-                if self.heartbeatTick % 30 == 1 { self.retryCloudCleanups() }
-                if self.heartbeatTick % 15 == 2 { self.refreshCloudStatuses() }
-                // Save state every ~10s (every 5th tick)
-                if self.heartbeatTick % 5 == 0 {
-                    self.saveState(snapshot: snapshot)
-                    self.offerTeamIfDue()
-                    // Picks up an agent CLI installed from a terminal, while
-                    // the card can be seen (opening the sidebar refreshes too).
-                    if self.onboardingState == .pending, self.isSidebarExpanded {
-                        self.refreshOnboardingChecklist()
+        let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isHeartbeatSnapshotInFlight else { return }
+                self.isHeartbeatSnapshotInFlight = true
+                let read = self.readsProcesses
+                Self.processSnapshotQueue.async { [weak self] in
+                    let snapshot = read()
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            self.isHeartbeatSnapshotInFlight = false
+                            guard self.heartbeatTimer != nil else { return }
+                            self.runHeartbeatTick(snapshot: self.newest(snapshot))
+                        }
                     }
                 }
+            }
+        }
+        timer.tolerance = 0.2
+        heartbeatTimer = timer
+    }
+
+    private func runHeartbeatTick(snapshot: ProcessSnapshot) {
+        heartbeatTick &+= 1
+        // Git and PR reads are event-driven; the tick only starts
+        // the ones that are due (see GitRefreshPolicy).
+        let now = Date().timeIntervalSince1970
+        refreshGitAndPullRequests()
+        sweepMergeWaits(now: now)
+        checkMissionWaits(snapshot: snapshot, now: now)
+        refreshMetadata(snapshot: snapshot)
+        refreshPinnedTaskThread()
+        if heartbeatTick % 30 == 1 { retryCloudCleanups() }
+        if heartbeatTick % 15 == 2 { refreshCloudStatuses() }
+        // Save state every ~10s (every 5th tick)
+        if heartbeatTick % 5 == 0 {
+            saveState(snapshot: snapshot)
+            offerTeamIfDue()
+            // Picks up an agent CLI installed from a terminal, while
+            // the card can be seen (opening the sidebar refreshes too).
+            if onboardingState == .pending, isSidebarExpanded {
+                refreshOnboardingChecklist()
             }
         }
     }
@@ -822,6 +850,7 @@ final class NiruxShellView: NSView {
     func refreshHeaderTitles(snapshot: ProcessSnapshot? = nil) {
         guard let workspace = activeWorkspace else { return }
         let snap = snapshot ?? ProcessSnapshot()
+        noteShown(snap)
         for col in workspace.columns {
             col.updateHeaderTitle(snapshot: snap)
             col.refreshAgentUsage(snapshot: snap)

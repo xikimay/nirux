@@ -230,6 +230,31 @@ final class PersistenceBackupTests: XCTestCase {
         XCTAssertEqual(Persistence.load()?.workspaces.first?.title, "edited")
     }
 
+    /// Rewritten in place at the same size: only its modification time tells.
+    func testLoadSeesStateRewrittenInPlace() throws {
+        XCTAssertTrue(Persistence.save(state("saved"), now: date(day: 1)))
+        XCTAssertEqual(Persistence.load()?.workspaces.first?.title, "saved")
+        let url = directory.appendingPathComponent("state.json")
+        let before = try XCTUnwrap(contents("state.json"))
+        let edited = try encoded("fresh")
+        XCTAssertEqual(edited.count, before.count)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.write(contentsOf: edited)
+        try handle.close()
+
+        XCTAssertEqual(Persistence.load()?.workspaces.first?.title, "fresh")
+    }
+
+    /// A load after a save returns what the file decodes to, not the struct
+    /// saved: the decoder fills what the struct left out.
+    func testLoadAfterASaveReturnsWhatTheFileDecodesTo() throws {
+        var saved = state("saved")
+        saved.settings = .unsaved()
+        saved.settings?.claudeNoFlicker = nil
+        XCTAssertTrue(Persistence.save(saved, now: date(day: 1)))
+        XCTAssertEqual(Persistence.load()?.settings?.claudeNoFlicker, true)
+    }
+
     func testLoadDoesNotReuseAnotherDirectorysRecovery() throws {
         try write(unreadable, "state.json")
         try write(encoded("first"), "state.backup.1.json")

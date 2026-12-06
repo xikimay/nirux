@@ -15,6 +15,7 @@ extension NiruxShellView {
         conversationArchiveTimer = Timer.scheduledTimer(withTimeInterval: Self.conversationArchiveInterval, repeats: true) { _ in
             Self.keepConversations(stateDirectory: stateDirectory)
         }
+        conversationArchiveTimer?.tolerance = 120
         Self.keepConversations(stateDirectory: stateDirectory)
     }
 
