@@ -43,5 +43,4 @@ UUID() NiruxCore/Sources/NiruxCore/KnowledgeStore.swift 1
 UUID() NiruxCore/Sources/NiruxCore/MissionDelivery.swift 2
 UUID() NiruxCore/Sources/NiruxCore/PrivateFileWrite.swift 1
 nonisolated(unsafe) Sources/Nirux/NiruxApp+Updates.swift 1
-nonisolated(unsafe) Sources/Nirux/Util/GitRepositoryWatcher.swift 1
 nonisolated(unsafe) Sources/Nirux/Views/StateIcon.swift 8
