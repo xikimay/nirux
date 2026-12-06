@@ -141,42 +141,34 @@ public enum KnowledgePath {
         var pth = path
         return pat.withUTF8 { pBuf in
             pth.withUTF8 { sBuf in
+                guard isPrintableASCII(pBuf), isPrintableASCII(sBuf) else { return matchesByExpression(pattern, path) }
                 let pStart = (pBuf.count >= 2 && pBuf[0] == 0x2E && pBuf[1] == 0x2F) ? 2 : 0
                 let pSlice = UnsafeBufferPointer(rebasing: pBuf[pStart...])
-                var hasWildcard = false
-                var isASCII = true
-                for b in pSlice {
-                    if b == 0x2A || b == 0x3F { hasWildcard = true }
-                    if b >= 0x80 { isASCII = false }
-                }
-                if isASCII {
-                    for b in sBuf where b >= 0x80 { isASCII = false; break }
-                }
-                if !hasWildcard {
-                    // Bytes compare as strings do only in ASCII: Swift takes
-                    // a composed "é" and "e" with its accent apart as equal.
-                    guard isASCII else {
-                        let stripped = pStart == 2 ? String(pattern.dropFirst(2)) : pattern
-                        let folder = stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
-                        return path == folder || path.hasPrefix(folder + "/")
-                    }
+                guard pSlice.contains(where: { $0 == 0x2A || $0 == 0x3F }) else {
                     let fLen = (pSlice.count > 0 && pSlice[pSlice.count - 1] == 0x2F) ? pSlice.count - 1 : pSlice.count
-                    if sBuf.count == fLen {
-                        return fLen == 0 || memcmp(sBuf.baseAddress!, pSlice.baseAddress!, fLen) == 0
-                    }
-                    if sBuf.count > fLen && sBuf[fLen] == 0x2F {
-                        return fLen == 0 || memcmp(sBuf.baseAddress!, pSlice.baseAddress!, fLen) == 0
-                    }
-                    return false
+                    guard sBuf.count == fLen || (sBuf.count > fLen && sBuf[fLen] == 0x2F) else { return false }
+                    return fLen == 0 || memcmp(sBuf.baseAddress!, pSlice.baseAddress!, fLen) == 0
                 }
-                if isASCII, let matched = matchASCII(pattern: pSlice, path: sBuf) {
-                    return matched
-                }
-                let stripped = pStart == 2 ? String(pattern.dropFirst(2)) : pattern
-                guard let regex = try? NSRegularExpression(pattern: "^" + expression(stripped) + "$") else { return false }
-                return regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
+                return matchASCII(pattern: pSlice, path: sBuf) ?? matchesByExpression(pattern, path)
             }
         }
+    }
+
+    private static func isPrintableASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        bytes.allSatisfy { (0x20...0x7E).contains($0) }
+    }
+
+    /// Main's matcher, by Characters and an ICU expression: for what holds
+    /// a control character or anything past ASCII ("." and "$" treat a line
+    /// break apart, and a mark joins the character before it).
+    static func matchesByExpression(_ pattern: String, _ path: String) -> Bool {
+        let pattern = pattern.hasPrefix("./") ? String(pattern.dropFirst(2)) : pattern
+        guard pattern.contains(where: { "*?".contains($0) }) else {
+            let folder = pattern.hasSuffix("/") ? String(pattern.dropLast()) : pattern
+            return path == folder || path.hasPrefix(folder + "/")
+        }
+        guard let regex = try? NSRegularExpression(pattern: "^" + expression(pattern) + "$") else { return false }
+        return regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
     }
 
     private enum Token {

@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct KnowledgeDeliveryTests {
@@ -33,6 +33,25 @@ struct KnowledgeDeliveryTests {
     }
 
     // MARK: Picking
+
+    /// Printable ASCII is matched without a regex as main's expression
+    /// matches it; anything else goes through that expression.
+    @Test func globsMatchAsTheExpressionDoes() {
+        var random = SeededRandom(state: 4)
+        let patternParts = ["a", "b", ".", "/", "*", "?", "**", "**/", "[", "\\", "(", "+", "$", "^", " ", "-", "./"]
+        let pathParts = ["a", "b", ".", "/", "[", "\\", "(", "+", "$", "^", " ", "-", "*", "?"]
+        for _ in 0..<20_000 {
+            let pattern = (0..<Int.random(in: 0...6, using: &random)).map { _ in patternParts.randomElement(using: &random)! }.joined()
+            let path = (0..<Int.random(in: 0...8, using: &random)).map { _ in pathParts.randomElement(using: &random)! }.joined()
+            #expect(KnowledgePath.matches(pattern, path) == KnowledgePath.matchesByExpression(pattern, path), "\(pattern) \(path)")
+        }
+        // ICU's "." stops at a line break and "$" matches before a last one;
+        // a mark joins the character before it.
+        #expect(KnowledgePath.matches("*.swift", "a.swift\n"))
+        #expect(!KnowledgePath.matches("src/**", "src/a\nb"))
+        #expect(!KnowledgePath.matches("./\u{301}x", "x"))
+        #expect(KnowledgePath.matches("a*\u{301}", "a*\u{301}/x"))
+    }
 
     @Test func aFileTouchBringsEachOfItsBricksOncePerSession() {
         let knowledge = ServedKnowledge(bricks: [
