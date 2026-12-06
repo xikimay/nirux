@@ -260,8 +260,12 @@ final class ColumnState {
 
         if barHeight > 0, let header = terminalHeader {
             // Header at the top of the column (NSView: y=0 is bottom).
-            header.frame = NSRect(x: 0, y: height - barHeight, width: width, height: barHeight)
-            header.layoutNow()
+            let frame = NSRect(x: 0, y: height - barHeight, width: width, height: barHeight)
+            if header.frame != frame {
+                header.frame = frame
+                header.needsLayout = true
+            }
+            header.layoutSubtreeIfNeeded()
         }
 
         // Terminal fills the remaining space below the header
