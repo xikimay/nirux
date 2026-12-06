@@ -420,9 +420,9 @@ enum GitDetect {
             return nil
         }
         // The root as the git path gives it: links resolved, then standardized (/var, not /private/var).
-        let resolvedRepositoryRoot = GitRepositoryLayout.canonicalPath(foundRoot)
+        let layout = GitRepositoryLayout.resolve(worktreeRoot: foundRoot)
+        let resolvedRepositoryRoot = layout.worktreeRoot
         let canonicalRepositoryRoot = URL(fileURLWithPath: resolvedRepositoryRoot).standardizedFileURL.path
-        let layout = GitRepositoryLayout.resolve(worktreeRoot: resolvedRepositoryRoot)
         guard let commonDir = layout.commonDirectory else { return nil }
         let config = parsedRepoConfig(commonDirectory: commonDir)
         if config.layoutNeedsGit { return nil }

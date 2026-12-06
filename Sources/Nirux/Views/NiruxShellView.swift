@@ -914,7 +914,7 @@ final class NiruxShellView: NSView {
             scrollMonitor = sideEffects.watchScrolls { [weak self] in self?.scrolled($0) ?? false }
         }
         relayout(animated: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.updateSidebar() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.scheduleMetadataRefresh() }
 
         if let window {
             NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in

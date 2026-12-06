@@ -55,33 +55,54 @@ struct GitRepositoryLayout: Equatable, Sendable {
         return tip
     }
 
+    private struct LayoutCacheEntry: Sendable {
+        let dotGitStamp: FileStamp?
+        let commondirStamp: FileStamp?
+        let layout: GitRepositoryLayout
+    }
+
+    private static let layoutCache = OSAllocatedUnfairLock(initialState: [String: LayoutCacheEntry]())
+
     static func resolve(worktreeRoot: String) -> GitRepositoryLayout {
+        let dotGitRaw = (worktreeRoot as NSString).appendingPathComponent(".git")
+        var dotGitInfo = stat()
+        let hasDotGit = lstat(dotGitRaw, &dotGitInfo) == 0
+        let dotGitStamp = hasDotGit ? FileStamp(dotGitInfo) : nil
+        if let cached = layoutCache.withLock({ $0[worktreeRoot] }), cached.dotGitStamp == dotGitStamp {
+            if let gitDir = cached.layout.gitDirectory, gitDir != cached.layout.commonDirectory {
+                let cdStamp = FileStamp(URL(fileURLWithPath: gitDir + "/commondir"))
+                if cdStamp == cached.commondirStamp { return cached.layout }
+            } else {
+                return cached.layout
+            }
+        }
         let root = canonicalPath(worktreeRoot)
         let dotGit = (root as NSString).appendingPathComponent(".git")
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory) else {
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
-        }
-        if isDirectory.boolValue {
-            // FSEvents reports resolved paths: follow a symlinked `.git`.
+        let resolved: GitRepositoryLayout
+        var commondirStamp: FileStamp?
+        if !FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory) {
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
+        } else if isDirectory.boolValue {
             let gitDirectory = canonicalPath(dotGit)
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: gitDirectory)
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: gitDirectory)
+        } else if let gitDirectory = referencedPath(in: dotGit, prefix: "gitdir:", relativeTo: root) {
+            let commondirPath = (gitDirectory as NSString).appendingPathComponent("commondir")
+            commondirStamp = FileStamp(URL(fileURLWithPath: commondirPath))
+            let commonDirectory = referencedPath(in: commondirPath, prefix: nil, relativeTo: gitDirectory) ?? gitDirectory
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: commonDirectory)
+        } else {
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
         }
-        // Linked worktree or submodule: `.git` is a "gitdir: <path>" file,
-        // and a linked worktree's git dir names the shared one in `commondir`.
-        guard let gitDirectory = referencedPath(in: dotGit, prefix: "gitdir:", relativeTo: root) else {
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
+        if !hasDotGit || (dotGitInfo.st_mode & S_IFMT) != S_IFLNK {
+            let entry = LayoutCacheEntry(dotGitStamp: dotGitStamp, commondirStamp: commondirStamp, layout: resolved)
+            layoutCache.withLock { cache in
+                if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+                cache[worktreeRoot] = entry
+                cache[root] = entry
+            }
         }
-        let commonDirectory = referencedPath(
-            in: (gitDirectory as NSString).appendingPathComponent("commondir"),
-            prefix: nil,
-            relativeTo: gitDirectory
-        ) ?? gitDirectory
-        return GitRepositoryLayout(
-            worktreeRoot: root,
-            gitDirectory: gitDirectory,
-            commonDirectory: commonDirectory
-        )
+        return resolved
     }
 
     /// Roots FSEvents must watch. A git directory nested in the working
