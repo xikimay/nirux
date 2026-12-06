@@ -346,6 +346,24 @@ final class SidebarMergeMotionTests: XCTestCase {
         XCTAssertNil(sidebar.archivedBumpAt)
     }
 
+    /// In a list taller than the sidebar nothing folds, but the Archived
+    /// count still bumps.
+    func testTheCountBumpsInAListThatScrolls() throws {
+        let clock = Clock()
+        let rows = (0..<30).map { row("task-\($0)", index: $0) }
+        let sidebar = sidebar(rows, clock: clock)
+        XCTAssertGreaterThan(sidebar.contentDocumentView.frame.height, sidebar.bounds.height)
+
+        clock.time += 10
+        let moment = clock.time
+        var after = rows
+        after[3] = row("task-3", index: 3, archived: true)
+        sidebar.update(profiles: [], workspaces: after)
+        XCTAssertTrue(ghosts(in: sidebar).isEmpty, "nothing folds")
+        let count = try XCTUnwrap(sidebar.archivedCountLabel)
+        XCTAssertEqual(count.layer?.animation(forKey: SidebarView.archivedBumpKey)?.beginTime, moment)
+    }
+
     /// A closed task's row folds without a bump. Two that leave together:
     /// the task that was under both comes up for both.
     func testClosedRowsFoldWithoutABump() throws {
