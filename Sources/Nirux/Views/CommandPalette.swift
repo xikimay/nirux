@@ -533,11 +533,9 @@ final class CommandPalette: NSObject {
 
     private func handleMouseHover(_ index: Int) {
         if mode == .urlInput {
-            guard index != urlSelectedIndex else { return }
             urlSelectedIndex = index
             highlightURLSelected()
         } else {
-            guard index != selectedIndex else { return }
             selectedIndex = index
             highlightSelected(animated: false)
         }
