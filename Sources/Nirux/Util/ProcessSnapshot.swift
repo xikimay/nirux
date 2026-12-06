@@ -39,6 +39,8 @@ final class ProcessSnapshot {
     private var commMap: [pid_t: String] = [:]
     private var instanceMap: [pid_t: ProcessInstance] = [:]
     private var capturedArguments: [pid_t: [String]]?
+    /// When the reading began (system uptime): what tells an older reading from a newer one.
+    let takenAt = ProcessInfo.processInfo.systemUptime
     private let cachedArguments = OSAllocatedUnfairLock(initialState: [pid_t: (maxArgs: Int, args: [String])]())
 
     init() {
@@ -121,7 +123,8 @@ final class ProcessSnapshot {
         instanceMap[entry.pid] = ProcessInstance(pid: entry.pid, startedAt: entry.startedAt)
     }
 
-    private func resolvedArguments(of pid: pid_t, maxArgs: Int) -> [String] {
+    /// The first `maxArgs` arguments of `pid`, read once per snapshot.
+    func resolvedArguments(of pid: pid_t, maxArgs: Int) -> [String] {
         if let capturedArguments {
             return capturedArguments[pid] ?? []
         }
@@ -142,7 +145,7 @@ final class ProcessSnapshot {
     }
 
     /// `foregroundProcess(shellPID:)`'s process, without reading its
-    /// arguments (a sysctl per call on a live snapshot).
+    /// arguments (a sysctl on a live snapshot).
     func foregroundInstance(shellPID: pid_t) -> ProcessInstance? {
         instanceMap[foregroundPID(shellPID: shellPID)]
     }

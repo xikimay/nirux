@@ -164,7 +164,15 @@ final class NiruxShellView: NSView {
     var isMetadataRefreshScheduled = false
     var isMetadataSnapshotInFlight = false
     var isHeartbeatSnapshotInFlight = false
-    static let processSnapshotQueue = DispatchQueue(label: "nirux.process-snapshot", qos: .utility)
+    /// When the last metadata refresh was asked, and when the newest
+    /// reading on screen was taken: a reading from the background older than
+    /// either is replaced (see `newest(_:)`).
+    var metadataRequestedAt: TimeInterval = 0
+    var shownReadingAt: TimeInterval = 0
+    /// Reads the process table off the main thread; tests hold a reading back.
+    var readsProcesses: @Sendable () -> ProcessSnapshot = { ProcessSnapshot() }
+    /// At the main thread's pace under load: the heartbeat's tick waits on it.
+    static let processSnapshotQueue = DispatchQueue(label: "nirux.process-snapshot", qos: .userInitiated)
     /// Restored agents on screen resume after a wait (see
     /// NiruxShellView+LazyRestore.swift).
     var isOnScreenResumeScheduled = false
@@ -636,14 +644,15 @@ final class NiruxShellView: NSView {
             MainActor.assumeIsolated {
                 guard let self, !self.isHeartbeatSnapshotInFlight else { return }
                 self.isHeartbeatSnapshotInFlight = true
+                let read = self.readsProcesses
                 Self.processSnapshotQueue.async { [weak self] in
-                    let snapshot = ProcessSnapshot()
+                    let snapshot = read()
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
                             guard let self else { return }
                             self.isHeartbeatSnapshotInFlight = false
                             guard self.heartbeatTimer != nil else { return }
-                            self.runHeartbeatTick(snapshot: snapshot)
+                            self.runHeartbeatTick(snapshot: self.newest(snapshot))
                         }
                     }
                 }
@@ -841,6 +850,7 @@ final class NiruxShellView: NSView {
     func refreshHeaderTitles(snapshot: ProcessSnapshot? = nil) {
         guard let workspace = activeWorkspace else { return }
         let snap = snapshot ?? ProcessSnapshot()
+        noteShown(snap)
         for col in workspace.columns {
             col.updateHeaderTitle(snapshot: snap)
             col.refreshAgentUsage(snapshot: snap)

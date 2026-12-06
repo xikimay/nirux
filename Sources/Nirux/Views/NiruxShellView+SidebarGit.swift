@@ -7,6 +7,7 @@ extension NiruxShellView {
         dropTurnEndsLeftBehind()
         showCloudStandings()
         let snapshot = snapshot ?? ProcessSnapshot()
+        noteShown(snapshot)
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
         let now = date.timeIntervalSince1970
@@ -627,7 +628,9 @@ extension NiruxShellView {
         }
         // The header follows its title immediately (no "· path" flicker);
         // the snapshot is only taken for shell titles such as "zsh".
-        workspace.onColumnTitleChanged = { $0.updateHeaderTitle(snapshot: ProcessSnapshot()) }
+        workspace.onColumnTitleChanged = { [weak self] column in
+            column.updateHeaderTitle(snapshot: self?.noteShown(ProcessSnapshot()) ?? ProcessSnapshot())
+        }
         workspace.onFocusedColumnChanged = { [weak self, weak workspace] in
             guard let self, let workspace else { return }
             self.quickSwitch.focusMoved()
@@ -654,6 +657,7 @@ extension NiruxShellView {
     /// period runs on the next main-queue turn, later ones within the window
     /// collapse into one trailing refresh.
     func scheduleMetadataRefresh() {
+        metadataRequestedAt = ProcessInfo.processInfo.systemUptime
         guard !isMetadataRefreshScheduled else { return }
         isMetadataRefreshScheduled = true
         let delay = max(
@@ -664,18 +668,31 @@ extension NiruxShellView {
             // The heartbeat may have refreshed in the meantime.
             guard let self, self.isMetadataRefreshScheduled, !self.isMetadataSnapshotInFlight else { return }
             self.isMetadataSnapshotInFlight = true
+            let read = self.readsProcesses
             Self.processSnapshotQueue.async { [weak self] in
-                let snapshot = ProcessSnapshot()
+                let snapshot = read()
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.isMetadataSnapshotInFlight = false
                         guard self.isMetadataRefreshScheduled else { return }
-                        self.refreshMetadata(snapshot: snapshot)
+                        self.refreshMetadata(snapshot: self.newest(snapshot))
                     }
                 }
             }
         }
+    }
+
+    /// `reading`, from the background, unless the screen shows a newer one or
+    /// a refresh was asked while it was read: then one taken now.
+    func newest(_ reading: ProcessSnapshot) -> ProcessSnapshot {
+        reading.takenAt >= max(shownReadingAt, metadataRequestedAt) ? reading : ProcessSnapshot()
+    }
+
+    @discardableResult
+    func noteShown(_ reading: ProcessSnapshot) -> ProcessSnapshot {
+        shownReadingAt = max(shownReadingAt, reading.takenAt)
+        return reading
     }
 
     /// One process-table scan shared by the headers and the sidebar.
