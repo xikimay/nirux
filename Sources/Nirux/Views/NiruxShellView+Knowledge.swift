@@ -16,6 +16,7 @@ extension NiruxShellView {
         knowledgeTimer = Timer.scheduledTimer(withTimeInterval: Self.knowledgeInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.recheckKnowledge() }
         }
+        knowledgeTimer?.tolerance = 30
         recheckKnowledge()
     }
 

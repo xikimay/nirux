@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Claude Code status line (usage limits indicator)
 
@@ -37,12 +38,30 @@ extension AgentHookInstaller {
     /// Up to the path's opening quote.
     private static let statusLineCommandPrefix = #"if [ -n "$NIRUX_AGENT_UUID" ] && [ -x '"#
 
+    /// Each readable settings file's last reading, by its stamp taken before the read.
+    private static let statusLineCache = OSAllocatedUnfairLock(
+        initialState: [String: (stamp: FileStamp, state: ClaudeStatusLineState)]()
+    )
+
     static func claudeStatusLineState(home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> ClaudeStatusLineState {
-        switch readClaudeSettings(home: home) {
-        case .unreadable: return .unreadable
-        case .missing: return .none
-        case .parsed(let root, _): return statusLineState(of: root["statusLine"])
+        let path = home.appendingPathComponent(".claude/settings.json").path
+        let stamp = FileStamp(readableFile: path)
+        if let stamp, let cached = statusLineCache.withLock({ $0[path] }), cached.stamp == stamp {
+            return cached.state
         }
+        let state: ClaudeStatusLineState
+        switch readClaudeSettings(home: home) {
+        case .unreadable: state = .unreadable
+        case .missing: state = .none
+        case .parsed(let root, _): state = statusLineState(of: root["statusLine"])
+        }
+        if let stamp {
+            statusLineCache.withLock { cache in
+                if cache.count >= 16 { cache.removeAll(keepingCapacity: true) }
+                cache[path] = (stamp, state)
+            }
+        }
+        return state
     }
 
     /// Installs Nirux's status line (`enabled`) or takes it back. Refreshes

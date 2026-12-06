@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Reads and writes a space's `defaults.json` (see SpaceDefaults), next to
 /// its brief and board.json in `<state dir>/projects/<space id>/`. Its own
@@ -127,14 +128,30 @@ struct SpaceDefaultsStore: Sendable {
         return defaults
     }
 
+    /// Each readable file's last reading, by its stamp taken before the read.
+    private static let loadCache = OSAllocatedUnfairLock(initialState: [String: (stamp: FileStamp, loaded: Loaded)]())
+
     func load() -> Loaded {
-        switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
-        case .missing: return Loaded(defaults: SpaceDefaults(), status: .missing)
-        case .notARegularFile: return Loaded(defaults: Self.unreadDefaults, status: .readOnly(.notARegularFile))
-        case .tooLarge: return Loaded(defaults: Self.unreadDefaults, status: .readOnly(.tooLarge))
-        case .unreadableBytes: return Loaded(defaults: Self.unreadDefaults, status: .unreadable)
-        case .data(let data): return Self.decode(data)
+        let path = fileURL.path
+        let stamp = FileStamp(readableFile: path)
+        if let stamp, let cached = Self.loadCache.withLock({ $0[path] }), cached.stamp == stamp {
+            return cached.loaded
         }
+        let loaded: Loaded
+        switch BoardConfigStore.read(fileURL, maxBytes: Self.maxFileBytes) {
+        case .missing: loaded = Loaded(defaults: SpaceDefaults(), status: .missing)
+        case .notARegularFile: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.notARegularFile))
+        case .tooLarge: loaded = Loaded(defaults: Self.unreadDefaults, status: .readOnly(.tooLarge))
+        case .unreadableBytes: loaded = Loaded(defaults: Self.unreadDefaults, status: .unreadable)
+        case .data(let data): loaded = Self.decode(data)
+        }
+        if let stamp {
+            Self.loadCache.withLock { cache in
+                if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+                cache[path] = (stamp, loaded)
+            }
+        }
+        return loaded
     }
 
     static func decode(_ data: Data) -> Loaded {

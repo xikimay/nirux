@@ -189,4 +189,28 @@ final class PtyForegroundProcessTests: XCTestCase {
         XCTAssertGreaterThan(capacities[0], 2)
         XCTAssertGreaterThan(capacities[1], capacities[0])
     }
+
+    /// A live snapshot reads a process's arguments once: a later ask for
+    /// more reads them again, one for fewer gets the first ones.
+    @MainActor
+    func testALiveSnapshotRemembersEachProcesssArguments() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "read line; true", "sh"] + (1...40).map { "a\($0)" }
+        process.standardInput = Pipe()
+        try process.run()
+        defer {
+            process.terminate()
+            process.waitUntilExit()
+        }
+        let pid = process.processIdentifier
+        waitUntil("its arguments", timeout: 5) { ProcessSnapshot.arguments(of: pid, maxArgs: 64).count == 44 }
+
+        let snapshot = ProcessSnapshot()
+        XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 8), ProcessSnapshot.arguments(of: pid, maxArgs: 8))
+        let all = ProcessSnapshot.arguments(of: pid, maxArgs: 32)
+        XCTAssertEqual(all.count, 32)
+        XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 32), all)
+        XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 8), Array(all.prefix(8)))
+    }
 }

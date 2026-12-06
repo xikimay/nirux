@@ -1,19 +1,44 @@
 import Foundation
 
-/// Content-addressed memo of the last state.json `load()` resolved, so its
-/// hot callers (every terminal launch, launch-mode lookups, the heartbeat
-/// save) skip JSON decoding while the file is unchanged.
+/// The state.json `load()` last read or `save()` last wrote, found by its
+/// stamp or its contents, so its hot callers (every terminal launch,
+/// launch-mode lookups, the heartbeat save) skip reading and decoding it
+/// while the file is unchanged.
 final class PersistenceLoadCache: @unchecked Sendable {
     struct Entry {
+        enum Resolution {
+            /// Written by `save()`: the next load decodes it, as the decoder
+            /// normalizes what the saved struct may hold.
+            case undecoded
+            case decoded(PersistedState)
+            /// `contents` didn't decode: a recovery copy's state, or none.
+            case recovered(PersistedState?)
+        }
+
         let path: String
+        let stamp: FileStamp?
         let contents: Data
-        let state: PersistedState?
-        /// False when `state` came from a recovery copy, not from `contents`.
-        let decodedFromContents: Bool
+        let resolution: Resolution
+
+        /// Nil until decoded.
+        var decodedFromContents: Bool? {
+            switch resolution {
+            case .undecoded: nil
+            case .decoded: true
+            case .recovered: false
+            }
+        }
     }
 
     private let lock = NSLock()
     private var entry: Entry?
+
+    func lookup(path: String, stamp: FileStamp) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry, entry.path == path, entry.stamp == stamp else { return nil }
+        return entry
+    }
 
     func lookup(path: String, contents: Data) -> Entry? {
         lock.lock()

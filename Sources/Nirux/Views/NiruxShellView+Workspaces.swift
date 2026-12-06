@@ -385,13 +385,18 @@ extension NiruxShellView {
 
     /// `focusing`: false for a selection the user didn't make (a Lead's
     /// tool): the new workspace's terminal doesn't take the keyboard.
-    func refreshAfterWorkspaceSelection(animated: Bool, editorTakesKeyboard: Bool = true, focusing: Bool = true) {
+    func refreshAfterWorkspaceSelection(
+        animated: Bool,
+        editorTakesKeyboard: Bool = true,
+        focusing: Bool = true,
+        snapshot: ProcessSnapshot? = nil
+    ) {
         quickSwitch.focusMoved()
         guard let workspace = activeWorkspace else {
             // An empty space: its view shows and takes the keyboard (see
             // EmptySpaceView).
             relayout(animated: animated)
-            updateSidebar()
+            updateSidebar(snapshot: snapshot)
             if focusing { focusActiveTerminal(in: window) }
             return
         }
@@ -401,7 +406,7 @@ extension NiruxShellView {
         // Headers of a workspace off screen weren't refreshed: bring
         // them (and their agent usage) up to date now, not on the next
         // heartbeat. Also refreshes the sidebar.
-        refreshMetadata()
+        refreshMetadata(snapshot: snapshot)
         if focusing { focusActiveTerminal(in: window, editorTakesKeyboard: editorTakesKeyboard) }
     }
 
@@ -438,8 +443,9 @@ extension NiruxShellView {
 
         // An empty space (spaces persist) says what to do instead of
         // opening a workspace.
-        refreshAfterWorkspaceSelection(animated: false)
-        saveState()
+        let snapshot = ProcessSnapshot()
+        refreshAfterWorkspaceSelection(animated: false, snapshot: snapshot)
+        saveState(snapshot: snapshot)
 
         if let leaving { crossSpaces(leaving: leaving) }
     }

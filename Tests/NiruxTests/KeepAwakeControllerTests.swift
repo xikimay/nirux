@@ -1,5 +1,6 @@
 import AppKit
 import IOKit.pwr_mgt
+import os
 import XCTest
 @testable import Nirux
 
@@ -728,6 +729,74 @@ final class KeepAwakeShellTests: XCTestCase {
             XCTAssertEqual(shell.gitRefresh.recentPush(task)?.head, fetched)
             shell.updateKeepAwake()
             XCTAssertFalse(controller.isAwaitingChecks, "the fetched head's checks settled")
+        }
+    }
+
+    /// A snapshot that lands after the heartbeat stopped (a quit, a modal
+    /// alert) runs no tick: nothing is saved after the stop.
+    func testASnapshotLandingAfterTheHeartbeatStopsRunsNoTick() throws {
+        try withShell { shell in
+            shell.startHeartbeat()
+            shell.heartbeatTimer?.fire()
+            XCTAssertTrue(shell.isHeartbeatSnapshotInFlight)
+            shell.stopHeartbeat()
+            waitUntil("the snapshot back") { !shell.isHeartbeatSnapshotInFlight }
+            XCTAssertEqual(shell.heartbeatTick, 0)
+        }
+    }
+
+    /// A heartbeat reading older than the one on screen (a title change
+    /// read the table meanwhile) is never shown: one taken after replaces it.
+    func testAHeartbeatReadingOlderThanTheScreenIsNotShown() throws {
+        try withShell { shell in
+            let held = HeldReading()
+            shell.readsProcesses = { held.read() }
+            shell.startHeartbeat()
+            shell.heartbeatTimer?.fire()
+            waitUntil("the heartbeat's reading taken") { held.isTaken }
+            shell.updateSidebar()
+            let shown = shell.shownReadingAt
+            held.release()
+            waitUntil("the heartbeat's tick") { shell.heartbeatTick == 1 }
+            shell.stopHeartbeat()
+            XCTAssertGreaterThan(shell.shownReadingAt, shown)
+        }
+    }
+
+    /// A refresh asked while the table is read gets a reading taken after it.
+    func testARefreshAskedDuringAReadGetsALaterReading() throws {
+        try withShell { shell in
+            let held = HeldReading()
+            shell.readsProcesses = { held.read() }
+            shell.scheduleMetadataRefresh()
+            waitUntil("the reading taken") { held.isTaken }
+            let askedAt = ProcessInfo.processInfo.systemUptime
+            shell.scheduleMetadataRefresh()
+            held.release()
+            waitUntil("the refresh") { !shell.isMetadataSnapshotInFlight && !shell.isMetadataRefreshScheduled }
+            XCTAssertGreaterThan(shell.shownReadingAt, askedAt)
+        }
+    }
+
+    /// Takes its first reading, then holds it back until released.
+    private final class HeldReading: Sendable {
+        private let taken = OSAllocatedUnfairLock(initialState: false)
+        private let gate = DispatchSemaphore(value: 0)
+
+        var isTaken: Bool { taken.withLock { $0 } }
+
+        func read() -> ProcessSnapshot {
+            let reading = ProcessSnapshot()
+            let isFirst = taken.withLock { taken in
+                defer { taken = true }
+                return !taken
+            }
+            if isFirst { _ = gate.wait(timeout: .now() + 30) }
+            return reading
+        }
+
+        func release() {
+            gate.signal()
         }
     }
 

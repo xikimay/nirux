@@ -39,6 +39,23 @@ final class ClaudeStatusLineInstallerTests: XCTestCase {
         (settings()["statusLine"] as? [String: Any])?["command"] as? String
     }
 
+    /// Read again once the file changes: renamed over, rewritten in place,
+    /// made unreadable.
+    func testTheStateFollowsEachChangeToTheFile() throws {
+        AgentHookInstaller.installClaudeStatusLine(enabled: true, executablePath: "/Apps/Nirux", home: home)
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .nirux)
+
+        try writeSettings(#"{"statusLine": {"type": "command", "command": "~/bin/mine"}}"#)
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .foreign)
+
+        try Data(#"{"effortLevel": "high"}"#.utf8).write(to: settingsURL)
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .none)
+
+        XCTAssertEqual(chmod(settingsURL.path, 0), 0)
+        defer { chmod(settingsURL.path, 0o644) }
+        XCTAssertEqual(AgentHookInstaller.claudeStatusLineState(home: home), .unreadable)
+    }
+
     // MARK: - Install and take back
 
     func testInstalledWhileOnAndTakenBackWhenOff() throws {

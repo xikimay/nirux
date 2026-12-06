@@ -25,9 +25,11 @@ final class UsageMonitor {
     func start() {
         guard timer == nil else { return }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
+        let scheduled = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        scheduled.tolerance = 2.0
+        timer = scheduled
     }
 
     /// The first one reads the whole week: seconds.

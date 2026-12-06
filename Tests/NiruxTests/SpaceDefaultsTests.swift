@@ -430,4 +430,43 @@ final class SpaceDefaultsTests: XCTestCase {
         XCTAssertFalse(request.cameFromOutside)
         XCTAssertTrue(request.restrictedForConfirmation().cameFromOutside)
     }
+
+    // MARK: - Reading again
+
+    /// Each change shows at the next load: a file renamed over it, one
+    /// rewritten in place at the same size, one made unreadable.
+    func testLoadSeesEachChangeToTheFile() throws {
+        let store = try store()
+        let url = store.fileURL
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"leadStartsTasks":true}"#.utf8).write(to: url)
+        XCTAssertEqual(store.load().defaults.leadStartsTasks, true)
+
+        let replacement = url.deletingLastPathComponent().appendingPathComponent("replacement.json")
+        try Data(#"{"leadStartsTasks":false}"#.utf8).write(to: replacement)
+        XCTAssertEqual(rename(replacement.path, url.path), 0)
+        XCTAssertEqual(store.load().defaults.leadStartsTasks, false)
+
+        try Data(#"{"leadStartsTasks": true}"#.utf8).write(to: url)
+        XCTAssertEqual(store.load().defaults.leadStartsTasks, true)
+
+        XCTAssertEqual(chmod(url.path, 0), 0)
+        defer { chmod(url.path, 0o644) }
+        XCTAssertEqual(store.load(), SpaceDefaultsStore.Loaded(defaults: SpaceDefaultsStore.unreadDefaults, status: .unreadable))
+        XCTAssertEqual(chmod(url.path, 0o644), 0)
+        XCTAssertEqual(store.load().defaults.leadStartsTasks, true)
+    }
+
+    /// A folder Nirux can't search hides whether the file is there: it reads
+    /// as unreadable, every switch on its safe side, not as missing.
+    func testAFolderThatCantBeSearchedReadsAsUnreadable() throws {
+        let store = try store()
+        let folder = store.fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"leadStartsTasks":true}"#.utf8).write(to: store.fileURL)
+        XCTAssertEqual(store.load().status, .loaded)
+        XCTAssertEqual(chmod(folder.path, 0), 0)
+        defer { chmod(folder.path, 0o755) }
+        XCTAssertEqual(store.load(), SpaceDefaultsStore.Loaded(defaults: SpaceDefaultsStore.unreadDefaults, status: .unreadable))
+    }
 }
