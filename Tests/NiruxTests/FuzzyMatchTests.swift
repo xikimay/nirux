@@ -2,6 +2,11 @@ import XCTest
 @testable import Nirux
 
 final class FuzzyMatchTests: XCTestCase {
+    /// CR LF is one character, as Swift counts them.
+    func testALineBreakWrittenCRLFIsOneCharacter() {
+        XCTAssertEqual(FuzzyMatch.score(query: "x", candidate: "a\r\nx"), FuzzyMatch.score(query: "x", candidate: "abx"))
+    }
+
     func testEmptyQueryMatchesEverything() {
         XCTAssertEqual(FuzzyMatch.score(query: "", candidate: "anything"), 0)
     }
