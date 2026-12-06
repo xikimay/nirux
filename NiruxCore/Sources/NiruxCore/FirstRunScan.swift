@@ -167,9 +167,7 @@ extension FirstRunScan {
             isIncluded(entry.name) ? projects + "/" + entry.name : nil
         }
         return recentFiles(in: folders, since: since, files: files, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
-            let slash = path.lastIndex(of: "/")
-            let fileName = slash.map { path[path.index(after: $0)...] } ?? path[...]
-            let sessionID = fileName.hasSuffix(".jsonl") ? String(fileName.dropLast(6)) : String(fileName)
+            let sessionID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
             guard let scanned = scanClaudeFile(path: path, sessionID: sessionID) else { return nil }
             return Found(
                 agent: .claude, sessionID: sessionID, path: path, folder: scanned.folder,
@@ -178,65 +176,27 @@ extension FirstRunScan {
         }
     }
 
-    /// Single-open pass capturing sessionId-matched cwd, fallback cwd, and head/tail titles.
+    /// The folder and branch of the first line naming a folder, and the
+    /// latest title in the head and the tail, with one open.
     private static func scanClaudeFile(path: String, sessionID: String) -> (folder: String, branch: String?, title: String?)? {
         let fd = open(path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { return nil }
-        let fileSize = Int(info.st_size)
-
+        // A resumed conversation's file starts with lines copied from the
+        // one it resumed, which keep that one's `sessionId`: its own lines
+        // say how it runs.
         var matched: [String: Any]?
         var fallback: [String: Any]?
-        var headChunk = Data()
-        var pending = Data()
-        var offset = 0
-        var chunkBuf = Data(count: min(edgeBytes, max(1, fileSize)))
-
-        while offset < headLimit && offset < fileSize && matched == nil {
-            let wanted = min(edgeBytes, fileSize - offset)
-            let n = chunkBuf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, wanted, off_t(offset)) }
-            guard n > 0 else { break }
-            let slice = chunkBuf.prefix(n)
-            if offset == 0 { headChunk = Data(slice) }
-            offset += n
-            let scanStart = pending.endIndex
-            pending.append(slice)
-            let reachedEOF = offset >= fileSize
-            if !reachedEOF, pending.firstIndex(of: 0x0A, from: scanStart) == nil { continue }
-
-            var lineStart = pending.startIndex
-            while let nl = pending.firstIndex(of: 0x0A, from: lineStart) {
-                let line = pending[lineStart..<nl]
-                if line.contains(Self.cwdMarker),
-                   let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-                   obj["cwd"] is String {
-                    if fallback == nil { fallback = obj }
-                    if obj["sessionId"] as? String == sessionID {
-                        matched = obj
-                        break
-                    }
-                }
-                lineStart = pending.index(after: nl)
-            }
-            if matched != nil { break }
-            if reachedEOF && lineStart < pending.endIndex {
-                let line = pending[lineStart...]
-                if line.contains(Self.cwdMarker),
-                   let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-                   obj["cwd"] is String {
-                    if fallback == nil { fallback = obj }
-                    if obj["sessionId"] as? String == sessionID { matched = obj }
-                }
-            }
-            if lineStart < pending.endIndex {
-                pending.removeSubrange(..<lineStart)
-            } else {
-                pending.removeAll(keepingCapacity: true)
-            }
+        var head = Data()
+        walkHead(fd, reads: { if head.isEmpty { head = Data($0) } }) { line in
+            guard line.contains(Self.cwdMarker),
+                  let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["cwd"] is String
+            else { return false }
+            if fallback == nil { fallback = object }
+            guard object["sessionId"] as? String == sessionID else { return false }
+            matched = object
+            return true
         }
-
         guard let first = matched ?? fallback,
               let folder = first["cwd"] as? String,
               first["isSidechain"] as? Bool != true,
@@ -254,12 +214,12 @@ extension FirstRunScan {
                 if let ai = obj["aiTitle"] as? String { lastAI = ai }
             }
         }
-        collectTitles(in: headChunk)
-        if fileSize > edgeBytes {
-            let tailStart = fileSize - edgeBytes
-            var tailBuf = Data(count: edgeBytes)
-            let n = tailBuf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, edgeBytes, off_t(tailStart)) }
-            if n > 0 { collectTitles(in: tailBuf.prefix(n)) }
+        collectTitles(in: head)
+        var info = stat()
+        if fstat(fd, &info) == 0, Int(info.st_size) > edgeBytes {
+            var tail = Data(count: edgeBytes)
+            let n = tail.withUnsafeMutableBytes { pread(fd, $0.baseAddress, edgeBytes, off_t(Int(info.st_size) - edgeBytes)) }
+            if n > 0 { collectTitles(in: tail.prefix(n)) }
         }
         let branch = (first["gitBranch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return (folder, branch, lastCustom ?? lastAI)
@@ -302,13 +262,12 @@ extension FirstRunScan {
     /// Regular files directly in `folders` whose name passes, changed since
     /// `since`.
     static func recentFiles(in folders: [String], since: Date, files: FileManager, named: (String) -> Bool) -> [(String, Date)] {
-        let sinceSecs = since.timeIntervalSince1970
         var out: [(String, Date)] = []
         for folder in folders {
             for entry in PosixDirectory.list(folder) where named(entry.name) {
                 let path = folder + "/" + entry.name
-                guard let st = FileStatus(path), st.isFile, st.modifiedAt >= sinceSecs else { continue }
-                out.append((path, Date(timeIntervalSince1970: st.modifiedAt)))
+                guard let st = FileStatus(path), st.isFile, st.modified >= since else { continue }
+                out.append((path, st.modified))
             }
         }
         return out
@@ -333,6 +292,20 @@ extension FirstRunScan {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         let marker = Data(needle.utf8)
+        var found: [String: Any]?
+        walkHead(fd) { line in
+            guard line.contains(marker), let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], accept(object)
+            else { return false }
+            found = object
+            return true
+        }
+        return found
+    }
+
+    /// The file's lines, read `edgeBytes` at a time while fewer than
+    /// `headLimit` bytes came, and its unterminated end once a read finds
+    /// nothing more, until `visit` returns true. `reads` gets each read.
+    private static func walkHead(_ fd: Int32, reads: (Data) -> Void = { _ in }, _ visit: (Data) -> Bool) {
         var pending = Data()
         var buf = Data(count: edgeBytes)
         var consumed = 0
@@ -340,6 +313,7 @@ extension FirstRunScan {
             let n = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, edgeBytes, off_t(consumed)) }
             let isEOF = n <= 0
             if n > 0 {
+                reads(buf.prefix(n))
                 consumed += n
                 let scanStart = pending.endIndex
                 pending.append(buf.prefix(n))
@@ -347,20 +321,12 @@ extension FirstRunScan {
             }
             var start = pending.startIndex
             while let nl = pending.firstIndex(of: 0x0A, from: start) {
-                let line = pending[start..<nl]
-                if line.contains(marker),
-                   let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-                   accept(object) { return object }
+                if visit(pending[start..<nl]) { return }
                 start = pending.index(after: nl)
             }
             if isEOF {
-                if start < pending.endIndex {
-                    let line = pending[start...]
-                    if line.contains(marker),
-                       let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-                       accept(object) { return object }
-                }
-                return nil
+                if start < pending.endIndex { _ = visit(pending[start...]) }
+                return
             }
             if start < pending.endIndex {
                 pending.removeSubrange(..<start)
@@ -368,7 +334,6 @@ extension FirstRunScan {
                 pending.removeAll(keepingCapacity: true)
             }
         }
-        return nil
     }
 
     /// The whole lines of `data` holding `needle`, as JSON objects.
