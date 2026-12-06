@@ -229,18 +229,9 @@ extension AgentWake {
         return opening + " Read your notes, then end on a question if the user is needed, or note your next wake with wake_me."
     }
 
-    /// Everything a formatter is built from: a locale's identifier leaves
-    /// out the user's own settings (a 24-hour clock).
-    private struct FormatterKey: Hashable {
-        let timeZone: TimeZone
-        let locale: Locale
-        let template: String
-    }
-
     private struct FormatterCache {
         var calendars: [TimeZone: Calendar] = [:]
         var stampFormatters: [TimeZone: DateFormatter] = [:]
-        var whenFormatters: [FormatterKey: DateFormatter] = [:]
     }
 
     private static let cache = OSAllocatedUnfairLock(uncheckedState: FormatterCache())
@@ -299,7 +290,7 @@ extension AgentWake {
     /// week, else the day ("Dec 12").
     public func when(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
         let date = Date(timeIntervalSince1970: at)
-        return Self.cache.withLockUnchecked { state in
+        let days = Self.cache.withLockUnchecked { state -> Int in
             let calendar: Calendar
             if let kept = state.calendars[timeZone] {
                 calendar = kept
@@ -311,20 +302,14 @@ extension AgentWake {
                 calendar = created
             }
             let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
-            let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
-            let key = FormatterKey(timeZone: timeZone, locale: locale, template: days <= 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
-            let formatter: DateFormatter
-            if let kept = state.whenFormatters[key] {
-                formatter = kept
-            } else {
-                if state.whenFormatters.count >= 32 { state.whenFormatters.removeAll(keepingCapacity: true) }
-                formatter = DateFormatter()
-                formatter.locale = locale
-                formatter.timeZone = timeZone
-                formatter.setLocalizedDateFormatFromTemplate(key.template)
-                state.whenFormatters[key] = formatter
-            }
-            return formatter.string(from: date)
+            return calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
         }
+        // Not kept: no test shows a locale's == tells the user's own clock
+        // settings apart.
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate(days <= 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
+        return formatter.string(from: date)
     }
 }
