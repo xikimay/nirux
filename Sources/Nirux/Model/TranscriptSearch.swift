@@ -119,7 +119,7 @@ enum TranscriptSearch {
             var previous: UInt8 = 0
             if pread(descriptor, &previous, 1, off_t(offset - 1)) == 1 { splitter.isSkippingLine = previous != 0x0A }
         }
-        var chunk = Data(count: max(1, chunkSize))
+        var chunk = Data(count: min(max(1, chunkSize), max(1, end - offset)))
         var isCut = false
         while offset < end {
             if budget.isSpent || isCancelled() {
@@ -131,7 +131,9 @@ enum TranscriptSearch {
             guard count > 0 else { break }
             offset += count
             budget.bytes -= count
-            chunk.prefix(count).withUnsafeBytes { splitter.consume($0, line: line) }
+            autoreleasepool {
+                chunk.prefix(count).withUnsafeBytes { splitter.consume($0, line: line) }
+            }
         }
         // A line cut by `end` isn't whole.
         if !isCut, end == size { splitter.finish(line: line) }
@@ -156,11 +158,16 @@ enum TranscriptSearch {
                 } else if partial.isEmpty {
                     if piece.count <= maxLineBytes { line(piece) }
                 } else {
-                    var whole = partial
-                    whole.append(contentsOf: piece)
-                    if whole.count <= maxLineBytes { whole.withUnsafeBytes { line($0) } }
+                    partial.append(contentsOf: piece)
+                    if partial.count <= maxLineBytes { partial.withUnsafeBytes { line($0) } }
                 }
-                partial = Data()
+                if !partial.isEmpty {
+                    if partial.count <= 256 * 1024 {
+                        partial.removeAll(keepingCapacity: true)
+                    } else {
+                        partial = Data()
+                    }
+                }
                 start = newline + 1
             }
             let rest = UnsafeRawBufferPointer(rebasing: buffer[start...])
@@ -195,10 +202,11 @@ enum TranscriptSearch {
         init(needle: String, limit: Int) {
             self.needle = needle
             self.limit = limit
-            pattern = Array(TranscriptSearch.jsonEscaped(needle).utf8).map(lowercasedASCII)
+            pattern = Array(TranscriptSearch.jsonEscaped(needle).utf8).map(ASCIICaseScan.lowercased)
         }
 
         mutating func line(_ bytes: UnsafeRawBufferPointer) {
+            guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
             if titles.read(bytes) { return }
             // Most lines can't match, and tool output is most of the bytes:
             // skip their JSON.
@@ -279,9 +287,19 @@ enum TranscriptSearch {
         return marker.withUnsafeBytes { memmem(base, bytes.count, $0.baseAddress, marker.count) != nil }
     }
 
+    private static let progressPrefix = Array(#"{"type":"progress","#.utf8)
+    private static let snapshotPrefix = Array(#"{"type":"file-history-snapshot","#.utf8)
+
+    /// Progress and file-history lines: never a message or a title.
+    static func isSkippablePrefix(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        bytes.starts(with: progressPrefix) || bytes.starts(with: snapshotPrefix)
+    }
+
     /// The line's JSON object, if it is one.
     static func object(_ bytes: UnsafeRawBufferPointer) -> [String: Any]? {
-        (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any]
+        guard let base = bytes.baseAddress else { return nil }
+        let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: bytes.count, deallocator: .none)
+        return (try? JSONSerialization.jsonObject(with: view)) as? [String: Any]
     }
 
     /// A line's `timestamp`.
@@ -355,24 +373,16 @@ enum TranscriptSearch {
         return kind == "human"
     }
 
-    /// `pattern` in `bytes`, ASCII letters in either case: `memchr`
-    /// finds each place its first byte, in either case, starts.
-    private static func containsIgnoringASCIICase(_ buffer: UnsafeRawBufferPointer, _ pattern: [UInt8]) -> Bool {
-        guard let first = pattern.first, let base = buffer.baseAddress, buffer.count >= pattern.count else {
+    /// `pattern` (its ASCII letters lowercased) in `bytes`, ASCII letters in
+    /// either case.
+    static func containsIgnoringASCIICase(_ bytes: UnsafeRawBufferPointer, _ pattern: [UInt8]) -> Bool {
+        var found = false
+        let haystack = UnsafeBufferPointer(start: bytes.baseAddress?.assumingMemoryBound(to: UInt8.self), count: bytes.count)
+        ASCIICaseScan.forEachMatch(of: pattern, in: haystack) { _ in
+            found = true
             return false
         }
-        let lastStart = buffer.count - pattern.count
-        for candidate in Set([first, uppercasedASCII(first)]) {
-            var from = 0
-            while from <= lastStart, let found = memchr(base + from, Int32(candidate), lastStart + 1 - from) {
-                let index = base.distance(to: UnsafeRawPointer(found))
-                if (1..<pattern.count).allSatisfy({ lowercasedASCII(buffer[index + $0]) == pattern[$0] }) {
-                    return true
-                }
-                from = index + 1
-            }
-        }
-        return false
+        return found
     }
 
     /// How JSON.stringify writes `text` inside a string: quotes, backslashes
@@ -393,14 +403,5 @@ enum TranscriptSearch {
             }
         }
         return escaped
-    }
-
-    /// ASCII letters match in either case, as in `ScrollbackSearch`.
-    private static func lowercasedASCII(_ byte: UInt8) -> UInt8 {
-        (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) ? byte + 32 : byte
-    }
-
-    private static func uppercasedASCII(_ byte: UInt8) -> UInt8 {
-        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) ? byte - 32 : byte
     }
 }
