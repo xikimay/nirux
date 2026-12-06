@@ -731,6 +731,19 @@ final class KeepAwakeShellTests: XCTestCase {
         }
     }
 
+    /// A snapshot that lands after the heartbeat stopped (a quit, a modal
+    /// alert) runs no tick: nothing is saved after the stop.
+    func testASnapshotLandingAfterTheHeartbeatStopsRunsNoTick() throws {
+        try withShell { shell in
+            shell.startHeartbeat()
+            shell.heartbeatTimer?.fire()
+            XCTAssertTrue(shell.isHeartbeatSnapshotInFlight)
+            shell.stopHeartbeat()
+            waitUntil("the snapshot back") { !shell.isHeartbeatSnapshotInFlight }
+            XCTAssertEqual(shell.heartbeatTick, 0)
+        }
+    }
+
     private func withShell(_ body: (NiruxShellView) throws -> Void) throws {
         let stateDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nirux-keep-awake-\(UUID().uuidString)")

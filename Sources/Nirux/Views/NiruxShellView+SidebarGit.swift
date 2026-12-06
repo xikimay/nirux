@@ -662,8 +662,19 @@ extension NiruxShellView {
         )
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             // The heartbeat may have refreshed in the meantime.
-            guard let self, self.isMetadataRefreshScheduled else { return }
-            self.refreshMetadata()
+            guard let self, self.isMetadataRefreshScheduled, !self.isMetadataSnapshotInFlight else { return }
+            self.isMetadataSnapshotInFlight = true
+            Self.processSnapshotQueue.async { [weak self] in
+                let snapshot = ProcessSnapshot()
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.isMetadataSnapshotInFlight = false
+                        guard self.isMetadataRefreshScheduled else { return }
+                        self.refreshMetadata(snapshot: snapshot)
+                    }
+                }
+            }
         }
     }
 
