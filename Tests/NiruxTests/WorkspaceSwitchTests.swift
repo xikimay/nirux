@@ -375,6 +375,25 @@ final class WorkspaceSwitchTests: XCTestCase {
         }
     }
 
+    /// A workspace whose focus moved off screen comes on screen in place:
+    /// its strip doesn't slide inside the floor.
+    func testAWorkspaceChangedOffScreenArrivesInPlace() throws {
+        try withShell { shell, _, _ in
+            let second = shell.workspaces[1]
+            for _ in 0..<3 { second.addColumn() }
+            shell.relayout(animated: false)
+            let strip = try XCTUnwrap(second.columns.first?.view.superview)
+            let scrolled = strip.frame.minX
+            XCTAssertLessThan(scrolled, 0, "on its last column")
+            second.focusedIndex = 0
+            shell.relayout(animated: false)
+            shell.focusWorkspace(.down)
+            XCTAssertTrue(shell.activeWorkspace === second)
+            XCTAssertGreaterThan(strip.frame.minX, scrolled, "back on its first column")
+            XCTAssertNil(strip.layer?.animation(forKey: WorkspaceState.slideKey))
+        }
+    }
+
     /// A strip of another space never comes in as a floor over this one.
     func testAnotherSpacesWorkspaceShowsAtOnce() throws {
         try withShell { shell, _, folder in

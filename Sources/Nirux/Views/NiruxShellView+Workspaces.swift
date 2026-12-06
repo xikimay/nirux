@@ -748,7 +748,12 @@ extension NiruxShellView {
                 || (sizeChanged && workspace.columns.contains { $0.isShellStartScheduled || !$0.view.frame.isEmpty })
                 || workspace.columns.contains { $0.isShellStartScheduled && !$0.hasSurface }
             guard needsLayout else { continue }
-            workspace.layoutAndScroll(viewportWidth: viewportW, height: rowH, animated: animated, glides: glides && isActive)
+            // One arriving may not have been laid out since it changed: in
+            // place at once, as if it had.
+            let arrives = isActive && leaving != nil && workspace !== leaving
+            workspace.layoutAndScroll(
+                viewportWidth: viewportW, height: rowH, animated: animated && !arrives, glides: glides && isActive && !arrives
+            )
         }
         resizeTerminalsOffScreen(to: NSSize(width: viewportW, height: rowH))
         // The workspace chosen comes on screen as a floor, when it changed.
