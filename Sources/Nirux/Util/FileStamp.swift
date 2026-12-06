@@ -15,6 +15,14 @@ struct FileStamp: Hashable, Sendable {
         self.init(info)
     }
 
+    /// What `path` leads to, through any link: a linked file changes
+    /// under its link.
+    init?(following path: String) {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
     /// A regular file's (not a link's) that this process can read; nil for
     /// anything else, which callers read without a cache.
     init?(readableFile path: String) {

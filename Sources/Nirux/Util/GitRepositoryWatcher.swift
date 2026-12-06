@@ -70,7 +70,7 @@ struct GitRepositoryLayout: Equatable, Sendable {
         let dotGitStamp = hasDotGit ? FileStamp(dotGitInfo) : nil
         if let cached = layoutCache.withLock({ $0[worktreeRoot] }), cached.dotGitStamp == dotGitStamp {
             if let gitDir = cached.layout.gitDirectory, gitDir != cached.layout.commonDirectory {
-                let cdStamp = FileStamp(URL(fileURLWithPath: gitDir + "/commondir"))
+                let cdStamp = FileStamp(following: gitDir + "/commondir")
                 if cdStamp == cached.commondirStamp { return cached.layout }
             } else {
                 return cached.layout
@@ -88,7 +88,7 @@ struct GitRepositoryLayout: Equatable, Sendable {
             resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: gitDirectory)
         } else if let gitDirectory = referencedPath(in: dotGit, prefix: "gitdir:", relativeTo: root) {
             let commondirPath = (gitDirectory as NSString).appendingPathComponent("commondir")
-            commondirStamp = FileStamp(URL(fileURLWithPath: commondirPath))
+            commondirStamp = FileStamp(following: commondirPath)
             let commonDirectory = referencedPath(in: commondirPath, prefix: nil, relativeTo: gitDirectory) ?? gitDirectory
             resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: commonDirectory)
         } else {

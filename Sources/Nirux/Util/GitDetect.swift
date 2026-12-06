@@ -647,8 +647,9 @@ enum GitDetect {
         let parsed: ParsedRepoConfig
     }
 
-    private struct OuterConfigCheck: Sendable {
+    struct ConfigCheck: Sendable {
         let stamp: FileStamp?
+        /// Says nothing of remotes, branches or URLs.
         let simple: Bool
         let includesFiles: Bool
     }
@@ -662,7 +663,7 @@ enum GitDetect {
     }
 
     private static let repoConfigCache = OSAllocatedUnfairLock(initialState: [String: RepoConfigCacheEntry]())
-    private static let outerConfigCache = OSAllocatedUnfairLock(initialState: [String: OuterConfigCheck]())
+    private static let configCheckCache = OSAllocatedUnfairLock(initialState: [String: ConfigCheck]())
     private static let upstreamFallbackCache = OSAllocatedUnfairLock(initialState: [UpstreamCacheKey: UpstreamRepositoryObservation]())
 
     private static func fastUpstreamRepository(
@@ -699,9 +700,9 @@ enum GitDetect {
         timeout: TimeInterval
     ) -> UpstreamRepositoryObservation? {
         guard let commonDir = layout.commonDirectory else { return nil }
-        let worktreeConfigURL = layout.gitDirectory.map { URL(fileURLWithPath: $0 + "/config.worktree") }
-        let worktreeStamp = worktreeConfigURL.flatMap { FileStamp($0) }
-        let outer = outerConfigPaths().map(outerConfigCheck)
+        let worktreeConfig = layout.gitDirectory.map { configCheck(at: $0 + "/config.worktree") }
+        let worktreeStamp = worktreeConfig?.stamp
+        let outer = outerConfigPaths().map(configCheck)
         if !config.requiresGitFallback,
            worktreeStamp == nil,
            outer.allSatisfy(\.simple) {
@@ -714,12 +715,12 @@ enum GitDetect {
         let key = UpstreamCacheKey(
             commonDirectory: commonDir,
             branch: branch,
-            commonStamp: FileStamp(URL(fileURLWithPath: commonDir + "/config")),
+            commonStamp: FileStamp(following: commonDir + "/config"),
             worktreeStamp: worktreeStamp,
             outerStamps: outer.map(\.stamp)
         )
         // A file a config includes can change while the configs don't: git's answer isn't kept then.
-        let keeps = !config.includesFiles && !outer.contains(where: \.includesFiles)
+        let keeps = !config.includesFiles && !(outer + [worktreeConfig].compactMap { $0 }).contains(where: \.includesFiles)
         if keeps, let hit = upstreamFallbackCache.withLock({ $0[key] }) {
             return hit
         }
@@ -758,30 +759,32 @@ enum GitDetect {
         return paths.compactMap { $0 }.filter { seen.insert($0).inserted }
     }
 
-    /// Whether a config outside the repository leaves the push remote to
+    /// Whether a config besides the repository's leaves the push remote to
     /// the repository's (`simple`), and whether it includes other files (an
     /// unreadable one may).
-    private static func outerConfigCheck(at path: String) -> OuterConfigCheck {
-        let stamp = FileStamp(URL(fileURLWithPath: path))
-        if let cached = outerConfigCache.withLock({ $0[path] }), cached.stamp == stamp {
+    static func configCheck(at path: String) -> ConfigCheck {
+        guard let stamp = FileStamp(following: path) else {
+            return ConfigCheck(stamp: nil, simple: true, includesFiles: false)
+        }
+        if let cached = configCheckCache.withLock({ $0[path] }), cached.stamp == stamp {
             return cached
         }
-        let entry: OuterConfigCheck
-        if stamp == nil {
-            entry = OuterConfigCheck(stamp: nil, simple: true, includesFiles: false)
-        } else if let text = ProjectMemory.readText(path, limit: 256 * 1024) {
-            let lower = text.lowercased()
+        let entry: ConfigCheck
+        // A larger one is git's to read.
+        let limit = 256 * 1024
+        if let data = ProjectMemory.readData(path, limit: limit + 1), data.count <= limit {
+            let lower = String(decoding: data, as: UTF8.self).lowercased()
             let includesFiles = lower.contains("[include")
             let simple = !includesFiles
                 && !lower.contains("insteadof")
                 && !lower.contains("pushdefault")
                 && !lower.contains("[remote")
                 && !lower.contains("[branch")
-            entry = OuterConfigCheck(stamp: stamp, simple: simple, includesFiles: includesFiles)
+            entry = ConfigCheck(stamp: stamp, simple: simple, includesFiles: includesFiles)
         } else {
-            entry = OuterConfigCheck(stamp: stamp, simple: false, includesFiles: true)
+            entry = ConfigCheck(stamp: stamp, simple: false, includesFiles: true)
         }
-        outerConfigCache.withLock { cache in
+        configCheckCache.withLock { cache in
             if cache.count >= 16 { cache.removeAll(keepingCapacity: true) }
             cache[path] = entry
         }
@@ -790,7 +793,7 @@ enum GitDetect {
 
     private static func parsedRepoConfig(commonDirectory: String) -> ParsedRepoConfig {
         let path = commonDirectory + "/config"
-        let stamp = FileStamp(URL(fileURLWithPath: path))
+        let stamp = FileStamp(following: path)
         if let cached = repoConfigCache.withLock({ $0[path] }), cached.stamp == stamp {
             return cached.parsed
         }

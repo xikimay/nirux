@@ -803,6 +803,63 @@ extension WorkspaceContextTests {
         XCTAssertEqual(try observedAsGitSays(old).upstreamRepository, GitHubRepository(owner: "owner", name: "fork"))
     }
 
+    /// A config that is a link, and a file a worktree's config includes:
+    /// git's answer follows a change in either.
+    func testTheReaderSeesLinkedAndIncludedConfigsChange() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let linked = try makeRepository(root, "linked")
+        let branch = try observedAsGitSays(linked).branch
+        let config = linked.appendingPathComponent(".git/config")
+        let original = try String(contentsOf: config, encoding: .utf8)
+        let target = root.appendingPathComponent("linked.config")
+        func pushes(to name: String) throws {
+            try (original + "[branch \"\(branch)\"]\n\tremote = origin\n[remote \"origin\"]\n\turl = git@github.com:owner/\(name).git\n")
+                .write(to: target, atomically: true, encoding: .utf8)
+        }
+        try pushes(to: "first")
+        try FileManager.default.removeItem(at: config)
+        try FileManager.default.createSymbolicLink(at: config, withDestinationURL: target)
+        XCTAssertEqual(try observedAsGitSays(linked).upstreamRepository, GitHubRepository(owner: "owner", name: "first"))
+        try pushes(to: "second")
+        XCTAssertEqual(try observedAsGitSays(linked).upstreamRepository, GitHubRepository(owner: "owner", name: "second"))
+
+        let shared = try makeRepository(root, "shared")
+        try runGit(["remote", "add", "one", "git@github.com:owner/one.git"], at: shared)
+        try runGit(["remote", "add", "two", "git@github.com:owner/two.git"], at: shared)
+        let own = root.appendingPathComponent("own", isDirectory: true)
+        try runGit(["worktree", "add", "-q", "-b", "own-branch", own.path], at: shared)
+        try runGit(["config", "extensions.worktreeConfig", "true"], at: shared)
+        let included = root.appendingPathComponent("included.config")
+        try "[branch \"own-branch\"]\n\tpushRemote = one\n".write(to: included, atomically: true, encoding: .utf8)
+        try runGit(["config", "--worktree", "include.path", included.path], at: own)
+        XCTAssertEqual(try observedAsGitSays(own).upstreamRepository, GitHubRepository(owner: "owner", name: "one"))
+        try "[branch \"own-branch\"]\n\tpushRemote = two\n".write(to: included, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try observedAsGitSays(own).upstreamRepository, GitHubRepository(owner: "owner", name: "two"))
+    }
+
+    /// A config outside the repository is checked again once it changes,
+    /// through a link too.
+    func testAConfigIsCheckedAgainOnceItChanges() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("target.config")
+        let link = root.appendingPathComponent("gitconfig")
+        try "[user]\n\tname = Test\n".write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        for path in [target.path, link.path] {
+            XCTAssertTrue(GitDetect.configCheck(at: path).simple, path)
+        }
+        try "[remote \"origin\"]\n\turl = git@github.com:owner/repo.git\n".write(to: target, atomically: true, encoding: .utf8)
+        for path in [target.path, link.path] {
+            XCTAssertFalse(GitDetect.configCheck(at: path).simple, path)
+        }
+        try "[include]\n\tpath = other.config\n".write(to: target, atomically: true, encoding: .utf8)
+        for path in [target.path, link.path] {
+            XCTAssertTrue(GitDetect.configCheck(at: path).includesFiles, path)
+        }
+    }
+
     /// The temporary folder is reached through a link (/var), as a
     /// symlinked project folder is.
     private func makeScratchFolder() throws -> URL {
