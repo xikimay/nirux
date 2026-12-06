@@ -417,10 +417,15 @@ public struct LineMomentSearch: TranscriptLineParser {
             let writes = Self.scriptWrite.firstMatch(in: new, range: NSRange(new.startIndex..., in: new)) != nil
             named = paths.filter { path in destinations.contains { names($0, path) } || writes && spells(new, path) }
             guard !named.isEmpty else { return [] }
-            // A `\n` in a script's string ends a line; in a file a heredoc writes, it's code.
-            let texts = [Self.lines(new, escapes: true), Self.lines(new, escapes: false)]
+            // In a quoted string an escaped newline can end a line. In a heredoc it is literal code.
+            var texts = [Self.lines(new, escapes: false)]
+            if new.utf8.contains(UInt8(ascii: "\\")) { texts.append(Self.lines(new, escapes: true)) }
+            let wholeLines = needles.count > 1 ? Set(texts.lazy.flatMap { $0.split(separator: "\n").lazy.map { Data($0.utf8) } }) : []
             let kept = Self.anchors(in: new)
-            wrote = { needle in !kept.contains(Substring(needle)) && texts.contains { Self.holds($0, needle) } }
+            wrote = { needle in
+                guard !kept.contains(Substring(needle)) else { return false }
+                return (!wholeLines.isEmpty && wholeLines.contains(Data(needle.utf8))) || texts.contains { Self.holds($0, needle) }
+            }
         }
         let resolvedTime = time()
         return needles.compactMap { target, needle in

@@ -124,6 +124,17 @@ struct LineMomentTests {
         #expect(search([Self.prompt("p"), Self.reply(heredoc, uuid: "cat")], target: target).found[23]?.messageID == "cat")
     }
 
+    @Test func aScriptCanWriteBothWholeAndQuotedLinesInOneCall() {
+        let quoted = "let secondValue = 42"
+        let target = [Self.written, quoted, quoted + "0"].enumerated().map {
+            LineMomentSearch.Target(line: $0.offset, text: $0.element, path: Self.path, before: nil)
+        }
+        let script = "cat >> \(Self.path) <<'END'\n\(Self.written)\nEND\nprintf '%s' '\(quoted)' >> \(Self.path)"
+        var search = LineMomentSearch(targets: target, roots: Self.roots)
+        search.consume(line: Data(Self.reply(Self.call("Bash", ["command": script])).utf8))
+        #expect(Set(search.found.keys) == [0, 1])
+    }
+
     @Test func aScriptWritingThroughAVariableOrATemplateIsAWrite() {
         let writes = [
             "const f = '/repo/\(Self.path)'; await edit(f, 'x', '\(Self.written)')",
