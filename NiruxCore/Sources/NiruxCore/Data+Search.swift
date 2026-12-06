@@ -55,9 +55,12 @@ public enum ISO8601Timestamp {
         sinceReferenceDate(text).map { $0 + 978_307_200 }
     }
 
-    /// The date as Date.ISO8601FormatStyle builds it: from the reference date.
+    /// A stamp with a fraction, as Date.ISO8601FormatStyle with fractions
+    /// builds it: from the reference date. Nil for one without: the style's
+    /// answer there depends on the system (macOS 15 refuses it).
     public static func date(_ text: String) -> Date? {
-        sinceReferenceDate(text).map(Date.init(timeIntervalSinceReferenceDate:))
+        guard text.utf8.count > 20 else { return nil }
+        return sinceReferenceDate(text).map(Date.init(timeIntervalSinceReferenceDate:))
     }
 
     private static func sinceReferenceDate(_ text: String) -> TimeInterval? {
