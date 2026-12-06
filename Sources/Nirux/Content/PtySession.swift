@@ -1237,7 +1237,8 @@ private final class PtyState: @unchecked Sendable {
     var onTitleChanged: ((String) -> Void)?
     var onOsc9Received: (() -> Void)?
     var onProgramStatus: ((AgentProgramStatus) -> Void)?
-    private static let programStatusPrefix = Data(AgentProgramStatus.prefix.utf8)
+    private static let programStatusPrefix = Array(AgentProgramStatus.prefix.utf8)
+    private static let oscStart: [UInt8] = [0x1b, 0x5d]
     /// Read-queue only.
     private var programStatusScanner = AgentProgramStatus.Scanner()
     var onLocalServerURL: ((LocalServerURL) -> Void)?
@@ -1518,46 +1519,47 @@ private final class PtyState: @unchecked Sendable {
 
     func readFromPty(into session: InMemoryTerminalSession) {
         guard ptyFd >= 0 else { return }
-        var buffer = [UInt8](repeating: 0, count: 8192)
-        let bytesRead = read(ptyFd, &buffer, buffer.count)
-        guard bytesRead > 0 else {
-            // EOF — the child is gone; stop writes from hitting a closed fd.
-            ptyFd = -1
-            readSource?.cancel()
-            return
-        }
-        let data = Data(buffer[0..<bytesRead])
-        machine.noteRead(now: now)
-        session.receive(data)
-        if let str = String(bytes: data, encoding: .utf8),
-           str.contains("\u{1b}]") {
-            parseOscSequences(str)
-        }
-        // Only a chunk with the sequence, or one that may end in its start;
-        // its payload is ASCII: a chunk that cuts a character keeps it.
-        if programStatusScanner.isWaiting || data.range(of: Self.programStatusPrefix) != nil
-            || data.suffix(Self.programStatusPrefix.count).contains(0x1b) {
-            let statuses = programStatusScanner.statuses(in: String(decoding: data, as: UTF8.self))
-            if !statuses.isEmpty, let callback = onProgramStatus {
-                DispatchQueue.main.async { statuses.forEach(callback) }
+        withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
+            let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
+            guard bytesRead > 0 else {
+                // EOF — the child is gone; stop writes from hitting a closed fd.
+                ptyFd = -1
+                readSource?.cancel()
+                return
             }
-        }
-        // Output before the first typed input is launch noise — notably
-        // `claude --continue` replaying old transcripts.
-        if hasTypedInput, onLocalServerURL != nil {
-            detectLocalServerURLs(in: buffer, count: bytesRead)
+            let bytes = UnsafeRawBufferPointer(rebasing: buffer[..<bytesRead])
+            let data = Data(bytes)
+            machine.noteRead(now: now)
+            session.receive(data)
+            // Plain output holds no OSC: its first two bytes are looked for
+            // before the chunk is decoded.
+            if TranscriptSearch.contains(bytes, Self.oscStart), let str = String(bytes: data, encoding: .utf8) {
+                parseOscSequences(str)
+            }
+            // Only a chunk with the sequence, or one that may end in its start;
+            // its payload is ASCII: a chunk that cuts a character keeps it.
+            if programStatusScanner.isWaiting || TranscriptSearch.contains(bytes, Self.programStatusPrefix)
+                || bytes.suffix(Self.programStatusPrefix.count).contains(0x1b) {
+                let statuses = programStatusScanner.statuses(in: String(decoding: bytes, as: UTF8.self))
+                if !statuses.isEmpty, let callback = onProgramStatus {
+                    DispatchQueue.main.async { statuses.forEach(callback) }
+                }
+            }
+            // Output before the first typed input is launch noise — notably
+            // `claude --continue` replaying old transcripts.
+            if hasTypedInput, onLocalServerURL != nil {
+                detectLocalServerURLs(in: bytes)
+            }
         }
     }
 
-    private func detectLocalServerURLs(in buffer: [UInt8], count: Int) {
+    private func detectLocalServerURLs(in bytes: UnsafeRawBufferPointer) {
         if localServerStateIsStale {
             localServerStateIsStale = false
             localServerScanner = LocalServerURLScanner()
             localServerLastForwarded = [:]
         }
-        let urls = buffer.withUnsafeBytes {
-            localServerScanner.scan(UnsafeRawBufferPointer(rebasing: $0[..<count]))
-        }
+        let urls = localServerScanner.scan(bytes)
         guard !urls.isEmpty, let callback = onLocalServerURL else { return }
         // TUIs repaint the same URL on every frame; the workspace dedupes
         // per port, this just keeps the main queue quiet. Short enough not
