@@ -195,19 +195,9 @@ extension SidebarView {
     func planRowsHeight(_ rows: [PlanRow], width: CGFloat) -> CGFloat {
         rows.reduce(CGFloat(0)) { total, row in
             switch row {
-            case .workspace(let info):
-                let height: CGFloat
-                if let reused = reusableCards[info.id],
-                   reused.key.width == width,
-                   reused.key.workspace == info,
-                   reused.key.cardAge == info.lastActivityAt.map({ Self.cardAge(since: $0, now: cardAgeNowDate) }) {
-                    height = reused.yOffset - reused.bottomY
-                } else {
-                    height = SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width)
-                }
-                return total + height + SidebarExpandedMetrics.workspaceGap
-            case .plan(let plan): return total + SidebarPlanRowRenderer.height(of: plan) + SidebarExpandedMetrics.workspaceGap
-            case .composer: return total + SidebarPlanRowRenderer.lineHeight + SidebarExpandedMetrics.workspaceGap
+            case .workspace(let info): total + SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width) + SidebarExpandedMetrics.workspaceGap
+            case .plan(let plan): total + SidebarPlanRowRenderer.height(of: plan) + SidebarExpandedMetrics.workspaceGap
+            case .composer: total + SidebarPlanRowRenderer.lineHeight + SidebarExpandedMetrics.workspaceGap
             }
         }
     }

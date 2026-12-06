@@ -22,7 +22,6 @@ extension SidebarView {
         resetRenderState()
         showIconRail()
         guard isExpanded else {
-            flushReusableCards()
             // Kept across rebuilds, put back by the next expanded one.
             onboardingCardView?.removeFromSuperview()
             approvalButtonArming.removeAll()
@@ -102,7 +101,6 @@ extension SidebarView {
         }
         // Last: VoiceOver reads the rows in their views' order.
         if navigation.hasHistory { buildHistoryRow() }
-        flushReusableCards()
 
         restoreScroll(to: anchor)
         refreshHoverTargetFromMouse()
@@ -261,32 +259,10 @@ extension SidebarView {
 
     /// Tear down every view and state snapshot from the previous render
     /// pass before rebuilding.
-    private func flushReusableCards() {
-        guard !reusableCards.isEmpty else { return }
-        for unused in reusableCards.values {
-            unused.views.forEach { $0.removeFromSuperview() }
-        }
-        reusableCards.removeAll(keepingCapacity: true)
-    }
-
     private func resetRenderState() {
         lastRebuildAt = clock()
-        cardAgeNowDate = Date()
-        previousHoveredWorkspaceIndex = hoveredTarget?.workspaceIndex
-        allowCardReuseThisBuild = rowOpensAt.isEmpty && folds.isEmpty && residentMoves.isEmpty && agentMoments.isEmpty
-        if allowCardReuseThisBuild {
-            reusableCards = cachedCards
-            cachedCards.removeAll(keepingCapacity: true)
-        } else {
-            for card in cachedCards.values {
-                card.views.forEach { $0.removeFromSuperview() }
-            }
-            cachedCards.removeAll(keepingCapacity: true)
-            flushReusableCards()
-        }
-        nonCardExpandedViews.forEach { $0.removeFromSuperview() }
-        nonCardExpandedViews.removeAll(keepingCapacity: true)
-        expandedViews.removeAll(keepingCapacity: true)
+        expandedViews.forEach { $0.removeFromSuperview() }
+        expandedViews.removeAll()
         builtLeadLines.removeAll()
         builtPlanRows.removeAll()
         featurePlusViews.removeAll()
@@ -730,81 +706,20 @@ extension SidebarView {
     // MARK: - Workspace section
 
     func buildWorkspaceSection(workspace: WorkspaceInfo, yOffset: CGFloat) -> CGFloat {
-        let turnEndedAt = turnEndNotedAt[workspace.id]
-        let readyAt = readyAt[workspace.id]
-        let mergedAt = mergedAt[workspace.id]
-        let promotedAt = promotedAt(workspace.id)
-        let agentMoment = agentMoments[workspace.id]
-        let isCacheable = allowCardReuseThisBuild
-            && turnEndedAt == nil && readyAt == nil && mergedAt == nil && promotedAt == nil && agentMoment == nil
-            && workspace.index != previousHoveredWorkspaceIndex
-        let age = workspace.lastActivityAt.map { Self.cardAge(since: $0, now: cardAgeNowDate) }
-        let cacheKey = CachedWorkspaceCardKey(
-            workspace: workspace,
-            cardAge: age,
-            width: listWidth,
-            animates: animates
-        )
-        if isCacheable, reusableCards[workspace.id]?.key == cacheKey,
-           var reused = reusableCards.removeValue(forKey: workspace.id) {
-            let dy = yOffset - reused.yOffset
-            if abs(dy) > 0.001 {
-                for view in reused.views {
-                    view.frame.origin.y += dy
-                }
-                reused.hitAreas = reused.hitAreas.map { area in
-                    var frame = area.frame
-                    frame.origin.y += dy
-                    return SidebarHitArea(frame: frame, region: area.region)
-                }
-                reused.yOffset = yOffset
-                reused.bottomY += dy
-            }
-            expandedViews.append(contentsOf: reused.views)
-            hitAreas.append(contentsOf: reused.hitAreas)
-            cardHoverViews[workspace.index] = reused.cardHoverView
-            trailingLabels[workspace.index] = reused.trailingLabel
-            if let badge = reused.menuBadge {
-                menuBadgeViews[workspace.index] = badge
-            }
-            columnHoverViews[workspace.index] = reused.columnHoverViews
-            approvalButtonViews.merge(reused.approvalButtons) { _, new in new }
-            cachedCards[workspace.id] = reused
-            return reused.bottomY
-        }
         let result = SidebarWorkspaceCardRenderer(
             workspace: workspace,
             sidebarWidth: listWidth,
             yOffset: yOffset,
             animates: animates,
-            turnEndedAt: turnEndedAt,
-            readyAt: readyAt,
-            mergedAt: mergedAt,
-            promotedAt: promotedAt,
-            agentMoment: agentMoment,
+            turnEndedAt: turnEndNotedAt[workspace.id],
+            readyAt: readyAt[workspace.id],
+            mergedAt: mergedAt[workspace.id],
+            promotedAt: promotedAt(workspace.id),
+            agentMoment: agentMoments[workspace.id],
             now: clock(),
             onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
         ).render()
-        if isCacheable {
-            for view in result.views {
-                addSubviewDoc(view)
-                expandedViews.append(view)
-            }
-            cachedCards[workspace.id] = CachedWorkspaceCard(
-                key: cacheKey,
-                yOffset: yOffset,
-                bottomY: result.bottomY,
-                views: result.views,
-                hitAreas: result.hitAreas,
-                cardHoverView: result.cardHoverView,
-                trailingLabel: result.trailingLabel,
-                menuBadge: result.menuBadge,
-                columnHoverViews: result.columnHoverViews,
-                approvalButtons: result.approvalButtons
-            )
-        } else {
-            result.views.forEach(addExpandedView)
-        }
+        result.views.forEach(addExpandedView)
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
         trailingLabels[workspace.index] = result.trailingLabel
@@ -846,7 +761,6 @@ extension SidebarView {
     /// it down.
     func addExpandedView(_ view: NSView) {
         addSubviewDoc(view)
-        nonCardExpandedViews.append(view)
         expandedViews.append(view)
     }
 
