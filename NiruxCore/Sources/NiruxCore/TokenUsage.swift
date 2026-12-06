@@ -140,11 +140,13 @@ public struct UsageEvent: Hashable, Sendable {
     /// fractional seconds; 0 for anything else.
     static func time(_ value: Any?) -> TimeInterval {
         guard let text = value as? String else { return 0 }
-        let date = (try? fractionalTime.parse(text)) ?? (try? Date.ISO8601FormatStyle().parse(text))
+        if let parsed = ISO8601Timestamp.parse(text) { return parsed }
+        let date = (try? fractionalTime.parse(text)) ?? (try? wholeTime.parse(text))
         return date?.timeIntervalSince1970 ?? 0
     }
 
     private static let fractionalTime = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let wholeTime = Date.ISO8601FormatStyle()
 }
 
 public enum UsageAgent: String, Hashable, Sendable, CaseIterable {

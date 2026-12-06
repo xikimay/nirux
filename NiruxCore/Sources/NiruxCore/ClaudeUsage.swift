@@ -79,6 +79,7 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
 
     /// Keys a line must contain to matter; others skip JSON parsing.
     private static let usageMarker = Data("\"usage\"".utf8)
+    private static let assistantMarker = Data("\"assistant\"".utf8)
     private static let compactMarker = Data("compact_boundary".utf8)
     private static let cwdMarker = Data("\"cwd\"".utf8)
 
@@ -100,7 +101,8 @@ public struct ClaudeTranscriptUsageParser: TranscriptLineParser, Sendable {
     }
 
     public mutating func consume(line: Data) {
-        guard line.contains(Self.usageMarker) || line.contains(Self.compactMarker)
+        let hasUsage = line.contains(Self.usageMarker) && line.contains(Self.assistantMarker)
+        guard hasUsage || line.contains(Self.compactMarker)
             || (cwd == nil && line.contains(Self.cwdMarker)),
             let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
         if cwd == nil, let value = object["cwd"] as? String, !value.isEmpty { cwd = value }
@@ -181,12 +183,15 @@ extension TokenCounts {
     /// A Claude API `usage` object's counts. Nil unless it carries at
     /// least one known count.
     public init?(claudeUsage usage: [String: Any]) {
-        let fields = Self.claudeKeys.map { Self.count(usage[$0]) }
-        guard fields.contains(where: { $0 != nil }) else { return nil }
-        let cacheWrite = fields[2] ?? 0
+        let input = Self.count(usage["input_tokens"])
+        let output = Self.count(usage["output_tokens"])
+        let cacheWriteRaw = Self.count(usage["cache_creation_input_tokens"])
+        let cacheRead = Self.count(usage["cache_read_input_tokens"])
+        guard input != nil || output != nil || cacheWriteRaw != nil || cacheRead != nil else { return nil }
+        let cacheWrite = cacheWriteRaw ?? 0
         let hourCacheWrite = Self.count((usage["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"]) ?? 0
         self.init(
-            input: fields[0] ?? 0, output: fields[1] ?? 0, cacheWrite: cacheWrite, cacheRead: fields[3] ?? 0,
+            input: input ?? 0, output: output ?? 0, cacheWrite: cacheWrite, cacheRead: cacheRead ?? 0,
             hourCacheWrite: min(hourCacheWrite, cacheWrite)
         )
     }
@@ -197,18 +202,25 @@ extension TokenCounts {
 public struct ClaudeSessionReader: Sendable {
     public private(set) var main: TranscriptLineReader<ClaudeTranscriptUsageParser>
     public private(set) var subagents: [String: TranscriptLineReader<ClaudeTranscriptUsageParser>] = [:]
+    public let sessionID: String
     /// Modification time of the subagents folder when last listed.
     private var listedSubagentsAt: TimeInterval?
 
     public init(path: String) {
         main = TranscriptLineReader(path: path, parser: .recordingEvents())
+        let slash = path.lastIndex(of: "/")
+        let name = slash.map { path[path.index(after: $0)...] } ?? path[...]
+        sessionID = name.hasSuffix(".jsonl") ? String(name.dropLast(6)) : String(name)
     }
-
-    public var sessionID: String { URL(fileURLWithPath: main.path).deletingPathExtension().lastPathComponent }
 
     /// The session's responses, then each subagent's.
     public var events: [UsageEvent] {
-        main.parser.events + subagents.sorted { $0.key < $1.key }.flatMap(\.value.parser.events)
+        if subagents.isEmpty { return main.parser.events }
+        var combined = main.parser.events
+        for key in subagents.keys.sorted() {
+            if let sub = subagents[key] { combined.append(contentsOf: sub.parser.events) }
+        }
+        return combined
     }
 
     /// Returns false when more is left to read.
@@ -219,12 +231,16 @@ public struct ClaudeSessionReader: Sendable {
 
     /// Takes the bytes it reads off `budget`.
     public mutating func readAppended(budget: inout Int) -> Bool {
+        var scratch = Data()
+        return readAppended(budget: &budget, mainStatus: nil, scratch: &scratch)
+    }
+
+    mutating func readAppended(budget: inout Int, mainStatus: FileStatus?, scratch: inout Data) -> Bool {
         listSubagents()
-        var caughtUp = main.readAppended(budget: &budget)
-        // Keys copied: a view of them would keep the old storage, and each
-        // read would copy its reader's events.
+        var caughtUp = main.readAppended(budget: &budget, knownStatus: mainStatus, scratch: &scratch)
         for id in Array(subagents.keys) {
-            caughtUp = subagents[id]!.readAppended(budget: &budget) && caughtUp
+            let subStatus = FileStatus(subagents[id]!.path)
+            caughtUp = subagents[id]!.readAppended(budget: &budget, knownStatus: subStatus, scratch: &scratch) && caughtUp
         }
         return caughtUp
     }
@@ -233,11 +249,11 @@ public struct ClaudeSessionReader: Sendable {
         let folder = String(main.path.dropLast(".jsonl".count)) + "/subagents"
         guard let status = FileStatus(folder), status.isFolder, status.modifiedAt != listedSubagentsAt else { return }
         listedSubagentsAt = status.modifiedAt
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".jsonl") {
-            let id = String(name.dropLast(".jsonl".count))
+        for entry in PosixDirectory.list(folder) where entry.name.hasSuffix(".jsonl") {
+            let id = String(entry.name.dropLast(".jsonl".count))
             if subagents[id] == nil {
                 subagents[id] = TranscriptLineReader(
-                    path: folder + "/" + name, parser: .recordingEvents(subagentID: id)
+                    path: folder + "/" + entry.name, parser: .recordingEvents(subagentID: id)
                 )
             }
         }

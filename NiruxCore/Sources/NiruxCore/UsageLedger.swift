@@ -79,17 +79,23 @@ struct UsageAttributor: Sendable {
         path.realPath ?? URL(fileURLWithPath: path).standardizedFileURL.path.expandingSystemAliases
     }
 
-    func attribution(_ key: UsageSessionKey, cwd: String?) -> UsageAttribution {
-        if let task = sessionTasks[key].flatMap({ tasksByID[$0] }) {
-            return UsageAttribution(spaceID: task.spaceID, taskID: task.id)
-        }
-        var path = cwd.map(Self.normalized)
+    func boundAttribution(_ key: UsageSessionKey) -> UsageAttribution? {
+        sessionTasks[key].flatMap { tasksByID[$0] }.map { UsageAttribution(spaceID: $0.spaceID, taskID: $0.id) }
+    }
+
+    func folderAttribution(_ cwd: String) -> UsageAttribution {
+        var path: String? = Self.normalized(cwd)
         while let folder = path, folder.count > 1 {
             if let task = tasksByFolder[folder] { return UsageAttribution(spaceID: task.spaceID, taskID: task.id) }
             if let spaceID = spacesByFolder[folder] ?? worktreeSpace(folder) { return UsageAttribution(spaceID: spaceID) }
             path = (folder as NSString).deletingLastPathComponent
         }
         return UsageAttribution()
+    }
+
+    func attribution(_ key: UsageSessionKey, cwd: String?) -> UsageAttribution {
+        if let bound = boundAttribution(key) { return bound }
+        return cwd.map(folderAttribution) ?? UsageAttribution()
     }
 
     /// A live worktree beside a checkout (`<checkout>.<name>`, as Nirux
@@ -320,13 +326,20 @@ public struct UsageSources: Equatable, Sendable {
 public struct UsageLedger: Sendable {
     public let sources: UsageSources
     public var catalog: UsageCatalog {
-        didSet { attributor = UsageAttributor(catalog) }
+        didSet {
+            attributor = UsageAttributor(catalog)
+            revision &+= 1
+            cachedSessions = buildSessions()
+        }
     }
+    public private(set) var revision: UInt64 = 0
     private var attributor: UsageAttributor
     private var claude: [String: ClaudeSessionReader] = [:]
     private var codex: [String: TranscriptLineReader<CodexRolloutUsageParser>] = [:]
     private var agy: [String: TranscriptLineReader<AgyTranscriptUsageParser>] = [:]
     private var oneShots: [String: TranscriptLineReader<NiruxOneShotUsageParser>] = [:]
+    private var cachedSessions: [UsageSession] = []
+    private var pendingCatchUpSince: TimeInterval?
 
     public init(sources: UsageSources = UsageSources(), catalog: UsageCatalog = UsageCatalog()) {
         self.sources = sources
@@ -341,118 +354,318 @@ public struct UsageLedger: Sendable {
     /// once, and show `sessions` only once caught up, or they miss recent
     /// responses.
     public mutating func refresh(since: TimeInterval, budget: Int = 128 << 20) -> Bool {
-        let claudeFiles = Self.entries(of: sources.claudeProjects).flatMap(Self.entries(of:)).filter { $0.hasSuffix(".jsonl") }
-        let codexFiles = (FileManager.default.subpaths(atPath: sources.codexSessions) ?? [])
-            .filter { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
-            .map { sources.codexSessions + "/" + $0 }
-        let agyFiles = Self.entries(of: sources.agyBrain).map { $0 + "/.system_generated/logs/transcript_full.jsonl" }
-        let oneShotFiles = (sources.niruxOneShots.map(Self.entries(of:)) ?? []).filter {
-            ($0 as NSString).lastPathComponent.hasPrefix(NiruxOneShotLog.filePrefix) && $0.hasSuffix(".jsonl")
-        }
-        let isRecent = { (path: String) in FileStatus(path).map { $0.isFile && $0.modifiedAt >= since } ?? false }
-        // A subagent can run on while its session's own transcript waits.
-        let isRecentSession = { (path: String) in
-            isRecent(path) || Self.entries(of: String(path.dropLast(".jsonl".count)) + "/subagents").contains(where: isRecent)
+        var changed = false
+        var claudeStatuses: [String: FileStatus] = [:]
+        var codexStatuses: [String: FileStatus] = [:]
+        var agyStatuses: [String: FileStatus] = [:]
+        var oneShotStatuses: [String: FileStatus] = [:]
+
+        if pendingCatchUpSince != since {
+            var recentClaude: [String] = []
+            for projEntry in PosixDirectory.list(sources.claudeProjects) where projEntry.isDirectoryOrUnknown {
+                let projPath = sources.claudeProjects + "/" + projEntry.name
+                let children = PosixDirectory.list(projPath)
+                var dirs = Set<String>()
+                var jsonlNames: [String] = []
+                for child in children {
+                    if child.name.hasSuffix(".jsonl") {
+                        if child.isFileOrUnknown { jsonlNames.append(child.name) }
+                    } else if child.isDirectoryOrUnknown {
+                        dirs.insert(child.name)
+                    }
+                }
+                for name in jsonlNames {
+                    let path = projPath + "/" + name
+                    if let status = FileStatus(path), status.isFile {
+                        if status.modifiedAt >= since {
+                            recentClaude.append(path)
+                            claudeStatuses[path] = status
+                            continue
+                        }
+                    }
+                    let stem = String(name.dropLast(6))
+                    guard dirs.contains(stem) else { continue }
+                    let subFolder = projPath + "/" + stem + "/subagents"
+                    for sub in PosixDirectory.list(subFolder) where sub.isFileOrUnknown {
+                        let subPath = subFolder + "/" + sub.name
+                        if let st = FileStatus(subPath), st.isFile, st.modifiedAt >= since {
+                            recentClaude.append(path)
+                            break
+                        }
+                    }
+                }
+            }
+
+            var recentCodex: [String] = []
+            Self.collectRecentCodex(in: sources.codexSessions, since: since, depth: 0, year: 0, month: 0, into: &recentCodex, statuses: &codexStatuses)
+
+            var recentAgy: [String] = []
+            for conv in PosixDirectory.list(sources.agyBrain) where conv.isDirectoryOrUnknown {
+                let path = sources.agyBrain + "/" + conv.name + "/.system_generated/logs/transcript_full.jsonl"
+                if let status = FileStatus(path), status.isFile, status.modifiedAt >= since {
+                    recentAgy.append(path)
+                    agyStatuses[path] = status
+                }
+            }
+
+            var recentOneShots: [String] = []
+            if let folder = sources.niruxOneShots {
+                for entry in PosixDirectory.list(folder)
+                where entry.isFileOrUnknown && entry.name.hasPrefix(NiruxOneShotLog.filePrefix) && entry.name.hasSuffix(".jsonl") {
+                    let path = folder + "/" + entry.name
+                    if let status = FileStatus(path), status.isFile, status.modifiedAt >= since {
+                        recentOneShots.append(path)
+                        oneShotStatuses[path] = status
+                    }
+                }
+            }
+
+            changed = Self.syncFollow(recentClaude, readers: &claude, make: ClaudeSessionReader.init(path:)) || changed
+            changed = Self.syncFollow(recentCodex, readers: &codex, make: { TranscriptLineReader(path: $0) }) || changed
+            changed = Self.syncFollow(recentAgy, readers: &agy, make: { TranscriptLineReader(path: $0) }) || changed
+            changed = Self.syncFollow(recentOneShots, readers: &oneShots, make: { TranscriptLineReader(path: $0) }) || changed
         }
 
-        claude = Self.follow(claudeFiles.filter(isRecentSession), readers: claude, make: ClaudeSessionReader.init(path:))
-        codex = Self.follow(codexFiles.filter(isRecent), readers: codex) { TranscriptLineReader(path: $0) }
-        agy = Self.follow(agyFiles.filter(isRecent), readers: agy) { TranscriptLineReader(path: $0) }
-        oneShots = Self.follow(oneShotFiles.filter(isRecent), readers: oneShots) { TranscriptLineReader(path: $0) }
-        var budget = budget
-        let caughtUp = [
-            Self.read(&claude) { $0.readAppended(budget: &budget) },
-            Self.read(&codex) { $0.readAppended(budget: &budget) },
-            Self.read(&agy) { $0.readAppended(budget: &budget) },
-            Self.read(&oneShots) { $0.readAppended(budget: &budget) }
-        ]
-        return !caughtUp.contains(false)
-    }
-
-    /// Sessions with one response at least. Built on each call: take it
-    /// once per refresh, off the main thread.
-    public var sessions: [UsageSession] {
-        let claudeSessions = claude.values.map { reader in
-            let usage = reader.main.parser.usage
-            return session(
-                UsageSessionKey(.claude, reader.sessionID), cwd: reader.main.parser.cwd, events: reader.events,
-                model: usage.model, contextTokens: usage.contextTokens, contextWindow: usage.contextWindow,
-                subagents: reader.subagents.values.filter { !$0.parser.events.isEmpty }.count
-            )
+        var remaining = budget
+        let startBudget = remaining
+        var scratch = Data()
+        var caughtUp = true
+        for path in Array(claude.keys) {
+            let beforeMain = claude[path]!.main.readOffset
+            let beforeSubs = claude[path]!.subagents.count
+            let ok = claude[path]!.readAppended(budget: &remaining, mainStatus: claudeStatuses[path], scratch: &scratch)
+            if claude[path]!.main.readOffset != beforeMain || claude[path]!.subagents.count != beforeSubs { changed = true }
+            caughtUp = ok && caughtUp
         }
-        let codexSessions = codex.values.map { reader in
-            let parser = reader.parser
-            let id = parser.sessionID ?? URL(fileURLWithPath: reader.path).deletingPathExtension().lastPathComponent
-            return session(
-                UsageSessionKey(.codex, id), cwd: parser.cwd, events: parser.events, model: parser.model,
-                contextTokens: parser.events.last?.contextTokens, contextWindow: parser.contextWindow,
-                rateLimitReadings: parser.rateLimitReadings
-            )
+        for path in Array(codex.keys) {
+            let before = codex[path]!.readOffset
+            let ok = codex[path]!.readAppended(budget: &remaining, knownStatus: codexStatuses[path], scratch: &scratch)
+            if codex[path]!.readOffset != before { changed = true }
+            caughtUp = ok && caughtUp
         }
-        let agySessions = agy.values.map { reader in
-            // brain/<conversation>/.system_generated/logs/transcript_full.jsonl
-            let id = (reader.path as NSString).pathComponents.dropLast(3).last ?? reader.path
-            let events = reader.parser.events
-            return session(
-                UsageSessionKey(.agy, id), cwd: nil, events: events,
-                model: events.last?.model, contextTokens: events.last?.contextTokens
-            )
+        for path in Array(agy.keys) {
+            let before = agy[path]!.readOffset
+            let ok = agy[path]!.readAppended(budget: &remaining, knownStatus: agyStatuses[path], scratch: &scratch)
+            if agy[path]!.readOffset != before { changed = true }
+            caughtUp = ok && caughtUp
         }
-        // A run per line: a day's runs share no session, nor a cache.
-        let oneShotSessions = oneShots.values.flatMap { reader in
-            let day = URL(fileURLWithPath: reader.path).deletingPathExtension().lastPathComponent
-            return reader.parser.events.enumerated().map { index, event in
-                session(UsageSessionKey(.nirux, "\(day)#\(index)"), cwd: nil, events: [event], model: event.model, contextTokens: nil)
+        for path in Array(oneShots.keys) {
+            let before = oneShots[path]!.readOffset
+            let ok = oneShots[path]!.readAppended(budget: &remaining, knownStatus: oneShotStatuses[path], scratch: &scratch)
+            if oneShots[path]!.readOffset != before { changed = true }
+            caughtUp = ok && caughtUp
+        }
+        if remaining != startBudget { changed = true }
+        pendingCatchUpSince = caughtUp ? nil : since
+        if changed {
+            revision &+= 1
+            if caughtUp {
+                cachedSessions = buildSessions()
             }
         }
-        return (claudeSessions + codexSessions + agySessions + oneShotSessions).filter { !$0.events.isEmpty }
-    }
-
-    private func session(
-        _ key: UsageSessionKey,
-        cwd: String?,
-        events: [UsageEvent],
-        model: String?,
-        contextTokens: Int?,
-        contextWindow: Int? = nil,
-        subagents: Int = 0,
-        rateLimitReadings: [CodexRateLimits] = []
-    ) -> UsageSession {
-        UsageSession(
-            key: key, cwd: cwd, attribution: attributor.attribution(key, cwd: cwd), model: model,
-            contextTokens: contextTokens, contextWindow: contextWindow, subagents: subagents,
-            rateLimitReadings: rateLimitReadings, events: events
-        )
-    }
-
-    private static func entries(of folder: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { folder + "/" + $0 }
-    }
-
-    private static func follow<Reader>(_ paths: [String], readers: [String: Reader], make: (String) -> Reader) -> [String: Reader] {
-        Dictionary(paths.map { ($0, readers[$0] ?? make($0)) }) { first, _ in first }
-    }
-
-    /// Keys copied: a view of them would keep the old storage, and each read
-    /// would copy its reader's events.
-    private static func read<Reader>(_ readers: inout [String: Reader], _ read: (inout Reader) -> Bool) -> Bool {
-        var caughtUp = true
-        for path in Array(readers.keys) {
-            caughtUp = read(&readers[path]!) && caughtUp
-        }
         return caughtUp
+    }
+
+    /// Sessions with one response at least. Cached across unchanged refreshes.
+    public var sessions: [UsageSession] {
+        pendingCatchUpSince == nil ? cachedSessions : buildSessions()
+    }
+
+    private func buildSessions() -> [UsageSession] {
+        var cwdCache: [String: UsageAttribution] = [:]
+        func attribute(_ key: UsageSessionKey, cwd: String?) -> UsageAttribution {
+            if let bound = attributor.boundAttribution(key) { return bound }
+            guard let cwd else { return UsageAttribution() }
+            if let cached = cwdCache[cwd] { return cached }
+            let computed = attributor.folderAttribution(cwd)
+            cwdCache[cwd] = computed
+            return computed
+        }
+
+        var result: [UsageSession] = []
+        result.reserveCapacity(claude.count + codex.count + agy.count)
+        for reader in claude.values {
+            let events = reader.events
+            guard !events.isEmpty else { continue }
+            let usage = reader.main.parser.usage
+            let key = UsageSessionKey(.claude, reader.sessionID)
+            let cwd = reader.main.parser.cwd
+            var activeSubagents = 0
+            for sub in reader.subagents.values where !sub.parser.events.isEmpty { activeSubagents += 1 }
+            result.append(UsageSession(
+                key: key, cwd: cwd, attribution: attribute(key, cwd: cwd), model: usage.model,
+                contextTokens: usage.contextTokens, contextWindow: usage.contextWindow,
+                subagents: activeSubagents, events: events
+            ))
+        }
+        for reader in codex.values {
+            let parser = reader.parser
+            let events = parser.events
+            guard !events.isEmpty else { continue }
+            let id = parser.sessionID ?? Self.stem(of: reader.path)
+            let key = UsageSessionKey(.codex, id)
+            result.append(UsageSession(
+                key: key, cwd: parser.cwd, attribution: attribute(key, cwd: parser.cwd), model: parser.model,
+                contextTokens: events.last?.contextTokens, contextWindow: parser.contextWindow,
+                rateLimitReadings: parser.rateLimitReadings, events: events
+            ))
+        }
+        for reader in agy.values {
+            let events = reader.parser.events
+            guard !events.isEmpty else { continue }
+            let id = Self.agyConversationID(of: reader.path)
+            let key = UsageSessionKey(.agy, id)
+            result.append(UsageSession(
+                key: key, cwd: nil, attribution: attribute(key, cwd: nil), model: events.last?.model,
+                contextTokens: events.last?.contextTokens, events: events
+            ))
+        }
+        for reader in oneShots.values {
+            let day = Self.stem(of: reader.path)
+            for (index, event) in reader.parser.events.enumerated() {
+                let key = UsageSessionKey(.nirux, "\(day)#\(index)")
+                result.append(UsageSession(
+                    key: key, cwd: nil, attribution: attribute(key, cwd: nil), model: event.model,
+                    contextTokens: nil, events: [event]
+                ))
+            }
+        }
+        return result
+    }
+
+    private static func stem(of path: String) -> String {
+        let slash = path.lastIndex(of: "/")
+        let name = slash.map { path[path.index(after: $0)...] } ?? path[...]
+        return name.hasSuffix(".jsonl") ? String(name.dropLast(6)) : String(name)
+    }
+
+    private static func agyConversationID(of path: String) -> String {
+        var end = path.endIndex
+        for _ in 0..<3 {
+            guard let slash = path[..<end].lastIndex(of: "/") else { return path }
+            end = slash
+        }
+        let start = path[..<end].lastIndex(of: "/").map { path.index(after: $0) } ?? path.startIndex
+        return String(path[start..<end])
+    }
+
+    private static func collectRecentCodex(
+        in folder: String,
+        since: TimeInterval,
+        depth: Int,
+        year: Int,
+        month: Int,
+        into out: inout [String],
+        statuses: inout [String: FileStatus]
+    ) {
+        for entry in PosixDirectory.list(folder) {
+            let path = folder + "/" + entry.name
+            if entry.isFile {
+                guard entry.name.hasPrefix("rollout-"), entry.name.hasSuffix(".jsonl") else { continue }
+                if let st = FileStatus(path), st.isFile, st.modifiedAt >= since {
+                    out.append(path)
+                    statuses[path] = st
+                }
+            } else if entry.isDirectory {
+                if depth == 0, entry.name.utf8.count == 4, let y = Int(entry.name) {
+                    let endOfYear = TimeInterval(ISO8601Timestamp.daysFromCivil(year: y + 1, month: 1, day: 1) * 86_400 + 86_400)
+                    if endOfYear < since, let st = FileStatus(path), st.modifiedAt < since { continue }
+                    collectRecentCodex(in: path, since: since, depth: 1, year: y, month: 0, into: &out, statuses: &statuses)
+                } else if depth == 1, year > 0, entry.name.utf8.count == 2, let m = Int(entry.name), m >= 1, m <= 12 {
+                    let ny = m == 12 ? year + 1 : year
+                    let nm = m == 12 ? 1 : m + 1
+                    let endOfMonth = TimeInterval(ISO8601Timestamp.daysFromCivil(year: ny, month: nm, day: 1) * 86_400 + 86_400)
+                    if endOfMonth < since, let st = FileStatus(path), st.modifiedAt < since { continue }
+                    collectRecentCodex(in: path, since: since, depth: 2, year: year, month: m, into: &out, statuses: &statuses)
+                } else if depth == 2, year > 0, month > 0, entry.name.utf8.count == 2, let d = Int(entry.name), d >= 1, d <= 31 {
+                    let endOfDay = TimeInterval(ISO8601Timestamp.daysFromCivil(year: year, month: month, day: d) * 86_400 + 2 * 86_400)
+                    if endOfDay < since, let st = FileStatus(path), st.modifiedAt < since { continue }
+                    collectRecentCodex(in: path, since: since, depth: 3, year: year, month: month, into: &out, statuses: &statuses)
+                } else {
+                    collectRecentCodex(in: path, since: since, depth: depth + 1, year: 0, month: 0, into: &out, statuses: &statuses)
+                }
+            } else if let st = FileStatus(path) {
+                if st.isFile, entry.name.hasPrefix("rollout-"), entry.name.hasSuffix(".jsonl"), st.modifiedAt >= since {
+                    out.append(path)
+                    statuses[path] = st
+                } else if st.isFolder {
+                    collectRecentCodex(in: path, since: since, depth: depth + 1, year: 0, month: 0, into: &out, statuses: &statuses)
+                }
+            }
+        }
+    }
+
+    private static func syncFollow<Reader>(_ paths: [String], readers: inout [String: Reader], make: (String) -> Reader) -> Bool {
+        if paths.count == readers.count {
+            var allPresent = true
+            for p in paths where readers[p] == nil {
+                allPresent = false
+                break
+            }
+            if allPresent { return false }
+        }
+        var next: [String: Reader] = Dictionary(minimumCapacity: paths.count)
+        for p in paths {
+            next[p] = readers[p] ?? make(p)
+        }
+        readers = next
+        return true
+    }
+}
+
+enum PosixDirectory {
+    struct Entry {
+        let name: String
+        let type: UInt8
+
+        var isFile: Bool { type == UInt8(DT_REG) }
+        var isDirectory: Bool { type == UInt8(DT_DIR) }
+        var isFileOrUnknown: Bool { type == UInt8(DT_REG) || type == UInt8(DT_UNKNOWN) }
+        var isDirectoryOrUnknown: Bool { type == UInt8(DT_DIR) || type == UInt8(DT_UNKNOWN) }
+    }
+
+    static func list(_ folder: String) -> [Entry] {
+        guard let dir = opendir(folder) else { return [] }
+        defer { closedir(dir) }
+        var entries: [Entry] = []
+        while let raw = readdir(dir) {
+            let d = raw.pointee
+            let len = Int(d.d_namlen)
+            guard len > 0 else { continue }
+            let name = withUnsafePointer(to: d.d_name) { ptr in
+                ptr.withMemoryRebound(to: UInt8.self, capacity: len) { bytes -> String? in
+                    if len == 1 && bytes[0] == 0x2E { return nil }
+                    if len == 2 && bytes[0] == 0x2E && bytes[1] == 0x2E { return nil }
+                    return String(decoding: UnsafeBufferPointer(start: bytes, count: len), as: UTF8.self)
+                }
+            }
+            if let name {
+                entries.append(Entry(name: name, type: d.d_type))
+            }
+        }
+        return entries
     }
 }
 
 /// lstat(2): a link is never followed.
 struct FileStatus {
     let type: mode_t
+    let device: dev_t
+    let inode: ino_t
+    let size: off_t
+    let mtimeSec: Int
+    let mtimeNsec: Int
     let modifiedAt: TimeInterval
 
     init?(_ path: String) {
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
         type = info.st_mode & S_IFMT
+        device = info.st_dev
+        inode = info.st_ino
+        size = info.st_size
+        mtimeSec = info.st_mtimespec.tv_sec
+        mtimeNsec = info.st_mtimespec.tv_nsec
         modifiedAt = TimeInterval(info.st_mtimespec.tv_sec) + TimeInterval(info.st_mtimespec.tv_nsec) / 1e9
     }
 
