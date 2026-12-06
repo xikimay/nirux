@@ -148,16 +148,28 @@ struct SidebarApprovalBlockRenderer {
         ]
         var mark = base
         mark[.foregroundColor] = Theme.Color.textTertiary
+        let markSpace = NSAttributedString(string: "\u{2423}", attributes: mark)
+        let newline = NSAttributedString(string: "\n", attributes: base)
         let result = NSMutableAttributedString()
         for (index, line) in lines.enumerated() {
-            if index > 0 { result.append(NSAttributedString(string: "\n", attributes: base)) }
-            for (position, character) in line.enumerated() {
-                let atEdge = position == 0 || position == line.count - 1
-                if character == " ", atEdge {
-                    result.append(NSAttributedString(string: "\u{2423}", attributes: mark))
-                } else {
-                    result.append(NSAttributedString(string: String(character), attributes: base))
-                }
+            if index > 0 { result.append(newline) }
+            guard !line.isEmpty else { continue }
+            var start = line.startIndex
+            var end = line.endIndex
+            let leadingSpace = line[start] == " "
+            if leadingSpace {
+                result.append(markSpace)
+                start = line.index(after: start)
+            }
+            let trailingSpace = start < end && line[line.index(before: end)] == " "
+            if trailingSpace {
+                end = line.index(before: end)
+            }
+            if start < end {
+                result.append(NSAttributedString(string: String(line[start..<end]), attributes: base))
+            }
+            if trailingSpace {
+                result.append(markSpace)
             }
         }
         return result

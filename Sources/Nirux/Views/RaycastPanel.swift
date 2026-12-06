@@ -83,10 +83,14 @@ enum RaycastPanel {
 
         panel.contentView = container
 
-        // Dismiss on Escape. `weak panel` so we don't keep the panel alive
-        // beyond its owner.
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel] event in
-            guard let panel, panel.isVisible else { return event }
+        // Dismiss on Escape; remove the monitor once the panel is gone.
+        let holder = EscapeMonitorHolder()
+        holder.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel] event in
+            guard let panel else {
+                holder.remove()
+                return event
+            }
+            guard panel.isVisible else { return event }
             if event.keyCode == 0x35 { // Escape
                 panel.orderOut(nil)
                 return nil
@@ -95,6 +99,17 @@ enum RaycastPanel {
         }
 
         return Built(panel: panel, container: container, field: textField)
+    }
+
+    @MainActor
+    private final class EscapeMonitorHolder {
+        var token: Any?
+        func remove() {
+            if let token {
+                NSEvent.removeMonitor(token)
+                self.token = nil
+            }
+        }
     }
 
     /// Center the panel horizontally on `window` and position it at 65% of

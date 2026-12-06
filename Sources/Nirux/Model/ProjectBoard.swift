@@ -346,19 +346,42 @@ extension ProjectBoard {
     private static func assign(_ workspaces: [Workspace], to places: [Place]) -> ([Int: [Member]], [Member]) {
         var members: [Int: [Member]] = [:]
         var outside: [Member] = []
-        let paths = places.map(\.path)
+        guard !places.isEmpty else {
+            return ([:], workspaces.enumerated().map { ($0.offset, $0.element) })
+        }
+        var byPath: [String: Int] = [:]
+        byPath.reserveCapacity(places.count)
+        for (index, place) in places.enumerated() {
+            let normalized = place.path.count > 1 && place.path.hasSuffix("/")
+                ? String(place.path.dropLast()) : place.path
+            if let existing = byPath[normalized] {
+                if place.path.count > places[existing].path.count { byPath[normalized] = index }
+            } else {
+                byPath[normalized] = index
+            }
+        }
         for (order, workspace) in workspaces.enumerated() {
             guard !workspace.folderIsGone else {
                 outside.append((order, workspace))
                 continue
             }
-            if let holding = innermost(of: paths, holding: workspace.folder) {
+            if let holding = innermostAncestor(in: byPath, of: workspace.folder) {
                 members[holding, default: []].append((order, workspace))
             } else {
                 outside.append((order, workspace))
             }
         }
         return (members, outside)
+    }
+
+    private static func innermostAncestor(in byPath: [String: Int], of folder: String) -> Int? {
+        var current = folder.count > 1 && folder.hasSuffix("/") ? String(folder.dropLast()) : folder
+        while true {
+            if let index = byPath[current] { return index }
+            if current == "/" || current.isEmpty { return nil }
+            guard let slash = current.lastIndex(of: "/") else { return nil }
+            current = slash == current.startIndex ? "/" : String(current[..<slash])
+        }
     }
 
     private static func row(
