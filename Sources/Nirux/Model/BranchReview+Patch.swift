@@ -54,15 +54,29 @@ extension BranchReview {
     }
 
     enum Patch {
+        private static let sectionMarker = Data("\ndiff --git ".utf8)
+        private static let sectionHead = Data("diff --git ".utf8)
+
         /// The byte ranges of a patch's `diff --git` sections.
         static func sectionRanges(of data: Data) -> [Range<Data.Index>] {
-            let marker = Data("\ndiff --git ".utf8)
             var starts: [Data.Index] = []
-            if data.starts(with: marker.dropFirst()) { starts.append(data.startIndex) }
-            var searchStart = data.startIndex
-            while let found = data.range(of: marker, in: searchStart..<data.endIndex) {
-                starts.append(found.lowerBound + 1)
-                searchStart = found.lowerBound + 1
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress, raw.count > 0 else { return }
+                let count = raw.count
+                if count >= sectionHead.count,
+                   sectionHead.withUnsafeBytes({ memcmp(base, $0.baseAddress!, sectionHead.count) == 0 }) {
+                    starts.append(data.startIndex)
+                }
+                sectionMarker.withUnsafeBytes { needle in
+                    guard let nBase = needle.baseAddress else { return }
+                    let nLen = needle.count
+                    var pos = 0
+                    while pos + nLen <= count, let found = memmem(base + pos, count - pos, nBase, nLen) {
+                        let offset = base.distance(to: UnsafeRawPointer(found))
+                        starts.append(data.startIndex + offset + 1)
+                        pos = offset + 1
+                    }
+                }
             }
             return starts.indices.map { index in
                 starts[index]..<(index + 1 < starts.count ? starts[index + 1] : data.endIndex)
@@ -508,7 +522,7 @@ extension BranchReview {
 
         mutating func next() -> Data? {
             guard cursor < bytes.endIndex else { return nil }
-            let end = bytes[cursor...].firstIndex(of: UInt8(ascii: "\n")) ?? bytes.endIndex
+            let end = bytes.firstIndex(of: 0x0A, from: cursor) ?? bytes.endIndex
             let line = bytes[cursor..<end]
             cursor = end < bytes.endIndex ? end + 1 : end
             return line
@@ -520,8 +534,13 @@ extension BranchReview.Line {
     /// A line of a patch, decoded lossily; the bytes are kept only when the
     /// text isn't them.
     init(kind: Kind, bytes: Data) {
-        let text = BranchReview.Patch.decoded(bytes)
-        self.init(kind: kind, text: text, bytes: text.utf8.elementsEqual(bytes) ? nil : bytes)
+        // String(data:encoding:) drops a leading byte order mark the line holds.
+        if !bytes.starts(with: [0xEF, 0xBB, 0xBF]), let valid = String(data: bytes, encoding: .utf8) {
+            self.init(kind: kind, text: valid, bytes: nil)
+        } else {
+            let text = BranchReview.Patch.decoded(bytes)
+            self.init(kind: kind, text: text, bytes: text.utf8.elementsEqual(bytes) ? nil : bytes)
+        }
     }
 }
 
@@ -588,32 +607,38 @@ extension BranchReview {
             new = SHA256()
         }
 
+        @inline(__always)
+        private static func isWhitespace(_ b: UInt8) -> Bool {
+            b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0B || b == 0x0C
+        }
+
         /// Nil for a line left out.
         private func significant(_ content: Data) -> Data.SubSequence? {
             var kept = content[...]
-            while let last = kept.last, Self.whitespace.contains(last) { kept = kept.dropLast() }
+            while let last = kept.last, Self.isWhitespace(last) { kept = kept.dropLast() }
             guard mode == .ignoringIndentation else { return kept }
-            while let first = kept.first, Self.whitespace.contains(first) { kept = kept.dropFirst() }
+            while let first = kept.first, Self.isWhitespace(first) { kept = kept.dropFirst() }
             return kept.isEmpty ? nil : kept
         }
 
+        private static let newlineData = Data([UInt8(ascii: "\n")])
+        private static let keepNames: Set<String> = ["Makefile", "makefile", "GNUmakefile"]
+        private static let keepSuffixes = [
+            ".py", ".pyi", ".pyw", ".yml", ".yaml", ".mk", ".sh", ".bash", ".zsh", ".md", ".markdown", ".haml",
+            ".pug", ".jade", ".sass", ".styl", ".coffee", ".nim", ".fs", ".fsx", ".fsi", ".hs", ".elm"
+        ]
+
         private static func feed(_ line: Data.SubSequence, into hasher: inout SHA256) {
             hasher.update(data: line)
-            hasher.update(data: Data([UInt8(ascii: "\n")]))
+            hasher.update(data: newlineData)
         }
-
-        /// Space, tab, CR, vertical tab, form feed.
-        private static let whitespace: Set<UInt8> = [0x20, 0x09, 0x0D, 0x0B, 0x0C]
 
         /// Files whose indentation carries meaning.
         static func mode(for path: String) -> Mode {
             let name = fileName(path)
-            if ["Makefile", "makefile", "GNUmakefile"].contains(name) { return .keepingIndentation }
-            let suffixes = [
-                ".py", ".pyi", ".pyw", ".yml", ".yaml", ".mk", ".sh", ".bash", ".zsh", ".md", ".markdown", ".haml",
-                ".pug", ".jade", ".sass", ".styl", ".coffee", ".nim", ".fs", ".fsx", ".fsi", ".hs", ".elm"
-            ]
-            return suffixes.contains { name.lowercased().hasSuffix($0) } ? .keepingIndentation : .ignoringIndentation
+            if keepNames.contains(name) { return .keepingIndentation }
+            let lower = name.lowercased()
+            return keepSuffixes.contains { lower.hasSuffix($0) } ? .keepingIndentation : .ignoringIndentation
         }
     }
 }
@@ -629,14 +654,23 @@ extension BranchReview {
         private var hasher = SHA256()
         private var previous: Line.Kind = .context
 
+        private static let plusData = Data([UInt8(ascii: "+")])
+        private static let minusData = Data([UInt8(ascii: "-")])
+        private static let newlineData = Data([UInt8(ascii: "\n")])
+        private static let noNewlineData = Data("\\\n".utf8)
+
         mutating func add(_ kind: Line.Kind, _ content: Data) {
             switch kind {
-            case .added, .removed:
-                hasher.update(data: Data([kind == .added ? UInt8(ascii: "+") : UInt8(ascii: "-")]))
+            case .added:
+                hasher.update(data: Self.plusData)
                 hasher.update(data: content)
-                hasher.update(data: Data([UInt8(ascii: "\n")]))
+                hasher.update(data: Self.newlineData)
+            case .removed:
+                hasher.update(data: Self.minusData)
+                hasher.update(data: content)
+                hasher.update(data: Self.newlineData)
             case .noNewlineMarker where previous != .context:
-                hasher.update(data: Data("\\\n".utf8))
+                hasher.update(data: Self.noNewlineData)
             case .noNewlineMarker, .context:
                 break
             }
