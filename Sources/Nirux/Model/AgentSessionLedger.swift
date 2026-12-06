@@ -364,30 +364,52 @@ final class AgentSessionLedger {
         var endsWithNewline = true
     }
 
+    private nonisolated static let recordKeys = Set(AgentSessionRecord.CodingKeys.allCases.map(\.rawValue))
+    private nonisolated static let checkoutKeys = Set(AgentSessionRecord.Checkout.CodingKeys.allCases.map(\.rawValue))
+    private nonisolated static let pullRequestKeys = Set(AgentSessionRecord.PullRequest.CodingKeys.allCases.map(\.rawValue))
+
     nonisolated static func parse(_ data: Data) -> Parsed {
         var parsed = Parsed()
         parsed.endsWithNewline = data.isEmpty || data.last == 0x0A
+        guard !data.isEmpty else { return parsed }
+        var seen = Set<String>()
         let decoder = JSONDecoder()
-        for line in data.split(separator: 0x0A) {
-            parsed.lineCount += 1
-            let lineData = Data(line)
-            guard let object = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let agent = object["agent"] as? String, let sessionID = object["sessionID"] as? String,
-                  !agent.isEmpty, !sessionID.isEmpty,
-                  let version = object["v"] as? Int, version > 0
-            else {
-                parsed.unreadableLines += 1
-                continue
-            }
-            let key = AgentSessionRecord.key(agent: agent, sessionID: sessionID)
-            // Records come from hooks: one of an agent without them is a newer build's.
-            if version <= schemaVersion, hasOnlyKnownKeys(object), CodingAgent(rawValue: agent)?.sendsHooks == true,
-               let record = try? decoder.decode(AgentSessionRecord.self, from: lineData) {
-                parsed.records[key] = record
-                parsed.foreignLines[key] = nil
-            } else {
-                parsed.foreignLines[key] = lineData
-                parsed.records[key] = nil
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            let total = rawBuf.count
+            var end = total
+            while end > 0 {
+                let lineEnd = end
+                let ptr = base.assumingMemoryBound(to: UInt8.self)
+                var pos = lineEnd - 1
+                while pos >= 0 && ptr[pos] != 0x0A { pos -= 1 }
+                let lineStart = pos + 1
+                end = pos >= 0 ? pos : 0
+                let len = lineEnd - lineStart
+                guard len > 0 else { continue }
+                parsed.lineCount += 1
+
+                autoreleasepool {
+                    let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr + lineStart), count: len, deallocator: .none)
+                    guard let object = (try? JSONSerialization.jsonObject(with: view)) as? [String: Any],
+                          let agent = object["agent"] as? String, let sessionID = object["sessionID"] as? String,
+                          !agent.isEmpty, !sessionID.isEmpty,
+                          let version = object["v"] as? Int, version > 0
+                    else {
+                        parsed.unreadableLines += 1
+                        return
+                    }
+                    let key = AgentSessionRecord.key(agent: agent, sessionID: sessionID)
+                    // The last line of a session wins: an older one is only read.
+                    guard seen.insert(key).inserted else { return }
+                    // Records come from hooks: one of an agent without them is a newer build's.
+                    if version <= schemaVersion, hasOnlyKnownKeys(object), CodingAgent(rawValue: agent)?.sendsHooks == true,
+                       let record = try? decoder.decode(AgentSessionRecord.self, from: view) {
+                        parsed.records[key] = record
+                    } else {
+                        parsed.foreignLines[key] = Data(bytes: ptr + lineStart, count: len)
+                    }
+                }
             }
         }
         return parsed
@@ -396,15 +418,12 @@ final class AgentSessionLedger {
     /// Keys a newer build added without a new `v` would be lost in a
     /// rewrite: such a line stays foreign.
     nonisolated private static func hasOnlyKnownKeys(_ object: [String: Any]) -> Bool {
-        let recordKeys = Set(AgentSessionRecord.CodingKeys.allCases.map(\.rawValue))
-        let checkoutKeys = Set(AgentSessionRecord.Checkout.CodingKeys.allCases.map(\.rawValue))
-        let pullRequestKeys = Set(AgentSessionRecord.PullRequest.CodingKeys.allCases.map(\.rawValue))
-        guard Set(object.keys).isSubset(of: recordKeys) else { return false }
-        if let checkout = object["checkout"] as? [String: Any], !Set(checkout.keys).isSubset(of: checkoutKeys) {
+        guard object.keys.allSatisfy(recordKeys.contains) else { return false }
+        if let checkout = object["checkout"] as? [String: Any], !checkout.keys.allSatisfy(checkoutKeys.contains) {
             return false
         }
         if let pullRequest = object["pullRequest"] as? [String: Any],
-           !Set(pullRequest.keys).isSubset(of: pullRequestKeys) {
+           !pullRequest.keys.allSatisfy(pullRequestKeys.contains) {
             return false
         }
         return true

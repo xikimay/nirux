@@ -109,6 +109,19 @@ final class TranscriptSearchTests: XCTestCase {
         XCTAssertEqual(result.total, 1)
     }
 
+    /// JSON may write any character escaped, a title line's type too. Of a
+    /// key written twice, JSONSerialization keeps the first.
+    func testATitleSpelledWithAnEscapeIsRead() throws {
+        let path = try write([
+            #"{"type":"\u0063ustom-title","customTitle":"Escaped"}"#,
+            #"{"type":"user","message":{"role":"user","content":"needle"},"type":"ai-title","aiTitle":"Second key"}"#
+        ])
+        let result = try XCTUnwrap(search("needle", in: path))
+        XCTAssertEqual(result.customTitle, "Escaped")
+        XCTAssertNil(result.aiTitle)
+        XCTAssertEqual(result.total, 1)
+    }
+
     /// JSON writes quotes, backslashes and newlines escaped: the needle is
     /// looked for the way it is written.
     func testANeedleWithQuotesOrBackslashesMatches() throws {

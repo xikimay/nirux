@@ -50,6 +50,14 @@ final class BranchReviewPatchTests: XCTestCase {
         XCTAssertEqual(files[2].newMode, "100644")
     }
 
+    /// A line keeps a byte order mark: its text is its bytes.
+    func testALineKeepsItsByteOrderMark() {
+        let bytes = Data([0xEF, 0xBB, 0xBF]) + Data("using System;".utf8)
+        let line = BranchReview.Line(kind: .added, bytes: bytes)
+        XCTAssertTrue(line.text.utf8.elementsEqual(bytes))
+        XCTAssertNil(line.bytes)
+    }
+
     func testSectionsWithoutHunksTakeTheirPathsFromTheirHeaders() throws {
         let patch = """
         diff --git a/run.sh b/run.sh
