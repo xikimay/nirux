@@ -312,6 +312,33 @@ final class GitRefreshTests: XCTestCase {
         harness.coordinator.tick([])
     }
 
+    /// A background checkout too: a change between its read and its
+    /// stream's start has no event.
+    func testNewWatcherOfABackgroundCheckoutReadsOnceMore() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = CoordinatorHarness()
+        harness.makesRealWatchers = true
+        let gitDirectory = root.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: gitDirectory, withIntermediateDirectories: true)
+        harness.gitDirectory = gitDirectory.path
+        let background = WorkspaceState(title: "background", cwd: root.path)
+        let tiers: [(workspace: WorkspaceState, tier: GitRefreshTier)] = [(background, .background)]
+        harness.coordinator.tick(tiers)
+        XCTAssertEqual(harness.reads, ["background"])
+
+        background.updateGitContext(GitContext(
+            branch: "main",
+            identity: GitIdentity(repositoryRoot: root.path, head: "abc")
+        ))
+        harness.coordinator.gitContextChanged(background)
+        XCTAssertEqual(harness.watcherAttempts, 1)
+        harness.advance(6)
+        harness.coordinator.tick(tiers)
+        XCTAssertEqual(harness.reads, ["background", "background"])
+        harness.coordinator.tick([])
+    }
+
     func testDiffStatsAreRefreshedOnlyAfterChanges() {
         let harness = CoordinatorHarness()
         let focused = makeWorkspace("focused")
@@ -434,6 +461,8 @@ final class GitRefreshTests: XCTestCase {
         var watcherAttempts = 0
         var readResult: GitContextDetectionResult = .notRepository
         var makesRealWatchers = false
+        /// The git folder the resolved layouts name, none by default.
+        var gitDirectory: String?
         private(set) var coordinator: GitRefreshCoordinator!
 
         init() {
@@ -451,8 +480,8 @@ final class GitRefreshTests: XCTestCase {
                     completion(self.readResult)
                     return true
                 },
-                resolveLayout: { root, completion in
-                    completion(GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil))
+                resolveLayout: { [unowned self] root, completion in
+                    completion(GitRepositoryLayout(worktreeRoot: root, gitDirectory: self.gitDirectory, commonDirectory: self.gitDirectory))
                 }
             )
         }

@@ -322,13 +322,9 @@ final class GitRefreshCoordinator {
         entry.watcherFailedRoot = nil
         entry.watcherRetryAfter = nil
         entry.watcher = watcher
-        // Cover the gap between the initial read and the stream's start on the
-        // focused checkout (and when no git dir is available); background
-        // checkouts rely on FSEvents and the periodic fallback poll instead of
-        // re-spawning git across every worktree right after launch.
-        if entry.tier == .focused || layout.gitDirectory == nil || entry.lastGitRefresh == nil {
-            entry.pendingChange = max(entry.pendingChange ?? .metadata, .metadata)
-            entry.changedSinceDiffStats = true
-        }
+        // Changes between the read that found this repository and the
+        // stream's start produced no event: read once more.
+        entry.pendingChange = max(entry.pendingChange ?? .metadata, .metadata)
+        entry.changedSinceDiffStats = true
     }
 }
