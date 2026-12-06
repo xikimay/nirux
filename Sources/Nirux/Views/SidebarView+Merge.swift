@@ -132,7 +132,7 @@ extension SidebarView {
         // The checklist card outlives rebuilds: its pull, if any, is
         // given again below.
         onboardingCardView?.layer?.removeAnimation(forKey: Self.foldPullKey)
-        guard isExpanded, animates else { return }
+        guard isExpanded, animates, !folds.isEmpty else { return }
         let now = clock()
         let height = contentDocumentView.bounds.height
         // A list taller than the sidebar scrolls: where rows were on screen
@@ -141,6 +141,7 @@ extension SidebarView {
         let fits = contentDocumentView.frame.height <= bounds.height + 0.5
         let live = folds.filter { now - $0.startedAt < Self.foldMotionDuration && $0.fitted && fits }
             .sorted { $0.startedAt < $1.startedAt }
+        guard !live.isEmpty else { return }
         // Each task that was under a fold comes up from where it was, by
         // its own way (the rows above may have changed too: another one
         // selected grows by its links), from the first fold that moved it:

@@ -33,11 +33,15 @@ extension NiruxShellView {
     /// it pass for now (`budgetPassedAt`); a Lead's or a plain workspace's none.
     func taskUsage(of workspace: WorkspaceState) -> SidebarTaskUsage? {
         usageMonitor?.report.flatMap { report in
-            var usage = SidebarTaskUsage(
-                report, taskID: workspace.id,
-                budget: Self.isTask(workspace) && !workspace.passesBudget(at: Date().timeIntervalSince1970)
-                    ? taskBudgets[workspace.profileID] : nil
-            )
+            let spaceBudget = taskBudgets[workspace.profileID]
+            let budget: Int? = if let spaceBudget,
+                                  Self.isTask(workspace),
+                                  !workspace.passesBudget(at: Date().timeIntervalSince1970) {
+                spaceBudget
+            } else {
+                nil
+            }
+            var usage = SidebarTaskUsage(report, taskID: workspace.id, budget: budget)
             if workspace.isLead, report.week.total.weightedTokens > 0 {
                 usage?.spaceWeekShare = (report.week.spaces[workspace.profileID]?.weightedTokens ?? 0) / report.week.total.weightedTokens
             }

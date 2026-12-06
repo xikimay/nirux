@@ -243,6 +243,7 @@ final class SidebarView: NSView {
     /// its hit area carries: `lastInfos` is already the next build's when
     /// a rebuild reads where the list was (`scrollAnchor`).
     var builtRowIDs: [Int: String] = [:]
+    var lastLayoutSize: NSSize?
 
     /// First-launch checklist, shown below the workspaces while set; nil
     /// hides it. Owned by NiruxShellView.
@@ -436,9 +437,12 @@ final class SidebarView: NSView {
 
     override func layout() {
         super.layout()
-        isTilingScrollView = true
-        contentScrollView.frame = bounds
-        isTilingScrollView = false
+        if contentScrollView.frame != bounds {
+            isTilingScrollView = true
+            contentScrollView.frame = bounds
+            isTilingScrollView = false
+        }
+        guard bounds.size != lastLayoutSize else { return }
         rebuildContent()
     }
 

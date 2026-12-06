@@ -179,7 +179,10 @@ final class IconRail: NSView {
             view.show(item, isLead: item.id == content.lead?.id, isSelected: item.id == content.selectedID)
         }
         // VoiceOver reads the icons in their views' order, not by position.
-        list.subviews = [separator] + items.compactMap { itemViews[$0.id] }
+        let desired: [NSView] = [separator] + items.compactMap { itemViews[$0.id] }
+        if !list.subviews.elementsEqual(desired, by: ===) {
+            list.subviews = desired
+        }
         separator.isHidden = (content.lead == nil && content.residents.isEmpty) || content.tasks.isEmpty
         let count = content.archivedCount
         archivedButton.isHidden = count == 0

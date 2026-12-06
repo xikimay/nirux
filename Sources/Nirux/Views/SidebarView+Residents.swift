@@ -69,10 +69,11 @@ extension SidebarView {
     /// may not move, nor in a list that scrolls (which rows kept their
     /// place on screen depends on the scroll).
     func applyResidentMotion() {
-        guard animates, isExpanded else { return }
+        guard animates, isExpanded, !residentMoves.isEmpty else { return }
         let now = clock()
-        let height = contentDocumentView.bounds.height
         let fits = contentDocumentView.frame.height <= bounds.height + 0.5
+        guard fits, residentMoves.contains(where: { now - $0.startedAt < Self.residentMoveDuration && $0.fitted }) else { return }
+        let height = contentDocumentView.bounds.height
         let rows = builtRows()
         // From the list's top, down.
         func top(_ frame: NSRect) -> CGFloat { height - frame.maxY }

@@ -299,13 +299,13 @@ final class CommandPalette: NSObject {
         guard case let .underBar(bar, level) = placement, let barRect = Self.barOnScreen(bar, in: window, windowShows: windowShows) else {
             dress(underBar: false, background: background)
             unfoldsFrom = nil
-            panel.setFrame(Self.centeredFrame(in: window.frame), display: true)
+            panel.setFrame(Self.centeredFrame(in: window.frame), display: false)
             return
         }
         dress(underBar: true, background: background, level: level)
         let place = Self.place(underBar: barRect, in: window.frame, screen: window.screen?.visibleFrame)
         unfoldsFrom = Self.unfoldOrigin(of: place, bar: barRect)
-        panel.setFrame(place.frame, display: true)
+        panel.setFrame(place.frame, display: false)
     }
 
     /// Today's background, or the glass holding the field and the rows
@@ -533,9 +533,11 @@ final class CommandPalette: NSObject {
 
     private func handleMouseHover(_ index: Int) {
         if mode == .urlInput {
+            guard index != urlSelectedIndex else { return }
             urlSelectedIndex = index
             highlightURLSelected()
         } else {
+            guard index != selectedIndex else { return }
             selectedIndex = index
             highlightSelected(animated: false)
         }
