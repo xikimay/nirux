@@ -166,6 +166,76 @@ struct UTF8JSONScanner {
         return .some(nil)
     }
 
+    /// Reads a JSON string (with or without escapes) just to verify it's a string.
+    mutating func skipIfString() -> Bool {
+        skipWhitespace()
+        guard pos < count, base[pos] == 0x22 else { return false }
+        return skipString()
+    }
+
+    mutating func skipIfStringOrNull() -> Bool {
+        skipWhitespace()
+        guard pos < count else { return false }
+        if base[pos] == 0x22 { return skipString() }
+        if pos + 4 <= count, memcmp(base + pos, "null", 4) == 0 {
+            pos += 4
+            return true
+        }
+        return false
+    }
+
+    /// Reads a plain finite JSON number (`Double`). Returns `nil` on non-number or overflow.
+    mutating func readFiniteDouble() -> Double? {
+        skipWhitespace()
+        let start = pos
+        guard start < count else { return nil }
+        let first = base[start]
+        guard first == 0x2D || (first >= 0x30 && first <= 0x39) else { return nil }
+        var hasExp = false
+        var hasDot = false
+        pos += 1
+        while pos < count {
+            let c = base[pos]
+            if c >= 0x30 && c <= 0x39 {
+                pos += 1
+            } else if c == 0x2E, !hasDot, !hasExp {
+                hasDot = true; pos += 1
+            } else if (c == 0x65 || c == 0x45), !hasExp {
+                hasExp = true; pos += 1
+                if pos < count, base[pos] == 0x2B || base[pos] == 0x2D { pos += 1 }
+            } else {
+                break
+            }
+        }
+        let len = pos - start
+        guard len > 0, len < 64 else { return nil }
+        var buf: (
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
+            CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar
+        ) = (
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        )
+        return withUnsafeMutableBytes(of: &buf) { raw in
+            memcpy(raw.baseAddress!, base + start, len)
+            raw[len] = 0
+            var endPtr: UnsafeMutablePointer<CChar>?
+            let val = strtod(raw.baseAddress!.assumingMemoryBound(to: CChar.self), &endPtr)
+            guard let endPtr, endPtr == raw.baseAddress!.assumingMemoryBound(to: CChar.self) + len, val.isFinite else {
+                return nil
+            }
+            return val
+        }
+    }
+
     /// Fails on a control character and on an escape other than the
     /// one-letter ones.
     mutating func skipString() -> Bool {
