@@ -110,8 +110,9 @@ enum GitDetect {
         "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"
     ]
 
-    private static var environmentLeavesGitAlone: Bool {
-        movingVariables.allSatisfy { getenv($0) == nil }
+    /// Whether none of them is set (`isSet`: in this process's environment).
+    static func environmentLeavesGitAlone(isSet: (String) -> Bool = { getenv($0) != nil }) -> Bool {
+        !movingVariables.contains(where: isSet)
     }
 
     /// Whether `git status --porcelain=v1 -z --no-renames` lists anything
@@ -174,7 +175,7 @@ enum GitDetect {
         guard stat(workingDirectory, &dirInfo) == 0,
               (dirInfo.st_mode & S_IFMT) == S_IFDIR else { return .failure }
 
-        if gitPath == "/usr/bin/git", environmentLeavesGitAlone {
+        if gitPath == "/usr/bin/git", environmentLeavesGitAlone() {
             if let fast = fastObserve(at: workingDirectory, startFolderPath: startFolderPath, timeout: timeout) {
                 return fast
             }
@@ -269,7 +270,7 @@ enum GitDetect {
         gitPath: String = "/usr/bin/git",
         timeout: TimeInterval = 30
     ) -> UpstreamRepositoryObservation {
-        if gitPath == "/usr/bin/git", environmentLeavesGitAlone {
+        if gitPath == "/usr/bin/git", environmentLeavesGitAlone() {
             if let cached = fastUpstreamRepository(
                 at: repositoryRoot,
                 branch: branch,

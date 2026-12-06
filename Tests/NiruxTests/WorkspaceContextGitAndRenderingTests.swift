@@ -681,22 +681,17 @@ extension WorkspaceContextTests {
         XCTAssertEqual(try observedAsGitSays(worktree).branch, "topic")
     }
 
-    /// GIT_DIR names another repository than the folder's: git reads that
-    /// one, its branch and its push remote.
-    func testTheReaderLeavesGitDirInTheEnvironmentToGit() throws {
-        let root = try makeScratchFolder()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let folder = try makeRepository(root, "folder")
-        let named = try makeRepository(root, "named")
-        try runGit(["checkout", "-q", "-b", "named-branch"], at: named)
-        try runGit(["remote", "add", "origin", "git@github.com:owner/named.git"], at: named)
-        try runGit(["config", "branch.named-branch.remote", "origin"], at: named)
-
-        setenv("GIT_DIR", named.appendingPathComponent(".git").path, 1)
-        defer { unsetenv("GIT_DIR") }
-        let context = try observedAsGitSays(folder)
-        XCTAssertEqual(context.branch, "named-branch")
-        XCTAssertEqual(context.upstreamRepository, GitHubRepository(owner: "owner", name: "named"))
+    /// A variable that moves the repository, its configs or its refs
+    /// leaves the checkout to git.
+    func testTheEnvironmentThatMovesGitLeavesTheCheckoutToGit() {
+        XCTAssertTrue(GitDetect.environmentLeavesGitAlone { _ in false })
+        for name in [
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CEILING_DIRECTORIES",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"
+        ] {
+            XCTAssertFalse(GitDetect.environmentLeavesGitAlone { $0 == name }, name)
+        }
     }
 
     /// A config that includes another file: git reads it, and a change in
