@@ -836,6 +836,14 @@ extension NiruxShellView {
         reuseContext: Bool = false
     ) {
         guard let observation = workspace.beginDiffStatsObservation(at: cwd, for: context) else { return }
+        // The context's "no tracked change" is as old as the context: that
+        // answer isn't a read, so a change since still gets one.
+        if reuseContext, !context.identity.hasTrackedDiff {
+            if workspace.applyDiffStatsObservation(.observed(context: context, stats: nil), observation: observation) {
+                scheduleMetadataRefresh()
+            }
+            return
+        }
         gitRefresh.noteDiffStatsRefresh(workspace)
         PRDetect.diffStatsAsync(
             cwd: cwd,

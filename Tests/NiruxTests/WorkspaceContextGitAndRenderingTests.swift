@@ -955,6 +955,39 @@ extension WorkspaceContextTests {
         XCTAssertEqual(try observedAsGitSays(packed).branch, "heads/same")
     }
 
+    /// A pull request read answers the diff stats from the context when it
+    /// saw no tracked change: that answer is as old as the context, so a
+    /// tracked file changed since still gets its diff read.
+    func testADiffAnsweredFromTheContextLeavesALaterChangeToRead() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(root, "repository")
+        try "new\n".write(to: repository.appendingPathComponent("untracked.txt"), atomically: true, encoding: .utf8)
+        let context = try observedAsGitSays(repository)
+        XCTAssertTrue(context.identity.isDirty)
+        XCTAssertFalse(context.identity.hasTrackedDiff)
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.gitRefresh = GitRefreshCoordinator(
+                clock: { 1_000 }, makeWatcher: { _, _, _ in nil }, startObservation: { _, _, _ in true }, resolveLayout: { _, _ in }
+            )
+            shell.fetchPullRequest = { _, _, _, _, done in done(.failure) }
+            let task = WorkspaceState(id: "task", title: "task", cwd: repository.path)
+            shell.workspaceStore.appendWorkspace(task, activate: false)
+            XCTAssertTrue(task.updateGitContext(context))
+            let tiers: [(workspace: WorkspaceState, tier: GitRefreshTier)] = [(task, .background)]
+            shell.gitRefresh.tick(tiers)
+
+            try "edited\n".write(to: repository.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+            shell.gitRefresh.noteChange(.worktree, for: task)
+            shell.refreshPRInfo(for: [task])
+            // The next context read sees the change, in a context equal to the last.
+            XCTAssertFalse(task.updateGitContext(try observedAsGitSays(repository)))
+            shell.refreshDiffStats(for: shell.gitRefresh.diffStatsDue(tiers))
+            XCTAssertTrue(waitUntil("the diff of the change") { task.diffStats?.contains("1 file changed") == true })
+        }
+    }
+
     /// The temporary folder is reached through a link (/var), as a
     /// symlinked project folder is.
     private func makeScratchFolder() throws -> URL {

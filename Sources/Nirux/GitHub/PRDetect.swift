@@ -255,10 +255,6 @@ enum PRDetect {
         knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (DiffStatsResult) -> Void
     ) {
-        if let knownContext, !knownContext.identity.hasTrackedDiff {
-            DispatchQueue.main.async { completion(.observed(context: knownContext, stats: nil)) }
-            return
-        }
         let key = DiffStatsCoalesceKey(cwd: cwd, startFolder: startFolder, knownContext: knownContext)
         let shouldLaunch = inFlightDiffStats.withLock { map -> Bool in
             if map[key] != nil {
