@@ -636,3 +636,209 @@ extension WorkspaceContextTests {
         XCTAssertEqual(height(workspace), height(makeWorkspaceInfo()))
     }
 }
+
+// MARK: - The repository reader against git
+
+extension WorkspaceContextTests {
+    /// In a linked worktree (a `.git` file) the reader finds the branch,
+    /// the push remote and the changes git does, from a subfolder too.
+    func testTheReaderAnswersAsGitInALinkedWorktree() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let main = try makeRepository(root, "main")
+        try runGit(["remote", "add", "origin", "git@github.com:owner/repo.git"], at: main)
+        try runGit(["remote", "add", "fork", "https://github.com/developer/repo.git"], at: main)
+        let worktree = root.appendingPathComponent("task", isDirectory: true)
+        try runGit(["worktree", "add", "-q", "-b", "feature/task", worktree.path], at: main)
+        try runGit(["config", "branch.feature/task.remote", "origin"], at: main)
+        try runGit(["config", "branch.feature/task.pushRemote", "fork"], at: main)
+
+        let clean = try observedAsGitSays(worktree)
+        XCTAssertEqual(clean.branch, "feature/task")
+        XCTAssertEqual(clean.upstreamRepository, GitHubRepository(owner: "developer", name: "repo"))
+        XCTAssertFalse(clean.identity.isDirty)
+
+        try "new\n".write(to: worktree.appendingPathComponent("untracked.txt"), atomically: true, encoding: .utf8)
+        let folder = worktree.appendingPathComponent("folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dirty = try observedAsGitSays(folder)
+        XCTAssertTrue(dirty.identity.isDirty)
+        XCTAssertEqual(dirty.identity.repositoryRoot, clean.identity.repositoryRoot)
+    }
+
+    /// A bare repository has no work tree, and a worktree of one reads its
+    /// branch from it: the reader leaves both to git.
+    func testTheReaderLeavesABareRepositoryToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let main = try makeRepository(root, "main")
+        let bare = root.appendingPathComponent("bare.git", isDirectory: true)
+        try runGit(["clone", "-q", "--bare", main.path, bare.path], at: root)
+        XCTAssertEqual(GitDetect.observe(at: bare.path), gitAlone(bare))
+
+        let worktree = root.appendingPathComponent("topic", isDirectory: true)
+        try runGit(["worktree", "add", "-q", "-b", "topic", worktree.path], at: bare)
+        XCTAssertEqual(try observedAsGitSays(worktree).branch, "topic")
+    }
+
+    /// GIT_DIR names another repository than the folder's: git reads that
+    /// one, its branch and its push remote.
+    func testTheReaderLeavesGitDirInTheEnvironmentToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try makeRepository(root, "folder")
+        let named = try makeRepository(root, "named")
+        try runGit(["checkout", "-q", "-b", "named-branch"], at: named)
+        try runGit(["remote", "add", "origin", "git@github.com:owner/named.git"], at: named)
+        try runGit(["config", "branch.named-branch.remote", "origin"], at: named)
+
+        setenv("GIT_DIR", named.appendingPathComponent(".git").path, 1)
+        defer { unsetenv("GIT_DIR") }
+        let context = try observedAsGitSays(folder)
+        XCTAssertEqual(context.branch, "named-branch")
+        XCTAssertEqual(context.upstreamRepository, GitHubRepository(owner: "owner", name: "named"))
+    }
+
+    /// A config that includes another file: git reads it, and a change in
+    /// the included file alone is seen too.
+    func testTheReaderLeavesAnIncludeToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try makeRepository(root, "repository")
+        let branch = try observedAsGitSays(repository).branch
+        try runGit(["remote", "add", "origin", "https://example.test/owner/plain.git"], at: repository)
+        try runGit(["config", "branch.\(branch).remote", "origin"], at: repository)
+        let included = repository.appendingPathComponent(".git/included.config")
+        try "[remote \"origin\"]\n\tpushurl = git@github.com:owner/included.git\n".write(to: included, atomically: true, encoding: .utf8)
+        try runGit(["config", "include.path", "included.config"], at: repository)
+        XCTAssertEqual(try observedAsGitSays(repository).upstreamRepository, GitHubRepository(owner: "owner", name: "included"))
+
+        try "[remote \"origin\"]\n\tpushurl = git@github.com:owner/changed-include.git\n".write(to: included, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try observedAsGitSays(repository).upstreamRepository, GitHubRepository(owner: "owner", name: "changed-include"))
+    }
+
+    /// What the reader doesn't read itself goes to git: a rewritten URL, a
+    /// value continued on the next line, a branch named like a tag, a
+    /// worktree's own config. What it reads (a push default, a push URL, a
+    /// detached or unborn HEAD) says what git says.
+    func testTheReaderLeavesUnusualRepositoriesToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let rewritten = try makeRepository(root, "rewritten")
+        try runGit(["config", "url.https://github.com/.insteadOf", "gh:"], at: rewritten)
+        try pushes(rewritten, to: "gh:owner/rewritten")
+        XCTAssertEqual(try observedAsGitSays(rewritten).upstreamRepository, GitHubRepository(owner: "owner", name: "rewritten"))
+
+        let continued = try makeRepository(root, "continued")
+        try pushes(continued, to: "https://example.test/none.git")
+        let config = try FileHandle(forWritingTo: continued.appendingPathComponent(".git/config"))
+        try config.seekToEnd()
+        try config.write(contentsOf: Data("[remote \"origin\"]\n\tpushurl = git@github.com:owner/\\\ncontinued.git\n".utf8))
+        try config.close()
+        XCTAssertEqual(try observedAsGitSays(continued).upstreamRepository, GitHubRepository(owner: "owner", name: "continued"))
+
+        let tagged = try makeRepository(root, "tagged")
+        try runGit(["tag", "same"], at: tagged)
+        try runGit(["checkout", "-q", "-b", "same"], at: tagged)
+        try pushes(tagged, to: "git@github.com:owner/tagged.git")
+        XCTAssertEqual(try observedAsGitSays(tagged).branch, "heads/same", "git's short name beside a tag of the same name")
+
+        let shared = try makeRepository(root, "shared")
+        try runGit(["remote", "add", "origin", "git@github.com:owner/shared.git"], at: shared)
+        try runGit(["remote", "add", "own", "git@github.com:owner/own.git"], at: shared)
+        let own = root.appendingPathComponent("own", isDirectory: true)
+        try runGit(["worktree", "add", "-q", "-b", "own-branch", own.path], at: shared)
+        try runGit(["config", "extensions.worktreeConfig", "true"], at: shared)
+        try runGit(["config", "--worktree", "branch.own-branch.pushRemote", "own"], at: own)
+        try runGit(["config", "branch.own-branch.remote", "origin"], at: shared)
+        XCTAssertEqual(try observedAsGitSays(own).upstreamRepository, GitHubRepository(owner: "owner", name: "own"))
+
+        let plain = try makeRepository(root, "plain")
+        try runGit(["remote", "add", "origin", "git@github.com:owner/origin.git"], at: plain)
+        try runGit(["remote", "add", "fork", "git@github.com:owner/fork.git"], at: plain)
+        try runGit(["config", "remote.fork.pushurl", "git@github.com:owner/fork-push.git"], at: plain)
+        try runGit(["config", "remote.pushDefault", "fork"], at: plain)
+        let branch = try observedAsGitSays(plain).branch
+        try runGit(["config", "branch.\(branch).remote", "origin"], at: plain)
+        XCTAssertEqual(try observedAsGitSays(plain).upstreamRepository, GitHubRepository(owner: "owner", name: "fork-push"))
+        try runGit(["checkout", "-q", "--detach"], at: plain)
+        XCTAssertEqual(try observedAsGitSays(plain).branch, "HEAD")
+
+        let unborn = root.appendingPathComponent("unborn", isDirectory: true)
+        try FileManager.default.createDirectory(at: unborn, withIntermediateDirectories: true)
+        try runGit(["init", "-q"], at: unborn)
+        XCTAssertNil(try observedAsGitSays(unborn).identity.head)
+    }
+
+    /// git shortens a branch to `heads/<name>` beside a ref of the same
+    /// name wherever that ref is kept: packed, or in a reftable. A section
+    /// spelled the old way (`[branch.name]`) is git's to read too.
+    func testTheReaderLeavesPackedAndReftableNamesAndOldSectionsToGit() throws {
+        let root = try makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let packed = try makeRepository(root, "packed")
+        try runGit(["tag", "same"], at: packed)
+        try runGit(["pack-refs", "--all"], at: packed)
+        try runGit(["checkout", "-q", "-b", "same"], at: packed)
+        XCTAssertEqual(try observedAsGitSays(packed).branch, "heads/same")
+
+        let reftable = root.appendingPathComponent("reftable", isDirectory: true)
+        try FileManager.default.createDirectory(at: reftable, withIntermediateDirectories: true)
+        try runGit(["init", "-q", "--ref-format=reftable"], at: reftable)
+        try runGit(["-c", "user.name=Nirux Tests", "-c", "user.email=nirux@example.test", "commit", "-q", "--allow-empty", "-m", "initial"], at: reftable)
+        try runGit(["tag", "same"], at: reftable)
+        try runGit(["checkout", "-q", "-b", "same"], at: reftable)
+        XCTAssertEqual(try observedAsGitSays(reftable).branch, "heads/same")
+
+        let old = try makeRepository(root, "old")
+        try runGit(["remote", "add", "origin", "git@github.com:owner/origin.git"], at: old)
+        try runGit(["remote", "add", "fork", "git@github.com:owner/fork.git"], at: old)
+        let branch = try observedAsGitSays(old).branch
+        let config = try FileHandle(forWritingTo: old.appendingPathComponent(".git/config"))
+        try config.seekToEnd()
+        try config.write(contentsOf: Data("[branch.\(branch)]\n\tremote = origin\n\tpushRemote = fork\n".utf8))
+        try config.close()
+        XCTAssertEqual(try observedAsGitSays(old).upstreamRepository, GitHubRepository(owner: "owner", name: "fork"))
+    }
+
+    /// The temporary folder is reached through a link (/var), as a
+    /// symlinked project folder is.
+    private func makeScratchFolder() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private func makeRepository(_ root: URL, _ name: String) throws -> URL {
+        let directory = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try initializeGitRepository(at: directory)
+        return directory
+    }
+
+    /// The current branch pushes to `url`, through origin.
+    private func pushes(_ repository: URL, to url: String) throws {
+        try runGit(["remote", "add", "origin", url], at: repository)
+        let branch = try observedAsGitSays(repository).branch
+        try runGit(["config", "branch.\(branch).remote", "origin"], at: repository)
+    }
+
+    /// git's answer alone: any git but /usr/bin/git leaves the reader out.
+    private func gitAlone(_ directory: URL) -> GitContextDetectionResult {
+        GitDetect.observe(at: directory.path, gitPath: "/usr/bin/../bin/git")
+    }
+
+    /// The reader's answer, which must be git's, its resolved root too.
+    private func observedAsGitSays(_ directory: URL, file: StaticString = #filePath, line: UInt = #line) throws -> GitContext {
+        let read = GitDetect.observe(at: directory.path)
+        let byGit = gitAlone(directory)
+        XCTAssertEqual(read, byGit, file: file, line: line)
+        guard case .observed(let context) = read, case .observed(let gitContext) = byGit else {
+            throw XCTSkip("not observed: \(read)")
+        }
+        XCTAssertEqual(context.identity.resolvedRepositoryRoot, gitContext.identity.resolvedRepositoryRoot, file: file, line: line)
+        return context
+    }
+}
