@@ -66,6 +66,7 @@ extension NiruxShellView {
         stuckWatchTimer = Timer.scheduledTimer(withTimeInterval: Self.stuckWatchInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshStuckAgents() }
         }
+        stuckWatchTimer?.tolerance = 3
     }
 
     func stopStuckWatch() {

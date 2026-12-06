@@ -12,6 +12,10 @@ struct FileStamp: Equatable, Sendable {
     init?(_ url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
+    init(_ info: stat) {
         device = Int64(info.st_dev)
         inode = UInt64(info.st_ino)
         size = Int64(info.st_size)

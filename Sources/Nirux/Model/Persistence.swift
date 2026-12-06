@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Saves/restores workspace layout to ~/Library/Application Support/nirux/state.json
@@ -18,23 +19,34 @@ enum Persistence {
     /// into place; crash leftovers are swept once a day.
     static let stagingPrefix = "state.tmp-"
 
+    private static func ensureDirectoryExists(_ dir: URL, logErrors: Bool) {
+        var info = stat()
+        if stat(dir.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR {
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch where logErrors {
+            NSLog("[Nirux Persistence] Failed to create state dir: %@", error.localizedDescription)
+        } catch {}
+    }
+
+    private static let defaultStateDir: URL = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        .appendingPathComponent("nirux")
+
     private static var stateURL: URL {
         // Development builds need NIRUX_STATE_DIR: on the real state they
         // would restore AND re-save the installed app's file, duplicating
         // live agent sessions, so RealStateGuard stops them without it.
         // (HOME is not respected by Application Support resolution — this is.)
-        if let override = stateDirectoryOverride(in: ProcessInfo.processInfo.environment) {
-            let dir = URL(fileURLWithPath: override, isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let raw = getenv("NIRUX_STATE_DIR"), raw[0] != 0 {
+            let dir = URL(fileURLWithPath: String(cString: raw), isDirectory: true)
+            ensureDirectoryExists(dir, logErrors: false)
             return dir.appendingPathComponent("state.json")
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("nirux")
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        } catch {
-            NSLog("[Nirux Persistence] Failed to create state dir: %@", error.localizedDescription)
-        }
+        let dir = defaultStateDir
+        ensureDirectoryExists(dir, logErrors: true)
         return dir.appendingPathComponent("state.json")
     }
 
@@ -121,7 +133,13 @@ enum Persistence {
             // Stable key order keeps unchanged state byte-identical.
             encoder.outputFormatting = .sortedKeys
             let data = try encoder.encode(state)
-            let existing = try? Data(contentsOf: url)
+            let stampBefore = regularReadableStamp(url)
+            let existing: Data?
+            if let stampBefore, let cached = loadCache.lookup(path: url.path, stamp: stampBefore) {
+                existing = cached.contents
+            } else {
+                existing = try? Data(contentsOf: url)
+            }
             if existing != data {
                 guard keepCurrentState(at: url, contents: existing, now: now) else { return false }
                 if existing == nil, FileManager.default.fileExists(atPath: url.path) {
@@ -129,8 +147,11 @@ enum Persistence {
                 } else {
                     try data.write(to: url, options: .atomic)
                 }
-                // A state recovered for bytes that may come back is stale now.
-                loadCache.clear()
+                if let newStamp = regularReadableStamp(url) {
+                    loadCache.store(.init(path: url.path, stamp: newStamp, contents: data, state: state, decodedFromContents: true))
+                } else {
+                    loadCache.clear()
+                }
                 // Only after a successful write, so failing retries (disk
                 // full) can't cycle the history out.
                 pushBackup(data, in: dir)
@@ -222,10 +243,23 @@ enum Persistence {
         return true
     }
 
+    private static func regularReadableStamp(_ url: URL) -> FileStamp? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              access(url.path, R_OK) == 0
+        else { return nil }
+        return FileStamp(info)
+    }
+
     /// `now` decides which daily snapshots are dated in the future.
     static func load(now: Date = Date()) -> PersistedState? {
         let url = stateURL
         let dir = url.deletingLastPathComponent()
+        let stamp = regularReadableStamp(url)
+        if let stamp, let cached = loadCache.lookup(path: url.path, stamp: stamp), cached.decodedFromContents {
+            return cached.state
+        }
         let contents: Data
         do {
             contents = try Data(contentsOf: url)
@@ -238,7 +272,7 @@ enum Persistence {
         if let cached = loadCache.lookup(path: url.path, contents: contents) { return cached.state }
         let decoded = decode(contents, name: url.lastPathComponent)
         let state = decoded ?? recoverFromCopies(in: dir, now: now)
-        loadCache.store(.init(path: url.path, contents: contents, state: state, decodedFromContents: decoded != nil))
+        loadCache.store(.init(path: url.path, stamp: stamp, contents: contents, state: state, decodedFromContents: decoded != nil))
         return state
     }
 

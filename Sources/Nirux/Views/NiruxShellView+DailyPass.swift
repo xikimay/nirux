@@ -219,6 +219,7 @@ extension NiruxShellView {
                 self?.checkAgentWakes()
             }
         }
+        dailyPassTimer?.tolerance = 5
         let system = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
         let wakes: [(NotificationCenter, Notification.Name)] = [

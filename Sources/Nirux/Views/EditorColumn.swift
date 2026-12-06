@@ -1301,6 +1301,7 @@ final class EditorColumn: NSView, WKNavigationDelegate, WKScriptMessageHandler, 
                 self?.checkDisk()
             }
         }
+        fileWatchTimer?.tolerance = 0.25
     }
 
     /// Pause the 1.5s disk-watch timer. Called when the app resigns active so

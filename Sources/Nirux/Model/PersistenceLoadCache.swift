@@ -6,6 +6,7 @@ import Foundation
 final class PersistenceLoadCache: @unchecked Sendable {
     struct Entry {
         let path: String
+        let stamp: FileStamp?
         let contents: Data
         let state: PersistedState?
         /// False when `state` came from a recovery copy, not from `contents`.
@@ -14,6 +15,13 @@ final class PersistenceLoadCache: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entry: Entry?
+
+    func lookup(path: String, stamp: FileStamp) -> Entry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry, entry.path == path, entry.stamp == stamp else { return nil }
+        return entry
+    }
 
     func lookup(path: String, contents: Data) -> Entry? {
         lock.lock()

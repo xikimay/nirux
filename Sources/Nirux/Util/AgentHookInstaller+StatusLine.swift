@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import os
 
 // MARK: - Claude Code status line (usage limits indicator)
 
@@ -37,7 +39,41 @@ extension AgentHookInstaller {
     /// Up to the path's opening quote.
     private static let statusLineCommandPrefix = #"if [ -n "$NIRUX_AGENT_UUID" ] && [ -x '"#
 
+    private struct StatusLineCacheEntry: Sendable {
+        let stamp: FileStamp?
+        let readable: Bool
+        let state: ClaudeStatusLineState
+    }
+
+    private static let statusLineCache = OSAllocatedUnfairLock(initialState: [String: StatusLineCacheEntry]())
+
     static func claudeStatusLineState(home: URL = URL(fileURLWithPath: NSHomeDirectory())) -> ClaudeStatusLineState {
+        let path = home.appendingPathComponent(".claude/settings.json").path
+        var info = stat()
+        let exists = lstat(path, &info) == 0
+        if !exists || (info.st_mode & S_IFMT) == S_IFREG {
+            let stamp = exists ? FileStamp(info) : nil
+            let readable = exists && access(path, R_OK) == 0
+            if let cached = statusLineCache.withLock({ $0[path] }),
+               cached.stamp == stamp, cached.readable == readable {
+                return cached.state
+            }
+            let state: ClaudeStatusLineState
+            if !exists {
+                state = .none
+            } else {
+                switch readClaudeSettings(home: home) {
+                case .unreadable: state = .unreadable
+                case .missing: state = .none
+                case .parsed(let root, _): state = statusLineState(of: root["statusLine"])
+                }
+            }
+            statusLineCache.withLock { cache in
+                if cache.count >= 16 { cache.removeAll(keepingCapacity: true) }
+                cache[path] = StatusLineCacheEntry(stamp: stamp, readable: readable, state: state)
+            }
+            return state
+        }
         switch readClaudeSettings(home: home) {
         case .unreadable: return .unreadable
         case .missing: return .none

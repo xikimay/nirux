@@ -47,6 +47,7 @@ final class ProjectStore {
     /// `state.json` carry the marker.
     private(set) var isFileCurrent = false
     private var hasLoaded = false
+    private var lastSynced: (stamp: FileStamp, profiles: [WorkspaceProfile], deletedIDs: Set<String>)?
     /// Spaces only the backup had, left out because the mirror dropped them:
     /// their briefs mustn't bring them back (see `orphanedBriefSpaces`).
     private var droppedSinceBackup: Set<String> = []
@@ -138,6 +139,14 @@ final class ProjectStore {
             isFileCurrent = false
             return false
         }
+        let diskStamp = FileStamp(fileURL)
+        if let diskStamp, let lastSynced,
+           lastSynced.stamp == diskStamp,
+           lastSynced.profiles == profiles,
+           lastSynced.deletedIDs == deletedIDs {
+            isFileCurrent = true
+            return true
+        }
         // Compare with the disk, not with this process's last write: another
         // Nirux (a second copy, a debug build without NIRUX_STATE_DIR) may
         // have written since. Keep the deletions it recorded.
@@ -172,6 +181,7 @@ final class ProjectStore {
             return false
         }
         if data == current {
+            if let diskStamp { lastSynced = (diskStamp, profiles, deletedIDs) }
             isFileCurrent = true
             return true
         }
@@ -186,6 +196,9 @@ final class ProjectStore {
             )
             try data.write(to: fileURL, options: .atomic)
             Self.restrictPermissions(fileURL)
+            if let newStamp = FileStamp(fileURL) {
+                lastSynced = (newStamp, profiles, deletedIDs)
+            }
             isFileCurrent = true
         } catch {
             NiruxDebugLog.log("ProjectStore: could not save projects.json: \(error)")
