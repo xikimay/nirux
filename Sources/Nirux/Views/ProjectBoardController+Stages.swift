@@ -109,15 +109,13 @@ extension ProjectBoardController {
     /// The stages last built and what from, which only this file's builders
     /// set.
     final class BuiltStages {
-        fileprivate(set) var last: (key: StagesKey, content: BoardStagesView.Content, targets: StagesTargets)?
+        fileprivate(set) var last: (key: StagesKey, content: BoardStagesView.Content)?
     }
 
     /// The stages and what their clicks act on, built and kept with their
     /// key.
     func stagesContent(_ inputs: StagesInputs, now: Date = Date()) -> (content: BoardStagesView.Content, targets: StagesTargets) {
-        let key = stagesKey(inputs, now: now)
-        if let last = builtStages.last, last.key == key { return (last.content, last.targets) }
-        return build(inputs, now: now, key: key)
+        build(inputs, now: now, key: stagesKey(inputs, now: now))
     }
 
     /// The stages last built, while built from the same key; else built
@@ -132,7 +130,7 @@ extension ProjectBoardController {
     private func build(_ inputs: StagesInputs, now: Date, key: StagesKey) -> (content: BoardStagesView.Content, targets: StagesTargets) {
         var targets = StagesTargets()
         let content = stagesContent(inputs, now: now, targets: &targets)
-        builtStages.last = (key, content, targets)
+        builtStages.last = (key, content)
         return (content, targets)
     }
 
