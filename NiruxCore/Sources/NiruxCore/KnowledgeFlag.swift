@@ -104,17 +104,22 @@ public struct KnowledgeFlag: Codable, Equatable, Sendable {
         case .notARegularFile, .tooLarge, .unreadableBytes: return nil
         }
         let decoder = JSONDecoder()
-        return data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(KnowledgeFlag.self, from: $0) }
+        var flags: [KnowledgeFlag] = []
+        data.forEachLine { line in
+            if let flag = try? decoder.decode(KnowledgeFlag.self, from: line) { flags.append(flag) }
+        }
+        return flags
     }
 
     /// Rewrites the file without the flags past `keptDays`, when it has some.
     public static func trim(in store: KnowledgeStore, now: TimeInterval) {
         store.locked(lockName, attempts: 300) {
             let flags = load(in: store)
-            let kept = flags.filter { now - $0.time < Double(keptDays) * 86_400 }.suffix(maxKept)
+            let cutoff = now - Double(keptDays) * 86_400
+            let kept = flags.filter { $0.time > cutoff }.suffix(maxKept)
             guard kept.count < flags.count else { return }
-            let lines = kept.compactMap { try? JSONEncoder().encode($0) }.map { $0 + Data("\n".utf8) }
-            try? KnowledgeStore.writePrivately(lines.reduce(Data(), +), to: store.folder.appendingPathComponent(fileName))
+            let encoded = Data.encodeJSONLines(kept, capacityHint: kept.count * 280)
+            try? KnowledgeStore.writePrivately(encoded, to: store.folder.appendingPathComponent(fileName))
         }
     }
 
@@ -123,21 +128,54 @@ public struct KnowledgeFlag: Codable, Equatable, Sendable {
 }
 
 extension KnowledgeText {
+    /// A pattern, and the ASCII bytes it can't match without: all of
+    /// `needs`, and one of `oneOf` when it has any. Text without them isn't
+    /// run through the expression.
+    private struct PrivateRule: Sendable {
+        let regex: NSRegularExpression
+        let needs: [UInt8]
+        let oneOf: [UInt8]
+    }
+
+    private static let privateRules: [PrivateRule] = {
+        let defs: [(String, needs: String, oneOf: String)] = [
+            (#"-----BEGIN [A-Z ]*PRIVATE KEY"#, "-B", ""),
+            (#"\bgh[pousr]_[A-Za-z0-9]{20,}"#, "_g", ""),
+            (#"\bgithub_pat_[A-Za-z0-9_]{20,}"#, "_g", ""),
+            (#"\bsk-[A-Za-z0-9_-]{20,}"#, "-s", ""),
+            (#"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, "-x", ""),
+            (#"\bAKIA[0-9A-Z]{16}\b"#, "AK", ""),
+            (#"\bAIza[0-9A-Za-z_-]{30,}"#, "AI", ""),
+            // A value given, quoted or with a digit: not "token = makeToken()".
+            (#"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*(["'][^"'\s]{6,}["']|(?=[A-Za-z_./+-]*\d)[A-Za-z0-9_./+-]{8,}(?![\w(]))"#, "", ":="),
+            (#"\bBearer\s+[A-Za-z0-9._~+/-]{20,}"#, "Br", ""),
+            (#"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#, "J.", ""),
+            // An address: a domain of words, not "icon@2x.png".
+            // (not a git remote, not a noreply address)
+            (#"(?<![\w.%+-])(?!git@)(?![\w.+-]*no-?reply@)[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.(?!(png|jpe?g|gif|svg|pdf|swift|json|md|txt|html?|js|css)\b)[A-Za-z]{2,}\b"#, "@.", ""),
+            // An international number: "+33 6 12 34 56 78", not "+0000 2026-11-27".
+            (#"\+\d{1,3}[ .]?\d(?:[ .]?\d){7,12}\b"#, "+", ""),
+            (#"\b0[1-9](?:[ .]\d{2}){4}\b"#, "0", ""),
+        ]
+        return defs.compactMap { pattern, needs, oneOf in
+            (try? NSRegularExpression(pattern: pattern)).map { PrivateRule(regex: $0, needs: Array(needs.utf8), oneOf: Array(oneOf.utf8)) }
+        }
+    }()
+
     /// A secret (a key, a token, a private key block, "password = …") or
     /// personal details (an email address, a phone number).
     public static func looksPrivate(_ text: String) -> Bool {
-        let patterns = [
-            #"-----BEGIN [A-Z ]*PRIVATE KEY"#, #"\bgh[pousr]_[A-Za-z0-9]{20,}"#, #"\bgithub_pat_[A-Za-z0-9_]{20,}"#,
-            #"\bsk-[A-Za-z0-9_-]{20,}"#, #"\bxox[abprs]-[A-Za-z0-9-]{10,}"#, #"\bAKIA[0-9A-Z]{16}\b"#, #"\bAIza[0-9A-Za-z_-]{30,}"#,
-            // A value given, quoted or with a digit: not "token = makeToken()".
-            #"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*(["'][^"'\s]{6,}["']|(?=[A-Za-z_./+-]*\d)[A-Za-z0-9_./+-]{8,}(?![\w(]))"#,
-            #"\bBearer\s+[A-Za-z0-9._~+/-]{20,}"#, #"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"#,
-            // An address: a domain of words, not "icon@2x.png".
-            // (not a git remote, not a noreply address)
-            #"(?<![\w.%+-])(?!git@)(?![\w.+-]*no-?reply@)[A-Za-z0-9._%+-]+@[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)*\.(?!(png|jpe?g|gif|svg|pdf|swift|json|md|txt|html?|js|css)\b)[A-Za-z]{2,}\b"#,
-            // An international number: "+33 6 12 34 56 78", not "+0000 2026-11-27".
-            #"\+\d{1,3}[ .]?\d(?:[ .]?\d){7,12}\b"#, #"\b0[1-9](?:[ .]\d{2}){4}\b"#
-        ]
-        return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+        var present: (low: UInt64, high: UInt64) = (0, 0)
+        for byte in text.utf8 where byte < 128 {
+            if byte < 64 { present.low |= 1 &<< byte } else { present.high |= 1 &<< (byte - 64) }
+        }
+        func has(_ byte: UInt8) -> Bool {
+            byte < 64 ? present.low & (1 &<< byte) != 0 : present.high & (1 &<< (byte - 64)) != 0
+        }
+        let range = NSRange(location: 0, length: text.utf16.count)
+        return privateRules.contains { rule in
+            rule.needs.allSatisfy(has) && (rule.oneOf.isEmpty || rule.oneOf.contains(where: has))
+                && rule.regex.firstMatch(in: text, range: range) != nil
+        }
     }
 }

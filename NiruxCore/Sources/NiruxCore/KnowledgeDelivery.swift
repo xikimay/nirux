@@ -137,13 +137,149 @@ public enum KnowledgePath {
     /// A pattern without wildcards names a file, or a folder and what it
     /// holds; `*` and `?` stay within a name, `**` spans folders.
     public static func matches(_ pattern: String, _ path: String) -> Bool {
-        let pattern = pattern.hasPrefix("./") ? String(pattern.dropFirst(2)) : pattern
-        guard pattern.contains(where: { "*?".contains($0) }) else {
-            let folder = pattern.hasSuffix("/") ? String(pattern.dropLast()) : pattern
-            return path == folder || path.hasPrefix(folder + "/")
+        var pat = pattern
+        var pth = path
+        return pat.withUTF8 { pBuf in
+            pth.withUTF8 { sBuf in
+                let pStart = (pBuf.count >= 2 && pBuf[0] == 0x2E && pBuf[1] == 0x2F) ? 2 : 0
+                let pSlice = UnsafeBufferPointer(rebasing: pBuf[pStart...])
+                var hasWildcard = false
+                var isASCII = true
+                for b in pSlice {
+                    if b == 0x2A || b == 0x3F { hasWildcard = true }
+                    if b >= 0x80 { isASCII = false }
+                }
+                if isASCII {
+                    for b in sBuf where b >= 0x80 { isASCII = false; break }
+                }
+                if !hasWildcard {
+                    // Bytes compare as strings do only in ASCII: Swift takes
+                    // a composed "é" and "e" with its accent apart as equal.
+                    guard isASCII else {
+                        let stripped = pStart == 2 ? String(pattern.dropFirst(2)) : pattern
+                        let folder = stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
+                        return path == folder || path.hasPrefix(folder + "/")
+                    }
+                    let fLen = (pSlice.count > 0 && pSlice[pSlice.count - 1] == 0x2F) ? pSlice.count - 1 : pSlice.count
+                    if sBuf.count == fLen {
+                        return fLen == 0 || memcmp(sBuf.baseAddress!, pSlice.baseAddress!, fLen) == 0
+                    }
+                    if sBuf.count > fLen && sBuf[fLen] == 0x2F {
+                        return fLen == 0 || memcmp(sBuf.baseAddress!, pSlice.baseAddress!, fLen) == 0
+                    }
+                    return false
+                }
+                if isASCII, let matched = matchASCII(pattern: pSlice, path: sBuf) {
+                    return matched
+                }
+                let stripped = pStart == 2 ? String(pattern.dropFirst(2)) : pattern
+                guard let regex = try? NSRegularExpression(pattern: "^" + expression(stripped) + "$") else { return false }
+                return regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
+            }
         }
-        guard let regex = try? NSRegularExpression(pattern: "^" + expression(pattern) + "$") else { return false }
-        return regex.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
+    }
+
+    private enum Token {
+        case byte(UInt8)
+        case qmark       // [^/]
+        case star        // [^/]*
+        case any         // .*
+        case dirAny      // (?:.*/)?
+        case dirAnyLoop  // internal state after entering dirAny
+    }
+
+    /// Strict O(N) bitmask NFA for ASCII glob patterns up to 127 states; nil if longer.
+    private static func matchASCII(pattern: UnsafeBufferPointer<UInt8>, path: UnsafeBufferPointer<UInt8>) -> Bool? {
+        var states: [Token] = []
+        states.reserveCapacity(pattern.count + 2)
+        var i = 0
+        while i < pattern.count {
+            let b = pattern[i]
+            if b == 0x2A {
+                if i + 1 < pattern.count && pattern[i + 1] == 0x2A {
+                    i += 2
+                    if i < pattern.count && pattern[i] == 0x2F {
+                        i += 1
+                        states.append(.dirAny)
+                        states.append(.dirAnyLoop)
+                    } else {
+                        states.append(.any)
+                    }
+                } else {
+                    i += 1
+                    states.append(.star)
+                }
+            } else if b == 0x3F {
+                i += 1
+                states.append(.qmark)
+            } else {
+                i += 1
+                states.append(.byte(b))
+            }
+        }
+        if pattern.count > 0 && pattern[pattern.count - 1] == 0x2F {
+            states.append(.any)
+        }
+        let accept = states.count
+        guard accept < 128 else { return nil }
+
+        @inline(__always) func bit(_ idx: Int) -> (UInt64, UInt64) {
+            idx < 64 ? (1 &<< idx, 0) : (0, 1 &<< (idx - 64))
+        }
+        @inline(__always) func test(_ mask: (UInt64, UInt64), _ idx: Int) -> Bool {
+            idx < 64 ? (mask.0 & (1 &<< idx)) != 0 : (mask.1 & (1 &<< (idx - 64))) != 0
+        }
+        @inline(__always) func add(_ mask: inout (UInt64, UInt64), _ idx: Int) {
+            let b = bit(idx); mask.0 |= b.0; mask.1 |= b.1
+        }
+        func close(_ seed: (UInt64, UInt64)) -> (UInt64, UInt64) {
+            var cur = seed
+            var idx = 0
+            while idx < accept {
+                if test(cur, idx) {
+                    switch states[idx] {
+                    case .star, .any:
+                        add(&cur, idx + 1)
+                    case .dirAny:
+                        add(&cur, idx + 1) // dirAnyLoop
+                        add(&cur, idx + 2) // empty prefix
+                    default:
+                        break
+                    }
+                }
+                idx += 1
+            }
+            return cur
+        }
+
+        var current = close((1, 0))
+        for ch in path {
+            var next: (UInt64, UInt64) = (0, 0)
+            var idx = 0
+            while idx < accept {
+                if test(current, idx) {
+                    switch states[idx] {
+                    case .byte(let target):
+                        if ch == target { add(&next, idx + 1) }
+                    case .qmark:
+                        if ch != 0x2F { add(&next, idx + 1) }
+                    case .star:
+                        if ch != 0x2F { add(&next, idx) }
+                    case .any:
+                        add(&next, idx)
+                    case .dirAny:
+                        break
+                    case .dirAnyLoop:
+                        add(&next, idx)
+                        if ch == 0x2F { add(&next, idx + 1) }
+                    }
+                }
+                idx += 1
+            }
+            if next.0 == 0 && next.1 == 0 { return false }
+            current = close(next)
+        }
+        return test(current, accept)
     }
 
     private static func expression(_ pattern: String) -> String {

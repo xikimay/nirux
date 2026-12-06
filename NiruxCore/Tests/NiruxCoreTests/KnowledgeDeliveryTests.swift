@@ -20,6 +20,9 @@ struct KnowledgeDeliveryTests {
         #expect(KnowledgePath.matches("Sources/Nirux/Views", "Sources/Nirux/Views/Deep/Glass.swift"))
         #expect(KnowledgePath.matches("Sources/Nirux/Views/", "Sources/Nirux/Views/Glass.swift"))
         #expect(!KnowledgePath.matches("Sources/Nirux/Views", "Sources/Nirux/ViewsOld/Glass.swift"))
+        // A name typed with "é" names the folder whose "e" carries its accent apart.
+        #expect(KnowledgePath.matches("Café", "Cafe\u{301}"))
+        #expect(KnowledgePath.matches("Café/", "Cafe\u{301}/Menu.swift"))
         #expect(KnowledgePath.matches("Sources/**/Glass*.swift", "Sources/Nirux/Views/GlassView.swift"))
         #expect(KnowledgePath.matches("Sources/**/Glass*.swift", "Sources/GlassView.swift"))
         #expect(!KnowledgePath.matches("Sources/*.swift", "Sources/Nirux/A.swift"))

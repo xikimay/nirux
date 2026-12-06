@@ -66,7 +66,11 @@ extension Proof {
             case nil: return .unknown("Couldn’t read the history for commit \(sha.prefix(7)).")
             }
         case .file(let path):
-            return reading(path) { _ in .holds }
+            switch source.file(path) {
+            case .missing: return .fails("\(path) is gone from \(base).")
+            case .unknown(let why): return .unknown(why)
+            case .data: return .holds
+            }
         case .text(let path, let text):
             let words = KnowledgeText.normalized(text)
             return reading(path) { $0.contains(words) ? .holds : .fails("\(path) no longer says “\(Proof.clipped(text, 60))”.") }
@@ -176,19 +180,30 @@ public enum KnowledgeText {
     /// function `name` (`func`, `def`, `fn`, `function`).
     public static func declares(_ content: String, function name: String) -> Bool {
         let pattern = #"\b(func|def|fn|function)\s+"# + NSRegularExpression.escapedPattern(for: name) + #"\s*\("#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let commentPrefixes = ["//", "/*", "*", "#", "--"]
         return content.split(whereSeparator: \.isNewline).contains { line in
             let code = line.drop(while: \.isWhitespace)
-            return !["//", "/*", "*", "#", "--"].contains(where: code.hasPrefix)
-                && code.range(of: pattern, options: .regularExpression) != nil
+            guard !commentPrefixes.contains(where: code.hasPrefix) else { return false }
+            let range = NSRange(code.startIndex..<code.endIndex, in: content)
+            return regex.firstMatch(in: content, range: range) != nil
         }
     }
+
+    private static let htmlStripRegexes: [NSRegularExpression] = [
+        #"(?is)<script\b.*?</script>"#,
+        #"(?is)<style\b.*?</style>"#,
+        #"(?s)<!--.*?-->"#,
+        #"(?s)<[^>]*>"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
 
     /// A page's words: without its scripts, styles and tags, its common
     /// entities read.
     public static func pageText(_ html: String) -> String {
         var text = html
-        for pattern in [#"(?is)<script\b.*?</script>"#, #"(?is)<style\b.*?</style>"#, #"(?s)<!--.*?-->"#, #"(?s)<[^>]*>"#] {
-            text = text.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+        for regex in htmlStripRegexes {
+            let range = NSRange(location: 0, length: text.utf16.count)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
         }
         // `&amp;` last: `&amp;lt;` means the text "&lt;".
         let entities = [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&rsquo;", "'"), ("&lsquo;", "'"),

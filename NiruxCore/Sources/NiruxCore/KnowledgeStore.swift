@@ -88,10 +88,11 @@ public struct KnowledgeStore: Sendable {
     private func readBricks() -> [String: KnowledgeBrick] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: bricksFolder.path) else { return [:] }
         var bricks: [String: KnowledgeBrick] = [:]
+        let decoder = JSONDecoder()
         for name in names.sorted().prefix(Self.maxBrickFiles) where name.hasSuffix(".json") {
             let id = String(name.dropLast(5))
             guard let data = RegularFileRead.read(bricksFolder.appendingPathComponent(name), maxBytes: Self.maxBrickBytes).contents,
-                  let brick = try? JSONDecoder().decode(KnowledgeBrick.self, from: data),
+                  let brick = try? decoder.decode(KnowledgeBrick.self, from: data),
                   brick.id == id, brick.validatedAt != nil
             else { continue }
             bricks[id] = brick
