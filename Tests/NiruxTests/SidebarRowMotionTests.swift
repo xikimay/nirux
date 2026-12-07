@@ -551,6 +551,27 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertEqual(drawn(sidebar), drawn(fresh))
     }
 
+    /// A build that takes back no card leaves the views as it added them, as
+    /// a build drawing every card does: the plan's field it shows stays
+    /// among the rows, where it came in.
+    func testABuildThatTakesBackNoCardLeavesItsOrder() throws {
+        let clock = Clock()
+        let sidebar = sidebar([row([column()], id: "a"), row([column()], id: "b", index: 1)], clock: clock)
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView?.addSubview(sidebar)
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
+        sidebar.plan = plan
+        // Its row opening, no card is taken back.
+        sidebar.noteBirth(workspaceID: "b")
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        let order = sidebar.contentDocumentView.subviews
+        let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))
+        let field = try XCTUnwrap(order.firstIndex { $0 === sidebar.planField })
+        XCTAssertTrue(order[..<field].contains { built.contains(ObjectIdentifier($0)) }, "what was built before it stays before it")
+        XCTAssertEqual(order.filter { built.contains(ObjectIdentifier($0)) }.map(ObjectIdentifier.init), sidebar.expandedViews.map(ObjectIdentifier.init))
+    }
+
     /// The plan's field keeps the keyboard while a rebuild puts the cards
     /// taken back in the built order around it, and reads before the rows,
     /// as a rebuild that draws every card leaves it.
@@ -562,6 +583,8 @@ final class SidebarRowMotionTests: XCTestCase {
         var plan = Plan()
         try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
         sidebar.plan = plan
+        // Its cards built with the plan: the build that shows the field takes them back.
+        sidebar.rebuildContent()
         @MainActor func fieldReadsFirst() throws -> Bool {
             let order = sidebar.contentDocumentView.subviews
             let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))

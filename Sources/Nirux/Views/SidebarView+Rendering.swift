@@ -67,6 +67,7 @@ extension SidebarView {
             if case .workspace(let info) = row { info } else { nil }
         }
         dropCardsNotTakenBack(by: leadInfos + residentInfos + plannedInfos + listedInactiveInfos, width: listWidth)
+        let offered = reusableCards.count
         let onboardingCard = preparedOnboardingCard()
 
         let docHeight = max(bounds.height, contentH)
@@ -112,8 +113,11 @@ extension SidebarView {
         }
         // Last: VoiceOver reads the rows in their views' order.
         if navigation.hasHistory { buildHistoryRow() }
+        // A card taken back sits where the last build left it; with none, the
+        // views are in the order they were added, as a build drawing every card leaves them.
+        let tookBack = reusableCards.count < offered
         dropUnusedCards()
-        restoreBuiltOrder()
+        if tookBack { restoreBuiltOrder() }
 
         restoreScroll(to: anchor)
         refreshHoverTargetFromMouse()
