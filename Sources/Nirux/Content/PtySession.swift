@@ -1098,6 +1098,22 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
+    @MainActor var hasInitialViewport: Bool { state.hasInitialViewport }
+
+    /// Called on the main queue when the terminal reports the grid its surface is laid out at
+    /// while no shell runs.
+    var onInitialViewport: (() -> Void)? {
+        get { state.onInitialViewport }
+        set { state.onInitialViewport = newValue }
+    }
+
+    /// The grid the terminal's surface is laid out at, as its view says: its report through
+    /// `resize` comes after, and a new surface first reports Ghostty's default size.
+    @MainActor func noteLaidOutGrid(cols: Int, rows: Int) {
+        state.laidOutCols = cols
+        state.laidOutRows = rows
+    }
+
     func start(
         shell: String = "/bin/zsh",
         args: [String] = ["-l"],
@@ -1115,10 +1131,7 @@ final class PtySession: @unchecked Sendable {
         // Read settings BEFORE fork — FileManager is forbidden in child process
         let noFlicker = Persistence.load()?.settings?.claudeNoFlicker != false
 
-        // Prefer the viewport size that arrived while the PTY didn't exist yet
-        // (the shell start is deferred ~0.5s after the surface) — otherwise the
-        // fork keeps the caller's 80x24 and the upstream debounces never
-        // re-send the real size.
+        // A sized surface may not send another resize before the user changes the window.
         let initialCols = state.pendingCols > 0 ? state.pendingCols : cols
         let initialRows = state.pendingRows > 0 ? state.pendingRows : rows
         NiruxDebugLog.log("pty start cols=\(initialCols) rows=\(initialRows) (pending \(state.pendingCols)x\(state.pendingRows))")
@@ -1445,12 +1458,13 @@ private final class PtyState: @unchecked Sendable {
 
     var lastCols: Int = 0
     var lastRows: Int = 0
-    /// Last viewport size seen before the PTY existed. The shell starts ~0.5s
-    /// after the surface (ColumnState defers it), so the initial grid resize
-    /// arrives while ptyFd is still -1; without this the fork falls back to
-    /// 80x24 and the debounces upstream never re-send the real size.
+    /// The grid to pass to forkpty when layout reaches the surface before the shell starts.
     var pendingCols: Int = 0
     var pendingRows: Int = 0
+    var laidOutCols: Int = 0
+    var laidOutRows: Int = 0
+    var onInitialViewport: (() -> Void)?
+    var hasInitialViewport: Bool { pendingCols > 0 && pendingRows > 0 && pendingCols == laidOutCols && pendingRows == laidOutRows }
 
     private var targetCols: Int = 0
     private var targetRows: Int = 0
@@ -1474,6 +1488,7 @@ private final class PtyState: @unchecked Sendable {
             NiruxDebugLog.log("pty fd=-1 resize deferred cols=\(cols) rows=\(rows)")
             pendingCols = cols
             pendingRows = rows
+            if hasInitialViewport { onInitialViewport?() }
             return
         }
         targetCols = cols

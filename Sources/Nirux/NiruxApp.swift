@@ -196,7 +196,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // Its close button quits Nirux: a running merge queue asks first.
         window.delegate = self
 
-        let shellView = NiruxShellView(frame: rect)
+        let shellView = NiruxShellView(frame: rect, willRestoreState: true)
         window.contentView = MainWindowContent(shell: shellView)
         shell = shellView
         connect(shellView, to: NiruxNotifier.shared)
@@ -218,6 +218,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
 
         NiruxNotifier.shared.setup()
 
+        // Seen once restored: until then it holds no task, and AppKit would
+        // draw the empty space's buttons as it comes up.
+        window.alphaValue = 0
         if drivenByCanary { window.orderBack(nil) } else { window.makeKeyAndOrderFront(nil) }
         mainWindow = window
 
@@ -228,6 +231,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         MissionStore.shared.load()
         // Restore previous session if available
         shellView.restoreState()
+        window.alphaValue = 1
         if !drivenByCanary { shellView.showFirstRunHelloIfDue() }
         // After the restore: its first read, seconds long, credits the
         // restored tasks.

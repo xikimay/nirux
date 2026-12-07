@@ -2,7 +2,9 @@ import Foundation
 
 @MainActor
 final class WorkspaceStore {
-    private(set) var workspaces: [WorkspaceState] = []
+    private(set) var workspaces: [WorkspaceState] = [] {
+        didSet { updateCachedActiveIndex() }
+    }
     private(set) var profiles: [WorkspaceProfile] = [WorkspaceProfile.defaultProfile]
 
     /// Why workspaces changed space, for whoever follows them (a Board
@@ -22,7 +24,22 @@ final class WorkspaceStore {
     /// (`SpaceDefaults.team`).
     var onProfileCreated: ((String) -> Void)?
     private(set) var activeProfileID: String = WorkspaceProfile.defaultID
-    private(set) var activeWorkspaceID: String?
+    private(set) var activeWorkspaceID: String? {
+        didSet { updateCachedActiveIndex() }
+    }
+    private var cachedActiveWorkspaceIndex: Int = -1
+
+    private func updateCachedActiveIndex() {
+        guard let activeWorkspaceID else {
+            cachedActiveWorkspaceIndex = -1
+            return
+        }
+        if workspaces.indices.contains(cachedActiveWorkspaceIndex),
+           workspaces[cachedActiveWorkspaceIndex].id == activeWorkspaceID {
+            return
+        }
+        cachedActiveWorkspaceIndex = workspaces.firstIndex(where: { $0.id == activeWorkspaceID }) ?? -1
+    }
     /// Deleted spaces' ids (see ProjectStore). Shells started in them keep the
     /// id in NIRUX_PROFILE_ID, so a request naming one goes to the default
     /// space, where their workspaces moved.
@@ -31,18 +48,14 @@ final class WorkspaceStore {
     /// shows `EmptySpaceView`. Keys, ⌘W and notifications then reach no
     /// workspace, not the first one of another space.
     var activeWorkspaceIndex: Int {
-        get {
-            guard let activeWorkspaceID,
-                  let index = workspaces.firstIndex(where: { $0.id == activeWorkspaceID })
-            else { return -1 }
-            return index
-        }
+        get { cachedActiveWorkspaceIndex }
         set { selectWorkspace(at: newValue) }
     }
 
     var activeWorkspace: WorkspaceState? {
-        guard workspaces.indices.contains(activeWorkspaceIndex) else { return nil }
-        return workspaces[activeWorkspaceIndex]
+        let index = cachedActiveWorkspaceIndex
+        guard workspaces.indices.contains(index) else { return nil }
+        return workspaces[index]
     }
 
     var activeProfile: WorkspaceProfile {
@@ -478,11 +491,45 @@ final class WorkspaceStore {
     /// The sidebar's order: the Lead, its residents, the active workspaces,
     /// each followed by its sub-tasks (depth first), the inactive ones.
     func visibleWorkspaceIndices(in profileID: String) -> [Int] {
-        let matching = workspaces.indices.filter { workspaces[$0].profileID == profileID }
-        let active = matching.filter { !workspaces[$0].isPinned && !workspaces[$0].isInactive }
-        return matching.filter { workspaces[$0].isLead } + matching.filter { workspaces[$0].isResident }
-            + treeOrder(active, parents: activeParents(in: profileID)).map(\.index)
-            + matching.filter { !workspaces[$0].isPinned && workspaces[$0].isInactive }
+        var leads: [Int] = []
+        var residents: [Int] = []
+        var active: [Int] = []
+        var inactive: [Int] = []
+        for index in workspaces.indices {
+            let ws = workspaces[index]
+            guard ws.profileID == profileID else { continue }
+            if ws.isLead {
+                leads.append(index)
+            } else if ws.isResident {
+                residents.append(index)
+            } else if ws.isInactive {
+                inactive.append(index)
+            } else {
+                active.append(index)
+            }
+        }
+        var result: [Int] = []
+        result.reserveCapacity(leads.count + residents.count + active.count + inactive.count)
+        result.append(contentsOf: leads)
+        result.append(contentsOf: residents)
+        result.append(contentsOf: treeOrder(active, parents: listedParents(for: active)).map(\.index))
+        result.append(contentsOf: inactive)
+        return result
+    }
+
+    /// The links the sidebar draws: a loop of parents (a hand-edited state)
+    /// lists at the top level, in the store's order.
+    private func listedParents(for active: [Int]) -> [Int: Int] {
+        guard active.contains(where: { workspaces[$0].parentWorkspaceID != nil }) else { return [:] }
+        let byID = Dictionary(active.map { (workspaces[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        var parents: [Int: Int] = [:]
+        for index in active {
+            if let parentID = workspaces[index].parentWorkspaceID, let parent = byID[parentID], parent != index {
+                parents[index] = parent
+            }
+        }
+        let nested = Set(treeOrder(active, parents: parents).filter(\.nested).map(\.index))
+        return parents.filter { nested.contains($0.key) }
     }
 
     /// Each active workspace listed under a parent (drawn indented), and
@@ -494,17 +541,7 @@ final class WorkspaceStore {
         let active = workspaces.indices.filter {
             workspaces[$0].profileID == profileID && !workspaces[$0].isPinned && !workspaces[$0].isInactive
         }
-        let byID = Dictionary(active.map { (workspaces[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
-        var parents: [Int: Int] = [:]
-        for index in active {
-            if let parentID = workspaces[index].parentWorkspaceID, let parent = byID[parentID], parent != index {
-                parents[index] = parent
-            }
-        }
-        // A loop of parents (a hand-edited state) lists at the top level.
-        let tree = treeOrder(active, parents: parents)
-        let nested = Set(tree.filter(\.nested).map(\.index))
-        return parents.filter { nested.contains($0.key) }
+        return listedParents(for: active)
     }
 
     /// `activeParents`, with each resident's sub-tasks (listed among the
@@ -529,7 +566,9 @@ final class WorkspaceStore {
         let active = workspaces.indices.filter {
             workspaces[$0].profileID == profileID && !workspaces[$0].isPinned && !workspaces[$0].isInactive
         }
-        let order = treeOrder(active, parents: activeParents(in: profileID)).map(\.index)
+        let parents = listedParents(for: active)
+        guard !parents.isEmpty else { return }
+        let order = treeOrder(active, parents: parents).map(\.index)
         guard order != active else { return }
         let reordered = order.map { workspaces[$0] }
         for (slot, index) in active.enumerated() { workspaces[index] = reordered[slot] }
@@ -538,6 +577,7 @@ final class WorkspaceStore {
     /// Roots in store order, each followed by its children, depth first. A
     /// loop of parents (a hand-edited state) lists at the top level.
     private func treeOrder(_ indices: [Int], parents: [Int: Int]) -> [(index: Int, nested: Bool)] {
+        if parents.isEmpty { return indices.map { ($0, false) } }
         var children: [Int: [Int]] = [:]
         for index in indices { if let parent = parents[index] { children[parent, default: []].append(index) } }
         var result: [(index: Int, nested: Bool)] = []

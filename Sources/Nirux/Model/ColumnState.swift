@@ -95,7 +95,7 @@ final class ColumnState {
 
     /// Terminal title from OSC 0/2 (agent context, vim filename, etc.)
     var terminalTitle: String? {
-        didSet { terminalHeader?.title = terminalTitle ?? "" }
+        didSet { title = terminalTitle ?? "" }
     }
 
     // MARK: - Header (pushes the terminal down)
@@ -110,10 +110,15 @@ final class ColumnState {
     /// ("claude · ~/repo", "claude (not resumed) · ~/repo"): its title and
     /// its folder's last two parts. Empty before its first refresh.
     var titleText: String {
-        guard let terminalHeader else { return "" }
-        let title = deferredAgent == nil || terminalHeader.title.isEmpty
-            ? terminalHeader.title : "\(terminalHeader.title) (not resumed)"
-        return [title, folder.abbreviatedPath(maxComponents: 2)].filter { !$0.isEmpty }.joined(separator: " · ")
+        guard pty != nil else { return "" }
+        let shown = deferredAgent == nil || title.isEmpty ? title : "\(title) (not resumed)"
+        return [shown, folder.abbreviatedPath(maxComponents: 2)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The terminal header's title, kept while a sleeping column has no
+    /// header yet (`updateHeaderTitle`).
+    private(set) var title = "" {
+        didSet { terminalHeader?.title = title }
     }
 
     /// The terminal's folder, whole, as last read (`updateHeaderTitle`): its
@@ -203,6 +208,8 @@ final class ColumnState {
         header.icon = .symbol(Theme.Symbol.terminal)
         header.menuProvider = { Self.terminalMenu() }
         header.isHidden = true
+        header.title = title
+        header.titleToolTip = folder.isEmpty ? nil : folder
         view.addSubview(header)
         terminalHeader = header
     }
@@ -222,18 +229,18 @@ final class ColumnState {
     /// tooltip, the folder. The snapshot is only evaluated for shell
     /// titles, which fall back to the foreground process name.
     func updateHeaderTitle(snapshot: @autoclosure () -> ProcessSnapshot) {
-        guard let header = terminalHeader else { return }
+        guard pty != nil else { return }
         if let deferredAgent {
-            header.title = deferredAgent.launch.agent.rawValue
+            title = deferredAgent.launch.agent.rawValue
         } else if let termTitle = terminalTitle, !termTitle.isEmpty, !Shell.isShell(termTitle) {
-            header.title = termTitle
+            title = termTitle
         } else {
-            header.title = pty?.foregroundProcessName(snapshot: snapshot()) ?? "shell"
+            title = pty?.foregroundProcessName(snapshot: snapshot()) ?? "shell"
         }
         // An agent waiting to resume: the folder it will launch in.
         let path = deferredAgent != nil ? launchDirectory : pty?.childCwd
         folder = path?.abbreviatedPath(maxComponents: .max) ?? ""
-        header.titleToolTip = folder.isEmpty ? nil : folder
+        terminalHeader?.titleToolTip = folder.isEmpty ? nil : folder
     }
 
     /// The terminal header's agent icon and status, from the sidebar's
@@ -247,13 +254,18 @@ final class ColumnState {
 
     /// Position the header and optionally resize terminal to fit. Called from layoutAndScroll.
     func layoutWithHeader(width: CGFloat, height: CGFloat, resizeTerminal: Bool = true) {
+        if width > 0, height > 0 { ensureTerminalViews() }
         let barHeight = headerHeight
         terminalHeader?.isHidden = (barHeight == 0)
 
         if barHeight > 0, let header = terminalHeader {
             // Header at the top of the column (NSView: y=0 is bottom).
-            header.frame = NSRect(x: 0, y: height - barHeight, width: width, height: barHeight)
-            header.layoutNow()
+            let frame = NSRect(x: 0, y: height - barHeight, width: width, height: barHeight)
+            if header.frame != frame {
+                header.frame = frame
+                header.needsLayout = true
+            }
+            header.layoutSubtreeIfNeeded()
         }
 
         // Terminal fills the remaining space below the header
@@ -271,6 +283,7 @@ final class ColumnState {
     /// Show (or hide, with nil) the "open this dev server" chip, the
     /// header's last accessory: it keeps its room before the usage label.
     func setLocalServerChip(_ url: LocalServerURL?) {
+        if url != nil { ensureTerminalViews() }
         if localServerChip == nil {
             guard url != nil, let header = terminalHeader else { return }
             let chip = LocalServerChipView(frame: .zero)
@@ -316,13 +329,12 @@ final class ColumnState {
         self.init(cwd: cwd, shellArgs: Self.commandShellArgs(command), environment: environment)
     }
 
-    /// A restored agent column whose agent waits to resume: the terminal is
-    /// there, its shell starts with the agent's launch command later
-    /// (`startDeferredAgent`).
+    /// A restored agent column whose agent waits to resume: its terminal
+    /// and notice come with its first layout, its shell starts with the
+    /// agent's launch command later (`startDeferredAgent`).
     convenience init(cwd: String, deferredAgent: DeferredAgentLaunch, environment: [String: String] = [:]) {
         self.init(cwd: cwd, shellArgs: nil, environment: environment)
         self.deferredAgent = deferredAgent
-        showDeferredAgentNotice(deferredAgent)
     }
 
     /// The terminal's background opacity (Settings › Appearance ›
@@ -335,18 +347,63 @@ final class ColumnState {
     /// screen, once the terminal draws.
     private(set) var terminalFrost: NSVisualEffectView?
 
-    /// Shows the terminal's background at `opacity` over the desktop's blur
-    /// (`TerminalOpacity`), with the minimum contrast its own config allows;
-    /// a column without a terminal stays opaque.
-    func showTerminalOpacity(_ opacity: Double, onScreen: Bool) {
-        guard let terminal = terminalView else { return }
-        terminalOnScreen = onScreen
-        if opacity != terminalOpacity, let controller = terminal.controller {
-            terminalOpacity = opacity
+    /// Builds the terminal, its header and a sleeping agent's notice, once:
+    /// a sleeping agent's column waits for its first layout.
+    func ensureTerminalViews() {
+        guard pty != nil, terminalView == nil else { return }
+        let terminal = TerminalView(frame: .zero)
+        terminal.autoresizingMask = []
+        terminal.delegate = self
+        // libghostty-spm takes drops on the terminal itself: Nirux's own
+        // drop view underneath keeps them (paths into the PTY, none while
+        // the agent waits to resume).
+        terminal.unregisterDraggedTypes()
+        view.addSubview(terminal)
+        terminalView = terminal
+        setupHeader()
+        if let deferredAgent {
+            showDeferredAgentNotice(deferredAgent)
+            updateHeaderTitle(snapshot: ProcessSnapshot())
+        }
+    }
+
+    /// Gives the terminal its Ghostty controller, once: a sleeping agent's
+    /// gets it when it wakes, or on screen under a see-through terminal.
+    func ensureTerminalController() {
+        ensureTerminalViews()
+        guard let terminal = terminalView, terminal.controller == nil, let ptySession = pty else { return }
+        let cwd = terminalSpec?.cwd ?? ""
+        let controller = TerminalAppearance.makeController()
+        if terminalOpacity != 1 {
             controller.setTerminalConfiguration(TerminalOpacity.configuration(
-                opacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
+                terminalOpacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
             ))
         }
+        terminal.controller = controller
+        terminal.configuration = TerminalSurfaceOptions(
+            backend: .inMemory(ptySession.terminalSession),
+            workingDirectory: cwd
+        )
+    }
+
+    /// Shows the terminal's background at `opacity` over the desktop's blur
+    /// (`TerminalOpacity`), with the minimum contrast its own config allows;
+    /// a sleeping terminal keeps it for its controller; a column without a
+    /// terminal stays opaque.
+    func showTerminalOpacity(_ opacity: Double, onScreen: Bool) {
+        guard pty != nil else { return }
+        terminalOnScreen = onScreen
+        if opacity != terminalOpacity {
+            terminalOpacity = opacity
+            if let controller = terminalView?.controller {
+                controller.setTerminalConfiguration(TerminalOpacity.configuration(
+                    opacity, userSetsContrast: TerminalOpacity.setsContrast(controller.currentConfigSource)
+                ))
+            }
+        }
+        guard terminalView != nil else { return }
+        // A sleeping column's terminal too: the frost waits for its surface.
+        if opacity < 1, onScreen { ensureTerminalController() }
         updateTerminalFrost()
     }
 
@@ -436,22 +493,7 @@ final class ColumnState {
             }
         }
 
-        let terminal = TerminalView(frame: .zero)
-        terminal.controller = TerminalAppearance.makeController()
-        terminal.configuration = TerminalSurfaceOptions(
-            backend: .inMemory(ptySession.terminalSession),
-            workingDirectory: cwd
-        )
-        terminal.delegate = self
-        // libghostty-spm takes drops on the terminal itself: Nirux's own
-        // drop view underneath keeps them (paths into the PTY, none while
-        // the agent waits to resume).
-        terminal.unregisterDraggedTypes()
-        view.addSubview(terminal)
-        terminalView = terminal
-
-        // Header (above the terminal, not overlapping)
-        setupHeader()
+        if shellArgs != nil { ensureTerminalController() }
 
         // Forward cwd changes
         ptySession.onCwdChanged = { [weak self] path in
@@ -503,21 +545,22 @@ final class ColumnState {
         if let shellArgs { scheduleShellStart(cwd: cwd, args: shellArgs, environment: environment) }
     }
 
-    /// Delay shell start so the terminal surface is created first. Weak: a
-    /// column closed meanwhile forks no shell.
-    private func scheduleShellStart(cwd: String, args: [String], environment: [String: String]) {
+    /// A resumed agent starts once its terminal has a grid, by the deadline at the latest. A new
+    /// column keeps its deadline while AppKit lays out the window and wires its callbacks. Weak:
+    /// a column closed meanwhile forks no shell.
+    private func scheduleShellStart(cwd: String, args: [String], environment: [String: String], resuming: Bool = false) {
         isShellStartScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak pty] in
-            MainActor.assumeIsolated { self?.onShellStarting?() }
-            pty?.start(
-                shell: PtySession.defaultShell,
-                args: args,
-                cwd: cwd,
-                cols: 80,
-                rows: 24,
-                environment: environment
-            )
+        let start: @MainActor @Sendable () -> Void = { [weak self, weak pty] in
+            guard let pty, pty.shellPID == nil, !pty.hasExited else { return }
+            pty.onInitialViewport = nil
+            self?.onShellStarting?()
+            pty.start(shell: PtySession.defaultShell, args: args, cwd: cwd, cols: 80, rows: 24, environment: environment)
         }
+        if resuming {
+            pty?.onInitialViewport = { start() }
+            if pty?.hasInitialViewport == true { DispatchQueue.main.async(execute: start) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: start)
     }
 
     /// Take the agent this column waits to start: its notice goes and the
@@ -525,6 +568,7 @@ final class ColumnState {
     func takeDeferredAgent() -> DeferredAgentLaunch? {
         guard let deferredAgent else { return nil }
         self.deferredAgent = nil
+        ensureTerminalController()
         hideDeferredAgentNotice()
         return deferredAgent
     }
@@ -533,9 +577,10 @@ final class ColumnState {
     /// like any agent column restored at launch. Once only.
     func startShell(command: String) {
         guard !isShellStartScheduled, let spec = terminalSpec else { return }
+        ensureTerminalController()
         let args = Self.commandShellArgs(command)
         terminalSpec = (spec.cwd, args, spec.environment)
-        scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment)
+        scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment, resuming: true)
     }
 
     /// Where, and with what environment, the column's shell starts.
@@ -901,6 +946,7 @@ final class ColumnState {
     /// scrollback.
     func restartShell(running command: String? = nil) {
         guard !isRestartingShell, pty?.hasExited == true, let spec = terminalSpec else { return }
+        ensureTerminalController()
         shellExitedOverlay?.isHidden = true
         let size = pty?.lastSize ?? (cols: 80, rows: 24)
         pty?.start(
@@ -955,6 +1001,10 @@ final class ColumnState {
 extension ColumnState: TerminalSurfaceLifecycleDelegate {
     func terminalDidAttachSurface(_ surface: TerminalSurface) { surfaceChanged(attached: true) }
     func terminalDidDetachSurface() { surfaceChanged(attached: false) }
+}
+
+extension ColumnState: TerminalSurfaceResizeDelegate {
+    func terminalDidResize(columns: Int, rows: Int) { pty?.noteLaidOutGrid(cols: columns, rows: rows) }
 }
 
 // MARK: - Clipboard confirmation

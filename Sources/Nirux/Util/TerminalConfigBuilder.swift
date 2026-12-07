@@ -396,6 +396,22 @@ enum TerminalAppearance {
         return 0
     }
 
+    private static let defaultRenderedConfig = TerminalConfigBuilder.render([])
+
+    private struct ConfigCacheKey: Equatable {
+        let paths: [String]
+        let stamps: [FileStamp?]
+        /// A chmod changes no stamp.
+        let readable: [Bool]
+        let ghosttyHome: String
+    }
+
+    /// The last config read, while none of its files changes (stamped
+    /// through links) nor turns readable or unreadable. Kept only when the
+    /// default files alone, each read whole, made it: an include (even a
+    /// missing one), a theme or a file left unread can change unseen.
+    private static var lastConfigFileCache: (key: ConfigCacheKey, contents: String)?
+
     static func makeController() -> TerminalController {
         // An empty theme: libghostty-spm's default one would be appended
         // after the user's colors and override them.
@@ -408,7 +424,8 @@ enum TerminalAppearance {
         // libghostty-spm fell back to its own defaults: use Nirux's look
         // instead, and validate the config again for the next terminal.
         lastSanitized = nil
-        return TerminalController(configSource: .generated(TerminalConfigBuilder.render([])), theme: TerminalTheme())
+        lastConfigFileCache = nil
+        return TerminalController(configSource: .generated(defaultRenderedConfig), theme: TerminalTheme())
     }
 
     static func currentConfig(
@@ -417,18 +434,37 @@ enum TerminalAppearance {
         defaults: UserDefaults = .standard
     ) -> String {
         guard !defaults.bool(forKey: ignoreGhosttyConfigKey) else {
-            return TerminalConfigBuilder.render([])
+            return defaultRenderedConfig
         }
-        let entries = GhosttyConfigFile.load(
-            paths: GhosttyConfigFile.defaultPaths(environment: environment, home: home),
-            home: GhosttyConfigFile.ghosttyHome(environment: environment, home: home)
-        )
+        let defaultPaths = GhosttyConfigFile.defaultPaths(environment: environment, home: home)
+        let ghosttyHome = GhosttyConfigFile.ghosttyHome(environment: environment, home: home)
         let userThemes = (GhosttyConfigFile.xdgConfigHome(environment: environment, home: home) as NSString)
             .appendingPathComponent("ghostty/themes")
+        let cacheKey = ConfigCacheKey(
+            paths: defaultPaths,
+            stamps: defaultPaths.map { $0.realPath.flatMap { FileStamp(URL(fileURLWithPath: $0)) } },
+            readable: defaultPaths.map { FileManager.default.isReadableFile(atPath: $0) },
+            ghosttyHome: ghosttyHome
+        )
+        if let cached = lastConfigFileCache, cached.key == cacheKey, lastSanitized != nil {
+            return cached.contents
+        }
+        var asked: [String] = []
+        var read: Set<String> = []
+        let entries = GhosttyConfigFile.load(paths: defaultPaths, home: ghosttyHome) { path in
+            asked.append(path)
+            let contents = GhosttyConfigFile.readRegularFile(path)
+            if contents != nil { read.insert(path) }
+            return contents
+        }
+        let keepable = asked == defaultPaths
+            && zip(defaultPaths, cacheKey.stamps).allSatisfy { path, stamp in stamp == nil || read.contains(path) }
+            && !entries.contains { $0.key == "theme" }
         let (user, unresolvedTheme) = TerminalConfigBuilder.userLines(from: entries) {
             TerminalConfigBuilder.resolveTheme($0, searchDirectories: [{ userThemes }, ghosttyAppThemesDirectory])
         }
         if let lastSanitized, lastSanitized.input == user {
+            if keepable { lastConfigFileCache = (cacheKey, lastSanitized.contents) }
             return lastSanitized.contents
         }
 
@@ -443,6 +479,7 @@ enum TerminalAppearance {
             )
         }
         lastSanitized = (user, result.contents)
+        if keepable { lastConfigFileCache = (cacheKey, result.contents) }
         return result.contents
     }
 

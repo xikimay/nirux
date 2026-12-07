@@ -150,7 +150,7 @@ extension NiruxShellView {
             let online = task.cloudTask
             let line = online == nil ? nil : cloudLine(task)
             let workerID = online.flatMap { cloudWorkerID(of: task, online: $0) }
-            for column in task.columns where column.terminalView != nil {
+            for column in task.columns where column.pty != nil {
                 guard let online, let line, let workerID, column.agentUUID == workerID else {
                     column.showCloud(nil, onAction: {}, onOpenPage: {})
                     continue
