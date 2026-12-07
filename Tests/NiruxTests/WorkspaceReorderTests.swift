@@ -48,6 +48,17 @@ final class WorkspaceReorderTests: XCTestCase {
         XCTAssertEqual(visibleIDs(store), ["lead", "also", "a", "kept", "b", "old"])
     }
 
+    /// A loop of parents (a hand-edited state) lists at the top level, in
+    /// the store's order.
+    @MainActor
+    func testALoopOfParentsListsInTheStoresOrder() {
+        let store = WorkspaceStore()
+        for (id, parent) in [("a", "b"), ("b", "a"), ("c", nil)] as [(String, String?)] {
+            store.appendWorkspace(WorkspaceState(id: id, title: id, cwd: "/tmp/\(id)", parentWorkspaceID: parent), activate: false)
+        }
+        XCTAssertEqual(visibleIDs(store), ["a", "b", "c"])
+    }
+
     @MainActor
     func testMoveToPositionMovesDownMultipleSteps() {
         let store = makeStore(titles: ["a", "b", "c", "d"])
@@ -140,6 +151,25 @@ final class WorkspaceReorderTests: XCTestCase {
         XCTAssertTrue(store.moveWorkspace(at: 1, toPosition: 0))
         XCTAssertEqual(store.activeWorkspace?.id, "b")
         XCTAssertEqual(store.activeWorkspaceIndex, 0)
+    }
+
+    /// The active workspace stays the one found at its index wherever the
+    /// list changes: a sub-task placed under its parent, before it; a
+    /// removal; a move.
+    @MainActor
+    func testTheActiveWorkspaceStaysActiveAsTheListChanges() {
+        let store = makeStore(titles: ["a", "b", "c"])
+        store.selectWorkspace(id: "c")
+        let isActive = { (id: String) in
+            store.activeWorkspace?.id == id && store.activeWorkspaceIndex == store.workspaces.firstIndex { $0.id == id }
+        }
+        store.appendWorkspace(WorkspaceState(id: "a1", title: "a1", cwd: "/tmp/a1", parentWorkspaceID: "a"), activate: false)
+        XCTAssertEqual(store.workspaces.map(\.id), ["a", "a1", "b", "c"])
+        XCTAssertTrue(isActive("c"))
+        store.removeWorkspace(store.workspaces[0])
+        XCTAssertTrue(isActive("c"))
+        XCTAssertTrue(store.moveWorkspace(at: 2, toPosition: 0))
+        XCTAssertTrue(isActive("c"))
     }
 
     // MARK: - SidebarDragMath

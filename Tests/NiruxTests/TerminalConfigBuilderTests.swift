@@ -387,6 +387,51 @@ final class TerminalConfigLibghosttyTests: XCTestCase {
         XCTAssertTrue(config().contains("background = #222222"))
     }
 
+    /// A config that is a link (a dotfiles folder): an edit of the file it
+    /// points to reaches the next terminal.
+    func testALinkedConfigsEditsReachTheNextTerminal() throws {
+        let home = try makeHome([:])
+        let defaults = try makeDefaults()
+        let target = home + "/dotfiles-ghostty"
+        try "font-size = 15\n".write(toFile: target, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: home + "/.config/ghostty/config", withDestinationPath: target)
+        let config = { TerminalAppearance.currentConfig(environment: [:], home: home, defaults: defaults) }
+        XCTAssertTrue(config().contains("font-size = 15"))
+
+        try "font-size = 16\n".write(toFile: target, atomically: true, encoding: .utf8)
+        XCTAssertTrue(config().contains("font-size = 16"))
+    }
+
+    /// An optional include missing when a terminal opened: once created, it
+    /// reaches the next terminal.
+    func testAnIncludeCreatedLaterReachesTheNextTerminal() throws {
+        let home = try makeHome(["config": "config-file = ?local\n"])
+        let defaults = try makeDefaults()
+        let config = { TerminalAppearance.currentConfig(environment: [:], home: home, defaults: defaults) }
+        XCTAssertFalse(config().contains("font-size = 15"))
+
+        try "font-size = 15\n".write(toFile: home + "/.config/ghostty/local", atomically: true, encoding: .utf8)
+        XCTAssertTrue(config().contains("font-size = 15"))
+    }
+
+    /// A config Nirux couldn't read, then can: the next terminal takes it,
+    /// and leaves it once Nirux can't again.
+    func testAConfigMadeReadableReachesTheNextTerminal() throws {
+        let home = try makeHome(["config": "font-size = 15\n"])
+        let path = home + "/.config/ghostty/config"
+        let defaults = try makeDefaults()
+        let config = { TerminalAppearance.currentConfig(environment: [:], home: home, defaults: defaults) }
+        let chmod = { (mode: Int) in try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+        try chmod(0o000)
+        XCTAssertFalse(config().contains("font-size = 15"))
+
+        try chmod(0o644)
+        XCTAssertTrue(config().contains("font-size = 15"))
+
+        try chmod(0o000)
+        XCTAssertFalse(config().contains("font-size = 15"))
+    }
+
     func testDeprecatedAndColorspaceKeysAreAccepted() {
         let result = sanitize("bold-is-bright = true\ncursor-invert-fg-bg = true\nselection-invert-fg-bg = true\n"
             + "window-colorspace = display-p3\n")

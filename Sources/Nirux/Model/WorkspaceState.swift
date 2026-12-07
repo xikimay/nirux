@@ -345,7 +345,8 @@ final class WorkspaceState {
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
         initialAgentUUID: String = UUID().uuidString,
-        firstColumn: ColumnState? = nil
+        firstColumn: ColumnState? = nil,
+        createDefaultColumn: Bool = true
     ) {
         self.id = id
         self.taskFolder = taskFolder
@@ -376,7 +377,7 @@ final class WorkspaceState {
 
         if let firstColumn {
             insertColumn(firstColumn)
-        } else {
+        } else if createDefaultColumn {
             addColumn(agentUUID: initialAgentUUID)
         }
     }

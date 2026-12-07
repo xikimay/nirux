@@ -78,8 +78,7 @@ extension NiruxShellView {
 
     /// How long a column stays on screen before its agent resumes on its
     /// own: moving through workspaces (⌘↓ ⌘↓ ⌘↓) must not start the agents
-    /// of every workspace on the way. The shell then starts 0.5 s later
-    /// (see `ColumnState`).
+    /// of every workspace on the way.
     static let onScreenResumeDelay: TimeInterval = 0.4
 
     /// The agents the workspace on screen shows resume once they have
