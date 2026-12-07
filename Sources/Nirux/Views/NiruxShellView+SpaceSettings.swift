@@ -6,7 +6,8 @@ extension NiruxShellView {
     /// The Settings window on `profileID`'s `tab`; `tab` nil keeps the pane
     /// shown (Nirux's, when the sidebar's popup picks another space). One
     /// space at a time: the window shows this space in place of another one,
-    /// unless text typed there isn't saved, or a sheet of its panes is up.
+    /// unless text typed there isn't saved, a sheet of its panes is up, or
+    /// an edit or a write is under way in its Memory.
     /// `boardRepository`: the section the Board pane reads first, when the
     /// window opens for this space (`showBoardSettings`).
     /// `memoryWorkspaceID`: the workspace whose folder the Memory pane
@@ -17,12 +18,14 @@ extension NiruxShellView {
     ) {
         guard let space = profiles.first(where: { $0.id == profileID }) else { return }
         if let open = spaceSettings, open.spaceID != profileID, let panel = open.panel {
-            // A name or a value still being typed counts.
-            panel.makeFirstResponder(nil)
+            let keepsMemory = memoryKeepsItsFolder(in: open, over: profileID, named: memoryWorkspaceID)
+            // A name or a value still being typed counts; an edit in Memory keeps its caret.
+            if !keepsMemory { panel.makeFirstResponder(nil) }
             if open.hasSheet {
                 panel.makeKeyAndOrderFront(nil)
                 return refuseSpaceSwitch("Finish what is open in this space’s settings first", in: open)
             }
+            if keepsMemory { return refuseForMemory(in: open) }
             if let unsaved = open.unsavedParts.first {
                 open.show(tab: unsaved.tab, title: Self.spaceSettingsTitle(open.spaceID, in: profiles))
                 return refuseSpaceSwitch("Save or revert the changes in this space’s settings first", in: open)

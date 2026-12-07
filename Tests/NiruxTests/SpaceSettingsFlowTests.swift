@@ -601,6 +601,83 @@ final class SpaceSettingsFlowTests: XCTestCase {
         }
     }
 
+    /// An edit under way in Space Memory keeps the window on its space,
+    /// typed in or not: Space Settings… of another space, from the
+    /// sidebar's menu, the window's own popup or the Board, says why on
+    /// Memory, as What It Knows… does, and the edit stays as it is. A sheet
+    /// of the space's panes says its own first, the pane under it kept.
+    func testAMemoryEditKeepsTheWindowOnItsSpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let first = try anchoredSpace(harness, named: "First")
+            let second = shell.workspaceStore.createProfile(named: "Second", select: false)
+            shell.addWorkspace(title: "there", cwd: harness.worktree, profileID: second.id)
+            let brief = try XCTUnwrap(SpaceBrief.briefURL(spaceID: first.id))
+            try FileManager.default.createDirectory(at: brief.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "Ship small PRs.\n".write(to: brief, atomically: true, encoding: .utf8)
+            shell.showSpaceSettings(profileID: first.id, tab: .memory)
+            harness.waitUntil("the brief's rule") { shell.projectMemoryPanel?.rows.count == 1 }
+            let panel = try XCTUnwrap(shell.projectMemoryPanel)
+            let settings = try XCTUnwrap(shell.spaceSettings)
+            var refusals: [String] = []
+            settings.askInSheet = { alert, _, reply in
+                refusals.append(alert.messageText)
+                reply(.alertFirstButtonReturn)
+            }
+            try XCTUnwrap(panel.editButton).performClick(nil)
+            let preview = try XCTUnwrap(panel.preview)
+            XCTAssertTrue(preview.isEditing)
+            XCTAssertIdentical(settings.panel?.firstResponder, preview.textView)
+
+            // Nothing typed yet: the sidebar's menu, the other space on screen.
+            shell.selectProfile(second.id)
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            XCTAssertEqual(refusals, ["Finish what is open in Space Memory first"])
+            XCTAssertIdentical(shell.spaceSettings, settings)
+            XCTAssertTrue(preview.isEditing)
+            XCTAssertIdentical(settings.panel?.firstResponder, preview.textView, "its caret stays")
+
+            // Typed, another pane shown since: the window's popup.
+            preview.textView.string = "Ship smaller PRs."
+            settings.select(.general)
+            let sidebar = shell.settingsWindow.sidebar
+            let header = try XCTUnwrap(sidebar.rows.firstIndex { if case .space = $0 { true } else { false } })
+            let cell = try XCTUnwrap(sidebar.table.view(atColumn: 0, row: header, makeIfNecessary: true))
+            let popup = try XCTUnwrap(UIFlowHarness.descendant(of: cell, as: NSPopUpButton.self))
+            popup.selectItem(withTitle: "Second")
+            popup.sendAction(popup.action, to: popup.target)
+            XCTAssertEqual(refusals.count, 2)
+            XCTAssertEqual(refusals.last, "Finish what is open in Space Memory first")
+            XCTAssertIdentical(shell.spaceSettings, settings)
+            XCTAssertEqual(settings.selectedTab, .memory, "where the edit is")
+            XCTAssertEqual(popup.titleOfSelectedItem, "First")
+            XCTAssertEqual(preview.editedText, "Ship smaller PRs.")
+
+            shell.showBoardSettings(profileID: second.id)
+            XCTAssertEqual(refusals.count, 3)
+            XCTAssertIdentical(shell.spaceSettings, settings)
+
+            settings.select(.general)
+            let window = try XCTUnwrap(settings.panel)
+            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.isReleasedWhenClosed = false
+            let ended = settings.noteSheet(sheet, on: window)
+            window.beginSheet(sheet) { _ in MainActor.assumeIsolated { ended() } }
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            shell.showProjectMemory(profileID: second.id)
+            XCTAssertEqual(refusals.suffix(2), Array(repeating: "Finish what is open in this space’s settings first", count: 2))
+            XCTAssertEqual(settings.selectedTab, .general)
+            window.endSheet(sheet)
+            XCTAssertTrue(preview.isEditing)
+
+            // The edit over, the other space takes the window.
+            try XCTUnwrap(panel.cancelButton).performClick(nil)
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            XCTAssertEqual(shell.spaceSettings?.spaceID, second.id)
+            XCTAssertEqual(refusals.count, 5)
+        }
+    }
+
     /// The brief's tab follows the file while nothing is typed; with text
     /// typed, Save asks before replacing what an agent wrote.
     func testTheBriefTabFollowsTheFileUntilTextIsTyped() throws {

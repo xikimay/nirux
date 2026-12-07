@@ -38,11 +38,18 @@ extension NiruxShellView {
     /// Knows…), else on the space's workspace on screen.
     func showProjectMemory(profileID: String? = nil, of workspace: WorkspaceState? = nil) {
         let spaceID = workspace?.profileID ?? profileID ?? activeProfileID
-        if let settings = spaceSettings, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
-            settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
-            return settings.refuse("Finish what is open in Space Memory first")
+        // Another space's is `showSpaceSettings`' to refuse.
+        if let settings = spaceSettings, settings.spaceID == spaceID, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
+            return refuseForMemory(in: settings)
         }
         showSpaceSettings(profileID: spaceID, tab: .memory, memoryWorkspaceID: workspace?.id)
+    }
+
+    /// Says in the window, on its Memory tab, that what is open there
+    /// comes first.
+    func refuseForMemory(in settings: SpaceSettingsSection) {
+        settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
+        settings.refuse("Finish what is open in Space Memory first")
     }
 
     /// An edit or a write under way in Space Memory stays (`onTabShown`):
