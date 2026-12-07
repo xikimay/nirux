@@ -545,7 +545,12 @@ extension WorkspaceState {
 
     private func replaceGitContext(_ context: GitContext?) -> Bool {
         let context = preservingKnownUpstreamRepository(in: context)
-        guard gitContext != context else { return false }
+        guard gitContext != context else {
+            // Out of equality, whether a tracked file changed still decides
+            // whether diff stats read git.
+            if gitContext?.identity.hasTrackedDiff != context?.identity.hasTrackedDiff { gitContext = context }
+            return false
+        }
         pullRequestObservationGeneration &+= 1
         pullRequestObservation = nil
         diffStatsObservationGeneration &+= 1

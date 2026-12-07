@@ -1659,7 +1659,7 @@ final class LeadToolsFlowTests: XCTestCase {
             )
 
             var pending: (@MainActor @Sendable (PRDetect.FetchResult) -> Void)?
-            shell.fetchPullRequest = { branch, _, _, answer in
+            shell.fetchPullRequest = { branch, _, _, _, answer in
                 guard branch == "feat/a" || branch == "feat/b" else { return answer(.failure) }
                 pending = answer
             }
@@ -2758,7 +2758,7 @@ final class LeadToolsFlowTests: XCTestCase {
             shell.gitRefresh = GitRefreshCoordinator(clock: { clock.now })
             final class Answers { var byBranch: [String: PRInfo] = [:] }
             let answers = Answers()
-            shell.fetchPullRequest = { [weak shell] branch, _, _, done in
+            shell.fetchPullRequest = { [weak shell] branch, _, _, _, done in
                 guard let context = shell?.workspaces.first(where: { $0.gitBranch == branch })?.gitContext else { return done(.failure) }
                 done(.success(context: context, info: answers.byBranch[branch]))
             }
