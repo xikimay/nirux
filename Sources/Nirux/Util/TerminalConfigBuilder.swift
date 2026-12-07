@@ -401,12 +401,15 @@ enum TerminalAppearance {
     private struct ConfigCacheKey: Equatable {
         let paths: [String]
         let stamps: [FileStamp?]
+        /// A chmod changes no stamp.
+        let readable: [Bool]
         let ghosttyHome: String
     }
 
     /// The last config read, while none of its files changes (stamped
-    /// through links). One that includes another file or names a theme
-    /// isn't kept.
+    /// through links) nor turns readable or unreadable. Kept only when the
+    /// default files alone, each read whole, made it: an include (even a
+    /// missing one), a theme or a file left unread can change unseen.
     private static var lastConfigFileCache: (key: ConfigCacheKey, contents: String)?
 
     static func makeController() -> TerminalController {
@@ -440,21 +443,28 @@ enum TerminalAppearance {
         let cacheKey = ConfigCacheKey(
             paths: defaultPaths,
             stamps: defaultPaths.map { $0.realPath.flatMap { FileStamp(URL(fileURLWithPath: $0)) } },
+            readable: defaultPaths.map { FileManager.default.isReadableFile(atPath: $0) },
             ghosttyHome: ghosttyHome
         )
         if let cached = lastConfigFileCache, cached.key == cacheKey, lastSanitized != nil {
             return cached.contents
         }
-        let entries = GhosttyConfigFile.load(
-            paths: defaultPaths,
-            home: ghosttyHome
-        )
-        let readsOtherFiles = entries.contains { !defaultPaths.contains($0.source) || $0.key == "theme" }
+        var asked: [String] = []
+        var read: Set<String> = []
+        let entries = GhosttyConfigFile.load(paths: defaultPaths, home: ghosttyHome) { path in
+            asked.append(path)
+            let contents = GhosttyConfigFile.readRegularFile(path)
+            if contents != nil { read.insert(path) }
+            return contents
+        }
+        let keepable = asked == defaultPaths
+            && zip(defaultPaths, cacheKey.stamps).allSatisfy { path, stamp in stamp == nil || read.contains(path) }
+            && !entries.contains { $0.key == "theme" }
         let (user, unresolvedTheme) = TerminalConfigBuilder.userLines(from: entries) {
             TerminalConfigBuilder.resolveTheme($0, searchDirectories: [{ userThemes }, ghosttyAppThemesDirectory])
         }
         if let lastSanitized, lastSanitized.input == user {
-            if !readsOtherFiles { lastConfigFileCache = (cacheKey, lastSanitized.contents) }
+            if keepable { lastConfigFileCache = (cacheKey, lastSanitized.contents) }
             return lastSanitized.contents
         }
 
@@ -469,7 +479,7 @@ enum TerminalAppearance {
             )
         }
         lastSanitized = (user, result.contents)
-        if !readsOtherFiles { lastConfigFileCache = (cacheKey, result.contents) }
+        if keepable { lastConfigFileCache = (cacheKey, result.contents) }
         return result.contents
     }
 
