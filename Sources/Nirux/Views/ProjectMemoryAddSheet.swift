@@ -26,18 +26,19 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
     let descriptionField = NSTextField()
     let textView = NSTextView()
     private(set) var addButton: NSButton?
-    private var onAdd: (Item) -> Void = { _ in }
+    private var onEnd: (Item?) -> Void = { _ in }
     /// The memory folder's names, read once: the file a memory would get.
     private var takenNames: Set<String> = []
     private var scopes: [ProjectMemory.Scope] = [.whenRelevant, .always]
 
-    /// Shows the sheet on `parent`; `onAdd` gets the item once the user adds
-    /// it. Without `allowsMemory` (auto-memory off), only Always is offered.
+    /// Shows the sheet on `parent`; `onEnd` gets the item once the user adds
+    /// it, nil once they cancel. Without `allowsMemory` (auto-memory off),
+    /// only Always is offered.
     func begin(
         on parent: NSWindow, memoryFolder: URL, allowsMemory: Bool, filledWith item: Item? = nil,
-        onAdd: @escaping (Item) -> Void
+        onEnd: @escaping (Item?) -> Void
     ) {
-        self.onAdd = onAdd
+        self.onEnd = onEnd
         takenNames = ProjectMemory.fileNames(in: memoryFolder)
         scopes = allowsMemory ? [.whenRelevant, .always] : [.always]
         let window = makeWindow()
@@ -69,11 +70,12 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         let item = item
         guard isComplete(item) else { return NSSound.beep() }
         close()
-        onAdd(item)
+        onEnd(item)
     }
 
     @objc func cancel() {
         close()
+        onEnd(nil)
     }
 
     private func close() {

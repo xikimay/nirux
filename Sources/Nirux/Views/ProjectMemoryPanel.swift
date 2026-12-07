@@ -428,6 +428,7 @@ final class ProjectMemoryPanel: NSObject {
         sheet.begin(on: window, memoryFolder: model.location.directory, allowsMemory: model.location.disabledBy == nil, filledWith: item) { [weak self] item in
             guard let self else { return }
             addSheet = nil
+            guard let item else { return }
             pendingAdd = item
             _ = write { self.actions.add(item) }
         }
