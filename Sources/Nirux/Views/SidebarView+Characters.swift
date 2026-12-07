@@ -105,21 +105,20 @@ extension SidebarView {
             let view = AgentCharacterView(.agent(character), state: .asleep, side: side, moves: animates)
             view.frame.origin = origin
             if let change = characterChanges[info.id] { view.play(from: change.from, since: change.at) }
-            let words = info.wake?.when.map { "asleep until \($0)" } ?? "asleep"
-            view.toolTip = [info.title, info.wake?.line].compactMap(\.self).joined(separator: "\n")
-            view.setAccessibilityElement(true)
-            view.setAccessibilityRole(.button)
-            view.setAccessibilityLabel("\(info.title), agent, \(words)")
-            let index = info.index
-            view.onPress = { [weak self] in
-                self?.clickRow(index)
-                return self != nil
-            }
             addExpandedView(view)
             characterViews[info.id] = view
-            hitAreas.append(SidebarHitArea(
-                frame: place.insetBy(dx: -Metrics.sleeperGap.width / 2, dy: -Metrics.sleeperGap.height / 2), region: .workspace(info.index)
-            ))
+
+            // Over its character: what the pointer and VoiceOver find.
+            let area = place.insetBy(dx: -Metrics.sleeperGap.width / 2, dy: -Metrics.sleeperGap.height / 2)
+            let button = SidebarSectionToggleView(frame: area)
+            button.acceptsFirstClick = false
+            let words = info.wake?.when.map { "asleep until \($0)" } ?? "asleep"
+            button.toolTip = [info.title, info.wake?.line].compactMap(\.self).joined(separator: "\n")
+            button.setAccessibilityLabel("\(info.title), agent, \(words)")
+            let index = info.index
+            button.onPress = { [weak self] in self?.clickRow(index) }
+            addExpandedView(button)
+            hitAreas.append(SidebarHitArea(frame: area, region: .workspace(info.index)))
         }
 
         let caption = NSTextField(labelWithString: Self.sleepersCaption(sleepers))

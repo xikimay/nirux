@@ -74,7 +74,7 @@ extension SidebarView {
                 : resized ? .resized : nil
             guard let kind else { continue }
             // On the sleepers' line it had no row to resize.
-            agentMoments[info.id] = AgentMoment(kind: kind, at: now, rowHeight: groupedSleeperIDs.contains(info.id) ? nil : heights[info.id])
+            agentMoments[info.id] = AgentMoment(kind: kind, at: now, rowHeight: heights[info.id])
         }
     }
 

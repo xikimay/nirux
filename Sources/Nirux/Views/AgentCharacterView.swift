@@ -272,11 +272,6 @@ final class AgentCharacterView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// VoiceOver's press, where the character stands for its agent (the
-    /// sleepers' line).
-    var onPress: (() -> Bool)?
-    override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
-
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         z.contentsScale = window?.backingScaleFactor ?? z.contentsScale

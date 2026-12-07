@@ -165,10 +165,11 @@ extension SidebarView {
         var hold: Hold?
     }
 
-    /// Each row's workspace id and frame, as built.
+    /// Each row's workspace id and frame, as built. A sleeper on the shared
+    /// line has none.
     func builtRows() -> [(id: String, frame: NSRect)] {
         hitAreas.compactMap { area in
-            guard case .workspace(let index) = area.region, let id = builtRowIDs[index] else { return nil }
+            guard case .workspace(let index) = area.region, let id = builtRowIDs[index], !groupedSleeperIDs.contains(id) else { return nil }
             return (id, area.frame)
         }
     }

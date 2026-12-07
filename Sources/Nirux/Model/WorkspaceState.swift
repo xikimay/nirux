@@ -137,8 +137,9 @@ final class WorkspaceState {
     /// launches; a task let go loses it.
     var wake: AgentWake?
     /// A resident's character, drawn from its name when it is kept
-    /// (`WorkspaceStore.setResident`): its own from then on, whatever its
-    /// name or space becomes. Kept across launches; a task let go loses it.
+    /// (`WorkspaceStore.setResident`): its own under another name, and in
+    /// another space unless an agent there has it. Kept across launches; a
+    /// task let go loses it.
     var character: AgentCharacter?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get

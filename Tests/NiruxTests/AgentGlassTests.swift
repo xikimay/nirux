@@ -105,14 +105,17 @@ final class AgentGlassTests: XCTestCase {
             XCTAssertGreaterThan(try XCTUnwrap(sidebar.rowFrame(workspaceID: id)).width, 100, "\(id) keeps its line")
         }
         let last = try XCTUnwrap(sidebar.characterViews["a8"])
-        XCTAssertEqual(last.accessibilityLabel(), "a8, agent, asleep until Dec 12")
+        // What the pointer finds over a sleeper names it and its wake.
+        let found = try XCTUnwrap(sidebar.hitTest(NSPoint(x: frame(last, in: sidebar).midX, y: frame(last, in: sidebar).midY)))
+        XCTAssertEqual(found.toolTip, "a8\nNext: Dec 12 · renewal")
+        XCTAssertEqual(found.accessibilityLabel(), "a8, agent, asleep until Dec 12")
         var clicked: [Int] = []
         sidebar.onWorkspaceClicked = { clicked.append($0) }
         XCTAssertTrue(sidebar.hitAreas.contains { area in
             guard case .workspace(8) = area.region else { return false }
             return area.frame.contains(NSPoint(x: last.frame.midX, y: last.frame.midY))
         })
-        XCTAssertTrue(last.accessibilityPerformPress())
+        XCTAssertTrue(found.accessibilityPerformPress())
         XCTAssertEqual(clicked, [8])
 
         sidebar.update(profiles: [], workspaces: Array(agents.dropLast()) + [task])
@@ -123,6 +126,21 @@ final class AgentGlassTests: XCTestCase {
         sidebar.update(profiles: [], workspaces: Array(agents.prefix(2)) + awake + [task])
         XCTAssertTrue(sidebar.groupedSleeperIDs.isEmpty, "a single sleeper")
         XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "a2")).height, SidebarExpandedMetrics.glassLineHeight)
+    }
+
+    /// An agent that falls asleep and joins the shared line has no row
+    /// left: nothing under it springs by a row's change.
+    func testAnAgentJoiningTheSleepersMovesNoRow() throws {
+        let shapes = AgentCharacter.Shape.allCases
+        let sleepers = (1..<9).map { row("a\($0)", index: $0, kept: shapes[$0], asleepUntil: TimeInterval(20 - $0)) }
+        let task = row("task", index: 9)
+        let sidebar = sidebar([row("a0", index: 0, kept: shapes[0], works: true)] + sleepers + [task])
+        sidebar.animates = true
+        XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "a0")).height, SidebarExpandedMetrics.glassLineHeight)
+        sidebar.update(profiles: [], workspaces: space([row("a0", index: 0, kept: shapes[0], asleepUntil: 21)] + sleepers + [task]))
+        XCTAssertTrue(sidebar.groupedSleeperIDs.contains("a0"))
+        XCTAssertNotNil(sidebar.agentMoments["a0"], "it fell asleep")
+        XCTAssertTrue(sidebar.expandedViews.allSatisfy { $0.layer?.animation(forKey: SidebarView.agentResizeKey(of: "a0")) == nil })
     }
 
     /// Folded, each agent is its character and the Lead its star, a line

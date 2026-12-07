@@ -284,7 +284,7 @@ final class WorkspaceStore {
         resident.character = drawnCharacter(of: resident)
     }
 
-    /// The character `task` draws from its name, apart from its space's agents'.
+    /// The character `resident` draws from its name, apart from its space's agents'.
     func drawnCharacter(of resident: WorkspaceState) -> AgentCharacter {
         AgentCharacter.drawn(
             from: resident.title,
