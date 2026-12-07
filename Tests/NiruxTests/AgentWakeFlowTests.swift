@@ -92,8 +92,8 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     /// wake_me notes the next wake; its row says it, its character asleep; a time
-    /// refused notes nothing and says why; the wake outlives a relaunch;
-    /// let go, the task loses it and can't note another.
+    /// refused notes nothing and says why; the wake and its character
+    /// outlive a relaunch; let go, the task loses it and can't note another.
     func testAKeptAgentNotesItsNextWake() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -121,12 +121,21 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(past.text.hasPrefix("That time has passed"), past.text)
             XCTAssertEqual(kept.task.wake, AgentWake(at: at + 86_400, reason: "check-up", agentUUID: kept.agentUUID), "nothing noted")
 
+            let character = try XCTUnwrap(kept.task.character)
             shell.saveState()
             shell.restoreState()
             let restored = try XCTUnwrap(shell.workspaces.first { $0.id == kept.task.id })
             XCTAssertEqual(restored.wake, AgentWake(at: at + 86_400, reason: "check-up", agentUUID: kept.agentUUID), "read back at launch")
-            shell.demoteResident(restored)
-            XCTAssertNil(restored.wake, "a task let go has no wake")
+            XCTAssertEqual(restored.character, character, "its character too")
+
+            // Kept by a build before the characters: it draws its own at launch.
+            restored.character = nil
+            shell.saveState()
+            shell.restoreState()
+            let again = try XCTUnwrap(shell.workspaces.first { $0.id == kept.task.id })
+            XCTAssertEqual(again.character, character)
+            shell.demoteResident(again)
+            XCTAssertNil(again.wake, "a task let go has no wake")
         }
     }
 
