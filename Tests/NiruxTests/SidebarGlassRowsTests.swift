@@ -442,7 +442,7 @@ final class SidebarGlassRowsTests: XCTestCase {
         }
         XCTAssertNil(shell.taskStations[workspace.id], "no Board read: none")
         XCTAssertTrue(shell.noteTaskStations(of: board, content: content(.checks), fresh: ["widgets"]))
-        let row = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: true, parentTitle: nil)
+        let row = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: true, parentTitle: nil, snapshot: ProcessSnapshot())
         let bar = NiruxShellView.commandBarContent(space: WorkspaceProfile.defaultProfile, task: row, waitingCount: 0)
         let palette = PaletteBadge(.working, station: shell.taskStations[workspace.id]?.station, now: 0)
         XCTAssertEqual(row.station, .checks)
