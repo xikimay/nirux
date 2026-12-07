@@ -223,11 +223,12 @@ public struct MissionMailbox: Sendable {
 
     /// The letters hooks took that Nirux hasn't recorded yet, oldest claim first.
     public func claims() -> [Claim] {
-        conversations().compactMap { try? folder(.claimed, of: $0) }.flatMap { folder -> [Claim] in
+        let decoder = JSONDecoder()
+        return conversations().compactMap { try? folder(.claimed, of: $0) }.flatMap { folder -> [Claim] in
             let conversation = folder.deletingLastPathComponent().lastPathComponent
             return Self.names(in: folder).compactMap { name in
                 let file = folder.appendingPathComponent(name)
-                guard let stamp = Self.claimedStamp(of: name), let letter = Self.letter(at: file) else { return nil }
+                guard let stamp = Self.claimedStamp(of: name), let letter = Self.letter(at: file, decoder: decoder) else { return nil }
                 return Claim(conversation: conversation, letter: letter, claimedAt: stamp / 1000, file: file)
             }
         }
@@ -370,24 +371,44 @@ public struct MissionMailbox: Sendable {
     public func sweep(now: TimeInterval) {
         let manager = FileManager.default
         let expired = now - Self.lifetime
+        let decoder = JSONDecoder()
         for conversation in conversations() {
             guard let waiting = try? folder(.waiting, of: conversation), let owed = try? folder(.owed, of: conversation),
+                  let claimed = try? folder(.claimed, of: conversation),
                   let markers = try? folder(.ids, of: conversation) else { continue }
-            for name in Self.names(in: waiting) where Self.postedAt(waiting.appendingPathComponent(name)) < expired {
-                // Out of reach first: a hook may be claiming it.
-                let taken = drafts.appendingPathComponent(UUID().uuidString)
-                guard (try? manager.createDirectory(at: drafts, withIntermediateDirectories: true)) != nil,
-                      Self.move(waiting.appendingPathComponent(name), to: taken) == 0 else { continue }
-                try? manager.removeItem(at: taken)
-                try? manager.removeItem(at: markers.appendingPathComponent(String(name.dropLast(5))))
+            var activeIDs = Set<String>()
+            for name in Self.names(in: waiting) {
+                let id = String(name.dropLast(5))
+                if Self.postedAt(waiting.appendingPathComponent(name), decoder: decoder) < expired {
+                    // Out of reach first: a hook may be claiming it.
+                    let taken = drafts.appendingPathComponent(UUID().uuidString)
+                    guard (try? manager.createDirectory(at: drafts, withIntermediateDirectories: true)) != nil,
+                          Self.move(waiting.appendingPathComponent(name), to: taken) == 0 else {
+                        activeIDs.insert(id)
+                        continue
+                    }
+                    try? manager.removeItem(at: taken)
+                    try? manager.removeItem(at: markers.appendingPathComponent(id))
+                } else {
+                    activeIDs.insert(id)
+                }
             }
-            for name in Self.names(in: owed) where Self.postedAt(owed.appendingPathComponent(name)) < expired {
-                try? markTyped(String(name.dropLast(5)), in: conversation)
+            for name in Self.names(in: owed) {
+                let id = String(name.dropLast(5))
+                if Self.postedAt(owed.appendingPathComponent(name), decoder: decoder) < expired {
+                    try? markTyped(id, in: conversation)
+                } else {
+                    activeIDs.insert(id)
+                }
             }
-            let leftover = (try? manager.contentsOfDirectory(atPath: markers.path)) ?? []
-            for id in leftover where place(of: id, in: conversation) == nil
-                && Self.age(of: markers.appendingPathComponent(id), now: now) >= Self.leftoverAge {
-                try? manager.removeItem(at: markers.appendingPathComponent(id))
+            for name in Self.names(in: claimed) {
+                if let (_, id) = Self.claimedParts(of: name) { activeIDs.insert(id) }
+            }
+            for entry in PosixDirectory.list(markers.path) where !activeIDs.contains(entry.name) {
+                let markerURL = markers.appendingPathComponent(entry.name)
+                if place(of: entry.name, in: conversation) == nil && Self.age(of: markerURL, now: now) >= Self.leftoverAge {
+                    try? manager.removeItem(at: markerURL)
+                }
             }
             // rmdir(2) leaves a folder something just went into.
             for state in [State.waiting, .claimed, .owed, .ids] { rmdir((try? folder(state, of: conversation))?.path ?? "") }
@@ -443,7 +464,7 @@ public struct MissionMailbox: Sendable {
     }
 
     private func conversations() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter(Self.isName)
+        PosixDirectory.list(root.path).compactMap { Self.isName($0.name) ? $0.name : nil }
     }
 
     /// Where the letter `id` is in `conversation`, if anywhere.
@@ -465,8 +486,18 @@ public struct MissionMailbox: Sendable {
     /// A session, thread or conversation id, or a Mission event's: a file
     /// name that can't climb out of its folder.
     static func isName(_ text: String) -> Bool {
-        guard let first = text.unicodeScalars.first, first != ".", text.unicodeScalars.count <= 128 else { return false }
-        return text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
+        var copy = text
+        return copy.withUTF8 { buf in
+            guard let first = buf.first, first != 0x2E, buf.count <= 128 else { return false }
+            for b in buf {
+                let ok = (b >= 0x30 && b <= 0x39)
+                    || (b >= 0x41 && b <= 0x5A)
+                    || (b >= 0x61 && b <= 0x7A)
+                    || b == 0x2D || b == 0x5F || b == 0x2E
+                if !ok { return false }
+            }
+            return true
+        }
     }
 
     private static func oldestFirst(_ letters: [Letter]) -> [Letter] {
@@ -481,6 +512,17 @@ public struct MissionMailbox: Sendable {
     /// The milliseconds a claimed letter's name starts with.
     private static func claimedStamp(of name: String) -> Double? {
         name.split(separator: "-", maxSplits: 1).first.flatMap { Double($0) }
+    }
+
+    private static func claimedParts(of name: String) -> (stamp: Double, id: String)? {
+        guard name.hasSuffix(".json"),
+              let dash = name.firstIndex(of: "-"),
+              let stamp = Double(name[..<dash])
+        else { return nil }
+        let idStart = name.index(after: dash)
+        let idEnd = name.index(name.endIndex, offsetBy: -5)
+        guard idStart < idEnd else { return nil }
+        return (stamp, String(name[idStart..<idEnd]))
     }
 
     /// Creates `marker` unless it exists: false then.
@@ -511,20 +553,19 @@ public struct MissionMailbox: Sendable {
     }
 
     private static func age(of file: URL, now: TimeInterval) -> TimeInterval {
-        let modified = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)?.timeIntervalSince1970
-        return now - (modified ?? now)
+        now - (FileStatus(file.path)?.modified.timeIntervalSince1970 ?? now)
     }
 
     /// When a letter was posted; an unreadable one, when it was written.
-    private static func postedAt(_ file: URL) -> TimeInterval {
-        letter(at: file)?.postedAt ?? (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    private static func postedAt(_ file: URL, decoder: JSONDecoder = JSONDecoder()) -> TimeInterval {
+        letter(at: file, decoder: decoder)?.postedAt ?? FileStatus(file.path)?.modified.timeIntervalSince1970 ?? 0
     }
 
     private static func names(in folder: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".json") }
+        PosixDirectory.list(folder.path).compactMap { $0.name.hasSuffix(".json") ? $0.name : nil }
     }
 
-    private static func letter(at file: URL) -> Letter? {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Letter.self, from: $0) }
+    private static func letter(at file: URL, decoder: JSONDecoder = JSONDecoder()) -> Letter? {
+        (try? Data(contentsOf: file)).flatMap { try? decoder.decode(Letter.self, from: $0) }
     }
 }

@@ -278,6 +278,29 @@ struct MissionDeliveryTests {
         #expect(box.running(in: getpid()) == "cleared")
     }
 
+    /// A claim counts as its letter reads: an unreadable one or a folder
+    /// isn't claimed, the id is the letter's, and at one claim time the
+    /// letter posted later is the one kept. A name starting with "-" has
+    /// the stamp after it.
+    @Test func placesReadEachClaimedLetter() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try mailbox.post(Letter(id: "x", text: "", postedAt: 1), to: "a")
+        _ = mailbox.claim("a", at: 5)
+        let claimedA = root.appendingPathComponent("a/claimed")
+        let claimedB = root.appendingPathComponent("b/claimed")
+        try FileManager.default.createDirectory(at: claimedB, withIntermediateDirectories: true)
+        try JSONEncoder().encode(Letter(id: "inside", text: "", postedAt: 1)).write(to: claimedA.appendingPathComponent("6000-outside.json"))
+        try Data("{".utf8).write(to: claimedA.appendingPathComponent("7000-broken.json"))
+        try FileManager.default.createDirectory(at: claimedA.appendingPathComponent("8000-folder.json"), withIntermediateDirectories: true)
+        try JSONEncoder().encode(Letter(id: "tie", text: "", postedAt: 2)).write(to: claimedA.appendingPathComponent("9000-tie.json"))
+        try JSONEncoder().encode(Letter(id: "tie", text: "", postedAt: 1)).write(to: claimedB.appendingPathComponent("9000-tie.json"))
+        try JSONEncoder().encode(Letter(id: "dash", text: "", postedAt: 1)).write(to: claimedB.appendingPathComponent("-4000-dash.json"))
+        #expect(mailbox.places() == [
+            "x": .claimed(conversation: "a", at: 5), "inside": .claimed(conversation: "a", at: 6), "tie": .claimed(conversation: "a", at: 9),
+            "dash": .claimed(conversation: "b", at: 4)
+        ])
+    }
+
     @Test func aClaimedLetterMatchesItsWholeID() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try mailbox.post(Letter(id: "a-b", text: "", postedAt: 1), to: "session")

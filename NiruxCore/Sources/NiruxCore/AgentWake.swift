@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A kept agent's next wake (wake_me): at `at`, Nirux types `reason` into
 /// its prompt. It notes one at a time; "every morning" is tomorrow
@@ -228,13 +229,29 @@ extension AgentWake {
         return opening + " Read your notes, then end on a question if the user is needed, or note your next wake with wake_me."
     }
 
+    private struct FormatterCache {
+        var calendars: [TimeZone: Calendar] = [:]
+        var stampFormatters: [TimeZone: DateFormatter] = [:]
+    }
+
+    private static let cache = OSAllocatedUnfairLock(uncheckedState: FormatterCache())
+
     /// "Dec 12 at 09:00", for the agent: the same words on every Mac.
     public static func stamp(_ time: TimeInterval, timeZone: TimeZone) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "MMM d 'at' HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: time))
+        cache.withLockUnchecked { state in
+            let formatter: DateFormatter
+            if let kept = state.stampFormatters[timeZone] {
+                formatter = kept
+            } else {
+                if state.stampFormatters.count >= 16 { state.stampFormatters.removeAll(keepingCapacity: true) }
+                formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = timeZone
+                formatter.dateFormat = "MMM d 'at' HH:mm"
+                state.stampFormatters[timeZone] = formatter
+            }
+            return formatter.string(from: Date(timeIntervalSince1970: time))
+        }
     }
 
     /// Where it stands, as its row says it.
@@ -272,11 +289,23 @@ extension AgentWake {
     /// When, on its row: the time today, the weekday and time within the
     /// week, else the day ("Dec 12").
     public func when(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
         let date = Date(timeIntervalSince1970: at)
-        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
-        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
+        let days = Self.cache.withLockUnchecked { state -> Int in
+            let calendar: Calendar
+            if let kept = state.calendars[timeZone] {
+                calendar = kept
+            } else {
+                if state.calendars.count >= 16 { state.calendars.removeAll(keepingCapacity: true) }
+                var created = Calendar(identifier: .gregorian)
+                created.timeZone = timeZone
+                state.calendars[timeZone] = created
+                calendar = created
+            }
+            let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
+            return calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
+        }
+        // Not kept: no test shows a locale's == tells the user's own clock
+        // settings apart.
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone

@@ -191,9 +191,29 @@ final class PtyForegroundProcessTests: XCTestCase {
     }
 
     /// A live snapshot reads a process's arguments once: a later ask for
-    /// more reads them again, one for fewer gets the first ones.
+    /// more reads them again, one for fewer gets the first ones, and a read
+    /// that gave none (it failed) is read again.
+    func testALiveSnapshotRemembersEachProcesssArguments() {
+        let snapshot = ProcessSnapshot()
+        let arguments = ["/bin/sh"] + (1...40).map { "a\($0)" }
+        var reads: [Int] = []
+        var fails = true
+        let read = { (_: pid_t, maxArgs: Int) -> [String] in
+            reads.append(maxArgs)
+            return fails ? [] : Array(arguments.prefix(maxArgs))
+        }
+        XCTAssertEqual(snapshot.resolvedArguments(of: 1, maxArgs: 8, read: read), [])
+        fails = false
+        XCTAssertEqual(snapshot.resolvedArguments(of: 1, maxArgs: 8, read: read), Array(arguments.prefix(8)))
+        XCTAssertEqual(snapshot.resolvedArguments(of: 1, maxArgs: 8, read: read), Array(arguments.prefix(8)))
+        XCTAssertEqual(snapshot.resolvedArguments(of: 1, maxArgs: 32, read: read), Array(arguments.prefix(32)))
+        XCTAssertEqual(snapshot.resolvedArguments(of: 1, maxArgs: 8, read: read), Array(arguments.prefix(8)))
+        XCTAssertEqual(reads, [8, 8, 32])
+    }
+
+    /// The kernel's arguments of a live process, remembered once read.
     @MainActor
-    func testALiveSnapshotRemembersEachProcesssArguments() throws {
+    func testALiveSnapshotReadsAProcesssArguments() throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "read line; true", "sh"] + (1...40).map { "a\($0)" }
@@ -207,10 +227,10 @@ final class PtyForegroundProcessTests: XCTestCase {
         waitUntil("its arguments", timeout: 5) { ProcessSnapshot.arguments(of: pid, maxArgs: 64).count == 44 }
 
         let snapshot = ProcessSnapshot()
-        XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 8), ProcessSnapshot.arguments(of: pid, maxArgs: 8))
-        let all = ProcessSnapshot.arguments(of: pid, maxArgs: 32)
-        XCTAssertEqual(all.count, 32)
-        XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 32), all)
+        // A read can fail for a moment; one that did isn't remembered.
+        waitUntil("its first 32 arguments", timeout: 5) { snapshot.resolvedArguments(of: pid, maxArgs: 32).count == 32 }
+        let all = snapshot.resolvedArguments(of: pid, maxArgs: 32)
+        XCTAssertEqual(all.suffix(2), ["a27", "a28"])
         XCTAssertEqual(snapshot.resolvedArguments(of: pid, maxArgs: 8), Array(all.prefix(8)))
     }
 }

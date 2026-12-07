@@ -82,13 +82,33 @@ public struct ConversationArchive: Sendable {
         var parser = parser
         var pending = Data()
         let read = decompress(sessionID: sessionID, isCancelled: isCancelled) { chunk in
+            if pending.isEmpty {
+                var start = chunk.startIndex
+                while let newline = chunk.firstIndex(of: 0x0A, from: start) {
+                    parser.consume(line: chunk[start..<newline])
+                    start = chunk.index(after: newline)
+                }
+                if start < chunk.endIndex {
+                    pending.append(chunk[start...])
+                }
+                return
+            }
+            let scanStart = pending.endIndex
             pending.append(chunk)
-            var start = pending.startIndex
-            while let newline = pending[start...].firstIndex(of: 0x0A) {
+            guard let firstNewline = pending.firstIndex(of: 0x0A, from: scanStart) else { return }
+            parser.consume(line: pending[pending.startIndex..<firstNewline])
+            var start = pending.index(after: firstNewline)
+            while let newline = pending.firstIndex(of: 0x0A, from: start) {
                 parser.consume(line: pending[start..<newline])
                 start = pending.index(after: newline)
             }
-            pending.removeSubrange(..<start)
+            if start < pending.endIndex {
+                pending.removeSubrange(..<start)
+            } else if pending.count <= 256 * 1024 {
+                pending.removeAll(keepingCapacity: true)
+            } else {
+                pending = Data()
+            }
         }
         return read ? parser : nil
     }
@@ -267,13 +287,10 @@ public struct ConversationArchive: Sendable {
             modified = Time(seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
         }
 
-        /// A regular file that opens for reading, never through a link.
+        /// A regular file readable without following symlinks.
         init?(path: String) {
-            let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard descriptor >= 0 else { return nil }
-            defer { close(descriptor) }
             var info = stat()
-            guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, R_OK) == 0 else { return nil }
             self.init(info)
         }
     }
@@ -283,12 +300,36 @@ public struct ConversationArchive: Sendable {
 struct ConversationLines: TranscriptLineParser {
     var kept = Data()
     private static let uuidKey = Data(#""uuid":"#.utf8)
+    private static let uuidWord = Data(#""uuid""#.utf8)
+    private static let typePrefix = Data(#"{"type":""#.utf8)
+    private static let toolUseResultWord = Data(#""toolUseResult""#.utf8)
+    private static let keptTypeMarkers = ConversationArchive.keptTypes.map { Data("\"\($0)\"".utf8) }
+    private static let unicodeEscape = Data([0x5C, 0x75])
 
     mutating func consume(line: Data) {
+        // A key or a type spelled with an escape is read whole.
+        if !line.contains(Self.unicodeEscape) {
+            if Self.isProgressOrSnapshot(line) {
+                guard line.contains(Self.uuidWord) else { return }
+            } else if line.starts(with: Self.typePrefix) {
+                if !line.contains(Self.uuidWord) {
+                    let typeStart = line.index(line.startIndex, offsetBy: Self.typePrefix.count)
+                    let typeEnd = line.firstIndex(of: 0x22, from: typeStart) ?? line.endIndex
+                    let typeName = String(decoding: line[typeStart..<typeEnd], as: UTF8.self)
+                    if !ConversationArchive.keptTypes.contains(typeName),
+                       !Self.keptTypeMarkers.contains(where: { line.contains($0) }) {
+                        return
+                    }
+                }
+            } else {
+                let mayKeep = line.contains(Self.uuidWord) || Self.keptTypeMarkers.contains { line.contains($0) }
+                guard mayKeep else { return }
+            }
+        }
         guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             // Foundation refuses some JSON that Node writes (a lone surrogate
             // where a cut went through an emoji): such a line stays whole.
-            if line.range(of: Self.uuidKey) != nil {
+            if line.contains(Self.uuidKey) {
                 kept.append(line)
                 kept.append(0x0A)
             }
@@ -296,7 +337,7 @@ struct ConversationLines: TranscriptLineParser {
         }
         guard object["uuid"] != nil || (object["type"] as? String).map(ConversationArchive.keptTypes.contains) == true
         else { return }
-        if object.removeValue(forKey: "toolUseResult") == nil {
+        if !line.contains(Self.toolUseResultWord) || object.removeValue(forKey: "toolUseResult") == nil {
             kept.append(line)
         } else if let slim = try? JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes) {
             kept.append(slim)

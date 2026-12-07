@@ -110,7 +110,7 @@ struct KnowledgeLinksTests {
         #expect(KnowledgeFlag.problem(about: "", text: "x", evidence: nil) != nil)
         #expect(KnowledgeFlag.problem(about: "a", text: "two\nlines", evidence: nil) != nil)
         for leak in ["token = ghp_0123456789abcdefghijABCDEFGHIJ", "password: hunter22secret", "write to jane.doe@example.com",
-                     "call +33 6 12 34 56 78", "key sk-ant-0123456789abcdefghijklmnop", "-----BEGIN RSA PRIVATE KEY-----",
+                     "call +33 6 12 34 56 78", "call +３３ ６ １２ ３４ ５６ ７８", "key sk-ant-0123456789abcdefghijklmnop", "-----BEGIN RSA PRIVATE KEY-----",
                      "ring 06 12 34 56 78", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345", "secret = \"s3cr3t-value\""] {
             #expect(KnowledgeFlag.problem(about: "x", text: leak, evidence: nil) != nil, "\(leak)")
         }

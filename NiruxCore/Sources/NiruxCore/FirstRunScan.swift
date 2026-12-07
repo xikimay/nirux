@@ -92,16 +92,38 @@ public struct FirstRunScan: Equatable, Sendable {
         let locator = RepositoryLocator(home: home, files: files)
         let found = claudeConversations(home: home, since: since, files: files)
             + codexConversations(home: home, since: since, now: now, files: files)
+        struct RepoKey: Hashable { let folder: String; let branch: String? }
+        var repoCache: [RepoKey: String?] = [:]
+        var dirCache: [String: Bool] = [:]
         let conversations = found.map { found in
             // A folder macOS guards is named from its path: opening it
             // would ask the user for access.
             let guarded = locator.isGuarded(found.folder)
+            let exists: Bool
+            if guarded {
+                exists = true
+            } else if let cached = dirCache[found.folder] {
+                exists = cached
+            } else {
+                let checked = locator.isDirectory(found.folder)
+                dirCache[found.folder] = checked
+                exists = checked
+            }
+            let repoKey = RepoKey(folder: found.folder, branch: found.branch)
+            let repo: String?
+            if let cached = repoCache[repoKey] {
+                repo = cached
+            } else {
+                let computed = guarded
+                    ? locator.namedRepository(of: found.folder, branch: found.branch)
+                    : locator.repository(of: found.folder, branch: found.branch)
+                repoCache[repoKey] = computed
+                repo = computed
+            }
             return Conversation(
                 agent: found.agent, sessionID: found.sessionID, transcriptPath: found.path, folder: found.folder,
-                folderExists: guarded || locator.isDirectory(found.folder), branch: found.branch,
-                repository: guarded
-                    ? locator.namedRepository(of: found.folder, branch: found.branch)
-                    : locator.repository(of: found.folder, branch: found.branch),
+                folderExists: exists, branch: found.branch,
+                repository: repo,
                 title: found.title, lastActivity: found.modified
             )
         }.sorted { $0.lastActivity > $1.lastActivity }
@@ -135,28 +157,72 @@ extension FirstRunScan {
     /// past this isn't listed.
     static let headLimit = 16 * 1024 * 1024
 
+    private static let cwdMarker = Data("\"cwd\"".utf8)
+    private static let titleMarker = Data("-title\"".utf8)
+
     /// `~/.claude/projects/<folder>/<session>.jsonl`, changed since `since`.
     static func claudeConversations(home: String, since: Date, files: FileManager, projects isIncluded: (String) -> Bool = { _ in true }) -> [Found] {
         let projects = home + "/.claude/projects"
-        let folders = ((try? files.contentsOfDirectory(atPath: projects)) ?? []).filter(isIncluded).map { projects + "/" + $0 }
+        let folders = PosixDirectory.list(projects).compactMap { entry in
+            isIncluded(entry.name) ? projects + "/" + entry.name : nil
+        }
         return recentFiles(in: folders, since: since, files: files, named: { $0.hasSuffix(".jsonl") }).compactMap { path, modified in
-            // A resumed conversation's file starts with lines copied from
-            // the one it resumed, which keep that one's `sessionId`: its
-            // own lines say how it runs.
             let sessionID = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            let named = "\"cwd\""
-            guard let first = firstJSONLine(of: path, containing: named, where: { $0["cwd"] is String && $0["sessionId"] as? String == sessionID })
-                    ?? firstJSONLine(of: path, containing: named, where: { $0["cwd"] is String }),
-                  let folder = first["cwd"] as? String, first["isSidechain"] as? Bool != true,
-                  (first["entrypoint"] as? String)?.hasPrefix("sdk-") != true
-            else { return nil }
-            let lines = [false, true].flatMap { jsonLines(read(path, fromEnd: $0), containing: "-title\"") }
-            let title = lines.compactMap { $0["customTitle"] as? String }.last ?? lines.compactMap { $0["aiTitle"] as? String }.last
+            guard let scanned = scanClaudeFile(path: path, sessionID: sessionID) else { return nil }
             return Found(
-                agent: .claude, sessionID: sessionID, path: path, folder: folder,
-                branch: (first["gitBranch"] as? String).flatMap { $0.isEmpty ? nil : $0 }, title: title, modified: modified
+                agent: .claude, sessionID: sessionID, path: path, folder: scanned.folder,
+                branch: scanned.branch, title: scanned.title, modified: modified
             )
         }
+    }
+
+    /// The folder and branch of the first line naming a folder, and the
+    /// latest title in the head and the tail, with one open.
+    private static func scanClaudeFile(path: String, sessionID: String) -> (folder: String, branch: String?, title: String?)? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        // A resumed conversation's file starts with lines copied from the
+        // one it resumed, which keep that one's `sessionId`: its own lines
+        // say how it runs.
+        var matched: [String: Any]?
+        var fallback: [String: Any]?
+        var head = Data()
+        walkHead(fd, reads: { if head.isEmpty { head = Data($0) } }) { line in
+            guard line.contains(Self.cwdMarker),
+                  let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["cwd"] is String
+            else { return false }
+            if fallback == nil { fallback = object }
+            guard object["sessionId"] as? String == sessionID else { return false }
+            matched = object
+            return true
+        }
+        guard let first = matched ?? fallback,
+              let folder = first["cwd"] as? String,
+              first["isSidechain"] as? Bool != true,
+              (first["entrypoint"] as? String)?.hasPrefix("sdk-") != true
+        else { return nil }
+
+        var lastCustom: String?
+        var lastAI: String?
+        func collectTitles(in data: Data) {
+            data.forEachLine { line in
+                guard line.contains(Self.titleMarker),
+                      let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+                else { return }
+                if let custom = obj["customTitle"] as? String { lastCustom = custom }
+                if let ai = obj["aiTitle"] as? String { lastAI = ai }
+            }
+        }
+        collectTitles(in: head)
+        var info = stat()
+        if fstat(fd, &info) == 0, Int(info.st_size) > edgeBytes {
+            var tail = Data(count: edgeBytes)
+            let n = tail.withUnsafeMutableBytes { pread(fd, $0.baseAddress, edgeBytes, off_t(Int(info.st_size) - edgeBytes)) }
+            if n > 0 { collectTitles(in: tail.prefix(n)) }
+        }
+        let branch = (first["gitBranch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return (folder, branch, lastCustom ?? lastAI)
     }
 
     /// `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` changed since `since`;
@@ -196,16 +262,15 @@ extension FirstRunScan {
     /// Regular files directly in `folders` whose name passes, changed since
     /// `since`.
     static func recentFiles(in folders: [String], since: Date, files: FileManager, named: (String) -> Bool) -> [(String, Date)] {
-        folders.flatMap { folder in
-            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter(named).compactMap { name in
-                let path = folder + "/" + name
-                guard let attributes = try? files.attributesOfItem(atPath: path),
-                      attributes[.type] as? FileAttributeType == .typeRegular,
-                      let modified = attributes[.modificationDate] as? Date, modified >= since
-                else { return nil }
-                return (path, modified)
+        var out: [(String, Date)] = []
+        for folder in folders {
+            for entry in PosixDirectory.list(folder) where named(entry.name) {
+                let path = folder + "/" + entry.name
+                guard let st = FileStatus(path), st.isFile, st.modified >= since else { continue }
+                out.append((path, st.modified))
             }
         }
+        return out
     }
 
     /// The first or last `edgeBytes` of a regular file; empty when it can't
@@ -223,34 +288,65 @@ extension FirstRunScan {
     /// The first whole line of the file holding `needle` that parses to an
     /// object `accept` takes, within `headLimit` bytes.
     static func firstJSONLine(of path: String, containing needle: String, where accept: ([String: Any]) -> Bool) -> [String: Any]? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
         let marker = Data(needle.utf8)
-        var pending = Data()
-        var consumed = 0
-        while consumed < headLimit {
-            let chunk = (try? handle.read(upToCount: edgeBytes)) ?? Data()
-            consumed += chunk.count
-            pending.append(chunk)
-            guard chunk.isEmpty || chunk.contains(UInt8(ascii: "\n")) else { continue }
-            var lines = pending.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-            if !chunk.isEmpty { pending = Data(lines.removeLast()) }
-            for line in lines where line.range(of: marker) != nil {
-                if let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], accept(object) { return object }
-            }
-            if chunk.isEmpty { return nil }
+        var found: [String: Any]?
+        walkHead(fd) { line in
+            guard line.contains(marker), let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], accept(object)
+            else { return false }
+            found = object
+            return true
         }
-        return nil
+        return found
     }
 
-    /// The whole lines of `data` holding `needle`, as JSON objects, parsed
-    /// as they're asked for. A line cut by the read's edge doesn't parse and
-    /// is skipped.
-    static func jsonLines(_ data: Data, containing needle: String) -> some Sequence<[String: Any]> {
+    /// The file's lines, read `edgeBytes` at a time while fewer than
+    /// `headLimit` bytes came, and its unterminated end once a read finds
+    /// nothing more, until `visit` returns true. `reads` gets each read.
+    private static func walkHead(_ fd: Int32, reads: (Data) -> Void = { _ in }, _ visit: (Data) -> Bool) {
+        var pending = Data()
+        var buf = Data(count: edgeBytes)
+        var consumed = 0
+        while consumed < headLimit {
+            let n = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, edgeBytes, off_t(consumed)) }
+            let isEOF = n <= 0
+            if n > 0 {
+                reads(buf.prefix(n))
+                consumed += n
+                let scanStart = pending.endIndex
+                pending.append(buf.prefix(n))
+                if pending.firstIndex(of: 0x0A, from: scanStart) == nil { continue }
+            }
+            var start = pending.startIndex
+            while let nl = pending.firstIndex(of: 0x0A, from: start) {
+                if visit(pending[start..<nl]) { return }
+                start = pending.index(after: nl)
+            }
+            if isEOF {
+                if start < pending.endIndex { _ = visit(pending[start...]) }
+                return
+            }
+            if start < pending.endIndex {
+                pending.removeSubrange(..<start)
+            } else {
+                pending.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+
+    /// The whole lines of `data` holding `needle`, as JSON objects.
+    static func jsonLines(_ data: Data, containing needle: String) -> [[String: Any]] {
         let marker = Data(needle.utf8)
-        return data.split(separator: UInt8(ascii: "\n")).lazy
-            .filter { $0.range(of: marker) != nil }
-            .compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
+        var out: [[String: Any]] = []
+        data.forEachLine { line in
+            if line.contains(marker),
+               let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] {
+                out.append(obj)
+            }
+        }
+        return out
     }
 }
 
