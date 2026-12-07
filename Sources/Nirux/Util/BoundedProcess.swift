@@ -126,7 +126,7 @@ enum BoundedProcess {
         onStandardOutput: (@Sendable (Data) -> Void)? = nil,
         keepsStandardOutput: Bool = true
     ) -> Outcome? {
-        guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+        guard isExecutableFile(atPath: executableURL.path) else {
             return nil
         }
         // Past 4,096 arguments `Process.run()` raises an Objective-C
@@ -144,9 +144,12 @@ enum BoundedProcess {
         case .inherited(let adding):
             // Never the canary's token (CanaryChannel): only its runner may
             // drive the app. Nirux's own environment stays as it is.
-            process.environment = ProcessInfo.processInfo.environment
-                .merging(adding) { _, override in override }
-                .filter { $0.key != CanaryChannel.tokenKey }
+            var resolved = ProcessInfo.processInfo.environment
+            resolved.removeValue(forKey: CanaryChannel.tokenKey)
+            for (key, value) in adding where key != CanaryChannel.tokenKey {
+                resolved[key] = value
+            }
+            process.environment = resolved
         case .replaced(let variables):
             process.environment = variables
         }
@@ -295,6 +298,14 @@ enum BoundedProcess {
         }
     }
 
+    private static func isExecutableFile(atPath path: String) -> Bool {
+        var info = stat()
+        guard stat(path, &info) == 0, (info.st_mode & S_IFMT) != S_IFDIR else { return false }
+        return access(path, X_OK) == 0
+    }
+
+    private static let readBufferSize = 16 * 1024
+
     /// Reads every pipe until EOF, polling them together so a child that
     /// fills one pipe while another is being read can never stall. Once the
     /// process has exited, only what it left buffered is taken: later bytes
@@ -315,15 +326,17 @@ enum BoundedProcess {
         onStandardOutput: (@Sendable (Data) -> Void)?,
         keepsStandardOutput: Bool
     ) -> (standardOutput: Data, standardError: Data, stop: Stop?) {
-        let readHandles = [output, errorOutput].compactMap { $0?.fileHandleForReading }
+        let outHandle = output.fileHandleForReading
+        let errHandle = errorOutput?.fileHandleForReading
+        let readHandles = errHandle.map { [outHandle, $0] } ?? [outHandle]
         let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
         var data = [Data](repeating: Data(), count: readHandles.count)
-        var openIndices = Array(readHandles.indices)
+        var openMask: UInt8 = errHandle == nil ? 0b01 : 0b11
         var hasExited = false
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let rawBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: readBufferSize)
+        defer { rawBuffer.deallocate() }
 
         var reported = 0
-        // Standard output's size, kept or not.
         var outputBytes = 0
         var lastOutputAt = ProcessInfo.processInfo.systemUptime
         func report() {
@@ -333,11 +346,13 @@ enum BoundedProcess {
             guard data[0].count > reported else { return }
             lastOutputAt = ProcessInfo.processInfo.systemUptime
             outputBytes += data[0].count - reported
-            onStandardOutput?(data[0].subdata(in: reported..<data[0].count))
+            if let onStandardOutput {
+                onStandardOutput(data[0].subdata(in: reported..<data[0].count))
+            }
             if keepsStandardOutput {
                 reported = data[0].count
             } else {
-                data[0] = Data()
+                data[0].removeAll(keepingCapacity: true)
                 reported = 0
             }
         }
@@ -352,7 +367,6 @@ enum BoundedProcess {
         }
 
         func stopped(_ stop: Stop) -> (standardOutput: Data, standardError: Data, stop: Stop?) {
-            // After exit the semaphore is spent and the pid may be reused.
             if !hasExited {
                 terminate(process, didTerminate: didTerminate)
             }
@@ -362,14 +376,14 @@ enum BoundedProcess {
             return (data[0], data.count > 1 ? data[1] : Data(), stop)
         }
 
-        while !openIndices.isEmpty {
+        while openMask != 0 {
             if didTerminate.wait(timeout: .now()) == .success {
                 hasExited = true
                 guard readLeftovers(
                     readHandles,
-                    openIndices: &openIndices,
+                    openMask: &openMask,
                     into: &data,
-                    buffer: &buffer
+                    buffer: rawBuffer
                 ) else { return stopped(.readFailed) }
                 report()
                 guard !isOverLimit() else { return stopped(.outputLimit) }
@@ -380,36 +394,56 @@ enum BoundedProcess {
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { return stopped(.timedOut) }
 
-            var descriptorStates = openIndices.map { index in
-                pollfd(
-                    fd: readHandles[index].fileDescriptor,
-                    events: Int16(POLLIN | POLLHUP | POLLERR),
-                    revents: 0
-                )
+            var states = (
+                pollfd(fd: -1, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0),
+                pollfd(fd: -1, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
+            )
+            var slotIndices = (0, 0)
+            var slotCount = 0
+            if openMask & 0b01 != 0 {
+                states.0.fd = readHandles[0].fileDescriptor
+                slotIndices.0 = 0
+                slotCount = 1
+            }
+            if openMask & 0b10 != 0 {
+                if slotCount == 0 {
+                    states.0.fd = readHandles[1].fileDescriptor
+                    slotIndices.0 = 1
+                } else {
+                    states.1.fd = readHandles[1].fileDescriptor
+                    slotIndices.1 = 1
+                }
+                slotCount += 1
             }
             let waitMilliseconds = Int32(min(max(remaining * 1_000, 1), 50))
-            let pollResult = Darwin.poll(
-                &descriptorStates,
-                nfds_t(descriptorStates.count),
-                waitMilliseconds
-            )
+            let pollResult = withUnsafeMutablePointer(to: &states) { ptr in
+                ptr.withMemoryRebound(to: pollfd.self, capacity: 2) {
+                    Darwin.poll($0, nfds_t(slotCount), waitMilliseconds)
+                }
+            }
             if pollResult < 0 {
                 if errno == EINTR { continue }
                 return stopped(.readFailed)
             }
             guard pollResult > 0 else { continue }
 
-            guard readReadyPipes(
-                descriptorStates,
-                openIndices: &openIndices,
-                into: &data,
-                buffer: &buffer
-            ) else { return stopped(.readFailed) }
+            for slot in 0..<slotCount {
+                let state = slot == 0 ? states.0 : states.1
+                guard state.revents != 0 else { continue }
+                let index = slot == 0 ? slotIndices.0 : slotIndices.1
+                let bytesRead = Darwin.read(state.fd, rawBuffer, readBufferSize)
+                if bytesRead > 0 {
+                    data[index].append(rawBuffer, count: bytesRead)
+                } else if bytesRead == 0 {
+                    openMask &= ~UInt8(1 << index)
+                } else if errno != EINTR {
+                    return stopped(.readFailed)
+                }
+            }
             report()
             guard !isOverLimit() else { return stopped(.outputLimit) }
         }
 
-        // The pipes closed; the process may still be running.
         while !hasExited {
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { return stopped(.timedOut) }
@@ -417,7 +451,7 @@ enum BoundedProcess {
             hasExited = didTerminate.wait(timeout: .now() + min(remaining, 0.05)) == .success
         }
         for index in readHandles.indices {
-            if openIndices.contains(index) {
+            if openMask & UInt8(1 << index) != 0 {
                 discardDescendantOutput(readHandles[index])
             } else {
                 try? readHandles[index].close()
@@ -426,54 +460,21 @@ enum BoundedProcess {
         return (data[0], data.count > 1 ? data[1] : Data(), nil)
     }
 
-    /// Reads once from each pipe `poll` reported ready, dropping pipes at
-    /// EOF. Returns false on a read error.
-    private static func readReadyPipes(
-        _ descriptorStates: [pollfd],
-        openIndices: inout [Int],
-        into data: inout [Data],
-        buffer: inout [UInt8]
-    ) -> Bool {
-        var reachedEnd: Set<Int> = []
-        for (slot, index) in openIndices.enumerated()
-        where descriptorStates[slot].revents != 0 {
-            let descriptor = descriptorStates[slot].fd
-            let bytesRead = buffer.withUnsafeMutableBytes { bytes in
-                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
-            }
-            if bytesRead > 0 {
-                data[index].append(contentsOf: buffer[..<bytesRead])
-            } else if bytesRead == 0 {
-                reachedEnd.insert(index)
-            } else if errno != EINTR {
-                return false
-            }
-        }
-        openIndices.removeAll { reachedEnd.contains($0) }
-        return true
-    }
-
-    /// After exit: reads exactly the bytes each pipe held at that moment,
-    /// then drops pipes that are at EOF (readable, nothing buffered).
-    /// Returns false on a read error.
     private static func readLeftovers(
         _ readHandles: [FileHandle],
-        openIndices: inout [Int],
+        openMask: inout UInt8,
         into data: inout [Data],
-        buffer: inout [UInt8]
+        buffer: UnsafeMutablePointer<UInt8>
     ) -> Bool {
-        var reachedEnd: Set<Int> = []
-        for index in openIndices {
+        for index in readHandles.indices where openMask & UInt8(1 << index) != 0 {
             let descriptor = readHandles[index].fileDescriptor
             var buffered: Int32 = 0
             guard ioctl(descriptor, bytesBufferedRequest, &buffered) == 0 else { return false }
             var remaining = Int(buffered)
             while remaining > 0 {
-                let bytesRead = buffer.withUnsafeMutableBytes { bytes in
-                    Darwin.read(descriptor, bytes.baseAddress, min(remaining, bytes.count))
-                }
+                let bytesRead = Darwin.read(descriptor, buffer, min(remaining, readBufferSize))
                 if bytesRead > 0 {
-                    data[index].append(contentsOf: buffer[..<bytesRead])
+                    data[index].append(buffer, count: bytesRead)
                     remaining -= bytesRead
                 } else if bytesRead == 0 {
                     break
@@ -485,10 +486,9 @@ enum BoundedProcess {
             if Darwin.poll(&state, 1, 0) > 0,
                ioctl(descriptor, bytesBufferedRequest, &buffered) == 0,
                buffered == 0 {
-                reachedEnd.insert(index)
+                openMask &= ~UInt8(1 << index)
             }
         }
-        openIndices.removeAll { reachedEnd.contains($0) }
         return true
     }
 
