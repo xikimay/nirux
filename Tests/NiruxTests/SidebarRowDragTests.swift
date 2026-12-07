@@ -303,9 +303,9 @@ final class SidebarRowDragTests: XCTestCase {
 
     // MARK: - Its ghost
 
-    /// The ghost of a dragged row is a card on a layer of its own, under
-    /// its title: the view's layer, which AppKit owns, takes no radius and
-    /// cuts nothing, and the card casts the shadow.
+    /// The ghost of a dragged row is a card on a layer of its own, the
+    /// lowest in the view's: that one, which AppKit owns, takes no radius
+    /// and cuts nothing, and the card casts the shadow.
     func testADraggedRowsGhostCastsItsShadow() throws {
         let (sidebar, window) = sidebar([row("a", index: 0, active: true), row("b", index: 1), row("c", index: 2)])
         defer { window.close() }
@@ -324,6 +324,7 @@ final class SidebarRowDragTests: XCTestCase {
         let layer = try XCTUnwrap(ghost.layer)
         XCTAssertEqual(layer.cornerRadius, 0)
         XCTAssertEqual(layer.masksToBounds, false, "which cuts nothing")
+        // The title's own layer comes above it once AppKit makes one, at its first display.
         let card = try XCTUnwrap(layer.sublayers?.first)
         XCTAssertNil(card.delegate, "no view's layer")
         XCTAssertEqual(card.frame, layer.bounds)
@@ -331,9 +332,7 @@ final class SidebarRowDragTests: XCTestCase {
         XCTAssertEqual(card.masksToBounds, false)
         XCTAssertGreaterThan(card.shadowOpacity, 0)
         XCTAssertGreaterThan(card.shadowRadius, 0)
-        let title = try XCTUnwrap(ghost.subviews.first as? NSTextField)
-        XCTAssertEqual(title.stringValue, "b")
-        XCTAssertIdentical(layer.sublayers?.last, title.layer, "over its card")
+        XCTAssertEqual((ghost.subviews.first as? NSTextField)?.stringValue, "b")
     }
 
     // MARK: - What was put aside
