@@ -431,6 +431,22 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(row("kept", index: 0, wake: .next).characterState, .asleep, "its wake said")
     }
 
+    /// Nine agents and no task: the sleepers' line, which is no row, follows
+    /// with its pane the line that opens over it.
+    func testTheSleepersLineFollowsALineThatOpensOverIt() throws {
+        let clock = Clock()
+        let sleepers = (1..<9).map { row("a\($0)", index: $0, wake: .next) }
+        let sidebar = sidebar([row("a0", index: 0)] + sleepers, clock: clock)
+        clock.time += 5
+        sidebar.update(profiles: [], workspaces: [row("a0", index: 0, asks: true)] + sleepers)
+        XCTAssertEqual(sidebar.groupedSleeperIDs.count, 8)
+        let key = SidebarView.agentResizeKey(of: "a0")
+        XCTAssertNotNil(try XCTUnwrap(sidebar.glassPane).glass.animation(forKey: key + ".bounds.size.height"))
+        for id in sidebar.groupedSleeperIDs {
+            XCTAssertNotNil(try character(id, in: sidebar).layer?.animation(forKey: key), id)
+        }
+    }
+
     /// Restored and not resumed since the launch, an agent whose wake is
     /// still ahead sleeps on: its wake on its one line, a place among the
     /// sleepers. Its wake come, or kept with none, it says it is paused.

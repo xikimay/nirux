@@ -96,12 +96,15 @@ extension SidebarView {
             guard abs(change) > 0.5 else { continue }
             let under = rows.filter { $0.frame.maxY <= row.minY + 1 }
             // The pane its line stands in keeps its top and follows too.
-            if characterViews[id] != nil { paneFollows(change, at: moment.at, damping: 26, key: Self.agentResizeKey(of: id)) }
+            let pane = characterViews[id] == nil ? nil : glassPane?.frame.insetBy(dx: -1, dy: -1)
+            if pane != nil { paneFollows(change, at: moment.at, damping: 26, key: Self.agentResizeKey(of: id)) }
             for view in expandedViews where view.frame.maxY <= row.minY + 1 {
-                // A section's header goes with the first row under it.
-                guard let owner = under.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(view.frame) })
-                    ?? under.filter({ $0.frame.maxY <= view.frame.minY + 1 }).max(by: { $0.frame.maxY < $1.frame.maxY }),
-                    !archived.contains(owner.id) else { continue }
+                let within = under.first { $0.frame.insetBy(dx: -1, dy: -1).contains(view.frame) }
+                // A section's header goes with the first row under it. What the pane holds outside
+                // any row (the sleepers' line, a band out to the next line) goes with the pane.
+                let owner = within ?? under.filter { $0.frame.maxY <= view.frame.minY + 1 }.max { $0.frame.maxY < $1.frame.maxY }
+                let withPane = within == nil && pane?.contains(view.frame) == true
+                guard withPane || owner.map({ !archived.contains($0.id) }) == true else { continue }
                 view.wantsLayer = true
                 view.layer?.add(Self.birthSpring(from: change, at: moment.at, damping: 26), forKey: Self.agentResizeKey(of: id))
             }

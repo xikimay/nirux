@@ -5,13 +5,14 @@ import AppKit
 /// The Lead and the kept agents of a space that keeps some stand in one
 /// pane of glass above the tasks, a line each, its glass character before
 /// its name (docs/kept-agents.md). A character turns into its new state
-/// when its agent falls asleep, wakes, works, asks or fails; awake with
-/// nothing to do, it looks at the pointer over the sidebar and blinks now
-/// and then. With nine agents or more, those asleep share the pane's last
+/// when its agent falls asleep, wakes, works, asks or fails; awake and not
+/// at work, it looks at the pointer over the sidebar and blinks now and
+/// then. With nine agents or more, those asleep share the pane's last
 /// line.
 extension SidebarView {
-    /// What a character showed before the refresh that changed it, and when
-    /// (`clock`): its row, rebuilt in the middle, carries on.
+    /// What a character showed before the refresh that changed it (folded,
+    /// on the rail: `railCharacterState`), and when (`clock`): its row,
+    /// rebuilt in the middle, carries on.
     struct CharacterChange: Equatable {
         let from: CharacterState
         let at: CFTimeInterval
@@ -22,11 +23,10 @@ extension SidebarView {
         let now = clock()
         characterChanges = characterChanges.filter { now - $0.value.at < AgentCharacterView.changeDuration }
         guard animates else { return }
-        let was = Dictionary(
-            previous.filter { $0.figure != nil }.map { ($0.id, $0.characterState) }, uniquingKeysWith: { first, _ in first }
-        )
+        let shown: (WorkspaceInfo) -> CharacterState = isExpanded ? \.characterState : \.railCharacterState
+        let was = Dictionary(previous.filter { $0.figure != nil }.map { ($0.id, shown($0)) }, uniquingKeysWith: { first, _ in first })
         for info in infos where info.figure != nil && !info.isInactive {
-            let state = info.characterState
+            let state = shown(info)
             guard let before = was[info.id], before != state else { continue }
             characterChanges[info.id] = CharacterChange(from: before, at: now)
         }
@@ -48,8 +48,8 @@ extension SidebarView {
 
     /// The pane comes in with the first agent kept, at `start`.
     func paneArrives(at start: CFTimeInterval, key: String) {
-        guard animates else { return }
-        glassPane?.glass.add(Self.birthAppearance(at: start), forKey: key)
+        guard animates, let pane = glassPane else { return }
+        for layer in [pane.glass, pane.light] { layer.add(Self.birthAppearance(at: start), forKey: key) }
     }
 
     /// The characters on show: the lines' and the sleepers', or the rail's.
@@ -203,6 +203,7 @@ extension SidebarView {
 /// it follows a line that changes size (`SidebarView.paneFollows`), its top where it is.
 final class GlassPaneView: NSView {
     let glass = CALayer()
+    let light = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -213,7 +214,6 @@ final class GlassPaneView: NSView {
         glass.backgroundColor = Theme.Color.agentsPane.cgColor
         glass.borderWidth = 1
         glass.borderColor = Theme.Color.line.cgColor
-        let light = CALayer()
         // The layer's y goes up.
         light.frame = CGRect(x: radius, y: frame.height - 2, width: max(0, frame.width - 2 * radius), height: 1)
         light.backgroundColor = Theme.Color.lineStrong.cgColor

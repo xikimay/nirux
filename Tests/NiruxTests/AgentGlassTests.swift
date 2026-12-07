@@ -11,7 +11,7 @@ import XCTest
 final class AgentGlassTests: XCTestCase {
     private func row(
         _ id: String, index: Int, lead: Bool = false, kept shape: AgentCharacter.Shape? = nil, asleepUntil at: TimeInterval? = nil,
-        works: Bool = false, selected: Bool = false
+        works: Bool = false, selected: Bool = false, handedAQuestion: Bool = false
     ) -> WorkspaceInfo {
         let columns = works ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
@@ -19,8 +19,8 @@ final class AgentGlassTests: XCTestCase {
         )] : []
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
-            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: selected, columns: columns, prInfo: nil,
-            diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+            focusedColumn: 0, gitBranch: nil, notification: handedAQuestion ? .waiting : nil, isActive: selected, columns: columns,
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
         )
         info.isLead = lead
         info.isResident = shape != nil
@@ -143,8 +143,10 @@ final class AgentGlassTests: XCTestCase {
             return Set(try XCTUnwrap(sidebar.glassPane).glass.animationKeys() ?? [])
         }
         XCTAssertEqual(try moved(), ["grow.bounds.size.height", "grow.position.y", "arrive"])
+        XCTAssertEqual(try XCTUnwrap(sidebar.glassPane).light.animationKeys(), ["arrive"], "its light comes in with it")
         sidebar.animates = false
         XCTAssertEqual(try moved(), [])
+        XCTAssertNil(try XCTUnwrap(sidebar.glassPane).light.animationKeys())
     }
 
     /// A line kept from the last build, its own content the same, is drawn
@@ -210,6 +212,20 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertTrue(rail.itemViews["a"]?.characterView === asleep, "the same character")
         XCTAssertEqual(asleep.state, .working)
         XCTAssertNotNil(asleep.body.animation(forKey: AgentCharacterView.gestureKey), "it stretches")
+
+        // A question handed to the user while they were elsewhere shows amber on the rail, where
+        // its row says less: the change plays from what the rail showed.
+        let idle = [rows[0], row("a", index: 1, kept: .drop), rows[2], rows[3]]
+        sidebar.update(profiles: [], workspaces: space(idle))
+        asleep.body.removeAllAnimations()
+        var handed = idle
+        handed[1] = row("a", index: 1, kept: .drop, handedAQuestion: true)
+        sidebar.update(profiles: [], workspaces: space(handed))
+        XCTAssertEqual(asleep.state, .asking)
+        XCTAssertNotNil(asleep.body.animation(forKey: AgentCharacterView.hopKey), "it hops")
+        XCTAssertEqual(sidebar.characterChanges["a"]?.from, .idle)
+        sidebar.update(profiles: [], workspaces: space(idle))
+        XCTAssertEqual(sidebar.characterChanges["a"]?.from, .asking)
 
         // Awake, the star looks at the pointer; straight ahead once nothing may move.
         let star = try XCTUnwrap(rail.itemViews["lead"]?.characterView)
@@ -300,6 +316,14 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertTrue(store.moveWorkspace(at: try XCTUnwrap(store.workspaces.firstIndex { $0 === tasks[0] }), toProfile: other.id))
         XCTAssertNotEqual(tasks[0].character, twin.character)
         XCTAssertNotNil(tasks[0].character)
+
+        // A deleted space's agents go to General: one whose character an agent there has draws again.
+        let again = WorkspaceState(id: "again", title: "Notes", cwd: "/tmp/again")
+        again.isResident = true
+        again.character = twin.character
+        store.appendWorkspace(again)
+        XCTAssertTrue(store.deleteProfile(id: other.id))
+        XCTAssertEqual(Set(store.workspaces.compactMap(\.character)).count, store.workspaces.count)
     }
 }
 
