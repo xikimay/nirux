@@ -546,13 +546,14 @@ final class ColumnState {
     }
 
     /// A resumed agent starts once its terminal has a grid, by the deadline at the latest. A new
-    /// column keeps its deadline while AppKit lays out the window and wires its callbacks.
+    /// column keeps its deadline while AppKit lays out the window and wires its callbacks. Weak:
+    /// a column closed meanwhile forks no shell.
     private func scheduleShellStart(cwd: String, args: [String], environment: [String: String], resuming: Bool = false) {
         isShellStartScheduled = true
-        let start: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self, let pty, pty.shellPID == nil, !pty.hasExited else { return }
+        let start: @MainActor @Sendable () -> Void = { [weak self, weak pty] in
+            guard let pty, pty.shellPID == nil, !pty.hasExited else { return }
             pty.onInitialViewport = nil
-            onShellStarting?()
+            self?.onShellStarting?()
             pty.start(shell: PtySession.defaultShell, args: args, cwd: cwd, cols: 80, rows: 24, environment: environment)
         }
         if resuming {
