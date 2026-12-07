@@ -223,8 +223,7 @@ extension SidebarView {
         addDragDim(frame: frame)
 
         let ghost = SidebarBackgroundView(frame: frame)
-        ghost.wantsLayer = true
-        ghost.layer.map(Self.liftCard)
+        Self.addLiftedCard(to: ghost)
 
         let title = NSTextField(labelWithString: text)
         title.font = Theme.Font.title
@@ -254,16 +253,24 @@ extension SidebarView {
     }
 
     /// A card picked up off the list: raised, outlined, its shadow all
-    /// around.
-    static func liftCard(_ layer: CALayer) {
-        layer.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
-        layer.cornerRadius = 8
-        layer.borderWidth = 1
-        layer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        layer.shadowColor = NSColor.black.cgColor
-        layer.shadowOpacity = 0.5
-        layer.shadowRadius = 8
-        layer.shadowOffset = .zero
+    /// around. A layer of its own, under what `view` holds: on the view's
+    /// layer, AppKit clips at the corner radius and takes the shadow off.
+    @discardableResult
+    static func addLiftedCard(to view: NSView) -> CALayer? {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return nil }
+        let card = CALayer()
+        card.frame = layer.bounds
+        card.backgroundColor = Theme.Color.raised.withAlphaComponent(0.95).cgColor
+        card.cornerRadius = 8
+        card.borderWidth = 1
+        card.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        card.shadowColor = NSColor.black.cgColor
+        card.shadowOpacity = 0.5
+        card.shadowRadius = 8
+        card.shadowOffset = .zero
+        layer.insertSublayer(card, at: 0)
+        return card
     }
 
     private func updateInsertionIndicator(slot: Int, drag: SidebarWorkspaceDrag) {
