@@ -496,6 +496,25 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertTrue(underlined(), "once the pointer moves")
     }
 
+    /// At another width no card is taken back: the last build's cards are
+    /// gone before the next one builds, not built beside.
+    func testAWidthChangeDropsTheCardsBeforeItBuilds() throws {
+        let clock = Clock()
+        let sidebar = sidebar((0..<4).map { row([column()], id: "r\($0)", index: $0) }, clock: clock)
+        let before = sidebar.contentDocumentView.subviews.count
+        // The build reads the wall clock for each card: how many views the list holds then.
+        var held: [Int] = []
+        sidebar.wallClock = { [weak sidebar] in
+            held.append(sidebar?.contentDocumentView.subviews.count ?? 0)
+            return clock.date
+        }
+        sidebar.setFrameSize(NSSize(width: 300, height: sidebar.frame.height))
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(sidebar.lastLayoutSize?.width, 300)
+        let after = sidebar.contentDocumentView.subviews.count
+        XCTAssertLessThanOrEqual(try XCTUnwrap(held.max()), max(before, after))
+    }
+
     /// The plan's field keeps the keyboard while a rebuild puts the cards
     /// taken back in the built order around it, and reads before the rows,
     /// as a rebuild that draws every card leaves it.

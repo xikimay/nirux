@@ -21,7 +21,8 @@ extension SidebarView {
         let anchor = scrollAnchor()
         builtRowIDs = Dictionary(lastInfos.map { ($0.index, $0.id) }, uniquingKeysWith: { first, _ in first })
         // The last build's cards: this one takes back each whose key holds
-        // (`takeBackCard`), and drops the rest as it ends (`dropUnusedCards`).
+        // (`takeBackCard`); it drops those it won't before it builds
+        // (`dropCardsNotTakenBack`), and any left as it ends (`dropUnusedCards`).
         reusableCards = builtCards
         builtCards = [:]
         resetRenderState()
@@ -62,6 +63,10 @@ extension SidebarView {
         }
         listWidth = fitted.width
         let (archivedHeight, contentH) = fitted.measured
+        let plannedInfos = (planned.lead + planned.tasks + planned.plan).compactMap { row in
+            if case .workspace(let info) = row { info } else { nil }
+        }
+        dropCardsNotTakenBack(by: leadInfos + residentInfos + plannedInfos + listedInactiveInfos, width: listWidth)
         let onboardingCard = preparedOnboardingCard()
 
         let docHeight = max(bounds.height, contentH)
@@ -307,6 +312,20 @@ extension SidebarView {
         }
         guard !rows.elementsEqual(expandedViews, by: ===) else { return }
         contentDocumentView.subviews = others + expandedViews
+    }
+
+    /// The last build's cards none of `rows` takes back at `width`, removed
+    /// before the build: a list built beside them pays for each of their views.
+    private func dropCardsNotTakenBack(by rows: [WorkspaceInfo], width: CGFloat) {
+        let now = clock(), date = wallClock()
+        let rows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let unused = reusableCards.filter { id, _ in
+            rows[id].flatMap { cardToTakeBack($0, key: cardKey($0, width: width, now: now, date: date)) } == nil
+        }
+        for (id, card) in unused {
+            card.result.views.forEach { $0.removeFromSuperview() }
+            reusableCards[id] = nil
+        }
     }
 
     /// The last build's cards this one didn't take back.
