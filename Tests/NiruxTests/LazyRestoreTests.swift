@@ -93,6 +93,14 @@ final class LazyRestoreTests: XCTestCase {
     private func withRestoredShell(
         _ state: PersistedState, _ body: @MainActor (NiruxShellView, Recorder) throws -> Void
     ) throws {
+        try withLaunchedShell(writing: { XCTAssertTrue(Persistence.save(state)) }, body)
+    }
+
+    /// Launches a shell as the app does, on the throwaway state `writing`
+    /// leaves; its agent launches go to the recorder.
+    private func withLaunchedShell(
+        writing: () throws -> Void, _ body: @MainActor (NiruxShellView, Recorder) throws -> Void
+    ) throws {
         let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
         setenv("NIRUX_STATE_DIR", root + "/state", 1)
         defer {
@@ -100,7 +108,7 @@ final class LazyRestoreTests: XCTestCase {
         }
         _ = NSApplication.shared
         let recorder = Recorder()
-        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: true)
         shell.stopHeartbeat()
         shell.sideEffects.startRestoredAgent = { column, command in
             recorder.launches.append(Launch(column: ObjectIdentifier(column), command: command))
@@ -117,7 +125,7 @@ final class LazyRestoreTests: XCTestCase {
             settle(shell)
             window.close()
         }
-        XCTAssertTrue(Persistence.save(state))
+        try writing()
         shell.restoreState()
         settle(shell)
         try body(shell, recorder)
@@ -151,6 +159,20 @@ final class LazyRestoreTests: XCTestCase {
             sleeping.addColumn(webViewURL: "about:blank")
             shell.relayout(animated: false)
             XCTAssertFalse(sleeping.containerView.isHidden, "a page runs there")
+        }
+    }
+
+    /// A launch over an empty or unreadable state opens the home task, as a
+    /// first launch does.
+    func testALaunchWithNothingToRestoreOpensTheHomeTask() throws {
+        for contents in [nil, "{ not a state"] as [String?] {
+            try withLaunchedShell(writing: {
+                if let contents { try contents.write(toFile: root + "/state/state.json", atomically: true, encoding: .utf8) }
+            }) { shell, _ in
+                XCTAssertEqual(shell.workspaces.map(\.cwd), [NSHomeDirectory()], contents ?? "empty")
+                XCTAssertTrue(shell.activeWorkspace === shell.workspaces.first)
+                XCTAssertEqual(shell.activeWorkspace?.columns.count, 1)
+            }
         }
     }
 
