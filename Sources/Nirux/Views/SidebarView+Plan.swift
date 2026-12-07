@@ -198,7 +198,7 @@ extension SidebarView {
             switch row {
             case .workspace(let info):
                 total + (reusableCard(info, key: cardKey(info, width: width, date: date)).map { $0.top - $0.result.bottomY }
-                    ?? SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width)) + SidebarExpandedMetrics.workspaceGap
+                    ?? SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width, now: date)) + SidebarExpandedMetrics.workspaceGap
             case .plan(let plan): total + SidebarPlanRowRenderer.height(of: plan) + SidebarExpandedMetrics.workspaceGap
             case .composer: total + SidebarPlanRowRenderer.lineHeight + SidebarExpandedMetrics.workspaceGap
             }

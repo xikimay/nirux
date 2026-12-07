@@ -237,7 +237,7 @@ extension SidebarView {
             + planRowsHeight(planned.tasks, width: width)
         if plan != nil { height += planRowsHeight(planned.plan, width: width) }
         if !pinnedInfos.isEmpty {
-            height += Metrics.groupHeight(for: pinnedInfos, sidebarWidth: width) + planRowsHeight(planned.lead, width: width)
+            height += Metrics.groupHeight(for: pinnedInfos, sidebarWidth: width, now: wallClock()) + planRowsHeight(planned.lead, width: width)
                 - Metrics.workspaceGap + Metrics.leadGap
         }
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
@@ -257,7 +257,7 @@ extension SidebarView {
     private func archivedListHeight(_ listed: [WorkspaceInfo], width: CGFloat) -> CGFloat {
         guard !listed.isEmpty else { return 0 }
         return 1 + SidebarExpandedMetrics.workspaceGap
-            + SidebarExpandedMetrics.groupHeight(for: listed, sidebarWidth: width)
+            + SidebarExpandedMetrics.groupHeight(for: listed, sidebarWidth: width, now: wallClock())
             - SidebarExpandedMetrics.workspaceGap + SidebarExpandedMetrics.archivedListGap
     }
 

@@ -174,7 +174,7 @@ struct SidebarCardLayout {
     let planStepLines: Int
     let height: CGFloat
 
-    init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date = Date()) {
+    init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) {
         self.workspace = workspace
         self.sidebarWidth = sidebarWidth
         isPlanLine = workspace.showsPlanLine

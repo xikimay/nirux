@@ -1004,7 +1004,7 @@ final class MissionDeliveryTests: XCTestCase {
         guard case .column(2, 0)? = result.hitAreas.first(where: { $0.frame.contains(overButton) })?.region else {
             return XCTFail("the line's bottom shows the terminal, though the button's area reaches into it")
         }
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
         XCTAssertEqual(SidebarExpandedMetrics.height(of: .waitingMessages(columnIndex: 0, waiting), width: 1_000, textWidth: 1_000),
                        SidebarExpandedMetrics.actionLineHeight + SidebarExpandedMetrics.buttonHeight, "the line, then the button's row")
 

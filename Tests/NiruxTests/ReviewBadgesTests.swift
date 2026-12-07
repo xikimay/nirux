@@ -258,8 +258,8 @@ final class ReviewBadgesTests: XCTestCase {
         )
         let workspace = makeWorkspaceInfo(reviewBadges: badges)
         XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260)
-                - SidebarExpandedMetrics.workspaceHeight(for: makeWorkspaceInfo(), sidebarWidth: 260),
+            SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260, now: Date())
+                - SidebarExpandedMetrics.workspaceHeight(for: makeWorkspaceInfo(), sidebarWidth: 260, now: Date()),
             SidebarExpandedMetrics.actionBlockHeight([.reviewBadges(badges)], width: 224, textWidth: 208)
         )
 
@@ -273,8 +273,8 @@ final class ReviewBadgesTests: XCTestCase {
 
         let other = makeWorkspaceInfo(reviewBadges: badges, isActive: false)
         XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: other, sidebarWidth: 260),
-            SidebarExpandedMetrics.workspaceHeight(for: makeWorkspaceInfo(isActive: false), sidebarWidth: 260)
+            SidebarExpandedMetrics.workspaceHeight(for: other, sidebarWidth: 260, now: Date()),
+            SidebarExpandedMetrics.workspaceHeight(for: makeWorkspaceInfo(isActive: false), sidebarWidth: 260, now: Date())
         )
     }
 
