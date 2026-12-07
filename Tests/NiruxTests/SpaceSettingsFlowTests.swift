@@ -679,8 +679,9 @@ final class SpaceSettingsFlowTests: XCTestCase {
     }
 
     /// + Add's sheet is one of the space's: another space is refused over
-    /// it. A write alone, which the user can't end, lets the window go; a
-    /// failure that lands later is said in a toast.
+    /// it, and until its item is written, which brings it back in the sheet
+    /// when it fails. Any other write lets the window go; a failure that
+    /// lands later is said in a toast.
     func testAnAdditionKeepsTheWindowAndAWriteAloneLetsItGo() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -709,6 +710,30 @@ final class SpaceSettingsFlowTests: XCTestCase {
             XCTAssertIdentical(shell.spaceSettings, settings)
             sheet.cancel()
 
+            // Add pressed, and the brief can't be written.
+            let folder = brief.deletingLastPathComponent().path
+            let lock = { (file: Int, directory: Int) in
+                try FileManager.default.setAttributes([.posixPermissions: file], ofItemAtPath: brief.path)
+                try FileManager.default.setAttributes([.posixPermissions: directory], ofItemAtPath: folder)
+            }
+            try lock(0o444, 0o555)
+            defer { try? lock(0o644, 0o755) }
+            try XCTUnwrap(panel.addButton).performClick(nil)
+            let adding = try XCTUnwrap(panel.addSheet)
+            adding.titleField.stringValue = "Unwritten rule"
+            adding.textView.string = "Rules can fail."
+            adding.scopePopup.selectItem(withTitle: ProjectMemory.Scope.always.title)
+            adding.update()
+            let typed = adding.item
+            adding.add()
+            XCTAssertTrue(panel.isWriting)
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            XCTAssertEqual(refusals.last?.reason, "Finish what is open in Space Memory first")
+            XCTAssertIdentical(shell.spaceSettings, settings)
+            harness.waitUntil("the item back in its sheet") { panel.addSheet?.item == typed }
+            try lock(0o644, 0o755)
+            panel.addSheet?.cancel()
+
             // The brief changed under the panel: the delete fails. Delete's
             // action itself: a click runs the loop, where a quick write ends.
             try "- Added by hand.\nShip small PRs.\n".write(to: brief, atomically: true, encoding: .utf8)
@@ -717,7 +742,7 @@ final class SpaceSettingsFlowTests: XCTestCase {
             XCTAssertTrue(panel.isWriting)
             harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
             XCTAssertEqual(shell.spaceSettings?.spaceID, second.id)
-            XCTAssertEqual(refusals.count, 1)
+            XCTAssertEqual(refusals.count, 2)
             harness.waitUntil("the write's end, said") { shell.toastGeneration > toasts }
             XCTAssertEqual(shell.toast?.message, "brief.md changed since the panel read it: look again and retry")
             XCTAssertFalse(panel.isWriting)

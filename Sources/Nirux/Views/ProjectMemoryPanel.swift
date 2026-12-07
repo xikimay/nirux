@@ -111,8 +111,9 @@ final class ProjectMemoryPanel: NSObject {
     /// Fills `host` now.
     func shows(in host: NSView) -> Bool { background?.superview === host }
 
-    /// An item is being edited or added: the user's to end.
-    var hasOpenItem: Bool { editing != nil || addSheet != nil }
+    /// An item is being edited, or added and not written yet: its text is
+    /// the user's.
+    var hasOpenItem: Bool { editing != nil || addSheet != nil || pendingAdd != nil }
 
     /// An edit, an addition or a write is under way: reading the files
     /// again now would drop it.

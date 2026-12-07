@@ -54,9 +54,9 @@ extension NiruxShellView {
 
     /// What is under way in Space Memory stays (`onTabShown`): true when
     /// Memory for `named` in `spaceID` would read another folder during an
-    /// edit, an addition or a write, or another space during one of those
-    /// the user can end. A write alone ends without its window
-    /// (`writeProjectMemory`).
+    /// edit, an addition or a write, or another space during an edit or an
+    /// addition, its item's write included. Any other write ends without
+    /// its window (`writeProjectMemory`).
     func memoryKeepsItsFolder(in settings: SpaceSettingsSection, over spaceID: String, named: String?) -> Bool {
         guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost) else { return false }
         guard settings.spaceID == spaceID else { return panel.hasOpenItem }
