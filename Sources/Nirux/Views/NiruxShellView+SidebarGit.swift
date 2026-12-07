@@ -251,6 +251,9 @@ extension NiruxShellView {
                       heldMessages: SidebarHeldMessages(workspace.mergeWaits), waitingTask: workspace.waitingStart?.waitingState)
         info.usage = taskUsage(of: workspace)
         info.isResident = workspace.isResident
+        info.character = workspace.character
+        info.leadsAgents = workspace.isLead
+            && workspaces.contains { $0.isResident && !$0.isInactive && $0.profileID == workspace.profileID }
         info.wake = workspace.wake.map { wake in
             let now = Date().timeIntervalSince1970
             let hold = wakeHold(of: workspace, now: now)
@@ -260,10 +263,9 @@ extension NiruxShellView {
                     column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
                 }
             } ?? false
-            return SidebarWake(
-                state: wake.state(now: now, hold: hold, atShell: atShell),
-                line: wake.line(now: now, hold: hold, atShell: atShell, timeZone: .current, locale: .current)
-            )
+            let state = wake.state(now: now, hold: hold, atShell: atShell)
+            let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
+            return SidebarWake(state: state, line: wake.line(state, when: when ?? ""), when: when, at: wake.at)
         }
         info.cloud = cloud
         info.frontPill = workspace.frontPill

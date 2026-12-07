@@ -277,12 +277,23 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             harness.shell.addWorkspace(title: "Notes", cwd: folder, taskFolder: folder)
             let notes = try XCTUnwrap(harness.shell.activeWorkspace)
+            // ⌘P shows the character the task then gets.
+            let offered = harness.shell.workspaceStore.drawnCharacter(of: notes)
+            guard case .image(let shown)? = harness.paletteCommands().first(where: { $0.title == NiruxShellView.promoteToAgentTitle })?.icon else {
+                return XCTFail("no character beside Promote to Agent…")
+            }
+            XCTAssertEqual(shown.tiffRepresentation, GlassFigure.agent(offered).image(side: 16).tiffRepresentation)
             harness.runPaletteCommand(NiruxShellView.promoteToAgentTitle)
             XCTAssertEqual(harness.alerts, ["Keep “Notes” as an agent?"])
             XCTAssertTrue(notes.isResident)
+            XCTAssertEqual(notes.character, offered)
+            let character = GlassFigure.agent(offered)
+            harness.waitUntil("its character in the sidebar") { harness.shell.sidebar.shownCharacters.contains { $0.figure == character } }
             XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.promoteToAgentTitle))
             harness.runPaletteCommand(NiruxShellView.demoteToTaskTitle)
             XCTAssertFalse(notes.isResident)
+            XCTAssertNil(notes.character)
+            harness.waitUntil("no character left") { harness.shell.sidebar.shownCharacters.isEmpty }
             XCTAssertEqual(harness.alerts.count, 1, "asks nothing")
         }
     }

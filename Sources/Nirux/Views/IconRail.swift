@@ -19,11 +19,16 @@ final class IconRail: NSView {
         /// The task's initials (`TaskInitials`), in the ring while the icon
         /// has no glyph; nil for the Lead.
         var label: String?
-        /// A task kept as an agent: its face in the ring, in place of its
-        /// initials.
+        /// The Lead's or a kept agent's glass character, in place of the
+        /// icon (docs/kept-agents.md); nil for a task.
+        var character: Character?
+        /// A task kept as an agent.
         var isResident = false
-        /// Its eyes shut: it rests until its wake.
-        var sleeps = false
+
+        struct Character: Equatable {
+            var figure: GlassFigure
+            var state: CharacterState
+        }
     }
 
     struct Content: Equatable {
@@ -66,12 +71,11 @@ final class IconRail: NSView {
             for item in items { itemViews[item.id]?.moves = animates }
             guard !animates else { return }
             // A birth or a kept agent's move under way stops where it is:
-            // its icon in place, its face grown.
+            // its icon in place.
             let moving = [SidebarView.birthKey, SidebarView.residentMoveKey, SidebarView.residentAboveKey]
             for layer in list.subviews.compactMap(\.layer) {
                 layer.animationKeys()?.filter { key in moving.contains { key.hasPrefix($0) } }.forEach(layer.removeAnimation)
             }
-            for view in itemViews.values { view.iconView.layer?.removeAnimation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) }
         }
     }
 
@@ -101,6 +105,10 @@ final class IconRail: NSView {
     /// Between the pinned icons (the Lead, its residents) and the tasks,
     /// when both show.
     let separator = NSView()
+    /// Between the Lead and its agents.
+    let leadSeparator = NSView()
+    /// The characters on the rail, top to bottom.
+    var characters: [AgentCharacterView] { items.compactMap { itemViews[$0.id]?.characterView } }
     /// One view per item, reused by id.
     private(set) var itemViews: [String: RailItemView] = [:]
     /// The selection changed: scroll it into view at the next layout.
@@ -133,10 +141,12 @@ final class IconRail: NSView {
         scroll.setAccessibilityElement(false)
         scroll.contentView.setAccessibilityElement(false)
         glass.contentView.addSubview(scroll)
-        separator.wantsLayer = true
-        separator.layer?.backgroundColor = Theme.Color.lineStrong.cgColor
-        separator.isHidden = true
-        list.addSubview(separator)
+        for separator in [separator, leadSeparator] {
+            separator.wantsLayer = true
+            separator.layer?.backgroundColor = Theme.Color.lineStrong.cgColor
+            separator.isHidden = true
+            list.addSubview(separator)
+        }
         archivedButton.onPress = { [weak self] in self?.onArchived?() }
         newButton.onPress = { [weak self] in self?.onNew?() }
         boardButton.onPress = { [weak self] in self?.onBoard?() }
@@ -151,8 +161,9 @@ final class IconRail: NSView {
 
     /// Shows `content`, reusing each item's view by its id. An id shows
     /// once: a Lead listed again among the tasks, or a task listed twice,
-    /// keeps its first place.
-    func show(_ content: Content) {
+    /// keeps its first place. `changes`: what a character showed a moment
+    /// ago, by id, timed on the layers' clock: it turns into its state.
+    func show(_ content: Content, changes: [String: SidebarView.CharacterChange] = [:]) {
         var content = content
         var seen = Set(content.lead.map { [$0.id] } ?? [])
         content.residents = content.residents.filter { seen.insert($0.id).inserted }
@@ -176,14 +187,15 @@ final class IconRail: NSView {
                 return view
             }()
             view.moves = animates
-            view.show(item, isLead: item.id == content.lead?.id, isSelected: item.id == content.selectedID)
+            view.show(item, isLead: item.id == content.lead?.id, isSelected: item.id == content.selectedID, change: changes[item.id])
         }
         // VoiceOver reads the icons in their views' order, not by position.
-        let desired: [NSView] = [separator] + items.compactMap { itemViews[$0.id] }
+        let desired: [NSView] = [separator, leadSeparator] + items.compactMap { itemViews[$0.id] }
         if !list.subviews.elementsEqual(desired, by: ===) {
             list.subviews = desired
         }
         separator.isHidden = (content.lead == nil && content.residents.isEmpty) || content.tasks.isEmpty
+        leadSeparator.isHidden = content.lead == nil || content.residents.isEmpty
         let count = content.archivedCount
         archivedButton.isHidden = count == 0
         archivedButton.toolTip = "Archived tasks (\(count))"
@@ -230,15 +242,17 @@ final class IconRail: NSView {
         layoutSubtreeIfNeeded()
         var frames = itemViews.mapValues(\.frame)
         if !separator.isHidden { frames[Self.separatorID] = separator.frame }
+        if !leadSeparator.isHidden { frames[Self.leadSeparatorID] = leadSeparator.frame }
         return frames
     }
 
     static let separatorID = "separator"
+    static let leadSeparatorID = "separator.lead"
 
     /// A task was kept as an agent, or demoted: the icons that changed place
     /// since `frames` (`placeFrames`) slide from there on a birth's
-    /// springs, `id` above the others; its face, if `grows`, grows out of
-    /// the dot. Nothing slides in a list that scrolls, as for a
+    /// springs, `id` above the others; its character, if `grows`, arrives.
+    /// Nothing slides in a list that scrolls, as for a
     /// birth. False when the rail doesn't show `id`; without motion,
     /// nothing plays.
     @discardableResult
@@ -246,18 +260,11 @@ final class IconRail: NSView {
         guard animates else { return true }
         layoutSubtreeIfNeeded()
         guard let lifted = itemViews[id], lifted.superview != nil else { return false }
-        if grows, let icon = lifted.iconView.layer {
-            let centre = CGPoint(x: icon.bounds.midX, y: icon.bounds.midY)
-            let grow = SidebarView.birthSpring(
-                "transform", from: SidebarView.scaled(0.35, about: centre), to: SidebarView.scaled(1, about: centre), at: start, damping: 16
-            )
-            // Over AppKit's own transform of the view's layer, never in its place.
-            grow.isAdditive = true
-            icon.add(grow, forKey: SidebarWorkspaceCardRenderer.faceGrowKey)
-        }
+        if grows { lifted.characterView?.arrive(since: start) }
         guard list.frame.height <= scroll.contentSize.height + 0.5 else { return true }
         var views: [String: NSView] = itemViews
         if !separator.isHidden { views[Self.separatorID] = separator }
+        if !leadSeparator.isHidden { views[Self.leadSeparatorID] = leadSeparator }
         for (key, view) in views {
             // The list is flipped, its layers too: up the screen is -y.
             guard let old = frames[key], abs(old.minY - view.frame.minY) > 0.5 else { continue }
@@ -312,12 +319,15 @@ final class IconRail: NSView {
             itemViews[item.id]?.frame = NSRect(x: 0, y: y, width: Self.width, height: Self.pitch)
             y += Self.pitch
         }
-        if let lead = content.lead { place(lead) }
-        content.residents.forEach(place)
-        if !separator.isHidden {
+        func part(with separator: NSView) {
+            guard !separator.isHidden else { return }
             separator.frame = NSRect(x: (Self.width - 18) / 2, y: y + Self.gap / 2, width: 18, height: 1)
             y += Self.gap
         }
+        if let lead = content.lead { place(lead) }
+        part(with: leadSeparator)
+        content.residents.forEach(place)
+        part(with: separator)
         content.tasks.forEach(place)
         list.frame = NSRect(x: 0, y: 0, width: Self.width, height: max(y + Theme.Space.xs, scroll.contentSize.height))
         if revealPending, let id = content.selectedID, let view = itemViews[id] {
@@ -342,7 +352,9 @@ extension StateIcon {
 
 /// One task on the rail: its state icon (the Lead's sign, in its state's
 /// colour), a halo when it is on screen or under the pointer, an amber ring
-/// while its agent waits for the user. A button for VoiceOver.
+/// while its agent waits for the user; the Lead of a space that keeps agents
+/// and each of them, its glass character, whose own ring says its state. A
+/// button for VoiceOver.
 final class RailItemView: NSView {
     /// A click: the task's id, the click count, the event's time.
     var onPress: ((String, Int, TimeInterval) -> Void)?
@@ -358,6 +370,7 @@ final class RailItemView: NSView {
     var moves = true {
         didSet {
             guard moves != oldValue else { return }
+            characterView?.moves = moves
             updateBreath()
             // Still at once when nothing may move any more.
             updateRelief(animated: moves)
@@ -366,6 +379,7 @@ final class RailItemView: NSView {
     static let liftHeight: CGFloat = 1.5
     private(set) var item: IconRail.Item?
     let iconView = StateIconView(StateIcon(.idle), size: IconRail.iconSize)
+    private(set) var characterView: AgentCharacterView?
     /// The task on screen, or under the pointer (fainter).
     let halo = NSView()
     /// Its agent waits for the user.
@@ -414,17 +428,16 @@ final class RailItemView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ item: IconRail.Item, isLead: Bool, isSelected: Bool) {
+    func show(_ item: IconRail.Item, isLead: Bool, isSelected: Bool, change: SidebarView.CharacterChange? = nil) {
         self.item = item
         self.isSelected = isSelected
         iconView.icon = item.icon
         iconView.label = item.label
-        iconView.showsFace = item.isResident
-        iconView.eyesShut = item.sleeps
-        iconView.isHidden = isLead
-        leadIcon.isHidden = !isLead
+        show(item.character, change: change)
+        iconView.isHidden = isLead || characterView != nil
+        leadIcon.isHidden = !isLead || characterView != nil
         leadIcon.contentTintColor = item.icon.color
-        ring.isHidden = !item.icon.waitsForUser
+        ring.isHidden = !item.icon.waitsForUser || characterView != nil
         updateHalo()
         updateBreath()
         let name = isLead ? "Lead" : item.title
@@ -445,6 +458,19 @@ final class RailItemView: NSView {
             },
         ] : nil)
         needsLayout = true
+    }
+
+    /// The same figure keeps its view, which turns into its new state.
+    private func show(_ character: IconRail.Item.Character?, change: SidebarView.CharacterChange?) {
+        if let character, let view = characterView, view.figure == character.figure {
+            let was = view.state
+            view.state = character.state
+            if was != character.state, let change { view.play(from: change.from, since: change.at) }
+            return
+        }
+        characterView?.removeFromSuperview()
+        characterView = character.map { AgentCharacterView($0.figure, state: $0.state, side: IconRail.iconSize, moves: moves) }
+        characterView.map(addSubview)
     }
 
     private var reliefState: Relief.State {
@@ -491,6 +517,7 @@ final class RailItemView: NSView {
         if let layer { Relief.reshape(layer, shape: halo.frame, radius: halo.frame.height / 2) }
         circle(ring, diameter: 24)
         iconView.frame.origin = NSPoint(x: center.x - iconView.frame.width / 2, y: center.y - iconView.frame.height / 2)
+        characterView?.frame.origin = iconView.frame.origin
         leadIcon.frame = NSRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16)
     }
 

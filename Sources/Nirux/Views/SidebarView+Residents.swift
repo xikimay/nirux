@@ -4,9 +4,8 @@ import AppKit
 
 /// Promote to Agent… lifts the task's row out of the tasks to its place
 /// under the Lead's, on a birth's spring (SidebarView+Birth), the rows in
-/// between making room, while its face draws itself
-/// (`SidebarWorkspaceCardRenderer.buildFaceArrival`); Demote to Task puts
-/// it back the same way. The sidebar rebuilds every row on each change, so
+/// between making room, while its character comes in
+/// (`AgentCharacterView.arrive`); Demote to Task puts it back the same way. The sidebar rebuilds every row on each change, so
 /// the motion is timed from the change: a rebuild in the middle carries on.
 extension SidebarView {
     /// A row that just joined the pinned ones, or left them: when, and where
@@ -18,9 +17,13 @@ extension SidebarView {
         /// From the top of the list's document to each row's top, by
         /// workspace id.
         let tops: [String: CGFloat]
+        /// Each row's height: an agent's line and a task's row differ.
+        let heights: [String: CGFloat]
         /// The list fitted the sidebar: rows were where the list put them,
         /// whatever the scroll.
         let fitted: Bool
+        /// The agents' pane of glass, if one showed.
+        let paneHeight: CGFloat?
         /// The folded rail's places (`IconRail.placeFrames`), while it shows.
         let railFrames: [String: NSRect]
         var playedOnRail = false
@@ -38,7 +41,7 @@ extension SidebarView {
     /// crossing the list overshoots into the rows around its place.
     static let residentDamping: CGFloat = 26
 
-    /// When the task's row joined the pinned ones, while its face draws.
+    /// When the task's row joined the pinned ones, while its character comes in.
     func promotedAt(_ workspaceID: String) -> CFTimeInterval? {
         residentMoves.last { $0.workspaceID == workspaceID && $0.promoted }?.startedAt
     }
@@ -53,12 +56,17 @@ extension SidebarView {
         let moved = infos.filter { info in !info.isInactive && was[info.id].map { $0 != info.isResident } == true }
         guard !moved.isEmpty else { return }
         let height = contentDocumentView.bounds.height
-        let tops = isExpanded
-            ? Dictionary(builtRows().map { ($0.id, height - $0.frame.maxY) }, uniquingKeysWith: { first, _ in first }) : [:]
+        let built = isExpanded ? builtRows() : []
+        let tops = Dictionary(built.map { ($0.id, height - $0.frame.maxY) }, uniquingKeysWith: { first, _ in first })
+        let heights = Dictionary(built.map { ($0.id, $0.frame.height) }, uniquingKeysWith: { first, _ in first })
         let railFrames = isExpanded || isRailHidden ? [:] : iconRail.placeFrames
         let fitted = contentDocumentView.frame.height <= bounds.height + 0.5
+        let paneHeight = isExpanded ? glassPane?.frame.height : nil
         residentMoves += moved.map {
-            ResidentMove(workspaceID: $0.id, startedAt: now, promoted: $0.isResident, tops: tops, fitted: fitted, railFrames: railFrames)
+            ResidentMove(
+                workspaceID: $0.id, startedAt: now, promoted: $0.isResident, tops: tops, heights: heights, fitted: fitted,
+                paneHeight: paneHeight, railFrames: railFrames
+            )
         }
     }
 
@@ -91,13 +99,22 @@ extension SidebarView {
                 let was = newTopOfView - down
                 return rises ? newTopOfView > newTop && was < oldTop - 0.5 : newTopOfView < newTop && was > oldTop + 0.5
             }
-            // The block it passed moves by its own height: by a row in it,
-            // else by the mover's place.
+            // What stands over the block it passed changed size with the
+            // move: the Lead's row, in the agents' pane while there is one.
+            let overEdge = rows.compactMap { row -> (was: CGFloat, now: CGFloat)? in
+                guard row.id != move.workspaceID, let wasTop = move.tops[row.id], let wasHeight = move.heights[row.id] else { return nil }
+                let edge = (was: wasTop + wasHeight, now: top(row.frame) + row.frame.height)
+                return (rises ? edge.now <= newTop : edge.was <= oldTop) ? edge : nil
+            }.max { rises ? $0.now < $1.now : $0.was < $1.was }
+            let gap = SidebarExpandedMetrics.workspaceGap
+            // The block it passed moves by a row in it, else by the place
+            // the mover took or left.
             let block = shifts.first { wasPassed(top($0.frame), down: $0.down) }?.down
-                ?? (mover.height + SidebarExpandedMetrics.workspaceGap) * (rises ? 1 : -1)
+                ?? (overEdge.map { $0.now - $0.was } ?? 0) + (rises ? mover.height + gap : -((move.heights[move.workspaceID] ?? mover.height) + gap))
             let own = mover.insetBy(dx: -1, dy: -1)
             let changeTop = height - min(oldTop, newTop)
-            for view in expandedViews {
+            // The agents' pane keeps its top: it follows by its own edge, below.
+            for view in expandedViews where !(view is GlassPaneView) {
                 if own.contains(view.frame) {
                     view.wantsLayer = true
                     view.layer?.add(Self.birthSpring(from: newTop - oldTop, at: move.startedAt, damping: Self.residentDamping), forKey: Self.residentMoveKey)
@@ -111,6 +128,14 @@ extension SidebarView {
                 guard let down, abs(down) > 0.5 else { continue }
                 view.wantsLayer = true
                 view.layer?.add(Self.birthSpring(from: down, at: move.startedAt, damping: Self.residentDamping), forKey: Self.residentMoveKey)
+            }
+            // The agents' pane takes its new size with them, or comes in.
+            if let pane = glassPane {
+                if let was = move.paneHeight {
+                    paneFollows(pane.frame.height - was, at: move.startedAt, damping: Self.residentDamping, key: Self.residentMoveKey)
+                } else {
+                    paneArrives(at: move.startedAt, key: Self.residentMoveKey)
+                }
             }
             addResidentLift(under: mover, from: newTop - oldTop, at: move.startedAt)
         }

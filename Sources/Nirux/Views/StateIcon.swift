@@ -140,14 +140,13 @@ struct StateIcon: Hashable, Sendable {
         }
     }
 
-    /// The icon as an image of `size` points, for ⌘P, menus and layers;
-    /// `face`, as `drawFace` draws it. Its drawing may run off the main
-    /// thread, as `NSImage` allows.
-    func image(size: CGFloat, face: Bool = false) -> NSImage {
+    /// The icon as an image of `size` points, for ⌘P, menus and layers.
+    /// Its drawing may run off the main thread, as `NSImage` allows.
+    func image(size: CGFloat) -> NSImage {
         let icon = self
         let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            if face { icon.drawFace(in: context, rect: rect) } else { icon.draw(in: context, rect: rect) }
+            icon.draw(in: context, rect: rect)
             return true
         }
         image.accessibilityDescription = accessibilityText
@@ -167,48 +166,6 @@ struct StateIcon: Hashable, Sendable {
         context.scaleBy(x: side / 16, y: side / 16)
         if labelled, admitsLabel { drawFrameOnGrid(context) } else { drawOnGrid(context) }
         context.restoreGState()
-    }
-
-    /// A task kept as an agent (Promote to Agent…): two eyes in the ring,
-    /// where a label goes, in the label's colour. An icon with a glyph to
-    /// show (amber, red) draws it instead, as for a label.
-    /// `shut`: asleep until its wake (`WorkspaceInfo.sleeps`).
-    func drawFace(in context: CGContext, rect: CGRect, shut: Bool = false) {
-        draw(in: context, rect: rect, labelled: true)
-        guard admitsLabel else { return }
-        let side = min(rect.width, rect.height)
-        context.saveGState()
-        context.beginPath()
-        context.translateBy(x: rect.midX - side / 2, y: rect.midY - side / 2)
-        context.scaleBy(x: side / 16, y: side / 16)
-        context.addPath(Self.eyes(shut: shut))
-        context.setFillColor(labelColor.cgColor)
-        context.fillPath()
-        context.restoreGState()
-    }
-
-    /// The eyes as a layer `side` points wide, in the label's colour, for
-    /// a host that opens them.
-    func eyesLayer(side: CGFloat) -> CAShapeLayer {
-        let layer = Self.layer(Self.eyes(shut: false), side: side)
-        layer.fillColor = labelColor.cgColor
-        return layer
-    }
-
-    /// Each eye open as a layer of its own, centred on it, for a host that
-    /// closes or opens them (`shutScale`) in a face `side` points wide.
-    func eyeLayers(side: CGFloat) -> [CAShapeLayer] {
-        let unit = side / 16
-        return Self.eyeCentres.map { centre in
-            let layer = CAShapeLayer()
-            layer.bounds = CGRect(x: 0, y: 0, width: Self.eyeSize.width * unit, height: Self.eyeSize.height * unit)
-            // Level with the ring's centre: the grid's y-down doesn't move it.
-            layer.position = CGPoint(x: centre.x * unit, y: centre.y * unit)
-            let radius = Self.eyeSize.width * unit / 2
-            layer.path = CGPath(roundedRect: layer.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            layer.fillColor = labelColor.cgColor
-            return layer
-        }
     }
 
     /// The ring or disc in the state's colour without a glyph, the station
@@ -263,24 +220,6 @@ struct StateIcon: Hashable, Sendable {
     nonisolated(unsafe) private static let ring = CGPath(
         ellipseIn: CGRect(x: 8 - ringRadius, y: 8 - ringRadius, width: 2 * ringRadius, height: 2 * ringRadius), transform: nil
     )
-    /// Two upright capsules either side of the centre.
-    private static let eyeCentres = [CGPoint(x: 5.9, y: 8), CGPoint(x: 10.1, y: 8)]
-    private static let eyeSize = CGSize(width: 1.8, height: 3)
-    /// A shut eye's size, of its open one's: flatter, wider.
-    static let shutScale = CGSize(width: 1.4, height: 0.28)
-
-    private static func eyes(shut: Bool) -> CGPath {
-        let size = shut ? CGSize(width: eyeSize.width * shutScale.width, height: eyeSize.height * shutScale.height) : eyeSize
-        let radius = min(size.width, size.height) / 2
-        let path = CGMutablePath()
-        for centre in eyeCentres {
-            path.addRoundedRect(
-                in: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height),
-                cornerWidth: radius, cornerHeight: radius
-            )
-        }
-        return path
-    }
     /// Each station's pie inside the ring, Code's first.
     nonisolated(unsafe) private static let pies = (1...4).map { sweep($0, radius: 3.5, closed: true) }
     /// Each station's arc along the ring, beside a label.
@@ -299,37 +238,13 @@ struct StateIcon: Hashable, Sendable {
     }
 
     /// The ring, solid, as a layer `side` points wide in the state's
-    /// colour, for a host that turns it (checks that run); `fromTop`, its
-    /// path runs from 12 o'clock clockwise, for a host that strokes it.
-    func ringLayer(side: CGFloat, fromTop: Bool = false) -> CAShapeLayer {
-        let layer = Self.layer(fromTop ? Self.arcs[3] : Self.ring, side: side)
+    /// colour, for a host that turns it (checks that run).
+    func ringLayer(side: CGFloat) -> CAShapeLayer {
+        let layer = Self.layer(Self.ring, side: side)
         layer.fillColor = nil
         layer.strokeColor = color.cgColor
         layer.lineWidth = Self.ringWidth * side / 16
         return layer
-    }
-
-    /// The frame `drawFrameOnGrid` draws around a label, as layers `side`
-    /// points wide: the ring stroked from 12 o'clock (dimmed under a
-    /// station, dashed while waiting), and the station's arc. Nil for a disc.
-    func frameLayers(side: CGFloat) -> (ring: CAShapeLayer, arc: CAShapeLayer?)? {
-        let (dimmed, dashed, hasArc): (Bool, Bool, Bool)
-        switch kind {
-        case .merged: return nil
-        case .working, .idle: (dimmed, dashed, hasArc) = (stage > 0, false, true)
-        case .waiting: (dimmed, dashed, hasArc) = (false, true, true)
-        case .asking, .readyToMerge, .finished, .blocked, .needsYou, .error: (dimmed, dashed, hasArc) = (false, false, false)
-        }
-        let ring = ringLayer(side: side, fromTop: true)
-        ring.strokeColor = color.withAlphaComponent(dimmed ? 0.45 : 1).cgColor
-        if dashed { ring.lineDashPattern = Self.dash.map { NSNumber(value: Double($0 * side / 16)) } }
-        guard hasArc, stage > 0 else { return (ring, nil) }
-        let arc = Self.layer(Self.arcs[stage - 1], side: side)
-        arc.fillColor = nil
-        arc.strokeColor = color.cgColor
-        arc.lineWidth = ring.lineWidth
-        arc.lineCap = .round
-        return (ring, arc)
     }
 
     /// Its station's pie as a layer `side` points wide, as drawn inside the
@@ -460,17 +375,8 @@ final class StateIconView: NSView {
         didSet { if label != oldValue { needsDisplay = true } }
     }
 
-    /// Eyes in the ring's centre, in place of the label (`StateIcon.drawFace`).
-    var showsFace = false {
-        didSet { if showsFace != oldValue { needsDisplay = true } }
-    }
-    /// The face's eyes shut: asleep until its wake.
-    var eyesShut = false {
-        didSet { if eyesShut != oldValue { needsDisplay = true } }
-    }
-
-    /// The label drawn now: none while the glyph or the face shows.
-    var shownLabel: String? { icon.admitsLabel && !showsFace ? label : nil }
+    /// The label drawn now: none while the glyph shows.
+    var shownLabel: String? { icon.admitsLabel ? label : nil }
 
     /// Its natural size, whatever frame a layout gives it.
     private let size: CGFloat
@@ -491,7 +397,6 @@ final class StateIconView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        if showsFace { return icon.drawFace(in: context, rect: bounds, shut: eyesShut) }
         let label = shownLabel
         icon.draw(in: context, rect: bounds, labelled: label != nil)
         guard let label else { return }

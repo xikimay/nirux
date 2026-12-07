@@ -87,8 +87,10 @@ extension NiruxShellView {
         Set(workspaces.filter { $0.isResident && $0.profileID == spaceID }.map(\.id))
     }
 
-    /// The face, grey, as the palette's symbols are.
-    private static var residentPaletteIcon: PaletteIcon { .image(StateIcon(.idle).image(size: 16, face: true)) }
+    /// The agent's character: its own, or the one the task would draw.
+    private func residentPaletteIcon(_ task: WorkspaceState) -> PaletteIcon {
+        .image(GlassFigure.agent(task.character ?? workspaceStore.drawnCharacter(of: task)).image(side: 16))
+    }
 
     /// ⌘P's Promote to Agent… or Demote to Task, for the task on screen.
     func residentPaletteActions() -> [PaletteAction] {
@@ -96,7 +98,7 @@ extension NiruxShellView {
         switch residentOffer(task) {
         case .promote?:
             return [PaletteAction(
-                icon: Self.residentPaletteIcon, title: Self.promoteToAgentTitle,
+                icon: residentPaletteIcon(task), title: Self.promoteToAgentTitle,
                 subtitle: "Keep “\(task.title)” at the top of the space", shortcut: nil
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
@@ -111,7 +113,7 @@ extension NiruxShellView {
                 self.showWhatItKnows(task)
             }
             let demote = PaletteAction(
-                icon: Self.residentPaletteIcon, title: Self.demoteToTaskTitle,
+                icon: residentPaletteIcon(task), title: Self.demoteToTaskTitle,
                 subtitle: "List “\(task.title)” among the tasks again", shortcut: nil
             ) { [weak self, weak task] in
                 guard let self, let task else { return }

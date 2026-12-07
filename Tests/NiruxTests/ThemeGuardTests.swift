@@ -38,7 +38,7 @@ final class ThemeGuardTests: XCTestCase {
     /// stay, user-chosen colours on a square mark that doesn't read as a
     /// state's dot (`WorkspaceProfile.palette`; hex strings, not seen here).
     static let amberFiles: Set<String> = [
-        "Views/BoardStagesLineView.swift", "Views/BoardStagesMergedView.swift", "Views/CloudTaskOverlay.swift", "Views/ColumnHeaderView.swift",
+        "Views/AgentCharacterView.swift", "Views/BoardStagesLineView.swift", "Views/BoardStagesMergedView.swift", "Views/CloudTaskOverlay.swift", "Views/ColumnHeaderView.swift",
         "Views/CountBadge.swift", "Views/IconRail.swift", "Views/SidebarApprovalBlockRenderer.swift",
         "Views/SidebarCardLayout.swift", "Views/SidebarCatchUp.swift", "Views/SidebarFeatureDots.swift", "Views/SidebarPlanRowRenderer.swift",
         "Views/SidebarRenderer.swift",
