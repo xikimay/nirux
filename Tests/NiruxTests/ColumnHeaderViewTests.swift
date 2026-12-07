@@ -334,7 +334,8 @@ final class ColumnHeaderViewTests: XCTestCase {
         let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: "Fix login", lastStatus: nil)
         let column = ColumnState(cwd: "/tmp", deferredAgent: launch)
         column.updateHeaderTitle(snapshot: ProcessSnapshot(entries: []))
-        column.ensureDeferredViews()
+        // Its header comes with its first layout.
+        column.layoutWithHeader(width: 600, height: 400)
         XCTAssertEqual(column.header?.title, "claude")
         XCTAssertEqual(column.titleText, "claude (not resumed) · /tmp")
     }

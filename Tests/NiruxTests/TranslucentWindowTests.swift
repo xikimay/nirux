@@ -157,7 +157,8 @@ final class TranslucentWindowTests: XCTestCase {
         _ = NSApplication.shared
         let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: nil, lastStatus: nil)
         let column = ColumnState(cwd: NSTemporaryDirectory(), deferredAgent: launch)
-        column.ensureDeferredViews()
+        // The shell's layout: the column's own, then the opacity.
+        column.layoutWithHeader(width: 600, height: 400)
         column.showTerminalOpacity(0.8, onScreen: true)
         XCTAssertNil(column.terminalFrost, "before its first frame, the opaque fill")
         XCTAssertNotNil(column.terminalView?.controller, "a terminal whose surface can come")

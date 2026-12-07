@@ -154,6 +154,32 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// Search Everywhere searches every restored terminal, a sleeping one
+    /// never shown too.
+    func testSearchEverywhereSearchesEveryRestoredTerminal() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            XCTAssertNil(try column(shell, 2, 0).terminalView, "never shown")
+            XCTAssertEqual(shell.globalSearchTargets().count, 5)
+        }
+    }
+
+    /// A task held on Nirux Cloud covers its worker's terminal from launch,
+    /// shown or not.
+    func testAHeldTasksWorkerIsCoveredBeforeItShows() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            let worker = try column(shell, 2, 0)
+            XCTAssertNil(worker.terminalView, "never shown")
+            var online = CloudTask(
+                id: "remote", server: URL(fileURLWithPath: root), sessionID: "s1", branch: nil,
+                taken: CloudSnapshot.Taken(content: "digest")
+            )
+            online.workerID = try XCTUnwrap(worker.agentUUID)
+            shell.workspaces[2].cloudTask = online
+            shell.showCloudStandings()
+            XCTAssertNotNil(worker.cloudOverlay)
+        }
+    }
+
     /// A space's prompt log, review findings and checklist log lose what is
     /// past their days at launch, whether or not anything reads them.
     func testLaunchTrimsTheSpacesLogs() throws {
@@ -544,9 +570,10 @@ final class LazyRestoreTests: XCTestCase {
         state.workspaces[1].columns = [Self.claude(Self.sessionD, title: "Fix the login form", status: .needsAttention,
                                                    cwd: root, width: 1)]
         try withRestoredShell(state) { shell, recorder in
-            // Out of view: the notice stays until asked.
+            // Out of view: the notice stays until asked. A click reaches it
+            // on screen, once its column is laid out.
             let waiting = try column(shell, 1, 0)
-            waiting.ensureDeferredViews()
+            waiting.layoutWithHeader(width: 600, height: 400)
             let notice = try XCTUnwrap(waiting.deferredAgentOverlay)
             XCTAssertEqual(notice.content, .notResumed(
                 processName: "claude", summary: "Fix the login form · last seen waiting for you"

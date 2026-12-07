@@ -52,11 +52,11 @@ extension NiruxShellView {
         let opacity = drawnTerminalOpacity
         let active = activeWorkspace
         for workspace in workspaces {
-            for column in workspace.columns where column.terminalView != nil {
+            for column in workspace.columns {
                 column.showTerminalOpacity(opacity, onScreen: workspace === active)
             }
         }
-        let terminalOnScreen = active?.columns.contains { $0.terminalView != nil } ?? false
+        let terminalOnScreen = active?.columns.contains { $0.pty != nil } ?? false
         (window?.contentView as? MainWindowContent)?.show(drawnTransparency, terminalsTranslucent: opacity < 1 && terminalOnScreen)
     }
 
