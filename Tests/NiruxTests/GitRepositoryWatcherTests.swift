@@ -166,6 +166,30 @@ final class GitRepositoryWatcherTests: XCTestCase {
         waitUntil("a metadata event (saw \(changes))", timeout: 10) { changes.contains(.metadata) }
     }
 
+    /// Two watchers of one repository share its stream: both hear a
+    /// change, and the one left after the other stops still hears.
+    func testWatchersOfOneRepositoryShareItsStream() throws {
+        // A folder without git: every event is a change to it, none from git.
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = GitRepositoryLayout(worktreeRoot: GitRepositoryLayout.canonicalPath(root.path), gitDirectory: nil, commonDirectory: nil)
+        var first: [GitRepositoryChange] = []
+        var second: [GitRepositoryChange] = []
+        let one = try XCTUnwrap(GitRepositoryWatcher(layout: layout, branch: nil, latency: 0.05) { first.append($0) })
+        let other = try XCTUnwrap(GitRepositoryWatcher(layout: layout, branch: nil, latency: 0.05) { second.append($0) })
+        defer { other.stop() }
+        let tracked = root.appendingPathComponent("file.txt")
+        try "edited\n".write(to: tracked, atomically: true, encoding: .utf8)
+        waitUntil("both hear it (saw \(first), \(second))", timeout: 10) { first.contains(.worktree) && second.contains(.worktree) }
+
+        one.stop()
+        first.removeAll()
+        second.removeAll()
+        try "again\n".write(to: tracked, atomically: true, encoding: .utf8)
+        waitUntil("the other still hears (saw \(second))", timeout: 10) { second.contains(.worktree) }
+        XCTAssertTrue(first.isEmpty)
+    }
+
     // MARK: - Read-only git reads
 
     func testObservationDoesNotRewriteTheIndex() throws {

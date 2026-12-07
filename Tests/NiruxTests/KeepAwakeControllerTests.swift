@@ -667,7 +667,7 @@ final class KeepAwakeShellTests: XCTestCase {
             XCTAssertTrue(task.updateGitContext(context))
             final class Answer { var ciStatus = "PENDING"; var head = "a"; var context: GitContext?; var reads = 0 }
             let answer = Answer()
-            shell.fetchPullRequest = { _, _, _, done in
+            shell.fetchPullRequest = { _, _, _, _, done in
                 answer.reads += 1
                 var info = PRInfo(
                     number: 7, state: .open, isDraft: false, ciStatus: answer.ciStatus, checks: [], reviewDecision: nil,

@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import Nirux
 
 /// Refresh scheduling: the git and pull-request policies and the
@@ -312,6 +313,33 @@ final class GitRefreshTests: XCTestCase {
         harness.coordinator.tick([])
     }
 
+    /// A background checkout too: a change between its read and its
+    /// stream's start has no event.
+    func testNewWatcherOfABackgroundCheckoutReadsOnceMore() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let harness = CoordinatorHarness()
+        harness.makesRealWatchers = true
+        let gitDirectory = root.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: gitDirectory, withIntermediateDirectories: true)
+        harness.gitDirectory = gitDirectory.path
+        let background = WorkspaceState(title: "background", cwd: root.path)
+        let tiers: [(workspace: WorkspaceState, tier: GitRefreshTier)] = [(background, .background)]
+        harness.coordinator.tick(tiers)
+        XCTAssertEqual(harness.reads, ["background"])
+
+        background.updateGitContext(GitContext(
+            branch: "main",
+            identity: GitIdentity(repositoryRoot: root.path, head: "abc")
+        ))
+        harness.coordinator.gitContextChanged(background)
+        XCTAssertEqual(harness.watcherAttempts, 1)
+        harness.advance(6)
+        harness.coordinator.tick(tiers)
+        XCTAssertEqual(harness.reads, ["background", "background"])
+        harness.coordinator.tick([])
+    }
+
     func testDiffStatsAreRefreshedOnlyAfterChanges() {
         let harness = CoordinatorHarness()
         let focused = makeWorkspace("focused")
@@ -414,6 +442,67 @@ final class GitRefreshTests: XCTestCase {
         XCTAssertEqual(PullRequestRefreshPolicy.interval(for: .background, pullRequest: nil, recentlyPushed: true), 120)
     }
 
+    /// Within their patience, jobs wait for a place; a job running past it
+    /// while another waits gives its place up, so one hung git can't hold
+    /// the reads behind it.
+    func testTheGitQueueKeepsItsWidthButNotPastItsPatience() {
+        let patient = BoundedWorkQueue(label: "test.patient", width: 2, patience: 60)
+        let release = DispatchSemaphore(value: 0)
+        let running = OSAllocatedUnfairLock(initialState: (now: 0, most: 0, done: 0))
+        for _ in 0..<3 {
+            patient.async {
+                running.withLock { $0.now += 1; $0.most = max($0.most, $0.now) }
+                release.wait()
+                running.withLock { $0.now -= 1; $0.done += 1 }
+            }
+        }
+        XCTAssertTrue(waitUntil("two running") { running.withLock { $0.now } == 2 })
+        for _ in 0..<3 { release.signal() }
+        XCTAssertTrue(waitUntil("all three done") { running.withLock { $0.done } == 3 })
+        XCTAssertEqual(running.withLock { $0.most }, 2)
+
+        let impatient = BoundedWorkQueue(label: "test.impatient", width: 1, patience: 0.1)
+        let hung = DispatchSemaphore(value: 0)
+        let ran = OSAllocatedUnfairLock(initialState: [String]())
+        impatient.async {
+            hung.wait()
+            ran.withLock { $0.append("hung") }
+        }
+        impatient.async { ran.withLock { $0.append("next") } }
+        XCTAssertTrue(waitUntil("the next job, past the hung one") { ran.withLock { $0 } == ["next"] })
+        hung.signal()
+        XCTAssertTrue(waitUntil("the hung job's end") { ran.withLock { $0 } == ["next", "hung"] })
+    }
+
+    /// Requests made before a read starts share it; one made once it has
+    /// started gets a read of its own.
+    func testRequestsMadeBeforeAReadStartsShareIt() {
+        let queue = BoundedWorkQueue(label: "test.shared", width: 1, patience: 60)
+        let reads = SharedReads<String, Int>(on: queue)
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let answers = OSAllocatedUnfairLock(initialState: [Int]())
+        let held = DispatchSemaphore(value: 0)
+        queue.async { held.wait() }
+        for _ in 0..<3 {
+            reads.read("key", { count.withLock { $0 += 1; return $0 } }, completion: { value in answers.withLock { $0.append(value) } })
+        }
+        held.signal()
+        XCTAssertTrue(waitUntil("the shared read") { answers.withLock { $0 } == [1, 1, 1] })
+
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        reads.read("key", {
+            started.signal()
+            release.wait()
+            return count.withLock { $0 += 1; return $0 }
+        }, completion: { value in answers.withLock { $0.append(value) } })
+        started.wait()
+        reads.read("key", { count.withLock { $0 += 1; return $0 } }, completion: { value in answers.withLock { $0.append(value) } })
+        release.signal()
+        XCTAssertTrue(waitUntil("a read each") { answers.withLock { $0 }.count == 5 })
+        XCTAssertEqual(answers.withLock { $0 }.suffix(2), [2, 3])
+    }
+
     // MARK: - Helpers
 
     private func makeWorkspace(_ title: String) -> WorkspaceState {
@@ -434,6 +523,8 @@ final class GitRefreshTests: XCTestCase {
         var watcherAttempts = 0
         var readResult: GitContextDetectionResult = .notRepository
         var makesRealWatchers = false
+        /// The git folder the resolved layouts name, none by default.
+        var gitDirectory: String?
         private(set) var coordinator: GitRefreshCoordinator!
 
         init() {
@@ -451,8 +542,8 @@ final class GitRefreshTests: XCTestCase {
                     completion(self.readResult)
                     return true
                 },
-                resolveLayout: { root, completion in
-                    completion(GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil))
+                resolveLayout: { [unowned self] root, completion in
+                    completion(GitRepositoryLayout(worktreeRoot: root, gitDirectory: self.gitDirectory, commonDirectory: self.gitDirectory))
                 }
             )
         }

@@ -27,15 +27,32 @@ enum PRDetect {
         return !branch.isEmpty
     }
 
+    /// Two at a time; one past 10 s gives its place up.
+    private static let ghWorkers = BoundedWorkQueue(label: "nirux.pr-detect", width: 2, patience: 10)
+
     /// Fetch PR info for the given branch. Runs `gh` CLI.
     static func fetchAsync(
         branch: String,
         cwd: String,
         startFolder: String?,
+        knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (FetchResult) -> Void
     ) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = fetch(branch: branch, cwd: cwd, startFolder: startFolder)
+        if let knownContext, knownContext.branch == branch, knownContext.upstreamRepository == nil {
+            DispatchQueue.main.async { completion(.failure) }
+            return
+        }
+        ghWorkers.async {
+            let result: FetchResult
+            if let knownContext, knownContext.branch == branch {
+                if let ghPath = GitHub.CLI.installedPath() {
+                    result = fetch(branch: branch, ghPath: ghPath, context: knownContext)
+                } else {
+                    result = .failure
+                }
+            } else {
+                result = fetch(branch: branch, cwd: cwd, startFolder: startFolder)
+            }
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -184,38 +201,53 @@ enum PRDetect {
         return GitHubRepository(repositoryURL: url, owner: login, name: name)
     }
 
+    private struct DiffStatsCoalesceKey: Hashable, Sendable {
+        let cwd: String
+        let startFolder: String?
+        let knownContext: GitContext?
+    }
+
+    private static let diffStatsReads = SharedReads<DiffStatsCoalesceKey, DiffStatsResult>(on: GitDetect.workers)
+
     /// Get diff stats via git
     static func diffStatsAsync(
         cwd: String,
         startFolder: String?,
+        knownContext: GitContext? = nil,
         completion: @escaping @MainActor @Sendable (DiffStatsResult) -> Void
     ) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = diffStats(cwd: cwd, startFolder: startFolder)
-            DispatchQueue.main.async { completion(result) }
-        }
+        diffStatsReads.read(
+            DiffStatsCoalesceKey(cwd: cwd, startFolder: startFolder, knownContext: knownContext),
+            { diffStats(cwd: cwd, startFolder: startFolder, knownContext: knownContext) },
+            completion: completion
+        )
     }
 
     static func diffPathsAsync(cwd: String, completion: @escaping @MainActor @Sendable ([String]) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let result = diffPaths(cwd: cwd)
-            DispatchQueue.main.async { completion(result) }
-        }
+        GitDetect.runLimited({ diffPaths(cwd: cwd) }, completion: completion)
     }
 
     static func diffStats(
         cwd: String,
         startFolder: String? = nil,
+        knownContext: GitContext? = nil,
         gitPath: String = "/usr/bin/git"
     ) -> DiffStatsResult {
         let context: GitContext
-        switch GitDetect.observe(at: cwd, startFolder: startFolder, gitPath: gitPath) {
-        case .observed(let observedContext):
-            context = observedContext
-        case .notRepository:
-            return .notApplicable
-        case .failure:
-            return .failure
+        if let knownContext {
+            context = knownContext
+        } else {
+            switch GitDetect.observe(at: cwd, startFolder: startFolder, gitPath: gitPath) {
+            case .observed(let observedContext):
+                context = observedContext
+            case .notRepository:
+                return .notApplicable
+            case .failure:
+                return .failure
+            }
+        }
+        guard context.identity.hasTrackedDiff else {
+            return .observed(context: context, stats: nil)
         }
         guard let output = gitOutput(
             arguments: noIndexRefresh + ["diff", "--shortstat"],
