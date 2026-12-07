@@ -1614,8 +1614,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try "".write(toFile: transcript, atomically: true, encoding: .utf8)
             task.column.followClaudeTranscript(at: transcript, sessionID: "task", process: task.claude)
             let interrupt = { try harness.callLeadTool(LeadTools.interruptTask, ["task": "Builder"], lead: lead) }
+            func assertInterrupt(says part: String, line: UInt = #line) throws {
+                let answer = try interrupt().text
+                XCTAssertTrue(answer.contains(part), answer, line: line)
+            }
 
-            XCTAssertTrue(try interrupt().text.contains("isn't working"))
+            try assertInterrupt(says: "isn't working")
             // A turn over, a background subagent at work: no turn of its own.
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
@@ -1625,9 +1629,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 kind: .claude, name: .preToolUse, agentUUID: task.column.agentUUID, sessionID: "task", emitterProcess: task.claude,
                 agentID: "subagent", timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            XCTAssertTrue(try interrupt().text.contains("isn't working"))
+            try assertInterrupt(says: "isn't working")
             task.hook(.userPromptSubmit)
-            XCTAssertTrue(try interrupt().text.contains("hasn't called a tool since its prompt"))
+            try assertInterrupt(says: "hasn't called a tool since its prompt")
             task.hook(.preToolUse)
             // A dialog waits on the user; answered at the terminal, its
             // command runs on, and that turn may be stopped.
@@ -1635,7 +1639,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 kind: .claude, name: .permissionRequest, agentUUID: task.column.agentUUID, sessionID: "task",
                 emitterProcess: task.claude, toolName: "Bash", toolKey: "swift test", timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            XCTAssertTrue(try interrupt().text.contains("waits on a dialog"))
+            try assertInterrupt(says: "waits on a dialog")
             pty.sendRaw("1")
             // A message sent while it works waits for the turn's end.
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Builder", "message": "Build the docs instead."], lead: lead).isError)
@@ -1662,7 +1666,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
             task.column.pty?.sendRaw("y")
-            XCTAssertTrue(try interrupt().text.contains("Keys reached"))
+            try assertInterrupt(says: "Keys reached")
             task.hook(.stop)
             // An Esc Claude doesn't confirm, past a tool's result: said so,
             // the turn still runs. Past its reads, the turn waits on the model
@@ -1672,8 +1676,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
             task.hook(.postToolUse)
-            XCTAssertTrue(try interrupt().text.contains("shows no interrupt"))
-            XCTAssertTrue(try interrupt().text.contains("Esc already went into this turn"), "a second Esc would open the rewind")
+            try assertInterrupt(says: "shows no interrupt")
+            // A second Esc would open the rewind.
+            try assertInterrupt(says: "Esc already went into this turn")
             harness.waitUntil("the Esc read as ignored") { pty.agentAwaitsModel(foreground: pty.foregroundProcess(snapshot: ProcessSnapshot())) }
             // Its transcript ends on the tool's result: past the threshold,
             // list_tasks says the turn went silent, without the row's advice
