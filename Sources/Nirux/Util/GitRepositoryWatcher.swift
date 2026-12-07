@@ -426,7 +426,8 @@ private final class SharedStreamPool {
         // Not kFSEventStreamCreateFlagWatchRoot: it keeps a descriptor on
         // every folder above each watched path, per stream, and every
         // process Nirux starts then pays for them all (the kernel closes
-        // each one in the child). The fallback poll sees a root that moved.
+        // each one in the child). A folder above that moves sends nothing:
+        // the sidebar's fallback poll sees it, Branch Review its next read.
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes
                 | kFSEventStreamCreateFlagFileEvents
