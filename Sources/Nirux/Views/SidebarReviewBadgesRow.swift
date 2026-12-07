@@ -4,9 +4,9 @@ import AppKit
 /// on HEAD, grey ran on an earlier commit, a dot never ran.
 @MainActor
 enum SidebarReviewBadgesRow {
-    static func label(_ badges: ReviewBadges, x: CGFloat, width: CGFloat, top: CGFloat) -> NSTextField {
+    static func label(_ badges: ReviewBadges, x: CGFloat, width: CGFloat, top: CGFloat, now: Date) -> NSTextField {
         let label = NSTextField.sidebarLine(attributedText(badges))
-        label.toolTip = toolTip(badges)
+        label.toolTip = toolTip(badges, now: now)
         label.frame = NSRect(
             x: x,
             y: top - SidebarExpandedMetrics.actionLineHeight,
@@ -41,7 +41,7 @@ enum SidebarReviewBadgesRow {
         return text
     }
 
-    private static func toolTip(_ badges: ReviewBadges, now: Date = Date()) -> String {
+    nonisolated static func toolTip(_ badges: ReviewBadges, now: Date) -> String {
         ReviewPass.allCases.map { pass in
             guard let run = badges.runs[pass] else { return "\(pass.displayName): not run" }
             let ran = "\(pass.displayName): ran \(SidebarView.relativeAge(since: run.at, now: now)) ago"

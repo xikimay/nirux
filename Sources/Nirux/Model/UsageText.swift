@@ -230,6 +230,12 @@ struct SidebarTaskUsage: Hashable {
         return nil
     }
 
+    /// The tooltip's line that reads the clock: its cache expired while it sat.
+    func idleLine(now: TimeInterval) -> String? {
+        guard contextTokens != nil, let lastResponseAt, now - lastResponseAt >= UsageSummary.hourCacheLifetime else { return nil }
+        return "Idle for \(ClaudeUsageLimits.remainingText(now - lastResponseAt)): its cache expired, the next message writes it again"
+    }
+
     func toolTip(now: TimeInterval) -> String {
         var lines: [String] = []
         if let contextTokens {
@@ -237,10 +243,7 @@ struct SidebarTaskUsage: Hashable {
             if isContextHeavy {
                 lines.append("Past \(UsageText.tokens(UsageSummary.heavyContextTokens)): compacting, or a fresh start with a handover, costs less")
             }
-            if let lastResponseAt, now - lastResponseAt >= UsageSummary.hourCacheLifetime {
-                let idle = ClaudeUsageLimits.remainingText(now - lastResponseAt)
-                lines.append("Idle for \(idle): its cache expired, the next message writes it again")
-            }
+            if let idle = idleLine(now: now) { lines.append(idle) }
         }
         if isFanningOut {
             lines.append("\(subagents) subagents in its latest session: from the \(Self.subagentSoftCap)th, separate work costs less as a task")

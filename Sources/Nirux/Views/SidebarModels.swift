@@ -202,9 +202,9 @@ struct SidebarMissionQuestion: Hashable {
     /// When the child asked (epoch seconds): its place in ⌘J's queue and
     /// the inbox once handed to the user.
     var askedAt: TimeInterval = 0
-    var waitAge: String? {
+    func waitAge(now: Date = Date()) -> String? {
         guard askedAt > 0, handOff == nil, !isAnswered else { return nil }
-        return SidebarView.cardAge(since: askedAt)
+        return SidebarView.cardAge(since: askedAt, now: now)
     }
 
     /// What blocks the child, and the answer it recommends (what it needs,
