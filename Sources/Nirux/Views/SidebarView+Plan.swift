@@ -193,11 +193,11 @@ extension SidebarView {
     }
 
     func planRowsHeight(_ rows: [PlanRow], width: CGFloat) -> CGFloat {
-        let date = wallClock()
+        let now = clock(), date = wallClock()
         return rows.reduce(CGFloat(0)) { total, row in
             switch row {
             case .workspace(let info):
-                total + (reusableCard(info, key: cardKey(info, width: width, date: date)).map { $0.top - $0.result.bottomY }
+                total + (cardToTakeBack(info, key: cardKey(info, width: width, now: now, date: date)).map { $0.top - $0.result.bottomY }
                     ?? SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: width, now: date)) + SidebarExpandedMetrics.workspaceGap
             case .plan(let plan): total + SidebarPlanRowRenderer.height(of: plan) + SidebarExpandedMetrics.workspaceGap
             case .composer: total + SidebarPlanRowRenderer.lineHeight + SidebarExpandedMetrics.workspaceGap

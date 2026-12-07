@@ -247,9 +247,9 @@ final class SidebarView: NSView {
     /// next layout pass whatever the size: idle passes build nothing.
     var lastLayoutSize: NSSize?
     var isRebuildAsked = false
-    /// The last build's cards, by task, and those the build running may take
-    /// back: a card whose key holds moves instead of being drawn again
-    /// (`buildWorkspaceSection`).
+    /// The last build's cards, by task; and while a build runs (from its
+    /// start to its end, `rebuildContent`), the previous build's it may still
+    /// take back: a card whose key holds moves instead of being drawn again.
     var builtCards: [String: BuiltCard] = [:]
     var reusableCards: [String: BuiltCard] = [:]
 
@@ -1256,12 +1256,18 @@ final class SidebarView: NSView {
     }
 
     private func clearHover() {
+        guard hoveredLabel != nil else { return }
+        dropLinkUnderline()
+        NSCursor.arrow.set()
+    }
+
+    /// The link under the pointer loses its underline; the cursor stays.
+    func dropLinkUnderline() {
         guard let label = hoveredLabel else { return }
         let attr = NSMutableAttributedString(attributedString: label.attributedStringValue)
         attr.removeAttribute(.underlineStyle, range: NSRange(location: 0, length: attr.length))
         label.attributedStringValue = attr
         hoveredLabel = nil
-        NSCursor.arrow.set()
     }
 
     static func leadRecoveryURL(_ issue: LeadLaunchIssue, workspaceID: String) -> String {

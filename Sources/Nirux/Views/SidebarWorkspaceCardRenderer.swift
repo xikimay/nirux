@@ -1521,17 +1521,18 @@ enum SidebarActionButton {
 
 extension SidebarWorkspaceCardRenderer {
     /// What a card draws from the wall clock, as it draws it: its age, its
-    /// questions' waits, its idle spend and, selected, when its reviews ran.
+    /// question's wait, its idle spend and, selected, when its reviews ran.
     /// Drawn again with the same clock and inputs, a card draws the same.
     struct Clock: Equatable {
         let age: String?
-        let waits: [String]
+        let wait: String?
         let idle: String?
         let reviewsRan: String?
 
+        @MainActor
         init(_ workspace: WorkspaceInfo, at date: Date) {
             age = workspace.lastActivityAt.map { SidebarView.cardAge(since: $0, now: date) }
-            waits = workspace.columns.compactMap { $0.missionQuestion?.waitAge(now: date) }
+            wait = WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion?.waitAge(now: date)
             idle = workspace.usage?.idleLine(now: date.timeIntervalSince1970)
             reviewsRan = workspace.isActive ? workspace.reviewBadges.map { SidebarReviewBadgesRow.toolTip($0, now: date) } : nil
         }
