@@ -8,9 +8,9 @@ struct AgentWakeTests {
     private let paris = TimeZone(identifier: "Europe/Paris")!
 
     private func agent(
-        _ terminal: AgentWake.Agent.Terminal = .claude(promptFree: true, openedOnTheWake: false), overBudget: Bool = false, fresh: Bool = false
+        _ terminal: AgentWake.Agent.Terminal = .claude(promptFree: true, openedOnTheWake: false), hold: AgentWake.Hold? = nil, fresh: Bool = false
     ) -> AgentWake.Agent {
-        AgentWake.Agent(terminal: terminal, overBudget: overBudget, startsFresh: fresh)
+        AgentWake.Agent(terminal: terminal, hold: hold, startsFresh: fresh)
     }
 
     private func refusal(_ at: String, _ reason: String = "renewal", in zone: TimeZone? = nil) -> AgentWake.Refusal? {
@@ -92,7 +92,7 @@ struct AgentWakeTests {
         wake.byUser = true
         #expect(wake.isDue(now: now))
         #expect(wake.step(agent(.claude(promptFree: false, openedOnTheWake: false)), now: now) == .wait)
-        #expect(wake.step(agent(overBudget: true), now: now) == .write(fresh: false, late: false), "past the budget and a failure")
+        #expect(wake.step(agent(hold: .overBudget), now: now) == .write(fresh: false, late: false), "past the budget and a failure")
         #expect(wake.step(agent(.shell), now: now) == .write(fresh: true, late: false), "the user's choice, at their shell")
     }
 
@@ -116,8 +116,8 @@ struct AgentWakeTests {
     @Test func itNeverHangsUpTheUsersShell() {
         let wake = AgentWake(at: now, reason: "r")
         #expect(wake.step(agent(.shell), now: now) == .waitForClaude)
-        #expect(wake.state(now: now, overBudget: false, atShell: true) == .waitsForClaude)
-        #expect(wake.line(now: now, overBudget: false, atShell: true, timeZone: paris, locale: Locale(identifier: "en_US"))
+        #expect(wake.state(now: now, hold: nil, atShell: true) == .waitsForClaude)
+        #expect(wake.line(now: now, hold: nil, atShell: true, timeZone: paris, locale: Locale(identifier: "en_US"))
             == "Wake Now starts Claude")
     }
 
@@ -130,12 +130,85 @@ struct AgentWakeTests {
         var asked = wake
         asked.byUser = true
         #expect(wake.opens([asked.prompt(now: now, timeZone: paris)], timeZone: paris), "Wake Now's words too")
+        #expect(wake.counted(in: [], openedWith: ["claude", "--", opening], at: now, timeZone: paris) == [now])
+        #expect(wake.counted(in: [], openedWith: [asked.prompt(now: now, timeZone: paris)], at: now, timeZone: paris) == [], "the user's own")
     }
 
     @Test func theWeekBudgetHoldsIt() {
         let wake = AgentWake(at: now, reason: "r")
-        #expect(wake.step(agent(overBudget: true), now: now) == .hold)
-        #expect(wake.step(agent(overBudget: true), now: now - 1) == .sleep)
+        #expect(wake.step(agent(hold: .overBudget), now: now) == .hold)
+        #expect(wake.step(agent(hold: .overBudget), now: now - 1) == .sleep)
+    }
+
+    /// A local time in Paris.
+    private func local(_ text: String) throws -> TimeInterval { try AgentWake.time(text, timeZone: paris).get() }
+
+    /// `count` wakes gone by themselves, a minute apart from `first`.
+    private func wakes(_ count: Int, from first: TimeInterval) -> [TimeInterval] {
+        (0..<count).map { first + Double($0) * 60 }
+    }
+
+    private func held(_ wokeAt: [TimeInterval], at time: TimeInterval, overBudget: Bool = false) -> AgentWake.Hold? {
+        AgentWake.hold(overBudget: overBudget, wokeAt: wokeAt, now: time, timeZone: paris)
+    }
+
+    @Test func itsTwelfthWakeOfTheDayGoesTheNextIsHeld() throws {
+        let eleven = wakes(11, from: try local("2026-12-03T08:00"))
+        #expect(held(eleven, at: now) == nil)
+        let twelve = AgentWake(at: now, reason: "r").counted(in: eleven, at: now, timeZone: paris)
+        #expect(twelve == eleven + [now])
+        #expect(held(twelve, at: now + 900) == .dailyCap)
+        let next = AgentWake(at: now + 900, reason: "r")
+        #expect(next.step(agent(hold: .dailyCap), now: now + 900) == .hold)
+        #expect(next.state(now: now + 900, hold: .dailyCap, atShell: false) == .held(.dailyCap))
+        #expect(next.state(now: now + 900, hold: .dailyCap, atShell: true) == .waitsForClaude, "its Continue would start Claude over their shell")
+        #expect(next.line(now: now + 900, hold: .dailyCap, atShell: false, timeZone: paris, locale: Locale(identifier: "en_US"))
+            == "Wake held · 12 wakes today")
+    }
+
+    /// Continue and Wake Now: the user's own wake goes past the day's, and
+    /// leaves the count as it was.
+    @Test func theUsersOwnWakeGoesPastTheDaysAndIsNotCounted() throws {
+        let twelve = wakes(12, from: try local("2026-12-03T08:00"))
+        var wake = AgentWake(at: now, reason: "r")
+        wake.byUser = true
+        #expect(wake.step(agent(hold: .dailyCap), now: now) == .write(fresh: false, late: false))
+        #expect(wake.state(now: now, hold: .dailyCap, atShell: false) == .waking)
+        #expect(wake.counted(in: twelve, at: now, timeZone: paris) == twelve)
+        #expect(held(twelve, at: now + 900) == .dailyCap, "the next one by itself waits again")
+    }
+
+    /// A wake held late on a day goes on the next, and counts there.
+    @Test func theCountStartsAgainAtLocalMidnight() throws {
+        let twelve = wakes(12, from: try local("2026-12-03T23:40"))
+        let midnight = try local("2026-12-04T00:00")
+        #expect(held(twelve, at: midnight - 1) == .dailyCap)
+        #expect(held(twelve, at: midnight) == nil)
+        #expect(AgentWake.hold(overBudget: false, wokeAt: twelve, now: midnight, timeZone: TimeZone(identifier: "UTC")!) == .dailyCap, "23:00 there")
+        let late = AgentWake(at: midnight - 600, reason: "r")
+        #expect(late.step(agent(), now: midnight) == .write(fresh: false, late: true))
+        #expect(late.counted(in: twelve, at: midnight, timeZone: paris) == [midnight])
+    }
+
+    /// Paris, 2026: March 29 is 23 hours long, October 25 is 25.
+    @Test func aDayTheClocksChangeIsOneDay() throws {
+        let long = wakes(12, from: try local("2026-10-25T00:05"))
+        let itsEnd = try local("2026-10-25T23:55")
+        #expect(itsEnd - long[0] > 86_400)
+        #expect(held(long, at: itsEnd) == .dailyCap)
+        #expect(held(long, at: try local("2026-10-26T00:00")) == nil)
+        let short = wakes(12, from: try local("2026-03-29T00:05"))
+        let itsNext = try local("2026-03-30T00:00")
+        #expect(itsNext - short[0] < 86_400)
+        #expect(held(short, at: try local("2026-03-29T23:55")) == .dailyCap)
+        #expect(held(short, at: itsNext) == nil)
+    }
+
+    @Test func theWeekBudgetsLineComesBeforeTheDays() throws {
+        let twelve = wakes(12, from: try local("2026-12-03T08:00"))
+        #expect(held(twelve, at: now, overBudget: true) == .overBudget)
+        #expect(held([], at: now, overBudget: true) == .overBudget)
+        #expect(held(twelve, at: now) == .dailyCap, "the budget let pass")
     }
 
     @Test func aFailedWriteIsTriedAgainLater() {
@@ -152,7 +225,7 @@ struct AgentWakeTests {
         #expect(wake.prompt(now: wake.at + 30, timeZone: paris)
             == "[Nirux] Dec 12 at 09:00. You asked to wake for: prescription renewal." + tail)
         #expect(wake.prompt(now: wake.at + 86_400, timeZone: paris)
-            == "[Nirux] You asked to wake on Dec 12 at 09:00 for: prescription renewal. Nirux was closed or the Mac asleep then: "
+            == "[Nirux] You asked to wake on Dec 12 at 09:00 for: prescription renewal. Nirux was closed, the Mac asleep or your wakes held then: "
                 + "it is Dec 13 at 09:00 now." + tail)
         wake.byUser = true
         #expect(wake.prompt(now: now, timeZone: paris)
@@ -173,15 +246,15 @@ struct AgentWakeTests {
     @Test func itsLineSaysWhereItStands() {
         let wake = AgentWake(at: 1_797_062_400, reason: "prescription renewal")
         let locale = Locale(identifier: "en_US")
-        #expect(wake.line(now: now, overBudget: true, atShell: true, timeZone: paris, locale: locale) == "Next: Dec 12 · prescription renewal")
-        #expect(wake.line(now: wake.at, overBudget: false, atShell: false, timeZone: paris, locale: locale) == "Wake waits · prompt busy")
-        #expect(wake.line(now: wake.at, overBudget: true, atShell: true, timeZone: paris, locale: locale) == "Wake held · over budget")
+        #expect(wake.line(now: now, hold: .overBudget, atShell: true, timeZone: paris, locale: locale) == "Next: Dec 12 · prescription renewal")
+        #expect(wake.line(now: wake.at, hold: nil, atShell: false, timeZone: paris, locale: locale) == "Wake waits · prompt busy")
+        #expect(wake.line(now: wake.at, hold: .overBudget, atShell: true, timeZone: paris, locale: locale) == "Wake held · over budget")
         let failed = AgentWake(at: wake.at, reason: "r", failure: .init(at: wake.at, why: "Try again."))
-        #expect(failed.line(now: wake.at, overBudget: true, atShell: false, timeZone: paris, locale: locale) == "Wake failed · Try again.")
-        #expect(failed.state(now: wake.at - 1, overBudget: false, atShell: false) == .next)
+        #expect(failed.line(now: wake.at, hold: .overBudget, atShell: false, timeZone: paris, locale: locale) == "Wake failed · Try again.")
+        #expect(failed.state(now: wake.at - 1, hold: nil, atShell: false) == .next)
         var asked = wake
         asked.byUser = true
-        #expect(asked.state(now: now, overBudget: true, atShell: true) == .waking, "Wake Now, days early")
+        #expect(asked.state(now: now, hold: .overBudget, atShell: true) == .waking, "Wake Now, days early")
     }
 
     @Test func itKeepsItsFailureAcrossASave() throws {

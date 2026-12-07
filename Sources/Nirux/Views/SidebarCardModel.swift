@@ -278,6 +278,7 @@ extension WorkspaceInfo {
                 workspaceID: id, budget: budget, choices: agentsRest ? BudgetChoice.allCases : [.keepGoing, .close]
             )))
         }
+        if case .held(.dailyCap)? = wake?.state { actions.append(.wakeCap) }
         // The blocker is the status line's, or waits behind what comes
         // first (the tooltip has it). The selected row adds the next step
         // below its columns.
@@ -355,6 +356,9 @@ enum SidebarCardAction: Hashable {
     /// A task past its space's budget (D4): Continue, Fresh start or
     /// Close…; its follow-ups wait meanwhile.
     case budget(SidebarBudgetOffer)
+    /// A kept agent's wake held past the day's own (`AgentWake.dailyCap`):
+    /// Continue lets it go.
+    case wakeCap
     /// A task in no feature of the day plan: Move to… lists the features.
     case moveToFeature
 
@@ -370,7 +374,7 @@ enum SidebarCardAction: Hashable {
     var isQuiet: Bool {
         switch self {
         case .next, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .contextOffer, .budget, .cloud,
-             .moveToFeature:
+             .moveToFeature, .wakeCap:
             return true
         case .missionQuestion(_, let question): return question.handOff == nil
         case .approval, .resume, .interrupt, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation: return false

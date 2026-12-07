@@ -251,7 +251,7 @@ extension NiruxShellView {
         info.isResident = workspace.isResident
         info.wake = workspace.wake.map { wake in
             let now = Date().timeIntervalSince1970
-            let overBudget = isOverBudget(workspace)
+            let hold = wakeHold(of: workspace, now: now)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
             let atShell = wakeColumn(workspace, wake: wake, snapshot: nil).flatMap { column in
                 columns.first { $0.id == column.id }.map {
@@ -259,8 +259,8 @@ extension NiruxShellView {
                 }
             } ?? false
             return SidebarWake(
-                state: wake.state(now: now, overBudget: overBudget, atShell: atShell),
-                line: wake.line(now: now, overBudget: overBudget, atShell: atShell, timeZone: .current, locale: .current)
+                state: wake.state(now: now, hold: hold, atShell: atShell),
+                line: wake.line(now: now, hold: hold, atShell: atShell, timeZone: .current, locale: .current)
             )
         }
         info.cloud = cloud

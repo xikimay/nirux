@@ -273,8 +273,27 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = wake
             shell.checkAgentWakes(now: now)
             XCTAssertNil(kept.task.wake, "spent")
+            XCTAssertEqual(kept.task.wokeAt, [now], "counted")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
             XCTAssertEqual(harness.terminalRestarts, [], "nor started again")
+        }
+    }
+
+    /// Its Claude, opened on a wake Nirux took for failed, notes its next
+    /// one before Nirux looks again: the wake it replaces went, and counts.
+    func testAWakeReplacedByTheClaudeItOpenedCounts() throws {
+        try UIFlowHarness.run { harness in
+            let now = Date().timeIntervalSince1970
+            let wake = AgentWake(at: now - 5 * 60, reason: "renewal", failure: .init(at: now - 60, why: "Nirux couldn’t confirm claude started."))
+            let kept = try keptAgent(harness, launchPrompt: "Handover. " + wake.prompt(now: now - 2 * 60, timeZone: .current))
+            kept.task.wake = wake
+            for days in [2.0, 3] {
+                let noted = try harness.callLeadTool(
+                    ResidentTools.wakeMe, ["at": local(now + days * 86_400), "reason": "check-up"], from: kept.task, agentUUID: kept.agentUUID
+                )
+                XCTAssertFalse(noted.isError, noted.text)
+                XCTAssertEqual(kept.task.wokeAt.count, 1, "the one it opened on, not the next it replaces")
+            }
         }
     }
 
@@ -350,6 +369,11 @@ final class AgentWakeFlowTests: XCTestCase {
             let row = try row(of: task, in: shell)
             XCTAssertEqual(row.rowSummary.status.text, "Wake Now starts Claude")
             XCTAssertFalse(row.sleeps)
+            // Its day's wakes spent: no Continue, which would start Claude here unnamed.
+            task.wokeAt = Array(repeating: Date().timeIntervalSince1970, count: AgentWake.dailyCap)
+            let spent = try self.row(of: task, in: shell)
+            XCTAssertEqual(spent.rowSummary.status.text, "Wake Now starts Claude")
+            XCTAssertFalse(spent.cardActions.contains(.wakeCap))
 
             let claude = AgentStandIn()
             defer { claude.remove() }
@@ -461,7 +485,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             kept.task.wake = AgentWake(at: now - 1_800, reason: "renewal")
             shell.checkAgentWakes(now: now)
-            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Nirux was closed or the Mac asleep then") }
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Nirux was closed, the Mac asleep or your wakes held then") }
             XCTAssertNil(kept.task.wake)
             shell.checkAgentWakes(now: now + 60)
             XCTAssertEqual(kept.claude.input.components(separatedBy: "[Nirux]").count, 2, "once")
@@ -499,6 +523,84 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Its twelfth wake of the day goes and counts; the next one waits,
+    /// its prompt free or not.
+    func testTheTwelfthWakeOfTheDayGoesAndTheNextWaits() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let now = Date().timeIntervalSince1970
+            kept.task.wokeAt = Array(repeating: now, count: AgentWake.dailyCap - 1)
+            kept.task.wake = AgentWake(at: now - 1, reason: "twelfth")
+            shell.checkAgentWakes(now: now)
+            harness.waitUntil("the twelfth in its prompt, counted") {
+                kept.claude.input.contains("for: twelfth.") && kept.task.wokeAt.count == AgentWake.dailyCap
+            }
+            XCTAssertNil(kept.task.wake)
+
+            kept.task.wake = AgentWake(at: now - 1, reason: "thirteenth")
+            XCTAssertEqual(shell.wake(kept.task, now: now, snapshot: ProcessSnapshot()), .hold)
+            XCTAssertNotNil(kept.task.wake)
+            XCTAssertEqual(kept.task.wokeAt.count, AgentWake.dailyCap)
+        }
+    }
+
+    /// Past the day's wakes its row says so, and Continue on its card lets
+    /// the wake go as Wake Now does, uncounted; the count outlives a
+    /// relaunch and starts again another day.
+    func testContinueLetsAWakePastTheDaysGo() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let now = Date().timeIntervalSince1970
+            // The row reads the clock, maybe past a midnight by then: twelve on each side.
+            let woke = [now, now + 60].flatMap { Array(repeating: $0, count: AgentWake.dailyCap) }
+            kept.task.wokeAt = woke
+            kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
+            shell.checkAgentWakes(now: now)
+            XCTAssertNotNil(kept.task.wake, "held")
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            let held = try row(of: kept.task, in: shell)
+            XCTAssertEqual(held.rowSummary.status.text, "Wake held · 12 wakes today")
+            XCTAssertTrue(held.cardActions.contains(.wakeCap))
+            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+
+            let button = SidebarHitRegion.wakeContinue(workspaceIndex: held.index, workspaceID: kept.task.id)
+            harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("[Nirux] The user wakes you now.") }
+            XCTAssertNil(kept.task.wake)
+            XCTAssertEqual(kept.task.wokeAt, woke, "the user's own isn't counted")
+
+            shell.saveState()
+            shell.restoreState()
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.id == kept.task.id })
+            XCTAssertEqual(restored.wokeAt, woke, "read back at launch")
+            XCTAssertEqual(shell.wakeHold(of: restored, now: now), .dailyCap)
+            XCTAssertNil(shell.wakeHold(of: restored, now: now + 2 * 86_400), "another day")
+        }
+    }
+
+    /// wake_me tells an agent that had its day's wakes that this one waits;
+    /// one for another day doesn't.
+    func testWakeMeSaysAWakePastTheDaysWaits() throws {
+        try UIFlowHarness.run { harness in
+            let kept = try keptAgent(harness)
+            let soon = (Date().timeIntervalSince1970 / 60).rounded(.down) * 60 + 20 * 60
+            // On the wake's own day, whichever side of midnight it falls.
+            kept.task.wokeAt = Array(repeating: soon, count: AgentWake.dailyCap)
+            let held = try harness.callLeadTool(
+                ResidentTools.wakeMe, ["at": local(soon), "reason": "renewal"], from: kept.task, agentUUID: kept.agentUUID
+            )
+            XCTAssertTrue(held.text.hasSuffix("the wake waits until the user lets it go, or for midnight."), held.text)
+            let later = try harness.callLeadTool(
+                ResidentTools.wakeMe, ["at": local(soon + 2 * 86_400), "reason": "renewal"], from: kept.task, agentUUID: kept.agentUUID
+            )
+            XCTAssertFalse(later.isError, later.text)
+            XCTAssertFalse(later.text.contains("the wake waits"), later.text)
+        }
+    }
+
     /// Rested past Claude's hour-long cache with a heavy context, as the
     /// Lead's rule reads cold, it wakes in a new conversation that opens on
     /// the wake.
@@ -518,6 +620,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(launch.contains("for: renewal."), launch)
             XCTAssertFalse(launch.contains("Continue the existing Nirux task"), "the wake opens it")
             harness.waitUntil("the wake spent") { kept.task.wake == nil }
+            XCTAssertEqual(kept.task.wokeAt.count, 1, "counted")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed into the old conversation")
         }
     }

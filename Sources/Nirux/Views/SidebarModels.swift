@@ -530,6 +530,8 @@ enum SidebarHitRegion {
     case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
     /// Resume Here (or Retry…) under a task Nirux Cloud holds.
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
+    /// Continue under a kept agent whose wake waits past the day's own.
+    case wakeContinue(workspaceIndex: Int, workspaceID: String)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -649,6 +651,11 @@ enum SidebarHoverTarget: Hashable {
     /// moves; another action (Retry after Resume Here) arms again.
     static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
         "cloud|\(offer.workspaceID)|\(offer.action)"
+    }
+
+    /// Key of a held wake's Continue: its task, wherever its row moves.
+    static func wakeContinueButtonKey(workspaceID: String) -> String {
+        "wake-continue|\(workspaceID)"
     }
 
     /// Key of a budget choice's button: its task and budget, wherever its
