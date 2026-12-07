@@ -1184,6 +1184,24 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
         }
     }
 
+    /// One Board per space, whichever task restores it first: another (a
+    /// hand-edited state) comes back as a terminal.
+    @MainActor
+    func testASpacesSecondBoardComesBackAsATerminal() throws {
+        let board = PersistedColumn(
+            widthPreset: 1, cwd: root, columnType: .projectBoard, webViewURL: nil, claudeLaunchMode: nil, codexLaunchMode: nil,
+            boardProjectID: WorkspaceProfile.defaultID
+        )
+        let state = PersistedState(
+            workspaces: ["one", "two"].map { PersistedWorkspace(id: $0, title: $0, cwd: root, columns: [board], focusedColumnIndex: 0) },
+            activeWorkspaceIndex: 0
+        )
+        try withShell(client: makeClient(), restoring: state) { shell, _ in
+            XCTAssertEqual(shell.workspaces.flatMap(\.columns).filter(\.isProjectBoard).count, 1)
+            XCTAssertNotNil(shell.workspaces.first { $0.id == "two" }?.columns.first?.pty, "a terminal")
+        }
+    }
+
     // MARK: - Helpers
 
     /// `before` runs on the shell before it restores `state`.
@@ -1202,7 +1220,7 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
             if let previous { setenv("NIRUX_STATE_DIR", previous, 1) } else { unsetenv("NIRUX_STATE_DIR") }
         }
         _ = NSApplication.shared
-        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: state != nil)
         shell.stopHeartbeat()
         shell.projectBoardClient = client
         let window = NSWindow(

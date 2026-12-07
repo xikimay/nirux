@@ -662,13 +662,19 @@ extension NiruxShellView {
     }
 
     /// Set the frame of each workspace container and of the strip that
-    /// holds them.
-    private func applyWorkspaceFrames(_ layout: StripLayout, visible: [Int]) {
+    /// holds them. Off screen, a workspace whose terminals all sleep, and
+    /// that holds nothing else, stays hidden: AppKit skips its constraint
+    /// layout and tracking areas at each display cycle.
+    private func applyWorkspaceFrames(_ layout: StripLayout, visible: [Int], leaving: WorkspaceState?) {
         let stripFrame = NSRect(x: 0, y: layout.targetY, width: layout.viewportW, height: layout.totalH)
         if verticalStrip.frame != stripFrame { verticalStrip.frame = stripFrame }
         let visibleSet = Set(visible)
+        let active = activeWorkspace
+        let floorLeavingID = workspaceSwitch.floors?.leaving
         for (index, workspace) in workspaces.enumerated() {
-            let hidden = !visibleSet.contains(index)
+            let sleeps = workspace !== active && workspace !== leaving && workspace.id != floorLeavingID
+                && workspace.columns.allSatisfy { $0.pty != nil && !$0.isShellStartScheduled }
+            let hidden = !visibleSet.contains(index) || sleeps
             if workspace.containerView.isHidden != hidden {
                 workspace.containerView.isHidden = hidden
             }
@@ -740,7 +746,7 @@ extension NiruxShellView {
         let targetSize = NSSize(width: viewportW, height: rowH)
         let sizeChanged = targetSize != lastVisibleStripSize
         lastVisibleStripSize = targetSize
-        applyWorkspaceFrames(layout, visible: visible)
+        applyWorkspaceFrames(layout, visible: visible, leaving: leaving)
         // Only the workspace on screen glides its cards; off-screen workspaces
         // only lay out when leaving screen, when the viewport resized, or when
         // a live shell still needs an initial surface size.

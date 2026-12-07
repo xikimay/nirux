@@ -52,8 +52,10 @@ final class BranchReviewPersistenceTests: XCTestCase {
         XCTAssertEqual(column.cwd, worktree)
         XCTAssertEqual(column.reviewBranch, "feat/keep-awake")
         XCTAssertEqual(column.widthPreset, 2.0 / 3.0, accuracy: 0.0001)
-        // A hand-edited state with a second review of the worktree.
+        // A hand-edited state with a second review of the worktree, and a
+        // third in a workspace restored later.
         saved.workspaces[index].columns.append(column)
+        saved.workspaces.append(PersistedWorkspace(id: "later", title: "later", cwd: worktree, columns: [column], focusedColumnIndex: 0))
 
         // Another workspace in front: the review waits for its own.
         let widgets = saved.workspaces[index].id
@@ -64,6 +66,7 @@ final class BranchReviewPersistenceTests: XCTestCase {
             let workspace = try XCTUnwrap(shell.workspaces.first { $0.title == "widgets" })
             XCTAssertEqual(workspace.columns.filter(\.isBranchReview).count, 1)
             XCTAssertNotNil(workspace.columns.last?.pty, "the second review came back as a terminal")
+            XCTAssertNotNil(shell.workspaces.first { $0.id == "later" }?.columns.first?.pty, "so did the third")
             let review = try XCTUnwrap(shell.branchReviewLocation(worktree: worktree)?.review)
             XCTAssertEqual(review.branch, "feat/keep-awake")
             shell.relayout(animated: false)

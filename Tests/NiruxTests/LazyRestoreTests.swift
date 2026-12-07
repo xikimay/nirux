@@ -93,6 +93,14 @@ final class LazyRestoreTests: XCTestCase {
     private func withRestoredShell(
         _ state: PersistedState, _ body: @MainActor (NiruxShellView, Recorder) throws -> Void
     ) throws {
+        try withLaunchedShell(writing: { XCTAssertTrue(Persistence.save(state)) }, body)
+    }
+
+    /// Launches a shell as the app does, on the throwaway state `writing`
+    /// leaves; its agent launches go to the recorder.
+    private func withLaunchedShell(
+        writing: () throws -> Void, _ body: @MainActor (NiruxShellView, Recorder) throws -> Void
+    ) throws {
         let previous = ProcessInfo.processInfo.environment["NIRUX_STATE_DIR"]
         setenv("NIRUX_STATE_DIR", root + "/state", 1)
         defer {
@@ -100,7 +108,7 @@ final class LazyRestoreTests: XCTestCase {
         }
         _ = NSApplication.shared
         let recorder = Recorder()
-        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
+        let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: true)
         shell.stopHeartbeat()
         shell.sideEffects.startRestoredAgent = { column, command in
             recorder.launches.append(Launch(column: ObjectIdentifier(column), command: command))
@@ -117,7 +125,7 @@ final class LazyRestoreTests: XCTestCase {
             settle(shell)
             window.close()
         }
-        XCTAssertTrue(Persistence.save(state))
+        try writing()
         shell.restoreState()
         settle(shell)
         try body(shell, recorder)
@@ -141,6 +149,58 @@ final class LazyRestoreTests: XCTestCase {
     }
 
     // MARK: - When agents resume
+
+    /// Off screen, a workspace whose terminals all sleep stays hidden; one
+    /// that holds anything else shows, as before.
+    func testOnlyAWorkspaceWhoseTerminalsAllSleepHidesOffScreen() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            let sleeping = shell.workspaces[1]
+            XCTAssertTrue(sleeping.containerView.isHidden)
+            sleeping.addColumn(webViewURL: "about:blank")
+            shell.relayout(animated: false)
+            XCTAssertFalse(sleeping.containerView.isHidden, "a page runs there")
+        }
+    }
+
+    /// A launch over an empty or unreadable state opens the home task, as a
+    /// first launch does.
+    func testALaunchWithNothingToRestoreOpensTheHomeTask() throws {
+        for contents in [nil, "{ not a state"] as [String?] {
+            try withLaunchedShell(writing: {
+                if let contents { try contents.write(toFile: root + "/state/state.json", atomically: true, encoding: .utf8) }
+            }) { shell, _ in
+                XCTAssertEqual(shell.workspaces.map(\.cwd), [NSHomeDirectory()], contents ?? "empty")
+                XCTAssertTrue(shell.activeWorkspace === shell.workspaces.first)
+                XCTAssertEqual(shell.activeWorkspace?.columns.count, 1)
+            }
+        }
+    }
+
+    /// Search Everywhere searches every restored terminal, a sleeping one
+    /// never shown too.
+    func testSearchEverywhereSearchesEveryRestoredTerminal() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            XCTAssertNil(try column(shell, 2, 0).terminalView, "never shown")
+            XCTAssertEqual(shell.globalSearchTargets().count, 5)
+        }
+    }
+
+    /// A task held on Nirux Cloud covers its worker's terminal from launch,
+    /// shown or not.
+    func testAHeldTasksWorkerIsCoveredBeforeItShows() throws {
+        try withRestoredShell(layout()) { shell, _ in
+            let worker = try column(shell, 2, 0)
+            XCTAssertNil(worker.terminalView, "never shown")
+            var online = CloudTask(
+                id: "remote", server: URL(fileURLWithPath: root), sessionID: "s1", branch: nil,
+                taken: CloudSnapshot.Taken(content: "digest")
+            )
+            online.workerID = try XCTUnwrap(worker.agentUUID)
+            shell.workspaces[2].cloudTask = online
+            shell.showCloudStandings()
+            XCTAssertNotNil(worker.cloudOverlay)
+        }
+    }
 
     /// A space's prompt log, review findings and checklist log lose what is
     /// past their days at launch, whether or not anything reads them.
@@ -371,6 +431,49 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// A resumed agent's shell starts at the grid its column is laid out
+    /// at, not at the size its new terminal reports first: nothing resizes
+    /// it right after.
+    func testAResumedAgentStartsAtItsColumnsGrid() throws {
+        @MainActor final class Started { var size: (cols: Int, rows: Int)? }
+        try withRestoredShell(layout()) { shell, _ in
+            shell.sideEffects.startRestoredAgent = { column, _ in column.startShell(command: "true") }
+            let waiting = try column(shell, 2, 0)
+            let pty = try XCTUnwrap(waiting.pty)
+            let started = Started()
+            let starting = waiting.onShellStarting
+            waiting.onShellStarting = {
+                starting?()
+                DispatchQueue.main.async { MainActor.assumeIsolated { started.size = pty.lastSize } }
+            }
+            shell.switchToWorkspace(2)
+            waitUntil("the shell, then its terminal's grid") {
+                let rows = pty.terminalSession.readViewportText()?.split(separator: "\n", omittingEmptySubsequences: false).count
+                return started.size != nil && pty.lastSize.rows == rows
+            }
+            XCTAssertEqual(started.size?.cols, pty.lastSize.cols)
+            XCTAssertEqual(started.size?.rows, pty.lastSize.rows)
+        }
+    }
+
+    /// A resumed agent's shell starts as soon as its terminal reports the grid its view is laid
+    /// out at, at that size.
+    func testAResumedAgentStartsOnItsTerminalsLaidOutGrid() throws {
+        let launch = DeferredAgentLaunch(launch: .claude(resume: .session(Self.sessionA), mode: .default), title: nil, lastStatus: nil)
+        let column = ColumnState(cwd: root, deferredAgent: launch)
+        let pty = try XCTUnwrap(column.pty)
+        XCTAssertNotNil(column.takeDeferredAgent())
+        column.startShell(command: "exit")
+        column.terminalDidResize(columns: 123, rows: 45)
+        pty.resize(cols: 47, rows: 16)
+        XCTAssertNil(pty.shellPID, "a new surface's first report, before its layout reaches it")
+
+        pty.resize(cols: 123, rows: 45)
+        XCTAssertNotNil(pty.shellPID)
+        XCTAssertEqual(pty.lastSize.cols, 123)
+        XCTAssertEqual(pty.lastSize.rows, 45)
+    }
+
     /// Sessions are claimed when the layout is restored, in its order: two
     /// columns holding one session never both resume it, whichever starts
     /// first.
@@ -489,8 +592,10 @@ final class LazyRestoreTests: XCTestCase {
         state.workspaces[1].columns = [Self.claude(Self.sessionD, title: "Fix the login form", status: .needsAttention,
                                                    cwd: root, width: 1)]
         try withRestoredShell(state) { shell, recorder in
-            // Out of view: the notice stays until asked.
+            // Out of view: the notice stays until asked. A click reaches it
+            // on screen, once its column is laid out.
             let waiting = try column(shell, 1, 0)
+            waiting.layoutWithHeader(width: 600, height: 400)
             let notice = try XCTUnwrap(waiting.deferredAgentOverlay)
             XCTAssertEqual(notice.content, .notResumed(
                 processName: "claude", summary: "Fix the login form · last seen waiting for you"

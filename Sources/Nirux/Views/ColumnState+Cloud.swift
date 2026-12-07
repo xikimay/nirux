@@ -13,6 +13,8 @@ extension ColumnState {
             cloudOverlay = nil
             return
         }
+        // A held task's worker is covered from launch, laid out or not.
+        ensureTerminalViews()
         if cloudOverlay == nil, let terminal = terminalView {
             let overlay = CloudTaskOverlay()
             overlay.frame = terminal.frame

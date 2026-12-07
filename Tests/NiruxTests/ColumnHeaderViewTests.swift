@@ -334,8 +334,33 @@ final class ColumnHeaderViewTests: XCTestCase {
         let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: "Fix login", lastStatus: nil)
         let column = ColumnState(cwd: "/tmp", deferredAgent: launch)
         column.updateHeaderTitle(snapshot: ProcessSnapshot(entries: []))
+        // Its header comes with its first layout.
+        column.layoutWithHeader(width: 600, height: 400)
         XCTAssertEqual(column.header?.title, "claude")
         XCTAssertEqual(column.titleText, "claude (not resumed) · /tmp")
+    }
+
+    /// The header lays out its contents again only when its size or its
+    /// content changed, not at each layout of its column.
+    func testTheHeaderIsLaidOutOnlyWhenItChanges() throws {
+        let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: "Fix login", lastStatus: nil)
+        let column = ColumnState(cwd: "/tmp", deferredAgent: launch)
+        column.layoutWithHeader(width: 600, height: 400)
+        let header = try XCTUnwrap(column.header)
+        let menu = header.menuButton.frame
+        XCTAssertFalse(menu.isEmpty)
+
+        header.menuButton.frame = .zero
+        column.layoutWithHeader(width: 600, height: 400)
+        XCTAssertEqual(header.menuButton.frame, .zero, "nothing changed")
+
+        header.title = "Fix the login form"
+        column.layoutWithHeader(width: 600, height: 400)
+        XCTAssertEqual(header.menuButton.frame, menu, "its content")
+
+        header.menuButton.frame = .zero
+        column.layoutWithHeader(width: 500, height: 400)
+        XCTAssertFalse(header.menuButton.frame.isEmpty, "its size")
     }
 
     /// A terminal's folder is its title's tooltip, not on the bar; it holds
@@ -367,6 +392,20 @@ final class ColumnHeaderViewTests: XCTestCase {
         header.titleToolTip = "/repo/Sources/Nirux/Views/SidebarWorkspaceCardRenderer.swift"
         header.layoutNow()
         XCTAssertEqual(header.titleLabel.toolTip, "/repo/Sources/Nirux/Views/SidebarWorkspaceCardRenderer.swift")
+    }
+
+    /// A sleeping column keeps its title and folder before its header is
+    /// built, and the header shows them once it is.
+    func testASleepingColumnsHeaderShowsTheTitleItKept() throws {
+        let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: "Fix login", lastStatus: nil)
+        let column = ColumnState(cwd: "/tmp", deferredAgent: launch)
+        column.updateHeaderTitle(snapshot: ProcessSnapshot(entries: []))
+        XCTAssertNil(column.header, "no view built to read them")
+        XCTAssertEqual(column.titleText, "claude (not resumed) · /tmp")
+        XCTAssertNotNil(column.takeDeferredAgent())
+        let header = try XCTUnwrap(column.header)
+        XCTAssertEqual(header.title, "claude")
+        XCTAssertEqual(header.titleToolTip, "/tmp")
     }
 
     /// Global Search names a terminal by its title and its folder's last
