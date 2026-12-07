@@ -199,14 +199,14 @@ enum SidebarExpandedMetrics {
     }
 
     @MainActor
-    static func groupHeight(for infos: [WorkspaceInfo], sidebarWidth: CGFloat) -> CGFloat {
+    static func groupHeight(for infos: [WorkspaceInfo], sidebarWidth: CGFloat, now: Date) -> CGFloat {
         infos.reduce(CGFloat(0)) { total, info in
-            total + workspaceHeight(for: info, sidebarWidth: sidebarWidth) + workspaceGap
+            total + workspaceHeight(for: info, sidebarWidth: sidebarWidth, now: now) + workspaceGap
         }
     }
 
     @MainActor
-    static func workspaceHeight(for workspace: WorkspaceInfo, sidebarWidth: CGFloat) -> CGFloat {
-        SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth).height
+    static func workspaceHeight(for workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) -> CGFloat {
+        SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth, now: now).height
     }
 }

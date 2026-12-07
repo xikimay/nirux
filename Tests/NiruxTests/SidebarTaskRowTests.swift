@@ -280,7 +280,7 @@ final class SidebarTaskRowTests: XCTestCase {
         ]))
         var task = workspace([column()], pr: pr)
         task.boardProgress = SidebarBoardProgress(station: .reviews, number: 39, readyApartFromLocalReviews: true)
-        let layout = SidebarCardLayout(workspace: task, sidebarWidth: 260)
+        let layout = SidebarCardLayout(workspace: task, sidebarWidth: 260, now: Date())
         XCTAssertEqual(layout.summary.mark, .readyToMerge)
         XCTAssertEqual(layout.stepTitle, "Review #39")
         XCTAssertEqual(layout.statusText.string, "Ready to merge")
@@ -305,7 +305,7 @@ final class SidebarTaskRowTests: XCTestCase {
         ]))
         var task = workspace([column()], pr: behind)
         task.boardProgress = SidebarBoardProgress(station: .merge, number: 39, mergeStep: .ready, offersTrains: true)
-        let layout = SidebarCardLayout(workspace: task, sidebarWidth: 260)
+        let layout = SidebarCardLayout(workspace: task, sidebarWidth: 260, now: Date())
         XCTAssertEqual(layout.summary.mark, .readyToMerge)
         XCTAssertEqual(layout.stepTitle, "Ready #39")
         XCTAssertEqual(task.rowSummary.status.text, "Ready to merge")
@@ -351,8 +351,8 @@ final class SidebarTaskRowTests: XCTestCase {
         let twoLines = SidebarExpandedMetrics.rowPaddingY * 2 + SidebarExpandedMetrics.titleRowHeight
             + SidebarExpandedMetrics.statusGap + SidebarExpandedMetrics.statusRowHeight
         XCTAssertEqual(500 - render(other).bottomY, twoLines)
-        XCTAssertEqual(500 - render(selected).bottomY, SidebarExpandedMetrics.workspaceHeight(for: selected, sidebarWidth: 260))
-        XCTAssertGreaterThan(SidebarExpandedMetrics.workspaceHeight(for: selected, sidebarWidth: 260), twoLines)
+        XCTAssertEqual(500 - render(selected).bottomY, SidebarExpandedMetrics.workspaceHeight(for: selected, sidebarWidth: 260, now: Date()))
+        XCTAssertGreaterThan(SidebarExpandedMetrics.workspaceHeight(for: selected, sidebarWidth: 260, now: Date()), twoLines)
 
         let waiting = render(workspace([column(0, .needsAttention, reason: .question("Which?"))]))
         let line = try XCTUnwrap(waiting.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Needs you · Which?" })
@@ -368,7 +368,7 @@ final class SidebarTaskRowTests: XCTestCase {
     func testStatusLineWrapsUpToItsLimit() throws {
         let sentence = "Claude needs your permission to connect to the staging database before it runs the seed script, "
             + "because the credentials in the environment file expired last night and the script would stop halfway"
-        func lines(_ info: WorkspaceInfo) -> Int { SidebarCardLayout(workspace: info, sidebarWidth: 260).statusLineCount }
+        func lines(_ info: WorkspaceInfo) -> Int { SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).statusLineCount }
         let waiting = workspace([column(0, .needsAttention, reason: .message(sentence))])
         XCTAssertEqual(lines(waiting), 4)
         XCTAssertEqual(lines(workspace([column()], blocker: sentence)), 4, "a blocker says what the task waits on")
@@ -699,7 +699,7 @@ final class SidebarTaskRowTests: XCTestCase {
             lastActivityAt: nil
         )
         lead.isLead = true
-        XCTAssertEqual(SidebarExpandedMetrics.workspaceHeight(for: lead, sidebarWidth: 260), SidebarExpandedMetrics.leadRowHeight)
+        XCTAssertEqual(SidebarExpandedMetrics.workspaceHeight(for: lead, sidebarWidth: 260, now: Date()), SidebarExpandedMetrics.leadRowHeight)
         let result = SidebarWorkspaceCardRenderer(workspace: lead, sidebarWidth: 260, yOffset: 500).render()
         XCTAssertFalse(result.hitAreas.contains { if case .column = $0.region { true } else { false } }, "no chips")
 
@@ -730,7 +730,7 @@ final class SidebarTaskRowTests: XCTestCase {
             "the question itself"
         )
         XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: askingLead, sidebarWidth: 260),
+            SidebarExpandedMetrics.workspaceHeight(for: askingLead, sidebarWidth: 260, now: Date()),
             SidebarExpandedMetrics.leadRowHeight
                 + SidebarExpandedMetrics.actionBlockHeight(askingLead.cardActions, width: 224, textWidth: 208)
                 + SidebarExpandedMetrics.rowPaddingY,

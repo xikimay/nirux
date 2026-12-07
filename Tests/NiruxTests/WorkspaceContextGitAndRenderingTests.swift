@@ -555,7 +555,7 @@ extension WorkspaceContextTests {
     }
 
     private func height(_ workspace: WorkspaceInfo) -> CGFloat {
-        SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260)
+        SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260, now: Date())
     }
 
     func testPurposeHasItsOwnLineAndTheTitleKeepsTheFullContext() throws {

@@ -1085,12 +1085,12 @@ final class SidebarPlanTests: XCTestCase {
         )
         working.planSteps = [steps[2]]
         XCTAssertEqual(working.rowSummary.status.text, "Working", "the user's step isn't the agent's")
-        XCTAssertGreaterThan(SidebarCardLayout(workspace: working, sidebarWidth: 300).segmentsWidth, 0, "the bar stays while it works")
+        XCTAssertGreaterThan(SidebarCardLayout(workspace: working, sidebarWidth: 300, now: Date()).segmentsWidth, 0, "the bar stays while it works")
         working.planSteps = [steps[1]]
         XCTAssertEqual(working.rowSummary.status.text, "Fix the height")
         XCTAssertEqual(working.rowSummary.statusAlone, "Working · Fix the height", "where no bar shows")
         working.planSteps = [SidebarPlanStep(title: "Cut the images at the bottom of each page so none spills over", isDone: false, isForUser: false)]
-        let long = SidebarCardLayout(workspace: working, sidebarWidth: 244)
+        let long = SidebarCardLayout(workspace: working, sidebarWidth: 244, now: Date())
         XCTAssertGreaterThan(long.segmentsWidth, 0)
         XCTAssertFalse(long.statusBelowStep, "a long step keeps the bar beside the badge, as on its neighbours")
 

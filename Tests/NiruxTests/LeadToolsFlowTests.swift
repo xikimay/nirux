@@ -1935,7 +1935,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let info = try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == sub.id })
             XCTAssertEqual(info.parentTitle, "task")
             XCTAssertEqual(
-                SidebarCardLayout(workspace: info, sidebarWidth: 260).cardX,
+                SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).cardX,
                 SidebarExpandedMetrics.workspaceInsetX + SidebarExpandedMetrics.nestIndent
             )
 

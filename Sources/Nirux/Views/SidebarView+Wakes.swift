@@ -38,6 +38,10 @@ extension SidebarView {
             case .asked, .answered, .resized: Self.resizeDuration
             }
         }
+
+        /// How long it moves rows: its own row, and the rows under it that
+        /// follow its new size (`applyAgentResizeMotion`), whichever ends last.
+        var motionDuration: CFTimeInterval { max(duration, Self.resizeDuration) }
     }
 
     static let agentResizeKey = "agentResize"

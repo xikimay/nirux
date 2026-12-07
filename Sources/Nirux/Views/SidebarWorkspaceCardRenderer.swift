@@ -47,6 +47,8 @@ final class SidebarWorkspaceCardRenderer {
     private let agentMoment: SidebarView.AgentMoment?
     /// The clock the row's movements are timed from (`CACurrentMediaTime`).
     private let now: CFTimeInterval
+    /// The wall clock its ages and tooltips read (`Clock`).
+    private let date: Date
 
     private var views: [NSView] = []
     private var hitAreas: [SidebarHitArea] = []
@@ -64,10 +66,11 @@ final class SidebarWorkspaceCardRenderer {
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
         promotedAt: CFTimeInterval? = nil, agentMoment: SidebarView.AgentMoment? = nil, now: CFTimeInterval = CACurrentMediaTime(),
-        onCheckStep: ((String) -> Void)? = nil
+        date: Date = Date(), onCheckStep: ((String) -> Void)? = nil
     ) {
         self.onCheckStep = onCheckStep
-        layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth)
+        self.date = date
+        layout = SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth, now: date)
         self.yOffset = yOffset
         self.animates = animates
         self.turnEndedAt = turnEndedAt
@@ -224,7 +227,7 @@ final class SidebarWorkspaceCardRenderer {
     private func trailingLabel(_ trailing: SidebarRowSummary.Trailing? = nil) -> NSTextField? {
         var shown = trailing ?? layout.summary.trailing
         // The task step names the pull request.
-        if case .pullRequest? = shown, !layout.isCompact && !workspace.isLead { shown = Self.age(of: workspace) }
+        if case .pullRequest? = shown, !layout.isCompact && !workspace.isLead { shown = Self.age(of: workspace, now: date) }
         guard let shown else { return nil }
         let label = textLabel(shown.text, font: Theme.Font.caption, color: Theme.Color.textTertiary)
         label.alignment = .right
@@ -251,14 +254,14 @@ final class SidebarWorkspaceCardRenderer {
             color: chip.isWarning ? .niruxWarning : Theme.Color.textTertiary
         )
         label.alignment = .right
-        let toolTip = usage.toolTip(now: Date().timeIntervalSince1970)
+        let toolTip = usage.toolTip(now: date.timeIntervalSince1970)
         label.toolTip = toolTip
         label.setAccessibilityLabel("Token usage: " + toolTip.replacingOccurrences(of: "\n", with: ", "))
         return label
     }
 
-    private static func age(of workspace: WorkspaceInfo) -> SidebarRowSummary.Trailing? {
-        workspace.lastActivityAt.map { .age(SidebarView.cardAge(since: $0)) }
+    private static func age(of workspace: WorkspaceInfo, now: Date) -> SidebarRowSummary.Trailing? {
+        workspace.lastActivityAt.map { .age(SidebarView.cardAge(since: $0, now: now)) }
     }
 
     /// The title's tooltip: what the row may not print — the task it is a
@@ -277,7 +280,7 @@ final class SidebarWorkspaceCardRenderer {
         if let next = workspace.nextStepText { lines.append("Next: \(next)") }
         if workspace.columns.contains(where: { $0.isEditor && $0.editorIsDirty }) { lines.append("Unsaved changes in the editor") }
         if workspace.lastActivityAt == nil { lines.append("No activity yet") }
-        if let usage = workspace.usage { lines.append(usage.toolTip(now: Date().timeIntervalSince1970)) }
+        if let usage = workspace.usage { lines.append(usage.toolTip(now: date.timeIntervalSince1970)) }
         return lines.joined(separator: "\n")
     }
 
@@ -1081,7 +1084,7 @@ final class SidebarWorkspaceCardRenderer {
             append(prefix)
             let badgesX = prefix.frame.maxX + Theme.Space.sm
             append(SidebarReviewBadgesRow.label(
-                badges, x: badgesX, width: layout.contentMaxX - badgesX, top: top
+                badges, x: badgesX, width: layout.contentMaxX - badgesX, top: top, now: date
             ))
         case let .cleanup(offer, number):
             buildCleanup(offer, pullRequest: number, top: top)
@@ -1391,7 +1394,7 @@ final class SidebarWorkspaceCardRenderer {
         if layout.state == .done, let number = workspace.prInfo?.number {
             trailing = trailingLabel(.pullRequest(number))
         } else {
-            trailing = trailingLabel(Self.age(of: workspace))
+            trailing = trailingLabel(Self.age(of: workspace, now: date))
         }
         if let trailing {
             let width = trailing.fittingSize.width
@@ -1513,5 +1516,25 @@ enum SidebarActionButton {
         button.setAccessibilityRole(.button)
         button.setAccessibilityLabel(label)
         return button
+    }
+}
+
+extension SidebarWorkspaceCardRenderer {
+    /// What a card draws from the wall clock, as it draws it: its age, its
+    /// question's wait, its idle spend and, selected, when its reviews ran.
+    /// Drawn again with the same clock and inputs, a card draws the same.
+    struct Clock: Equatable {
+        let age: String?
+        let wait: String?
+        let idle: String?
+        let reviewsRan: String?
+
+        @MainActor
+        init(_ workspace: WorkspaceInfo, at date: Date) {
+            age = workspace.lastActivityAt.map { SidebarView.cardAge(since: $0, now: date) }
+            wait = WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion?.waitAge(now: date)
+            idle = workspace.usage?.idleLine(now: date.timeIntervalSince1970)
+            reviewsRan = workspace.isActive ? workspace.reviewBadges.map { SidebarReviewBadgesRow.toolTip($0, now: date) } : nil
+        }
     }
 }

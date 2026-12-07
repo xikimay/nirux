@@ -472,7 +472,7 @@ final class SilentTurnTests: XCTestCase {
             Array(result.approvalButtons.keys), [SidebarHoverTarget.interruptButtonKey(workspaceIndex: 0, columnIndex: 0, since: 100)],
             "armed and hovered like Resume"
         )
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
 
         func click(released: SidebarHitRegion?, count: Int = 1) -> SidebarInterruptClick? {
             SidebarView.interruptClick(pressed: region, released: released, clickCount: count, armedAtPress: true, armedAtRelease: true)
