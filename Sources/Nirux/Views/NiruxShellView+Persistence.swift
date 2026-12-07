@@ -89,6 +89,7 @@ extension NiruxShellView {
             )
             workspace.isResident = persistedWS.isResident && !isLead
             workspace.wake = workspace.isResident ? persistedWS.wake : nil
+            workspace.character = workspace.isResident ? persistedWS.character : nil
             // A Lead, or a resident, is never parked.
             workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
@@ -131,6 +132,7 @@ extension NiruxShellView {
             workspaces.append(workspace)
             verticalStrip.addSubview(workspace.containerView)
         }
+        workspaceStore.drawMissingCharacters()
         if let activeWorkspaceID = state.activeWorkspaceID,
            workspaceStore.selectWorkspace(id: activeWorkspaceID) {
             // Restored by stable identity.
@@ -445,6 +447,7 @@ extension NiruxShellView {
                     isImported: workspace.isImported,
                     isResident: workspace.isResident,
                     wake: workspace.isResident ? workspace.wake : nil,
+                    character: workspace.isResident ? workspace.character : nil,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

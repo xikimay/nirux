@@ -498,6 +498,7 @@ final class SidebarView: NSView {
             noteRowMoments(from: lastInfos, to: workspaces)
             noteResidentMoves(from: lastInfos, to: workspaces)
             noteAgentMoments(from: lastInfos, to: workspaces)
+            noteCharacterChanges(from: lastInfos, to: workspaces)
         }
         lastProfiles = profiles
         lastInfos = workspaces
@@ -544,6 +545,16 @@ final class SidebarView: NSView {
     /// A kept agent fell asleep, woke, asked or was answered (see
     /// SidebarView+Wakes), by workspace.
     var agentMoments: [String: AgentMoment] = [:]
+    /// What the Lead's and the agents' characters showed a moment ago, by
+    /// workspace, while the change plays (see SidebarView+Characters).
+    var characterChanges: [String: CharacterChange] = [:]
+    /// The characters the rows show, by workspace.
+    var characterViews: [String: AgentCharacterView] = [:]
+    /// The agents asleep on the line they share, as built: none has a row of its own.
+    var groupedSleeperIDs: Set<String> = []
+    var blinkTimer: Timer?
+    /// Between two blinks; tests set it.
+    var blinkPause: () -> TimeInterval = { .random(in: 2.6...6.4) }
     var archivedBumpAt: CFTimeInterval?
     weak var archivedCountLabel: NSTextField?
 
@@ -801,6 +812,7 @@ final class SidebarView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         notePointer(.move)
+        turnCharacters(to: event.locationInWindow)
         let point = contentDocumentView.convert(event.locationInWindow, from: nil)
 
         trackTaskPreview(at: point)
@@ -1219,6 +1231,7 @@ final class SidebarView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        turnCharacters(to: nil)
         if isExpanded, let id = taskPreview.workspaceID { taskPreview.leave(id) }
         clearHover()
         setHoverTarget(nil)

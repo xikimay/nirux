@@ -277,9 +277,13 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.runPaletteCommand(NiruxShellView.promoteToAgentTitle)
             XCTAssertEqual(harness.alerts, ["Keep “Notes” as an agent?"])
             XCTAssertTrue(notes.isResident)
+            let character = GlassFigure.agent(try XCTUnwrap(notes.character))
+            harness.waitUntil("its character in the sidebar") { harness.shell.sidebar.shownCharacters.contains { $0.figure == character } }
             XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.promoteToAgentTitle))
             harness.runPaletteCommand(NiruxShellView.demoteToTaskTitle)
             XCTAssertFalse(notes.isResident)
+            XCTAssertNil(notes.character)
+            harness.waitUntil("no character left") { harness.shell.sidebar.shownCharacters.isEmpty }
             XCTAssertEqual(harness.alerts.count, 1, "asks nothing")
         }
     }

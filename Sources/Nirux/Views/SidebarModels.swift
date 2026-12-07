@@ -317,6 +317,9 @@ struct SidebarPermissionApproval: Hashable {
 struct SidebarWake: Hashable {
     let state: AgentWake.State
     let line: String
+    /// Asleep until then: the day its line says ("Dec 12"), and the moment.
+    var when: String?
+    var at: TimeInterval = 0
 }
 
 struct WorkspaceInfo: Hashable {
@@ -367,16 +370,35 @@ struct WorkspaceInfo: Hashable {
     /// The space's Lead: first, never moved, dragged or parked.
     var isLead = false
     /// A task kept as an agent (`WorkspaceState.isResident`): under the
-    /// Lead, with a face; moved among the others only, never dragged or
-    /// parked.
+    /// Lead; moved among the others only, never dragged or parked.
     var isResident = false
     /// Listed above the Plan and Tasks headers.
     var isPinned: Bool { isLead || isResident }
     /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
     var wake: SidebarWake?
-    /// A kept agent at rest until its wake, which its row says: its face's
-    /// eyes are closed.
-    @MainActor var sleeps: Bool { wake?.state == .next && rowSummary.saysWake }
+    /// A kept agent's character (`WorkspaceState.character`).
+    var character: AgentCharacter?
+    /// The Lead of a space that keeps agents: it stands with them, as its star.
+    var leadsAgents = false
+    /// Its glass character, where its line is one of the agents' pane (docs/kept-agents.md).
+    var figure: GlassFigure? {
+        if isLead { return leadsAgents ? .lead : nil }
+        return isResident ? character.map(GlassFigure.agent) : nil
+    }
+
+    /// What its character shows of it, from its row's words.
+    @MainActor func characterState(summary: SidebarRowSummary) -> CharacterState {
+        switch summary.mark {
+        case .needsYou: return .asking
+        case .error: return .failed
+        case .working: return .working
+        default: break
+        }
+        guard let wake, summary.saysWake else { return .idle }
+        return wake.state == .next ? .asleep : .waking
+    }
+
+    @MainActor var characterState: CharacterState { characterState(summary: rowSummary) }
     /// The task this one is listed under (a sub-task, or a Mission child):
     /// drawn indented, moved among its siblings only, never dragged.
     var parentTitle: String?

@@ -3,9 +3,9 @@ import XCTest
 @testable import Nirux
 
 /// A task kept as an agent (SidebarView+Residents): its row rises to its
-/// place under the Lead's, what it passes making room, while its face draws
-/// itself; demoted, it goes back the same way. Rows that may not move only
-/// take their places.
+/// place under the Lead's, what it passes making room, while its character
+/// comes in; demoted, it goes back the same way. Rows that may not move
+/// only take their places.
 @MainActor
 final class ResidentMotionTests: XCTestCase {
     private func row(_ id: String, index: Int, lead: Bool = false) -> WorkspaceInfo {
@@ -22,7 +22,11 @@ final class ResidentMotionTests: XCTestCase {
     private func keeping(_ id: String, in rows: [WorkspaceInfo], _ kept: Bool = true) -> [WorkspaceInfo] {
         rows.map { info in
             var info = info
-            if info.id == id { info.isResident = kept }
+            if info.id == id {
+                info.isResident = kept
+                info.character = kept ? AgentCharacter(shape: .drop, light: .mint) : nil
+            }
+            info.leadsAgents = info.isLead && kept
             return info
         }
     }
@@ -57,23 +61,8 @@ final class ResidentMotionTests: XCTestCase {
         sidebar.expandedViews.first { $0.identifier == identifier }
     }
 
-    /// The row's state icon showing a face.
-    private func faces(in sidebar: SidebarView, inside frame: NSRect) -> [StateIconView] {
-        views(in: sidebar, inside: frame).flatMap(\.subviews).compactMap { $0 as? StateIconView }.filter(\.showsFace)
-    }
-
-    /// Its face draws the frame its icon then shows: at a station, the
-    /// dimmed ring and the station's arc.
-    func testAKeptRowsFaceDrawsItsStation() throws {
-        let clock = Clock()
-        var rows = [row("lead", index: 0, lead: true), row("task", index: 1), row("kept", index: 2)]
-        rows[2].boardProgress = SidebarBoardProgress(station: .reviews)
-        let sidebar = sidebar(rows, clock: clock)
-        sidebar.update(profiles: [], workspaces: keeping("kept", in: rows))
-        let arrival = try XCTUnwrap(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar))
-        let drawn = try XCTUnwrap(arrival.layer?.sublayers?.first?.sublayers?.compactMap { $0 as? CAShapeLayer })
-        XCTAssertEqual(drawn.count, 3, "ring, arc, eyes")
-        XCTAssertEqual(try XCTUnwrap(drawn.first?.strokeColor?.alpha), 0.45, accuracy: 0.001)
+    private func arrival(of character: AgentCharacterView?) -> CAAnimation? {
+        character?.body.animation(forKey: AgentCharacterView.arrivalKey)
     }
 
     /// A kept row closing goes at once, as the Lead's: the headers under it
@@ -101,10 +90,10 @@ final class ResidentMotionTests: XCTestCase {
 
     /// Kept: the row starts where it was and rises, above the others and
     /// lifted, to its place on top; every other row, and the Tasks header
-    /// it passes, starts where it was. Its face grows while its ring is
-    /// stroked from 12 o'clock, over the face it gives way to. A rebuild in
-    /// the middle carries on; once over, only the face is left. Demoted, it
-    /// goes back down the same way, without a face.
+    /// it passes, starts where it was. Its character comes in from small,
+    /// on the pane of glass that comes in with it. A rebuild in the middle
+    /// carries on; once over, nothing moves. Demoted, it goes back down the
+    /// same way, without a character.
     func testAKeptRowRisesAndWhatItPassesMakesRoom() throws {
         let clock = Clock()
         let ids = ["first", "second", "kept", "under"]
@@ -117,7 +106,11 @@ final class ResidentMotionTests: XCTestCase {
         let after = try frames(ids, in: sidebar)
         XCTAssertGreaterThan(try XCTUnwrap(after["kept"]).minY, try XCTUnwrap(after["first"]).maxY, "on top")
 
-        let own = views(in: sidebar, inside: try XCTUnwrap(after["kept"])).filter { $0.identifier != SidebarView.residentLiftID }
+        let pane = try XCTUnwrap(sidebar.glassPane)
+        XCTAssertEqual(sidebar.convert(pane.frame, from: pane.superview), after["kept"], "its line alone")
+        XCTAssertEqual(pane.glass.animation(forKey: SidebarView.residentMoveKey)?.beginTime, start, "it comes in")
+        XCTAssertNil(pane.layer?.animationKeys(), "where its line lands")
+        let own = views(in: sidebar, inside: try XCTUnwrap(after["kept"])).filter { $0.identifier != SidebarView.residentLiftID && $0 !== pane }
         XCTAssertGreaterThan(own.count, 1)
         for view in own {
             let rise = try XCTUnwrap(move(of: view))
@@ -169,19 +162,7 @@ final class ResidentMotionTests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(show.keyTimes?[1]).doubleValue * show.duration, 1.0 / 60, "opaque before it passes a row")
         XCTAssertEqual((move(of: lift)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(before["kept"]!.maxY - after["kept"]!.maxY), accuracy: 0.5)
 
-        // Its face draws itself over the one it gives way to.
-        let face = try XCTUnwrap(faces(in: sidebar, inside: after["kept"]!).first)
-        XCTAssertEqual(face.superview?.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceWaitKey)?.beginTime, start)
-        let arrival = try XCTUnwrap(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar))
-        XCTAssertEqual(arrival.frame, face.superview?.frame)
-        let drawn = try XCTUnwrap(arrival.layer?.sublayers?.first)
-        XCTAssertEqual(drawn.opacity, 0, "gone once its time is over")
-        let grow = try XCTUnwrap(drawn.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) as? CASpringAnimation)
-        XCTAssertEqual(grow.keyPath, "transform.scale")
-        XCTAssertEqual(grow.beginTime, start)
-        let stroke = try XCTUnwrap(drawn.sublayers?.first?.animation(forKey: SidebarWorkspaceCardRenderer.faceDrawKey) as? CABasicAnimation)
-        XCTAssertEqual(stroke.keyPath, "strokeEnd")
-        XCTAssertEqual(stroke.beginTime, start + 0.12)
+        XCTAssertEqual(arrival(of: sidebar.characterViews["kept"])?.beginTime, start)
 
         // Another change rebuilds the rows in the middle of it.
         clock.time = start + 0.3
@@ -190,16 +171,15 @@ final class ResidentMotionTests: XCTestCase {
         let rebuilt = try XCTUnwrap(views(in: sidebar, inside: after["kept"]!).first { move(of: $0) != nil })
         XCTAssertFalse(own.contains { $0 === rebuilt }, "new views")
         XCTAssertEqual(move(of: rebuilt)?.beginTime, start, "it carries on")
-        XCTAssertEqual(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar)?.layer?.sublayers?.first?
-            .animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey)?.beginTime, start)
+        XCTAssertEqual(arrival(of: sidebar.characterViews["kept"])?.beginTime, start)
 
-        // Over: a rebuild moves nothing; the face stays.
+        // Over: a rebuild moves nothing; its character stays.
         clock.time = start + SidebarView.residentMoveDuration + 0.1
         sidebar.update(profiles: [], workspaces: later + [row("more", index: 5)])
         XCTAssertTrue(sidebar.expandedViews.allSatisfy { $0.layer?.animationKeys() == nil })
         XCTAssertNil(view(SidebarView.residentLiftID, in: sidebar))
-        XCTAssertNil(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar))
-        XCTAssertEqual(faces(in: sidebar, inside: try XCTUnwrap(sidebar.rowFrame(workspaceID: "kept"))).count, 1)
+        XCTAssertNil(arrival(of: try XCTUnwrap(sidebar.characterViews["kept"])))
+        XCTAssertNil(sidebar.glassPane?.glass.animationKeys())
 
         // Demoted: back down among the tasks, from where it was.
         let kept = try frames(["kept", "first"], in: sidebar)
@@ -212,8 +192,30 @@ final class ResidentMotionTests: XCTestCase {
         XCTAssertEqual(down.beginTime, demotedAt)
         let up = try XCTUnwrap(views(in: sidebar, inside: back["first"]!).compactMap(move(of:)).first)
         XCTAssertEqual((up.fromValue as? NSNumber)?.doubleValue ?? 0, Double(kept["first"]!.maxY - back["first"]!.maxY), accuracy: 0.5)
-        XCTAssertTrue(faces(in: sidebar, inside: back["kept"]!).isEmpty)
-        XCTAssertNil(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: sidebar), "no face to draw")
+        XCTAssertTrue(sidebar.characterViews.isEmpty)
+        XCTAssertNil(sidebar.glassPane, "no agent, no glass")
+    }
+
+    /// Another task kept, or the pane's first line let go: the pane takes
+    /// its new size with the rows, its top where it was.
+    func testThePaneFollowsTheRowsWhenItsLinesChange() throws {
+        let clock = Clock()
+        let rows = [row("first", index: 0), row("second", index: 1), row("task", index: 2)]
+        let one = keeping("second", in: rows)
+        let two = keeping("first", in: one)
+        let sidebar = sidebar(one, clock: clock)
+        for (lines, grows) in [(two, true), (one, false)] {
+            let was = try XCTUnwrap(sidebar.glassPane).frame.height
+            clock.time += 5
+            sidebar.update(profiles: [], workspaces: lines)
+            let pane = try XCTUnwrap(sidebar.glassPane)
+            XCTAssertEqual(pane.frame.height > was, grows)
+            let edge = try XCTUnwrap(pane.glass.animation(forKey: SidebarView.residentMoveKey + ".bounds.size.height") as? CASpringAnimation)
+            XCTAssertEqual((edge.fromValue as? NSNumber)?.doubleValue ?? 0, Double(was - pane.frame.height), accuracy: 0.5)
+            XCTAssertEqual(edge.beginTime, clock.time)
+            XCTAssertEqual(edge.damping, 26, "the rows' spring")
+            XCTAssertNil(pane.layer?.animationKeys(), "its top stays")
+        }
     }
 
     /// The first task kept: only the Tasks header lies between its place and
@@ -221,7 +223,8 @@ final class ResidentMotionTests: XCTestCase {
     /// the rows below start where they were.
     func testTheHeaderAloneMakesRoomForTheFirstTask() throws {
         let rows = [row("lead", index: 0, lead: true), row("first", index: 1), row("second", index: 2)]
-        let sidebar = sidebar(rows, clock: Clock())
+        let clock = Clock()
+        let sidebar = sidebar(rows, clock: clock)
         func header() throws -> [NSView] {
             [try XCTUnwrap(sidebar.expandedViews.first { ($0 as? NSTextField)?.stringValue == "Tasks" }), try XCTUnwrap(sidebar.newTaskButton)]
         }
@@ -237,11 +240,21 @@ final class ResidentMotionTests: XCTestCase {
         for view in views(in: sidebar, inside: now) {
             XCTAssertEqual((move(of: view)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(second.maxY - now.maxY), accuracy: 0.5)
         }
+
+        // Let go, its line gives its room back: the header goes up by it,
+        // not by the task row it becomes.
+        clock.time += 5
+        let kept = try header().map(place)
+        sidebar.update(profiles: [], workspaces: rows)
+        for (view, frame) in zip(try header(), kept) {
+            XCTAssertGreaterThan(place(view).maxY, frame.maxY, "back up")
+            XCTAssertEqual((move(of: view)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(frame.maxY - place(view).maxY), accuracy: 0.5)
+        }
     }
 
     /// Rows that may not move take their places: the kept row is on top
-    /// with its face, nothing plays, on the rows or on the rail; motion
-    /// turned off in the middle stops it.
+    /// with its character, nothing plays, on the rows or on the rail;
+    /// motion turned off in the middle stops it.
     func testAKeptRowTakesItsPlaceWhileRowsMayNotMove() throws {
         let rows = [row("first", index: 0), row("kept", index: 1)]
         let still = sidebar(rows, clock: Clock())
@@ -249,36 +262,40 @@ final class ResidentMotionTests: XCTestCase {
         still.update(profiles: [], workspaces: keeping("kept", in: rows))
         let place = try frames(["first", "kept"], in: still)
         XCTAssertGreaterThan(place["kept"]!.minY, place["first"]!.maxY, "on top")
-        XCTAssertEqual(faces(in: still, inside: place["kept"]!).count, 1, "same face")
+        XCTAssertNil(try XCTUnwrap(still.characterViews["kept"]).body.animationKeys(), "its character, at once")
         XCTAssertTrue(still.residentMoves.isEmpty)
         XCTAssertTrue(still.expandedViews.allSatisfy { $0.layer?.animationKeys() == nil })
         XCTAssertNil(view(SidebarView.residentLiftID, in: still))
-        XCTAssertNil(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: still))
+        XCTAssertNil(still.glassPane?.glass.animationKeys())
 
         let folded = sidebar(rows, expanded: false, clock: Clock())
         folded.animates = false
         folded.update(profiles: [], workspaces: keeping("kept", in: rows))
         XCTAssertEqual(folded.iconRail.content.residents.map(\.id), ["kept"])
-        XCTAssertTrue(folded.iconRail.itemViews.values.allSatisfy { $0.layer?.animationKeys() == nil && $0.iconView.layer?.animationKeys() == nil })
+        XCTAssertTrue(folded.iconRail.itemViews.values.allSatisfy { $0.layer?.animationKeys() == nil && $0.characterView?.body.animationKeys() == nil })
 
         let stopped = sidebar(rows, clock: Clock())
         stopped.update(profiles: [], workspaces: keeping("kept", in: rows))
         XCTAssertNotNil(view(SidebarView.residentLiftID, in: stopped))
+        XCTAssertNotNil(arrival(of: stopped.characterViews["kept"]))
         stopped.animates = false
         XCTAssertTrue(stopped.expandedViews.allSatisfy { $0.layer?.animationKeys() == nil }, "motion went off in the middle")
-        XCTAssertNil(view(SidebarWorkspaceCardRenderer.faceArrivalID, in: stopped))
+        XCTAssertNil(arrival(of: try XCTUnwrap(stopped.characterViews["kept"])))
+        XCTAssertNil(stopped.glassPane?.glass.animationKeys())
 
-        // On the rail too: its icons in place, the face grown.
+        // On the rail too: its icons in place, its character whole.
         let railRows = [row("lead", index: 0, lead: true)] + rows.map { row($0.id, index: $0.index + 1) }
         let rising = sidebar(railRows, expanded: false, clock: Clock())
         rising.update(profiles: [], workspaces: keeping("kept", in: railRows))
         let rail = rising.iconRail
-        XCTAssertNotNil(rail.itemViews["kept"]?.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey))
-        @MainActor func railStill() -> Bool { ([rail.separator] + Array(rail.itemViews.values)).allSatisfy { $0.layer?.animationKeys() == nil } }
+        XCTAssertNotNil(arrival(of: rail.itemViews["kept"]?.characterView))
+        @MainActor func railStill() -> Bool {
+            ([rail.separator, rail.leadSeparator] + Array(rail.itemViews.values)).allSatisfy { $0.layer?.animationKeys() == nil }
+        }
         XCTAssertFalse(railStill())
         rising.animates = false
         XCTAssertTrue(railStill(), "motion went off in the middle")
-        XCTAssertTrue(rail.itemViews.values.allSatisfy { $0.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) == nil })
+        XCTAssertTrue(rail.itemViews.values.allSatisfy { $0.characterView?.body.animationKeys() == nil })
         // And a move asked of the rail itself while it may not move.
         let places = rail.placeFrames
         XCTAssertTrue(rail.playMoves(from: places.mapValues { $0.offsetBy(dx: 0, dy: 40) }, lifting: "kept", grows: true, at: CACurrentMediaTime()))
@@ -286,9 +303,9 @@ final class ResidentMotionTests: XCTestCase {
     }
 
     /// Folded, the rail plays it once: the kept icon rises to its place
-    /// under the Lead's, above the others, its face growing out of the dot;
-    /// the icons and separator it passes make room; the Lead stays.
-    /// VoiceOver hears it is an agent.
+    /// under the Lead's, above the others, its character coming in where
+    /// its dot was; the icons and separator it passes make room; the Lead
+    /// stays. VoiceOver hears it is an agent.
     func testTheRailsIconRisesWithItsFace() throws {
         let rows = [row("lead", index: 0, lead: true), row("first", index: 1), row("kept", index: 2)]
         let sidebar = sidebar(rows, expanded: false, clock: Clock())
@@ -296,7 +313,7 @@ final class ResidentMotionTests: XCTestCase {
         let icon = try XCTUnwrap(rail.itemViews["kept"])
         let places = rail.placeFrames
         let (was, separatorWas) = (try XCTUnwrap(places["kept"]), try XCTUnwrap(places[IconRail.separatorID]))
-        XCTAssertFalse(icon.iconView.showsFace)
+        XCTAssertNil(icon.characterView)
         sidebar.update(profiles: [], workspaces: keeping("kept", in: rows))
         XCTAssertEqual(rail.content.lead?.id, "lead")
         XCTAssertEqual(rail.content.residents.map(\.id), ["kept"])
@@ -304,17 +321,18 @@ final class ResidentMotionTests: XCTestCase {
         XCTAssertTrue(icon === rail.itemViews["kept"], "the same icon")
         XCTAssertLessThan(icon.frame.minY, try XCTUnwrap(rail.itemViews["first"]).frame.minY, "above the tasks")
         XCTAssertLessThan(icon.frame.maxY, rail.separator.frame.minY, "the separator under it")
-        XCTAssertTrue(icon.iconView.showsFace)
-        XCTAssertNil(icon.iconView.shownLabel, "its face, not its initials")
+        let character = try XCTUnwrap(icon.characterView)
+        XCTAssertEqual(character.figure, .agent(AgentCharacter(shape: .drop, light: .mint)))
+        XCTAssertTrue(icon.iconView.isHidden, "its character, not its dot and initials")
+        XCTAssertEqual(rail.itemViews["lead"]?.characterView?.figure, .lead, "the Lead stands with it, as its star")
+        XCTAssertFalse(rail.leadSeparator.isHidden)
         XCTAssertEqual(icon.accessibilityLabel(), "kept, agent, Idle")
 
         let rise = try XCTUnwrap(move(of: icon))
         XCTAssertEqual((rise.fromValue as? NSNumber)?.doubleValue ?? 0, Double(was.minY - icon.frame.minY), accuracy: 0.5)
         XCTAssertEqual(rise.damping, 26)
         XCTAssertNotNil(icon.layer?.animation(forKey: SidebarView.residentAboveKey))
-        let grow = try XCTUnwrap(icon.iconView.layer?.animation(forKey: SidebarWorkspaceCardRenderer.faceGrowKey) as? CASpringAnimation)
-        XCTAssertEqual(grow.keyPath, "transform")
-        XCTAssertTrue(grow.isAdditive, "over AppKit's own transform of the icon's layer")
+        XCTAssertNotNil(arrival(of: character))
         XCTAssertEqual(try XCTUnwrap(rail.itemViews["first"]).layer.flatMap { $0.animation(forKey: SidebarView.residentMoveKey) as? CASpringAnimation }?.damping, 26)
         XCTAssertEqual((move(of: rail.separator)?.fromValue as? NSNumber)?.doubleValue ?? 0, Double(separatorWas.minY - rail.separator.frame.minY), accuracy: 0.5)
         XCTAssertNil(rail.itemViews["lead"]?.layer?.animation(forKey: SidebarView.residentMoveKey), "above it, nothing moves")

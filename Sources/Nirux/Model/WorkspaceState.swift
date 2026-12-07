@@ -136,6 +136,10 @@ final class WorkspaceState {
     /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
     /// launches; a task let go loses it.
     var wake: AgentWake?
+    /// A resident's character, drawn from its name when it is kept
+    /// (`WorkspaceStore.setResident`): its own from then on, whatever its
+    /// name or space becomes. Kept across launches; a task let go loses it.
+    var character: AgentCharacter?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

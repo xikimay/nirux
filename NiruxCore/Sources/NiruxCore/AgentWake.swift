@@ -277,8 +277,13 @@ extension AgentWake {
 
     /// Its row's line: "Next: Dec 12 · prescription renewal".
     public func line(now: TimeInterval, overBudget: Bool, atShell: Bool, timeZone: TimeZone, locale: Locale) -> String {
-        switch state(now: now, overBudget: overBudget, atShell: atShell) {
-        case .next: "Next: \(when(now: now, timeZone: timeZone, locale: locale)) · \(reason)"
+        line(state(now: now, overBudget: overBudget, atShell: atShell), when: when(now: now, timeZone: timeZone, locale: locale))
+    }
+
+    /// `line` for a state and a day already read (`when`).
+    public func line(_ state: State, when: @autoclosure () -> String) -> String {
+        switch state {
+        case .next: "Next: \(when()) · \(reason)"
         case .waking: "Wake waits · prompt busy"
         case .waitsForClaude: "Wake Now starts Claude"
         case .held: "Wake held · over budget"

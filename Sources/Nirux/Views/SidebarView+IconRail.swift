@@ -81,7 +81,9 @@ extension SidebarView {
         iconRail.animates = animates && !iconRail.isHidden
         guard !iconRail.isHidden else { return }
         iconRail.frame = iconRailFrame
-        iconRail.show(railContent)
+        // On the layers' clock, as the rail's other movements.
+        let ahead = CACurrentMediaTime() - clock()
+        iconRail.show(railContent, changes: characterChanges.mapValues { CharacterChange(from: $0.from, at: $0.at + ahead) })
     }
 
     /// The Lead, its residents, then the tasks the rail lists, the one on screen chosen,
@@ -131,9 +133,13 @@ extension SidebarView {
         // a row that says less than the amber icon: then the icon's state
         // says more.
         let saysLess = summary.status.tone == .branch || icon != rowIcon
+        // A question handed to the user shows amber, as the icon would.
+        let character = info.figure.map {
+            IconRail.Item.Character(figure: $0, state: icon.waitsForUser ? .asking : info.characterState(summary: summary))
+        }
         return IconRail.Item(
             id: info.id, title: info.title, icon: icon, detail: saysLess ? nil : summary.status.words,
-            label: info.isLead ? nil : initials[info.id], isResident: info.isResident, sleeps: info.sleeps
+            label: info.isLead ? nil : initials[info.id], character: character, isResident: info.isResident
         )
     }
 }

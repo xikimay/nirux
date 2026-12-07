@@ -41,6 +41,31 @@ enum Theme {
         static let previewDesktop = [NSColor(hex: 0x3A5F8F), NSColor(hex: 0xC27A4E)]
         static let line = NSColor.white.withAlphaComponent(0.07)
         static let lineStrong = NSColor.white.withAlphaComponent(0.12)
+        /// The pane of glass the Lead's and the agents' lines stand in
+        /// (docs/kept-agents.md), rimmed with `line`, `lineStrong` along its
+        /// top edge; its selected line is `selectionGlass` on it.
+        static let agentsPane = NSColor.white.withAlphaComponent(0.07)
+        /// An agent's glass character: its body, its rim's light from the
+        /// top down, the shine on its brow, its eyes shut.
+        static let characterGlass = NSColor.white.withAlphaComponent(0.14)
+        static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { NSColor.white.withAlphaComponent($0) }
+        static let characterShine = NSColor.white.withAlphaComponent(0.42)
+        static let characterLids = NSColor.white.withAlphaComponent(0.5)
+        /// The light inside an agent's character.
+        static func characterLight(_ light: AgentCharacter.Light) -> NSColor {
+            switch light {
+            case .coral: NSColor(hex: 0xF28B7D)
+            case .sky: NSColor(hex: 0x82B8F5)
+            case .lime: NSColor(hex: 0xBBD46E)
+            case .cyan: NSColor(hex: 0x5EC6D0)
+            case .sand: NSColor(hex: 0xE6BC7E)
+            case .pink: NSColor(hex: 0xF191BE)
+            case .periwinkle: NSColor(hex: 0x9EA0F6)
+            case .cream: NSColor(hex: 0xEAE4D6)
+            case .mint: NSColor(hex: 0x72D4B2)
+            case .lilac: NSColor(hex: 0xC89CF0)
+            }
+        }
 
         static let textPrimary = NSColor(hex: 0xECECF1)
         /// Branches, subtitles.
@@ -160,6 +185,8 @@ enum Theme {
         static let chartSwatch: CGFloat = 2
         /// Palette, floating panels.
         static let panel: CGFloat = 12
+        /// The agents' pane of glass in the sidebar.
+        static let pane: CGFloat = 12
     }
 
     /// How high something lies over the window, told by its shadow
@@ -246,6 +273,8 @@ enum Theme {
         static let inactiveWorkspaces = "archivebox"
         /// A space's Lead: its row and its rail tile.
         static let lead = "sparkle"
+        /// A kept agent at rest until its wake.
+        static let asleep = "moon.fill"
         /// The sidebar's space picker.
         static let spacePicker = "chevron.up.chevron.down"
         /// General in the space picker's menu: what has no other space.

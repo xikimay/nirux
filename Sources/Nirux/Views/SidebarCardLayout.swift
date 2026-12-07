@@ -153,6 +153,11 @@ struct SidebarCardLayout {
     let isPlanLine: Bool
     let state: SidebarCardState
     let summary: SidebarRowSummary
+    /// The Lead's or a kept agent's glass character, where its line is one of the agents' pane.
+    let figure: GlassFigure?
+    let characterState: CharacterState
+    /// A kept agent's line with nothing to read or press: its name, and at its right its wake or that it works.
+    let isClosed: Bool
     /// The selected row's columns line, right end, left to right: the
     /// changes, PR feedback, the pull request, its checks. Empty on other
     /// rows.
@@ -163,6 +168,8 @@ struct SidebarCardLayout {
     let step: SidebarTaskStep
     let stepTitle: String
     let stepWidth: CGFloat
+    /// The step's badge and the gap after it; 0 on a glass line, which shows none.
+    let stepSpace: CGFloat
     let statusText: NSAttributedString
     let statusBelowStep: Bool
     let statusLineLimit: Int
@@ -189,7 +196,14 @@ struct SidebarCardLayout {
             summary = plain.rowSummary(includesNextStep: includesNextStep)
         }
         self.summary = summary
-        goal = isCompact || workspace.isLead ? nil : WorkspaceInfo.oneRunOfWords(workspace.purpose)
+        figure = isCompact ? nil : workspace.figure
+        characterState = workspace.characterState(summary: summary)
+        isClosed = figure != nil && !workspace.isLead && Self.isQuiet(workspace, summary: summary)
+        textX = figure == nil ? Metrics.textX : Metrics.glassTextX
+        paddingY = figure == nil ? Metrics.rowPaddingY : (Metrics.glassLineHeight - Metrics.titleRowHeight) / 2
+        titleGap = figure == nil ? Metrics.statusGap : Metrics.glassTitleGap
+        leadRowHeight = figure == nil ? Metrics.leadRowHeight : Metrics.glassLineHeight
+        goal = isCompact || workspace.isLead || isClosed ? nil : WorkspaceInfo.oneRunOfWords(workspace.purpose)
         step = SidebarTaskStep(workspace)
         let number: Int? = if let pr = workspace.prInfo { pr.state == .closed ? nil : pr.number }
             else { workspace.currentBoardProgress?.number }
@@ -199,7 +213,7 @@ struct SidebarCardLayout {
         // A row asking the user (an approval) keeps its full width: the
         // request text is never cut.
         nestIndent = workspace.cardActions.allSatisfy(\.keepsIndent) ? Metrics.nestIndent * CGFloat(workspace.nestDepth) : 0
-        let rowWidth = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - Metrics.textX - nestIndent
+        let rowWidth = sidebarWidth - Metrics.workspaceInsetX - Metrics.cardPaddingX - textX - nestIndent
         // Too wide for the line: the diff goes first, then the feedback; the
         // pull request and its checks stay.
         var links = showsColumns ? Self.links(for: workspace) : []
@@ -209,10 +223,14 @@ struct SidebarCardLayout {
         self.links = links
         actions = isCompact ? [] : workspace.cardActions
         let badgeWidth = ceil(stepTitle.size(withAttributes: [.font: Theme.Font.captionEmphasized]).width) + 2 * Metrics.buttonPaddingX
-        stepWidth = min(badgeWidth, max(0, rowWidth))
+        stepWidth = figure == nil ? min(badgeWidth, max(0, rowWidth)) : 0
+        stepSpace = figure == nil ? stepWidth + Theme.Space.xs : 0
         let prefix = number.map { "#\($0) · " }
         var phrase = summary.lineText
-        if summary.mark == .readyToMerge && step == .ready { phrase = "Checks passed" }
+        if figure != nil {
+            // No badge says a glass line's step: its words stay whole.
+            if summary.status.tone == .branch { phrase = "" }
+        } else if summary.mark == .readyToMerge && step == .ready { phrase = "Checks passed" }
         else if summary.status.tone == .branch || (step == .merged && phrase == "Merged") { phrase = "" }
         // The step's badge says Merged already: "in your build" alone.
         else if step == .merged, let words = ChangelogStore.Shipping.allCases.map(\.words).first(where: { phrase == "Merged · " + $0 }) { phrase = words }
@@ -221,24 +239,26 @@ struct SidebarCardLayout {
         if workspace.isActive, summary.isPlanStep, summary.mark == .working { phrase = "Working" }
         statusText = SidebarWorkspaceCardRenderer.statusText(summary, shown: phrase)
         // Working on a step, or waiting at the user's: the bar says which.
-        let showsBar = !workspace.planSteps.isEmpty && !workspace.isActive && !workspace.isLead
+        let showsBar = !workspace.planSteps.isEmpty && !workspace.isActive && !workspace.isLead && !isClosed
             && (isPlanLine || !isCompact && (summary.isPlanStep || summary.mark == .working))
         segmentsWidth = showsBar ? SidebarSegmentBar.width(count: workspace.planSteps.count) + Theme.Space.xs : 0
         let doneSteps = workspace.planSteps.filter(\.isDone).count
         planStepLines = workspace.isActive && !isCompact && !workspace.isLead && !workspace.planSteps.isEmpty
             ? (doneSteps > 0 ? 1 : 0) + workspace.planSteps.count - doneSteps : 0
-        let besideStep = rowWidth - stepWidth - Theme.Space.xs - segmentsWidth
+        let besideStep = rowWidth - stepSpace - segmentsWidth
         // The bar stays beside the badge, its step cut: the selected row lists it whole.
-        statusBelowStep = segmentsWidth == 0 && summary.mark == .working && SidebarWrappedText.lineCount(
+        statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && SidebarWrappedText.lineCount(
             statusText, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
         ) > 1
         // A kept agent's wake is read whole too: its reason ends the line.
         statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake
             ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
-        statusLineCount = isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
-            statusText, width: max(1, statusBelowStep ? rowWidth : besideStep),
-            lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit
-        )
+        // A glass line with nothing to say under its name has no blank line there.
+        statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
+            : isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
+                statusText, width: max(1, statusBelowStep ? rowWidth : besideStep),
+                lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit
+            )
 
         let linksWidth = links.reduce(CGFloat(0)) { $0 + $1.width } + Self.linkGaps(links)
         let firstRowWidth = rowWidth - (links.isEmpty ? 0 : linksWidth + Theme.Space.sm)
@@ -263,15 +283,17 @@ struct SidebarCardLayout {
         // The block is as wide as the card's content; its lines of text
         // start under the title.
         let blockHeight = Metrics.actionBlockHeight(
-            actions, width: rowWidth + Metrics.textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
+            actions, width: rowWidth + textX - Metrics.workspaceInsetX - Metrics.cardPaddingX, textWidth: rowWidth
         )
         if isCompact {
             height = Metrics.compactRowHeight
         } else if workspace.isLead {
             // A block ends a row's padding above its edge, as on a task row.
-            height = Metrics.leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
+            height = leadRowHeight + blockHeight + (actions.isEmpty ? 0 : Metrics.rowPaddingY)
+        } else if isClosed {
+            height = Metrics.glassLineHeight
         } else {
-            var height = Metrics.rowPaddingY * 2 + Metrics.titleRowHeight + Metrics.statusGap
+            var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
                 + CGFloat(statusLineCount + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0)) * Metrics.statusRowHeight
             if planStepLines > 0 { height += Metrics.columnsGap + CGFloat(planStepLines) * SidebarPlanRowRenderer.stepHeight }
             let lineCount = CGFloat(max(rows.count, links.isEmpty ? 0 : 1))
@@ -282,6 +304,19 @@ struct SidebarCardLayout {
         }
     }
 
+    /// A kept agent's line with nothing to read or press: not selected, asking nothing, offering nothing, and its
+    /// wake, if it has one, still ahead.
+    static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary) -> Bool {
+        !workspace.isActive && workspace.cardActions.isEmpty && summary.status.action == nil
+            && [.idle, .finished, .working].contains(summary.mark) && (!summary.saysWake || workspace.wake?.state == .next)
+    }
+
+    /// Where the row's text starts: past its state mark, or its character.
+    let textX: CGFloat
+    /// Above the title's line and under the row's last one: a glass line's name sits in the middle of its height.
+    let paddingY: CGFloat
+    let titleGap: CGFloat
+    let leadRowHeight: CGFloat
     /// A Mission child's row sits further right, under its parent's.
     let nestIndent: CGFloat
     var cardX: CGFloat { Metrics.workspaceInsetX + nestIndent }
@@ -289,7 +324,7 @@ struct SidebarCardLayout {
     var contentX: CGFloat { cardX + Metrics.cardPaddingX }
     var contentMaxX: CGFloat { cardX + cardWidth - Metrics.cardPaddingX }
     /// Titles, status lines and chips start here, past the state mark.
-    var indentX: CGFloat { Metrics.textX + nestIndent }
+    var indentX: CGFloat { textX + nestIndent }
 
     /// Between the feedback and the pull request, and the pull request and
     /// its checks.

@@ -12,6 +12,8 @@ struct SidebarWorkspaceCardRenderResult {
     /// The title row's time (a plan line: its steps' bar), which the "⋯" takes the place of while the pointer is
     /// over the row.
     let trailingLabel: NSView?
+    /// A glass line's character.
+    let character: AgentCharacterView?
     /// Initially-clear backing view per column chip (keyed by column index)
     /// for the chip hover highlight.
     let columnHoverViews: [Int: NSView]
@@ -39,9 +41,14 @@ final class SidebarWorkspaceCardRenderer {
     /// merged, while the row still shows it (see SidebarView+Merge).
     private let readyAt: CFTimeInterval?
     private let mergedAt: CFTimeInterval?
-    /// When the task was kept as an agent, while its face still draws
-    /// itself (see SidebarView+Residents).
+    /// When the task was kept as an agent, while its character still
+    /// arrives (see SidebarView+Residents).
     private let promotedAt: CFTimeInterval?
+    /// What its character showed a moment ago, while the change still
+    /// plays (see SidebarView+Characters).
+    private let characterChange: SidebarView.CharacterChange?
+    /// A glass line's place in its pane: nil for any other row.
+    private let glassPlace: GlassPlace?
     /// When the kept agent fell asleep, woke, asked or was answered, while
     /// its row shows it (see SidebarView+Wakes).
     private let agentMoment: SidebarView.AgentMoment?
@@ -52,6 +59,7 @@ final class SidebarWorkspaceCardRenderer {
     private var hitAreas: [SidebarHitArea] = []
     private var menuBadge: SidebarBadgeView?
     private var titleTrailing: NSView?
+    private var character: AgentCharacterView?
     private var columnHoverViews: [Int: NSView] = [:]
     private var approvalButtons: [String: SidebarBadgeView] = [:]
 
@@ -63,7 +71,8 @@ final class SidebarWorkspaceCardRenderer {
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
-        promotedAt: CFTimeInterval? = nil, agentMoment: SidebarView.AgentMoment? = nil, now: CFTimeInterval = CACurrentMediaTime(),
+        promotedAt: CFTimeInterval? = nil, agentMoment: SidebarView.AgentMoment? = nil,
+        characterChange: SidebarView.CharacterChange? = nil, glassPlace: GlassPlace? = nil, now: CFTimeInterval = CACurrentMediaTime(),
         onCheckStep: ((String) -> Void)? = nil
     ) {
         self.onCheckStep = onCheckStep
@@ -75,17 +84,42 @@ final class SidebarWorkspaceCardRenderer {
         self.mergedAt = mergedAt
         self.promotedAt = promotedAt
         self.agentMoment = agentMoment
+        self.characterChange = characterChange
+        // A line laid out as the pane's is drawn as one, wherever it is built.
+        self.glassPlace = layout.figure == nil ? nil : glassPlace ?? GlassPlace(isFirst: true, isLast: true)
         self.now = now
+    }
+
+    /// A glass line in its pane (`GlassPaneView`): the first and the last
+    /// touch the pane's round corners.
+    struct GlassPlace {
+        let isFirst: Bool
+        let isLast: Bool
     }
 
     func render() -> SidebarWorkspaceCardRenderResult {
         let frame = NSRect(
             x: layout.cardX, y: yOffset - layout.height, width: layout.cardWidth, height: layout.height
         )
-        if workspace.isActive { append(Self.selectionGlass(frame: frame)) }
-        let cardHover = SidebarBackgroundView(frame: frame)
-        cardHover.wantsLayer = true
-        cardHover.layer?.cornerRadius = layout.isCompact ? Theme.Radius.control : Theme.Radius.card
+        let cardHover: NSView
+        if let glassPlace {
+            // Selected, lighter; asking, a little amber.
+            let tint = workspace.isActive ? Theme.Color.selectionGlass
+                : layout.characterState == .asking ? Theme.Color.waiting.withAlphaComponent(0.07) : nil
+            if let tint { append(Self.glassBand(frame, in: glassPlace, color: tint)) }
+            cardHover = Self.glassBand(frame, in: glassPlace)
+            if !glassPlace.isFirst {
+                let hairline = SidebarBackgroundView(frame: NSRect(x: frame.minX, y: frame.maxY, width: frame.width, height: 1))
+                hairline.wantsLayer = true
+                hairline.layer?.backgroundColor = Theme.Color.line.cgColor
+                append(hairline)
+            }
+        } else {
+            if workspace.isActive { append(Self.selectionGlass(frame: frame)) }
+            cardHover = SidebarBackgroundView(frame: frame)
+            cardHover.wantsLayer = true
+            cardHover.layer?.cornerRadius = layout.isCompact ? Theme.Radius.control : Theme.Radius.card
+        }
         append(cardHover)
         if layout.isPlanLine {
             buildTitleRow(top: frame.maxY - (frame.height - Metrics.titleRowHeight) / 2)
@@ -96,7 +130,8 @@ final class SidebarWorkspaceCardRenderer {
         } else {
             buildRow(frame: frame)
         }
-        if animates, layout.summary.mark == .working { buildWorkingLine(frame: frame) }
+        // A character's eyes say it works.
+        if animates, layout.summary.mark == .working, layout.figure == nil { buildWorkingLine(frame: frame) }
         buildMergeSweep(frame: frame)
         // Last: the first area under the pointer takes the click.
         hitAreas.append(SidebarHitArea(frame: frame, region: .workspace(workspace.index)))
@@ -108,6 +143,7 @@ final class SidebarWorkspaceCardRenderer {
             cardHoverView: cardHover,
             menuBadge: menuBadge,
             trailingLabel: titleTrailing,
+            character: character,
             columnHoverViews: columnHoverViews,
             approvalButtons: approvalButtons
         )
@@ -116,9 +152,10 @@ final class SidebarWorkspaceCardRenderer {
     // MARK: - Row
 
     private func buildRow(frame: NSRect) {
-        var top = frame.maxY - Metrics.rowPaddingY
+        var top = frame.maxY - layout.paddingY
         buildTitleRow(top: top)
-        top -= Metrics.titleRowHeight + Metrics.statusGap
+        guard !layout.isClosed else { return }
+        top -= Metrics.titleRowHeight + layout.titleGap
         if let goal = layout.goal {
             let label = textLabel(goal, font: Theme.Font.body, color: Theme.Color.textSecondary)
             label.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight,
@@ -127,7 +164,7 @@ final class SidebarWorkspaceCardRenderer {
             append(label)
             top -= Metrics.statusRowHeight
         }
-        buildStep(top: top)
+        if layout.figure == nil { buildStep(top: top) }
         if layout.statusBelowStep { top -= Metrics.statusRowHeight }
         let statusLink = buildStatusLine(top: top)
         top -= CGFloat(layout.statusLineCount) * Metrics.statusRowHeight
@@ -158,12 +195,12 @@ final class SidebarWorkspaceCardRenderer {
 
     private func buildTitleRow(top: CGFloat) {
         let rowY = top - Metrics.titleRowHeight
-        let mark = buildMark(layout.summary.mark, centerY: rowY + Metrics.titleRowHeight / 2)
-        // A task's full row (see `showsTurnEnds`), when its mark is the
-        // grey dot.
-        // A turn's end on a task's full row (see `showsTurnEnds`), over its
-        // grey dot, or over the ring of the checks its push started.
-        if let mark, Self.drawsTurnEnd(over: layout.summary.mark) {
+        let midY = rowY + Metrics.titleRowHeight / 2
+        if let figure = layout.figure {
+            buildCharacter(figure, centerY: midY)
+        } else if let mark = buildMark(layout.summary.mark, centerY: midY), Self.drawsTurnEnd(over: layout.summary.mark) {
+            // A turn's end on a task's full row (see `showsTurnEnds`), over its
+            // grey dot, or over the ring of the checks its push started.
             buildCheck(over: mark, startedAt: turnEndedAt, holds: true)
         }
 
@@ -177,7 +214,7 @@ final class SidebarWorkspaceCardRenderer {
         // The "⋯" shows over the time while the pointer is over the row, so the title keeps that room. A plan line
         // shows its steps' bar there instead.
         var badge: SidebarBadgeView?
-        let time = trailingLabel()
+        let time = layout.figure == nil ? trailingLabel() : glassTrailing()
         let trailing: (view: NSView, size: NSSize)? = if layout.isPlanLine, layout.segmentsWidth > 0 {
             (SidebarSegmentBar(steps: workspace.planSteps, agentWorks: layout.summary.mark == .working),
              NSSize(width: layout.segmentsWidth - Theme.Space.xs, height: 4))
@@ -206,9 +243,10 @@ final class SidebarWorkspaceCardRenderer {
         // The time hides under the "⋯" while the pointer is over the row: the title says it too.
         title.toolTip = [titleToolTip(), time?.toolTip].compactMap { $0 }.joined(separator: "\n")
         // A plan line has no status line: its title says it.
+        // A closed line neither: its right end says it.
         let spoken = [
             workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText,
-            layout.isPlanLine ? layout.summary.status.words : nil
+            layout.isPlanLine ? layout.summary.status.words : nil, layout.isClosed ? time?.accessibilityLabel() : nil
         ].compactMap(\.self)
         if spoken.count > 1 { title.setAccessibilityLabel(spoken.joined(separator: ", ")) }
         title.frame = NSRect(
@@ -296,13 +334,8 @@ final class SidebarWorkspaceCardRenderer {
         // Only the row's own mark waits for the user: a compact row's is
         // merged or grey. The status line says it to VoiceOver.
         let icon = mark == .needsYou ? workspace.stateIcon(summary: layout.summary) : StateIcon(mark: mark, station: workspace.station)
-        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center, face: workspace.isResident, eyesShut: workspace.sleeps)
+        let host = Self.stateIconView(icon, size: Metrics.stateIconSize, center: center)
         append(host)
-        if workspace.isResident {
-            buildFaceArrival(over: host, icon: icon)
-            buildSleepMotion(over: host, icon: icon)
-            if mark == .needsYou { buildAskPop(of: host) }
-        }
         // Drawn once, when the checks pass in front of the user.
         if mark == .readyToMerge { buildCheck(over: host, startedAt: readyAt, holds: false) }
         return Self.drawsTurnEnd(over: mark) ? host : nil
@@ -311,18 +344,74 @@ final class SidebarWorkspaceCardRenderer {
     /// A state icon centred on `center`, in a host that takes no click (as
     /// the dot didn't) and has a layer of its own: a check drawn over it
     /// fades it meanwhile. The rows, the Lead's row and the catch-up card.
-    static func stateIconView(
-        _ icon: StateIcon, size: CGFloat, center: NSPoint, face: Bool = false, eyesShut: Bool = false
-    ) -> SidebarBackgroundView {
+    static func stateIconView(_ icon: StateIcon, size: CGFloat, center: NSPoint) -> SidebarBackgroundView {
         let host = SidebarBackgroundView(frame: NSRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
         host.wantsLayer = true
         let view = StateIconView(icon, size: size)
-        view.showsFace = face
-        view.eyesShut = eyesShut
         view.frame = host.bounds
         view.setAccessibilityElement(false)
         host.addSubview(view)
         return host
+    }
+
+    /// A glass line's band, for its tint or the pointer's: its frame out to
+    /// the lines beside it (the gap between two is theirs, half each), round
+    /// where it touches the pane's corners.
+    static func glassBand(_ frame: NSRect, in place: GlassPlace, color: NSColor? = nil) -> NSView {
+        let above = place.isFirst ? 0 : Metrics.workspaceGap / 2
+        let below = place.isLast ? 0 : Metrics.workspaceGap / 2
+        let band = SidebarBackgroundView(frame: NSRect(
+            x: frame.minX, y: frame.minY - below, width: frame.width, height: frame.height + above + below
+        ))
+        band.wantsLayer = true
+        band.layer?.backgroundColor = color?.cgColor
+        // The layer's y goes up. No corner to round: no radius, an empty mask rounds them all.
+        let corners = CACornerMask(place.isFirst ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [])
+            .union(place.isLast ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [])
+        if !corners.isEmpty {
+            band.layer?.cornerRadius = Theme.Radius.pane
+            band.layer?.maskedCorners = corners
+        }
+        return band
+    }
+
+    /// The line's glass character in its state. What it showed a moment ago
+    /// turns into it (`characterChange`), and one just kept arrives: both
+    /// timed from their moment, so a rebuild in the middle carries on.
+    private func buildCharacter(_ figure: GlassFigure, centerY: CGFloat) {
+        let side = Metrics.glassCharacterSize
+        let view = AgentCharacterView(figure, state: layout.characterState, side: side, showsZ: true, moves: animates)
+        view.frame.origin = NSPoint(x: Metrics.glassCharacterCenterX - side / 2, y: centerY - side / 2)
+        if let characterChange { view.play(from: characterChange.from, since: characterChange.at) }
+        if let promotedAt { view.arrive(since: promotedAt) }
+        append(view)
+        character = view
+    }
+
+    /// A glass line's right end: asleep, a moon and the day it wakes;
+    /// working, that it does; else nothing.
+    private func glassTrailing() -> NSTextField? {
+        switch layout.characterState {
+        case .asleep:
+            guard let wake = workspace.wake, let when = wake.when else { return nil }
+            let font = Theme.Font.captionDigits
+            let text = NSMutableAttributedString()
+            if let moon = SidebarRenderer.symbol(Theme.Symbol.asleep, color: Theme.Color.textTertiary) {
+                text.append(SidebarColumnChip.attachment(moon, side: 9, font: font))
+                text.append(SidebarColumnChip.spacer(font: font))
+            }
+            text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: Theme.Color.textTertiary]))
+            let label = NSTextField.sidebarLine(text, lineBreakMode: .byClipping)
+            label.toolTip = wake.line
+            label.setAccessibilityLabel("asleep until \(when)")
+            return label
+        case .working:
+            let label = textLabel("Working", font: Theme.Font.caption, color: Theme.Color.working)
+            label.setAccessibilityLabel("working")
+            return label
+        case .waking, .idle, .asking, .failed:
+            return nil
+        }
     }
 
     /// The selected row's pane of glass (the glass interface, 3.4): a
@@ -373,12 +462,6 @@ final class SidebarWorkspaceCardRenderer {
 
     static let workingLineID = NSUserInterfaceItemIdentifier("nirux.sidebar.workingLine")
     static let turnEndCheckID = NSUserInterfaceItemIdentifier("nirux.sidebar.turnEndCheck")
-    static let faceArrivalID = NSUserInterfaceItemIdentifier("nirux.sidebar.faceArrival")
-    static let faceDrawKey = "faceDraw"
-    static let faceGrowKey = "faceGrow"
-    static let faceWaitKey = "faceWait"
-    /// The ring's stroke, from its start a little after the face grows.
-    static let faceArrivalDuration: CFTimeInterval = 0.9
     static let checksRingID = NSUserInterfaceItemIdentifier("nirux.sidebar.checksRing")
     static let mergeSweepID = NSUserInterfaceItemIdentifier("nirux.sidebar.mergeSweep")
     static let workingLineKey = "run"
@@ -430,16 +513,6 @@ final class SidebarWorkspaceCardRenderer {
         // and its pass is slow enough to stay smooth at that rate.
         run.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 15)
         band.add(run, forKey: Self.workingLineKey)
-        if let moment = agentMoment, moment.kind == .woke, now - moment.at < moment.duration {
-            // Waking, it comes on after the blink, with the face's colour.
-            let after = CAKeyframeAnimation(keyPath: "opacity")
-            after.values = [0, 0, 1]
-            after.keyTimes = [0, NSNumber(value: Self.colourAfterWaking / moment.duration), 1]
-            after.beginTime = moment.at
-            after.duration = moment.duration
-            after.fillMode = .backwards
-            band.add(after, forKey: Self.colourKey)
-        }
         append(line)
     }
 
@@ -516,178 +589,13 @@ final class SidebarWorkspaceCardRenderer {
         append(host)
     }
 
-    /// The face of a task just kept as an agent draws itself over its
-    /// mark: it grows out of the dot with the birth's spring while its ring
-    /// is stroked from the top, the mark under it showing once it is done.
-    /// Timed from `promotedAt`, so a rebuild in the middle carries on; once
-    /// it is over the face alone is built. Not over a glyph (amber, red)
-    /// or a disc.
-    private func buildFaceArrival(over face: NSView, icon: StateIcon) {
-        let side = face.frame.width
-        guard animates, let promotedAt, now - promotedAt < Self.faceArrivalDuration, icon.admitsLabel,
-              let frame = icon.frameLayers(side: side) else { return }
-        let host = SidebarBackgroundView(frame: face.frame)
-        host.identifier = Self.faceArrivalID
-        host.wantsLayer = true
-        let drawn = CALayer()
-        drawn.frame = host.bounds
-        let ring = frame.ring
-        if ring.lineDashPattern == nil { ring.lineCap = .round }
-        drawn.addSublayer(ring)
-        frame.arc.map(drawn.addSublayer)
-        drawn.addSublayer(icon.eyesLayer(side: side))
-        // Gone once its time is over, whether or not the animations ran.
-        drawn.opacity = 0
-        host.layer?.addSublayer(drawn)
-
-        let stroke = CABasicAnimation(keyPath: "strokeEnd")
-        stroke.fromValue = 0
-        stroke.toValue = 1
-        stroke.beginTime = promotedAt + 0.12
-        stroke.duration = 0.7
-        stroke.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1)
-        stroke.fillMode = .backwards
-        ring.add(stroke, forKey: Self.faceDrawKey)
-        let grow = SidebarView.birthSpring("transform.scale", from: 0.35, to: 1, at: promotedAt, damping: 16)
-        let show = CAKeyframeAnimation(keyPath: "opacity")
-        show.values = [0, 1, 1]
-        show.keyTimes = [0, 0.2, 1]
-        // The face under it waits for it to end.
-        let wait = CABasicAnimation(keyPath: "opacity")
-        wait.fromValue = 0
-        wait.toValue = 0
-        for animation in [show, wait] {
-            animation.duration = Self.faceArrivalDuration
-            animation.beginTime = promotedAt
-            animation.fillMode = .backwards
-        }
-        drawn.add(grow, forKey: Self.faceGrowKey)
-        drawn.add(show, forKey: "show")
-        face.layer?.add(wait, forKey: Self.faceWaitKey)
-        append(host)
-    }
-
-    static let sleepMotionID = NSUserInterfaceItemIdentifier("nirux.sidebar.sleep")
-    static let eyesKey = "eyes"
-    static let blinkKey = "blink"
-    static let floatKey = "float"
     static let arriveKey = "arrive"
     static let arriveSpringKey = "arrive.spring"
-    static let askPopKey = "askPop"
-    /// Eyes closing or opening (the prototype's 0.24 s).
-    static let eyesTurnDuration: CFTimeInterval = 0.24
-    static let colourKey = "colour"
-    /// Waking, past its blink's middle: its face and work line take their
-    /// colour by the moment's end.
-    static let colourAfterWaking: CFTimeInterval = 0.65
-
-    /// A kept agent's face falling asleep or waking (`agentMoment`), over
-    /// the face, which waits under it: drawn as its ring and its eyes, each
-    /// closing or opening about its own centre. Gone at its deadline,
-    /// whether or not the animations ran.
-    private func buildSleepMotion(over face: NSView, icon: StateIcon) {
-        guard animates, let moment = agentMoment, [.fellAsleep, .woke].contains(moment.kind), now - moment.at < moment.duration,
-              icon.admitsLabel, let frame = icon.frameLayers(side: face.frame.width) else { return }
-        let side = face.frame.width
-        let asleep = moment.kind == .fellAsleep
-        let host = SidebarBackgroundView(frame: face.frame)
-        host.identifier = Self.sleepMotionID
-        host.wantsLayer = true
-        let drawn = CALayer()
-        drawn.frame = host.bounds
-        drawn.addSublayer(frame.ring)
-        frame.arc.map(drawn.addSublayer)
-        let open = NSValue(caTransform3D: CATransform3DIdentity)
-        let shut = NSValue(caTransform3D: CATransform3DMakeScale(StateIcon.shutScale.width, StateIcon.shutScale.height, 1))
-        // Waking, the face keeps its resting grey through the blink.
-        let resting = StateIcon(.idle, stage: icon.stage)
-        func takesItsColour(_ layer: CAShapeLayer, from rest: CAShapeLayer?) {
-            guard !asleep, let rest else { return }
-            for (key, from, to) in [("strokeColor", rest.strokeColor, layer.strokeColor), ("fillColor", rest.fillColor, layer.fillColor)] where from != to {
-                let colour = CABasicAnimation(keyPath: key)
-                colour.fromValue = from
-                colour.toValue = to
-                colour.beginTime = moment.at + Self.colourAfterWaking
-                colour.duration = moment.duration - Self.colourAfterWaking
-                colour.fillMode = .backwards
-                layer.add(colour, forKey: Self.colourKey + key)
-            }
-        }
-        let rest = resting.frameLayers(side: side)
-        takesItsColour(frame.ring, from: rest?.ring)
-        frame.arc.map { takesItsColour($0, from: rest?.arc) }
-        for (eye, restEye) in zip(icon.eyeLayers(side: side), resting.eyeLayers(side: side)) {
-            takesItsColour(eye, from: restEye)
-            eye.transform = (asleep ? shut : open).caTransform3DValue
-            let turn = CABasicAnimation(keyPath: "transform")
-            turn.fromValue = asleep ? open : shut
-            turn.toValue = asleep ? shut : open
-            turn.beginTime = moment.at
-            turn.duration = Self.eyesTurnDuration
-            turn.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.3, 1)
-            turn.fillMode = .backwards
-            eye.add(turn, forKey: Self.eyesKey)
-            if !asleep {
-                let blink = CAKeyframeAnimation(keyPath: "transform")
-                blink.values = [open, NSValue(caTransform3D: CATransform3DMakeScale(1.3, 0.15, 1)), open]
-                blink.keyTimes = [0, 0.4, 1]
-                blink.timingFunctions = [CAMediaTimingFunction(name: .easeIn), CAMediaTimingFunction(name: .easeOut)]
-                blink.beginTime = moment.at + 0.35
-                blink.duration = 0.5
-                eye.add(blink, forKey: Self.blinkKey)
-            }
-            drawn.addSublayer(eye)
-        }
-        drawn.opacity = 0
-        let show = CABasicAnimation(keyPath: "opacity")
-        show.fromValue = 1
-        show.toValue = 1
-        let wait = CABasicAnimation(keyPath: "opacity")
-        wait.fromValue = 0
-        wait.toValue = 0
-        for animation in [show, wait] {
-            animation.beginTime = moment.at
-            animation.duration = moment.duration
-            animation.fillMode = .backwards
-        }
-        drawn.add(show, forKey: "show")
-        face.layer?.add(wait, forKey: Self.faceWaitKey)
-        host.layer?.addSublayer(drawn)
-        if asleep { host.layer?.addSublayer(floatingZ(side: side, from: moment.at + 0.35)) }
-        append(host)
-    }
-
-    /// A small "z" rising off the face's top right, growing, then gone.
-    private func floatingZ(side: CGFloat, from start: CFTimeInterval) -> CALayer {
-        let z = CATextLayer()
-        z.string = "z"
-        z.font = Theme.Font.iconMark
-        z.fontSize = Theme.Font.iconMark.pointSize
-        z.foregroundColor = Theme.Color.textSecondary.cgColor
-        z.alignmentMode = .center
-        z.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
-        z.bounds = CGRect(x: 0, y: 0, width: 8, height: 9)
-        z.position = CGPoint(x: side * 0.9, y: side * 0.8)
-        z.opacity = 0
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0, 0.85, 0]
-        fade.keyTimes = [0, 0.3, 1]
-        let rise = CABasicAnimation(keyPath: "transform")
-        rise.fromValue = NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(0, -4, 0), 0.7, 0.7, 1))
-        rise.toValue = NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(7, 10, 0), 1.15, 1.15, 1))
-        let float = CAAnimationGroup()
-        float.animations = [fade, rise]
-        float.beginTime = start
-        float.duration = 1.5
-        float.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        z.add(float, forKey: Self.floatKey)
-        return z
-    }
 
     /// `view` comes in on `kind`'s moment, `delay` after it: faded in and
     /// risen `rising` points on a birth's spring.
     private func arrive(_ view: NSView, after delay: CFTimeInterval, on kind: SidebarView.AgentMoment.Kind, rising: CGFloat) {
-        guard animates, let moment = agentMoment, moment.kind == kind, now - moment.at < moment.duration else { return }
+        guard animates, let moment = agentMoment, moment.kind == kind, now - moment.at < SidebarView.AgentMoment.duration else { return }
         view.wantsLayer = true
         view.layer?.add(SidebarView.birthAppearance(at: moment.at + delay), forKey: Self.arriveKey)
         view.layer?.add(SidebarView.birthSpring(from: -rising, at: moment.at + delay, damping: 18), forKey: Self.arriveSpringKey)
@@ -706,17 +614,6 @@ final class SidebarWorkspaceCardRenderer {
                 arrive(view, after: 0.12, on: .asked, rising: 4)
             }
         }
-    }
-
-    /// The face turns amber with a small pop.
-    private func buildAskPop(of host: NSView) {
-        guard animates, let moment = agentMoment, moment.kind == .asked, now - moment.at < moment.duration else { return }
-        let centre = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
-        let pop = SidebarView.birthSpring("transform", from: SidebarView.scaled(0.8, about: centre), to: SidebarView.scaled(1, about: centre),
-                                          at: moment.at, damping: 14)
-        // Over AppKit's own transform of the host's layer, never in its place.
-        pop.isAdditive = true
-        host.layer?.add(pop, forKey: Self.askPopKey)
     }
 
     /// A green check is stroked where the row's mark is. At a turn's end
@@ -803,7 +700,7 @@ final class SidebarWorkspaceCardRenderer {
         let label = layout.statusLineLimit > 1
             ? SidebarWrappedText.label(text, lineHeight: Metrics.statusRowHeight, maxLines: layout.statusLineLimit)
             : NSTextField.sidebarLine(text)
-        let x = layout.indentX + (layout.statusBelowStep ? 0 : layout.stepWidth + Theme.Space.xs) + layout.segmentsWidth
+        let x = layout.indentX + (layout.statusBelowStep ? 0 : layout.stepSpace) + layout.segmentsWidth
         let height = CGFloat(layout.statusLineCount) * Metrics.statusRowHeight
         label.frame = NSRect(x: x, y: top - height, width: max(0, layout.contentMaxX - x), height: height)
         if layout.segmentsWidth > 0 {
@@ -817,7 +714,7 @@ final class SidebarWorkspaceCardRenderer {
         if layout.summary.mark == .finished { label.setAccessibilityLabel("Done: \(status.text)") }
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
-        if workspace.sleeps { arrive(label, after: 0, on: .fellAsleep, rising: 5) }
+        arrive(label, after: 0, on: .fellAsleep, rising: 5)
         guard let action = status.action else { return nil }
         let url: String
         switch action {
@@ -1337,15 +1234,25 @@ final class SidebarWorkspaceCardRenderer {
     /// and its state icon, small, while it works, needs you or broke; then
     /// the action block, as any row.
     private func buildLeadRow(frame: NSRect) {
-        let rowY = frame.maxY - Metrics.leadRowHeight
-        let midY = rowY + Metrics.leadRowHeight / 2
-        let icon = SidebarImageView(image: SidebarRenderer.symbol(Theme.Symbol.lead, color: Theme.Color.accent, pointSize: 13))
-        icon.frame = NSRect(x: (Metrics.markCenterX + layout.nestIndent) - 8, y: midY - 8, width: 16, height: 16)
-        icon.setAccessibilityElement(false)
-        append(icon)
-
+        let rowY = frame.maxY - layout.leadRowHeight
+        let midY = rowY + layout.leadRowHeight / 2
         var maxX = layout.contentMaxX
-        if [.working, .needsYou, .error].contains(layout.summary.mark) {
+        if let figure = layout.figure {
+            // With its agents: its star in glass, whose ring says its state.
+            buildCharacter(figure, centerY: midY)
+            if let working = glassTrailing() {
+                let size = working.fittingSize
+                working.frame = NSRect(x: maxX - size.width, y: midY - ceil(size.height) / 2, width: size.width, height: ceil(size.height))
+                append(working)
+                maxX = working.frame.minX - Theme.Space.sm
+            }
+        } else {
+            let icon = SidebarImageView(image: SidebarRenderer.symbol(Theme.Symbol.lead, color: Theme.Color.accent, pointSize: 13))
+            icon.frame = NSRect(x: (Metrics.markCenterX + layout.nestIndent) - 8, y: midY - 8, width: 16, height: 16)
+            icon.setAccessibilityElement(false)
+            append(icon)
+        }
+        if layout.figure == nil, [.working, .needsYou, .error].contains(layout.summary.mark) {
             let size = Metrics.leadStateIconSize
             let host = Self.stateIconView(
                 workspace.stateIcon(summary: layout.summary), size: size, center: NSPoint(x: maxX - size / 2, y: midY)

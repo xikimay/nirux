@@ -251,13 +251,18 @@ final class PersistedStateCodingTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).usesChrome)
     }
 
-    /// A task kept as an agent stays one across launches; the flag is
-    /// written only for one, so a build before it lists the others as ever.
+    /// A task kept as an agent stays one across launches, with its
+    /// character; both are written only for one, so a build before them
+    /// lists the others as ever.
     func testAKeptTaskIsSavedOnlyWhileKept() throws {
-        let kept = PersistedWorkspace(title: "Notes", cwd: "/tmp", columns: [], focusedColumnIndex: 0, isResident: true)
-        XCTAssertTrue(try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(kept)).isResident)
+        let character = AgentCharacter(shape: .drop, light: .mint)
+        let kept = PersistedWorkspace(title: "Notes", cwd: "/tmp", columns: [], focusedColumnIndex: 0, isResident: true, character: character)
+        let read = try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(kept))
+        XCTAssertTrue(read.isResident)
+        XCTAssertEqual(read.character, character)
         let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
         XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("isResident"))
+        XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("character"))
         XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).isResident)
     }
 

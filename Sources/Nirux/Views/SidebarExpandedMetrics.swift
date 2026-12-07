@@ -58,6 +58,23 @@ enum SidebarExpandedMetrics {
     /// Between the Lead's row and the first header, and between the plan and Tasks.
     static let leadGap = Theme.Space.xs
 
+    // The Lead and the kept agents of a space that keeps some: one pane of
+    // glass, a line each, its character before its name (docs/kept-agents.md).
+    static let glassLineHeight: CGFloat = 34
+    static let glassCharacterSize: CGFloat = 26
+    /// The characters' column, 24 wide, 8 from the pane's edge; names start 9 after it.
+    static var glassCharacterCenterX: CGFloat { workspaceInsetX + 8 + 12 }
+    static var glassTextX: CGFloat { workspaceInsetX + 8 + 24 + 9 }
+    /// From an open line's name to what it shows under it.
+    static let glassTitleGap: CGFloat = 5
+    // Nine agents or more: those asleep share a line, a character each.
+    static let sleepersFrom = 9
+    static let sleeperSize: CGFloat = 24
+    static let sleeperGap = CGSize(width: 8, height: 9)
+    static let sleepersPadding = CGSize(width: 10, height: 8)
+    static let sleepersCaptionHeight: CGFloat = 14
+    static let sleepersCaptionGap: CGFloat = 5
+
     // An archived workspace that asks nothing: one line.
     static let compactRowHeight: CGFloat = 26
 

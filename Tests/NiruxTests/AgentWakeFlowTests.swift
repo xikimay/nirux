@@ -91,7 +91,7 @@ final class AgentWakeFlowTests: XCTestCase {
         return formatter.string(from: Date(timeIntervalSince1970: time))
     }
 
-    /// wake_me notes the next wake; its row says it, its eyes shut; a time
+    /// wake_me notes the next wake; its row says it, its character asleep; a time
     /// refused notes nothing and says why; the wake outlives a relaunch;
     /// let go, the task loses it and can't note another.
     func testAKeptAgentNotesItsNextWake() throws {
@@ -108,7 +108,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let asleep = try row(of: kept.task, in: shell)
             XCTAssertTrue(asleep.rowSummary.status.text.hasPrefix("Next: "), asleep.rowSummary.status.text)
             XCTAssertTrue(asleep.rowSummary.status.text.hasSuffix(" · prescription renewal"), asleep.rowSummary.status.text)
-            XCTAssertTrue(asleep.sleeps)
+            XCTAssertEqual(asleep.characterState, .asleep)
 
             let replaced = try harness.callLeadTool(
                 ResidentTools.wakeMe, ["at": local(at + 86_400), "reason": "check-up"], from: kept.task, agentUUID: kept.agentUUID
@@ -349,7 +349,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotNil(task.wake)
             let row = try row(of: task, in: shell)
             XCTAssertEqual(row.rowSummary.status.text, "Wake Now starts Claude")
-            XCTAssertFalse(row.sleeps)
+            XCTAssertNotEqual(row.characterState, .asleep)
 
             let claude = AgentStandIn()
             defer { claude.remove() }
