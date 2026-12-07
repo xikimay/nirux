@@ -387,12 +387,13 @@ extension SidebarView {
     }
 
     /// A moment plays on the row at `now`, timed as its card draws it: its
-    /// turn's end, its checks passing, its merge.
+    /// turn's end, its checks passing, its merge, its character's change.
     private func playsMoment(_ workspaceID: String, at now: CFTimeInterval) -> Bool {
         typealias Card = SidebarWorkspaceCardRenderer
         let plays = { (start: CFTimeInterval?, duration: CFTimeInterval) in start.map { now - $0 < duration } ?? false }
         return plays(turnEndNotedAt[workspaceID], Card.checkDuration) || plays(readyAt[workspaceID], Card.readyCheckDuration)
             || plays(mergedAt[workspaceID], Card.mergeSweepDuration)
+            || plays(characterChanges[workspaceID]?.at, AgentCharacterView.changeDuration)
     }
 
     /// What `workspace`'s card drawn at `now` and `date` is drawn from, a
