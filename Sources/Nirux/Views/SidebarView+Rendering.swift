@@ -323,7 +323,7 @@ extension SidebarView {
         rowOpensAt.values.contains { now - $0 < Self.birthDuration }
             || folds.contains { now - $0.startedAt < Self.foldMotionDuration }
             || residentMoves.contains { now - $0.startedAt < Self.residentMoveDuration }
-            || agentMoments.values.contains { now - $0.at < $0.duration }
+            || agentMoments.values.contains { now - $0.at < $0.motionDuration }
     }
 
     /// A moment plays on the row at `now`, timed as its card draws it: its

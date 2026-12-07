@@ -200,6 +200,29 @@ final class AgentWakeMotionTests: XCTestCase {
         }
     }
 
+    /// The rows under an agent that woke and changed size follow it longer
+    /// (0.9 s) than its eyes open (0.85 s): no card under it is kept until
+    /// they have, so none is taken back with its spring on.
+    func testACardUnderAWakingAgentIsKeptOnlyOnceItsRowsHaveFollowed() throws {
+        let clock = Clock()
+        let long = "Next: Mon 9:00 AM · quarterly review of the insurance"
+        let task = row("task", index: 1, kept: false)
+        let sidebar = sidebar([row("kept", index: 0, wake: .next, line: long), task], clock: clock)
+        let start = clock.time
+        sidebar.update(profiles: [], workspaces: [row("kept", index: 0, works: true), task])
+        XCTAssertEqual(sidebar.agentMoments["kept"]?.kind, .woke)
+        let follows = { (card: NSView) in card.layer?.animation(forKey: SidebarView.agentResizeKey(of: "kept")) != nil }
+        clock.time = start + 0.87
+        sidebar.rebuildContent()
+        let following = try XCTUnwrap(sidebar.cardHoverViews[1])
+        XCTAssertTrue(follows(following), "its row still follows")
+        clock.time = start + 1
+        sidebar.rebuildContent()
+        let rebuilt = try XCTUnwrap(sidebar.cardHoverViews[1])
+        XCTAssertFalse(rebuilt === following, "drawn again")
+        XCTAssertFalse(follows(rebuilt))
+    }
+
     /// Its time come, its eyes open, then blink once; at work, it turns
     /// green, and its work line comes on, only after the blink.
     func testWakingOpensItsEyesAndBlinksOnce() throws {
