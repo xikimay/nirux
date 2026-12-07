@@ -35,6 +35,23 @@ extension SidebarView {
     /// The pane of glass the Lead's and the agents' lines stand in.
     var glassPane: GlassPaneView? { expandedViews.lazy.compactMap { $0 as? GlassPaneView }.first }
 
+    /// One of the pane's lines grew by `change` at `start`: its bottom edge
+    /// comes from where it was, on the spring the rows under that line follow.
+    func paneFollows(_ change: CGFloat, at start: CFTimeInterval, damping: CGFloat, key: String) {
+        guard animates, abs(change) > 0.5, let glass = glassPane?.glass else { return }
+        for (keyPath, from) in [("bounds.size.height", -change), ("position.y", change / 2)] {
+            let spring = Self.birthSpring(keyPath, from: from, to: 0, at: start, damping: damping)
+            spring.isAdditive = true
+            glass.add(spring, forKey: key + "." + keyPath)
+        }
+    }
+
+    /// The pane comes in with the first agent kept, at `start`.
+    func paneArrives(at start: CFTimeInterval, key: String) {
+        guard animates else { return }
+        glassPane?.glass.add(Self.birthAppearance(at: start), forKey: key)
+    }
+
     /// The characters on show: the lines' and the sleepers', or the rail's.
     var shownCharacters: [AgentCharacterView] {
         isExpanded ? Array(characterViews.values) : showsRail ? iconRail.characters : []
@@ -96,9 +113,7 @@ extension SidebarView {
                 y: frame.maxY - Metrics.sleepersPadding.height - side - CGFloat(position / perRow) * (side + Metrics.sleeperGap.height)
             )
             let place = NSRect(origin: origin, size: NSSize(width: side, height: side))
-            let hover = SidebarBackgroundView(frame: place.insetBy(dx: -3, dy: -3))
-            hover.wantsLayer = true
-            hover.layer?.cornerRadius = hover.frame.height / 2
+            let hover = GlassBandView(frame: place.insetBy(dx: -3, dy: -3), .round)
             addExpandedView(hover)
             cardHoverViews[info.index] = hover
 
@@ -185,7 +200,7 @@ extension SidebarView {
 
 /// The pane of glass under the Lead's and the agents' lines: its fill and
 /// its rim, and the light on its top edge. The glass is a layer of its own:
-/// it follows a line that changes size (`follow`), its top where it is.
+/// it follows a line that changes size (`SidebarView.paneFollows`), its top where it is.
 final class GlassPaneView: NSView {
     let glass = CALayer()
 
@@ -210,15 +225,50 @@ final class GlassPaneView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
 
-    /// One of its lines grew by `change` at `start`: its bottom edge comes
-    /// from where it was, on the spring the rows under that line follow.
-    func follow(_ change: CGFloat, at start: CFTimeInterval, damping: CGFloat, key: String) {
-        guard abs(change) > 0.5 else { return }
-        for (keyPath, from) in [("bounds.size.height", -change), ("position.y", change / 2)] {
-            let spring = SidebarView.birthSpring(keyPath, from: from, to: 0, at: start, damping: damping)
-            spring.isAdditive = true
-            glass.add(spring, forKey: key + "." + keyPath)
+/// A band of the agents' pane: a glass line's tint or the pointer's, a
+/// sleeper's halo. Its colour and its round corners are its own layer's.
+final class GlassBandView: NSView {
+    enum Shape {
+        /// A line of the pane, round at these corners: where it touches the pane's.
+        case line(CACornerMask)
+        /// A sleeper's halo.
+        case round
+    }
+
+    let band = CALayer()
+
+    init(frame: NSRect, _ shape: Shape) {
+        super.init(frame: frame)
+        wantsLayer = true
+        band.frame = bounds
+        switch shape {
+        // No corner to round: no radius, an empty mask rounds them all.
+        case .line(let corners) where !corners.isEmpty:
+            band.cornerRadius = Theme.Radius.pane
+            band.maskedCorners = corners
+        case .line:
+            break
+        case .round:
+            band.cornerRadius = frame.height / 2
+        }
+        layer?.addSublayer(band)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Its colour, changed at once.
+    var fill: CGColor? {
+        get { band.backgroundColor }
+        set {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            band.backgroundColor = newValue
+            CATransaction.commit()
         }
     }
 }

@@ -386,7 +386,7 @@ final class AgentCharacterView: NSView {
         tint.opacity = state.light.tint
         glow.opacity = state.light.glow
         eyes.transform = CATransform3DMakeTranslation(0, state.gazeDrop, 0)
-        if !state.looksAround { look.transform = CATransform3DIdentity }
+        if !moves || !state.looksAround { look.transform = CATransform3DIdentity }
         for layers in eyeLayers {
             layers.eye.transform = CATransform3DMakeScale(1, state.eyeOpening, 1)
             layers.open.opacity = state == .asleep ? 0 : 1

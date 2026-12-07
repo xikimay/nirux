@@ -17,7 +17,7 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private func row(
         _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
-        selected: Bool = false, line: String = "Next: Dec 12 · renewal"
+        selected: Bool = false, paused: Bool = false, line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
@@ -27,7 +27,15 @@ final class AgentWakeMotionTests: XCTestCase {
         )] : works ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
-        )] : []
+        )] : paused ? [{
+            // Its Claude restored and not resumed since the launch.
+            var column = ColumnInfo(
+                index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
+                terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
+            )
+            column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
+            return column
+        }()] : []
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
             focusedColumn: 0, gitBranch: nil, notification: nil, isActive: selected, columns: columns, prInfo: nil,
@@ -393,25 +401,11 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(try character("kept", in: moving).state, .asleep)
     }
 
-    /// A step of the user's, a blocker, a paused Claude or a pull request
-    /// ready to merge or with checks running says itself before the wake,
-    /// its character awake.
+    /// A step of the user's, a blocker or a pull request ready to merge or
+    /// with checks running says itself before the wake, its character awake.
     func testWhatNeedsTheUserComesBeforeItsWake() throws {
         var step = row("kept", index: 0, wake: .next)
         step.planSteps = [SidebarPlanStep(title: "Sign the form", isDone: false, isForUser: true)]
-        var paused = WorkspaceInfo(
-            id: "kept", index: 0, title: "kept", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 1,
-            focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [{
-                var column = ColumnInfo(
-                    index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
-                    terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
-                )
-                column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
-                return column
-            }()], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
-        )
-        paused.isResident = true
-        paused.wake = step.wake
         var blocked = WorkspaceInfo(
             id: "kept", index: 0, title: "kept", profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: 0,
             focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil,
@@ -429,13 +423,29 @@ final class AgentWakeMotionTests: XCTestCase {
         checks.isResident = true
         checks.wake = step.wake
         for (info, line) in [
-            (step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (paused, "Paused · Resume"),
-            (checks, "#812 · checks running"),
+            (step, "Needs you · Sign the form"), (blocked, "Blocked · the bank's answer"), (checks, "#812 · checks running"),
         ] {
             XCTAssertEqual(info.rowSummary.status.text, line)
             XCTAssertNotEqual(info.characterState, .asleep, line)
         }
         XCTAssertEqual(row("kept", index: 0, wake: .next).characterState, .asleep, "its wake said")
+    }
+
+    /// Restored and not resumed since the launch, an agent whose wake is
+    /// still ahead sleeps on: its wake on its one line, a place among the
+    /// sleepers. Its wake come, or kept with none, it says it is paused.
+    func testAnAgentAsleepSleepsThroughARelaunch() throws {
+        let asleep = row("kept", index: 0, wake: .next, paused: true)
+        XCTAssertEqual(asleep.rowSummary.status.text, "Next: Dec 12 · renewal")
+        XCTAssertEqual(asleep.characterState, .asleep)
+        XCTAssertEqual(try height(of: "kept", in: sidebar([asleep], clock: Clock())), SidebarExpandedMetrics.glassLineHeight)
+        let nine = sidebar((0..<9).map { row("a\($0)", index: $0, wake: .next, paused: true) }, clock: Clock())
+        XCTAssertEqual(nine.groupedSleeperIDs.count, 9)
+        for wake: AgentWake.State? in [nil, .waking] {
+            let awake = row("kept", index: 0, wake: wake, paused: true)
+            XCTAssertEqual(awake.rowSummary.status.text, "Paused · Resume")
+            XCTAssertNotEqual(awake.characterState, .asleep)
+        }
     }
 
     /// The answer's press is a kept agent's: another task's button answers

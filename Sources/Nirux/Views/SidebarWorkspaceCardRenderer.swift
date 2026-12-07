@@ -360,21 +360,16 @@ final class SidebarWorkspaceCardRenderer {
     /// A glass line's band, for its tint or the pointer's: its frame out to
     /// the lines beside it (the gap between two is theirs, half each), round
     /// where it touches the pane's corners.
-    static func glassBand(_ frame: NSRect, in place: GlassPlace, color: NSColor? = nil) -> NSView {
+    static func glassBand(_ frame: NSRect, in place: GlassPlace, color: NSColor? = nil) -> GlassBandView {
         let above = place.isFirst ? 0 : Metrics.workspaceGap / 2
         let below = place.isLast ? 0 : Metrics.workspaceGap / 2
-        let band = SidebarBackgroundView(frame: NSRect(
-            x: frame.minX, y: frame.minY - below, width: frame.width, height: frame.height + above + below
-        ))
-        band.wantsLayer = true
-        band.layer?.backgroundColor = color?.cgColor
-        // The layer's y goes up. No corner to round: no radius, an empty mask rounds them all.
+        // The layer's y goes up.
         let corners = CACornerMask(place.isFirst ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [])
             .union(place.isLast ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [])
-        if !corners.isEmpty {
-            band.layer?.cornerRadius = Theme.Radius.pane
-            band.layer?.maskedCorners = corners
-        }
+        let band = GlassBandView(
+            frame: NSRect(x: frame.minX, y: frame.minY - below, width: frame.width, height: frame.height + above + below), .line(corners)
+        )
+        band.fill = color?.cgColor
         return band
     }
 

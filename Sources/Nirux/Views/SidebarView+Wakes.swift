@@ -96,7 +96,7 @@ extension SidebarView {
             guard abs(change) > 0.5 else { continue }
             let under = rows.filter { $0.frame.maxY <= row.minY + 1 }
             // The pane its line stands in keeps its top and follows too.
-            if characterViews[id] != nil { glassPane?.follow(change, at: moment.at, damping: 26, key: Self.agentResizeKey(of: id)) }
+            if characterViews[id] != nil { paneFollows(change, at: moment.at, damping: 26, key: Self.agentResizeKey(of: id)) }
             for view in expandedViews where view.frame.maxY <= row.minY + 1 {
                 // A section's header goes with the first row under it.
                 guard let owner = under.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(view.frame) })

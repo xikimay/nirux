@@ -226,8 +226,8 @@ extension WorkspaceInfo {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
-        // too.
-        if let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
+        // too. A kept agent asleep until a wake still ahead sleeps on.
+        if wake?.state != .next, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
             return SidebarRowSummary(
                 mark: .idle,
                 status: SidebarStatusLine(

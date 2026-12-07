@@ -105,6 +105,12 @@ final class AgentGlassTests: XCTestCase {
             XCTAssertGreaterThan(try XCTUnwrap(sidebar.rowFrame(workspaceID: id)).width, 100, "\(id) keeps its line")
         }
         let last = try XCTUnwrap(sidebar.characterViews["a8"])
+        // Under the pointer its halo shows, round on a layer of its own.
+        let halo = try XCTUnwrap(sidebar.cardHoverViews[8] as? GlassBandView)
+        sidebar.setHoverTarget(.workspaceCard(8))
+        XCTAssertEqual(halo.fill, Theme.Color.fillHover.cgColor)
+        XCTAssertEqual(halo.band.cornerRadius, halo.frame.height / 2)
+        XCTAssertEqual(halo.layer?.cornerRadius, 0)
         // What the pointer finds over a sleeper names it and its wake.
         let found = try XCTUnwrap(sidebar.hitTest(NSPoint(x: frame(last, in: sidebar).midX, y: frame(last, in: sidebar).midY)))
         XCTAssertEqual(found.toolTip, "a8\nNext: Dec 12 · renewal")
@@ -128,6 +134,19 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "a2")).height, SidebarExpandedMetrics.glassLineHeight)
     }
 
+    /// The pane's own motion asks whether the interface may move.
+    func testThePaneMovesOnlyWhileTheInterfaceMay() throws {
+        let sidebar = sidebar([row("a", index: 0, kept: .drop)])
+        func moved() throws -> Set<String> {
+            sidebar.paneFollows(20, at: 0, damping: 26, key: "grow")
+            sidebar.paneArrives(at: 0, key: "arrive")
+            return Set(try XCTUnwrap(sidebar.glassPane).glass.animationKeys() ?? [])
+        }
+        XCTAssertEqual(try moved(), ["grow.bounds.size.height", "grow.position.y", "arrive"])
+        sidebar.animates = false
+        XCTAssertEqual(try moved(), [])
+    }
+
     /// A line kept from the last build, its own content the same, is drawn
     /// again when its place in the pane changes: its band rounds with the
     /// pane's corners.
@@ -137,8 +156,9 @@ final class AgentGlassTests: XCTestCase {
         sidebar.animates = false
         sidebar.rebuildContent()
         func roundsBottom(_ index: Int) throws -> Bool {
-            let band = try XCTUnwrap(sidebar.cardHoverViews[index]?.layer)
-            return band.cornerRadius > 0 && band.maskedCorners.isSuperset(of: [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+            let view = try XCTUnwrap(sidebar.cardHoverViews[index] as? GlassBandView)
+            XCTAssertEqual(view.layer?.cornerRadius, 0, "its band's corners, not its backing layer's")
+            return view.band.cornerRadius > 0 && view.band.maskedCorners.isSuperset(of: [.layerMinXMinYCorner, .layerMaxXMinYCorner])
         }
         XCTAssertFalse(try roundsBottom(1))
         XCTAssertTrue(try roundsBottom(2))
@@ -191,7 +211,12 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(asleep.state, .working)
         XCTAssertNotNil(asleep.body.animation(forKey: AgentCharacterView.gestureKey), "it stretches")
 
+        // Awake, the star looks at the pointer; straight ahead once nothing may move.
+        let star = try XCTUnwrap(rail.itemViews["lead"]?.characterView)
+        sidebar.turnCharacters(to: star.convert(NSPoint(x: star.bounds.maxX + 200, y: star.bounds.midY), to: nil))
+        XCTAssertFalse(CATransform3DIsIdentity(star.look.transform))
         sidebar.animates = false
+        XCTAssertTrue(CATransform3DIsIdentity(star.look.transform), "straight ahead")
         XCTAssertNil(asleep.body.animationKeys())
         sidebar.update(profiles: [], workspaces: space(rows))
         XCTAssertEqual(asleep.state, .asleep)
@@ -300,12 +325,21 @@ final class GlassFigureTests: XCTestCase {
         }
     }
 
-    /// The character ⌘P shows beside Promote to Agent… and Demote to Task.
+    /// The character ⌘P shows beside Promote to Agent… and Demote to Task:
+    /// its light inside and, on its top edge, its rim's white, cut to its
+    /// shape.
     func testAFigureDrawsItsImage() throws {
         let image = GlassFigure.agent(AgentCharacter(shape: .round, light: .coral)).image(side: 16)
         XCTAssertEqual(image.size, NSSize(width: 16, height: 16))
         let drawn = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
-        XCTAssertGreaterThan(try XCTUnwrap(drawn.colorAt(x: drawn.pixelsWide / 2, y: drawn.pixelsHigh / 2)).alphaComponent, 0.3)
+        let middle = drawn.pixelsWide / 2
+        // The bitmap's rows go down; the round one starts a point and a half under its top.
+        let rim = try XCTUnwrap(drawn.colorAt(x: middle, y: 3)), inside = try XCTUnwrap(drawn.colorAt(x: middle, y: 6))
+        XCTAssertGreaterThan(rim.alphaComponent, 0.6)
+        XCTAssertGreaterThan(rim.greenComponent, 0.85, "its rim: white")
+        XCTAssertGreaterThan(inside.alphaComponent, 0.3)
+        XCTAssertLessThan(inside.greenComponent, 0.75, "its light: coral")
+        XCTAssertEqual(drawn.colorAt(x: middle, y: 2)?.alphaComponent, 0, "nothing just over its edge")
         XCTAssertEqual(drawn.colorAt(x: 0, y: 0)?.alphaComponent, 0, "round: nothing in its corner")
     }
 }

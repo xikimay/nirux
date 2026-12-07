@@ -27,11 +27,4 @@ struct AgentCharacterTests {
         let names = (0...AgentCharacter.Shape.allCases.count * AgentCharacter.Light.allCases.count).map { "Agent \($0)" }
         #expect(Set(kept(names)).count == names.count - 1)
     }
-
-    @Test func aShapeThisBuildCannotDrawIsNotRead() throws {
-        let later = Data(#"{"shape": "comet", "light": "coral"}"#.utf8)
-        #expect((try? JSONDecoder().decode(AgentCharacter.self, from: later)) == nil)
-        let kept = AgentCharacter(shape: .drop, light: .mint)
-        #expect(try JSONDecoder().decode(AgentCharacter.self, from: JSONEncoder().encode(kept)) == kept)
-    }
 }

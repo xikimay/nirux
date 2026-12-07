@@ -132,9 +132,9 @@ extension SidebarView {
             // The agents' pane takes its new size with them, or comes in.
             if let pane = glassPane {
                 if let was = move.paneHeight {
-                    pane.follow(pane.frame.height - was, at: move.startedAt, damping: Self.residentDamping, key: Self.residentMoveKey)
+                    paneFollows(pane.frame.height - was, at: move.startedAt, damping: Self.residentDamping, key: Self.residentMoveKey)
                 } else {
-                    pane.glass.add(Self.birthAppearance(at: move.startedAt), forKey: Self.residentMoveKey)
+                    paneArrives(at: move.startedAt, key: Self.residentMoveKey)
                 }
             }
             addResidentLift(under: mover, from: newTop - oldTop, at: move.startedAt)

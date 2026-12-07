@@ -260,6 +260,12 @@ final class PersistedStateCodingTests: XCTestCase {
         let read = try JSONDecoder().decode(PersistedWorkspace.self, from: JSONEncoder().encode(kept))
         XCTAssertTrue(read.isResident)
         XCTAssertEqual(read.character, character)
+        // A shape only a later build draws: the task is read all the same, its character drawn again at launch.
+        var later = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any])
+        later["character"] = ["shape": "comet", "light": "mint"]
+        let unknown = try JSONDecoder().decode(PersistedWorkspace.self, from: JSONSerialization.data(withJSONObject: later))
+        XCTAssertTrue(unknown.isResident)
+        XCTAssertNil(unknown.character)
         let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
         XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("isResident"))
         XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("character"))
