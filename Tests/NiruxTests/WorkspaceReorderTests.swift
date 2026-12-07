@@ -153,6 +153,25 @@ final class WorkspaceReorderTests: XCTestCase {
         XCTAssertEqual(store.activeWorkspaceIndex, 0)
     }
 
+    /// The active workspace stays the one found at its index wherever the
+    /// list changes: a sub-task placed under its parent, before it; a
+    /// removal; a move.
+    @MainActor
+    func testTheActiveWorkspaceStaysActiveAsTheListChanges() {
+        let store = makeStore(titles: ["a", "b", "c"])
+        store.selectWorkspace(id: "c")
+        let isActive = { (id: String) in
+            store.activeWorkspace?.id == id && store.activeWorkspaceIndex == store.workspaces.firstIndex { $0.id == id }
+        }
+        store.appendWorkspace(WorkspaceState(id: "a1", title: "a1", cwd: "/tmp/a1", parentWorkspaceID: "a"), activate: false)
+        XCTAssertEqual(store.workspaces.map(\.id), ["a", "a1", "b", "c"])
+        XCTAssertTrue(isActive("c"))
+        store.removeWorkspace(store.workspaces[0])
+        XCTAssertTrue(isActive("c"))
+        XCTAssertTrue(store.moveWorkspace(at: 2, toPosition: 0))
+        XCTAssertTrue(isActive("c"))
+    }
+
     // MARK: - SidebarDragMath
 
     func testInsertionSlotMapsCursorToGaps() {

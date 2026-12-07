@@ -340,6 +340,29 @@ final class ColumnHeaderViewTests: XCTestCase {
         XCTAssertEqual(column.titleText, "claude (not resumed) · /tmp")
     }
 
+    /// The header lays out its contents again only when its size or its
+    /// content changed, not at each layout of its column.
+    func testTheHeaderIsLaidOutOnlyWhenItChanges() throws {
+        let launch = DeferredAgentLaunch(launch: .claude(resume: .session("s1"), mode: .default), title: "Fix login", lastStatus: nil)
+        let column = ColumnState(cwd: "/tmp", deferredAgent: launch)
+        column.layoutWithHeader(width: 600, height: 400)
+        let header = try XCTUnwrap(column.header)
+        let menu = header.menuButton.frame
+        XCTAssertFalse(menu.isEmpty)
+
+        header.menuButton.frame = .zero
+        column.layoutWithHeader(width: 600, height: 400)
+        XCTAssertEqual(header.menuButton.frame, .zero, "nothing changed")
+
+        header.title = "Fix the login form"
+        column.layoutWithHeader(width: 600, height: 400)
+        XCTAssertEqual(header.menuButton.frame, menu, "its content")
+
+        header.menuButton.frame = .zero
+        column.layoutWithHeader(width: 500, height: 400)
+        XCTAssertFalse(header.menuButton.frame.isEmpty, "its size")
+    }
+
     /// A terminal's folder is its title's tooltip, not on the bar; it holds
     /// while the title changes, and a title cut short comes first in it.
     func testATerminalsFolderIsInItsTitlesToolTip() throws {
