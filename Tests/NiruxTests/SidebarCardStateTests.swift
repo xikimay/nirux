@@ -186,7 +186,7 @@ final class SidebarCardStateTests: XCTestCase {
         let row = workspace([column()], isInactive: true)
         let result = SidebarWorkspaceCardRenderer(workspace: row, sidebarWidth: 260, yOffset: 500).render()
         XCTAssertEqual(500 - result.bottomY, SidebarExpandedMetrics.compactRowHeight)
-        XCTAssertEqual(SidebarExpandedMetrics.workspaceHeight(for: row, sidebarWidth: 260), SidebarExpandedMetrics.compactRowHeight)
+        XCTAssertEqual(SidebarExpandedMetrics.workspaceHeight(for: row, sidebarWidth: 260, now: Date()), SidebarExpandedMetrics.compactRowHeight)
         XCTAssertTrue(result.views.contains { ($0 as? NSTextField)?.stringValue == "checkout" })
         XCTAssertTrue(result.hitAreas.contains { if case .workspaceMenu(1) = $0.region { return true }; return false })
         XCTAssertTrue(result.hitAreas.contains { if case .workspace(1) = $0.region { return true }; return false })
@@ -205,7 +205,7 @@ final class SidebarCardStateTests: XCTestCase {
         ], "the status line says the error: Clean up keeps a line, the blocker waits behind it")
         let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 900).render()
         XCTAssertEqual(
-            900 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260), accuracy: 0.5,
+            900 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5,
             "layout matches the metrics the scroll view is sized with"
         )
         XCTAssertEqual(result.approvalButtons.count, 1, "Resume")
@@ -239,7 +239,7 @@ final class SidebarCardStateTests: XCTestCase {
         XCTAssertFalse(icon.frame.intersects(resume.frame), "the icon focuses the column, as the row did")
         XCTAssertEqual(
             500 - result.bottomY,
-            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(0), column(2)], isActive: true), sidebarWidth: 260)
+            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(0), column(2)], isActive: true), sidebarWidth: 260, now: Date())
         )
     }
 
@@ -258,8 +258,8 @@ final class SidebarCardStateTests: XCTestCase {
     func testChipsWrapInsteadOfOverflowing() {
         let one = workspace([column(0)], isActive: true)
         let many = workspace((0..<9).map { column($0, status: .working) }, isActive: true)
-        let oneHeight = SidebarExpandedMetrics.workspaceHeight(for: one, sidebarWidth: 260)
-        let manyLayout = SidebarCardLayout(workspace: many, sidebarWidth: 260)
+        let oneHeight = SidebarExpandedMetrics.workspaceHeight(for: one, sidebarWidth: 260, now: Date())
+        let manyLayout = SidebarCardLayout(workspace: many, sidebarWidth: 260, now: Date())
         XCTAssertGreaterThan(manyLayout.chipRows.count, 1)
         XCTAssertEqual(
             manyLayout.height - oneHeight,
@@ -334,7 +334,7 @@ final class SidebarCardStateTests: XCTestCase {
         for link in links {
             XCTAssertFalse(chips.contains { $0.frame.intersects(link.frame) }, "\(link.frame)")
         }
-        XCTAssertEqual(500 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260))
+        XCTAssertEqual(500 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()))
     }
 
     /// The folded archived list still shows an agent that waits on the

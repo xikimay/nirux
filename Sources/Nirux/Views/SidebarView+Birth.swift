@@ -64,7 +64,8 @@ extension SidebarView {
             }
             return
         }
-        guard !rowOpensAt.isEmpty else { return }
+        // A birth noted stays until the next one: once it has played, no row is mapped.
+        guard rowOpensAt.values.contains(where: { now - $0 < Self.birthDuration }) else { return }
         // In the list's own coordinates, as the views' frames are.
         let rows: [(info: WorkspaceInfo, frame: NSRect)] = hitAreas.compactMap { area in
             guard case .workspace(let index) = area.region, let info = lastInfos.first(where: { $0.index == index })

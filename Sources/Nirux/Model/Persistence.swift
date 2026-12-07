@@ -737,6 +737,8 @@ struct PersistedWorkspace: Codable {
     var isResident: Bool
     /// See `WorkspaceState.wake`. A resident's only.
     var wake: AgentWake?
+    /// See `WorkspaceState.wokeAt`. Written only when it holds some.
+    var wokeAt: [TimeInterval]?
     /// See `WorkspaceState.isLead`. Written only when true: a build before
     /// the Lead restores it as a plain workspace.
     var isLead: Bool
@@ -790,6 +792,7 @@ struct PersistedWorkspace: Codable {
         isImported: Bool = false,
         isResident: Bool = false,
         wake: AgentWake? = nil,
+        wokeAt: [TimeInterval]? = nil,
         isLead: Bool = false,
         leadAgentUUID: String? = nil,
         reportsToLead: Bool = false,
@@ -828,6 +831,7 @@ struct PersistedWorkspace: Codable {
         self.isImported = isImported
         self.isResident = isResident
         self.wake = wake
+        self.wokeAt = wokeAt
         self.isLead = isLead
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
@@ -843,7 +847,7 @@ struct PersistedWorkspace: Codable {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
         case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
-        case isResident, wake
+        case isResident, wake, wokeAt
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
@@ -884,6 +888,7 @@ struct PersistedWorkspace: Codable {
         isImported = (try? container.decodeIfPresent(Bool.self, forKey: .isImported)) ?? false
         isResident = (try? container.decodeIfPresent(Bool.self, forKey: .isResident)) ?? false
         wake = (try? container.decodeIfPresent(AgentWake.self, forKey: .wake)) ?? nil
+        wokeAt = (try? container.decodeIfPresent([TimeInterval].self, forKey: .wokeAt)) ?? nil
         isLead = (try? container.decodeIfPresent(Bool.self, forKey: .isLead)) ?? false
         leadAgentUUID = (try? container.decodeIfPresent(String.self, forKey: .leadAgentUUID)) ?? nil
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
@@ -931,6 +936,7 @@ struct PersistedWorkspace: Codable {
         if isImported { try container.encode(true, forKey: .isImported) }
         if isResident { try container.encode(true, forKey: .isResident) }
         try container.encodeIfPresent(wake, forKey: .wake)
+        try container.encodeIfPresent(wokeAt, forKey: .wokeAt)
         if isLead { try container.encode(true, forKey: .isLead) }
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }

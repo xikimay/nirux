@@ -41,7 +41,7 @@ final class BoardStagesReadingsShellTests: XCTestCase {
             ).tasks.keys.first)
             XCTAssertNotEqual(built, task.id)
             var info = shell.sidebarWorkspaceInfo(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columns: [],
-                                                  isActive: false, parentTitle: nil)
+                                                  isActive: false, parentTitle: nil, snapshot: ProcessSnapshot())
             info = WorkspaceInfo(
                 id: info.id, index: info.index, title: info.title, profileID: info.profileID, isInactive: false, columnCount: 0,
                 focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false, columns: [], prInfo: nil, diffStats: nil,
@@ -139,7 +139,7 @@ final class BoardStagesReadingsShellTests: XCTestCase {
             shell.applyAgentHookEvents([event(.stop, nil, turn), event(.sessionEnd, nil, turn + 60), event(.sessionStart, "resume", turn + 3600)])
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
             @MainActor func readers() -> (row: SidebarRowSummary.Trailing?, board: TimeInterval?, panel: String) {
-                let info = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: false, parentTitle: nil)
+                let info = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: false, parentTitle: nil, snapshot: ProcessSnapshot())
                 let board = shell.boardReadings(
                     ofSpace: task.profileID, sidebarInfos: [info], foregroundProcesses: [:], approvalHolds: [:], missionQuestions: [:],
                     snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970

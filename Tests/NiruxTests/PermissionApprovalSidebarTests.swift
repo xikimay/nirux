@@ -268,8 +268,8 @@ final class PermissionApprovalSidebarTests: XCTestCase {
 
     func testCardGrowsByTheApprovalBlock() throws {
         let block = try XCTUnwrap(approval(String(repeating: "x", count: 40)))
-        let plain = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(nil)]), sidebarWidth: 260)
-        let held = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(block)]), sidebarWidth: 260)
+        let plain = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(nil)]), sidebarWidth: 260, now: Date())
+        let held = SidebarExpandedMetrics.workspaceHeight(for: workspace([column(block)]), sidebarWidth: 260, now: Date())
         XCTAssertEqual(
             held - plain,
             SidebarExpandedMetrics.actionBlockHeight([.approval(columnIndex: 1, agent: "claude", block)], width: 224, textWidth: 208)
@@ -339,7 +339,7 @@ final class PermissionApprovalSidebarTests: XCTestCase {
         XCTAssertLessThan(allowHit, workspaceHit)
         XCTAssertEqual(
             800 - result.bottomY,
-            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(approval(text))]), sidebarWidth: 260),
+            SidebarExpandedMetrics.workspaceHeight(for: workspace([column(approval(text))]), sidebarWidth: 260, now: Date()),
             accuracy: 0.5,
             "layout matches the metrics the scroll view is sized with"
         )

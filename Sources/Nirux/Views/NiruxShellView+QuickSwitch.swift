@@ -120,7 +120,7 @@ extension NiruxShellView {
                 approvalHold: nil, missionQuestion: nil, showsDialog: false, snapshot: snapshot, now: now
             )
         }
-        return sidebarWorkspaceInfo(at: index, columns: columns, isActive: isActive, parentTitle: nil).stateIcon
+        return sidebarWorkspaceInfo(at: index, columns: columns, isActive: isActive, parentTitle: nil, snapshot: snapshot).stateIcon
     }
 
     static let otherSpacesPaletteSectionTitle = "Other Spaces"
