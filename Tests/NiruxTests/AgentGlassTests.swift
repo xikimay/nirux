@@ -128,6 +128,29 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(sidebar.rowFrame(workspaceID: "a2")).height, SidebarExpandedMetrics.glassLineHeight)
     }
 
+    /// A line kept from the last build, its own content the same, is drawn
+    /// again when its place in the pane changes: its band rounds with the
+    /// pane's corners.
+    func testALineIsDrawnAgainWhenItsPlaceInThePaneChanges() throws {
+        let lead = row("lead", index: 0, lead: true)
+        let sidebar = sidebar([lead, row("a", index: 1, kept: .drop), row("b", index: 2, kept: .egg)])
+        sidebar.animates = false
+        sidebar.rebuildContent()
+        func roundsBottom(_ index: Int) throws -> Bool {
+            let band = try XCTUnwrap(sidebar.cardHoverViews[index]?.layer)
+            return band.cornerRadius > 0 && band.maskedCorners.isSuperset(of: [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        }
+        XCTAssertFalse(try roundsBottom(1))
+        XCTAssertTrue(try roundsBottom(2))
+        let star = try XCTUnwrap(sidebar.characterViews["lead"])
+        sidebar.update(profiles: [], workspaces: space([lead, row("a", index: 1, kept: .drop), row("b", index: 2)]))
+        XCTAssertTrue(try roundsBottom(1), "the pane's last line now")
+        XCTAssertTrue(sidebar.characterViews["lead"] === star, "the Lead's line, the same, is kept")
+        let order = sidebar.contentDocumentView.subviews
+        let pane = try XCTUnwrap(sidebar.glassPane)
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: pane)), try XCTUnwrap(order.firstIndex(of: star)), "the pane under its lines")
+    }
+
     /// An agent that falls asleep and joins the shared line has no row
     /// left: nothing under it springs by a row's change.
     func testAnAgentJoiningTheSleepersMovesNoRow() throws {

@@ -181,7 +181,7 @@ enum SidebarExpandedMetrics {
         switch action {
         case .approval(_, _, let approval): return approvalBlockHeight(for: approval)
         case .resume(_, _, _, _, let resume): return resumeBlockHeight(for: resume)
-        case .interrupt, .cloud: return buttonHeight
+        case .interrupt, .cloud, .wakeCap: return buttonHeight
         case .contextOffer, .budget: return actionLineHeight + buttonHeight
         case .turnQuestion(_, let question): return turnQuestionBlockHeight(for: question, width: width)
         case .missionRecommendation(_, let question): return SidebarMissionRecommendationBlockRenderer.height(of: question, width: width)
@@ -216,14 +216,14 @@ enum SidebarExpandedMetrics {
     }
 
     @MainActor
-    static func groupHeight(for infos: [WorkspaceInfo], sidebarWidth: CGFloat) -> CGFloat {
+    static func groupHeight(for infos: [WorkspaceInfo], sidebarWidth: CGFloat, now: Date) -> CGFloat {
         infos.reduce(CGFloat(0)) { total, info in
-            total + workspaceHeight(for: info, sidebarWidth: sidebarWidth) + workspaceGap
+            total + workspaceHeight(for: info, sidebarWidth: sidebarWidth, now: now) + workspaceGap
         }
     }
 
     @MainActor
-    static func workspaceHeight(for workspace: WorkspaceInfo, sidebarWidth: CGFloat) -> CGFloat {
-        SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth).height
+    static func workspaceHeight(for workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) -> CGFloat {
+        SidebarCardLayout(workspace: workspace, sidebarWidth: sidebarWidth, now: now).height
     }
 }

@@ -181,19 +181,19 @@ struct SidebarCardLayout {
     let planStepLines: Int
     let height: CGFloat
 
-    init(workspace: WorkspaceInfo, sidebarWidth: CGFloat) {
+    init(workspace: WorkspaceInfo, sidebarWidth: CGFloat, now: Date) {
         self.workspace = workspace
         self.sidebarWidth = sidebarWidth
         isPlanLine = workspace.showsPlanLine
         isCompact = workspace.showsCompactRow || isPlanLine
         state = workspace.cardState
         let includesNextStep = isCompact || workspace.isLead
-        var summary = workspace.rowSummary(includesNextStep: includesNextStep)
+        var summary = workspace.rowSummary(includesNextStep: includesNextStep, now: now)
         // The selected row lists its steps: its line says what it said before them.
         if workspace.isActive, summary.isPlanStep, summary.mark == .idle {
             var plain = workspace
             plain.planSteps = []
-            summary = plain.rowSummary(includesNextStep: includesNextStep)
+            summary = plain.rowSummary(includesNextStep: includesNextStep, now: now)
         }
         self.summary = summary
         figure = isCompact ? nil : workspace.figure

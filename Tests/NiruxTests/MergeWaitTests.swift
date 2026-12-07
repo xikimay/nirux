@@ -175,7 +175,7 @@ final class MergeWaitTests: XCTestCase {
         info.heldMessages = held
         XCTAssertEqual(info.cardActions, [.heldMessages(held)])
         XCTAssertEqual(
-            SidebarCardLayout(workspace: info, sidebarWidth: 260).cardX,
+            SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).cardX,
             SidebarExpandedMetrics.workspaceInsetX + SidebarExpandedMetrics.nestIndent
         )
     }

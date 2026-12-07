@@ -44,8 +44,9 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
 - Past the space's task budget, no wake goes. The row reads `Wake held · over budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
+- A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Wake held · 30 wakes today` and its card offers **Continue**, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
-- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time or budget; at your shell, it starts Claude there.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there.
 - What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 

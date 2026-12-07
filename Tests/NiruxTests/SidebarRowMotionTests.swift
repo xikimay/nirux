@@ -15,13 +15,13 @@ final class SidebarRowMotionTests: XCTestCase {
 
     private func row(
         _ columns: [ColumnInfo], id: String = "ws", index: Int = 0, isLead: Bool = false, archived: Bool = false,
-        pullRequest: PRInfo? = nil
+        pullRequest: PRInfo? = nil, isActive: Bool = false, lastActivityAt: TimeInterval? = nil
     ) -> WorkspaceInfo {
         WorkspaceInfo(
             id: id, index: index, title: "checkout", profileID: WorkspaceProfile.defaultID, isInactive: archived,
-            columnCount: columns.count, focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: false,
+            columnCount: columns.count, focusedColumn: 0, gitBranch: "feat/checkout", notification: nil, isActive: isActive,
             columns: columns, prInfo: pullRequest, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
-            phase: archived ? .parked : .active, lastSummary: nil, lastActivityAt: nil, isLead: isLead
+            phase: archived ? .parked : .active, lastSummary: nil, lastActivityAt: lastActivityAt, isLead: isLead
         )
     }
 
@@ -48,11 +48,13 @@ final class SidebarRowMotionTests: XCTestCase {
     /// A clock the test moves by hand.
     private final class Clock {
         var time: CFTimeInterval = 5_000
+        var date = Date(timeIntervalSince1970: 1_795_262_400)
     }
 
     private func sidebar(_ rows: [WorkspaceInfo], clock: Clock = Clock()) -> SidebarView {
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 660))
         sidebar.clock = { clock.time }
+        sidebar.wallClock = { clock.date }
         sidebar.isExpanded = true
         sidebar.update(profiles: [], workspaces: rows)
         return sidebar
@@ -327,5 +329,314 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertEqual(lines(in: sidebar.expandedViews).count, 0)
         sidebar.animates = true
         XCTAssertEqual(lines(in: sidebar.expandedViews).count, 1)
+    }
+
+    // MARK: - Cards taken back
+
+    /// What views show, in their order: kind, place, text, tooltip, what
+    /// VoiceOver says, tint (clear or none alike).
+    private func drawn(_ views: [NSView]) -> [String] {
+        views.map { view in
+            [
+                "\(type(of: view))", "\(view.frame)", (view as? NSTextField)?.attributedStringValue.string ?? "",
+                view.toolTip ?? "", view.accessibilityLabel() ?? "",
+                view.layer?.backgroundColor.flatMap { $0.alpha > 0 ? "\($0.components ?? [])" : nil } ?? "clear", "\(view.isHidden)"
+            ].joined(separator: " | ")
+        }
+    }
+
+    /// The list's views and where it takes a click.
+    private func drawn(_ sidebar: SidebarView) -> [String] {
+        drawn(sidebar.contentDocumentView.subviews)
+            + sidebar.hitAreas.map { "\($0.frame) \($0.region)".replacingOccurrences(of: "0x[0-9a-f]+", with: "", options: .regularExpression) }
+    }
+
+    /// A rebuild takes back each card whose row, clock, width and motion
+    /// read the same: moved where the list puts it now, in the views' order
+    /// a build from nothing has (VoiceOver reads it), its line of light
+    /// running on, drawn as that build draws it.
+    func testARebuildTakesBackTheCardsThatStayTheSame() throws {
+        let clock = Clock()
+        let rows = [row([column(.working)], id: "a"), row([column()], id: "b", index: 1), row([column()], id: "c", index: 2)]
+        let sidebar = sidebar(rows, clock: clock)
+        let cards = try (0..<3).map { try XCTUnwrap(sidebar.cardHoverViews[$0]) }
+        let lowestTop = cards[2].frame.maxY
+        let line = try XCTUnwrap(lines(in: sidebar.expandedViews).first)
+
+        let selected = [rows[0], row([column()], id: "b", index: 1, isActive: true), rows[2]]
+        clock.time += 1
+        sidebar.update(profiles: [], workspaces: selected)
+        XCTAssertTrue(sidebar.cardHoverViews[0] === cards[0])
+        XCTAssertFalse(sidebar.cardHoverViews[1] === cards[1], "its row changed")
+        XCTAssertTrue(sidebar.cardHoverViews[2] === cards[2])
+        XCTAssertLessThan(cards[2].frame.maxY, lowestTop, "under a taller row")
+        XCTAssertTrue(lines(in: sidebar.expandedViews).first === line)
+        XCTAssertNotNil(line.layer?.sublayers?.first?.animation(forKey: SidebarWorkspaceCardRenderer.workingLineKey))
+        XCTAssertEqual(drawn(sidebar), drawn(self.sidebar(selected, clock: clock)))
+    }
+
+    /// A card is drawn again once anything it draws changes: the clock, its
+    /// question's wait above all ("Asking Lead · 3m"), its age; the list's
+    /// width; whether rows move. None is kept while a task's row opens, and
+    /// each is again once it has opened, its birth still noted.
+    func testACardIsDrawnAgainWhenWhatItShowsChanges() throws {
+        let clock = Clock()
+        var child = column(.working)
+        child.missionQuestion = SidebarMissionQuestion(
+            questionID: "q", parentTitle: "Lead", text: "Keep the old format?", handOff: nil,
+            askedAt: clock.date.timeIntervalSince1970 - 150
+        )
+        let rows = [row([child], id: "a"), row([column()], id: "b", index: 1, lastActivityAt: clock.date.timeIntervalSince1970 - 10)]
+        let sidebar = sidebar(rows, clock: clock)
+        func says(_ text: String) -> Bool { sidebar.expandedViews.contains { ($0 as? NSTextField)?.stringValue == text } }
+        func cards() throws -> [NSView] { try (0..<2).map { try XCTUnwrap(sidebar.cardHoverViews[$0]) } }
+        XCTAssertTrue(says("Asking Lead · 2m"))
+        var before = try cards()
+
+        clock.date += 20
+        sidebar.rebuildContent()
+        XCTAssertTrue(try cards().elementsEqual(before, by: ===), "the same minute")
+        clock.date += 20
+        sidebar.rebuildContent()
+        XCTAssertTrue(says("Asking Lead · 3m"))
+        XCTAssertFalse(try cards()[0] === before[0], "its wait")
+        XCTAssertTrue(try cards()[1] === before[1])
+        XCTAssertEqual(drawn(sidebar), drawn(self.sidebar(rows, clock: clock)))
+        before = try cards()
+        clock.date += 20
+        sidebar.rebuildContent()
+        XCTAssertTrue(try cards()[0] === before[0])
+        XCTAssertFalse(try cards()[1] === before[1], "its age")
+        XCTAssertEqual(drawn(sidebar), drawn(self.sidebar(rows, clock: clock)))
+
+        before = try cards()
+        sidebar.setFrameSize(NSSize(width: 300, height: 660))
+        sidebar.rebuildContent()
+        XCTAssertFalse(try zip(cards(), before).contains { $0 === $1 }, "another width")
+
+        before = try cards()
+        sidebar.noteBirth(workspaceID: "b")
+        XCTAssertFalse(try zip(cards(), before).contains { $0 === $1 }, "rows move")
+        let moving = try cards()
+        clock.time += 1
+        sidebar.rebuildContent()
+        XCTAssertFalse(try zip(cards(), moving).contains { $0 === $1 }, "none kept while they move")
+        clock.time += SidebarView.birthDuration
+        sidebar.rebuildContent()
+        let opened = try cards()
+        sidebar.rebuildContent()
+        XCTAssertNotNil(sidebar.rowOpensAt["b"])
+        XCTAssertTrue(try cards().elementsEqual(opened, by: ===), "kept once the row has opened")
+    }
+
+    /// A card is drawn again while its turn's end plays, and taken back once
+    /// it is over, though the turn's end stays noted until the next one.
+    func testACardIsTakenBackOnceItsTurnsEndIsOver() throws {
+        let clock = Clock()
+        let sidebar = sidebar([row([finished]), row([column()], id: "other", index: 1)], clock: clock)
+        sidebar.noteTurnEnded(workspaceIDs: ["ws"])
+        let playing = try XCTUnwrap(sidebar.cardHoverViews[0])
+        let other = try XCTUnwrap(sidebar.cardHoverViews[1])
+        clock.time += 1
+        sidebar.rebuildContent()
+        XCTAssertEqual(checks(in: sidebar.expandedViews).count, 1)
+        XCTAssertFalse(sidebar.cardHoverViews[0] === playing, "its check plays on")
+        XCTAssertTrue(sidebar.cardHoverViews[1] === other)
+        clock.time += SidebarWorkspaceCardRenderer.checkDuration
+        sidebar.rebuildContent()
+        XCTAssertEqual(checks(in: sidebar.expandedViews).count, 0)
+        let over = try XCTUnwrap(sidebar.cardHoverViews[0])
+        sidebar.rebuildContent()
+        XCTAssertNotNil(sidebar.turnEndNotedAt["ws"])
+        XCTAssertTrue(sidebar.cardHoverViews[0] === over, "kept once its check is over")
+    }
+
+    /// A card taken back comes in unlit, as one drawn again: no row lit, no
+    /// link underlined. The pointer lights its row after the build, and its
+    /// link once it moves.
+    func testATakenBackCardComesInUnlit() throws {
+        var asking = column()
+        asking.missionQuestion = SidebarMissionQuestion(
+            questionID: "q", parentTitle: "Lead", text: "Keep the old format?", handOff: nil,
+            askedAt: Clock().date.timeIntervalSince1970 - 150
+        )
+        let rows = [row([asking], id: "a"), row([column()], id: "b", index: 1)]
+        let sidebar = sidebar(rows)
+        let card = try XCTUnwrap(sidebar.cardHoverViews[0])
+        let link = try XCTUnwrap(sidebar.hitAreas.lazy.compactMap { area -> (frame: NSRect, label: NSTextField)? in
+            guard case .link(_, let label) = area.region else { return nil }
+            return (area.frame, label)
+        }.first)
+        func pointAtLink() throws {
+            sidebar.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(
+                with: .mouseMoved, location: sidebar.contentDocumentView.convert(NSPoint(x: link.frame.midX, y: link.frame.midY), to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            )))
+        }
+        func underlined() -> Bool {
+            let text = link.label.attributedStringValue
+            var found = false
+            text.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: text.length)) { style, _, _ in
+                if style != nil { found = true }
+            }
+            return found
+        }
+        try pointAtLink()
+        XCTAssertTrue(underlined())
+        sidebar.setHoverTarget(.menuBadge(0))
+        XCTAssertEqual(sidebar.menuBadgeViews[0]?.isHovered, true)
+        sidebar.rebuildContent()
+        XCTAssertTrue(sidebar.cardHoverViews[0] === card)
+        XCTAssertNil(sidebar.hoveredTarget)
+        XCTAssertEqual(sidebar.menuBadgeViews[0]?.isHovered, false)
+        XCTAssertEqual(sidebar.menuBadgeViews[0]?.isCardHovered, false)
+        XCTAssertFalse(underlined(), "its link too")
+        XCTAssertEqual(drawn(sidebar), drawn(self.sidebar(rows)))
+        try pointAtLink()
+        XCTAssertTrue(underlined(), "once the pointer moves")
+    }
+
+    /// At another width no card is taken back: the last build's cards are
+    /// gone before the next one builds, not built beside.
+    func testAWidthChangeDropsTheCardsBeforeItBuilds() throws {
+        let clock = Clock()
+        let sidebar = sidebar((0..<4).map { row([column()], id: "r\($0)", index: $0) }, clock: clock)
+        let before = sidebar.contentDocumentView.subviews.count
+        // The build reads the wall clock for each card: how many views the list holds then.
+        var held: [Int] = []
+        sidebar.wallClock = { [weak sidebar] in
+            held.append(sidebar?.contentDocumentView.subviews.count ?? 0)
+            return clock.date
+        }
+        sidebar.setFrameSize(NSSize(width: 300, height: sidebar.frame.height))
+        sidebar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(sidebar.lastLayoutSize?.width, 300)
+        let after = sidebar.contentDocumentView.subviews.count
+        XCTAssertLessThanOrEqual(try XCTUnwrap(held.max()), max(before, after))
+    }
+
+    /// Cards taken back in another order, their features swapped in the
+    /// plan, are put in the order a build that draws every card leaves.
+    func testCardsTakenBackInAnotherOrderAreInTheBuiltOrder() throws {
+        // Feature a open; b's folded, its task on screen.
+        let rows = [row([column()], id: "a"), row([column()], id: "b", index: 1, isActive: true)]
+        func plan(_ order: [String]) throws -> Plan {
+            var plan = Plan()
+            for id in order.reversed() {
+                try plan.add(Plan.Line(id: "f" + id, kind: .feature, title: "Feature " + id, by: .user, at: 1), to: .top)
+                try plan.add(
+                    Plan.Line(id: "s" + id, kind: .session, title: "Task " + id, by: .lead, at: 1, workspaceID: id), to: .under("f" + id)
+                )
+            }
+            return plan
+        }
+        let sidebar = sidebar(rows)
+        sidebar.plan = try plan(["a", "b"])
+        sidebar.featureFold = SidebarView.FeatureFold(open: "fa", onScreen: sidebar.onScreenTaskID)
+        sidebar.rebuildContent()
+        let cards = try (0..<2).map { try XCTUnwrap(sidebar.cardHoverViews[$0]) }
+        @MainActor func aIsAbove() throws -> Bool {
+            try XCTUnwrap(sidebar.rowFrame(workspaceID: "a")).minY > XCTUnwrap(sidebar.rowFrame(workspaceID: "b")).minY
+        }
+        let wasAbove = try aIsAbove()
+
+        sidebar.plan = try plan(["b", "a"])
+        sidebar.rebuildContent()
+        XCTAssertTrue(sidebar.cardHoverViews[0] === cards[0] && sidebar.cardHoverViews[1] === cards[1], "both taken back")
+        XCTAssertNotEqual(try aIsAbove(), wasAbove, "the two cards swapped")
+        let fresh = self.sidebar(rows)
+        fresh.plan = try plan(["b", "a"])
+        fresh.featureFold = sidebar.featureFold
+        fresh.rebuildContent()
+        XCTAssertEqual(drawn(sidebar), drawn(fresh))
+    }
+
+    /// A build that takes back no card leaves the views as it added them, as
+    /// a build drawing every card does: the plan's field it shows stays
+    /// among the rows, where it came in.
+    func testABuildThatTakesBackNoCardLeavesItsOrder() throws {
+        let clock = Clock()
+        let sidebar = sidebar([row([column()], id: "a"), row([column()], id: "b", index: 1)], clock: clock)
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView?.addSubview(sidebar)
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
+        sidebar.plan = plan
+        // Its row opening, no card is taken back.
+        sidebar.noteBirth(workspaceID: "b")
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        let order = sidebar.contentDocumentView.subviews
+        let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))
+        let field = try XCTUnwrap(order.firstIndex { $0 === sidebar.planField })
+        XCTAssertTrue(order[..<field].contains { built.contains(ObjectIdentifier($0)) }, "what was built before it stays before it")
+        XCTAssertEqual(order.filter { built.contains(ObjectIdentifier($0)) }.map(ObjectIdentifier.init), sidebar.expandedViews.map(ObjectIdentifier.init))
+    }
+
+    /// The plan's field keeps the keyboard while a rebuild puts the cards
+    /// taken back in the built order around it, and reads before the rows,
+    /// as a rebuild that draws every card leaves it.
+    func testThePlansFieldKeepsTheKeyboardWhileTheCardsAreReordered() throws {
+        let rows = [row([column()], id: "a"), row([column()], id: "b", index: 1), row([column()], id: "c", index: 2)]
+        let sidebar = sidebar(rows)
+        let window = NSWindow(contentRect: sidebar.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView?.addSubview(sidebar)
+        var plan = Plan()
+        try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
+        sidebar.plan = plan
+        // Its cards built with the plan: the build that shows the field takes them back.
+        sidebar.rebuildContent()
+        @MainActor func fieldReadsFirst() throws -> Bool {
+            let order = sidebar.contentDocumentView.subviews
+            let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))
+            return try XCTUnwrap(order.firstIndex { $0 === sidebar.planField }) < XCTUnwrap(order.firstIndex { built.contains(ObjectIdentifier($0)) })
+        }
+        sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
+        let editor = try XCTUnwrap(sidebar.planField.currentEditor())
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertTrue(try fieldReadsFirst(), "from the build that shows it")
+        let lowest = try XCTUnwrap(sidebar.cardHoverViews[2])
+
+        sidebar.update(profiles: [], workspaces: [rows[0], row([column()], id: "b", index: 1, isActive: true), rows[2]])
+        XCTAssertTrue(sidebar.cardHoverViews[2] === lowest, "taken back, under a card drawn again")
+        let order = sidebar.contentDocumentView.subviews
+        let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))
+        XCTAssertEqual(order.filter { built.contains(ObjectIdentifier($0)) }.map(ObjectIdentifier.init), sidebar.expandedViews.map(ObjectIdentifier.init))
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertTrue(sidebar.planField.currentEditor() === editor)
+        XCTAssertTrue(try fieldReadsFirst())
+    }
+
+    /// What a card draws from the wall clock is its `Clock`: its age, its
+    /// question's wait, its spend's idle time, and on the selected row when
+    /// its reviews ran. Drawn at two times, a card draws the same exactly
+    /// when the two clocks read the same.
+    func testACardsClockIsWhatItDrawsFromTheTime() throws {
+        let start = Date(timeIntervalSince1970: 1_795_262_400)
+        var child = column(.working)
+        child.missionQuestion = SidebarMissionQuestion(
+            questionID: "q", parentTitle: "Lead", text: "Keep the old format?", handOff: nil,
+            askedAt: start.timeIntervalSince1970 - 150
+        )
+        let session = UsageSession(
+            key: UsageSessionKey(.claude, "s"), attribution: UsageAttribution(spaceID: "space", taskID: "ws"), contextTokens: 300_000,
+            events: [UsageEvent(
+                timestamp: start.timeIntervalSince1970 - 3_590, model: "claude-opus-5-5", counts: TokenCounts(input: 4_200_000),
+                contextTokens: 300_000, subagentID: nil
+            )]
+        )
+        for isActive in [false, true] {
+            var row = row([child], isActive: isActive, lastActivityAt: start.timeIntervalSince1970 - 100)
+            row.usage = SidebarTaskUsage(UsageReport(sessions: [session], now: start.timeIntervalSince1970), taskID: "ws")
+            row.reviewBadges = ReviewBadges(runs: [.codeReview: ReviewRun(head: "abc", at: start.timeIntervalSince1970 - 30)], head: "abc")
+            let times = stride(from: 0.0, through: 150, by: 0.5).map { start + $0 }
+            let drawings = times.map { drawn(SidebarWorkspaceCardRenderer(workspace: row, sidebarWidth: 260, yOffset: 500, now: now, date: $0).render().views) }
+            let clocks = times.map { SidebarWorkspaceCardRenderer.Clock(row, at: $0) }
+            var flips = 0
+            for step in 1..<times.count {
+                XCTAssertEqual(clocks[step] == clocks[step - 1], drawings[step] == drawings[step - 1], "\(times[step]), selected: \(row.isActive)")
+                if clocks[step] != clocks[step - 1] { flips += 1 }
+            }
+            XCTAssertGreaterThanOrEqual(flips, isActive ? 30 : 9, "the age, the wait and the idle time each turn; the reviews' seconds")
+        }
     }
 }

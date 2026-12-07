@@ -141,6 +141,10 @@ final class WorkspaceState {
     /// another space unless an agent there has it. Kept across launches; a
     /// task let go loses it.
     var character: AgentCharacter?
+    /// When its wakes went by themselves, on the local day of the last:
+    /// `AgentWake.dailyCap` of them hold the next (`AgentWake.hold`).
+    /// Kept across launches.
+    var wokeAt: [TimeInterval] = []
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

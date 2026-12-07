@@ -56,7 +56,7 @@ final class UsageDisplayTests: XCTestCase {
             SidebarHoverTarget.contextOfferButtonKey(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: $0)
         }
         XCTAssertEqual(Set(result.approvalButtons.keys), Set(keys))
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
 
         let compact = SidebarHitRegion.contextOffer(workspaceIndex: 0, columnIndex: 0, offer: offer, choice: .compact)
         func click(_ released: SidebarHitRegion?, count: Int = 1) -> SidebarContextOfferClick? {
@@ -304,7 +304,7 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(Set(result.approvalButtons.keys), Set(BudgetChoice.allCases.map {
             SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: $0)
         }))
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date()), accuracy: 0.5)
         XCTAssertEqual(overBudgetTask([column(.working)]).cardActions, [
             .budget(SidebarBudgetOffer(workspaceID: "ws", budget: 25_000_000, choices: [.keepGoing, .close]))
         ], "no Fresh start mid-turn")

@@ -103,6 +103,7 @@ extension NiruxShellView {
             workspace.isResident = persistedWS.isResident && !isLead
             workspace.wake = workspace.isResident ? persistedWS.wake : nil
             workspace.character = workspace.isResident ? persistedWS.character : nil
+            workspace.wokeAt = persistedWS.wokeAt ?? []
             // A Lead, or a resident, is never parked.
             workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
@@ -464,6 +465,7 @@ extension NiruxShellView {
                     isResident: workspace.isResident,
                     wake: workspace.isResident ? workspace.wake : nil,
                     character: workspace.isResident ? workspace.character : nil,
+                    wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

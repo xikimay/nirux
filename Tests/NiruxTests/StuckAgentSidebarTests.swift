@@ -55,7 +55,7 @@ final class StuckAgentSidebarTests: XCTestCase {
     }
 
     private func height(_ info: WorkspaceInfo) -> CGFloat {
-        SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260)
+        SidebarExpandedMetrics.workspaceHeight(for: info, sidebarWidth: 260, now: Date())
     }
 
     func testChipSaysWhyTheAgentIsStuckWhateverItsStatus() {
