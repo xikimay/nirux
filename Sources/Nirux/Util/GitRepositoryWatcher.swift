@@ -240,13 +240,12 @@ final class GitRepositoryWatcher {
     private var subscriptions: [SharedStreamPool.Subscription] = []
     private var isStopped = false
 
-    /// Rescans, dropped events and a moved/unmounted root all mean "assume
-    /// anything changed".
+    /// Rescans, dropped events and a volume mounted or unmounted below all
+    /// mean "assume anything changed".
     private nonisolated static let rescanFlags = FSEventStreamEventFlags(
         kFSEventStreamEventFlagMustScanSubDirs
             | kFSEventStreamEventFlagUserDropped
             | kFSEventStreamEventFlagKernelDropped
-            | kFSEventStreamEventFlagRootChanged
             | kFSEventStreamEventFlagMount
             | kFSEventStreamEventFlagUnmount
     )
@@ -424,11 +423,14 @@ private final class SharedStreamPool {
             release: releaseWatcher,
             copyDescription: nil
         )
+        // Not kFSEventStreamCreateFlagWatchRoot: it keeps a descriptor on
+        // every folder above each watched path, per stream, and every
+        // process Nirux starts then pays for them all (the kernel closes
+        // each one in the child). The fallback poll sees a root that moved.
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes
                 | kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer
-                | kFSEventStreamCreateFlagWatchRoot
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,
