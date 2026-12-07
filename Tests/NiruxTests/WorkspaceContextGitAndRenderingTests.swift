@@ -843,6 +843,7 @@ extension WorkspaceContextTests {
             ("quotes before the value", origin + "\tpushurl = \"\" git@github.com:owner/after-quotes.git\n", "after-quotes"),
             ("lines ending in CR LF", origin.replacingOccurrences(of: "\n", with: "\r\n") + "\turl = git@github.com:owner/crlf.git\r\n", "crlf"),
             ("an escaped subsection", "[remote \"esc\\aped\"]\n\turl = git@github.com:owner/escaped.git\n[branch \"%B\"]\n\tremote = escaped\n", "escaped"),
+            ("a tab inside a value", origin + "\turl = git@github.com:owner/tab\tinside.git\n", nil),
             ("a lone carriage return", origin + "\turl = git@github.com:owner/cr.git\r[branch \"%B\"]\n\tremote = up\n", nil),
             ("a bad line", "[remote \"origin\"\n\turl = git@github.com:owner/bad.git\n", nil),
             ("a key before any section", "remote = origin\n", nil),

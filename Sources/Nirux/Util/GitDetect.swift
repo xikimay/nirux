@@ -829,8 +829,10 @@ enum GitDetect {
                 result.layoutNeedsGit = true
             case ("remote", true, "pushdefault"), ("remote", false, "url"), ("remote", false, "pushurl"),
                  ("branch", false, "remote"), ("branch", false, "pushremote"):
-                // An empty value resets a list or names no remote: git's to read.
-                guard let value, !value.isEmpty else {
+                // An empty value resets a list or names no remote, and before
+                // git 2.45 an unquoted tab or lone CR in a value reads as a
+                // space: git's to read, whatever its version.
+                guard let value, !value.isEmpty, !value.utf8.contains(where: { $0 == 0x09 || $0 == 0x0D }) else {
                     result.requiresGitFallback = true
                     continue
                 }
