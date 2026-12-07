@@ -305,13 +305,22 @@ extension SidebarView {
 
     /// Puts the views in the order a build that draws every card leaves them,
     /// which VoiceOver reads: what outlives builds, then this build's as built.
+    /// Moves only the views out of that order: setting `subviews` makes every
+    /// later removal from the list cost about half as much again.
     private func restoreBuiltOrder() {
         let built = Set(expandedViews.map(ObjectIdentifier.init))
-        let (rows, others) = contentDocumentView.subviews.reduce(into: ([NSView](), [NSView]())) { split, view in
-            if built.contains(ObjectIdentifier(view)) { split.0.append(view) } else { split.1.append(view) }
+        let subviews = contentDocumentView.subviews
+        // What outlives builds stays where it is: the plan's field keeps the keyboard.
+        let lastKept = subviews.lastIndex { !built.contains(ObjectIdentifier($0)) }
+        let inPlace = subviews[(lastKept.map { $0 + 1 } ?? 0)...]
+        guard !inPlace.elementsEqual(expandedViews, by: ===) else { return }
+        let moved = Set(expandedViews.difference(from: inPlace, by: ===).insertions.compactMap { change in
+            if case .insert(let offset, _, _) = change { offset } else { nil }
+        })
+        for (offset, view) in expandedViews.enumerated() where moved.contains(offset) {
+            let previous = offset > 0 ? expandedViews[offset - 1] : lastKept.map { subviews[$0] }
+            contentDocumentView.addSubview(view, positioned: previous == nil ? .below : .above, relativeTo: previous)
         }
-        guard !rows.elementsEqual(expandedViews, by: ===) else { return }
-        contentDocumentView.subviews = others + expandedViews
     }
 
     /// The last build's cards none of `rows` takes back at `width`, removed

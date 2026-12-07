@@ -515,6 +515,42 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(held.max()), max(before, after))
     }
 
+    /// Cards taken back in another order, their features swapped in the
+    /// plan, are put in the order a build that draws every card leaves.
+    func testCardsTakenBackInAnotherOrderAreInTheBuiltOrder() throws {
+        // Feature a open; b's folded, its task on screen.
+        let rows = [row([column()], id: "a"), row([column()], id: "b", index: 1, isActive: true)]
+        func plan(_ order: [String]) throws -> Plan {
+            var plan = Plan()
+            for id in order.reversed() {
+                try plan.add(Plan.Line(id: "f" + id, kind: .feature, title: "Feature " + id, by: .user, at: 1), to: .top)
+                try plan.add(
+                    Plan.Line(id: "s" + id, kind: .session, title: "Task " + id, by: .lead, at: 1, workspaceID: id), to: .under("f" + id)
+                )
+            }
+            return plan
+        }
+        let sidebar = sidebar(rows)
+        sidebar.plan = try plan(["a", "b"])
+        sidebar.featureFold = SidebarView.FeatureFold(open: "fa", onScreen: sidebar.onScreenTaskID)
+        sidebar.rebuildContent()
+        let cards = try (0..<2).map { try XCTUnwrap(sidebar.cardHoverViews[$0]) }
+        @MainActor func aIsAbove() throws -> Bool {
+            try XCTUnwrap(sidebar.rowFrame(workspaceID: "a")).minY > XCTUnwrap(sidebar.rowFrame(workspaceID: "b")).minY
+        }
+        let wasAbove = try aIsAbove()
+
+        sidebar.plan = try plan(["b", "a"])
+        sidebar.rebuildContent()
+        XCTAssertTrue(sidebar.cardHoverViews[0] === cards[0] && sidebar.cardHoverViews[1] === cards[1], "both taken back")
+        XCTAssertNotEqual(try aIsAbove(), wasAbove, "the two cards swapped")
+        let fresh = self.sidebar(rows)
+        fresh.plan = try plan(["b", "a"])
+        fresh.featureFold = sidebar.featureFold
+        fresh.rebuildContent()
+        XCTAssertEqual(drawn(sidebar), drawn(fresh))
+    }
+
     /// The plan's field keeps the keyboard while a rebuild puts the cards
     /// taken back in the built order around it, and reads before the rows,
     /// as a rebuild that draws every card leaves it.
@@ -526,9 +562,15 @@ final class SidebarRowMotionTests: XCTestCase {
         var plan = Plan()
         try plan.add(Plan.Line(id: "t1", kind: .todo, title: "Reply to the printer", by: .user, at: 1), to: .top)
         sidebar.plan = plan
+        @MainActor func fieldReadsFirst() throws -> Bool {
+            let order = sidebar.contentDocumentView.subviews
+            let built = Set(sidebar.expandedViews.map(ObjectIdentifier.init))
+            return try XCTUnwrap(order.firstIndex { $0 === sidebar.planField }) < XCTUnwrap(order.firstIndex { built.contains(ObjectIdentifier($0)) })
+        }
         sidebar.compose(SidebarView.PlanComposer(kind: .toDo))
         let editor = try XCTUnwrap(sidebar.planField.currentEditor())
         XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertTrue(try fieldReadsFirst(), "from the build that shows it")
         let lowest = try XCTUnwrap(sidebar.cardHoverViews[2])
 
         sidebar.update(profiles: [], workspaces: [rows[0], row([column()], id: "b", index: 1, isActive: true), rows[2]])
@@ -538,8 +580,7 @@ final class SidebarRowMotionTests: XCTestCase {
         XCTAssertEqual(order.filter { built.contains(ObjectIdentifier($0)) }.map(ObjectIdentifier.init), sidebar.expandedViews.map(ObjectIdentifier.init))
         XCTAssertTrue(window.firstResponder === editor)
         XCTAssertTrue(sidebar.planField.currentEditor() === editor)
-        let field = try XCTUnwrap(order.firstIndex { $0 === sidebar.planField })
-        XCTAssertLessThan(field, try XCTUnwrap(order.firstIndex { built.contains(ObjectIdentifier($0)) }))
+        XCTAssertTrue(try fieldReadsFirst())
     }
 
     /// What a card draws from the wall clock is its `Clock`: its age, its
