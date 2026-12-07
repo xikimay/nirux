@@ -30,6 +30,15 @@ struct GitBlameTests {
         ])
     }
 
+    @Test func malformedHeadersAreSkippedAndSourceTextKeepsUnicodeAndTabs() {
+        let hash = String(repeating: "d", count: 40)
+        let input = "bad header\n\tignored\n" + hash + "  1  42\nfilename Café.swift\n\t\t☕️ café\r\n" + hash + " x 43\n\tfin"
+        let lines = GitBlame.parse(porcelain: input)
+        #expect(lines.map(\.number) == [42, 43])
+        #expect(lines.map(\.text) == ["\t☕️ café", "fin"])
+        #expect(lines.map(\.path) == ["Café.swift", "Café.swift"])
+    }
+
     @Test func aSHA256RepositorysLinesAreRead() {
         let commit = String(repeating: "c", count: 64)
         let porcelain = ["\(commit) 1 1 1", "author-time 1795000000", "committer-time 1795000000", "filename a.swift", "\tlet a = 1", ""]
@@ -47,5 +56,24 @@ struct GitBlameTests {
             .init(number: 1, commit: zero, path: "New.swift", authored: nil, committed: nil, pullRequest: nil, text: "let a = 1"),
             .init(number: 2, commit: zero, path: "New.swift", authored: nil, committed: nil, pullRequest: nil, text: "let b = 2")
         ])
+    }
+
+    /// As Int() and Characters read them: a number past Int's range skips
+    /// its line, "+42" is 42, an unreadable time after a good one is none,
+    /// and a mark after a header's space joins it.
+    @Test func headersAreReadAsIntAndCharactersReadThem() {
+        let (a, b, c) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40), String(repeating: "c", count: 40))
+        let porcelain = [
+            "\(a) 1 99999999999999999999 1", "\tskipped",
+            "\(a) 1 +42 1", "author-time 100", "author-time x", "committer-time 200", "filename a.swift", "\tforty-two",
+            "\(b) 1 7 1", "filename \u{301}b.swift", "\tseven",
+            "\(c) 1 8 1", "filename \"\u{301}c.swift\"", "\teight"
+        ].joined(separator: "\n")
+        let lines = GitBlame.parse(porcelain: porcelain)
+        #expect(lines.map(\.number) == [42, 7, 8])
+        #expect(lines.map(\.text) == ["forty-two", "seven", "eight"])
+        #expect(lines.first?.authored == nil)
+        #expect(lines.first?.committed == Date(timeIntervalSince1970: 200))
+        #expect(lines.map(\.path) == ["a.swift", "", "\"\u{301}c.swift\""])
     }
 }

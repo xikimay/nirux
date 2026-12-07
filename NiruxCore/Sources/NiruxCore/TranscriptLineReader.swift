@@ -6,6 +6,17 @@ public protocol TranscriptLineParser {
     mutating func consume(line: Data)
 }
 
+extension TranscriptLineParser {
+    /// A progress or file history snapshot line, by its first bytes: its
+    /// type is that one, JSONSerialization keeping the first of two equal keys.
+    static func isProgressOrSnapshot(_ line: Data) -> Bool {
+        line.starts(with: progressPrefix) || line.starts(with: snapshotPrefix)
+    }
+}
+
+private let progressPrefix = Data(#"{"type":"progress","#.utf8)
+private let snapshotPrefix = Data(#"{"type":"file-history-snapshot","#.utf8)
+
 /// Reads a growing transcript incrementally, a whole line at a time: each
 /// read resumes where the previous one stopped, keeps an unfinished last
 /// line for the next, and starts over with the parser it began with when

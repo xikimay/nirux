@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct FirstRunScanTests {
@@ -155,6 +155,30 @@ struct FirstRunScanTests {
         #expect(scan.conversations[1].title == "Feature")
         #expect(scan.conversations[0].transcriptPath == home.path + "/.claude/projects/-code/in-repo.jsonl")
         #expect(scan.repositories == [FirstRunScan.Repository(root: app, worktrees: [home.path + "/code/app-feature"])])
+    }
+
+    /// Dates as FileManager builds them, through the reference date, and a
+    /// file named ".jsonl" as its own session.
+    @Test func filesAreDatedAndNamedAsFoundationDoes() throws {
+        let home = try Home()
+        defer { try? FileManager.default.removeItem(atPath: home.path) }
+        try home.claude("", cwd: home.path + "/notes", daysAgo: 0.1)
+        #expect(home.scan().conversations.map(\.sessionID) == [".jsonl"])
+
+        var random = SeededRandom(state: 5)
+        let folder = home.path + "/dated"
+        try home.folder("dated")
+        for index in 0..<500 {
+            let path = folder + "/\(index)"
+            FileManager.default.createFile(atPath: path, contents: nil)
+            let stamp = timespec(tv_sec: Int.random(in: 0..<4_000_000_000, using: &random), tv_nsec: Int.random(in: 0..<1_000_000_000, using: &random))
+            var times = [stamp, stamp]
+            utimensat(AT_FDCWD, path, &times, 0)
+        }
+        for (path, modified) in FirstRunScan.recentFiles(in: [folder], since: .distantPast, files: .default, named: { _ in true }) {
+            let expected = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
+            #expect(modified.timeIntervalSinceReferenceDate.bitPattern == expected?.timeIntervalSinceReferenceDate.bitPattern, "\(path)")
+        }
     }
 
     @Test func aSubmoduleIsItsOwnRepository() throws {

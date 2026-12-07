@@ -32,7 +32,7 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     /// takes: a line appended while the file is rewritten would be lost.
     public static func append(_ uses: [KnowledgeUse], in store: KnowledgeStore) {
         let url = store.folder.appendingPathComponent(fileName)
-        let lines = uses.compactMap { try? JSONEncoder().encode($0) }.map { $0 + Data("\n".utf8) }.reduce(Data(), +)
+        let lines = Data.encodeJSONLines(uses, capacityHint: uses.count * 128)
         store.locked("uses.lock", attempts: 100) {
             var info = stat()
             if stat(url.path, &info) == 0, info.st_size >= maxFileBytes { return }
@@ -47,7 +47,11 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
         guard let data = RegularFileRead.read(store.folder.appendingPathComponent(fileName), maxBytes: maxFileBytes + 65_536).contents
         else { return [] }
         let decoder = JSONDecoder()
-        return data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(KnowledgeUse.self, from: $0) }
+        var uses: [KnowledgeUse] = []
+        data.forEachLine { line in
+            if let use = try? decoder.decode(KnowledgeUse.self, from: line) { uses.append(use) }
+        }
+        return uses
     }
 
     /// Lines kept at most by a trim, the newest: well under the file's limit,
@@ -58,13 +62,20 @@ public struct KnowledgeUse: Codable, Equatable, Sendable {
     /// oldest past `maxKeptLines`, when it has some.
     public static func trim(in store: KnowledgeStore, now: TimeInterval) {
         store.locked("uses.lock", attempts: 300) {
-            let uses = load(in: store)
-            let kept = uses.filter { now - $0.time < Double(keptDays) * 86_400 }.suffix(maxKeptLines)
-            guard kept.count < uses.count else { return }
-            let lines = kept.compactMap { try? JSONEncoder().encode($0) }.map { $0 + Data("\n".utf8) }
-            try? KnowledgeStore.writePrivately(lines.reduce(Data(), +), to: store.folder.appendingPathComponent(fileName))
+            let url = store.folder.appendingPathComponent(fileName)
+            guard let data = RegularFileRead.read(url, maxBytes: maxFileBytes + 65_536).contents,
+                  let trimmed = KnowledgeLog.trimmed(
+                      data, as: KnowledgeUse.self, keys: logKeys, time: \.time,
+                      keptFor: Double(keptDays) * 86_400, maxKept: maxKeptLines, now: now
+                  )
+            else { return }
+            try? KnowledgeStore.writePrivately(trimmed, to: url)
         }
     }
+
+    static let logKeys: KnowledgeLog.Keys = [
+        ("t", .time), ("brick", .string), ("kind", .word(["got", "corrected"])), ("task", .optionalString), ("agent", .string)
+    ]
 
     /// Per brick: the tasks it reached, and those where a correction followed.
     public static func reach(_ uses: [KnowledgeUse]) -> [String: (tasks: Int, corrections: Int)] {
@@ -128,8 +139,24 @@ public enum KnowledgeHook {
             return Answer()
         }
         // Most hook calls are none of these: they read nothing.
-        guard let event, handled[agent]?.contains(event) == true,
-              let served = ServedKnowledge.read(store.servedURL), !served.bricks.isEmpty
+        guard let event, handled[agent]?.contains(event) == true else { return Answer() }
+        // Reject non-file tool calls before opening served.json.
+        if agent == .claude, event == "PostToolUse" {
+            guard payload["session_id"] is String,
+                  let tool = payload["tool_name"] as? String,
+                  let key = claudeFileTools[tool],
+                  (payload["tool_input"] as? [String: Any])?[key] is String
+            else { return Answer() }
+        } else if agent == .agy, event == "PostToolUse" {
+            guard payload["conversationId"] is String,
+                  let call = payload["toolCall"] as? [String: Any],
+                  (payload["error"] as? String ?? "").isEmpty,
+                  let name = call["name"] as? String, name.lowercased().contains("file"),
+                  let arguments = call["args"] as? [String: Any],
+                  agyPathArguments.contains(where: { arguments[$0] is String })
+            else { return Answer() }
+        }
+        guard let served = ServedKnowledge.read(store.servedURL), !served.bricks.isEmpty
         else { return Answer() }
         func uses(_ ids: [String], _ kind: KnowledgeUse.Kind) -> [KnowledgeUse] {
             ids.map { KnowledgeUse(time: now, brick: $0, kind: kind, task: task, agent: agent.rawValue) }
