@@ -1,5 +1,6 @@
 import CoreServices
 import Foundation
+import os
 
 /// What a filesystem event means for a workspace's git context.
 enum GitRepositoryChange: Int, Comparable, Sendable {
@@ -54,33 +55,54 @@ struct GitRepositoryLayout: Equatable, Sendable {
         return tip
     }
 
+    private struct LayoutCacheEntry: Sendable {
+        let dotGitStamp: FileStamp?
+        let commondirStamp: FileStamp?
+        let layout: GitRepositoryLayout
+    }
+
+    private static let layoutCache = OSAllocatedUnfairLock(initialState: [String: LayoutCacheEntry]())
+
     static func resolve(worktreeRoot: String) -> GitRepositoryLayout {
+        let dotGitRaw = (worktreeRoot as NSString).appendingPathComponent(".git")
+        var dotGitInfo = stat()
+        let hasDotGit = lstat(dotGitRaw, &dotGitInfo) == 0
+        let dotGitStamp = hasDotGit ? FileStamp(dotGitInfo) : nil
+        if let cached = layoutCache.withLock({ $0[worktreeRoot] }), cached.dotGitStamp == dotGitStamp {
+            if let gitDir = cached.layout.gitDirectory, gitDir != cached.layout.commonDirectory {
+                let cdStamp = FileStamp(following: gitDir + "/commondir")
+                if cdStamp == cached.commondirStamp { return cached.layout }
+            } else {
+                return cached.layout
+            }
+        }
         let root = canonicalPath(worktreeRoot)
         let dotGit = (root as NSString).appendingPathComponent(".git")
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory) else {
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
-        }
-        if isDirectory.boolValue {
-            // FSEvents reports resolved paths: follow a symlinked `.git`.
+        let resolved: GitRepositoryLayout
+        var commondirStamp: FileStamp?
+        if !FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory) {
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
+        } else if isDirectory.boolValue {
             let gitDirectory = canonicalPath(dotGit)
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: gitDirectory)
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: gitDirectory)
+        } else if let gitDirectory = referencedPath(in: dotGit, prefix: "gitdir:", relativeTo: root) {
+            let commondirPath = (gitDirectory as NSString).appendingPathComponent("commondir")
+            commondirStamp = FileStamp(following: commondirPath)
+            let commonDirectory = referencedPath(in: commondirPath, prefix: nil, relativeTo: gitDirectory) ?? gitDirectory
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: gitDirectory, commonDirectory: commonDirectory)
+        } else {
+            resolved = GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
         }
-        // Linked worktree or submodule: `.git` is a "gitdir: <path>" file,
-        // and a linked worktree's git dir names the shared one in `commondir`.
-        guard let gitDirectory = referencedPath(in: dotGit, prefix: "gitdir:", relativeTo: root) else {
-            return GitRepositoryLayout(worktreeRoot: root, gitDirectory: nil, commonDirectory: nil)
+        if !hasDotGit || (dotGitInfo.st_mode & S_IFMT) != S_IFLNK {
+            let entry = LayoutCacheEntry(dotGitStamp: dotGitStamp, commondirStamp: commondirStamp, layout: resolved)
+            layoutCache.withLock { cache in
+                if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+                cache[worktreeRoot] = entry
+                cache[root] = entry
+            }
         }
-        let commonDirectory = referencedPath(
-            in: (gitDirectory as NSString).appendingPathComponent("commondir"),
-            prefix: nil,
-            relativeTo: gitDirectory
-        ) ?? gitDirectory
-        return GitRepositoryLayout(
-            worktreeRoot: root,
-            gitDirectory: gitDirectory,
-            commonDirectory: commonDirectory
-        )
+        return resolved
     }
 
     /// Roots FSEvents must watch. A git directory nested in the working
@@ -199,19 +221,28 @@ struct GitRepositoryLayout: Equatable, Sendable {
     }
 }
 
-/// FSEvents stream over one repository layout. Batches are classified on
-/// the main queue and forwarded as the strongest local change they contain,
-/// plus `.remoteBranch` when the branch's remote-tracking ref moved.
+/// FSEvents stream over one repository layout. Canonical watched paths share
+/// one underlying `FSEventStreamRef` running on a dedicated background serial
+/// queue; batches are classified off the main thread and only matching changes
+/// dispatch to `@MainActor`.
 @MainActor
 final class GitRepositoryWatcher {
     let layout: GitRepositoryLayout
-    var branch: String?
+    var branch: String? {
+        didSet {
+            guard branch != oldValue else { return }
+            for subscription in subscriptions {
+                subscription.box.updateBranch(branch, for: subscription.id)
+            }
+        }
+    }
     private let onChange: @MainActor (GitRepositoryChange) -> Void
-    private var stream: FSEventStreamRef?
+    private var subscriptions: [SharedStreamPool.Subscription] = []
+    private var isStopped = false
 
     /// Rescans, dropped events and a moved/unmounted root all mean "assume
     /// anything changed".
-    private static let rescanFlags = FSEventStreamEventFlags(
+    private nonisolated static let rescanFlags = FSEventStreamEventFlags(
         kFSEventStreamEventFlagMustScanSubDirs
             | kFSEventStreamEventFlagUserDropped
             | kFSEventStreamEventFlagKernelDropped
@@ -230,11 +261,165 @@ final class GitRepositoryWatcher {
         self.branch = branch
         self.onChange = onChange
 
-        // The stream retains the watcher through the context callbacks, so
-        // a late callback can never reach a freed object; stop() releases it.
+        let paths = layout.watchedPaths
+        guard !paths.isEmpty else { return nil }
+        var acquired: [SharedStreamPool.Subscription] = []
+        acquired.reserveCapacity(paths.count)
+        let deliver: @Sendable (Bool, GitRepositoryChange?) -> Void = { [weak self] remoteMoved, strongest in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                if remoteMoved { self.onChange(.remoteBranch) }
+                if let strongest { self.onChange(strongest) }
+            }
+        }
+        for path in paths {
+            guard let sub = SharedStreamPool.shared.subscribe(
+                path: path,
+                latency: latency,
+                layout: layout,
+                branch: branch,
+                deliver: deliver
+            ) else {
+                for existing in acquired { SharedStreamPool.shared.unsubscribe(existing) }
+                return nil
+            }
+            acquired.append(sub)
+        }
+        self.subscriptions = acquired
+    }
+
+    func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        let active = subscriptions
+        subscriptions.removeAll()
+        for sub in active {
+            SharedStreamPool.shared.unsubscribe(sub)
+        }
+    }
+
+    nonisolated static func change(
+        for path: String,
+        flags: FSEventStreamEventFlags,
+        layout: GitRepositoryLayout,
+        branch: String?
+    ) -> GitRepositoryChange? {
+        if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { return nil }
+        if flags & rescanFlags != 0 { return .metadata }
+        return layout.classify(path, branch: branch)
+    }
+
+    nonisolated fileprivate static func classifyBatch(
+        paths: [String],
+        flags: UnsafePointer<FSEventStreamEventFlags>,
+        count: Int,
+        layout: GitRepositoryLayout,
+        branch: String?
+    ) -> (remoteMoved: Bool, strongest: GitRepositoryChange?) {
+        var strongest: GitRepositoryChange?
+        var remoteBranchMoved = false
+        let limit = min(paths.count, count)
+        for index in 0..<limit {
+            switch change(for: paths[index], flags: flags[index], layout: layout, branch: branch) {
+            case nil: continue
+            case .remoteBranch: remoteBranchMoved = true
+            case let change?: strongest = max(strongest ?? change, change)
+            }
+            if strongest == .metadata, remoteBranchMoved { break }
+        }
+        return (remoteBranchMoved, strongest)
+    }
+}
+
+private final class SharedStreamBox: Sendable {
+    struct Subscriber: Sendable {
+        let layout: GitRepositoryLayout
+        var branch: String?
+        let deliver: @Sendable (Bool, GitRepositoryChange?) -> Void
+    }
+
+    private let subscribers = OSAllocatedUnfairLock(initialState: [UInt64: Subscriber]())
+
+    func insert(_ subscriber: Subscriber, id: UInt64) {
+        subscribers.withLock { $0[id] = subscriber }
+    }
+
+    func updateBranch(_ branch: String?, for id: UInt64) {
+        subscribers.withLock { $0[id]?.branch = branch }
+    }
+
+    func remove(id: UInt64) -> Bool {
+        subscribers.withLock { map in
+            map.removeValue(forKey: id)
+            return map.isEmpty
+        }
+    }
+
+    func dispatch(paths: [String], flags: UnsafePointer<FSEventStreamEventFlags>, count: Int) {
+        let snapshot = subscribers.withLock { Array($0.values) }
+        for subscriber in snapshot {
+            let outcome = GitRepositoryWatcher.classifyBatch(
+                paths: paths,
+                flags: flags,
+                count: count,
+                layout: subscriber.layout,
+                branch: subscriber.branch
+            )
+            if outcome.remoteMoved || outcome.strongest != nil {
+                subscriber.deliver(outcome.remoteMoved, outcome.strongest)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class SharedStreamPool {
+    static let shared = SharedStreamPool()
+
+    private static let eventQueue = DispatchQueue(
+        label: "nirux.git-fsevents",
+        qos: .utility
+    )
+
+    struct Key: Hashable {
+        let path: String
+        let latencyMs: Int
+    }
+
+    struct Subscription {
+        let key: Key
+        let id: UInt64
+        let box: SharedStreamBox
+    }
+
+    private struct Entry {
+        let stream: FSEventStreamRef
+        let box: SharedStreamBox
+    }
+
+    private var entries: [Key: Entry] = [:]
+    private var nextID: UInt64 = 1
+
+    func subscribe(
+        path: String,
+        latency: CFTimeInterval,
+        layout: GitRepositoryLayout,
+        branch: String?,
+        deliver: @escaping @Sendable (Bool, GitRepositoryChange?) -> Void
+    ) -> Subscription? {
+        let key = Key(path: path, latencyMs: Int((latency * 1_000).rounded()))
+        let id = nextID
+        nextID &+= 1
+        let subscriber = SharedStreamBox.Subscriber(layout: layout, branch: branch, deliver: deliver)
+        if let existing = entries[key] {
+            existing.box.insert(subscriber, id: id)
+            return Subscription(key: key, id: id, box: existing.box)
+        }
+        let box = SharedStreamBox()
+        box.insert(subscriber, id: id)
         var context = FSEventStreamContext(
             version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
+            info: Unmanaged.passUnretained(box).toOpaque(),
             retain: retainWatcher,
             release: releaseWatcher,
             copyDescription: nil
@@ -249,59 +434,36 @@ final class GitRepositoryWatcher {
             kCFAllocatorDefault,
             watcherCallback,
             &context,
-            layout.watchedPaths as CFArray,
+            [path] as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             latency,
             flags
         ) else { return nil }
-        FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
+        FSEventStreamSetDispatchQueue(stream, Self.eventQueue)
         guard FSEventStreamStart(stream) else {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             return nil
         }
-        self.stream = stream
+        entries[key] = Entry(stream: stream, box: box)
+        return Subscription(key: key, id: id, box: box)
     }
 
-    func stop() {
-        guard let stream else { return }
-        self.stream = nil
-        FSEventStreamStop(stream)
-        FSEventStreamInvalidate(stream)
-        FSEventStreamRelease(stream)
-    }
-
-    static func change(
-        for path: String,
-        flags: FSEventStreamEventFlags,
-        layout: GitRepositoryLayout,
-        branch: String?
-    ) -> GitRepositoryChange? {
-        if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { return nil }
-        if flags & rescanFlags != 0 { return .metadata }
-        return layout.classify(path, branch: branch)
-    }
-
-    fileprivate func handle(paths: [String], flags: [FSEventStreamEventFlags]) {
-        guard stream != nil else { return }
-        var strongest: GitRepositoryChange?
-        var remoteBranchMoved = false
-        for (path, flag) in zip(paths, flags) {
-            switch Self.change(for: path, flags: flag, layout: layout, branch: branch) {
-            case nil: continue
-            case .remoteBranch: remoteBranchMoved = true
-            case let change?: strongest = max(strongest ?? change, change)
-            }
-            if strongest == .metadata, remoteBranchMoved { break }
+    func unsubscribe(_ subscription: Subscription) {
+        let becameEmpty = subscription.box.remove(id: subscription.id)
+        guard becameEmpty, let entry = entries[subscription.key], entry.box === subscription.box else { return }
+        entries.removeValue(forKey: subscription.key)
+        // On the stream's own queue, where its callbacks run: none can run
+        // while it is freed. Its address crosses over, used there only.
+        let address = UInt(bitPattern: entry.stream)
+        Self.eventQueue.async {
+            guard let stream = FSEventStreamRef(bitPattern: address) else { return }
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
         }
-        if remoteBranchMoved { onChange(.remoteBranch) }
-        if let strongest { onChange(strongest) }
     }
 }
-
-// FSEvents callbacks are plain C functions kept nonisolated: CoreServices
-// decides which thread calls them. The stream is scheduled on the main
-// queue, which is what makes `assumeIsolated` hold for events.
 
 private func retainWatcher(_ info: UnsafeRawPointer?) -> UnsafeRawPointer? {
     guard let info else { return nil }
@@ -323,12 +485,8 @@ private func watcherCallback(
     _ eventFlags: UnsafePointer<FSEventStreamEventFlags>,
     _ eventIds: UnsafePointer<FSEventStreamEventId>
 ) {
-    guard let info else { return }
+    guard let info, count > 0 else { return }
     let paths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue() as? [String] ?? []
-    let flags = Array(UnsafeBufferPointer(start: eventFlags, count: count))
-    nonisolated(unsafe) let watcherPointer = info
-    MainActor.assumeIsolated {
-        Unmanaged<GitRepositoryWatcher>.fromOpaque(watcherPointer).takeUnretainedValue()
-            .handle(paths: paths, flags: flags)
-    }
+    Unmanaged<SharedStreamBox>.fromOpaque(info).takeUnretainedValue()
+        .dispatch(paths: paths, flags: eventFlags, count: count)
 }
