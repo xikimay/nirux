@@ -490,33 +490,17 @@ final class WorkspaceStore {
         return result
     }
 
-    private func rawActiveParents(for active: [Int]) -> [Int: Int] {
-        var hasAnyParent = false
-        for index in active where workspaces[index].parentWorkspaceID != nil {
-            hasAnyParent = true
-            break
-        }
-        guard hasAnyParent else { return [:] }
-        var byID: [String: Int] = [:]
-        byID.reserveCapacity(active.count)
-        for index in active {
-            let id = workspaces[index].id
-            if byID[id] == nil { byID[id] = index }
-        }
+    /// The links the sidebar draws: a loop of parents (a hand-edited state)
+    /// lists at the top level, in the store's order.
+    private func listedParents(for active: [Int]) -> [Int: Int] {
+        guard active.contains(where: { workspaces[$0].parentWorkspaceID != nil }) else { return [:] }
+        let byID = Dictionary(active.map { (workspaces[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         var parents: [Int: Int] = [:]
         for index in active {
             if let parentID = workspaces[index].parentWorkspaceID, let parent = byID[parentID], parent != index {
                 parents[index] = parent
             }
         }
-        return parents
-    }
-
-    /// The links the sidebar draws: a loop of parents (a hand-edited state)
-    /// lists at the top level, in the store's order.
-    private func listedParents(for active: [Int]) -> [Int: Int] {
-        let parents = rawActiveParents(for: active)
-        guard !parents.isEmpty else { return [:] }
         let nested = Set(treeOrder(active, parents: parents).filter(\.nested).map(\.index))
         return parents.filter { nested.contains($0.key) }
     }
