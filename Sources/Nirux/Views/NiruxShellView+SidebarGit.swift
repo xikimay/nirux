@@ -66,7 +66,7 @@ extension NiruxShellView {
                 return info
             }
             var info = sidebarWorkspaceInfo(
-                at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }
+                at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
             if workspace.isLead {
                 let foreground = leadTerminal.flatMap { foregroundProcesses[ObjectIdentifier($0)] }
@@ -216,7 +216,9 @@ extension NiruxShellView {
     }
 
     /// A task's row, from its columns' facts.
-    func sidebarWorkspaceInfo(at index: Int, columns: [ColumnInfo], isActive: Bool, parentTitle: String?) -> WorkspaceInfo {
+    func sidebarWorkspaceInfo(
+        at index: Int, columns: [ColumnInfo], isActive: Bool, parentTitle: String?, snapshot: ProcessSnapshot
+    ) -> WorkspaceInfo {
         let workspace = workspaces[index]
         // The Board reads the status line: there too, the cloud says where the task is.
         let cloud = cloudLine(workspace)
@@ -253,7 +255,7 @@ extension NiruxShellView {
             let now = Date().timeIntervalSince1970
             let hold = wakeHold(of: workspace, now: now)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
-            let atShell = wakeColumn(workspace, wake: wake, snapshot: nil).flatMap { column in
+            let atShell = wakeColumn(workspace, wake: wake, snapshot: snapshot).flatMap { column in
                 columns.first { $0.id == column.id }.map {
                     column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
                 }

@@ -45,7 +45,7 @@ public struct AgentWake: Codable, Hashable, Sendable {
     public static let retryAfter: TimeInterval = 15 * 60
     /// The most wakes an agent takes by itself in a local day: past it, a
     /// wake waits for the user.
-    public static let dailyCap = 12
+    public static let dailyCap = 30
 }
 
 // MARK: - Noting it
