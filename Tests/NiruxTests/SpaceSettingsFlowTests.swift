@@ -678,6 +678,52 @@ final class SpaceSettingsFlowTests: XCTestCase {
         }
     }
 
+    /// + Add's sheet is one of the space's: another space is refused over
+    /// it. A write alone, which the user can't end, lets the window go; a
+    /// failure that lands later is said in a toast.
+    func testAnAdditionKeepsTheWindowAndAWriteAloneLetsItGo() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let first = try anchoredSpace(harness, named: "First")
+            let second = shell.workspaceStore.createProfile(named: "Second", select: false)
+            shell.addWorkspace(title: "there", cwd: harness.worktree, profileID: second.id)
+            let brief = try XCTUnwrap(SpaceBrief.briefURL(spaceID: first.id))
+            try FileManager.default.createDirectory(at: brief.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "Ship small PRs.\n".write(to: brief, atomically: true, encoding: .utf8)
+            shell.showSpaceSettings(profileID: first.id, tab: .memory)
+            harness.waitUntil("the brief's rule") { shell.projectMemoryPanel?.rows.count == 1 }
+            let panel = try XCTUnwrap(shell.projectMemoryPanel)
+            let settings = try XCTUnwrap(shell.spaceSettings)
+            var refusals: [(reason: String, window: NSWindow)] = []
+            settings.askInSheet = { alert, window, reply in
+                refusals.append((alert.messageText, window))
+                reply(.alertFirstButtonReturn)
+            }
+            shell.selectProfile(second.id)
+
+            try XCTUnwrap(panel.addButton).performClick(nil)
+            let sheet = try XCTUnwrap(panel.addSheet)
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            XCTAssertEqual(refusals.map(\.reason), ["Finish what is open in this space’s settings first"])
+            XCTAssertIdentical(refusals.last?.window, sheet.window, "over the sheet, not behind it")
+            XCTAssertIdentical(shell.spaceSettings, settings)
+            sheet.cancel()
+
+            // The brief changed under the panel: the delete fails. Delete's
+            // action itself: a click runs the loop, where a quick write ends.
+            try "- Added by hand.\nShip small PRs.\n".write(to: brief, atomically: true, encoding: .utf8)
+            let toasts = shell.toastGeneration
+            panel.deleteSelected()
+            XCTAssertTrue(panel.isWriting)
+            harness.perform([SidebarView.spaceSettingsTitle], in: shell.sidebar.spacePickerMenu())
+            XCTAssertEqual(shell.spaceSettings?.spaceID, second.id)
+            XCTAssertEqual(refusals.count, 1)
+            harness.waitUntil("the write's end, said") { shell.toastGeneration > toasts }
+            XCTAssertEqual(shell.toast?.message, "brief.md changed since the panel read it: look again and retry")
+            XCTAssertFalse(panel.isWriting)
+        }
+    }
+
     /// The brief's tab follows the file while nothing is typed; with text
     /// typed, Save asks before replacing what an agent wrote.
     func testTheBriefTabFollowsTheFileUntilTextIsTyped() throws {

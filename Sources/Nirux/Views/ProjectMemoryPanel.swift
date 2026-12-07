@@ -73,6 +73,9 @@ final class ProjectMemoryPanel: NSObject {
         var brick: @MainActor (String, ProjectMemoryPreview.BrickAction) -> Bool = { _, _ in false }
         /// Asks `alert`'s question; true on its first button.
         var confirm: @MainActor (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
+        /// Records a sheet put up on a window as the space's
+        /// (`SpaceSettingsSection.noteSheet`).
+        var noteSheet: ProjectMemoryAddSheet.Note = { _, _ in {} }
     }
 
     private(set) var model: Model?
@@ -108,9 +111,12 @@ final class ProjectMemoryPanel: NSObject {
     /// Fills `host` now.
     func shows(in host: NSView) -> Bool { background?.superview === host }
 
-    /// An edit, a write or an addition is under way: reading the files
+    /// An item is being edited or added: the user's to end.
+    var hasOpenItem: Bool { editing != nil || addSheet != nil }
+
+    /// An edit, an addition or a write is under way: reading the files
     /// again now would drop it.
-    var isBusy: Bool { editing != nil || isWriting || addSheet != nil }
+    var isBusy: Bool { hasOpenItem || isWriting }
 
     /// An item's text edited and not saved.
     var hasUnsavedEdit: Bool {
@@ -425,7 +431,10 @@ final class ProjectMemoryPanel: NSObject {
         guard !isWriting, editing == nil, let window, let model else { return NSSound.beep() }
         let sheet = ProjectMemoryAddSheet()
         addSheet = sheet
-        sheet.begin(on: window, memoryFolder: model.location.directory, allowsMemory: model.location.disabledBy == nil, filledWith: item) { [weak self] item in
+        sheet.begin(
+            on: window, memoryFolder: model.location.directory, allowsMemory: model.location.disabledBy == nil, filledWith: item,
+            noting: actions.noteSheet
+        ) { [weak self] item in
             guard let self else { return }
             addSheet = nil
             guard let item else { return }

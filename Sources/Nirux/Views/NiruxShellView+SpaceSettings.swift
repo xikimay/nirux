@@ -7,7 +7,7 @@ extension NiruxShellView {
     /// shown (Nirux's, when the sidebar's popup picks another space). One
     /// space at a time: the window shows this space in place of another one,
     /// unless text typed there isn't saved, a sheet of its panes is up, or
-    /// an edit or a write is under way in its Memory.
+    /// an item of its Memory is being edited or added.
     /// `boardRepository`: the section the Board pane reads first, when the
     /// window opens for this space (`showBoardSettings`).
     /// `memoryWorkspaceID`: the workspace whose folder the Memory pane

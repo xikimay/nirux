@@ -15,6 +15,10 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         let text: String
     }
 
+    /// Told the sheet and its parent as it goes up; what it returns is
+    /// called once the sheet ends, whoever ends it.
+    typealias Note = @MainActor (NSWindow, NSWindow) -> @MainActor () -> Void
+
     static let size = NSSize(width: 520, height: 400)
     static let addTitle = "Add"
 
@@ -36,7 +40,7 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
     /// only Always is offered.
     func begin(
         on parent: NSWindow, memoryFolder: URL, allowsMemory: Bool, filledWith item: Item? = nil,
-        onEnd: @escaping (Item?) -> Void
+        noting note: Note = { _, _ in {} }, onEnd: @escaping (Item?) -> Void
     ) {
         self.onEnd = onEnd
         takenNames = ProjectMemory.fileNames(in: memoryFolder)
@@ -51,7 +55,8 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
             textView.string = item.text
         }
         update()
-        parent.beginSheet(window)
+        let ended = note(window, parent)
+        parent.beginSheet(window) { _ in MainActor.assumeIsolated { ended() } }
         window.makeFirstResponder(titleField)
     }
 

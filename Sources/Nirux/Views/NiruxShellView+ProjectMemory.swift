@@ -52,12 +52,15 @@ extension NiruxShellView {
         settings.refuse("Finish what is open in Space Memory first")
     }
 
-    /// An edit or a write under way in Space Memory stays (`onTabShown`):
-    /// true while one is, when Memory for `named` in `spaceID` would read
-    /// another space or folder.
+    /// What is under way in Space Memory stays (`onTabShown`): true when
+    /// Memory for `named` in `spaceID` would read another folder during an
+    /// edit, an addition or a write, or another space during one of those
+    /// the user can end. A write alone ends without its window
+    /// (`writeProjectMemory`).
     func memoryKeepsItsFolder(in settings: SpaceSettingsSection, over spaceID: String, named: String?) -> Bool {
-        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost), panel.isBusy else { return false }
-        guard settings.spaceID == spaceID else { return true }
+        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost) else { return false }
+        guard settings.spaceID == spaceID else { return panel.hasOpenItem }
+        guard panel.isBusy else { return false }
         let shown = projectMemoryWorkspace(inProject: spaceID, named: settings.memoryWorkspaceID)
         return projectMemoryWorkspace(inProject: spaceID, named: named) !== shown
     }
@@ -118,10 +121,9 @@ extension NiruxShellView {
         settings.hideMemoryPlaceholder()
         if projectMemoryPanel == nil { projectMemoryPanel = ProjectMemoryPanel() }
         settings.memoryPanel = projectMemoryPanel
-        projectMemoryPanel?.show(
-            in: settings.memoryHost, model: model,
-            actions: projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
-        )
+        var actions = projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
+        actions.noteSheet = { [weak settings] sheet, parent in settings?.noteSheet(sheet, on: parent) ?? {} }
+        projectMemoryPanel?.show(in: settings.memoryHost, model: model, actions: actions)
     }
 
     // MARK: - Actions
