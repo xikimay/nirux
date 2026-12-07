@@ -250,6 +250,12 @@ final class GitRepositoryWatcher {
             | kFSEventStreamEventFlagUnmount
     )
 
+    /// At the checkout's own path: it was renamed, moved or deleted, and
+    /// its branch is to read again as after a change to git's files.
+    private nonisolated static let movedOrRemovedFlags = FSEventStreamEventFlags(
+        kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
+    )
+
     init?(
         layout: GitRepositoryLayout,
         branch: String?,
@@ -305,6 +311,7 @@ final class GitRepositoryWatcher {
     ) -> GitRepositoryChange? {
         if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { return nil }
         if flags & rescanFlags != 0 { return .metadata }
+        if flags & movedOrRemovedFlags != 0, path == layout.worktreeRoot { return .metadata }
         return layout.classify(path, branch: branch)
     }
 

@@ -181,26 +181,31 @@ final class GitRepositoryWatcherTests: XCTestCase {
         XCTAssertLessThan(openDescriptors() - before, 10, "over 30 folders above it")
     }
 
-    /// Renaming the watched checkout itself is one event at its path: a
-    /// change to its files, not to git's.
-    func testRenamingTheWatchedCheckoutReportsAWorktreeChange() throws {
+    /// The watched checkout itself moved or deleted is one event at its
+    /// path, read as a change to git's state.
+    func testMovingOrDeletingTheWatchedCheckoutReportsAGitChange() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let checkout = root.appendingPathComponent("checkout", isDirectory: true)
-        try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
-        // A folder without git: every event is a change to it, none from git.
-        var changes: [GitRepositoryChange] = []
-        let layout = GitRepositoryLayout(worktreeRoot: GitRepositoryLayout.canonicalPath(checkout.path), gitDirectory: nil, commonDirectory: nil)
-        let watcher = try XCTUnwrap(GitRepositoryWatcher(layout: layout, branch: nil, latency: 0.05) { changes.append($0) })
-        defer { watcher.stop() }
-        // The setup's events come before this file's.
-        try Data().write(to: checkout.appendingPathComponent("settled"))
-        waitUntil("the stream to settle (saw \(changes))", timeout: 10) { changes.contains(.worktree) }
-        changes.removeAll()
+        let ends: [(String, (URL) throws -> Void)] = [
+            ("moved", { try FileManager.default.moveItem(at: $0, to: root.appendingPathComponent("elsewhere", isDirectory: true)) }),
+            ("deleted", { try FileManager.default.removeItem(at: $0) }),
+        ]
+        for (name, end) in ends {
+            let checkout = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
+            // A folder without git: no change comes from git's files.
+            var changes: [GitRepositoryChange] = []
+            let layout = GitRepositoryLayout(worktreeRoot: GitRepositoryLayout.canonicalPath(checkout.path), gitDirectory: nil, commonDirectory: nil)
+            let watcher = try XCTUnwrap(GitRepositoryWatcher(layout: layout, branch: nil, latency: 0.05) { changes.append($0) })
+            defer { watcher.stop() }
+            // The setup's events come before this file's.
+            try Data().write(to: checkout.appendingPathComponent("settled"))
+            waitUntil("the stream to settle (saw \(changes))", timeout: 10) { changes.contains(.worktree) }
+            changes.removeAll()
 
-        try FileManager.default.moveItem(at: checkout, to: root.appendingPathComponent("moved", isDirectory: true))
-        waitUntil("a change (saw \(changes))", timeout: 10) { !changes.isEmpty }
-        XCTAssertEqual(changes, [.worktree])
+            try end(checkout)
+            waitUntil("\(name): a change to git's state (saw \(changes))", timeout: 10) { changes.contains(.metadata) }
+        }
     }
 
     /// Two watchers of one repository share its stream: both hear a
