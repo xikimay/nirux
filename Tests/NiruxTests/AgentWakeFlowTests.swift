@@ -144,6 +144,135 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Cancel Wake says what it dropped, and Undo notes it again as it
+    /// was; not over a wake the agent noted since, nor on an agent closed since.
+    func testCancelWakeIsUndone() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let arrived = try XCTUnwrap(shell.activeWorkspace)
+            let task = try keptTask(harness)
+            let wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            task.wake = wake
+            shell.cancelWake(of: task)
+            XCTAssertNil(task.wake)
+            let banner = try XCTUnwrap(shell.banner)
+            XCTAssertIdentical(banner.superview, shell)
+            XCTAssertEqual(banner.message, "“Health” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))")
+            XCTAssertEqual(banner.buttons.map(\.title), [NiruxShellView.undoTitle])
+            // A workspace that opens by itself meanwhile waits for the Undo to go.
+            shell.presentSpaceArrival(workspaceID: arrived.id)
+            try XCTUnwrap(shell.banner?.buttons.first { $0.title == NiruxShellView.undoTitle }, "the Undo kept its place").performClick(nil)
+            XCTAssertEqual(task.wake, wake)
+            XCTAssertEqual(shell.banner?.buttons.last?.title, NiruxShellView.anchorToSpaceTitle, "the arrival's, after it")
+            shell.dismissBanner()
+            XCTAssertNil(shell.banner)
+
+            shell.cancelWake(of: task)
+            // Moved to a space while its arrival waited: nothing left to offer.
+            shell.presentSpaceArrival(workspaceID: arrived.id)
+            shell.createSpace(NewSpacePanel.Draft(name: "Other", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            shell.moveWorkspaceToSpace(workspaceID: arrived.id, profileID: shell.activeProfileID)
+            XCTAssertNotEqual(arrived.profileID, WorkspaceProfile.defaultID)
+            let newer = AgentWake(at: wake.at + 60, reason: "its own")
+            task.wake = newer
+            try XCTUnwrap(shell.banner?.buttons.first { $0.title == NiruxShellView.undoTitle }).performClick(nil)
+            XCTAssertEqual(task.wake, newer)
+            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
+            XCTAssertNil(shell.banner)
+
+            // Closed under the banner: nothing to note again.
+            shell.cancelWake(of: task)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+            harness.waitUntil("it closed") { !shell.workspaces.contains { $0 === task } }
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertNil(task.wake)
+        }
+    }
+
+    /// Demote to Task says the wake it drops, and Undo keeps the agent
+    /// again as it was: its wake, and its face, unless another took it.
+    func testDemoteToTaskIsUndone() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let task = try keptTask(harness)
+            let character = try XCTUnwrap(task.character)
+            // Renamed since it was kept: its name would now draw another.
+            for name in ["Body", "Sleep", "Food", "Teeth"] where shell.workspaceStore.drawnCharacter(of: task) == character { task.title = name }
+            XCTAssertNotEqual(shell.workspaceStore.drawnCharacter(of: task), character)
+            let wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            task.wake = wake
+            shell.demoteResident(task)
+            XCTAssertFalse(task.isResident)
+            XCTAssertNil(task.wake)
+            let dropped = "“\(task.title)” is a task again · its wake on \(AgentWake.stamp(wake.at, timeZone: .current)) is dropped"
+            XCTAssertEqual(shell.banner?.message, dropped)
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertTrue(task.isResident)
+            XCTAssertEqual(task.wake, wake)
+            XCTAssertEqual(task.character, character)
+            XCTAssertNil(shell.banner)
+
+            // No wake noted: none is said dropped. Its face taken meanwhile stays the other's.
+            task.wake = nil
+            shell.demoteResident(task)
+            XCTAssertEqual(shell.banner?.message, "“\(task.title)” is a task again")
+            let folder = harness.home + "/Nirux Tasks/Taxes"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Taxes", cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+            let taxes = try XCTUnwrap(shell.workspaces.first { $0.title == "Taxes" })
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === taxes }), true))
+            taxes.character = character
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertTrue(task.isResident)
+            XCTAssertNotNil(task.character)
+            XCTAssertNotEqual(task.character, character)
+
+            // Archived under the banner: nothing to keep again.
+            shell.demoteResident(task)
+            task.isInactive = true
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertFalse(task.isResident)
+            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
+        }
+    }
+
+    /// Demoted, it lists among the tasks, whose order moves it: Undo puts
+    /// it back where it was among the agents.
+    func testUndoOfDemoteToTaskKeepsItsPlace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let parent = try XCTUnwrap(shell.activeWorkspace)
+            let first = try keptTask(harness)
+            let folder = harness.home + "/Nirux Tasks/Taxes"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Taxes", cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+            let taxes = try XCTUnwrap(shell.workspaces.first { $0.title == "Taxes" })
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === taxes }), true))
+            // A sub-task listed after the agents: its parent's tree takes the demoted one along.
+            shell.addWorkspace(title: "child", cwd: harness.home, profileID: WorkspaceProfile.defaultID)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "child" }).parentWorkspaceID = parent.id
+            let agents = { shell.workspaces.filter(\.isResident).map(\.title) }
+            XCTAssertEqual(agents(), ["Health", "Taxes"])
+            shell.demoteResident(first)
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertEqual(agents(), ["Health", "Taxes"])
+        }
+    }
+
+    /// What It Knows… on an agent with no notes says it writes them only
+    /// while a terminal of its runs Claude Code, the one that does.
+    func testOnlyAClaudeAgentIsSaidToWriteNotes() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            _ = try keptAgent(harness, in: kept.task)
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
+            let model = try XCTUnwrap(shell.projectMemoryPanel?.model)
+            XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet. It writes them as it works.")
+        }
+    }
+
     /// Another task's agent is told why it can't: only a kept one wakes.
     func testOnlyAKeptAgentNotesAWake() throws {
         try UIFlowHarness.run { harness in
@@ -365,7 +494,7 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// Its terminal is the user's shell: a wake never launches Claude over
     /// it (that would hang up the user's jobs); its row says so, and Wake
-    /// Now, the user's choice, starts it.
+    /// Now under it, the user's choice, starts it.
     func testAWakeNeverHangsUpTheUsersShell() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -381,18 +510,22 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(harness.terminalRestarts, [])
             XCTAssertNotNil(task.wake)
             let row = try row(of: task, in: shell)
-            XCTAssertEqual(row.rowSummary.status.text, "Wake Now starts Claude")
+            XCTAssertEqual(row.rowSummary.status.text, "Wake is due · Claude is closed")
+            XCTAssertTrue(row.cardActions.contains(.wake(.claudeClosed)))
             XCTAssertNotEqual(row.characterState, .asleep)
-            // Its day's wakes spent: no Continue, which would start Claude here unnamed.
+            // Its day's wakes spent: Wake Now still, never a Continue that would start Claude here unnamed.
             task.wokeAt = Array(repeating: Date().timeIntervalSince1970, count: AgentWake.dailyCap)
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
             let spent = try self.row(of: task, in: shell)
-            XCTAssertEqual(spent.rowSummary.status.text, "Wake Now starts Claude")
-            XCTAssertFalse(spent.cardActions.contains(.wakeCap))
+            XCTAssertEqual(spent.rowSummary.status.text, "Wake is due · Claude is closed")
+            XCTAssertEqual(spent.cardActions.filter { if case .wake = $0 { true } else { false } }, [.wake(.claudeClosed)])
 
             let claude = AgentStandIn()
             defer { claude.remove() }
             harness.restartedAgent = claude.command()
-            shell.wakeNow(task)
+            let button = SidebarHitRegion.wakeOffer(workspaceIndex: spent.index, workspaceID: task.id)
+            harness.waitUntil("Wake Now, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
             harness.waitUntil("the wake spent") { task.wake == nil }
         }
@@ -429,8 +562,8 @@ final class AgentWakeFlowTests: XCTestCase {
             task.wokeAt = Array(repeating: now, count: AgentWake.dailyCap)
             task.wake = AgentWake(at: now - 1, reason: "renewal", agentUUID: UUID().uuidString)
             let row = try row(of: task, in: shell)
-            XCTAssertEqual(row.rowSummary.status.text, "Wake Now starts Claude")
-            XCTAssertFalse(row.cardActions.contains(.wakeCap))
+            XCTAssertEqual(row.rowSummary.status.text, "Wake is due · Claude is closed")
+            XCTAssertFalse(row.cardActions.contains(.wake(.pastDailyCap)))
         }
     }
 
@@ -561,7 +694,12 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
             shell.checkAgentWakes(now: now)
             XCTAssertNotNil(kept.task.wake, "held")
-            XCTAssertEqual(try row(of: kept.task, in: shell).rowSummary.status.text, "Wake held · over budget")
+            // Amber: only the user lets it go, with its budget's Continue under its row.
+            let held = try row(of: kept.task, in: shell)
+            XCTAssertEqual(held.rowSummary.status.text, "Needs you · over budget")
+            XCTAssertEqual(held.rowSummary.mark, .needsYou)
+            XCTAssertEqual(held.characterState, .asking)
+            XCTAssertTrue(held.cardActions.contains { if case .budget(let offer) = $0 { offer.choices.contains(.keepGoing) } else { false } })
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
             shell.wakeNow(kept.task)
@@ -570,6 +708,10 @@ final class AgentWakeFlowTests: XCTestCase {
             kept.task.wake = AgentWake(at: now + 3_600, reason: "renewal")
             shell.cancelWake(of: kept.task)
             XCTAssertNil(kept.task.wake)
+            // Its budget's Continue lets the next ones go.
+            XCTAssertEqual(shell.wakeHold(of: kept.task, now: now), .overBudget)
+            shell.takeBudgetChoice(.keepGoing, workspaceID: kept.task.id)
+            XCTAssertNil(shell.wakeHold(of: kept.task, now: now))
         }
     }
 
@@ -612,11 +754,12 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.isSidebarExpanded = true
             shell.sidebar.isExpanded = true
             let held = try row(of: kept.task, in: shell)
-            XCTAssertEqual(held.rowSummary.status.text, "Wake held · \(AgentWake.dailyCap) wakes today")
-            XCTAssertTrue(held.cardActions.contains(.wakeCap))
+            XCTAssertEqual(held.rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today")
+            XCTAssertEqual(held.rowSummary.mark, .needsYou)
+            XCTAssertTrue(held.cardActions.contains(.wake(.pastDailyCap)))
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
-            let button = SidebarHitRegion.wakeContinue(workspaceIndex: held.index, workspaceID: kept.task.id)
+            let button = SidebarHitRegion.wakeOffer(workspaceIndex: held.index, workspaceID: kept.task.id)
             harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("[Nirux] The user wakes you now.") }
             XCTAssertNil(kept.task.wake)

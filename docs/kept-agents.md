@@ -4,7 +4,11 @@ A task without a repository (a folder under `~/Nirux Tasks`) can be kept as an a
 
 ## Keeping a task
 
-**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake; a banner says so, with **Undo** while it shows (12 seconds): it comes back with its wake, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+
+An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes, and its conversations stay in Session History.
+
+<img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
 ## Its character and its line
 
@@ -15,7 +19,7 @@ The character says how the agent is:
 - **Asleep until its wake**: eyes closed, its light down, a small "z". Its line ends with a moon and the day of its wake.
 - **Its wake came and waits**: eyes half open.
 - **Working**: a green ring, its eyes going over what it reads. Its line ends with `Working`.
-- **Asking you**: an amber ring. Its line opens on its question and the buttons to answer.
+- **Asking you**: an amber ring. Its line opens on its question and the buttons to answer. A wake that only you let go, over budget or past the day's count, shows the same ring.
 - **A wake that failed**: a red ring.
 - **Nothing to say**: eyes open.
 
@@ -39,24 +43,29 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 
 - One wake at a time: a new one replaces the last. A local time the clocks skip (summer time starts) is refused; one they play twice is its first.
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
-- Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits and the row reads `Wake Now starts Claude`.
+- Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits, the row reads `Wake is due · Claude is closed`, and **Wake Now** under it starts Claude there; while a program of yours still runs, it says so and the wake keeps waiting. A wake that failed waits the same way once its terminal is back at your shell: nothing tries it again there but Wake Now.
 - After Nirux restarts, an agent asleep stays asleep, its wake still on its line; selecting it resumes its conversation. At its time, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
 - With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
-- Past the space's task budget, no wake goes. The row reads `Wake held · over budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
-- A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Wake held · 30 wakes today` and its card offers **Continue**, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
+- Past the space's task budget, no wake goes. The row reads `Needs you · over budget`, in amber, until you press **Continue** under it or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
+- A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Needs you · 30 wakes today`, in amber, with **Continue** under it, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
-- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows; it notes the wake again unless the agent noted another or was closed since.
+- An agent at rest with no wake noted says `No wake noted` on its selected line: it won't wake by itself. A turn that just ended, or a pull request, says its own line first.
 - What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 
 Asleep, the wake's line shows on the selected row, on up to four lines. A wake that waits takes up to two lines on any row; a failed one, which waits for you, up to four. Hovering the line, or the day at the end of a closed one, shows it whole.
 
+<img src="images/kept-agents-wakes.png" width="268" alt="Four agents whose wake is due: one over budget and one past 30 wakes today, in amber with Continue under them; one whose Claude is closed, with Wake Now; one whose prompt is busy"> <img src="images/kept-agents-no-wake.png" width="268" alt="A selected agent with no wake: its goal, then “No wake noted”">
+
 ## What it knows
 
-**What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens Space Memory on its folder, titled "What <name> knows". It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.
+**What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens its folder's memory under one name, "What <name> knows", on the window and over the list. It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.
 
-Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read; an empty list says that only a Claude Code agent notes there.
+<img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
+
+Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.
 
 ## Its conversations
 

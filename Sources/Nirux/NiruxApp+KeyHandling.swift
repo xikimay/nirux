@@ -11,7 +11,7 @@ extension NiruxApp {
             // Before the click is handled, so a toast it shows stays.
             if event.window === self?.mainWindow {
                 shell.dismissToastOnInput()
-                shell.dismissSpaceArrivalOnClick(event)
+                shell.dismissBannerOnClick(event)
             }
             shell.clickBegan(onColumn: Self.column(under: event, in: shell.activeWorkspaceForKeyIntercept))
             return event // pass through so ghostty still handles selection etc.

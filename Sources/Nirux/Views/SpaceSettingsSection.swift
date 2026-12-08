@@ -168,6 +168,21 @@ final class SpaceSettingsSection: NSObject {
         host?.select(.space(tab))
     }
 
+    /// The window's title on `tab`: a kept agent's notes go by their one
+    /// name (What It Knows…), the panel's heading.
+    func windowTitle(on tab: Tab) -> String {
+        if tab == .memory, !showsMemoryPlaceholder, let memory = memoryPanel, memory.shows(in: memoryHost),
+           let model = memory.model, model.agent != nil {
+            return ProjectMemoryPanel.title(of: model)
+        }
+        return "\(title) — \(tab.title)"
+    }
+
+    /// What the Memory tab lists changed: the window's title says whose.
+    func memoryShown() {
+        host?.spaceChanged()
+    }
+
     /// The space's name, in the window's title and sidebar.
     func setTitle(_ title: String) {
         self.title = title
@@ -318,6 +333,7 @@ final class SpaceSettingsSection: NSObject {
     /// Said in the Memory tab instead of the list (no folder to read).
     func showMemoryPlaceholder(_ text: String) {
         showPlaceholder(memoryPlaceholder, text, in: memoryHost)
+        memoryShown()
     }
 
     func hideMemoryPlaceholder() {

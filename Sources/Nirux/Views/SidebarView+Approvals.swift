@@ -128,8 +128,8 @@ extension SidebarView {
             return SidebarHoverTarget.budgetChoiceButtonKey(offer: offer, choice: choice)
         case let .cloudAction(_, offer):
             return SidebarHoverTarget.cloudButtonKey(offer: offer)
-        case let .wakeContinue(_, workspaceID):
-            return SidebarHoverTarget.wakeContinueButtonKey(workspaceID: workspaceID)
+        case let .wakeOffer(_, workspaceID):
+            return SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspaceID)
         case let .missionTypeNow(workspaceIndex, columnIndex, since):
             return SidebarHoverTarget.typeNowButtonKey(workspaceIndex: workspaceIndex, columnIndex: columnIndex, since: since)
         case let .deferredAgentResume(_, _, columnID):
@@ -240,12 +240,12 @@ extension SidebarView {
 
     /// The row whose held wake a click on Continue lets go, if any: the
     /// same rules, for the same task, where the row is now.
-    static func wakeContinueClick(
+    static func wakeOfferClick(
         pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
     ) -> Int? {
         guard clickCount == 1, armedAtPress, armedAtRelease,
-              case let .wakeContinue(_, pressedTask) = pressed,
-              case let .wakeContinue(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
+              case let .wakeOffer(_, pressedTask) = pressed,
+              case let .wakeOffer(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
         return workspaceIndex
     }
 
@@ -426,7 +426,7 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onWorkspaceAction?(.resumeHere, workspaceIndex)
-        } else if let workspaceIndex = Self.wakeContinueClick(
+        } else if let workspaceIndex = Self.wakeOfferClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
         ) {

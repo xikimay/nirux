@@ -344,7 +344,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         switch selection {
         case .essentials?: title = "Settings"
         case .app(let id)?: title = appPanes.first { $0.id == id }?.title ?? "Settings"
-        case .space(let tab)?: title = "\(space?.title ?? "Space") — \(tab.title)"
+        case .space(let tab)?: title = space?.windowTitle(on: tab) ?? "Space — \(tab.title)"
         case nil: title = "Settings"
         }
         panel?.title = title

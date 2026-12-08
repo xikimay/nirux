@@ -105,16 +105,23 @@ extension NiruxShellView {
             liveAgents: columns.compactMap { $0.liveAgent(snapshot: snapshot) },
             isWorktreeBacked: GitWorktree.isLinkedWorktree(at: workspace.cwd)
         )
-        switch WorkspaceClosePolicy.decision(for: context) {
-        case .blocked:
+        switch (WorkspaceClosePolicy.decision(for: context), workspace.isResident) {
+        case (.blocked, _):
             return
-        case .close:
+        case (.close, false):
             break
-        case .confirm(let details):
+        case (.confirm(let details), false):
             guard confirmDestructiveClose(
                 message: "Close workspace “\(workspace.title)”?",
                 details: details,
                 confirmTitle: "Close Workspace"
+            ) else { return }
+        // A kept agent is never archived: closed, it is gone.
+        case (let decision, true):
+            var details: [String] = if case .confirm(let details) = decision { details } else { [] }
+            details += Self.closedAgentDetails(wake: workspace.wake)
+            guard confirmDestructiveClose(
+                message: "Close agent “\(workspace.title)”?", details: details, confirmTitle: Self.closeAgentConfirmTitle
             ) else { return }
         }
         afterUnsavedEdits(in: workspace.openColumns) { [weak self] in
@@ -228,6 +235,14 @@ extension NiruxShellView {
             self.relayout(animated: false)
             self.updateSidebar()
         }
+    }
+
+    static let closeAgentConfirmTitle = "Close Agent"
+
+    /// What closing a kept agent drops, and what stays.
+    static func closedAgentDetails(wake: AgentWake?) -> [String] {
+        let dropped = wake.map { "Its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped." }
+        return [dropped, "Its conversations stay in Session History."].compactMap(\.self)
     }
 
     /// Return and Escape cancel; closing takes a click or ⌘D. The ⌘W that

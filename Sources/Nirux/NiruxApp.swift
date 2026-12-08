@@ -416,6 +416,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         if menuItem.action == #selector(newSubtask(_:)) {
             return shell?.activeWorkspaceOffersSubtask ?? false
         }
+        if menuItem.action == #selector(renameWorkspace(_:)) {
+            menuItem.title = NiruxShellView.renameTitle(isAgent: shell?.activeWorkspace?.isResident == true)
+        }
         if [#selector(showFind(_:)), #selector(findNextMatch(_:)), #selector(findPreviousMatch(_:))].contains(menuItem.action) {
             return canFind
         }
