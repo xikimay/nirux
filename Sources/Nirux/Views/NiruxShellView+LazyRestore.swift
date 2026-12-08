@@ -176,6 +176,10 @@ extension NiruxShellView {
                 let deferred = column.deferredAgent
                 // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too.
                 let messageWaits = deferred?.lastStatus != .needsAttention && column.agentUUID.map(waiting.contains) == true
+                // Its cut turn goes on with the message that resumes it.
+                if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
+                    continuing.append(notice)
+                }
                 return messageWaits || (all && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
@@ -188,12 +192,7 @@ extension NiruxShellView {
                 isLead: workspace.isLead && column.agentUUID != nil && column.agentUUID == workspace.leadAgentUUID
             )
             let resumes = all || (resumesWork && RelaunchResume.resumes(candidate, messageWaitsFor: waiting))
-            if resumes, resumesWork, RelaunchResume.continues(candidate), let agentUUID = column.agentUUID {
-                var notice = LeadNotice(
-                    workspaceID: workspace.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)",
-                    queuedAt: now
-                )
-                notice.forSessionID = column.deferredAgent?.launch.sessionID
+            if resumes, resumesWork, RelaunchResume.continues(candidate), let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                 continuing.append(notice)
             }
             return resumes
@@ -201,6 +200,17 @@ extension NiruxShellView {
         pendingLeadNotices += continuing
         if !continuing.isEmpty { typeLeadNotices() }
         return resumed
+    }
+
+    /// Told once to go on, in the conversation its column resumes: the
+    /// turn the quit cut. Read before the column resumes.
+    static func continueNotice(for column: ColumnState, in workspace: WorkspaceState, now: TimeInterval) -> LeadNotice? {
+        guard let agentUUID = column.agentUUID else { return nil }
+        var notice = LeadNotice(
+            workspaceID: workspace.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
+        )
+        notice.forSessionID = column.deferredAgent?.launch.sessionID
+        return notice
     }
 
     private func agentsWaitingAfterRelaunch(store: MissionStore, liveSessions: [String], now: TimeInterval) -> Set<String> {
@@ -252,8 +262,14 @@ extension NiruxShellView {
         guard launch.sessionID != nil else { return rests("Nirux has no record of its conversation, so Resume could open another") }
         let liveSessions = Self.liveSessionIDs(in: workspaces)
         guard launch.openingElsewhere(liveSessions) == launch else { return rests("another terminal runs its conversation") }
+        let goesOn = column.deferredAgent?.goesOn == true ? Self.continueNotice(for: column, in: workspace, now: Date().timeIntervalSince1970) : nil
         guard resumeDeferredAgent(column, in: workspace, liveSessions: liveSessions) else {
             return rests("Nirux couldn’t prepare the Mission’s answers for its resumed prompt")
+        }
+        // Its cut turn goes on with the message.
+        if let goesOn {
+            pendingLeadNotices.append(goesOn)
+            typeLeadNotices()
         }
         updateSidebar()
         return .resumed(launch.agent)

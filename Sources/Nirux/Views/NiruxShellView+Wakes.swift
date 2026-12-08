@@ -95,11 +95,11 @@ extension NiruxShellView {
         return step
     }
 
-    /// Its cut turns go on as a wake goes: each conversation resumed, told
-    /// once (`RelaunchResume.continueText`), counted in its day; held as a
-    /// wake is, until the user's press (`byUser`). One that can't resume
-    /// (another terminal runs its conversation) rests as a task's does.
-    /// False when none went.
+    /// Its cut turns go on as a wake goes: each conversation resumed and
+    /// told once (`RelaunchResume.continueText`), counted once in its day;
+    /// held as a wake is, until the user's press (`byUser`). One that can't
+    /// resume (another terminal runs its conversation) rests as a task's
+    /// does. False when none went.
     @discardableResult
     func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
         let cut = cutColumns(of: task)
@@ -108,22 +108,18 @@ extension NiruxShellView {
         let liveSessions = Self.liveSessionIDs(in: workspaces)
         var went = false
         for column in cut {
-            guard let agentUUID = column.agentUUID, let launch = column.deferredAgent?.launch,
+            guard let launch = column.deferredAgent?.launch, let notice = Self.continueNotice(for: column, in: task, now: now),
                   launch.openingElsewhere(liveSessions) == launch, resumeDeferredAgent(column, in: task, liveSessions: liveSessions)
             else {
                 column.letDeferredAgentRest()
                 continue
             }
-            var notice = LeadNotice(
-                workspaceID: task.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
-            )
-            notice.forSessionID = launch.sessionID
             pendingLeadNotices.append(notice)
-            task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
-                .counted(in: task.wokeAt, at: now, timeZone: .current)
             went = true
         }
         if went {
+            task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
+                .counted(in: task.wokeAt, at: now, timeZone: .current)
             typeLeadNotices()
             saveState()
         }

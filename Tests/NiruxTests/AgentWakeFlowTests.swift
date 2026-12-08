@@ -773,7 +773,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(shell.pendingLeadNotices.map(\.text), Array(repeating: "[Nirux Mission] " + RelaunchResume.continueText, count: 2))
             XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [try XCTUnwrap(column.agentUUID), second])
             XCTAssertEqual(shell.pendingLeadNotices.map(\.forSessionID), ["s1", "s2"], "for the conversation each resumed")
-            XCTAssertEqual(task.wokeAt, [now, now])
+            XCTAssertEqual(task.wokeAt, [now], "one go-on")
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(shell.pendingLeadNotices.count, 2, "once")
         }

@@ -1334,7 +1334,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// screen.
     private func restingTask(
         _ title: String, _ launch: AgentLaunch, lead: UIFlowHarness.Lead, harness: UIFlowHarness, startedOutsideNirux: Bool = false,
-        lastStatus: PersistedAgentStatus = .idle
+        lastStatus: PersistedAgentStatus = .idle, goesOn: Bool = false
     ) throws -> (workspace: WorkspaceState, column: ColumnState, mission: Mission) {
         let workspaceID = UUID().uuidString, agentUUID = UUID().uuidString
         let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
@@ -1349,7 +1349,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         harness.shell.workspaceStore.selectWorkspace(id: lead.workspace.id)
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
         task.addColumn(
-            deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: lastStatus), agentUUID: agentUUID, cwd: harness.worktree
+            deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: lastStatus, goesOn: goesOn), agentUUID: agentUUID,
+            cwd: harness.worktree
         )
         return (task, try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID }), mission)
     }
@@ -1438,7 +1439,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell, lead = try harness.makeLead()
             let session = UUID().uuidString
-            let kept = try restingTask("Kept", .claude(resume: .session(session), mode: .default), lead: lead, harness: harness)
+            let kept = try restingTask(
+                "Kept", .claude(resume: .session(session), mode: .default), lead: lead, harness: harness, lastStatus: .working, goesOn: true
+            )
             let task = try restingTask("Task", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
             let asking = try restingTask(
                 "Asking", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness, lastStatus: .needsAttention
@@ -1463,6 +1466,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(harness.restoredAgentLaunches.first?.contains("--resume '\(session)'") == true, harness.restoredAgentLaunches.joined())
             XCTAssertTrue(task.column.isAwaitingResume)
             XCTAssertTrue(asking.column.isAwaitingResume, "it waited on the user")
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText], "its cut turn goes on too")
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [kept.column.agentUUID])
         }
     }
 
@@ -1476,7 +1481,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let toLead = try restingTask("Asks the Lead", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
             let toUser = try restingTask("Asks the user", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
-            let parent = try restingTask("Parent", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
+            let parent = try restingTask(
+                "Parent", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness, lastStatus: .working, goesOn: true
+            )
             // Asked before Nirux restarted.
             @MainActor func ask(_ mission: Mission) throws -> MissionEvent {
                 let question = MissionEvent(
@@ -1538,6 +1545,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))
             XCTAssertFalse(parent.column.isAwaitingResume)
             XCTAssertEqual(harness.restoredAgentLaunches.count, 5)
+            XCTAssertTrue(shell.pendingLeadNotices.contains { $0.agentUUID == parent.column.agentUUID && $0.text.hasSuffix(RelaunchResume.continueText) },
+                          "its cut turn goes on with the message")
         }
     }
 

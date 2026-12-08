@@ -592,7 +592,6 @@ final class ColumnState {
 
     /// Take the agent this column waits to start: its notice goes and the
     /// column no longer waits. Nil when nothing waits.
-
     func takeDeferredAgent() -> DeferredAgentLaunch? {
         guard let deferredAgent else { return nil }
         self.deferredAgent = nil
