@@ -18,11 +18,22 @@ private struct SplitMix: RandomNumberGenerator {
 struct NiruxCloudRunnerTests {
     typealias Runner = NiruxCloud.Runner
     typealias Data = NiruxCloud.EntryData
+    typealias Entry = NiruxCloud.Entry
+
+    private static let bash = Runner.Permission(tool: "Bash", summary: "ls")
+
+    private static func numbered(_ written: [Data]) -> [Entry] {
+        written.enumerated().map { Entry(seq: $0.offset + 1, data: $0.element) }
+    }
+
+    private static func reading(_ entries: [Entry], _ runner: Runner) -> Runner {
+        entries.reduce(runner) { $0.after(.journal($1)).runner }
+    }
 
     /// A journal as nirux-cloud's API (protocol 2) writes it, with an entry
     /// this Nirux doesn't read.
     @Test func theJournalReadsAsTheServerWritesIt() throws {
-        let written = """
+        let written = Foundation.Data("""
         [{"taskId":"task_0000000007","seq":1,"at":"2026-12-08T10:00:00.000Z","type":"task.created","data":{"owner":"mac","task":{}}},
         {"taskId":"task_0000000007","seq":2,"at":"2026-12-08T10:00:01.000Z","type":"wait.opened","data":{"wait":"w1"}},
         {"taskId":"task_0000000007","seq":3,"at":"2026-12-08T10:00:02.000Z","type":"message","data":{"from":"user","text":"yes","answers":"w1"}},
@@ -30,118 +41,146 @@ struct NiruxCloudRunnerTests {
         {"taskId":"task_0000000007","seq":5,"at":"2026-12-08T10:00:04.000Z","type":"permission.requested","data":{"requestId":"r1","tool":"Bash","summary":"ls"}},
         {"taskId":"task_0000000007","seq":6,"at":"2026-12-08T10:00:05.000Z","type":"permission.answered","data":{"requestId":"r1","allow":false}},
         {"taskId":"task_0000000007","seq":7,"at":"2026-12-08T10:00:06.000Z","type":"wait.closed","data":{"wait":"r1"}},
-        {"taskId":"task_0000000007","seq":8,"at":"2026-12-08T10:00:07.000Z","type":"task.status","data":{"status":"working"}}]
-        """
-        let journal = try JSONDecoder().decode([NiruxCloud.Entry].self, from: Foundation.Data(written.utf8))
+        {"taskId":"task_0000000007","seq":8,"at":"2026-12-08T10:00:07.000Z","type":"task.status","data":{"status":"working"}},
+        {"taskId":"task_0000000007","seq":9,"at":"2026-12-08T10:00:08.000Z","type":"agent.session","data":{"id":"s1"}},
+        {"taskId":"task_0000000007","seq":10,"at":"2026-12-08T10:00:09.000Z","type":"message","data":{"from":"agent","text":"Done."}}]
+        """.utf8)
+        let journal = try JSONDecoder().decode([Entry].self, from: written)
         let read: [Data] = [
             .unread("task.created"), .waitOpened("w1"), .message(from: .user, text: "yes", answers: "w1"), .waitClosed("w1", by: 3),
             .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .permissionAnswered(wait: "r1", allow: false),
-            .waitClosed("r1", by: nil), .status("working"),
+            .waitClosed("r1", by: nil), .status("working"), .session("s1"), .message(from: .agent, text: "Done.", answers: nil),
         ]
-        #expect(journal == read.enumerated().map { NiruxCloud.Entry(seq: $0.offset + 1, data: $0.element) })
+        #expect(journal == Self.numbered(read))
         #expect(NiruxCloud.openWaits(Array(journal.prefix(5))) == ["r1"], "w1 closed, r1 asked")
-        for data in read.dropFirst() {
-            #expect(try JSONDecoder().decode(Data.self, from: JSONEncoder().encode(data)) == data, "what the Mac writes reads back")
+
+        let served = try #require(try JSONSerialization.jsonObject(with: written) as? [NSDictionary])
+        for (data, entry) in zip(read, served).dropFirst() {
+            let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(data)) as? NSDictionary
+            let type = try #require(entry["type"]), fields = try #require(entry["data"])
+            #expect(sent == ["type": type, "data": fields], "the Mac writes an entry as the server does: no other field, none set to null")
         }
+        #expect(throws: EncodingError.self) { try JSONEncoder().encode(Data.unread("task.created")) }
     }
 
     @Test func anAnswerReachesTheAgentOnlyAtTheWaitItNames() {
-        var (runner, written) = Runner().after(.asked(wait: "w1", permission: nil))
-        #expect(written == [.waitOpened("w1"), .status("idle")])
-        let journal: [Data] = [
-            .waitOpened("w1"), .status("idle"), .message(from: .user, text: "old", answers: "w0"),
-            .message(from: .user, text: "anytime", answers: nil), .message(from: .user, text: "yes", answers: "w1"),
-            .message(from: .user, text: "no", answers: "w1"), .permissionAnswered(wait: "w1", allow: true),
-        ]
-        for (offset, data) in journal.enumerated() { runner = runner.after(.journal(.init(seq: offset + 1, data: data))).runner }
-        #expect(runner.answers == [.init(seq: 5, reply: .text("yes")), .init(seq: 6, reply: .text("no"))])
-        #expect(runner.next?.seq == 5)
+        var (runner, written) = Runner().after(.waits(at: [.init(name: "w1")]))
+        #expect(written == [.waitOpened("w1")])
+        runner = Self.reading(Self.numbered([
+            .waitOpened("w1"), .message(from: .user, text: "old", answers: "w0"),
+            .message(from: .user, text: "anytime", answers: nil), .permissionAnswered(wait: "w1", allow: true),
+            .message(from: .agent, text: "Shall I?", answers: "w1"),
+            .message(from: .user, text: "yes", answers: "w1"), .message(from: .user, text: "no", answers: "w1"),
+        ]), runner)
+        #expect(runner.next == .init(seq: 6, stop: "w1", reply: .text("yes")), "the oldest answer in the user's words to the wait the agent is at")
+        for seq in [6, 9] {
+            let misread = runner.after(.journal(.init(seq: seq, data: .message(from: .user, text: "again", answers: "w1")))).runner
+            #expect(misread == runner, "only the journal's next entry is read")
+        }
 
-        runner = runner.after(.gave(seq: 5)).runner
-        #expect(runner.next == nil, "one answer at a time")
-        (runner, written) = runner.after(.got(.text("yes")))
-        #expect(written == [.waitClosed("w1", by: 5), .status("working")])
-        #expect(runner.wait == nil && runner.next == nil, "the second answer lost the wait")
+        (runner, written) = runner.after(.gives(seq: 6))
+        #expect(written == [.waitClosed("w1", by: 6)])
+        #expect(runner.next == nil && runner.waits.isEmpty, "the second answer lost the wait")
+        #expect(runner.after(.gives(seq: 7)).write.isEmpty)
+        #expect(runner.after(.waits(at: [.init(name: "w1")])).write.isEmpty, "a wait closes once, for good")
     }
 
-    @Test func whatTheAgentGotElsewhereClosesTheWaitUnanswered() {
-        let asked = Runner().after(.asked(wait: "w1", permission: nil)).runner
-            .after(.journal(.init(seq: 1, data: .message(from: .user, text: "yes", answers: "w1")))).runner
-        #expect(asked.after(.got(.text("yes"))).write == [
-            .message(from: .user, text: "yes", answers: nil), .waitClosed("w1", by: nil), .status("working"),
-        ], "typed at the Mac, not given by Nirux: the screen's answer is not the one delivered")
-        #expect(asked.after(.got(nil)).write == [.waitClosed("w1", by: nil), .status("working")])
-        #expect(asked.after(.stopped).write == [.waitClosed("w1", by: nil), .status("stopped")])
-        #expect(asked.after(.asked(wait: "r1", permission: .init(tool: "Bash", summary: "ls"))).write == [
-            .waitClosed("w1", by: nil), .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .status("needs-you"),
+    @Test func aWaitTheAgentLeavesClosesUnanswered() {
+        let turn = Runner.Stop(name: "w1"), ask = Runner.Stop(name: "r1", permission: Self.bash)
+        var (runner, written) = Runner().after(.waits(at: [turn, ask, turn]))
+        #expect(written == [.waitOpened("w1"), .permissionRequested(wait: "r1", tool: "Bash", summary: "ls")], "one wait to a stop")
+        #expect(runner.after(.waits(at: [ask, turn])).write.isEmpty, "the agent is where it was")
+        runner = Self.reading(Self.numbered([
+            .message(from: .user, text: "yes", answers: "r1"), .permissionAnswered(wait: "r1", allow: false),
+            .message(from: .user, text: "go on", answers: "w1"),
+        ]), runner)
+        #expect(runner.next == .init(seq: 2, stop: "r1", reply: .permission(allow: false)), "words are never given at a permission")
+
+        (runner, written) = runner.after(.waits(at: [turn]))
+        #expect(written == [.waitClosed("r1", by: nil)], "answered at the Mac, or out of Nirux's reach: no screen's answer is the one the agent got")
+        #expect(runner.next?.seq == 3 && runner.after(.gives(seq: 2)).write.isEmpty)
+        #expect(runner.after(.waits(at: [])).write == [.waitClosed("w1", by: nil)])
+    }
+
+    @Test func aRestartFindsTheAgentAtItsWaitWithTheAnswerSentMeanwhile() {
+        let journal = Self.numbered([
+            .waitOpened("w0"), .waitClosed("w0", by: nil), .waitOpened("w1"), .session("s1"),
+            .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .status("needs-you"),
+            .message(from: .user, text: "sure", answers: "r1"), .message(from: .user, text: "yes", answers: "w1"),
+            .permissionAnswered(wait: "r1", allow: true),
         ])
+        let (resumed, kept) = Runner.resuming(journal, at: [.init(name: "w1"), .init(name: "r1", permission: Self.bash)])
+        #expect(kept.isEmpty && resumed.seen == 9 && resumed.waits == ["w1", "r1"])
+        #expect(resumed.next == .init(seq: 8, stop: "w1", reply: .text("yes")), "the permission still takes no words")
+        #expect(resumed.after(.gives(seq: 8)).runner.next == .init(seq: 9, stop: "r1", reply: .permission(allow: true)))
+        #expect(resumed.after(.session("s1")).write.isEmpty && resumed.after(.status(.needsYou)).write.isEmpty, "what the journal already says")
+        #expect(resumed.after(.status(.idle)).write == [.status("idle")])
+        #expect(resumed.after(.session("s2")).write == [.session("s2")])
+        #expect(resumed.after(.said("Done.")).write == [.message(from: .agent, text: "Done.", answers: nil)])
+
+        let (found, written) = Runner.resuming(journal, at: [.init(name: "w1"), .init(name: "w0")])
+        #expect(written == [.waitClosed("r1", by: nil)], "the permission is out of reach; w0 had closed, for good")
+        #expect(found.after(.gives(seq: 9)).write.isEmpty)
+        #expect(found.after(.gives(seq: 8)).write == [.waitClosed("w1", by: 8)])
     }
 
-    @Test func aPermissionTakesYesOrNoAndARestartClosesWhatWasLeftOpen() {
-        var runner = Runner().after(.asked(wait: "r1", permission: .init(tool: "Bash", summary: "ls"))).runner
-        runner = runner.after(.journal(.init(seq: 1, data: .message(from: .user, text: "yes", answers: "r1")))).runner
-        #expect(runner.next == nil, "words are never typed into a permission")
-        runner = runner.after(.journal(.init(seq: 2, data: .permissionAnswered(wait: "r1", allow: false)))).runner
-        #expect(runner.next == .init(seq: 2, reply: .permission(allow: false)))
-
-        let journal: [Data] = [.waitOpened("w0"), .waitClosed("w0", by: nil), .waitOpened("w1"), .session("s1"),
-                               .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .status("needs-you")]
-        let resumed = Runner.resuming(journal.enumerated().map { .init(seq: $0.offset + 1, data: $0.element) })
-        #expect(resumed.write == [.waitClosed("w1", by: nil), .waitClosed("r1", by: nil)])
-        #expect(resumed.runner.seen == 6 && resumed.runner.wait == nil)
-        #expect(resumed.runner.after(.session("s1")).write.isEmpty, "the conversation the journal already names")
-    }
-
-    /// The server's journal with its door, the runner, and what the agent
-    /// itself knows: any order of turn ends, permissions, answers from
-    /// screens, keys pressed at the Mac, reads and restarts.
+    /// The server's journal, the entries Nirux still has to write, the
+    /// runner, and what the agent itself knows.
     private struct World {
-        var journal: [NiruxCloud.Entry] = []
+        var journal: [Entry] = []
+        var unwritten: [Data] = []
         var runner = Runner()
-        var working = false
-        var at: (wait: String, permission: Bool)?
-        var got: [Int] = []
-        var asked = 0
+        /// Where the agent waits, and whether it asks a permission there.
+        var stops: [(name: String, permission: Bool)] = []
+        var left: [String] = []
+        /// The answer the agent got at a stop.
+        var got: [String: Int] = [:]
+        var met = 0
 
-        mutating func write(_ entries: [Data]) {
-            for data in entries { journal.append(.init(seq: journal.count + 1, data: data)) }
+        var asked: [Runner.Stop] {
+            stops.map { .init(name: $0.name, permission: $0.permission ? NiruxCloudRunnerTests.bash : nil) }
         }
 
         mutating func tell(_ event: Runner.Event) {
             let (next, written) = runner.after(event)
             runner = next
-            write(written)
+            unwritten += written
         }
 
-        mutating func ask(permission: Bool) {
-            guard working, at == nil else { return }
-            asked += 1
-            at = ("w\(asked)", permission)
-            working = false
-            tell(.asked(wait: "w\(asked)", permission: permission ? .init(tool: "Bash", summary: "ls") : nil))
+        mutating func write() {
+            guard !unwritten.isEmpty else { return }
+            journal.append(.init(seq: journal.count + 1, data: unwritten.removeFirst()))
         }
 
-        mutating func pressAtTheMac() {
-            guard !working else { return }
-            let reply: Runner.Reply = at?.permission == true ? .permission(allow: true) : .text("typed at the Mac")
-            at = nil
-            working = true
-            tell(.got(reply))
+        mutating func stop(permission: Bool) {
+            guard stops.count < 3 else { return }
+            met += 1
+            stops.append(("s\(met)", permission))
+            tell(.waits(at: asked))
         }
 
-        mutating func answerFromAScreen(permission: Bool, pick: Int) {
-            let waits: [String] = journal.compactMap {
-                switch $0.data {
-                case .waitOpened(let wait) where !permission: wait
-                case .permissionRequested(let wait, _, _) where permission: wait
-                default: nil
-                }
-            }
-            guard !waits.isEmpty else { return }
-            let wait = waits[pick % waits.count]
-            guard NiruxCloud.openWaits(journal).contains(wait) else { return }
-            write([permission ? .permissionAnswered(wait: wait, allow: pick % 2 == 0)
-                    : .message(from: .user, text: "answer \(journal.count)", answers: wait)])
+        /// A key at the Mac, a hook that gave up, the agent's end.
+        mutating func leave(_ pick: Int) {
+            guard !stops.isEmpty else { return }
+            left.append(stops.remove(at: pick % stops.count).name)
+            tell(.waits(at: asked))
+        }
+
+        /// Nirux takes the agent to be back at a stop it left.
+        mutating func flap(_ pick: Int) {
+            guard !left.isEmpty else { return }
+            tell(.waits(at: asked + [.init(name: left[pick % left.count])]))
+            tell(.waits(at: asked))
+        }
+
+        /// The server takes an answer, of either kind, only while its wait is open.
+        mutating func answerFromAScreen(_ pick: Int) {
+            let open = NiruxCloud.openWaits(journal)
+            guard !open.isEmpty else { return }
+            let wait = open[pick % open.count]
+            journal.append(.init(seq: journal.count + 1, data: pick % 3 == 0
+                ? .permissionAnswered(wait: wait, allow: pick % 2 == 0)
+                : .message(from: .user, text: "answer \(journal.count)", answers: wait)))
         }
 
         mutating func read() {
@@ -149,68 +188,103 @@ struct NiruxCloudRunnerTests {
             tell(.journal(journal[runner.seen]))
         }
 
-        mutating func give() {
-            guard let answer = runner.next else { return }
-            let named: String? = switch journal[answer.seq - 1].data {
-            case .message(_, _, let wait): wait
-            case .permissionAnswered(let wait, _): wait
-            default: nil
-            }
-            #expect(named != nil && named == at?.wait, "an answer reaches the agent only at the wait it names")
-            tell(.gave(seq: answer.seq))
-            got.append(answer.seq)
-            at = nil
-            working = true
-            tell(.got(answer.reply))
+        /// An entry again, or one too far.
+        mutating func misread(_ pick: Int) {
+            guard !journal.isEmpty else { return }
+            tell(.journal(journal[pick % journal.count]))
         }
 
-        mutating func restart() {
-            let (resumed, written) = Runner.resuming(journal)
-            runner = resumed
-            write(written)
-            at = nil
-            working = false
+        static func sent(_ entry: Entry) -> (wait: String, reply: Runner.Reply)? {
+            switch entry.data {
+            case .message(.user, let text, let wait?): (wait, .text(text))
+            case .permissionAnswered(let wait, let allow): (wait, .permission(allow: allow))
+            default: nil
+            }
+        }
+
+        static func asksPermission(_ reply: Runner.Reply) -> Bool {
+            if case .permission = reply { true } else { false }
+        }
+
+        mutating func give() {
+            guard let answer = runner.next else { return }
+            let sent = Self.sent(journal[answer.seq - 1])
+            #expect(sent?.wait == answer.stop && sent?.reply == answer.reply, "an answer reaches the agent only at the wait it names")
+            #expect(stops.first { $0.name == answer.stop }?.permission == Self.asksPermission(answer.reply), "as what the agent takes there")
+            #expect(got[answer.stop] == nil, "one answer to a wait")
+            tell(.gives(seq: answer.seq))
+            got[answer.stop] = answer.seq
+            tell(.waits(at: asked))
+            stops.removeAll { $0.name == answer.stop }
+            tell(.waits(at: asked))
+        }
+
+        /// Nirux writes what it had kept and reads the journal whole again:
+        /// with the agent still in its hands, or after it quit, the
+        /// permissions then out of its reach.
+        mutating func restart(quit: Bool) {
+            while !unwritten.isEmpty { write() }
+            if quit {
+                left += stops.filter { $0.permission }.map { $0.name }
+                stops.removeAll { $0.permission }
+            }
+            (runner, unwritten) = Runner.resuming(journal, at: asked)
+        }
+
+        func check() {
+            #expect(runner.seen == journal.count)
+            #expect(runner.waits == stops.map { $0.name })
+            let opened: [String] = journal.compactMap {
+                switch $0.data {
+                case .waitOpened(let wait), .permissionRequested(let wait, _, _): wait
+                default: nil
+                }
+            }
+            let closes: [(String, Int?)] = journal.compactMap { if case .waitClosed(let wait, let by) = $0.data { (wait, by) } else { nil } }
+            #expect(opened == (0..<met).map { "s\($0 + 1)" }, "each stop opens one wait")
+            #expect(Set(closes.map { $0.0 }).count == closes.count, "which closes once")
+            let closedBy = Dictionary(closes, uniquingKeysWith: { first, _ in first })
+            for name in opened {
+                if let stop = stops.first(where: { $0.name == name }) {
+                    #expect(closedBy[name] == nil, "open while the agent waits there")
+                    let pending = journal.compactMap(Self.sent).filter { $0.wait == name && Self.asksPermission($0.reply) == stop.permission }
+                    #expect(pending.isEmpty, "an answer the agent can take doesn't wait")
+                } else {
+                    #expect(closedBy[name] == .some(got[name]), "closed by what the agent got")
+                }
+            }
         }
     }
 
-    // nirux-cloud's specs/Answers.tla: RightWait as each answer is given;
-    // Truthful and EveryCommandSettles once everything is read.
+    // nirux-cloud's specs/Answers.tla, each wait on its own: RightWait and
+    // Consumed as each answer is given; Truthful and EveryCommandSettles
+    // once everything is written, read and given.
     @Test func onAnyRunTheJournalSaysWhatTheAgentGot() {
         var random = SplitMix(state: 2026_12_08)
         for _ in 0..<400 {
             var world = World()
-            for _ in 0..<60 {
-                switch Int.random(in: 0..<10, using: &random) {
-                case 0: world.ask(permission: false)
-                case 1: world.ask(permission: true)
-                case 2: world.pressAtTheMac()
-                case 3: world.answerFromAScreen(permission: false, pick: Int.random(in: 0..<20, using: &random))
-                case 4: world.answerFromAScreen(permission: true, pick: Int.random(in: 0..<20, using: &random))
-                case 5: world.give()
-                case 6: world.restart()
+            for _ in 0..<80 {
+                let pick = Int.random(in: 0..<60, using: &random)
+                switch Int.random(in: 0..<15, using: &random) {
+                case 0: world.stop(permission: false)
+                case 1: world.stop(permission: true)
+                case 2: world.leave(pick)
+                case 3, 4: world.answerFromAScreen(pick)
+                case 5, 6: world.give()
+                case 7: world.restart(quit: true)
+                case 14: world.restart(quit: false)
+                case 8: world.flap(pick)
+                case 9: world.misread(pick)
+                case 10, 11: world.write()
                 default: world.read()
                 }
             }
-            while world.runner.seen < world.journal.count || world.runner.next != nil {
+            while !world.unwritten.isEmpty || world.runner.seen < world.journal.count || world.runner.next != nil {
+                world.write()
                 world.read()
                 world.give()
             }
-            #expect(world.runner.wait == world.at?.wait)
-            let closedBy: [String: Int?] = world.journal.reduce(into: [:]) { closed, entry in
-                if case .waitClosed(let wait, let by) = entry.data, closed[wait] == nil { closed[wait] = .some(by) }
-            }
-            for entry in world.journal {
-                let named: String? = switch entry.data {
-                case .message(.user, _, let wait?): wait
-                case .permissionAnswered(let wait, _): wait
-                default: nil
-                }
-                guard let named else { continue }
-                let reached = world.got.filter { $0 == entry.seq }.count
-                #expect(reached <= 1)
-                #expect(closedBy[named] != nil, "every answer settles")
-                #expect((closedBy[named] == .some(entry.seq)) == (reached == 1), "delivered in the journal means the agent got it")
-            }
+            world.check()
         }
     }
 }

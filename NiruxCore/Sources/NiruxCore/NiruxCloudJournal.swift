@@ -5,10 +5,20 @@ extension NiruxCloud {
         case agent, user
     }
 
+    /// The agents a task's record can name (packages/protocol's Agent).
+    public enum Agent: String, Codable, Sendable {
+        case claude, codex, agy
+    }
+
+    /// How a task's agent stands (packages/protocol's TaskStatus).
+    public enum Status: String, Sendable {
+        case working, needsYou = "needs-you", idle, stopped
+    }
+
     /// What a journal entry says (packages/protocol's JournalData), as far
     /// as the Mac reads or writes it; `unread` names any other type.
     public enum EntryData: Equatable, Sendable {
-        /// "working", "needs-you", "idle" or "stopped".
+        /// A `Status`, or one a newer server has.
         case status(String)
         /// The Claude conversation the agent runs.
         case session(String)
@@ -106,7 +116,7 @@ extension NiruxCloud.EntryData: Codable {
         }
     }
 
-    private var written: (type: String, fields: Fields) {
+    private var written: (type: String, fields: Fields?) {
         switch self {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
@@ -116,13 +126,16 @@ extension NiruxCloud.EntryData: Codable {
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
         case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
-        case .unread(let type): (type, Fields())
+        case .unread(let type): (type, nil)
         }
     }
 
     public func encode(to encoder: Encoder) throws {
+        guard let fields = written.fields else {
+            throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "an entry Nirux doesn't read can't be written"))
+        }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(written.type, forKey: .type)
-        try container.encode(written.fields, forKey: .data)
+        try container.encode(fields, forKey: .data)
     }
 }
