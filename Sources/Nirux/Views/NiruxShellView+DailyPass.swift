@@ -148,6 +148,7 @@ extension NiruxShellView {
             facts.tasks = DailyPass.tasks(tasks.map { ($0.activity, $0.repository) }, with: reads)
             facts.reported = reported
             facts.checklistReach = ReviewChecklist.reached(reads.checklistReaches, in: window)
+            facts.environmentFlags = reads.environmentFlags
             completion(facts)
         }
     }
@@ -391,7 +392,8 @@ extension NiruxShellView {
             let commits = DailyPass.commitTimes(tasks.map { ($0.folder, $0.repository.flatMap { bases[$0]?.ref }) })
             let read = DailyPass.Reads(
                 repositories: reports, findings: findings, commits: commits, bases: bases,
-                checklistReaches: ReviewChecklist.reaches.load(spaceID: spaceID)
+                checklistReaches: ReviewChecklist.reaches.load(spaceID: spaceID),
+                environmentFlags: SpaceKnowledge.store(spaceID: spaceID).map(KnowledgeFlag.load(in:))?.filter { $0.kind == .environment } ?? []
             )
             DispatchQueue.main.async { @MainActor in completion(read, threadWaits) }
         }

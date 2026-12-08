@@ -253,7 +253,7 @@ struct KnowledgeHookTests {
         let keys = [
             LogKey("id", [#""f-1""#, #""f\u0031""#, "1", "null"], bytes: strings),
             LogKey("t", ["1700000000"] + Self.oddTimes),
-            LogKey("kind", [#""gap""#, #""error""#, #""contradiction""#, #""Gap""#, "null"]),
+            LogKey("kind", [#""gap""#, #""error""#, #""contradiction""#, #""environment""#, #""Gap""#, "null"]),
             LogKey("brick", [#""b-1""#, "null", "2"], bytes: strings),
             LogKey("about", [#""layers""#, #""a\nb""#, "null"], bytes: strings),
             LogKey("text", [#""it moved""#, #""\u00e9""#, "{}"], bytes: strings),

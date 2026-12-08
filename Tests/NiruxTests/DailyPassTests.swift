@@ -286,6 +286,30 @@ final class DailyPassTests: XCTestCase {
         XCTAssertTrue(digest.contains("morning triage"))
     }
 
+    /// What an agent flagged in its environment is news the day it is
+    /// flagged, listed with its task; what was flagged before the window
+    /// shows what comes back.
+    func testWhatGotInAgentsWayIsNewsTheDayItIsFlagged() {
+        var facts = DailyPass.Facts(spaceName: "Export", window: window, findings: [], repositories: [], triagedRuns: [],
+                                    flakyTests: [], missions: [], proposals: [], briefRules: [])
+        facts.environmentFlags = [
+            KnowledgeFlag(time: now - 72 * hour, kind: .environment, brick: nil, about: "gh", text: "gh is signed out", evidence: nil, task: "w0")
+        ]
+        XCTAssertFalse(facts.hasNews, "flagged before the window")
+        XCTAssertFalse(DailyPass.digest(facts, timeZone: utc).text.contains("agents’ way"))
+        facts.environmentFlags.append(KnowledgeFlag(
+            time: now - hour, kind: .environment, brick: nil, about: "setup script", text: "npm ci fails with no network",
+            evidence: "scripts/setup.sh", task: "w1"
+        ))
+        XCTAssertTrue(facts.hasNews)
+        facts.tasks = [DailyPass.TaskActivity(id: "w1", title: "Login")]
+        let digest = DailyPass.digest(facts, timeZone: utc).text
+        XCTAssertTrue(digest.contains("## What got in agents’ way\n"), digest)
+        XCTAssertTrue(
+            digest.contains("- “Login” · setup script: npm ci fails with no network (scripts/setup.sh)\n- flagged before this window: gh"), digest
+        )
+    }
+
     private func facts() -> DailyPass.Facts {
         let layer = ReviewFindings.Finding(kind: "backing-layer", text: "The layer was replaced")
         let report = DailyPass.RepositoryReport(

@@ -453,6 +453,8 @@ enum DailyPass {
         /// (`ReviewChecklist.reached`).
         var checklistReach = ReviewChecklist.Tally()
         var planLines: [String] = []
+        /// What agents flagged in their environment (`flag_knowledge`), as kept.
+        var environmentFlags: [KnowledgeFlag] = []
 
         /// Anything for the pass to read. What GitHub didn't say isn't: a
         /// signed-out gh would make every day one.
@@ -463,6 +465,7 @@ enum DailyPass {
                 || proposals.contains { window.contains($0.decidedAt) }
                 || forgottenTasks(tasks, now: window.end).contains { !reported.contains($0.key) }
                 || checklistReach.isBroken
+                || environmentFlags.contains { window.contains($0.time) }
         }
 
         /// The pass runs on news, or on anything waiting: its morning line
@@ -563,8 +566,8 @@ enum DailyPass {
                 Part(text: checklistSection(facts)).kept(), rulesSection(facts, limit).kept(),
                 Part(text: planSection),
                 forgottenSection(forgotten, reported: facts.reported, limit), findingsSection(facts, limit),
-                pullRequestsSection(facts, limit), ciSection(facts, limit, timeZone: timeZone), missionsSection(facts, limit, timeZone: timeZone),
-                threadWaitsSection(facts, limit)
+                pullRequestsSection(facts, limit), ciSection(facts, limit, timeZone: timeZone), environmentSection(facts, limit),
+                missionsSection(facts, limit, timeZone: timeZone), threadWaitsSection(facts, limit)
             ]
             if joined(header, parts).count <= budget { break }
         }
@@ -748,6 +751,26 @@ enum DailyPass {
         return Part(
             text: section("CI", flaky + items.prefix(limit.items).map(\.line), total: flaky.count + items.count),
             leftOut: items.dropFirst(limit.items).map(\.time), times: items.map(\.time)
+        )
+    }
+
+    /// What agents flagged in their environment in the window, by time,
+    /// then the last ones flagged before it: what comes back shows.
+    private static func environmentSection(_ facts: Facts, _ limit: Limits) -> Part {
+        let flags = facts.environmentFlags.sorted { $0.time < $1.time }
+        let shown = flags.filter { facts.window.contains($0.time) }
+        guard !shown.isEmpty else { return Part() }
+        let what = "Agents flagged these with flag_knowledge and went on. What comes back is a task to start, or a line to the user "
+            + "when the fix is theirs (a sign-in, a tool to install, the setup script)."
+        let lines = shown.prefix(limit.items).map { flag -> String in
+            let task = facts.tasks.first { $0.id == flag.task }.map { "“\(quote($0.title))” · " } ?? ""
+            return "- \(task)\(quote(flag.about)): \(quote(flag.text))" + (flag.evidence.map { " (\(quote($0)))" } ?? "")
+        }
+        let earlier = flags.filter { $0.time < facts.window.start }.suffix(limit.sightings).map { quote($0.about) }
+        let before = earlier.isEmpty ? [] : ["- flagged before this window: " + earlier.joined(separator: "; ")]
+        return Part(
+            text: section("What got in agents’ way", [what] + lines + before, total: 1 + shown.count + before.count),
+            leftOut: shown.dropFirst(limit.items).map(\.time), times: shown.map(\.time)
         )
     }
 
