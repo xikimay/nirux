@@ -339,6 +339,16 @@ final class AgentHookCenter {
            !(statusMessage.map { writeTurnStatus(of: $0, endedAt: event.timestamp, in: resolution.workspace) } ?? false) {
             resolution.workspace.forgetTurnStatus(turnEndedAt: event.timestamp)
         }
+        // Failed or not, it ends the wake that went before it.
+        if event.kind == .claude, [.stop, .stopFailure].contains(event.name), event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp),
+           let wake = resolution.column.takeWakeTurn(endedAt: event.timestamp, by: event.emitterProcess) {
+            let itsWords = wake.isItsOwn ? statusMessage : nil
+            // A message its waiter hook took in meanwhile came with no key: its last words may answer that one.
+            let tookAMessage = itsWords != nil && MissionWaitHook.mailbox.claims().contains {
+                $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt && $0.claimedAt <= event.timestamp
+            }
+            writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
+        }
         return outcome
     }
 
@@ -413,7 +423,7 @@ final class AgentHookCenter {
             // Put behind already (a later turn end in the same drain): no
             // run for it.
             guard let workspace, workspace.awaitedTurnStatus == time else { return }
-            let status = await writer.status(of: message)
+            let status = await writer.status(of: message, afterWake: false)
             guard let self else { return }
             // Turned off meanwhile: no line.
             if workspace.settleTurnStatus(self.turnStatusWriter == nil ? nil : status, turnEndedAt: time) {
@@ -421,6 +431,23 @@ final class AgentHookCenter {
             }
         }
         return true
+    }
+
+    /// A kept agent's wake that went at `wokeAt` is over
+    /// (`ColumnState.takeWakeTurn`): its row's "Last" tells what `message`,
+    /// its own turn's last, says it found, asked beside its status line;
+    /// with no message, or no answer, that it woke.
+    private func writeLast(of workspace: WorkspaceState, wokeAt: TimeInterval, saying message: String?) {
+        guard let message, let writer = turnStatusWriter else {
+            if workspace.wakeTurnEnded(wokeAt: wokeAt, nil) { onTurnStatus?(workspace) }
+            return
+        }
+        Task { @MainActor [weak self, weak workspace] in
+            let found = await writer.status(of: message, afterWake: true)
+            // Turned off meanwhile: no words.
+            guard let self, let workspace, workspace.wakeTurnEnded(wokeAt: wokeAt, self.turnStatusWriter == nil ? nil : found) else { return }
+            self.onTurnStatus?(workspace)
+        }
     }
 
     /// How long a turn end that ends on a question waits before it asks

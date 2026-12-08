@@ -13,6 +13,7 @@ final class AgentWakeFlowTests: XCTestCase {
         let pty: PtySession
         let agentUUID: String
         let claude: AgentStandIn
+        @MainActor var column: ColumnState? { task.columns.first { $0.agentUUID == agentUUID } }
     }
 
     /// A task without a repository the user keeps as an agent, in its own
@@ -30,7 +31,9 @@ final class AgentWakeFlowTests: XCTestCase {
     /// A kept task's claude, a stand-in whose first turn ended: at a free
     /// prompt, in a conversation named after its column. `launchPrompt`:
     /// what it opened on. The week budget is known (a usage report in).
-    private func keptAgent(_ harness: UIFlowHarness, in task: WorkspaceState? = nil, launchPrompt: String? = nil) throws -> Kept {
+    private func keptAgent(
+        _ harness: UIFlowHarness, in task: WorkspaceState? = nil, launchPrompt: String? = nil, firstTurnEnded: Bool = true
+    ) throws -> Kept {
         let task = try task ?? keptTask(harness)
         let claude = AgentStandIn()
         addTeardownBlock { claude.remove() }
@@ -41,18 +44,18 @@ final class AgentWakeFlowTests: XCTestCase {
         column.onAgentAttention = { _ in }
         let pty = try XCTUnwrap(column.pty)
         harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
-        try endFirstTurn(of: column, session: agentUUID)
+        try endFirstTurn(of: column, session: agentUUID, ended: firstTurnEnded)
         if harness.shell.usageMonitor == nil { harness.shell.usageMonitor = Self.monitor(harness) }
         return Kept(task: task, pty: pty, agentUUID: agentUUID, claude: claude)
     }
 
     /// Its claude's hooks: its conversation `session` started, a turn ran
     /// and ended.
-    private func endFirstTurn(of column: ColumnState, session: String, source: String = "startup") throws {
+    private func endFirstTurn(of column: ColumnState, session: String, source: String = "startup", ended: Bool = true) throws {
         let pty = try XCTUnwrap(column.pty)
         let snapshot = ProcessSnapshot()
         let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
-        for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] {
+        for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop].prefix(ended ? 3 : 2) {
             let event = AgentHookEvent(
                 kind: .claude, name: name, agentUUID: column.agentUUID, sessionID: session, emitterProcess: claude.instance,
                 source: name == .sessionStart ? source : nil, timestamp: Date().timeIntervalSince1970
@@ -144,6 +147,62 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// What its last wake found is new, a dot beside its name, until the
+    /// user has its row open in front of them; a relaunch keeps it.
+    func testItsLastWakeIsNewUntilItsRowIsOpened() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.sideEffects.appIsActive = { true }
+            shell.isSidebarExpanded = true
+            let task = try keptTask(harness)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 !== task }))
+            let woke = Date().timeIntervalSince1970 - 3_600
+            let news = AgentLast(at: woke, state: .unread, words: "visa approved")
+            task.last = news
+            XCTAssertEqual(try row(of: task, in: shell).last?.isNew, true)
+            XCTAssertTrue(try XCTUnwrap(try row(of: task, in: shell).last).line.hasSuffix(" · visa approved"))
+
+            shell.saveState()
+            shell.restoreState()
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.id == task.id })
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, true, "read back at launch, still new")
+            XCTAssertEqual(restored.last, news)
+
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === restored }))
+            XCTAssertEqual(restored.last?.state, .read)
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, false)
+
+            // Its next wake's turn ends with its row open and the user in another app: read once they are back.
+            shell.sideEffects.appIsActive = { false }
+            restored.last = news
+            shell.saveState()
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, true)
+            shell.sideEffects.appIsActive = { true }
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, false)
+            // Nor with the sidebar folded, its line not on screen.
+            shell.isSidebarExpanded = false
+            restored.last = news
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, true)
+            shell.isSidebarExpanded = true
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, false)
+            // The next one ends with the user in front of its row: read at once, and kept so with no other
+            // save, so that a relaunch doesn't bring its dot back.
+            restored.last = news
+            shell.saveState()
+            XCTAssertEqual(try row(of: restored, in: shell).last?.isNew, false)
+            XCTAssertEqual(Persistence.load()?.workspaces.first { $0.id == task.id }?.last?.state, .read)
+
+            // A state file whose task isn't kept anymore: its last isn't read back.
+            var state = try XCTUnwrap(Persistence.load())
+            let record = try XCTUnwrap(state.workspaces.firstIndex { $0.id == task.id })
+            XCTAssertNotNil(state.workspaces[record].last)
+            state.workspaces[record].isResident = false
+            XCTAssertTrue(Persistence.save(state))
+            shell.restoreState()
+            XCTAssertNil(shell.workspaces.first { $0.id == task.id }?.last)
+        }
+    }
+
     /// Cancel Wake says what it dropped, and Undo notes it again as it
     /// was; not over a wake the agent noted since, nor on an agent closed since.
     func testCancelWakeIsUndone() throws {
@@ -200,15 +259,21 @@ final class AgentWakeFlowTests: XCTestCase {
             for name in ["Body", "Sleep", "Food", "Teeth"] where shell.workspaceStore.drawnCharacter(of: task) == character { task.title = name }
             XCTAssertNotEqual(shell.workspaceStore.drawnCharacter(of: task), character)
             let wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
-            task.wake = wake
+            let last = AgentLast(at: wake.at - 86_400, state: .unread, words: "visa approved")
+            (task.wake, task.last) = (wake, last)
+            let column = try XCTUnwrap(task.columns.first)
+            column.wakeWent(at: last.at)
             shell.demoteResident(task)
             XCTAssertFalse(task.isResident)
             XCTAssertNil(task.wake)
+            XCTAssertNil(task.last)
+            XCTAssertNil(column.wakeTurn, "a turn still running ends as a task's")
             let dropped = "“\(task.title)” is a task again · its wake on \(AgentWake.stamp(wake.at, timeZone: .current)) is dropped"
             XCTAssertEqual(shell.banner?.message, dropped)
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertTrue(task.isResident)
             XCTAssertEqual(task.wake, wake)
+            XCTAssertEqual(task.last, last)
             XCTAssertEqual(task.character, character)
             XCTAssertNil(shell.banner)
 
@@ -302,6 +367,7 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
             XCTAssertTrue(kept.claude.input.hasPrefix("\u{1B}[200~[Nirux] "), kept.claude.input)
             XCTAssertNil(kept.task.wake, "spent")
+            harness.waitUntil("the turn it starts is the wake's") { kept.column?.wakeTurn?.wokeAt == now + 60 }
             shell.checkAgentWakes(now: now + 120)
             XCTAssertEqual(kept.claude.input.components(separatedBy: "[Nirux]").count, 2, "once")
         }
@@ -419,6 +485,44 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(kept.task.wokeAt, [now], "counted")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
             XCTAssertEqual(harness.terminalRestarts, [], "nor started again")
+            // The turn it opened on ended unseen: its row tells it woke, at the time it opened.
+            let opened = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance.startedAt
+            XCTAssertEqual(kept.task.last, AgentLast(at: opened, state: .unread))
+            XCTAssertNil(kept.column?.wakeTurn, "the next turn to end is another's")
+        }
+    }
+
+    /// Found while the turn it opened on still runs: that turn's end tells
+    /// what the wake found.
+    func testAStartFoundLateTellsWhatItsTurnFinds() throws {
+        try startFoundLate(after: nil)
+    }
+
+    /// Once someone typed in its terminal the turn may be theirs: its row
+    /// only says that it woke.
+    func testAStartFoundLateAndTypedInOnlyTellsItWoke() throws {
+        try startFoundLate { $0.sendRaw("x") }
+    }
+
+    private func startFoundLate(after touch: ((PtySession) -> Void)?) throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            addTeardownBlock { @MainActor in AgentHookCenter.shared.resolver = nil }
+            let now = Date().timeIntervalSince1970
+            let wake = AgentWake(at: now - 20 * 60, reason: "renewal", failure: .init(at: now - 16 * 60, why: "Nirux couldn’t confirm claude started."))
+            let kept = try keptAgent(harness, launchPrompt: "Handover. " + wake.prompt(now: now - 17 * 60, timeZone: .current), firstTurnEnded: false)
+            let column = try XCTUnwrap(kept.column)
+            let typedIn = touch != nil
+            touch?(kept.pty)
+            kept.task.wake = wake
+            shell.checkAgentWakes(now: now)
+            XCTAssertNil(kept.task.wake, "spent")
+            let opened = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance.startedAt
+            XCTAssertEqual(column.wakeTurn?.wokeAt, typedIn ? nil : opened)
+            XCTAssertEqual(kept.task.last, typedIn ? AgentLast(at: opened, state: .unread) : nil, "its turn still runs")
+            try hook(.stop, of: column, in: shell)
+            XCTAssertEqual(kept.task.last, AgentLast(at: opened, state: .unread))
         }
     }
 
@@ -428,7 +532,8 @@ final class AgentWakeFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let now = Date().timeIntervalSince1970
             let wake = AgentWake(at: now - 5 * 60, reason: "renewal", failure: .init(at: now - 60, why: "Nirux couldn’t confirm claude started."))
-            let kept = try keptAgent(harness, launchPrompt: "Handover. " + wake.prompt(now: now - 2 * 60, timeZone: .current))
+            let kept = try keptAgent(harness, launchPrompt: "Handover. " + wake.prompt(now: now - 2 * 60, timeZone: .current), firstTurnEnded: false)
+            let opened = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance.startedAt
             kept.task.wake = wake
             for days in [2.0, 3] {
                 let noted = try harness.callLeadTool(
@@ -436,6 +541,7 @@ final class AgentWakeFlowTests: XCTestCase {
                 )
                 XCTAssertFalse(noted.isError, noted.text)
                 XCTAssertEqual(kept.task.wokeAt.count, 1, "the one it opened on, not the next it replaces")
+                XCTAssertEqual(kept.column?.wakeTurn?.wokeAt, opened, "the turn that notes it is that wake's")
             }
         }
     }
@@ -618,6 +724,134 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("the fresh claude's launch") { harness.terminalRestarts.contains { $0.contains("You asked to wake") } }
             XCTAssertEqual(launches, [], "its old conversation stays closed")
             harness.waitUntil("the wake spent") { task.wake == nil }
+            let opened = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot())).instance.startedAt
+            XCTAssertEqual(column.wakeTurn?.wokeAt, opened)
+
+            // The turn its new Claude opened on ends, nobody at its terminal: its row tells it woke.
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            addTeardownBlock { @MainActor in AgentHookCenter.shared.resolver = nil }
+            harness.waitUntil("its new claude") { column.pty?.runningAgent(snapshot: harness.shownReading()) == .claude }
+            for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] { try hook(name, of: column, in: shell) }
+            XCTAssertNil(column.wakeTurn)
+            XCTAssertEqual(task.last, AgentLast(at: opened, state: .unread))
+        }
+    }
+
+    /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
+    private func hook(
+        _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
+        at timestamp: TimeInterval = Date().timeIntervalSince1970
+    ) throws {
+        let agentUUID = try XCTUnwrap(column.agentUUID)
+        let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
+        let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
+            kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
+            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: timestamp
+        ))
+        shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+    }
+
+    // MARK: - Whose turn ends
+
+    /// A wake typed into a kept agent's prompt, the status lines on: the
+    /// turn it starts runs. `writer` says what a wake found.
+    private func typedWake(_ harness: UIFlowHarness) throws -> (kept: Kept, column: ColumnState, writer: WakeWriter, wokeAt: TimeInterval) {
+        let shell = harness.shell
+        let writer = WakeWriter()
+        AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+        AgentHookCenter.shared.turnStatusWriter = writer
+        addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.turnStatusWriter) = (nil, nil) }
+        let kept = try keptAgent(harness)
+        let column = try XCTUnwrap(kept.column)
+        let now = Date().timeIntervalSince1970
+        kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
+        shell.checkAgentWakes(now: now)
+        harness.waitUntil("the turn it starts is the wake's") { column.wakeTurn?.wokeAt == now }
+        try hook(.userPromptSubmit, of: column, in: shell)
+        return (kept, column, writer, now)
+    }
+
+    /// Typed at its time, the status lines on: its turn's end tells what it
+    /// found, whatever another conversation's hook took in meanwhile, or
+    /// its own before it woke or after its turn ended, and though Claude
+    /// ignored an Esc of Nirux's.
+    func testATypedWakesTurnTellsWhatItFound() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let mailbox = MissionWaitHook.mailbox
+            let endedAt = Date().timeIntervalSince1970 + 2
+            let claims = [("other", UUID().uuidString, endedAt - 1), ("before", kept.agentUUID, wokeAt - 1), ("after", kept.agentUUID, endedAt + 1)]
+            for (id, conversation, claimedAt) in claims {
+                XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
+                XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
+            }
+            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt()))
+            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.", at: endedAt)
+            let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
+            harness.waitUntil("what it found") { kept.task.last == found }
+            XCTAssertEqual(kept.task.last, found)
+            XCTAssertEqual(writer.wakeRuns, 1)
+        }
+    }
+
+    /// Nirux's own Esc stops its turn, with no Stop and no key: its row says
+    /// at once that it woke, and the turn that ends next isn't the wake's.
+    func testAWakesTurnNiruxStoppedOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let sentAt = Date()
+            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt())
+            let shown = Date(timeInterval: 1, since: sentAt).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            let transcript = harness.root + "/kept.jsonl"
+            try (#"{"type":"user","timestamp":"\#(shown)","message":{"role":"user","content":"[Request interrupted by user]"}}"# + "\n")
+                .write(toFile: transcript, atomically: true, encoding: .utf8)
+            harness.shell.followInterrupt(
+                .init(column: column, pty: kept.pty, transcript: transcript, offset: 0, sentAt: sentAt, promptAt: promptAt)
+            ) { _, _ in }
+            harness.waitUntil("its row says that it woke") { kept.task.last == AgentLast(at: wokeAt, state: .unread) }
+            XCTAssertNil(column.wakeTurn)
+            // A message a hook brings starts the next turn, with no key.
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
+            XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
+            XCTAssertEqual(writer.wakeRuns, 0)
+        }
+    }
+
+    /// A message its waiter hook took in during its turn came with no key:
+    /// its last words may answer that one.
+    func testAWakesTurnThatTookAMessageOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let mailbox = MissionWaitHook.mailbox
+            XCTAssertTrue(try mailbox.post(.init(id: "tell", text: "Where do you stand?", postedAt: wokeAt, transcriptOffset: nil), to: kept.agentUUID))
+            let endedAt = Date().timeIntervalSince1970 + 2
+            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: endedAt - 1).map(\.id), ["tell"])
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.", at: endedAt)
+            XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
+            XCTAssertEqual(writer.wakeRuns, 0)
+        }
+    }
+
+    /// Its Enter never went (a key meanwhile): no turn is the wake's, and
+    /// its row says at once that it woke.
+    func testAWakeLeftInItsPromptOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let column = try XCTUnwrap(kept.column)
+            let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            shell.sideEffects.willPressEnter = { $0.sendRaw("x") }
+            let now = Date().timeIntervalSince1970
+            let wake = AgentWake(at: now - 1, reason: "renewal")
+            kept.task.wake = wake
+            // Longer than a wake's: only a paste the terminal's queue can't hold waits for its Enter.
+            let long = String(repeating: "x", count: PtySession.inputQueueBytes)
+            shell.type(wake, saying: long, into: column, of: kept.task, keepingInFront: claude, now: now)
+            harness.waitUntil("its row says it woke") { kept.task.last == AgentLast(at: now, state: .unread) }
+            XCTAssertEqual(kept.task.last, AgentLast(at: now, state: .unread))
+            XCTAssertNil(column.wakeTurn)
+            XCTAssertEqual(kept.task.wokeAt, [now])
         }
     }
 
@@ -630,7 +864,10 @@ final class AgentWakeFlowTests: XCTestCase {
             deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: .idle),
             agentUUID: agentUUID, cwd: task.cwd
         )
-        return (task, try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID }))
+        let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
+        // A turn's end would post a system notification, which xctest can't.
+        column.onAgentAttention = { _ in }
+        return (task, column)
     }
 
     /// Its time comes during a turn: the wake waits, and goes once that
@@ -641,14 +878,8 @@ final class AgentWakeFlowTests: XCTestCase {
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
             addTeardownBlock { @MainActor in AgentHookCenter.shared.resolver = nil }
             let kept = try keptAgent(harness)
-            @MainActor func hook(_ name: AgentHookEvent.Name) throws {
-                let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot()))
-                let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
-                    kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude.instance,
-                    source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
-                ))
-                shell.applyAgentHookEvents([try XCTUnwrap(applied)])
-            }
+            let column = try XCTUnwrap(kept.column)
+            @MainActor func hook(_ name: AgentHookEvent.Name) throws { try self.hook(name, of: column, in: shell) }
             try hook(.sessionStart)
             try hook(.userPromptSubmit)
             kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
@@ -656,6 +887,16 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotNil(kept.task.wake, "it works")
             try hook(.stop)
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("You asked to wake for: renewal.") }
+
+            // The turn the wake starts ends, the status lines off: its row says it woke, and something may be new.
+            harness.waitUntil("the turn it starts is the wake's") { kept.column?.wakeTurn != nil }
+            try hook(.userPromptSubmit)
+            try hook(.stop)
+            XCTAssertNil(kept.column?.wakeTurn)
+            XCTAssertEqual(kept.task.last?.state, .unread)
+            let last = try XCTUnwrap(try row(of: kept.task, in: shell).last)
+            XCTAssertTrue(last.line.hasPrefix("Last: today "), last.line)
+            XCTAssertFalse(last.line.contains(" · "), "no words: \(last.line)")
         }
     }
 
@@ -831,5 +1072,18 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("for: renewal.") }
             XCTAssertEqual(harness.terminalRestarts, [])
         }
+    }
+}
+
+/// Says what a wake found, and counts the runs that ask it.
+private final class WakeWriter: TurnStatusWriter, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked = 0
+    var wakeRuns: Int { lock.withLock { asked } }
+
+    func status(of message: String, afterWake: Bool) async -> TurnStatus? {
+        guard afterWake else { return nil }
+        lock.withLock { asked += 1 }
+        return .line("Both quotes are in")
     }
 }

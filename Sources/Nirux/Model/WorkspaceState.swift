@@ -136,6 +136,10 @@ final class WorkspaceState {
     /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
     /// launches; a task let go loses it.
     var wake: AgentWake?
+    /// What a resident's last wake found (`AgentLast`): its row's "Last"
+    /// line, with a dot until the user opens it. Kept across launches; a
+    /// task let go loses it.
+    var last: AgentLast?
     /// A resident's character, drawn from its name when it is kept
     /// (`WorkspaceStore.setResident`): its own under another name, and in
     /// another space unless an agent there has it. Kept across launches; a
@@ -783,6 +787,21 @@ extension WorkspaceState {
             lastSummaryIsStatus = false
         }
         return true
+    }
+
+    /// The turn of the wake that went at `wokeAt` ended
+    /// (`ColumnState.takeWakeTurn`), with this line or none: what its row's
+    /// "Last" tells. Not on a task let go meanwhile. True when that changed.
+    func wakeTurnEnded(wokeAt: TimeInterval, _ status: TurnStatus?) -> Bool {
+        guard isResident else { return false }
+        let end: AgentLast.End = switch status {
+        case .line(let line)?: .said(line)
+        case .unchanged?: .nothingNew
+        case nil: .unknown
+        }
+        let before = last
+        last = .after(last, wokeAt: wokeAt, end: end)
+        return last != before
     }
 
     /// The last turn end's status line, once it is known. (Never the

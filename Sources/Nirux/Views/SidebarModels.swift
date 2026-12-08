@@ -322,6 +322,15 @@ struct SidebarWake: Hashable {
     var at: TimeInterval = 0
 }
 
+/// A kept agent's last wake on its row (`AgentLast.line`).
+struct SidebarLast: Hashable {
+    let line: String
+    /// What its turn said it found or did (`AgentLast.words`): the line stands out.
+    let words: String?
+    /// Not opened since: a dot beside its name.
+    let isNew: Bool
+}
+
 /// What a kept agent's due wake waits for the user to press, under its row.
 enum SidebarWakeOffer: Hashable {
     /// Held past the day's own (`AgentWake.dailyCap`).
@@ -407,6 +416,8 @@ struct WorkspaceInfo: Hashable {
     var isPinned: Bool { isLead || isResident }
     /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
     var wake: SidebarWake?
+    /// A kept agent's last wake (`WorkspaceState.last`), as its row says it.
+    var last: SidebarLast?
     /// A kept agent's character (`WorkspaceState.character`).
     var character: AgentCharacter?
     /// The Lead of a space that keeps agents: it stands with them, as its star.

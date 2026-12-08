@@ -166,7 +166,7 @@ extension NiruxShellView {
         showToast(Self.interruptText(outcome))
         switch outcome {
         case .promptGivenBack:
-            typeMissionMessages()
+            turnInterrupted(in: column, at: sentAt)
         case .stopping(let promptAt):
             guard let transcript else { return }
             let esc = SentInterrupt(column: column, pty: pty, transcript: transcript, offset: offset, sentAt: sentAt, promptAt: promptAt)
@@ -238,10 +238,17 @@ extension NiruxShellView {
                 AgentHookCenter.shared.drain()
                 guard pty.noteInterrupted(promptAt: esc.promptAt) else { return onProgress(.superseded, read) }
                 onProgress(.interrupted, read)
-                self.typeMissionMessages()
+                self.turnInterrupted(in: column, at: esc.sentAt)
                 self.updateSidebar()
             }
         }
+    }
+
+    /// Nirux's Esc of `sentAt` ended the turn in `column`, with no Stop: a
+    /// wake's turn is over with it, and the Mission messages waiting go in.
+    private func turnInterrupted(in column: ColumnState, at sentAt: Date) {
+        wakeTurnStopped(in: column, at: sentAt.timeIntervalSince1970)
+        typeMissionMessages()
     }
 
     /// The column a stuck agent's button aims at, and its terminal; nil,

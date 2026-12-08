@@ -44,7 +44,7 @@ final class TurnStatusLineTests: XCTestCase {
         writer.prepare()
         let deadline = Date().addingTimeInterval(10)
         while !writer.knowsSetup, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        let status = await writer.status(of: "Pushed the fix; CI is green.")
+        let status = await writer.status(of: "Pushed the fix; CI is green.", afterWake: false)
         XCTAssertEqual(status, .line("fix pushed, CI green"))
         let run = try XCTUnwrap(seen.value)
         let model = try XCTUnwrap(run.arguments.firstIndex(of: "--model"))
@@ -53,14 +53,25 @@ final class TurnStatusLineTests: XCTestCase {
         XCTAssertEqual(run.arguments[prompt + 1], ClaudeTurnStatusWriter.systemPrompt)
         XCTAssertNotEqual(ClaudeTurnStatusWriter.systemPrompt, ClaudeTurnEndClassifier.systemPrompt)
         XCTAssertEqual(run.input, "<message>\nPushed the fix; CI is green.\n</message>")
+
+        // A kept agent's wake: the same run, asked what it found.
+        _ = await writer.status(of: "Both quotes are in.", afterWake: true)
+        let wake = try XCTUnwrap(seen.value)
+        XCTAssertEqual(wake.arguments[prompt + 1], ClaudeTurnStatusWriter.wakePrompt)
+        XCTAssertEqual(wake.arguments[..<(prompt + 1)], run.arguments[..<(prompt + 1)], "nothing else differs")
     }
 
     // MARK: - At a turn end
 
     private let t0: TimeInterval = 1_700_000_000
 
-    private func event(_ name: AgentHookEvent.Name, at offset: TimeInterval, message: String? = nil, uuid: String?) -> AgentHookEvent {
-        AgentHookEvent(kind: .claude, name: name, agentUUID: uuid, sessionID: "s", finalMessage: message, timestamp: t0 + offset)
+    private func event(
+        _ name: AgentHookEvent.Name, at offset: TimeInterval, message: String? = nil, uuid: String?, claudeStartedAt: TimeInterval? = nil
+    ) -> AgentHookEvent {
+        AgentHookEvent(
+            kind: .claude, name: name, agentUUID: uuid, sessionID: "s",
+            emitterProcess: claudeStartedAt.map { ProcessInstance(pid: 1, startedAt: $0) }, finalMessage: message, timestamp: t0 + offset
+        )
     }
 
     /// A column whose Claude took a prompt, and the center that routes to
@@ -107,6 +118,159 @@ final class TurnStatusLineTests: XCTestCase {
             XCTAssertEqual(workspace.turnStatusLine, "fix pushed, CI green")
             XCTAssertTrue(landed.first === workspace, "its row and the state file learn it")
         }
+    }
+
+    // MARK: - A kept agent's last wake
+
+    private func agent() throws -> (center: AgentHookCenter, workspace: WorkspaceState, resolution: AgentHookCenter.Resolution, uuid: String) {
+        let (center, workspace, resolution, uuid, _) = try task(watched: false)
+        workspace.isResident = true
+        return (center, workspace, resolution, uuid)
+    }
+
+    /// The turn a kept agent's wake started is asked what it found, beside
+    /// where the task stands: its "Last", new until its row is opened, or
+    /// nothing new. The turn after it is asked where the task stands only.
+    func testAWakesTurnSaysWhatItsAgentFound() async throws {
+        let ends: [(TurnStatus, AgentLast.State, String?)] = [(.line("Both quotes are in"), .unread, "Both quotes are in"), (.unchanged, .nothingNew, nil)]
+        for (found, state, words) in ends {
+            let (center, workspace, resolution, uuid) = try agent()
+            resolution.column.wakeWent(at: t0 + 1)
+            let writer = FakeWriter(.line("quotes in, compare next"), found: found)
+            center.turnStatusWriter = writer
+            var landed = 0
+            center.onTurnStatus = { _ in landed += 1 }
+            center.apply(event(.stop, at: 5, message: "Both quotes are in.", uuid: uuid), to: resolution)
+            XCTAssertNil(resolution.column.wakeTurn, "over")
+            try await waitFor { landed == 2 }
+            XCTAssertEqual(landed, 2)
+            XCTAssertEqual(workspace.last, AgentLast(at: t0 + 1, state: state, words: words))
+            XCTAssertEqual(workspace.statusLine, "quotes in, compare next", "its row's line, as any turn's")
+            center.apply(event(.userPromptSubmit, at: 6, uuid: uuid), to: resolution)
+            center.apply(event(.stop, at: 8, message: "Their phone number is in the file.", uuid: uuid), to: resolution)
+            try await waitFor { landed == 3 }
+            XCTAssertEqual(landed, 3)
+            XCTAssertEqual(writer.runs, [2, 1])
+            XCTAssertEqual(workspace.last, AgentLast(at: t0 + 1, state: state, words: words), "the user's turn leaves it")
+
+            // A wake that goes as a turn ends: that turn was the user's.
+            center.apply(event(.userPromptSubmit, at: 9, uuid: uuid), to: resolution)
+            center.apply(event(.stop, at: 10, message: "Noted.", uuid: uuid), to: resolution)
+            resolution.column.wakeWent(at: t0 + 11)
+            try await waitFor { landed == 4 }
+            XCTAssertEqual(landed, 4)
+            XCTAssertEqual(writer.runs, [3, 1])
+            XCTAssertEqual(resolution.column.wakeTurn?.wokeAt, t0 + 11, "its own is still to end")
+        }
+    }
+
+    /// A key in its terminal before the wake's turn ends (the user's Esc,
+    /// their prompt, a message Nirux types) makes the turn another's, as
+    /// does a Claude started since ending it: its row only tells that it
+    /// woke. Not even that once the agent was let go.
+    func testAWakesTurnNotItsOwnOnlyTellsItWoke() async throws {
+        let (center, workspace, resolution, uuid) = try agent()
+        let writer = FakeWriter(.line("phone number filed"), found: .line("Both quotes are in"))
+        center.turnStatusWriter = writer
+        var landed = 0
+        center.onTurnStatus = { _ in landed += 1 }
+        resolution.column.wakeWent(at: t0 + 1)
+        try XCTUnwrap(resolution.column.pty).sendRaw("x")
+        center.apply(event(.stop, at: 5, message: "Their phone number is in the file.", uuid: uuid), to: resolution)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 1, state: .unread))
+        XCTAssertNil(resolution.column.wakeTurn, "that wake is over all the same")
+
+        workspace.last?.read()
+        center.apply(event(.userPromptSubmit, at: 6, uuid: uuid), to: resolution)
+        resolution.column.wakeWent(at: t0 + 6)
+        center.apply(event(.stop, at: 8, message: "Their phone number is in the file.", uuid: uuid, claudeStartedAt: t0 + 7), to: resolution)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 6, state: .unread), "another Claude's turn")
+        // (The first's status line was put behind by the second's.)
+        try await waitFor { landed == 3 }
+        XCTAssertEqual(landed, 3)
+        XCTAssertEqual(writer.runs, [1, 0], "neither is asked what a wake found")
+
+        // The Claude that opened on the wake ends its turn: its own.
+        center.apply(event(.userPromptSubmit, at: 9, uuid: uuid), to: resolution)
+        resolution.column.wakeWent(at: t0 + 9)
+        center.apply(event(.stop, at: 11, message: "Both quotes are in.", uuid: uuid, claudeStartedAt: t0 + 9), to: resolution)
+        try await waitFor { landed == 5 }
+        XCTAssertEqual(landed, 5)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 9, state: .unread, words: "Both quotes are in"))
+
+        workspace.isResident = false
+        XCTAssertFalse(workspace.wakeTurnEnded(wokeAt: t0 + 12, .line("visa approved")), "let go meanwhile")
+        XCTAssertEqual(workspace.last?.at, t0 + 9)
+    }
+
+    /// The user's turn ends before the wake's lines come: no status line
+    /// for the wake's turn, which still tells what it found, and the
+    /// user's turn is asked as any.
+    func testAWakesTurnOvertakenStillTellsWhatItFound() async throws {
+        let (center, workspace, resolution, uuid) = try agent()
+        let writer = FakeWriter(.line("phone number filed"), found: .line("Both quotes are in"))
+        center.turnStatusWriter = writer
+        var landed = 0
+        center.onTurnStatus = { _ in landed += 1 }
+        resolution.column.wakeWent(at: t0 + 1)
+        center.apply(event(.stop, at: 5, message: "Both quotes are in.", uuid: uuid), to: resolution)
+        center.apply(event(.userPromptSubmit, at: 6, uuid: uuid), to: resolution)
+        center.apply(event(.stop, at: 8, message: "Their phone number is in the file.", uuid: uuid), to: resolution)
+        try await waitFor { landed == 2 }
+        XCTAssertEqual(landed, 2)
+        XCTAssertEqual(writer.runs, [1, 1])
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 1, state: .unread, words: "Both quotes are in"))
+        XCTAssertEqual(workspace.statusLine, "phone number filed")
+    }
+
+    /// The option turned off while the wake's run goes: its row only tells
+    /// that it woke.
+    func testAWakesRunLandingWithTheOptionOffTellsNoWords() async throws {
+        let (center, workspace, resolution, uuid) = try agent()
+        center.turnStatusWriter = FakeWriter(.line("quotes in, compare next"), found: .line("Both quotes are in"), delay: 0.2)
+        resolution.column.wakeWent(at: t0 + 1)
+        center.apply(event(.stop, at: 5, message: "Both quotes are in.", uuid: uuid), to: resolution)
+        center.turnStatusWriter = nil
+        try await waitFor { workspace.last != nil }
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 1, state: .unread))
+    }
+
+    /// With the status lines off, a wake's turn still ends: something may
+    /// be new. Not on a turn that ended before the wake went.
+    func testAWakesTurnEndsWithNoLineToo() throws {
+        let (center, workspace, resolution, uuid) = try agent()
+        resolution.column.wakeWent(at: t0 + 7)
+        var landed = 0
+        center.onTurnStatus = { _ in landed += 1 }
+        center.apply(event(.stop, at: 5, message: "Done.", uuid: uuid), to: resolution)
+        XCTAssertNil(workspace.last, "an older turn's end")
+        XCTAssertEqual(landed, 0)
+        center.apply(event(.userPromptSubmit, at: 7, uuid: uuid), to: resolution)
+        center.apply(event(.stop, at: 9, message: "Both quotes are in.", uuid: uuid), to: resolution)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 7, state: .unread))
+        XCTAssertEqual(landed, 1, "its row and the state file learn it")
+        XCTAssertNil(resolution.column.wakeTurn)
+        // Its next wake, that one still unread: the row says when it last woke.
+        resolution.column.wakeWent(at: t0 + 10)
+        center.apply(event(.userPromptSubmit, at: 11, uuid: uuid), to: resolution)
+        center.apply(event(.stop, at: 12, message: "Nothing new.", uuid: uuid), to: resolution)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 10, state: .unread))
+        XCTAssertEqual(landed, 2)
+        // News not read yet stays: nothing to learn.
+        let news = AgentLast(at: t0 + 10, state: .unread, words: "Both quotes are in")
+        workspace.last = news
+        resolution.column.wakeWent(at: t0 + 13)
+        center.apply(event(.userPromptSubmit, at: 14, uuid: uuid), to: resolution)
+        center.apply(event(.stop, at: 15, message: "Nothing new.", uuid: uuid), to: resolution)
+        XCTAssertEqual(workspace.last, news)
+        XCTAssertEqual(landed, 2)
+        // A wake's turn that failed is over too.
+        workspace.last = nil
+        resolution.column.wakeWent(at: t0 + 16)
+        center.apply(event(.userPromptSubmit, at: 17, uuid: uuid), to: resolution)
+        center.apply(event(.stopFailure, at: 18, uuid: uuid), to: resolution)
+        XCTAssertEqual(workspace.last, AgentLast(at: t0 + 16, state: .unread))
+        XCTAssertNil(resolution.column.wakeTurn)
     }
 
     /// The column reads the message for the verdict only: with the alert
@@ -310,18 +474,26 @@ final class TurnStatusLineTests: XCTestCase {
 /// Answers its status, after a delay if asked, and records what it read.
 private final class FakeWriter: TurnStatusWriter, @unchecked Sendable {
     let answer: TurnStatus?
+    /// What a wake's turn is said to have found.
+    let found: TurnStatus?
     let delay: TimeInterval
     let messages = Locked<[String]>([])
+    let afterWake = Locked<[Bool]>([])
 
-    init(_ answer: TurnStatus?, delay: TimeInterval = 0) {
+    init(_ answer: TurnStatus?, found: TurnStatus? = nil, delay: TimeInterval = 0) {
         self.answer = answer
+        self.found = found
         self.delay = delay
     }
 
-    func status(of message: String) async -> TurnStatus? {
-        messages.value.append(message)
+    /// How many runs asked for a status line, then how many for what a wake found: the two of a turn go at once.
+    var runs: [Int] { [false, true].map { asked in afterWake.value.filter { $0 == asked }.count } }
+
+    func status(of message: String, afterWake: Bool) async -> TurnStatus? {
+        messages.change { $0.append(message) }
+        self.afterWake.change { $0.append(afterWake) }
         if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-        return answer
+        return afterWake ? found : answer
     }
 }
 
@@ -344,5 +516,9 @@ private final class Locked<Value>: @unchecked Sendable {
     var value: Value {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+
+    func change(_ change: (inout Value) -> Void) {
+        lock.withLock { change(&stored) }
     }
 }
