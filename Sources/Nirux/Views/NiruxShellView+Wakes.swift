@@ -167,11 +167,21 @@ extension NiruxShellView {
     /// what it found. Else its row says that it woke.
     private func noteOpened(on task: WorkspaceState, in column: ColumnState, _ claude: ProcessInstance) {
         guard let pty = column.pty else { return }
-        if max(pty.lastKeyOrEscAt, pty.agentLastTurnEndedAt) < claude.startedAt {
+        if max(pty.lastInputAt, pty.agentLastTurnEndedAt) < claude.startedAt {
             column.wakeWent(at: claude.startedAt)
         } else {
             _ = task.wakeTurnEnded(wokeAt: claude.startedAt, nil)
         }
+    }
+
+    /// Nirux's Esc at `time` stopped the turn in `column`, and no Stop says
+    /// so: the wake that went before it is over, and its row says that it woke.
+    func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
+        guard let wake = column.takeWakeTurn(endedAt: time, by: nil),
+              workspaces.first(where: { $0.columns.contains { $0 === column } })?.wakeTurnEnded(wokeAt: wake.wokeAt, nil) == true
+        else { return }
+        saveState()
+        updateSidebar()
     }
 
     /// Typed as a Mission's message is; the wake is spent once it starts,

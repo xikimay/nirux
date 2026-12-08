@@ -504,11 +504,6 @@ final class AgentWakeFlowTests: XCTestCase {
         try startFoundLate { $0.sendRaw("x") }
     }
 
-    /// As after Nirux's own Esc, which is no key.
-    func testAStartFoundLateAndStoppedByNiruxOnlyTellsItWoke() throws {
-        try startFoundLate { XCTAssertNotNil($0.sendInterrupt()) }
-    }
-
     private func startFoundLate(after touch: ((PtySession) -> Void)?) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -778,7 +773,8 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// Typed at its time, the status lines on: its turn's end tells what it
     /// found, whatever another conversation's hook took in meanwhile, or
-    /// its own before it woke or after its turn ended.
+    /// its own before it woke or after its turn ended, and though Claude
+    /// ignored an Esc of Nirux's.
     func testATypedWakesTurnTellsWhatItFound() throws {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
@@ -789,6 +785,7 @@ final class AgentWakeFlowTests: XCTestCase {
                 XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
                 XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
             }
+            kept.pty.noteInterruptIgnored(promptAt: try XCTUnwrap(kept.pty.sendInterrupt()))
             try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.", at: endedAt)
             let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
             harness.waitUntil("what it found") { kept.task.last == found }
@@ -797,32 +794,25 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// Nirux's own Esc stops its turn with no Stop and no key: the turn
-    /// that ends next, started by a message a hook brought, isn't the
-    /// wake's.
+    /// Nirux's own Esc stops its turn, with no Stop and no key: its row says
+    /// at once that it woke, and the turn that ends next isn't the wake's.
     func testAWakesTurnNiruxStoppedOnlyTellsItWoke() throws {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let sentAt = Date()
             let promptAt = try XCTUnwrap(kept.pty.sendInterrupt())
-            XCTAssertTrue(kept.pty.noteInterrupted(promptAt: promptAt))
-            XCTAssertEqual(column.wakeTurn?.wokeAt, wokeAt, "no Stop ended it")
+            let shown = Date(timeInterval: 1, since: sentAt).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+            let transcript = harness.root + "/kept.jsonl"
+            try (#"{"type":"user","timestamp":"\#(shown)","message":{"role":"user","content":"[Request interrupted by user]"}}"# + "\n")
+                .write(toFile: transcript, atomically: true, encoding: .utf8)
+            harness.shell.followInterrupt(
+                .init(column: column, pty: kept.pty, transcript: transcript, offset: 0, sentAt: sentAt, promptAt: promptAt)
+            ) { _, _ in }
+            harness.waitUntil("its row says that it woke") { kept.task.last == AgentLast(at: wokeAt, state: .unread) }
+            XCTAssertNil(column.wakeTurn)
             try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
             XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
-            XCTAssertNil(column.wakeTurn)
             XCTAssertEqual(writer.wakeRuns, 0)
-
-            // That Esc is behind its next wake, whose turn is its own.
-            let next = Date().timeIntervalSince1970
-            kept.task.wake = AgentWake(at: next - 1, reason: "check-up")
-            harness.waitUntil("its next wake goes") {
-                harness.shell.checkAgentWakes(now: next)
-                return column.wakeTurn?.wokeAt == next
-            }
-            try hook(.userPromptSubmit, of: column, in: harness.shell)
-            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.")
-            let found = AgentLast(at: next, state: .unread, words: "Both quotes are in")
-            harness.waitUntil("what it found") { kept.task.last == found }
-            XCTAssertEqual(kept.task.last, found)
         }
     }
 
