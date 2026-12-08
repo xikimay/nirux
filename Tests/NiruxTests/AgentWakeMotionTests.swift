@@ -17,7 +17,7 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private func row(
         _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
-        selected: Bool = false, paused: Bool = false, line: String = "Next: Dec 12 · renewal"
+        selected: Bool = false, paused: Bool = false, ended: Bool = false, line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
@@ -35,7 +35,10 @@ final class AgentWakeMotionTests: XCTestCase {
             )
             column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
             return column
-        }()] : []
+        }()] : ended ? [ColumnInfo(
+            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
+            terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
+        )] : []
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
             focusedColumn: 0, gitBranch: nil, notification: nil, isActive: selected, columns: columns, prInfo: nil,
@@ -47,7 +50,7 @@ final class AgentWakeMotionTests: XCTestCase {
             switch state {
             case .next: SidebarWake(state: state, line: line, when: "Dec 12")
             case .failed(let why): SidebarWake(state: state, line: "Wake failed · " + why)
-            default: SidebarWake(state: state, line: "Wake waits · prompt busy")
+            default: SidebarWake(state: state, line: AgentWake(at: 0, reason: "renewal").line(state, when: ""))
             }
         }
         return info
@@ -429,6 +432,44 @@ final class AgentWakeMotionTests: XCTestCase {
             XCTAssertNotEqual(info.characterState, .asleep, line)
         }
         XCTAssertEqual(row("kept", index: 0, wake: .next).characterState, .asleep, "its wake said")
+    }
+
+    /// A held wake asks in amber, as only the user lets it go; one that
+    /// waits for its prompt, or for Claude, stays grey. Past the day's wakes
+    /// Continue is under its row, and Wake Now where Claude is closed.
+    func testAHeldWakeAsksAndAWaitingOneStaysGrey() {
+        for (hold, line) in [(AgentWake.Hold.overBudget, "Needs you · over budget"), (.dailyCap, "Needs you · \(AgentWake.dailyCap) wakes today")] {
+            let held = row("kept", index: 0, wake: .held(hold))
+            XCTAssertEqual(held.rowSummary.status, SidebarStatusLine(text: line, tone: .needsYou))
+            XCTAssertEqual(held.rowSummary.mark, .needsYou)
+            XCTAssertEqual(held.characterState, .asking)
+        }
+        XCTAssertEqual(row("kept", index: 0, wake: .held(.dailyCap)).cardActions, [.wake(.pastDailyCap)])
+        XCTAssertEqual(row("kept", index: 0, wake: .held(.overBudget)).cardActions, [], "its budget's Continue, with its usage")
+        let waits = row("kept", index: 0, wake: .waking)
+        XCTAssertEqual(waits.rowSummary.status, SidebarStatusLine(text: "Wake waits · prompt busy", tone: .neutral))
+        XCTAssertEqual(waits.cardActions, [])
+        let closed = row("kept", index: 0, wake: .waitsForClaude)
+        XCTAssertEqual(closed.rowSummary.status, SidebarStatusLine(text: "Wake is due · Claude is closed", tone: .neutral))
+        XCTAssertEqual(closed.cardActions, [.wake(.claudeClosed)])
+        XCTAssertEqual(SidebarWakeOffer.claudeClosed.button, NiruxShellView.wakeNowTitle)
+    }
+
+    /// A kept agent at rest with no wake noted says so once its line is
+    /// open, where a task says its line or where it is: it never wakes by
+    /// itself. A turn that just ended says its own line first.
+    func testAnAgentWithNoWakeSaysSo() {
+        var open = row("kept", index: 0, selected: true)
+        open.statusLine = "Calendar updated"
+        XCTAssertEqual(open.rowSummary.status.text, "No wake noted")
+        var ended = row("kept", index: 0, selected: true, ended: true)
+        ended.turnStatusLine = "Calendar updated"
+        XCTAssertEqual(ended.rowSummary.mark, .finished)
+        XCTAssertEqual(ended.rowSummary.status.text, "Calendar updated")
+        XCTAssertEqual(open.characterState, .idle)
+        XCTAssertEqual(SidebarCardLayout(workspace: open, sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).statusLineCount, 1)
+        XCTAssertTrue(SidebarCardLayout(workspace: row("kept", index: 0), sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).isClosed)
+        XCTAssertEqual(row("task", index: 0, kept: false, selected: true).rowSummary.status.text, "No activity yet")
     }
 
     /// Nine agents and no task: the sleepers' line, which is no row, follows

@@ -197,7 +197,7 @@ final class TurnQuestionFlowTests: UIFlowTestCase {
             XCTAssertEqual(clicked.columns[safe: columnIndex]?.turnQuestion, asked)
             XCTAssertEqual(clicked.rowSummary.mark, .needsYou)
             XCTAssertTrue(clicked.cardActions.contains(.turnQuestion(columnIndex: columnIndex, asked)))
-            // Read on screen once Nirux is in front too: Next Waiting Agent
+            // Read on screen once Nirux is in front too: Next Waiting Task
             // then goes to it after the waits nobody saw.
             @MainActor func isRead() -> Bool? {
                 pty.agentBlockedWait(

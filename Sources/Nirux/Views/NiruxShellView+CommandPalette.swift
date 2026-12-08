@@ -155,14 +155,14 @@ extension NiruxShellView {
                 self?.showProjectMemory()
             },
             PaletteAction(
-                icon: .symbol("hourglass"), title: "Next Waiting Agent",
-                subtitle: "Jump to the agent blocked on you the longest, then the next",
+                icon: .symbol("hourglass"), title: "Next Waiting Task",
+                subtitle: "Jump to the task blocked on you the longest, then the next",
                 shortcut: .nextWaitingAgent
             ) { [weak self] in
                 self?.jumpToNextWaitingAgent()
             },
             PaletteAction(
-                icon: .symbol("playpause"), title: "Resume All Agents", subtitle: resumeAllAgentsSubtitle(), shortcut: nil
+                icon: .symbol("playpause"), title: "Resume All Sessions", subtitle: resumeAllAgentsSubtitle(), shortcut: nil
             ) { [weak self] in
                 if self?.resumeAllDeferredAgents() != true { NSSound.beep() }
             }
@@ -171,9 +171,9 @@ extension NiruxShellView {
 
     private func resumeAllAgentsSubtitle() -> String {
         switch deferredAgentCount {
-        case 0: return "Every restored agent is running"
-        case 1: return "Start the restored agent that hasn't resumed yet"
-        case let count: return "Start the \(count) restored agents that haven't resumed yet"
+        case 0: return "Every restored session is running"
+        case 1: return "Start the restored session that hasn't resumed yet"
+        case let count: return "Start the \(count) restored sessions that haven't resumed yet"
         }
     }
 
@@ -224,15 +224,15 @@ extension NiruxShellView {
                 self?.toggleArchivedTasks()
             },
             PaletteAction(
-                icon: .symbol("pencil"), title: "Rename Workspace",
-                subtitle: "Change the name of the current workspace", shortcut: nil
+                icon: .symbol("pencil"), title: Self.renameTitle(isAgent: activeWorkspace?.isResident == true),
+                subtitle: "Change the name of the current \(activeWorkspace?.isResident == true ? "agent" : "workspace")", shortcut: nil
             ) { [weak self] in
                 self?.showRenamePanel()
             },
             PaletteAction(
                 icon: .symbol("puzzlepiece.extension"),
-                title: "Install Agent Skills",
-                subtitle: "Worktree workspaces + open code in the editor from agents",
+                title: "Install Skills",
+                subtitle: "Worktree workspaces + open code in the editor, from Claude Code or Codex",
                 shortcut: nil
             ) { [weak self] in
                 self?.installAgentSkills()

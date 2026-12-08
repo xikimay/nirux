@@ -13,6 +13,8 @@ extension NiruxShellView {
         let managed: ProjectMemory.ManagedFolders
         /// The kept agent whose folder it is (What It Knows…).
         let agent: String?
+        /// Its CLI is Claude Code (`ProjectMemoryPanel.Model.agentNotes`).
+        let agentNotes: Bool
     }
 
     /// Which item to select once a write is read back.
@@ -85,7 +87,8 @@ extension NiruxShellView {
             home: sideEffects.homeDirectory(),
             environment: ProcessInfo.processInfo.environment,
             managed: sideEffects.claudeManagedSettings(),
-            agent: workspace.flatMap { $0.isResident ? $0.title : nil }
+            agent: workspace.flatMap { $0.isResident ? $0.title : nil },
+            agentNotes: workspace.map { $0.isResident && runsClaude($0) } ?? false
         )
         // A read that hangs (a stalled network volume) never blocks the
         // next request; only the latest one shows.
@@ -95,6 +98,12 @@ extension NiruxShellView {
             guard let self, request == projectMemoryRequest else { return }
             presentProjectMemory(model, context: context, workspace: workspace, spaceID: spaceID)
         }
+    }
+
+    /// One of its terminals runs Claude Code, or waits to resume it.
+    private func runsClaude(_ task: WorkspaceState) -> Bool {
+        let snapshot = ProcessSnapshot()
+        return task.columns.contains { $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
     }
 
     /// The one What It Knows… named for the space's settings open, else as
@@ -124,6 +133,7 @@ extension NiruxShellView {
         var actions = projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
         actions.noteSheet = { [weak settings] sheet, parent in settings?.noteSheet(sheet, on: parent) ?? {} }
         projectMemoryPanel?.show(in: settings.memoryHost, model: model, actions: actions)
+        settings.memoryShown()
     }
 
     // MARK: - Actions
@@ -393,7 +403,8 @@ extension NiruxShellView {
             repository: URL(fileURLWithPath: location.projectRoot).lastPathComponent,
             location: location,
             knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks),
-            agent: context.agent
+            agent: context.agent,
+            agentNotes: context.agentNotes
         )
     }
 }

@@ -322,6 +322,37 @@ struct SidebarWake: Hashable {
     var at: TimeInterval = 0
 }
 
+/// What a kept agent's due wake waits for the user to press, under its row.
+enum SidebarWakeOffer: Hashable {
+    /// Held past the day's own (`AgentWake.dailyCap`).
+    case pastDailyCap
+    /// Its terminal is at the user's shell, or runs a program of theirs.
+    case claudeClosed
+
+    /// Nil: nothing of its own to press (over budget, its budget's Continue is under the row).
+    init?(_ state: AgentWake.State) {
+        switch state {
+        case .held(.dailyCap): self = .pastDailyCap
+        case .waitsForClaude: self = .claudeClosed
+        case .next, .waking, .held(.overBudget), .failed: return nil
+        }
+    }
+
+    @MainActor var button: String { self == .pastDailyCap ? "Continue" : NiruxShellView.wakeNowTitle }
+    func accessibilityLabel(of title: String) -> String { self == .pastDailyCap ? "Continue: wake \(title) now" : "Wake \(title) now" }
+    var caption: String { self == .pastDailyCap ? "Waits for midnight" : "Starts Claude in its terminal" }
+    var toolTip: String {
+        switch self {
+        case .pastDailyCap:
+            "A kept agent wakes by itself at most \(AgentWake.dailyCap) times a day. "
+                + "Continue lets this wake go, as Wake Now does; the count starts again at midnight."
+        case .claudeClosed:
+            "Its terminal is at your shell, or runs a program of yours: Nirux starts nothing there by itself. "
+                + "Wake Now starts Claude there and gives it this wake; a program still running has to end first."
+        }
+    }
+}
+
 struct WorkspaceInfo: Hashable {
     /// Stable workspace identity (WorkspaceState.id). Used to re-resolve
     /// `index` when the store may have mutated since this snapshot.
@@ -552,8 +583,8 @@ enum SidebarHitRegion {
     case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
     /// Resume Here (or Retry…) under a task Nirux Cloud holds.
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
-    /// Continue under a kept agent whose wake waits past the day's own.
-    case wakeContinue(workspaceIndex: Int, workspaceID: String)
+    /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
+    case wakeOffer(workspaceIndex: Int, workspaceID: String)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -675,9 +706,9 @@ enum SidebarHoverTarget: Hashable {
         "cloud|\(offer.workspaceID)|\(offer.action)"
     }
 
-    /// Key of a held wake's Continue: its task, wherever its row moves.
-    static func wakeContinueButtonKey(workspaceID: String) -> String {
-        "wake-continue|\(workspaceID)"
+    /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.
+    static func wakeOfferButtonKey(workspaceID: String) -> String {
+        "wake-offer|\(workspaceID)"
     }
 
     /// Key of a budget choice's button: its task and budget, wherever its

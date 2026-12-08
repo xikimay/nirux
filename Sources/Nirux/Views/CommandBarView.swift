@@ -159,7 +159,7 @@ final class CommandBarView: NSView {
         spaceButton.toolTip = "Spaces"
         searchButton.toolTip = "Search (\(NiruxShortcuts.commandPalette.chord.display), "
             + "\(NiruxShortcuts.commandPaletteAlternate.chord.display) in the editor)"
-        waitingButton.toolTip = "Next agent waiting for you (\(NiruxShortcuts.nextWaitingAgent.chord.display))"
+        waitingButton.toolTip = "Next task waiting for you (\(NiruxShortcuts.nextWaitingAgent.chord.display))"
         // Before the first content: no state to show, words to say.
         taskIcon.isHidden = true
         spaceButton.setAccessibilityLabel("Space")

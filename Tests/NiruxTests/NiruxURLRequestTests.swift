@@ -255,7 +255,7 @@ final class NiruxURLRequestTests: XCTestCase {
     func testConfirmationWordingDoesNotDependOnAFakeLaunchID() throws {
         let missing = try XCTUnwrap(parse("nirux://new-workspace?cwd=/tmp")?.confirmation(claudeMode: .auto, codexMode: .default))
         XCTAssertTrue(missing.details.contains("outdated Nirux skill"))
-        XCTAssertTrue(missing.details.contains("Install Agent Skills"))
+        XCTAssertTrue(missing.details.contains("Install Skills"))
         XCTAssertTrue(missing.details.contains("web page"))
         let fake = try XCTUnwrap(parse("nirux://new-workspace?cwd=/tmp&launch=old")?
             .confirmation(claudeMode: .auto, codexMode: .default))

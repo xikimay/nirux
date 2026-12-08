@@ -845,7 +845,7 @@ struct AgentStatusMachine {
     }
 
     /// The user reads the question on screen: its column in front, they
-    /// are there. Next Waiting Agent then goes to it after what they
+    /// are there. Next Waiting Task then goes to it after what they
     /// haven't seen.
     mutating func noteQuestionSeen() {
         askedQuestion?.isSeen = true

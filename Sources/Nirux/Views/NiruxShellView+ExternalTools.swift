@@ -805,7 +805,7 @@ extension NiruxShellView {
             refreshOnboardingChecklist()
             guard confirmsSuccess else { return }
             let alert = NSAlert()
-            alert.messageText = "Agent Skills Installed"
+            alert.messageText = "Skills Installed"
             let names = Self.agentSkills.keys.sorted().joined(separator: ", ")
             alert.informativeText = "Installed \(names) to ~/.agents/skills/ and ~/.claude/skills/\nAll agents will auto-detect them."
             runModal(alert)

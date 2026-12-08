@@ -2,7 +2,7 @@
 
 Agent skills are instruction files that Nirux installs for Claude Code and Codex. They teach an agent to use Nirux, for example to open a workspace for a new task or to show you a file in the editor.
 
-`Install Agent Skills`, in the command palette or the Getting Started list, writes four skills. Each goes to `~/.claude/skills/<name>/SKILL.md` and `~/.agents/skills/<name>/SKILL.md`.
+`Install Skills`, in the command palette or the Getting Started list, writes four skills. Each goes to `~/.claude/skills/<name>/SKILL.md` and `~/.agents/skills/<name>/SKILL.md`.
 
 | Skill | What it lets an agent do |
 | --- | --- |
@@ -15,6 +15,6 @@ The first three reach Nirux through its [URL scheme](url-scheme.md).
 
 ## Updates
 
-At launch, Nirux updates the skills it installed. A skill you edited, or one reached through a symbolic link, is left alone until you press **Update** in Getting Started or run `Install Agent Skills` again.
+At launch, Nirux updates the skills it installed. A skill you edited, or one reached through a symbolic link, is left alone until you press **Update** in Getting Started or run `Install Skills` again.
 
-The launch update never adds back a skill you deleted from a folder. `Install Agent Skills` does.
+The launch update never adds back a skill you deleted from a folder. `Install Skills` does.

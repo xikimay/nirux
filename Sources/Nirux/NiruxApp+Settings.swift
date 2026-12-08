@@ -239,7 +239,7 @@ extension NiruxApp {
                 SettingsForm.row("Resume agents on launch", resume),
                 SettingsForm.hint(
                     "When Nirux reopens your workspaces, each Claude Code or Codex column resumes once it shows on "
-                        + "screen, or when you click Resume (Resume All Agents starts the rest). All at once resumes "
+                        + "screen, or when you click Resume (Resume All Sessions starts the rest). All at once resumes "
                         + "every agent with the window."
                 )
             ]

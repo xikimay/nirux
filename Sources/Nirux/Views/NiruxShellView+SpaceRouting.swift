@@ -161,50 +161,28 @@ extension NiruxShellView {
     // MARK: - The banner
 
     /// Says a workspace opened in the default space because no space claims
-    /// its folder, with "Move to…" and "Anchor to…".
+    /// its folder (docs/design/spaces.md, "Routing", rule 4), with "Move to…"
+    /// and "Anchor to…".
     func presentSpaceArrival(workspaceID: String) {
-        guard let workspace = workspaces.first(where: { $0.id == workspaceID }) else { return }
-        spaceArrivalGeneration += 1
-        let generation = spaceArrivalGeneration
-        let banner = spaceArrivalBanner ?? SpaceArrivalBanner()
-        spaceArrivalBanner = banner
+        // The user didn't cause it: an Undo they may still want keeps its place.
+        guard !showsUndo else { arrivalAfterUndo = workspaceID; return }
+        // Shown after an Undo, it may have moved to a space since.
+        guard let workspace = workspaces.first(where: { $0.id == workspaceID && $0.profileID == WorkspaceProfile.defaultID }) else { return }
         let general = profiles.first { $0.id == WorkspaceProfile.defaultID }?.name ?? WorkspaceProfile.defaultProfile.name
-        let message = "“\(NiruxURLRequest.displaySafe(workspace.title, limit: 60))” opened in \(general): no space has its folder."
-        banner.show(message, workspaceID: workspaceID, offersMove: profiles.count > 1)
-        banner.moveMenu = { [weak self] in self?.spaceArrivalMoveMenu(workspaceID: workspaceID) }
-        banner.anchorMenu = { [weak self] in self?.spaceArrivalAnchorMenu(workspaceID: workspaceID) }
-        banner.onClose = { [weak self] in self?.dismissSpaceArrival() }
-        addSubview(banner, positioned: .above, relativeTo: nil)
-        spaceArrivalShownAt = ProcessInfo.processInfo.systemUptime
-        layoutToast()
-        NSAccessibility.post(
-            element: window ?? banner,
-            notification: .announcementRequested,
-            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue]
-        )
-        DispatchQueue.main.asyncAfter(deadline: .now() + SpaceArrivalBanner.duration) { [weak self] in
-            guard let self, generation == self.spaceArrivalGeneration else { return }
-            self.dismissSpaceArrival()
+        let move = ActionBanner.Action(title: Self.moveToSpaceTitle) { [weak self] in
+            ActionBanner.pop(self?.spaceArrivalMoveMenu(workspaceID: workspaceID), under: $0)
         }
+        let anchor = ActionBanner.Action(title: Self.anchorToSpaceTitle) { [weak self] in
+            ActionBanner.pop(self?.spaceArrivalAnchorMenu(workspaceID: workspaceID), under: $0)
+        }
+        presentBanner(
+            "“\(NiruxURLRequest.displaySafe(workspace.title, limit: 60))” opened in \(general): no space has its folder.",
+            actions: (profiles.count > 1 ? [move] : []) + [anchor]
+        )
     }
 
-    func dismissSpaceArrival() {
-        guard let banner = spaceArrivalBanner else { return }
-        spaceArrivalGeneration += 1
-        banner.removeFromSuperview()
-        spaceArrivalBanner = nil
-        layoutToast()
-    }
-
-    /// A click in the window elsewhere than on the banner puts it away, not
-    /// in its first half second (a click already on its way).
-    func dismissSpaceArrivalOnClick(_ event: NSEvent) {
-        guard let banner = spaceArrivalBanner,
-              ProcessInfo.processInfo.systemUptime - spaceArrivalShownAt > Self.toastInputGrace
-        else { return }
-        let point = banner.convert(event.locationInWindow, from: nil)
-        if !banner.bounds.contains(point) { dismissSpaceArrival() }
-    }
+    static let moveToSpaceTitle = "Move to…"
+    static let anchorToSpaceTitle = "Anchor to…"
 
     /// The spaces the workspace can move to.
     func spaceArrivalMoveMenu(workspaceID: String) -> NSMenu? {
@@ -214,7 +192,7 @@ extension NiruxShellView {
         let menu = NSMenu()
         for space in targets {
             menu.addClosureItem(title: space.name) { [weak self] in
-                self?.dismissSpaceArrival()
+                self?.dismissBanner()
                 self?.moveWorkspaceToSpace(workspaceID: workspaceID, profileID: space.id)
             }
         }
@@ -228,13 +206,13 @@ extension NiruxShellView {
         let menu = NSMenu()
         for space in profiles where space.id != WorkspaceProfile.defaultID {
             menu.addClosureItem(title: space.name) { [weak self] in
-                self?.dismissSpaceArrival()
+                self?.dismissBanner()
                 self?.anchorWorkspaceFolder(workspaceID: workspaceID, toSpace: space.id)
             }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addClosureItem(title: "New Space…") { [weak self] in
-            self?.dismissSpaceArrival()
+            self?.dismissBanner()
             self?.showNewSpacePanel(suggestingFolderOf: workspaceID)
         }
         return menu
