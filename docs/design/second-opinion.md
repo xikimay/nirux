@@ -17,8 +17,8 @@ trip is a manual copy of the question one way and of the answer the other way.
 `nirux-show-code` (`agentSkills` in `NiruxShellView+ExternalTools.swift`). No
 new Nirux code path.
 
-- **Trigger:** the user asks for it ("second opinion", "demande à Codex",
-  "qu'en pense Codex", `/nirux-second-opinion`). Claude never asks Codex on its
+- **Trigger:** the user asks for it, in any language ("second opinion",
+  "ask Codex", `/nirux-second-opinion`). Claude never asks Codex on its
   own.
 - **Brief:** Claude writes a self-contained brief into a `mktemp -d` folder:
   the question, its own answer or claim, and the files, diff or commands that

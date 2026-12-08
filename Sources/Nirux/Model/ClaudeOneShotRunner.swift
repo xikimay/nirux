@@ -269,7 +269,8 @@ final class ClaudeOneShotRunner: @unchecked Sendable {
 
     /// `ClaudeCLI.environment`'s, without thinking (Claude Code turns it on
     /// for Haiku and Sonnet alike, which then spend hundreds to thousands
-    /// of tokens and seconds on a short answer) and without updates: a run
+    /// of tokens and seconds on a short answer; Haiku needs `--effort low`
+    /// too, see `TaskNameSuggestion`) and without updates: a run
     /// of Nirux's own mustn't update `claude`.
     static func environment(for cli: BranchReview.ClaudeCLI, from base: [String: String] = ProcessInfo.processInfo.environment)
         -> [String: String] {

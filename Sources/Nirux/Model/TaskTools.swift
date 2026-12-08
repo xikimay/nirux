@@ -41,9 +41,11 @@ enum TaskTools {
                     Start a sub-task of your task: another agent does part of the work in a new worktree of the same \
                     repository, from origin's base branch, fetched (for a task without a repository, in a folder \
                     inside your task's folder). Nirux writes the description into its handover, launches the chosen \
-                    agent, lists it under your task and links it to you: its questions and its result are typed into \
-                    your prompt once your turn is over. A sub-task can't start sub-tasks, and a task runs at most \
-                    \(maxRunningSubtasks) at once. When the user turned "Starts tasks without asking" off for the \
+                    agent, lists it under your task and links it to you: its questions and its result come back as \
+                    [Nirux Mission] messages. A sub-task can't start sub-tasks, and a task runs at most \
+                    \(maxRunningSubtasks) at once. It starts with none of your context: worth it for work that stands \
+                    on its own (a separate change, a long search), not for a step you would finish sooner yourself. \
+                    When the user turned "Starts tasks without asking" off for the \
                     space, it opens the New Sub-task sheet filled in for them to start instead.
                     """,
                 properties: LeadTools.startTaskProperties([
@@ -95,8 +97,8 @@ enum TaskTools {
             LeadTools.listTasks, title: "List your sub-tasks",
             description: """
                 Your task's sub-tasks: each one's title, branch or folder, agent state (working, needs the user, \
-                idle), pull request and checks, the last questions it got answered, and the question or result \
-                it sent you. Read it again after a \
+                idle), pull request and checks, the last questions it got answered, the question or result \
+                it sent you, and a line when it is past its space's week budget. Read it again after a \
                 /clear: Nirux keeps the state, your conversation doesn't.
                 """ + (readsSpaces ? " " + space : ""),
             properties: readsSpaces ? ["space": ["type": "string", "description": "Optional: a space to read. \(LeadTools.spaceDescription)"]] : [:],

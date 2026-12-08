@@ -417,7 +417,7 @@ extension NiruxShellView {
                     : "\n  \(wait.awaitedLongName) merged, but your message “\(Self.heldQuote(message))” couldn't go yet: "
                         + "Nirux tries again every \(Int(MergeWait.lookUpInterval / 60)) minutes for a day"
             }
-            line += taskListStatusLine(task)
+            line += taskListBudgetLine(task) + taskListStatusLine(task)
             lines.append(line)
         }
         let repositories = space.anchors.filter(\.isKnown).map { anchor in
@@ -502,6 +502,14 @@ extension NiruxShellView {
         guard turnStatusEnabled, let status = Self.leadContextText(task.statusLine) else { return "" }
         let source = task.lastSummaryIsManual ? "summary (the user wrote it)" : "last turn, as Sonnet read it"
         return "\n  \(source): “\(status)”"
+    }
+
+    /// What a task past its space's week budget (`isOverBudget`) no longer gets, and what its Lead leaves to the user.
+    func taskListBudgetLine(_ task: WorkspaceState) -> String {
+        isOverBudget(task)
+            ? "\n  past its space's week budget: what Nirux types to it by itself (pull request follow-ups, wakes) waits until the user "
+                + "lets it go on, or the week's spend falls. Tell it more work only if the user asks"
+            : ""
     }
 
     /// The space's anchor a task works in: its folder is the main

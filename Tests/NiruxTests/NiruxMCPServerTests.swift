@@ -79,7 +79,7 @@ final class NiruxMCPServerTests: XCTestCase {
         let initialize = ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [:]] as [String: Any]
         let leads = try XCTUnwrap(result(try send(initialize, context: lead))?["instructions"] as? String)
         XCTAssertTrue(leads.hasPrefix("You are the Lead of this Nirux space."))
-        XCTAssertTrue(leads.contains("Before starting a task"), "history_search stays")
+        XCTAssertTrue(leads.contains("history_search reads"), "history_search stays")
         XCTAssertTrue(leads.contains("propose_rule"), "it knows when to propose a rule")
         XCTAssertTrue(leads.contains("record_review"), "it records its reviews for the daily pass")
         for cadence in MergeQueue.Cadence.allCases {
@@ -243,7 +243,7 @@ final class NiruxMCPServerTests: XCTestCase {
         let initialize = result(try send(["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": ["protocolVersion": "2025-06-18"]]))
         XCTAssertEqual(initialize?["protocolVersion"] as? String, "2025-06-18")
         XCTAssertEqual((initialize?["serverInfo"] as? [String: Any])?["name"] as? String, "nirux")
-        XCTAssertTrue((initialize?["instructions"] as? String)?.contains("Before starting a task") == true)
+        XCTAssertTrue((initialize?["instructions"] as? String)?.contains("history_search reads") == true)
         let future = result(try send(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2099-01-01"]]))
         XCTAssertEqual(future?["protocolVersion"] as? String, NiruxMCPServer.protocolVersions[0])
 
