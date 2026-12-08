@@ -33,13 +33,13 @@ final class TerminalRedrawTests: XCTestCase {
             task.addColumn(command: step + codex.command(named: "codex"), cwd: harness.repo)
             let agent = try XCTUnwrap(task.columns.last?.pty)
             harness.waitUntil("vim, and the launch step before the codex") {
-                let snapshot = ProcessSnapshot()
+                let snapshot = harness.shownReading()
                 return tui.foregroundProcessName(snapshot: snapshot) == "vim" && agent.foregroundProcessName(snapshot: snapshot) == "perl"
             }
             harness.shell.redrawAllTerminals()
             harness.waitUntil("vim repainted") { vim.input.contains("\u{0C}") }
             FileManager.default.createFile(atPath: stepEnds.path, contents: nil)
-            harness.waitUntil("its codex") { agent.foregroundProcessName(snapshot: ProcessSnapshot()) == "codex" }
+            harness.waitUntil("its codex") { agent.foregroundProcessName(snapshot: harness.shownReading()) == "codex" }
             agent.sendRaw("x")
             harness.waitUntil("a key typed since") { codex.input.hasSuffix("x") }
             XCTAssertEqual(codex.input, "x", "the redraw typed nothing into the codex")

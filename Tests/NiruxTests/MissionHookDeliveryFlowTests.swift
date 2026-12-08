@@ -74,7 +74,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         let column = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID })
         // A turn's end would post a system notification, which xctest can't.
         column.onAgentAttention = { _ in }
-        harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let workspaceID = UUID().uuidString
         let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
             id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: agentUUID,
@@ -293,7 +293,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             task.addColumn(command: standIn.command(), agentUUID: mission.childAgentUUID, cwd: harness.repo)
             let column = try XCTUnwrap(task.columns.first { $0.agentUUID == mission.childAgentUUID })
             column.onAgentAttention = { _ in }
-            harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let session = UUID().uuidString
             for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] {
                 let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
@@ -325,7 +325,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             XCTAssertEqual(mailbox.claim(session, at: Date().timeIntervalSince1970).count, 1)
             kill(suspended.processIdentifier, SIGSTOP)
             kill(try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot())).instance.pid, SIGTERM)
-            harness.waitUntil("the shell in front") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.agent != .claude }
+            harness.waitUntil("the shell in front") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.agent != .claude }
             shell.typeMissionMessages()
             guard case .claimed? = mailbox.places()[tell.id] else {
                 return XCTFail("the claim went: \(String(describing: mailbox.places()[tell.id]))")
@@ -405,7 +405,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         task.addColumn(command: standIn.command(), agentUUID: mission.childAgentUUID, cwd: harness.repo)
         let column = try XCTUnwrap(task.columns.first { $0.agentUUID == mission.childAgentUUID })
         column.onAgentAttention = { _ in }
-        harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        harness.waitUntil("its claude") { column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let now = Date().timeIntervalSince1970
         let tell = MissionEvent(
             id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: mission.childAgentUUID,
@@ -594,7 +594,7 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             let column = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID })
             column.onAgentAttention = { _ in }
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "codex" }
+            harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex" }
             let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             _ = column.captureCodexSession(
                 sessionID: "thread", soleInputDigest: CodexLaunch.promptDigest(prompt), emitterProcess: codex.instance, snapshot: ProcessSnapshot()
