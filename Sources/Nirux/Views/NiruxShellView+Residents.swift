@@ -52,28 +52,34 @@ extension NiruxShellView {
 
     func demoteResident(_ task: WorkspaceState) {
         guard residentOffer(task) == .demote else { return }
-        let (wake, character) = (task.wake, task.character)
+        let (wake, character, name) = (task.wake, task.character, Self.bannerName(of: task))
         setResident(task, false)
         let dropped = wake.map { " · its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped" } ?? ""
-        presentUndo("“\(task.title)” is a task again" + dropped) { [weak self, weak task] in
-            guard let self, let task else { return }
-            self.keepAgain(task, wake: wake, character: character)
+        presentUndo("“\(name)” is a task again" + dropped) { [weak self, weak task] in
+            guard let self else { return }
+            if let task, self.keepAgain(task, wake: wake, character: character) { return }
+            self.showToast(Self.nothingUndone(name))
         }
     }
 
     /// Demote to Task undone: kept as it was, with its wake, and its
-    /// character unless an agent of its space took it since.
-    private func keepAgain(_ task: WorkspaceState, wake: AgentWake?, character: AgentCharacter?) {
+    /// character unless an agent of its space took it since. False when
+    /// it can't be kept anymore (closed, archived, a sub-task by now).
+    private func keepAgain(_ task: WorkspaceState, wake: AgentWake?, character: AgentCharacter?) -> Bool {
         guard residentOffer(task) == .promote, let index = workspaces.firstIndex(where: { $0 === task }),
-              workspaceStore.setResident(at: index, true) else { return showToast(Self.nothingUndone(task)) }
+              workspaceStore.setResident(at: index, true) else { return false }
         task.wake = wake
         let taken = workspaces.filter { $0 !== task && $0.profileID == task.profileID }.compactMap(\.character)
         if let character, !taken.contains(character) { task.character = character }
         saveState()
         updateSidebar()
+        return true
     }
 
-    static func nothingUndone(_ task: WorkspaceState) -> String { "“\(task.title)” changed meanwhile. Nothing was undone." }
+    /// Its name as a banner says it: a long one cut, so what follows it shows.
+    static func bannerName(of task: WorkspaceState) -> String { NiruxURLRequest.displaySafe(task.title, limit: 40) }
+
+    static func nothingUndone(_ name: String) -> String { "“\(name)” changed meanwhile. Nothing was undone." }
 
     /// Space Memory on its folder: the notes its Claude keeps there, where
     /// the user corrects or deletes them, beside the space brief's rules

@@ -145,7 +145,7 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     /// Cancel Wake says what it dropped, and Undo notes it again as it
-    /// was; not over a wake the agent noted since.
+    /// was; not over a wake the agent noted since, nor on an agent closed since.
     func testCancelWakeIsUndone() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -167,7 +167,14 @@ final class AgentWakeFlowTests: XCTestCase {
             task.wake = newer
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertEqual(task.wake, newer)
-            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task))
+            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
+
+            // Closed under the banner: nothing to note again.
+            shell.cancelWake(of: task)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }))
+            harness.waitUntil("it closed") { !shell.workspaces.contains { $0 === task } }
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertNil(task.wake)
         }
     }
 
@@ -214,7 +221,7 @@ final class AgentWakeFlowTests: XCTestCase {
             task.isInactive = true
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertFalse(task.isResident)
-            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task))
+            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
         }
     }
 
@@ -469,7 +476,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let claude = AgentStandIn()
             defer { claude.remove() }
             harness.restartedAgent = claude.command()
-            let button = SidebarHitRegion.wakeContinue(workspaceIndex: spent.index, workspaceID: task.id)
+            let button = SidebarHitRegion.wakeOffer(workspaceIndex: spent.index, workspaceID: task.id)
             harness.waitUntil("Wake Now, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
             harness.waitUntil("the wake spent") { task.wake == nil }
@@ -704,7 +711,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(held.cardActions.contains(.wake(.pastDailyCap)))
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
 
-            let button = SidebarHitRegion.wakeContinue(workspaceIndex: held.index, workspaceID: kept.task.id)
+            let button = SidebarHitRegion.wakeOffer(workspaceIndex: held.index, workspaceID: kept.task.id)
             harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("[Nirux] The user wakes you now.") }
             XCTAssertNil(kept.task.wake)

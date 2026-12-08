@@ -339,6 +339,7 @@ enum SidebarWakeOffer: Hashable {
     }
 
     @MainActor var button: String { self == .pastDailyCap ? "Continue" : NiruxShellView.wakeNowTitle }
+    func accessibilityLabel(of title: String) -> String { self == .pastDailyCap ? "Continue: wake \(title) now" : "Wake \(title) now" }
     var caption: String { self == .pastDailyCap ? "Waits for midnight" : "Starts Claude in its terminal" }
     var toolTip: String {
         switch self {
@@ -582,7 +583,7 @@ enum SidebarHitRegion {
     /// Resume Here (or Retry…) under a task Nirux Cloud holds.
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
     /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
-    case wakeContinue(workspaceIndex: Int, workspaceID: String)
+    case wakeOffer(workspaceIndex: Int, workspaceID: String)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -705,8 +706,8 @@ enum SidebarHoverTarget: Hashable {
     }
 
     /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.
-    static func wakeContinueButtonKey(workspaceID: String) -> String {
-        "wake-continue|\(workspaceID)"
+    static func wakeOfferButtonKey(workspaceID: String) -> String {
+        "wake-offer|\(workspaceID)"
     }
 
     /// Key of a budget choice's button: its task and budget, wherever its

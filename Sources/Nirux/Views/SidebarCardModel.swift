@@ -356,7 +356,7 @@ enum SidebarCardAction: Hashable {
     /// A task past its space's budget (D4): Continue, Fresh start or
     /// Close…; its follow-ups wait meanwhile.
     case budget(SidebarBudgetOffer)
-    /// A kept agent's due wake that only the user lets go.
+    /// What a kept agent's due wake offers the user to press.
     case wake(SidebarWakeOffer)
     /// A task in no feature of the day plan: Move to… lists the features.
     case moveToFeature

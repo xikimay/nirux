@@ -252,10 +252,13 @@ extension NiruxShellView {
         task.wake = nil
         saveState()
         updateSidebar()
-        presentUndo("“\(task.title)” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))") { [weak self, weak task] in
-            guard let self, let task else { return }
-            // Still kept, and no wake noted since.
-            guard task.isResident, task.wake == nil else { return self.showToast(Self.nothingUndone(task)) }
+        let name = Self.bannerName(of: task)
+        presentUndo("“\(name)” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))") { [weak self, weak task] in
+            guard let self else { return }
+            // Still open and kept, and no wake noted since.
+            guard let task, task.isResident, task.wake == nil, self.workspaces.contains(where: { $0 === task }) else {
+                return self.showToast(Self.nothingUndone(name))
+            }
             task.wake = wake
             self.saveState()
             self.updateSidebar()

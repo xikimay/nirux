@@ -259,14 +259,14 @@ extension WorkspaceInfo {
             summary.saysWake = true
             return summary
         }
-        // With none noted, it never wakes by itself.
-        if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
             return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
         if let pullRequest { return pullRequest }
+        // At rest with no wake noted, it never wakes by itself.
+        if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         // The plan's step says itself on every row; the Lead's next step only where asked.
         if let current = currentPlanStep {
             var summary = row(.idle, Self.nextStepLine(current.title), .neutral)

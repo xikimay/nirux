@@ -955,9 +955,9 @@ final class SidebarWorkspaceCardRenderer {
             })
         case let .wake(offer):
             add(SidebarButtonRow.render(
-                SidebarActionButton.secondary(offer.button, label: "\(offer.button): wake \(workspace.title) now"),
-                key: SidebarHoverTarget.wakeContinueButtonKey(workspaceID: workspace.id),
-                region: .wakeContinue(workspaceIndex: workspace.index, workspaceID: workspace.id),
+                SidebarActionButton.secondary(offer.button, label: offer.accessibilityLabel(of: workspace.title)),
+                key: SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspace.id),
+                region: .wakeOffer(workspaceIndex: workspace.index, workspaceID: workspace.id),
                 workspaceIndex: workspace.index, x: x, width: width, top: top
             ) { y, width in
                 let line = textLabel(offer.caption, font: Theme.Font.caption, color: Theme.Color.textSecondary)

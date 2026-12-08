@@ -348,6 +348,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let model = try XCTUnwrap(panel.model)
             XCTAssertEqual(model.knowledge.count(.whenRelevant), 0, "no notes yet")
             XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet. It writes them as it works.")
+            // The tab says why it lists nothing: the window goes by the space's name again.
+            try XCTUnwrap(harness.shell.spaceSettings).showMemoryPlaceholder("Nothing to read")
+            XCTAssertEqual(harness.shell.settingsWindow.panel?.title.hasSuffix(" — Memory"), true)
 
             // A task's folder is the space's memory, under the space's name.
             health.isResident = false

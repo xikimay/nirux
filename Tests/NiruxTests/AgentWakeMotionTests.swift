@@ -17,7 +17,7 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private func row(
         _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
-        selected: Bool = false, paused: Bool = false, line: String = "Next: Dec 12 · renewal"
+        selected: Bool = false, paused: Bool = false, ended: Bool = false, line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
@@ -35,7 +35,10 @@ final class AgentWakeMotionTests: XCTestCase {
             )
             column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
             return column
-        }()] : []
+        }()] : ended ? [ColumnInfo(
+            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
+            terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
+        )] : []
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
             focusedColumn: 0, gitBranch: nil, notification: nil, isActive: selected, columns: columns, prInfo: nil,
@@ -453,10 +456,16 @@ final class AgentWakeMotionTests: XCTestCase {
     }
 
     /// A kept agent at rest with no wake noted says so once its line is
-    /// open: it never wakes by itself. A task says where it is.
+    /// open, where a task says its line or where it is: it never wakes by
+    /// itself. A turn that just ended says its own line first.
     func testAnAgentWithNoWakeSaysSo() {
-        let open = row("kept", index: 0, selected: true)
+        var open = row("kept", index: 0, selected: true)
+        open.statusLine = "Calendar updated"
         XCTAssertEqual(open.rowSummary.status.text, "No wake noted")
+        var ended = row("kept", index: 0, selected: true, ended: true)
+        ended.turnStatusLine = "Calendar updated"
+        XCTAssertEqual(ended.rowSummary.mark, .finished)
+        XCTAssertEqual(ended.rowSummary.status.text, "Calendar updated")
         XCTAssertEqual(open.characterState, .idle)
         XCTAssertEqual(SidebarCardLayout(workspace: open, sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).statusLineCount, 1)
         XCTAssertTrue(SidebarCardLayout(workspace: row("kept", index: 0), sidebarWidth: 260, now: Date(timeIntervalSince1970: 1_000)).isClosed)

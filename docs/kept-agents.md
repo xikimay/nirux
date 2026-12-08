@@ -50,8 +50,8 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - Past the space's task budget, no wake goes. The row reads `Needs you · over budget`, in amber, until you press **Continue** under it or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
 - A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Needs you · 30 wakes today`, in amber, with **Continue** under it, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
-- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows.
-- An agent with no wake noted says `No wake noted` on its selected line: it won't wake by itself.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows; it notes the wake again unless the agent noted another or was closed since.
+- An agent at rest with no wake noted says `No wake noted` on its selected line: it won't wake by itself. A turn that just ended, or a pull request, says its own line first.
 - What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 
