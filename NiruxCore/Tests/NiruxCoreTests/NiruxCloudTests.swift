@@ -50,6 +50,61 @@ struct NiruxCloudTests {
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "s3cr3t")
     }
 
+    // A task this Mac runs: started once per key, each entry written as the Mac, once per key.
+    @Test func aTaskTheMacRunsIsWrittenInTheServersJournal() async throws {
+        let sent = Seen()
+        let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            sent.keep(request)
+            let path = request.url!.path
+            if path == "/protocol" { return (Data(#"{"version":2}"#.utf8), Self.answer(200, request.url!)) }
+            if path == "/tasks" { return (Data(#"{"task":{"id":"task_0000000007"},"entry":{"seq":1}}"#.utf8), Self.answer(201, request.url!)) }
+            return (Data(#"{"taskId":"task_0000000007","seq":4,"at":"2026-12-08T10:00:00.000Z","type":"wait.opened","data":{"wait":"w1"}}"#.utf8), Self.answer(200, request.url!))
+        }
+        let start = try #require(UUID(uuidString: "0B8C5A0E-6A0B-4F0E-9D53-0C1D2E3F4A5B"))
+        let entry = try #require(UUID(uuidString: "5D0F1C2B-3A4E-4B6C-8D7E-9F0A1B2C3D4E"))
+        #expect(try await client.protocolVersion() == 2)
+        #expect(try await client.startOnMac(title: "Login", agent: .codex, workspace: .folder, key: start) == "task_0000000007")
+        #expect(try await client.append(.waitOpened("w1"), to: "task_0000000007", key: entry) == 4)
+        let bodies = try sent.requests.dropFirst().map { request in
+            let body = try #require(request.httpBody)
+            return try #require(try JSONSerialization.jsonObject(with: body) as? NSDictionary)
+        }
+        #expect(sent.requests.map(\.url?.path) == ["/protocol", "/tasks", "/tasks/task_0000000007/journal"])
+        #expect(bodies == [
+            ["title": "Login", "agent": "codex", "workspace": ["kind": "folder"], "owner": "mac", "key": "0b8c5a0e-6a0b-4f0e-9d53-0c1d2e3f4a5b"],
+            ["key": "5d0f1c2b-3a4e-4b6c-8d7e-9f0a1b2c3d4e", "from": "mac", "data": ["type": "wait.opened", "data": ["wait": "w1"]]],
+        ] as [NSDictionary])
+        await #expect(throws: NiruxCloudClient.Failure.unreadable("the key had already written another entry")) {
+            try await client.append(.waitOpened("w2"), to: "task_0000000007", key: entry)
+        }
+
+        let older = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            request.url!.path == "/tasks"
+                ? (Data("[]".utf8), Self.answer(200, request.url!)) : (Data("404 Not Found".utf8), Self.answer(404, request.url!))
+        }
+        #expect(try await older.protocolVersion() == 1, "a server from before it said: no task the Mac runs there")
+        let elsewhere = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            (Data("404 Not Found".utf8), Self.answer(404, request.url!))
+        }
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 404, reason: nil), "not a nirux-cloud server at all") {
+            try await elsewhere.protocolVersion()
+        }
+    }
+
+    @Test func theWholeJournalIsReadPageAfterPage() async throws {
+        let sent = Seen()
+        let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            sent.keep(request)
+            let pages = ["after=0": Array(1...300), "after=300": [301, 302]]
+            let page = (pages[request.url?.query ?? ""] ?? []).map {
+                #"{"seq":\#($0),"type":"wait.opened","data":{"wait":"w\#($0)"}}"#
+            }
+            return (Data("[\(page.joined(separator: ","))]".utf8), Self.answer(200, request.url!))
+        }
+        #expect(try await client.wholeJournal("task_0000000007").map(\.seq) == Array(1...302))
+        #expect(sent.requests.map(\.url?.query) == ["after=0", "after=300", "after=302"], "whatever a page holds")
+    }
+
     /// GET /tasks as nirux-cloud's API (b1e64f8) answered it, with a status
     /// it doesn't have yet, and a task this Nirux can't read, left out.
     @Test func theTaskListReadsAsTheAPIWritesIt() async throws {
