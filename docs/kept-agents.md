@@ -65,7 +65,7 @@ Asleep, the wake's line shows on the selected row, on up to four lines. A wake t
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
 
-Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read.
+Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while its CLI is Claude Code.
 
 ## Its conversations
 

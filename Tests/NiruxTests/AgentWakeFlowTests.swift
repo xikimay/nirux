@@ -225,6 +225,19 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// What It Knows… on an agent with no notes says it writes them only
+    /// while its CLI is Claude Code, the one that does.
+    func testOnlyAClaudeAgentIsSaidToWriteNotes() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
+            let model = try XCTUnwrap(shell.projectMemoryPanel?.model)
+            XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet. It writes them as it works.")
+        }
+    }
+
     /// Another task's agent is told why it can't: only a kept one wakes.
     func testOnlyAKeptAgentNotesAWake() throws {
         try UIFlowHarness.run { harness in

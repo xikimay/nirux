@@ -32,6 +32,8 @@ final class ProjectMemoryPanel: NSObject {
         /// A task kept as an agent, whose folder it reads (What It Knows…):
         /// the panel names it.
         var agent: String? = nil
+        /// Its CLI is Claude Code, the one that notes what it learns there.
+        var agentNotes = false
     }
 
     /// Whose knowledge shows: the panel's heading, and for a kept agent the window's title.
@@ -293,7 +295,7 @@ final class ProjectMemoryPanel: NSObject {
 
     static func emptyText(model: Model, filtered: Bool) -> String {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
-        if let agent = model.agent { return "\(agent) has no notes yet. It writes them as it works." }
+        if let agent = model.agent { return "\(agent) has no notes yet." + (model.agentNotes ? " It writes them as it works." : "") }
         return "Agents know nothing about \(model.repository) yet.\n\n"
             + "The space brief’s rules (Space Settings › Brief) apply to every session; "
             + "Claude Code notes what it learns as its sessions work."
