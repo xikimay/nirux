@@ -273,110 +273,153 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertEqual(shown.last, .some(nil))
     }
 
+    /// The bar leads with the limit that stops each agent first; the others
+    /// wait in the panel.
     @MainActor
-    func testIndicatorKeepsEachProviderAndWindowInItsAccessibleSummary() {
-        let indicator = ClaudeUsageIndicator()
-        indicator.calendar = utc
+    func testReadoutLeadsWithTheLimitThatStopsEachAgent() {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
         let claude = ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour), sevenDay: window(20, resetsAt: now + 90 * hour))
-        indicator.update(limits: claude, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
-        XCTAssertTrue(indicator.view.toolTip?.contains("Runs out by 14:40") == true)
-        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Claude · week, 80% left") == true)
+        readout.update(limits: claude, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
+        XCTAssertEqual(readout.standings.map(\.agent), [.claude], "no ring for an agent that never reported")
+        XCTAssertEqual(readout.standings.first?.outlook, .stops(at: now + 40 * 60))
+        XCTAssertEqual(readout.standings.first?.balances.map(\.name), ["Claude · 5-hour window", "Claude · week"])
+        XCTAssertEqual(readout.capsule.content.agents.map(\.name), ["Claude"])
+        XCTAssertEqual(readout.capsule.content.agents.map(\.phrase), ["stops ≈ 14:40"])
+        XCTAssertTrue(readout.capsule.toolTip?.contains("Runs out by 14:40") == true)
         // A `/resume` of an older session left 12 % in the file: the logged readings still tell the pace.
         let resumed = ClaudeUsageLimits(fiveHour: window(12, resetsAt: now + hour), sevenDay: window(20, resetsAt: now + 90 * hour))
-        indicator.update(limits: resumed, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
-        XCTAssertTrue(indicator.view.toolTip?.contains("Runs out by 14:40") == true)
+        readout.update(limits: resumed, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
+        XCTAssertTrue(readout.capsule.toolTip?.contains("Runs out by 14:40") == true)
         // A fresher file reading not logged yet (the first response after /clear) is what's shown.
         let fresher = ClaudeUsageLimits(fiveHour: window(63, resetsAt: now + hour, reportedAt: now), sevenDay: window(20, resetsAt: now + 90 * hour))
-        indicator.update(limits: fresher, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour).map {
+        readout.update(limits: fresher, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour).map {
             QuotaReading(time: $0.time - 60, usedPercent: $0.usedPercent, resetsAt: $0.resetsAt)
         }], now: now)
-        XCTAssertEqual(indicator.limits.first { $0.length == 5 * hour }?.latest.usedPercent, 63)
+        XCTAssertEqual(readout.limits.first { $0.length == 5 * hour }?.latest.usedPercent, 63)
         let full = ClaudeUsageLimits(fiveHour: window(100, resetsAt: now + hour, reportedAt: now), sevenDay: window(20, resetsAt: now + 90 * hour))
-        indicator.update(limits: full, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour).map {
+        readout.update(limits: full, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour).map {
             QuotaReading(time: $0.time - 60, usedPercent: $0.usedPercent, resetsAt: $0.resetsAt)
         }], now: now)
-        XCTAssertEqual(indicator.limits.first { $0.length == 5 * hour }?.forecast, .reached, "shown full is full")
+        XCTAssertEqual(readout.limits.first { $0.length == 5 * hour }?.forecast, .reached, "shown full is full")
+        XCTAssertEqual(readout.standings.first?.outlook, .out)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.phrase), ["back 15:00"])
 
-        indicator.update(codex: CodexRateLimits(primary: .init(usedPercent: 4, minutes: 10_080, resetsAt: now + hour), reportedAt: now), now: now)
-        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Codex · week, 96% left") == true)
-        XCTAssertTrue(indicator.view.accessibilityLabel()?.contains("Claude · 5-hour window, 0% left") == true)
+        readout.update(codex: CodexRateLimits(primary: .init(usedPercent: 4, minutes: 10_080, resetsAt: now + hour), reportedAt: now), now: now)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.name), ["Claude", "Codex"])
+        let spoken = readout.capsule.button.accessibilityLabel() ?? ""
+        XCTAssertTrue(spoken.hasPrefix("Plan limits. Claude · 5-hour window, 0% left."), spoken)
+        XCTAssertTrue(spoken.contains("Codex · week, 96% left"), spoken)
     }
 
-    /// A click (or VoiceOver's press) opens every limit with its meter,
-    /// pace and reset, the missing Antigravity reading, and the Usage window.
+    /// A press (or VoiceOver's) opens the panel: the answer first, then each
+    /// agent with its leading limit, its others behind a press, and the
+    /// Usage window.
     @MainActor
-    func testPopoverListsEveryLimitAndOpensTheUsageWindow() throws {
-        let indicator = ClaudeUsageIndicator()
-        indicator.calendar = utc
+    func testPanelAnswersThenListsEachAgentAndOpensTheUsageWindow() throws {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
         var presented = 0
-        indicator.presentPopover = { _, _ in presented += 1 }
+        readout.presentPopover = { _, _ in presented += 1 }
         var usageOpened = 0
-        indicator.onShowUsage = { usageOpened += 1 }
+        readout.onShowUsage = { usageOpened += 1 }
         let claude = ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour), sevenDay: window(20, resetsAt: now + 90 * hour))
-        indicator.update(limits: claude, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
-        indicator.update(codex: CodexRateLimits(primary: .init(usedPercent: 12, minutes: 300, resetsAt: now + 3 * hour), reportedAt: now - 60), now: now)
+        readout.update(limits: claude, readings: ["five_hour": climb([45, 50, 55, 60], resetsAt: now + hour)], now: now)
+        readout.update(codex: CodexRateLimits(primary: .init(usedPercent: 12, minutes: 300, resetsAt: now + 3 * hour), reportedAt: now - 60), now: now)
+        readout.update(running: [.claude, .agy])
 
-        XCTAssertTrue(indicator.view.accessibilityPerformPress())
+        XCTAssertTrue(readout.capsule.button.accessibilityPerformPress())
         XCTAssertEqual(presented, 1)
-        indicator.view.frame = NSRect(x: 0, y: 0, width: 200, height: 22)
-        XCTAssertTrue(indicator.view.hitTest(NSPoint(x: 100, y: 11)) === indicator.view, "the entire accessory takes the click")
         // The same words keep the same views.
-        let scroll = try XCTUnwrap(indicator.popoverContent.view as? NSScrollView)
+        let scroll = try XCTUnwrap(readout.popoverContent.view as? NSScrollView)
         let stack = try XCTUnwrap(scroll.documentView?.subviews.first as? NSStackView)
         let firstRow = try XCTUnwrap(stack.arrangedSubviews.first)
-        indicator.togglePopover()
+        readout.togglePopover()
         XCTAssertTrue(stack.arrangedSubviews.first === firstRow)
-        let texts = indicator.popoverContent.texts
+        let texts = readout.popoverContent.texts
         for expected in [
-            "Claude · 5-hour window", "40% left", "⚠︎ Runs out by 14:40, 20m before it resets at 15:00",
-            "Claude · week", "80% left", "Codex · 5-hour window", "88% left", "Resets at 17:00 (in 3h)",
-            "Antigravity", "Unknown", "Check /usage in agy for model-group limits."
+            "⚠︎ Claude stops around 14:40", "At this pace its 5-hour window fills 20m before it resets at 15:00.",
+            "Codex has room: start the next task there.", "PLAN LIMITS",
+            "Claude", "stops ≈ 14:40", "5-hour window · ⚠︎ Runs out by 14:40, 20m before it resets at 15:00",
+            "Codex", "88% left", "5-hour window · Resets at 17:00 (in 3h)", "Antigravity", "No reading yet",
+            "Read from /usage in agy, every 5m."
         ] {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
-        XCTAssertEqual(texts.firstIndex(of: "Claude · week").map { $0 < texts.firstIndex(of: "Codex · 5-hour window")! }, true)
+        XCTAssertFalse(texts.contains("Claude · week"), "its other limit waits for a press")
+        func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
+        XCTAssertEqual(
+            labels(in: readout.popoverContent.view).first { $0.stringValue == "Claude" }?.isAccessibilityElement(), false,
+            "the row's button says it: VoiceOver doesn't read it twice"
+        )
         func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
-        let usage = try XCTUnwrap(buttons(in: indicator.popoverContent.view).first { $0.title == "Usage…" })
+        func row(_ action: String) throws -> NiruxButton {
+            try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.accessibilityLabel()?.hasSuffix("\(action) its other limits") == true })
+        }
+        let toggle = try row("Show")
+        toggle.performClick(nil)
+        XCTAssertTrue(readout.popoverContent.texts.contains("Claude · week"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("80% left"))
+        XCTAssertTrue(try row("Hide") === toggle, "shown in place: VoiceOver stays on the button it pressed")
+        toggle.performClick(nil)
+        XCTAssertFalse(readout.popoverContent.texts.contains("Claude · week"))
+
+        let usage = try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.title == "Usage…" })
         usage.performClick(nil)
         XCTAssertEqual(usageOpened, 1)
         // The click that closed the transient popover doesn't open it again.
-        indicator.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
-        XCTAssertTrue(indicator.view.accessibilityPerformPress())
+        readout.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
+        XCTAssertTrue(readout.capsule.button.accessibilityPerformPress())
         XCTAssertEqual(presented, 2)
 
         let holding = try XCTUnwrap(QuotaLimit(agent: .claude, length: 5 * hour, readings: climb([52.5, 55, 57.5, 60], resetsAt: now + hour), now: now))
         XCTAssertEqual(UsageText.detail(holding, now: now, calendar: utc).text, "≈ 10% left when it resets at 15:00 (in 1h)")
+        let calm = PlanVerdict(PlanStanding.all(limits: [holding], agy: nil, running: [], now: now, calendar: utc), now: now, calendar: utc)
+        XCTAssertEqual(calm.title, "You can keep working")
+        XCTAssertNil(calm.advice)
+        XCTAssertEqual(PlanVerdict([], now: now, calendar: utc).title, "No reading yet")
     }
 
-    /// The tasks spending the session, under the limits, each with its
-    /// actions; an action goes out with its task.
+    /// The tasks spending Claude's session, each with its actions, as what
+    /// to do while Claude stops before its reset; an action goes out with
+    /// its task.
     @MainActor
-    func testPopoverListsWhatSpendsTheSessionWithItsActions() throws {
-        let indicator = ClaudeUsageIndicator()
-        indicator.calendar = utc
-        indicator.presentPopover = { _, _ in }
+    func testPanelListsWhatSpendsTheSessionWithItsActions() throws {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
+        readout.presentPopover = { _, _ in }
         let row = QuotaBurnRow(
             workspaceID: "task-1", title: "Search index rewrite", share: 0.64, points: 7.2, tokens: 2.4e6,
             cause: "Each message rereads 612k · 6 subagents", actions: [.compactAtTurnEnd(column: UUID()), .contextOffer(.freshStart, column: UUID())]
         )
         var askedWith: [QuotaReading]?
-        indicator.burnRows = { readings in
+        readout.burnRows = { readings in
             askedWith = readings
             return [row]
         }
         var taken: [String] = []
-        indicator.onBurnAction = { id, action in taken.append("\(id) \(action.title)") }
+        readout.onBurnAction = { id, action in taken.append("\(id) \(action.title)") }
+        readout.update(limits: ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour)), now: now)
+        readout.togglePopover()
+        XCTAssertTrue(readout.popoverContent.texts.contains("WHAT SPENDS CLAUDE’S SESSION · LAST 30 MIN"))
         let readings = climb([45, 50, 55, 60], resetsAt: now + hour)
-        indicator.update(limits: ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour)), readings: ["five_hour": readings], now: now)
-        XCTAssertTrue(indicator.view.accessibilityPerformPress())
+        readout.update(limits: ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour)), readings: ["five_hour": readings], now: now)
+        XCTAssertTrue(readout.capsule.button.accessibilityPerformPress())
         XCTAssertEqual(askedWith, readings, "calibrated on the 5-hour readings")
-        let texts = indicator.popoverContent.texts
-        for expected in ["What spends your session · last 30 min", "Search index rewrite", "≈ 7%", "Each message rereads 612k · 6 subagents", "Compact at turn end", "Fresh start"] {
+        let texts = readout.popoverContent.texts
+        for expected in ["WHAT TO DO", "Search index rewrite", "≈ 7%", "Each message rereads 612k · 6 subagents", "Compact at turn end", "Fresh start"] {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
         func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
-        try XCTUnwrap(buttons(in: indicator.popoverContent.view).first { $0.title == "Compact at turn end" }).performClick(nil)
+        try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.title == "Compact at turn end" }).performClick(nil)
         XCTAssertEqual(taken, ["task-1 Compact at turn end"])
+
+        // Antigravity already out comes first: the list is no advice for it.
+        readout.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "5h", fraction: 0, resetsAt: now + hour)], reportedAt: now), now: now)
+        readout.togglePopover()
+        XCTAssertEqual(PlanVerdict(readout.standings, now: now, calendar: utc).agent, .agy)
+        XCTAssertFalse(readout.popoverContent.texts.contains("WHAT TO DO"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("WHAT SPENDS CLAUDE’S SESSION · LAST 30 MIN"), "\(readout.popoverContent.texts)")
     }
 
     /// Once per window: "full by" 20 minutes or more ahead, then "full";
@@ -453,39 +496,64 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertEqual(QueuedCompact.of(LeadHoldings()), .send)
     }
 
+    /// A ring per agent that reported or runs in Nirux, and no other;
+    /// Antigravity's is the lowest limit of a model group still open.
     @MainActor
-    func testClosedBarKeepsOtherBalancesWhenClaudeIsExhausted() {
-        let indicator = ClaudeUsageIndicator()
-        indicator.calendar = utc
-        func titles() -> [String] {
-            (indicator.view.subviews.first as? NSStackView)?.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+    func testRingsShowOnlyAgentsReadOrRunning() throws {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
+        func shown() -> [String] {
+            readout.capsule.content.agents.map { [$0.name, $0.phrase].compactMap { $0 }.joined(separator: " ") }
         }
-        indicator.update(limits: .init(sevenDay: window(100, resetsAt: now + 52 * hour)), now: now)
-        indicator.update(codex: .init(secondary: .init(usedPercent: 4, minutes: 10080, resetsAt: now + hour), reportedAt: now), now: now)
-        XCTAssertEqual(titles(), ["Claude 7d\n0% left", "Codex 7d\n96% left", "agy\nUnknown"])
-        XCTAssertTrue(indicator.view.toolTip?.contains("Mon 18:00") == true)
+        readout.update(limits: .init(sevenDay: window(100, resetsAt: now + 52 * hour)), now: now)
+        readout.update(codex: .init(secondary: .init(usedPercent: 4, minutes: 10080, resetsAt: now + hour), reportedAt: now), now: now)
+        XCTAssertEqual(shown(), ["Claude back Mon 18:00", "Codex"])
+        XCTAssertEqual(readout.capsule.content.agents.map(\.ring.tone), [.out, .calm])
+        XCTAssertEqual(readout.capsule.content.agents.map(\.ring.share), [0, 0.96])
 
         let groups = AgyQuota(buckets: [
             .init(group: "Gemini Models", window: "weekly", fraction: 0.94, resetsAt: now + hour),
-            .init(group: "Claude and GPT models", window: "5h", fraction: 0, resetsAt: now + hour)
+            .init(group: "Claude and GPT models", window: "5h", fraction: 0, resetsAt: now + hour),
+            .init(group: "Claude and GPT models", window: "weekly", fraction: 0.6, resetsAt: now + 52 * hour)
         ], reportedAt: now)
-        indicator.update(agy: groups, now: now)
-        XCTAssertEqual(titles().last, "agy min 5h\n0% left")
-        indicator.presentPopover = { _, _ in }
-        indicator.togglePopover()
-        func meters(in view: NSView) -> [QuotaShareBar] { ((view as? QuotaShareBar).map { [$0] } ?? []) + view.subviews.flatMap(meters) }
-        XCTAssertEqual(meters(in: indicator.popoverContent.view).map(\.share), [0, 0.96, 0.94, 0])
-        let details = indicator.popoverContent.texts
-        XCTAssertTrue(details.contains("Gemini Models · week"))
-        XCTAssertTrue(details.contains("94% left"))
-        XCTAssertTrue(details.contains("Claude and GPT models · 5h"))
-        XCTAssertTrue(details.contains("Lowest · Resets at 15:00 (in 1h)"))
+        readout.update(agy: groups, now: now)
+        XCTAssertEqual(shown().last, "agy", "a full window closes its model group, not Antigravity")
+        XCTAssertEqual(readout.standings.last?.outlook, .fine)
+        XCTAssertEqual(
+            readout.standings.last?.balances.map(\.name),
+            ["Gemini Models · week", "Claude and GPT models · 5h", "Claude and GPT models · week"]
+        )
+        readout.presentPopover = { _, _ in }
+        readout.togglePopover()
+        func rings(in view: NSView) -> [QuotaRingView] { ((view as? QuotaRingView).map { [$0] } ?? []) + view.subviews.flatMap(rings) }
+        XCTAssertEqual(rings(in: readout.popoverContent.view).map(\.ring.share), [0, 0.96, 0.94])
+        let details = readout.popoverContent.texts
+        XCTAssertTrue(details.contains("⚠︎ Claude is back Mon 18:00"), "\(details)")
+        XCTAssertTrue(details.contains("Its week is full: its tasks wait until then."))
+        XCTAssertTrue(details.contains("Codex and Antigravity have room: start the next task there."))
+        XCTAssertTrue(details.contains("Claude and GPT models · 5h"), "the closed group shows without a press")
+        XCTAssertTrue(details.contains("⚠︎ Exhausted · resets at 15:00 (in 1h)"), "\(details)")
+        XCTAssertFalse(details.contains("Claude and GPT models · week"))
+        func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        try XCTUnwrap(buttons(in: readout.popoverContent.view).first {
+            $0.accessibilityLabel()?.hasPrefix("Antigravity") == true
+        }).performClick(nil)
+        XCTAssertTrue(readout.popoverContent.texts.contains("Claude and GPT models · week"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("60% left"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("Claude and GPT models · 5h"))
 
-        indicator.update(limits: nil, now: now + hour)
-        XCTAssertEqual(titles(), ["Claude\nUnknown", "Codex\nUnknown", "agy\nUnknown"])
-        XCTAssertTrue(indicator.isShowing)
-        indicator.update(limits: nil, enabled: false, now: now + hour)
-        XCTAssertFalse(indicator.isShowing)
-        XCTAssertEqual(indicator.view.frame.width, 0)
+        // Every reading's window is over: nothing to show, and no room taken.
+        readout.update(limits: nil, now: now + hour)
+        XCTAssertEqual(shown(), [])
+        XCTAssertFalse(readout.isShowing)
+        XCTAssertEqual(readout.view.frame.width, 0)
+        readout.update(running: [.claude, .grok])
+        XCTAssertEqual(shown(), ["Claude"], "running, it waits for its reading; Grok reports no plan limit")
+        XCTAssertEqual(readout.capsule.content.agents.map(\.ring.tone), [.faint])
+        XCTAssertEqual(readout.capsule.toolTip, "Claude: no reading yet.")
+        XCTAssertTrue(readout.isShowing)
+        readout.update(limits: nil, enabled: false, now: now + hour)
+        XCTAssertFalse(readout.isShowing)
+        XCTAssertEqual(readout.view.frame.width, 0)
     }
 }

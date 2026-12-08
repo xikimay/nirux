@@ -54,7 +54,7 @@ final class ManualSchedule {
     }
 }
 
-/// A controller wired to fakes, counting its indicator updates.
+/// A controller wired to fakes, counting what it tells the cup.
 @MainActor
 final class KeepAwakeHarness {
     let assertions: FakeSleepAssertions
@@ -290,7 +290,7 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(pty.lastAgentActivityAt, 1_234)
     }
 
-    func testIndicatorIsToldAboutEveryVisibleChange() {
+    func testTheCupIsToldAboutEveryVisibleChange() {
         let harness = KeepAwakeHarness()
         let (controller, _, clock) = (harness.controller, harness.assertions, harness.clock)
         controller.update(workingAgentCount: 1)
@@ -305,27 +305,30 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(harness.changes, 4, "released")
     }
 
-    // MARK: - Indicator
+    // MARK: - The cup
 
     /// Its view hides: the controller's `isHidden` does nothing for a
-    /// trailing title bar accessory.
-    func testIndicatorShowsOnlyWhileActiveAndSaysWhy() {
-        let indicator = KeepAwakeIndicator()
-        XCTAssertTrue(indicator.view.isHidden)
-        indicator.update(isActive: true, workingAgentCount: 2)
-        XCTAssertFalse(indicator.view.isHidden)
-        XCTAssertEqual(indicator.view.toolTip, "Keeping your Mac awake while 2 agents work.")
-        indicator.update(isActive: true, workingAgentCount: 1)
-        XCTAssertEqual(indicator.view.toolTip, "Keeping your Mac awake while 1 agent works.")
-        indicator.update(isActive: true, workingAgentCount: 0)
-        XCTAssertTrue(indicator.view.toolTip?.contains("no agent is working now") == true)
-        indicator.update(isActive: false, workingAgentCount: 0)
-        XCTAssertTrue(indicator.view.isHidden)
+    /// trailing title bar accessory. Without a plan ring beside it the cup
+    /// stands bare, no capsule and no button.
+    func testTheCupShowsOnlyWhileActiveAndSaysWhy() {
+        let readout = TitleBarReadout()
+        XCTAssertTrue(readout.view.isHidden)
+        readout.update(keepAwake: KeepAwakeController.notice(workingAgentCount: 2))
+        XCTAssertFalse(readout.view.isHidden)
+        XCTAssertFalse(readout.capsule.cup.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(readout.capsule.button.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(readout.view.toolTip, "Keeping your Mac awake while 2 agents work.")
+        XCTAssertEqual(readout.capsule.cup.accessibilityLabel(), "Keeping your Mac awake while 2 agents work.")
+        readout.update(keepAwake: KeepAwakeController.notice(workingAgentCount: 1))
+        XCTAssertEqual(readout.view.toolTip, "Keeping your Mac awake while 1 agent works.")
+        XCTAssertTrue(KeepAwakeController.notice(workingAgentCount: 0).contains("no agent is working now"))
+        readout.update(keepAwake: nil)
+        XCTAssertTrue(readout.view.isHidden)
     }
 
     /// In a real title bar: hidden, the cup leaves its room to the
     /// accessory next to it; shown, it takes the trailing edge back.
-    func testIndicatorTakesNoRoomInTheTitleBarWhenHidden() {
+    func testTheCupTakesNoRoomInTheTitleBarWhenHidden() {
         _ = NSApplication.shared
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
@@ -333,11 +336,11 @@ final class KeepAwakeControllerTests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let indicator = KeepAwakeIndicator()
+        let readout = TitleBarReadout()
         let neighbour = NSTitlebarAccessoryViewController()
         neighbour.layoutAttribute = .trailing
         neighbour.view = NSView(frame: NSRect(x: 0, y: 0, width: 50, height: 22))
-        window.addTitlebarAccessoryViewController(indicator)
+        window.addTitlebarAccessoryViewController(readout)
         window.addTitlebarAccessoryViewController(neighbour)
         func frameInWindow(_ view: NSView) -> NSRect {
             window.contentView?.superview?.layoutSubtreeIfNeeded()
@@ -346,11 +349,11 @@ final class KeepAwakeControllerTests: XCTestCase {
 
         // The cup hidden: the neighbour has the trailing edge.
         let edge = frameInWindow(neighbour.view).maxX
-        indicator.update(isActive: true, workingAgentCount: 1)
-        XCTAssertEqual(frameInWindow(indicator.view).maxX, edge)
-        XCTAssertEqual(frameInWindow(indicator.view).width, 30)
-        XCTAssertEqual(frameInWindow(neighbour.view).maxX, frameInWindow(indicator.view).minX)
-        indicator.update(isActive: false, workingAgentCount: 0)
+        readout.update(keepAwake: KeepAwakeController.notice(workingAgentCount: 1))
+        XCTAssertEqual(frameInWindow(readout.view).maxX, edge)
+        XCTAssertEqual(frameInWindow(readout.view).width, ReadoutCapsule.bareCupWidth)
+        XCTAssertEqual(frameInWindow(neighbour.view).maxX, frameInWindow(readout.view).minX)
+        readout.update(keepAwake: nil)
         XCTAssertEqual(frameInWindow(neighbour.view).maxX, edge, "the room is given back")
     }
 
@@ -383,7 +386,7 @@ final class KeepAwakeControllerTests: XCTestCase {
 
         let shown = harness.changes
         controller.setEnabled(true)
-        XCTAssertGreaterThan(harness.changes, shown, "the indicator names the agents again")
+        XCTAssertGreaterThan(harness.changes, shown, "the cup names the agents again")
         controller.setEnabled(false)
         XCTAssertTrue(controller.isActive, "the agents' setting off leaves the checks' reason")
         controller.setWaitsForChecks(false)
@@ -395,7 +398,7 @@ final class KeepAwakeControllerTests: XCTestCase {
         clock.advance(by: KeepAwakeController.gracePeriod)
         XCTAssertFalse(controller.isActive)
         XCTAssertEqual(
-            KeepAwakeIndicator.toolTip(workingAgentCount: 2, isMergeQueueRunning: true, isAwaitingChecks: true),
+            KeepAwakeController.notice(workingAgentCount: 2, isMergeQueueRunning: true, isAwaitingChecks: true),
             "Keeping your Mac awake while a merge queue runs, 2 agents work and pull request checks run."
         )
     }
@@ -502,6 +505,26 @@ final class KeepAwakeShellTests: XCTestCase {
             clock.advance(by: KeepAwakeController.gracePeriod)
             XCTAssertFalse(controller.isActive)
             XCTAssertTrue(assertions.held.isEmpty)
+        }
+    }
+
+    /// The sidebar's refresh tells the title bar's readout which agents
+    /// run: one that has reported no limit gets a ring that waits.
+    func testTheReadoutHearsWhichAgentsRun() throws {
+        try withShell { shell in
+            let readout = TitleBarReadout()
+            shell.adopt(readout)
+            readout.update(limits: nil, now: Date().timeIntervalSince1970)
+            XCTAssertTrue(readout.standings.isEmpty)
+            let pty = try XCTUnwrap(shell.workspaces.first?.columns.first?.pty)
+            _ = pty.agentStatus(foregroundProcess: ForegroundProcess(
+                instance: ProcessInstance(pid: 1, startedAt: 0), name: "codex", arguments: ["codex"]
+            ), isUserFocused: false, processTableRead: true, claudeFiredHooks: false)
+            XCTAssertEqual(shell.agentsRunning, [.codex])
+            // An unread process table leaves the agent as it was seen.
+            shell.updateSidebar(snapshot: ProcessSnapshot(entries: []))
+            XCTAssertEqual(readout.standings.map(\.agent), [.codex])
+            XCTAssertNil(readout.standings.first?.leading)
         }
     }
 
@@ -775,6 +798,44 @@ final class KeepAwakeShellTests: XCTestCase {
             held.release()
             waitUntil("the refresh") { !shell.isMetadataSnapshotInFlight && !shell.isMetadataRefreshScheduled }
             XCTAssertGreaterThan(shell.shownReadingAt, askedAt)
+        }
+    }
+
+    /// A reading begun before the table on screen was read may hold an
+    /// older table: it is replaced, though it began after that reading did.
+    func testAReadingBegunBeforeTheShownTableWasReadIsReplaced() throws {
+        try withShell { shell in
+            var begunLater: ProcessSnapshot?
+            let shown = ProcessSnapshot { buffer, size in
+                guard buffer != nil else {
+                    size = MemoryLayout<kinfo_proc>.stride
+                    return 0
+                }
+                // Another reading begins and ends while this one reads.
+                begunLater = ProcessSnapshot()
+                size = 0
+                return 0
+            }
+            shell.noteShown(shown)
+            let landing = try XCTUnwrap(begunLater)
+            XCTAssertFalse(shell.newest(landing) === landing)
+        }
+    }
+
+    /// A refresh asked after a reading began, before its table was read,
+    /// may come from a change that table misses: it is replaced.
+    func testAReadingBegunBeforeARefreshWasAskedIsReplaced() throws {
+        try withShell { shell in
+            let reading = ProcessSnapshot { buffer, size in
+                guard buffer != nil else {
+                    size = MemoryLayout<kinfo_proc>.stride
+                    return 0
+                }
+                shell.metadataRequestedAt = ProcessInfo.processInfo.systemUptime
+                size = 0
+                return 0
+            }
+            XCTAssertFalse(shell.newest(reading) === reading)
         }
     }
 

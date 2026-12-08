@@ -65,7 +65,7 @@ Plain terminals start as usual.
 
 ## Keep the Mac awake
 
-While an agent is working or a merge queue is running, Nirux prevents idle sleep and shows a cup in the title bar. Hover the cup for what keeps the Mac awake.
+While an agent is working or a merge queue is running, Nirux prevents idle sleep and shows a cup at the right end of the title bar. Hover the cup for what keeps the Mac awake. When the plan limits show there too ([Plan usage limits](#plan-usage-limits)), the cup sits in their capsule and their panel says the same.
 
 - An agent that is waiting for you doesn't count, nor does one that has printed nothing and sent no hook event for 10 minutes.
 - Nirux lets the Mac sleep again a minute after the last agent stops, and at once when you turn the setting off or quit.
@@ -82,14 +82,33 @@ The title bar of a column running Claude Code shows how full the session's conte
 - Right after a compaction it shows `ctx —` until the next response.
 - Subagents are not included. Codex columns show nothing.
 
-## Claude plan usage limits
+## Plan usage limits
 
-This indicator is off by default. With **Settings › Agents › Claude Code › Show plan usage limits in the title bar** on, the window's title bar shows how much of a Pro or Max plan's 5-hour window and weekly limit is used, as `5h 42% · 7d 18%`, as a warning from 80% of either (`⚠︎ 5h 85%`). Hover it for the reset times.
+This readout is off by default. With **Settings › Agents › Claude Code › Show plan usage limits in the title bar** on, the right end of the title bar shows one ring per agent whose plan reports a limit: Claude Code (a Pro or Max plan), Codex and Antigravity. It answers one question: can you keep working, and if not, until when.
+
+- **A ring** is what is left of the limit that stops that agent first, drawn from 12 o'clock: for Claude and Codex, the 5-hour window or the week, whichever fills first at the current pace; for Antigravity, the lowest window of a model group that still has room. A full window closes its own model group only, and a disabled window opens nothing: Antigravity is out once a group is closed and none is open. A window with no share to show (past its reset, say) never leads over one that has; where no open group has one, the ring is dashed and gives no room. A reading with no share at all counts as no reading.
+- **Red comes with a time.** `stops ≈ 16:40`: at the pace of its latest responses, the limit fills at about that time, before it resets. `back 18:00`: the limit is full until then (`out` where Antigravity gives no reset time). A forecast always carries `≈`. Nothing is red, and nothing is amber, for a limit that is merely high.
+- **A dashed ring** is a reading too old to trust (older than 30 minutes for a 5-hour window, than a day for a week, than ten minutes for Antigravity, whose reading goes after thirty), or an agent that runs in Nirux and hasn't reported a limit yet. That ring waits ten minutes, then goes until a reading comes: an agent on an API key reports no plan limit. An agent that neither runs here nor has a reading shows no ring, and neither does Claude while a status line of your own keeps its limits from Nirux.
+- **In a narrow window** the names go and the rings stay. An agent in trouble keeps its name and a shorter phrase (`≈ 16:40`), then its name alone, while they fit. The readout leaves the command bar and the Lead island their room.
+- Hover the readout for one line per agent. VoiceOver reads it as one button, the agents in trouble first.
+
+![The readout in six states: three grey rings named Claude, Codex and agy while nothing fills; Claude's ring red with "stops ≈ 14:40"; Claude's ring red and empty with "back 15:00"; dashed rings for a stale reading and an agent that hasn't reported; beside the Lead island at 900 pt, Claude named and the other rings alone; the same at 600 pt](images/readout-after.png)
+
+Click the readout for its panel:
+
+- The first line says whether you can keep working, or which agent stops and when, and which agents have room for the next task: those whose every limit is freshly read and far from full (for Antigravity, every window of a group still open, one past its reset counting as refilled).
+- **What to do** lists the tasks that spent the most of Claude's session over the last 30 minutes, each with its actions (Compact, Fresh start), while the first line is about Claude. Otherwise the same list reads **What spends Claude's session**.
+- **Plan limits** lists each agent with the limit that stops it first, or where its reading comes from while it has none. Click an agent to see its other limits; one that is full (a closed model group of Antigravity's, say) shows without a click.
+- **Usage…** opens the Usage window (⇧⌘U).
+
+A ring sweeps to its new level and a phrase fades in only while **Settings › Appearance › Animate the interface** is on and macOS doesn't reduce motion. Otherwise they change at once.
+
+Codex's limits are those its latest session files report, as the Usage window reads them. Antigravity's come from its `/usage`, asked every five minutes while the option is on; a failed read keeps the last one.
 
 Claude Code gives these numbers to one place only, the command set as its status line (Claude Code 2.1.80 or later). Turning the option on therefore makes Nirux that command: `~/.claude/settings.json` gains a `statusLine` entry that runs `Nirux --hook claude --statusline`, guarded like the hooks. With the option on:
 
 - The status line stays blank, but Claude Code hides its `? for shortcuts` hint whenever a status line is set, in every session.
-- A status line of your own is left as it is, and the limits don't show. Settings says so.
+- A status line of your own is left as it is, and Claude's limits don't show: no ring waits for them. Settings says so.
 - The numbers are those the latest response of a Claude Code session in Nirux saw. Usage elsewhere shows up with the next response here.
 - Nirux calls no claude.ai endpoint.
 

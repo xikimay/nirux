@@ -64,8 +64,9 @@ The pass also reports per-task waits, question and round counts and the time to 
 7. **What GitHub didn't say**, shown even on a day with nothing else. It isn't news on its own: a signed-out gh would make every day one. Errors are read as the merge queue reads them: no answer (no network, a timeout, a 5xx, what gh never said) and rate limits leave the window to read again, and so does a repository whose remote git or ssh couldn't read; anything GitHub or gh said (signed out, refused) holds until someone acts. Three reads in a row that may be read again at most: the third marks the window read all the same.
 
    The store compares wording; the Lead compares meaning.
+8. **What got in agents' way:** the `environment` flags of the window (`flag_knowledge`, [Knowledge bricks](knowledge-bricks.md#flags)): the agent's words in quotes, with its task when that task is still open in the space, then what the last ones before the window were about (a few, each said once). Those the user dismissed in Space Memory are left out, and so are the Lead's own. A flag is news the day it is written, unless the same thing was flagged in the week before the window: what stays broken isn't news twice, what comes back later is. What comes back is a task to start, or a line to the user when the fix is theirs (a sign-in, a tool to install, the setup script).
 
-- **Instructions:** the text opens with what to propose. That is at most the free pending slots (3 minus those waiting), the strongest first, citing the facts' handles. A Nirux bug or a flaky test is a task to start, not a rule. When nothing happened, it says so.
+- **Instructions:** the text opens with what to propose. That is at most the free pending slots (3 minus those waiting), the strongest first, citing the facts' handles. A Nirux bug, a flaky test or what got in agents' way is a task to start, not a rule. When nothing happened, it says so.
 - **Read up to the first fact left out, and always later:** each section lists at most 30 facts, fewer (15, 8, 4) while the digest passes 40,000 characters, cut in time order (a kind by when the window first saw it; its older sightings are context). The tests learned flaky all show, on one line. Sections still too long at the smallest lists go whole. The window is marked read up to the first fact left out, never at its own start (a window that can't move shows the same facts every day); the digest says so, and the next call reads the rest. `isDue` goes by when the last read was, not up to where.
 - **Window:** a call reads from where the last one ended (the last day for the first, a week at most). A call within 2 h of the last reads the same window again, longer, without saving it, so the Lead asking again after a compaction or a timeout sees the same facts; only after a read that showed all (not after one cut short, a quiet check, or a typed line). The window is kept in `daily-pass.json` beside the brief (0600, deleted with the space). A call that outlives its wait tells the Lead to call again in a minute.
 
@@ -178,7 +179,7 @@ section limit's count at most.
     Listed last time too, nothing changed since:
     - “Stale rows” · branch feat/stale-rows · not yours (started by the user) · no pull request · quiet: last activity 11-16 08:40 (a turn), 4 d 21 h ago → ask the user
 
-**Lead instructions.** They don't change (2,030/2,048). The `daily_pass`
+**Lead instructions.** They don't change. The `daily_pass`
 description gains "the tasks you may have forgotten".
 
 **Lane 2.** It changes when the daily line is typed into the Lead's terminal,

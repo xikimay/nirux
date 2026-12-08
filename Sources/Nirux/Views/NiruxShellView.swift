@@ -165,8 +165,8 @@ final class NiruxShellView: NSView {
     var isMetadataSnapshotInFlight = false
     var isHeartbeatSnapshotInFlight = false
     /// When the last metadata refresh was asked, and when the newest
-    /// reading on screen was taken: a reading from the background older than
-    /// either is replaced (see `newest(_:)`).
+    /// table on screen had been read: a reading from the background begun
+    /// before either is replaced (see `newest(_:)`).
     var metadataRequestedAt: TimeInterval = 0
     var shownReadingAt: TimeInterval = 0
     /// Reads the process table off the main thread; tests hold a reading back.
@@ -180,6 +180,7 @@ final class NiruxShellView: NSView {
 
     /// Owned by NiruxApp; nil in tests, which never touch power settings.
     weak var keepAwake: KeepAwakeController?
+    weak var titleBarReadout: TitleBarReadout?
     var checksWatch = ChecksWatch()
     /// The power source the away reads ask (`refreshPullRequestsAway`); tests answer for it.
     var isOnACPower: @MainActor () -> Bool = { isOnPowerAdapter() }
@@ -512,6 +513,12 @@ final class NiruxShellView: NSView {
         sidebar.offersTaskResume = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return false }
             return !task.isInactive && Self.isTask(task) && !self.cloudHolds(task)
+        }
+        sidebar.taskEffort = { [weak self] index in self?.workspaces[safe: index]?.effort }
+        sidebar.offersTaskEffort = { [weak self] index in
+            guard let self, let task = self.workspaces[safe: index] else { return false }
+            let snapshot = self.readsProcesses()
+            return AgentEffort.reaches(task.columns.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) })
         }
         sidebar.cloudOffer = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return nil }

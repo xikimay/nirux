@@ -26,30 +26,88 @@ public struct NiruxCloudClient: Sendable {
         try await send("GET", "tasks", timeout: 15)
     }
 
+    /// The protocol the server speaks: 2 with waits and tasks the Mac
+    /// runs, 1 for a server from before it said (it answers 404).
+    public func protocolVersion() async throws -> Int {
+        struct Spoken: Decodable { let version: Int }
+        do {
+            let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
+            return spoken.version
+        } catch Failure.answered(status: 404, _) {
+            // A 404 is also what any other site answers: only a server
+            // that lists its tasks is an older nirux-cloud.
+            _ = try await tasks()
+            return 1
+        }
+    }
+
+    /// The journal's entries after number `after`, 500 at most.
+    public func journal(_ taskID: String, after: Int) async throws -> [NiruxCloud.Entry] {
+        try await send("GET", "tasks/\(taskID)/journal", query: [URLQueryItem(name: "after", value: String(after))])
+    }
+
+    /// The whole journal, page after page until an empty one: what
+    /// `Runner.resuming` starts on.
+    public func wholeJournal(_ taskID: String) async throws -> [NiruxCloud.Entry] {
+        var read: [NiruxCloud.Entry] = []
+        while true {
+            let after = read.last?.seq ?? 0
+            let page = try await journal(taskID, after: after).filter { $0.seq > after }
+            guard !page.isEmpty else { return read }
+            read += page
+        }
+    }
+
+    /// Writes `data` in the journal of a task this Mac runs, once per
+    /// `key`; the entry's number. A key writes one entry: the server
+    /// answers a key it knows with the entry it wrote then, which is
+    /// refused here when it is another one (the task's own start key
+    /// included). The server answers 409 once the task is no longer the
+    /// Mac's.
+    public func append(_ data: NiruxCloud.EntryData, to taskID: String, key: UUID) async throws -> Int {
+        struct Written: Encodable {
+            let key: String
+            let from = NiruxCloud.Side.mac
+            let data: NiruxCloud.EntryData
+        }
+        let entry: NiruxCloud.Entry = try await send(
+            "POST", "tasks/\(taskID)/journal", body: Written(key: key.uuidString.lowercased(), data: data)
+        )
+        guard entry.data == data else { throw Failure.unreadable("the key had already written another entry") }
+        return entry.seq
+    }
+
     /// The import records its Claude session in the task journal before acknowledging it.
     public func importedSession(_ taskID: String) async throws -> String? {
-        struct Entry: Decodable {
-            struct Payload: Decodable { let id: String? }
-            let type: String
-            let data: Payload
-            let seq: Int
-        }
-        var after = 0
-        while true {
-            let entries: [Entry] = try await send("GET", "tasks/\(taskID)/journal", query: [URLQueryItem(name: "after", value: String(after))])
-            if let session = entries.first(where: { $0.type == "agent.session" }) { return session.data.id }
-            guard entries.count == 500, let last = entries.last, last.seq > after else { return nil }
-            after = last.seq
-        }
+        try await wholeJournal(taskID).lazy.compactMap { if case .session(let id) = $0.data { id } else { nil } }.first
+    }
+
+    private struct Created: Decodable {
+        struct Task: Decodable { let id: String }
+        let task: Task
     }
 
     /// The new task's id on the server.
     public func importTask(_ task: NiruxCloud.ImportTask) async throws -> String {
-        struct Created: Decodable {
-            struct Task: Decodable { let id: String }
-            let task: Task
-        }
         let created: Created = try await send("POST", "tasks/import", body: task)
+        return created.task.id
+    }
+
+    /// Starts a task this Mac runs, in the server's journal from its first
+    /// entry; the same `key` gives the same task back. Its id on the server.
+    public func startOnMac(
+        title: String, agent: NiruxCloud.Agent, workspace: NiruxCloud.Workspace, key: UUID
+    ) async throws -> String {
+        struct Start: Encodable {
+            let title: String
+            let agent: NiruxCloud.Agent
+            let workspace: NiruxCloud.Workspace
+            let owner = NiruxCloud.Side.mac
+            let key: String
+        }
+        let created: Created = try await send(
+            "POST", "tasks", body: Start(title: title, agent: agent, workspace: workspace, key: key.uuidString.lowercased())
+        )
         return created.task.id
     }
 

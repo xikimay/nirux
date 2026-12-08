@@ -1,8 +1,9 @@
 import Foundation
 
 /// `flag_knowledge`, for every agent Nirux starts: a signal about the
-/// space's knowledge (docs/design/knowledge-bricks.md, "Flags"), written by
-/// the MCP server itself to `knowledge/flags.jsonl`. It changes no brick:
+/// space's knowledge or the agent's environment
+/// (docs/design/knowledge-bricks.md, "Flags"), written by the MCP server
+/// itself to `knowledge/flags.jsonl`. It changes no brick:
 /// the user reads it in Space Memory, and an error or contradiction on a
 /// brick from two tasks makes it suspect.
 enum FlagKnowledgeTool {
@@ -13,14 +14,18 @@ enum FlagKnowledgeTool {
     static var definition: [String: Any] {
         [
             "name": name,
-            "title": "Flag the space's knowledge",
+            "title": "Flag the space's knowledge, or your environment",
             "description": """
                 Flag, for the user, what the space's knowledge (its bricks, the Nirux space knowledge you may get when you \
                 open a file, or memory_search's) got wrong or lacks: "error" when a brick proved wrong (a test, CI, the \
                 code says otherwise), "contradiction" when two bricks, or a brick and the code, disagree, "gap" when you \
-                needed a fact it didn't have and found it the hard way. Name the brick (b-…) when one is concerned. It \
-                changes nothing: the user sees it in Space Memory and decides. Not for bugs in your task's code, nor for \
-                the user's instructions. One line each, no secrets, keys or personal details. Then go on with your task.
+                needed a fact it didn't have and found it the hard way. Name the brick (b-…) when one is concerned. Or \
+                flag what in your environment got in your way and isn't your task's to fix: "environment", with no brick \
+                (a tool missing or broken, a setup step that fails, a sign-in that expired, a test that already fails on \
+                the base branch). A flag changes nothing and nobody answers it: the user sees it in Space Memory and decides, \
+                and a Lead's daily pass reads the environment ones. When you can't go on without it, ask instead of \
+                flagging. Not for bugs in your task's code, nor for the user's instructions. One line each, no secrets, \
+                keys or personal details. Then go on with your task.
                 """,
             "inputSchema": [
                 "type": "object",
@@ -44,7 +49,7 @@ enum FlagKnowledgeTool {
             return refused("Only kind, about, text, brick and evidence are accepted.")
         }
         guard let kind = (arguments["kind"] as? String).flatMap(KnowledgeFlag.Kind.init(rawValue:)) else {
-            return refused("kind must be gap, error or contradiction.")
+            return refused("kind must be gap, error, contradiction or environment.")
         }
         func text(_ key: String) -> String? { (arguments[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard let about = text("about"), let said = text("text") else { return refused("about and text must be strings.") }
@@ -56,6 +61,7 @@ enum FlagKnowledgeTool {
         else { return refused("Only an agent Nirux started in a space can flag its knowledge.") }
         if arguments["brick"] != nil, !(arguments["brick"] is String) { return refused("brick must be a brick's id (b-…).") }
         let brick = text("brick").flatMap { $0.isEmpty ? nil : $0 }
+        if kind == .environment, brick != nil { return refused("An environment flag names no brick: leave brick out.") }
         if let brick {
             guard KnowledgeLinks.isBrickID(brick), store.load().bricks[brick] != nil else { return refused("This space holds no brick \(brick).") }
         }
@@ -75,6 +81,10 @@ enum FlagKnowledgeTool {
         } catch {
             return refused("Nirux couldn't record the flag: \(error.localizedDescription)")
         }
-        return .init(text: "Flagged for the user, who sees it in Space Memory. It changes no brick: go on with your task.", isError: false)
+        let told = kind == .environment
+            ? "Flagged. Nobody is told now: the user sees it in Space Memory, a Lead in its daily pass. Say it in your result too when it "
+                + "changed what you could do, then go on with your task."
+            : "Flagged for the user, who sees it in Space Memory. It changes no brick: go on with your task."
+        return .init(text: told, isError: false)
     }
 }

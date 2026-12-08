@@ -35,6 +35,7 @@ extension NiruxShellView {
         resume: AgentResumeTarget? = nil,
         mode: ClaudeLaunchMode,
         model: String? = nil,
+        effort: AgentEffort? = nil,
         sessionName: String? = nil,
         briefFile: String? = nil,
         settingsFile: String? = nil,
@@ -53,6 +54,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .claude) }
         if usesChrome { parts.append("--chrome") }
         if resume == nil, let sessionName {
             // One `--name=` argument, so a name starting with "-" can't be
@@ -103,6 +105,7 @@ extension NiruxShellView {
         workingDirectory: String? = nil,
         mode: CodexLaunchMode,
         model: String? = nil,
+        effort: AgentEffort? = nil,
         briefFile: String? = nil,
         niruxExecutable: String? = NiruxShellView.niruxExecutable,
         shell: String = PtySession.defaultShell,
@@ -120,6 +123,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .codex) }
         if let briefFile, let override = Self.codexDeveloperInstructionsOverride(briefFile: briefFile, shell: shell) {
             parts.append(contentsOf: ["-c", override])
         }
@@ -141,7 +145,7 @@ extension NiruxShellView {
     /// handover flow.
     static func agyCommand(
         executablePath: String? = nil,
-        resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil,
+        resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil, effort: AgentEffort? = nil,
         settings: String? = nil, handoverPrompt: String? = nil
     ) -> String {
         var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "agy"]
@@ -155,6 +159,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .agy) }
         if let settings { parts += ["--settings", Self.shellQuotedArgument(settings)] }
         if let prompt = handoverPrompt {
             parts.append(contentsOf: ["-i", Self.shellQuotedArgument(prompt)])
@@ -271,14 +276,14 @@ extension NiruxShellView {
             let file = claudeSpaceSettingsFile(for: workspace, prepared: settingsFiles)
             if let column, column === workspace.leadTerminal { column.recordLeadSafety(file: file) }
             return Self.claudeCommand(
-                executablePath: executablePath, resume: resume, mode: mode, model: model, sessionName: sessionName,
+                executablePath: executablePath, resume: resume, mode: mode, model: model, effort: workspace.effort, sessionName: sessionName,
                 briefFile: spaceBriefInjection(for: workspace)?.claudePromptFile,
                 settingsFile: file, handoverPrompt: handoverPrompt, usesChrome: workspace.usesChrome
             )
         case .codex(let resume, let mode, let model):
             return Self.codexCommand(
                 executablePath: executablePath, resume: resume, workingDirectory: resumeDirectory,
-                mode: mode ?? Self.codexLaunchMode(for: workspace), model: model,
+                mode: mode ?? Self.codexLaunchMode(for: workspace), model: model, effort: workspace.effort,
                 briefFile: codexInstructionsFile(for: workspace, launchDirectory: launchDirectory, resumes: resume != nil),
                 handoverPrompt: handoverPrompt
             )
@@ -289,7 +294,8 @@ extension NiruxShellView {
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
             return Self.agyCommand(
-                executablePath: executablePath, resume: resume, mode: mode, model: model, settings: settings, handoverPrompt: handoverPrompt
+                executablePath: executablePath, resume: resume, mode: mode, model: model, effort: workspace.effort, settings: settings,
+                handoverPrompt: handoverPrompt
             )
         }
     }
@@ -398,13 +404,10 @@ extension NiruxShellView {
         ---
         name: nirux-worktree
         description: >
-          This skill should be used when the user asks to "create a worktree", "crée un worktree",
-          "new worktree", "start a new feature", "start working on X", "work on X in a separate
-          workspace", "branch off for X", "spin up a workspace", "open a workspace for X",
-          "work on this in parallel", "fix X separately", "isolate this change",
-          "commencer une nouvelle feature", "travailler sur X en parallèle", "start a task",
-          "start a sub-task", "hand X to another agent", "lance une tâche", "lance une sous-tâche",
-          or describes any task that should happen in isolation from the current branch. Not
+          This skill should be used when the user, in any language, wants work to happen apart
+          from the current branch: a new worktree or workspace, a feature or fix started on its
+          own branch, work done in parallel, or a task or sub-task handed to another agent
+          ("create a worktree", "start working on X", "fix X separately", "start a task"). Not
           intended for simple branch switching in-place or questions about what worktrees are.
         metadata:
           author: nirux
@@ -577,9 +580,9 @@ extension NiruxShellView {
         Do not report completion from a Stop/turn-complete hook. Use `completed` only when the
         delegated task is genuinely complete; use `ask` only when parent input is needed.
 
-        Do NOT run git worktree commands directly — Nirux handles worktree creation natively.
+        Don't run git worktree commands yourself: Nirux creates the worktree with its workspace.
 
-        Do NOT run the Nirux app's binary (`$NIRUX_CLI_PATH`, `/Applications/Nirux.app/...`) with
+        Don't run the Nirux app's binary (`$NIRUX_CLI_PATH`, `/Applications/Nirux.app/...`) with
         anything but the `--mission` commands above, and don't launch the app itself (`open -a
         Nirux`, `open -n`, `open` on the binary): no command of the binary starts a task, and
         launched without one it can open a second Nirux on the user's workspaces. Only the
@@ -592,10 +595,9 @@ extension NiruxShellView {
         ---
         name: nirux-show-code
         description: >
-          This skill should be used when the user asks to SEE code — "show me the code",
-          "montre-moi le code", "show me where X is defined", "ouvre ce fichier",
-          "fais voir cette fonction", "where is this handled", "open that file",
-          "let me see that function", "où est défini X" — while the session runs inside
+          This skill should be used when the user, in any language, asks to see code rather
+          than have it explained or changed ("show me the code", "where is X defined",
+          "open that file"), while the session runs inside
           a Nirux terminal (the NIRUX_WORKSPACE_ID environment variable is set). Opens
           the snippet in the Nirux editor column instead of pasting it into the terminal.
           Not intended for editing code or for sessions outside Nirux.
@@ -618,7 +620,8 @@ extension NiruxShellView {
         [ -n "$NIRUX_WORKSPACE_ID" ] && echo inside-nirux
         ```
 
-        If it is unset, do NOT use the URL — quote the relevant code in the reply as usual.
+        If it is unset, quote the relevant code in the reply as usual: from outside a Nirux terminal
+        the URL brings Nirux up and asks the user to confirm a request they didn't make.
 
         ## Steps
 
@@ -640,13 +643,11 @@ extension NiruxShellView {
              workspace before opening; keep it in the command.
            - `launch=${NIRUX_LAUNCH_ID:-}` proves the request comes from a Nirux
              terminal; without it Nirux asks the user to confirm. Keep it in the command.
-        3. **Still answer in the terminal**, one line: what it is and where, e.g.
-           `AgentHookCenter.swift:44 — parsing du workspaceID`. The editor shows the
-           code; the reply gives the pointer.
+        3. **Still answer in the terminal**, one line in the user's language: what it is and
+           where, e.g. `AgentHookCenter.swift:44 — where the workspace ID is parsed`. The editor
+           shows the code; the reply gives the pointer.
 
-        Requires a Nirux build from 2026-07-20 or newer — on older builds the URL
-        only brings Nirux forward without opening anything. If nothing opens, fall
-        back to quoting the code in the reply.
+        If nothing opens, fall back to quoting the code in the reply.
 
         ## Multiple matches
 
@@ -664,8 +665,8 @@ extension NiruxShellView {
           This skill should be used when writing text the user will paste somewhere
           else — a Slack message, a PR description or review comment the user posts
           themselves, a Linear ticket, an email, a SQL query to run in Drizzle Studio or
-          Supabase — or when the user asks for a draft ("draft a Slack reply", "rédige
-          le ticket", "prépare le message", "prépare la requête"), while the session
+          Supabase — or when the user, in any language, asks for a draft ("draft a Slack
+          reply", "prepare the ticket"), while the session
           runs inside a Nirux terminal (the NIRUX_WORKSPACE_ID environment variable is
           set). Opens the draft in the Nirux editor column, where it copies verbatim,
           instead of printing it in the terminal. Not intended for files that belong in
@@ -691,7 +692,8 @@ extension NiruxShellView {
         [ -n "$NIRUX_WORKSPACE_ID" ] && echo inside-nirux
         ```
 
-        If it is unset, do NOT use the URL — give the draft in the reply as usual.
+        If it is unset, give the draft in the reply as usual: from outside a Nirux terminal the
+        URL brings Nirux up and asks the user to confirm a request they didn't make.
 
         ## Steps
 
@@ -724,8 +726,8 @@ extension NiruxShellView {
              workspace; keep it in the command.
            - `launch=${NIRUX_LAUNCH_ID:-}` proves the request comes from a Nirux
              terminal; without it Nirux asks the user to confirm. Keep it in the command.
-        4. **Answer in the terminal** with one line: what the draft is and that it is
-           open in the editor, e.g. `Draft Slack ouvert dans l'éditeur
+        4. **Answer in the terminal** with one line in the user's language: what the draft
+           is and that it is open in the editor, e.g. `Slack draft open in the editor
            (slack-reply-merge-queue.md).` Do not repeat the draft in the reply.
 
         To revise a draft, overwrite the same file: Nirux reloads a tab the user hasn't
@@ -743,9 +745,9 @@ extension NiruxShellView {
         ---
         name: nirux-second-opinion
         description: >
-          This skill should be used when the user asks for a second opinion from Codex —
-          "second opinion", "demande à Codex", "qu'en pense Codex", "vérifie avec Codex",
-          "ask Codex", "check this with Codex". Sends the question and Claude's answer to a
+          This skill should be used when the user, in any language, asks for a second opinion
+          from Codex ("second opinion", "ask Codex", "check this with Codex"). Sends the
+          question and Claude's answer to a
           read-only `codex exec` in the same folder and brings its reply back. Not intended
           for handing work to Codex, for Codex sessions, or when the user didn't ask.
         metadata:

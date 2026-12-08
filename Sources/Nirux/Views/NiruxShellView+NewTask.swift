@@ -504,6 +504,7 @@ extension NiruxShellView {
             // session too (see `SessionName`).
             worktreeBranch: created.checkedOutBranch ?? created.folderName,
             readOnly: request.readOnly,
+            effort: request.effort,
             // The Lead's list_tasks says another agent started it.
             startedByAgent: request.startedByTaskAgent,
             setupScript: setupScript(for: decision),

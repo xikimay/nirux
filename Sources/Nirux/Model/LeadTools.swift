@@ -155,7 +155,9 @@ enum LeadTools {
         [
             "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue),
                       "description": "Agent to launch. Defaults to the space's task agent."],
-            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."]
+            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."],
+            "effort": ["type": "string", "enum": AgentEffort.allCases.map(\.rawValue),
+                       "description": "How hard the agent works, for Claude Code, Codex and Antigravity: low for a small, well-specified change, medium or high for most work, xhigh or max only for the hardest, longest tasks. Omit for the user's own default."]
         ]
     }
 
@@ -166,13 +168,15 @@ enum LeadTools {
                 description: """
                     Start a task in a new worktree of this space, from origin's base branch, fetched: Nirux writes \
                     the description into its handover, launches the chosen agent and links the task to you (its \
-                    questions and result are typed into your prompt). One repository per task. Work that needs no \
+                    questions and result come back as [Nirux Mission] messages). One repository per task. Work that needs no \
                     repository (research, writing, a one-off script) starts in a new folder of its own instead, \
                     with no git, branch or pull request: repo "\(noRepository)", or any task in a space without a \
                     repository. Never "\(noRepository)" for work that reads or changes a repository of this space: \
                     start it in that repository. When the user turned "Starts tasks without asking" off, it opens \
                     the New sheet filled in for the user to start instead. Separate work goes to a task, not to \
-                    your subagents: from the 5th in a session, Nirux flags your row.
+                    your subagents: from the 5th in a session, Nirux flags your row. A task is a new conversation \
+                    that starts from its handover, with none of yours: a follow-up to work a task already did \
+                    goes to that task while it is open, with tell.
                     """,
                 properties: startTaskProperties([
                     "description": ["type": "string", "description": "What the task must do, as you would tell the agent."],
@@ -201,7 +205,8 @@ enum LeadTools {
                 description: """
                     A space's tasks and repositories: each task's title, branch, repository, agent state (working, \
                     needs the user, asking you, stopped on an API error, silent, exited mid-turn, idle, done), pull request and checks, the \
-                    last questions it got answered, and the question or result it sent you, its next step and blocker. Defaults to your \
+                    last questions it got answered, and the question or result it sent you, its next step and blocker, and a line \
+                    when it is past its space's week budget. Defaults to your \
                     space; pass space to inspect another space. Read it again after a /clear: Nirux keeps the state, your \
                     conversation doesn't.
                     """,
@@ -266,7 +271,16 @@ enum LeadTools {
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,
                 properties: [
-                    "cadence": ["type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard"],
+                    "cadence": [
+                        "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
+                        "description": """
+                            train, unless it is refused: the batch lands with one CI run and one merge (it needs the merge method \
+                            merge, no red check and no auto-merge: a red pull request stays out, it is no reason to change cadence). standard, the default: one pull request at a time, each updated \
+                            and checked on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge \
+                            run (it needs a post-merge workflow). express_disjoint: at least two green pull requests with no file \
+                            in common, merged without updating.
+                            """
+                    ],
                     "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
                     "replace": ["type": "boolean", "default": false, "description": "Replace the idle Board selection only when the user asks. Requires Lead auto-start."],
                     "repo": queueRepoArgument
@@ -277,7 +291,8 @@ enum LeadTools {
                 setTaskContext, title: "Set a task's next step and blocker",
                 description: """
                     Keep a task's next step and blocker current, any task of this space: the user reads them on \
-                    its row in the sidebar. Pass only what changed; an empty string clears one. A field the user \
+                    its row in the sidebar. Update them once its question is answered, by you or the user, when it completes \
+                    and when a blocker arises or clears. Pass only what changed; an empty string clears one. A field the user \
                     wrote by hand stays theirs: Nirux says so, and leaves it.
                     """,
                 properties: [
@@ -414,8 +429,8 @@ enum LeadTools {
                     What happened in this space since the last daily pass (the last day, for the first): your recorded \
                     findings by kind, the pull requests merged with their review rounds, CI failures, flaky tests and \
                     reruns, task wait times, Mission messages held, given up or crossed, the questions the user answered, the rules \
-                    decided, waiting or in the brief, and the tasks you may have forgotten. Nirux asks for it once a \
-                    day; the user may ask too. Its text says what to propose.
+                    decided, waiting or in the brief, what agents flagged in their environment, and the tasks you may \
+                    have forgotten. Nirux asks for it once a day; the user may ask too. Its text says what to propose.
                     """,
                 properties: [:], required: []
             ),
@@ -665,7 +680,8 @@ enum LeadTools {
     static func startOptions(_ arguments: [String: Any]) -> NewTask.StartOptions {
         NewTask.StartOptions(
             title: title(arguments), branch: string(arguments, "branch"),
-            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) }
+            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
+            effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
         )
     }
 
@@ -717,6 +733,9 @@ enum LeadTools {
                 return "Unknown agent “\(string(arguments, "agent") ?? "")”. Choices: \(CodingAgent.launchable.map(\.rawValue).joined(separator: ", "))."
             }
             if arguments["model"] != nil, string(arguments, "model") == nil { return "model must be a nonempty string." }
+            if arguments["effort"] != nil, string(arguments, "effort").flatMap(AgentEffort.init(rawValue:)) == nil {
+                return "effort must be one of \(AgentEffort.allCases.map(\.rawValue).joined(separator: ", "))."
+            }
             guard string(arguments, "description") != nil else { return "description must say what the task must do." }
             let options = startOptions(arguments)
             let titleLength = subtask ? maxSubtaskTitleLength : maxTaskTitleLength

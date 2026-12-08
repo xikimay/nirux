@@ -912,10 +912,10 @@ final class PtySession: @unchecked Sendable {
     /// (of any command). 0 = none.
     var lastAgentActivityAt: TimeInterval { max(state.machine.lastReadAt, state.machine.lastEventAt) }
 
-    /// The last status tick saw a recognized agent in the foreground.
-    var lastSeenRunningAgent: Bool {
-        state.machine.lastForegroundName.flatMap(CodingAgent.init(rawValue:)) != nil
-    }
+    /// The recognized agent the last status tick saw in the foreground.
+    var lastSeenAgent: CodingAgent? { state.machine.lastForegroundName.flatMap(CodingAgent.init(rawValue:)) }
+
+    var lastSeenRunningAgent: Bool { lastSeenAgent != nil }
 
     /// The agent whose hook events reached this session: closing only
     /// trusts an "idle" status that hooks drive.

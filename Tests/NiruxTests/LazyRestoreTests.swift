@@ -410,6 +410,20 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// A task's effort, saved and restored, is on its agent's resumed
+    /// launch line; another task's has none.
+    func testATasksEffortIsOnItsRestoredAgentsLaunchLine() throws {
+        var quick = workspace("a", [Self.claude(Self.sessionA, cwd: root)])
+        quick.effort = .low
+        let state = PersistedState(workspaces: [quick, workspace("b", [Self.claude(Self.sessionB, cwd: root)])], activeWorkspaceIndex: 0)
+        try withRestoredShell(state) { shell, recorder in
+            let resumed = try XCTUnwrap(recorder.commands.first)
+            XCTAssertTrue(resumed.contains("--resume '\(Self.sessionA)'") && resumed.contains(" --effort low"), resumed)
+            XCTAssertTrue(shell.resumeAllDeferredAgents())
+            XCTAssertEqual(recorder.commands.last, Self.resume(Self.sessionB))
+        }
+    }
+
     func testResumeAllAgentsStartsEveryOneLeftOnce() throws {
         try withRestoredShell(layout()) { shell, recorder in
             XCTAssertTrue(shell.resumeAllDeferredAgents())

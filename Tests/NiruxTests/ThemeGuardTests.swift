@@ -139,7 +139,6 @@ final class ThemeGuardTests: XCTestCase {
         "Views/FindBar.swift": 2,
         "Views/GlassView.swift": 7,
         "Views/GlobalSearchPanel.swift": 7,
-        "Views/KeepAwakeIndicator.swift": 2,
         "Views/LocalServerChipView.swift": 2,
         "Views/MergeQueueConfirmationPanel.swift": 5,
         "Views/OnboardingChecklistView.swift": 16,

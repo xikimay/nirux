@@ -1,7 +1,7 @@
 import XCTest
 @testable import Nirux
 
-/// The usage limits indicator's status line in ~/.claude/settings.json: in
+/// The plan limits readout's status line in ~/.claude/settings.json: in
 /// only while the option is on, and never in place of the user's own.
 final class ClaudeStatusLineInstallerTests: XCTestCase {
     private var home: URL!

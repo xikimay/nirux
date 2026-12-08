@@ -26,6 +26,20 @@ extension NiruxShellView {
         }.count
     }
 
+    /// The title bar's readout draws the chrome's level, moves when the
+    /// lights may, and hears which agents run.
+    func adopt(_ readout: TitleBarReadout) {
+        readout.resolveLevel = sideEffects.drawnTransparency
+        readout.animates = { [weak self] in self?.agentLightsMayMove == true }
+        titleBarReadout = readout
+    }
+
+    /// The agents in a terminal's foreground, in every workspace, as of the
+    /// last sidebar refresh.
+    var agentsRunning: Set<CodingAgent> {
+        Set(workspaces.flatMap { $0.columns.compactMap(\.pty) }.compactMap(\.lastSeenAgent))
+    }
+
     func updateKeepAwake() {
         keepAwake?.update(workingAgentCount: workingAgentCount)
         let reads = workspaces.map { workspace in

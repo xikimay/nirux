@@ -131,6 +131,8 @@ struct KnowledgeLinksTests {
         try KnowledgeFlag.append(error, in: store)
         #expect(KnowledgeFlag.load(in: store) == [gap, error])
         #expect(!gap.faultsItsBrick && error.faultsItsBrick)
+        let tool = KnowledgeFlag(time: 3, kind: .environment, brick: "b-0123456789ab", about: "gh", text: "signed out", evidence: nil, task: "w2")
+        #expect(!tool.faultsItsBrick)
         KnowledgeFlag.trim(in: store, now: 1.5 + Double(KnowledgeFlag.keptDays) * 86_400)
         #expect(KnowledgeFlag.load(in: store) == [error])
         var loaded = KnowledgeStore.Loaded()
@@ -138,6 +140,7 @@ struct KnowledgeLinksTests {
         let again = loaded.dismissFlag(gap.id)
         #expect(first && !again)
         #expect(loaded.state.dismissedFlags == [gap.id])
+        #expect(loaded.state.undismissed([gap, error]) == [error])
     }
 }
 

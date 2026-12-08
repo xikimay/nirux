@@ -136,10 +136,14 @@ another space, a proposal) flags nothing.
 `flag_knowledge`, for every agent Nirux starts, writes a signal and nothing
 else to `knowledge/flags.jsonl` (90 days): a **gap** (a fact the knowledge
 lacked), an **error** (a brick proven wrong: a test, CI, the code), a
-**contradiction** (two bricks, or a brick and the code, disagree). One line
-each; text that looks like a secret or contact details is refused; the
-same flag once, five flags at most, per task and day; the newest 1,000
-are kept. The space is the one whose bricks the agent was served.
+**contradiction** (two bricks, or a brick and the code, disagree), or an
+**environment** problem (what got in the agent's way and isn't its task's
+to fix: a tool missing or broken, a setup step that fails, a sign-in that
+expired, a test that fails without its change). Nobody answers a flag: the
+agent goes on, and asks instead when it can't. One line each; text that
+looks like a secret or contact details is refused; the same flag once,
+five flags at most, per task and day; the newest 1,000 are kept. The space
+is the one whose bricks the agent was served.
 
 - A flag naming a brick shows on its card (those since its last
   confirmation); an error or contradiction from a task that received the
@@ -151,3 +155,10 @@ are kept. The space is the one whose bricks the agent was served.
 - A flag naming no brick is listed in Space Memory for the user, who
   dismisses it or asks the Lead for a brick. No agent proposes bricks from
   flags on its own.
+- An environment flag names no brick (the tool refuses one), and nobody is
+  told when it is written: the tool's answer says so, and to say it in the
+  task's result too when it changed what the agent could do. It is listed
+  in Space Memory with the others, where the user dismisses it once fixed.
+  The Lead's daily pass lists those of its window the user hasn't
+  dismissed ([Daily pass](daily-pass.md)): what comes back is a task to
+  start, or a line to the user when the fix is theirs.

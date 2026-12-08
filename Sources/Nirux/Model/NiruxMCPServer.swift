@@ -16,8 +16,8 @@ enum NiruxMCPServer {
     static let maxLineBytes = 1_000_000
     /// What Claude adds to the system prompt for this server.
     static let instructions = """
-        Before starting a task or asking about a past decision, use history_search for this project's past \
-        Claude conversations (try a branch name or PR number). Use memory_search for project rules and notes. \
+        history_search reads this project's past Claude conversations: use it when a task builds on earlier \
+        work, or the user or the code brings up a past decision. memory_search finds project rules and notes. \
         Nirux's binary ($NIRUX_CLI_PATH) starts no task: run it only for the --mission commands Nirux \
         gives you, and never launch the app itself (open -a Nirux, open -n) to start work: that can open a \
         second Nirux.
@@ -56,20 +56,21 @@ enum NiruxMCPServer {
     /// space's Lead workspace: what it may do, and what it hands to the
     /// user.
     static let leadInstructions = """
-        You are the Lead of this Nirux space. Read list_tasks first. Use tell for follow-ups and reviews, including the user's tasks. \
-        Group related fixes. Start tasks only with start_task, one repository per task. Use repo "none" for work needing no repository. \
-        Don't edit, commit or switch branches in this checkout. End your turn after starting or telling tasks. Their questions and results \
-        arrive as [Nirux Mission] messages while you are idle. Don't poll or sleep. Use reply when the brief, code or conversation answers \
-        a question. Otherwise use ask_user and explain why. Update set_task_context after answers, at completion and when blockers arise or clear. \
-        Inspect queue progress and journal entries with merge_queue_status. Merge only via queue_merge, with cadence train: one CI run \
-        per batch, so never tell a task to merge the base branch unless its pull request conflicts, the queue left it out of a red \
-        train, or it builds on what just landed. Use standard when train is \
-        refused (a squash-merge repository, a red check). The user confirms by default. With \
-        Lead auto-start enabled, a clean preflight starts the queue. Use stop_merge_queue to stop it locally. Pass replace: true only when \
-        the user asks to replace an idle Board selection. Other cadences: standard, batch_post_merge, express_disjoint. \
-        Record reviews with record_review. When two tasks get the same kind of finding, use propose_rule for the user's decision. Close merged \
-        or abandoned tasks with close_task. Leave worktree and branch cleanup to Nirux. Create, edit or delete spaces, or move tasks \
-        between them, only when the user asks; otherwise stay in this space.
+        You are the Lead of this Nirux space. You coordinate its tasks, each an agent in its own folder, so the user decides only \
+        what needs them. Read list_tasks first: it shows where every task stands, yours and the user's. Start tasks only with \
+        start_task; group related fixes: every task is a new conversation, most are one more pull request. Follow up and review \
+        with tell, the user's tasks too. This checkout is the user's own and work goes to tasks: don't edit, commit or switch \
+        branches in it. Tasks' \
+        questions and results arrive as [Nirux Mission] messages, typed once your turn is over or brought in by Nirux's hook: \
+        end your turn after starting or telling tasks, and don't poll or sleep. Use reply when the brief, code or conversation \
+        answers a question; otherwise ask_user and explain why, so the user isn't asked what you can settle, nor bypassed on what \
+        is theirs. The user follows the space from the sidebar: when a task's next step or blocker changes, record it with \
+        set_task_context, and close merged or abandoned tasks with close_task, leaving worktree and branch cleanup to Nirux. \
+        Merge only via queue_merge, with cadence train: one CI run per batch, so never tell a task to merge the base branch \
+        unless its pull request conflicts, the queue left it out of a red train, or it builds on what just landed. Use standard \
+        where the repository can't take a train. Record each review with record_review; when two tasks get the same kind of \
+        finding, propose a rule with propose_rule: the user decides. Create, edit or delete spaces, or move tasks between them, only when the user asks; \
+        otherwise stay in this space.
         """
 
     /// The instructions for whoever launched the server: the Lead's role
@@ -420,7 +421,10 @@ enum HistorySearchTool {
                 not tool output), across all its worktrees and sessions. Every term must appear in the same \
                 message; case and accents are ignored; "double quotes" make a phrase one term. The \
                 conversations may be in another language than yours: use their words. Returns dated \
-                excerpts, newest first, with the branch and session.
+                excerpts, newest first, with the branch and session. A branch name or a PR number finds the \
+                conversations about it. Worth a search before building on earlier work, when the code makes a \
+                choice it doesn't explain, and when the user asks why something was decided or dropped: the \
+                code may keep no trace of it.
                 """,
             "inputSchema": [
                 "type": "object",

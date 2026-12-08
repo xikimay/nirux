@@ -55,7 +55,7 @@ extension ProjectMemory {
             case brick(String)
             /// A brick proposed to the user, by id.
             case proposal(String)
-            /// What an agent flagged without naming a brick (a gap), by id.
+            /// What an agent flagged without naming a brick, by id.
             case flag(String)
         }
 
@@ -98,8 +98,7 @@ extension ProjectMemory {
         /// Reads the space's bricks and their uses.
         static func read(_ store: KnowledgeStore, serves: Bool, now: TimeInterval = Date().timeIntervalSince1970) -> Bricks? {
             let loaded = store.load()
-            let dismissed = Set(loaded.state.dismissedFlags ?? [])
-            let flags = KnowledgeFlag.load(in: store).filter { !dismissed.contains($0.id) }
+            let flags = loaded.state.undismissed(KnowledgeFlag.load(in: store))
             guard !loaded.bricks.isEmpty || !loaded.state.proposals.isEmpty || !flags.isEmpty else { return nil }
             let reach = KnowledgeUse.reach(KnowledgeUse.load(in: store)).mapValues { Reach(tasks: $0.tasks, corrections: $0.corrections) }
             return Bricks(loaded: loaded, reach: reach, serves: serves, now: now, macOS: SpaceKnowledge.macOS, flags: flags)

@@ -251,6 +251,21 @@ final class PersistedStateCodingTests: XCTestCase {
         XCTAssertFalse(try JSONDecoder().decode(PersistedWorkspace.self, from: plain).usesChrome)
     }
 
+    /// A task's effort is written only when it has one; a level this build
+    /// doesn't know reads as none, and the workspace stays.
+    func testEffortIsSavedOnlyWhenSet() throws {
+        let quick = PersistedWorkspace(title: "Rename a flag", cwd: "/tmp", columns: [], focusedColumnIndex: 0, effort: .low)
+        let saved = try XCTUnwrap(String(data: JSONEncoder().encode(quick), encoding: .utf8))
+        XCTAssertEqual(try JSONDecoder().decode(PersistedWorkspace.self, from: Data(saved.utf8)).effort, .low)
+        let plain = try JSONEncoder().encode(PersistedWorkspace(title: "plain", cwd: "/tmp", columns: [], focusedColumnIndex: 0))
+        XCTAssertFalse(try XCTUnwrap(String(data: plain, encoding: .utf8)).contains("effort"))
+        let later = saved.replacingOccurrences(of: "\"low\"", with: "\"extreme\"")
+        XCTAssertNotEqual(later, saved)
+        let read = try JSONDecoder().decode(PersistedWorkspace.self, from: Data(later.utf8))
+        XCTAssertNil(read.effort)
+        XCTAssertEqual(read.title, "Rename a flag")
+    }
+
     /// A task kept as an agent stays one across launches, with its
     /// character; both are written only for one, so a build before them
     /// lists the others as ever.

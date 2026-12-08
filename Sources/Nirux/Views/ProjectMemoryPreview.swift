@@ -220,7 +220,9 @@ final class ProjectMemoryPreview: NSView {
             meta = ["Flagged by an agent", flag.kind.rawValue, Self.dateFormatter.string(from: Date(timeIntervalSince1970: flag.time))]
             description = flag.text
             let lines = (flag.evidence.map { ["Where it showed: \($0)"] } ?? [])
-                + ["A flag changes no brick: ask the Lead for one, on a proof, if it is worth keeping."]
+                + [flag.kind == .environment
+                    ? "A flag fixes nothing: fix it, or ask the Lead to start a task, then dismiss it."
+                    : "A flag changes no brick: ask the Lead for one, on a proof, if it is worth keeping."]
             body = NSAttributedString(string: lines.joined(separator: "\n"), attributes: Self.bodyAttributes)
             showBrickActions(nil, .dismiss)
             sourceLabel.stringValue = "Source: flag \(flag.id), from a task’s agent"

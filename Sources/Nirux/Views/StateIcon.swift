@@ -211,11 +211,13 @@ struct StateIcon: Hashable, Sendable {
     private static let ringRadius: CGFloat = 6.25
     private static let ringWidth: CGFloat = 1.5
     private static let glyphWidth: CGFloat = 1.6
-    /// Ten dashes around the ring, so that its seam doesn't show.
-    private static let dash: [CGFloat] = {
-        let period = 2 * CGFloat.pi * ringRadius / 10
+    private static let dash = dashes(radius: ringRadius)
+
+    /// Ten dashes around a ring of `radius`, so that its seam doesn't show.
+    static func dashes(radius: CGFloat) -> [CGFloat] {
+        let period = 2 * CGFloat.pi * radius / 10
         return [period * 0.56, period * 0.44]
-    }()
+    }
     // Paths are immutable once built, as the glyphs' are.
     nonisolated(unsafe) private static let ring = CGPath(
         ellipseIn: CGRect(x: 8 - ringRadius, y: 8 - ringRadius, width: 2 * ringRadius, height: 2 * ringRadius), transform: nil

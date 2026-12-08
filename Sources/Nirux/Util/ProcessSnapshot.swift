@@ -39,16 +39,25 @@ final class ProcessSnapshot {
     private var commMap: [pid_t: String] = [:]
     private var instanceMap: [pid_t: ProcessInstance] = [:]
     private var capturedArguments: [pid_t: [String]]?
-    /// When the reading began (system uptime): what tells an older reading from a newer one.
+    /// When the reading began (system uptime): its table is no older.
     let takenAt = ProcessInfo.processInfo.systemUptime
+    /// When its table had been read (system uptime): it is no newer
+    /// (arguments, read on demand, can be).
+    let readAt: TimeInterval
     private let cachedArguments = OSAllocatedUnfairLock(initialState: [pid_t: (maxArgs: Int, args: [String])]())
 
-    init() {
-        PollingDiagnostics.recordProcessTableScan()
-        var procs = Self.readProcessTable { buffer, size in
+    convenience init() {
+        self.init { buffer, size in
             var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
             return sysctl(&mib, 4, buffer, &size, nil, 0) == 0 ? 0 : errno
         }
+    }
+
+    /// The table `read` gives, as `readProcessTable` reads it.
+    init(read: (UnsafeMutableRawPointer?, inout Int) -> Int32) {
+        PollingDiagnostics.recordProcessTableScan()
+        var procs = Self.readProcessTable(read: read)
+        readAt = ProcessInfo.processInfo.systemUptime
         let n = procs.count
         childrenMap.reserveCapacity(n / 4)
         processGroupMap.reserveCapacity(n / 2)
@@ -109,6 +118,7 @@ final class ProcessSnapshot {
     }
 
     init(entries: [Entry]) {
+        readAt = ProcessInfo.processInfo.systemUptime
         capturedArguments = Dictionary(uniqueKeysWithValues: entries.map { ($0.pid, $0.arguments) })
         for entry in entries {
             add(entry)
