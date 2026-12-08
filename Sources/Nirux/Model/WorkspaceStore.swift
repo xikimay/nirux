@@ -274,8 +274,11 @@ final class WorkspaceStore {
         guard workspaces.indices.contains(index), !workspaces[index].isLead, !workspaces[index].isInactive,
               workspaces[index].isResident != isResident else { return false }
         workspaces[index].isResident = isResident
-        // A task let go has no wake: nothing would show or take it.
-        if !isResident { workspaces[index].wake = nil }
+        // A task let go has no wake nor last: nothing would show or take them.
+        if !isResident {
+            (workspaces[index].wake, workspaces[index].last) = (nil, nil)
+            workspaces[index].columns.forEach { $0.wakeTurn = nil }
+        }
         workspaces[index].character = isResident ? drawnCharacter(of: workspaces[index]) : nil
         keepTreeOrder(in: workspaces[index].profileID)
         return true

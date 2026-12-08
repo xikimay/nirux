@@ -14,8 +14,10 @@ enum TurnStatus: Equatable, Sendable {
 /// borderline turns, both ways.
 protocol TurnStatusWriter: Sendable {
     /// Never throws: any failure is nil (no line). May take seconds; the
-    /// caller doesn't wait on the main thread.
-    func status(of message: String) async -> TurnStatus?
+    /// caller doesn't wait on the main thread. `afterWake`: asked instead
+    /// what the turn a kept agent woke for found or did (`AgentLast`),
+    /// unchanged where it found all as before.
+    func status(of message: String, afterWake: Bool) async -> TurnStatus?
 }
 
 /// Writes the line with Claude Sonnet through a headless `claude -p`, on the
@@ -51,6 +53,23 @@ final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
         Reply with the status line only.
         """
 
+    /// A wake's turn, for its agent's "Last" line. The task's prompt never
+    /// answers "-" there: it names what the agent waits on. On 42 invented
+    /// wake messages, twice: "-" for the 16 that found nothing new, a line
+    /// for the 26 that found, did, failed at or asked something.
+    static let wakePrompt = """
+        You read the final message an AI agent wrote at the end of a turn it woke for by itself, to look after \
+        something for its user, and write what it found or did, for a one-line list the user reads later.
+
+        Always in English, even when the message is in another language. At most 20 characters: 3 or 4 short \
+        words, no punctuation but a comma. Name what is new ("both quotes are in", "2 receipts added", "visa \
+        approved"), not the steps taken nor its next wake, and name the thing itself: the file, the person, the \
+        number. Write "-" only when it looked and found everything as before: nothing new, nothing done, nothing \
+        it could not do, no question.
+
+        Reply with the line only.
+        """
+
     /// Its runs: as the classifier's, two at once (a third turn end in the
     /// same seconds gets no line), resting apart from the classifier.
     static let client = ClaudeOneShotRunner.Client(
@@ -58,10 +77,18 @@ final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
         maxConcurrentRuns: 2, failuresBeforeRest: 3, folderName: "NiruxTurnStatus"
     )
 
+    /// What wakes found: runs apart, which leave the status lines their two.
+    static let wakeClient = ClaudeOneShotRunner.Client(
+        model: model, systemPrompt: wakePrompt, timeout: 20, maxBudgetUSD: "0.05",
+        maxConcurrentRuns: 2, failuresBeforeRest: 3, folderName: "NiruxTurnStatus"
+    )
+
     private let runner: ClaudeOneShotRunner
+    private let wakeRunner: ClaudeOneShotRunner
 
     private init(account: ClaudeOneShotRunner.Account) {
         runner = ClaudeOneShotRunner(client: Self.client, account: account)
+        wakeRunner = ClaudeOneShotRunner(client: Self.wakeClient, account: account)
     }
 
     /// With a setup check and a run of its own (tests).
@@ -69,9 +96,9 @@ final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
         checkSetup: @escaping @Sendable () -> ClaudeOneShotRunner.Account.Setup,
         runProcess: @escaping @Sendable (BranchReview.ClaudeCLI, [String], Data) -> BoundedProcess.Outcome?
     ) {
-        runner = ClaudeOneShotRunner(
-            client: Self.client, account: ClaudeOneShotRunner.Account(checkSetup: checkSetup), runProcess: runProcess
-        )
+        let account = ClaudeOneShotRunner.Account(checkSetup: checkSetup)
+        runner = ClaudeOneShotRunner(client: Self.client, account: account, runProcess: runProcess)
+        wakeRunner = ClaudeOneShotRunner(client: Self.wakeClient, account: account, runProcess: runProcess)
     }
 
     /// Checks the setup in the background (at launch, or when the option
@@ -82,8 +109,8 @@ final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
 
     var knowsSetup: Bool { runner.account.knowsSetup }
 
-    func status(of message: String) async -> TurnStatus? {
-        await runner.answer(to: ClaudeTurnEndClassifier.input(for: message), read: Self.status(fromAnswer:))
+    func status(of message: String, afterWake: Bool) async -> TurnStatus? {
+        await (afterWake ? wakeRunner : runner).answer(to: ClaudeTurnEndClassifier.input(for: message), read: Self.status(fromAnswer:))
     }
 
     /// The answer's first line, without a "S:" label, quotation marks or a

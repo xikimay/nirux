@@ -59,6 +59,19 @@ Asleep, the wake's line shows on the selected row, on up to four lines. A wake t
 
 <img src="images/kept-agents-wakes.png" width="268" alt="Four agents whose wake is due: one over budget and one past 30 wakes today, in amber with Continue under them; one whose Claude is closed, with Wake Now; one whose prompt is busy"> <img src="images/kept-agents-no-wake.png" width="268" alt="A selected agent with no wake: its goal, then “No wake noted”">
 
+## Last
+
+After a wake, an agent's line tells what it found without you opening its terminal. A blue dot follows its name until you have its line open in front of you; selected, the line reads `Last: today 9:02 · Both quotes are in`, above its next wake.
+
+<img src="images/kept-agents-last.png" width="268" alt="The agents' pane: Moving, a blue dot after its name, asleep until Dec 12; Taxes and Garden without a dot"> <img src="images/kept-agents-last-open.png" width="268" alt="The same pane with Moving selected: its goal, then Last: today 9:02 · Both quotes are in, then Next: Dec 12 · movers' final quote">
+
+- The words come from **Show a one-line status per task** (Settings › Notifications): at the end of the wake's turn, Sonnet reads its last message and writes what the agent found or did, in about 20 characters. When it found everything as before, the line says `nothing new` and no dot shows.
+- News you haven't read stays on the line, with its dot, when a later wake finds nothing new. A later wake's news takes its place.
+- With that option off, or when no line could be written, the line says when the agent last woke, with the dot: something may be new.
+- Only a wake's own turn tells what it found. After a wake you step into (a key typed in its terminal before its turn ends, Esc included), one Nirux stops (the Lead's interrupt, Interrupt on its row) or one that took in a message from the Lead or another task before it ended, the line only says when it woke. A turn you start leaves the line as it was, and so does a wake cut short because Nirux quit.
+- The line takes two lines at most and ends after a whole word, then `…`: point at it to read the rest.
+- Demote to Task drops it; Undo brings it back.
+
 ## What it knows
 
 **What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens its folder's memory under one name, "What <name> knows", on the window and over the list. It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.

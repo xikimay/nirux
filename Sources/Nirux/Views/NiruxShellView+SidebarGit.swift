@@ -27,9 +27,12 @@ extension NiruxShellView {
         // Seen ones no longer handed off are forgotten.
         requestsState.seenHandedOff.formIntersection(requestsState.handedOff.values.map(\.question.questionID))
         let appIsActive = sideEffects.appIsActive()
+        var readALast = false
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
+            // What its last wake found, read on screen: its row open, the user there.
+            if isActive, isSidebarExpanded, userIsThere, workspace.last?.read() == true { readALast = true }
             let leadTerminal = workspace.leadTerminal
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
                 let isUserFocused = colIndex == workspace.focusedIndex && isActive
@@ -75,6 +78,8 @@ extension NiruxShellView {
             }
             return info
         }
+        // Kept: a relaunch doesn't bring its dot back.
+        if readALast { saveState(snapshot: snapshot) }
         tickHiddenSpaceAgents(
             visibleIndices: visibleIndices, foregroundProcesses: foregroundProcesses, processTableRead: processTableRead
         )
@@ -254,8 +259,8 @@ extension NiruxShellView {
         info.character = workspace.character
         info.leadsAgents = workspace.isLead
             && workspaces.contains { $0.isResident && !$0.isInactive && $0.profileID == workspace.profileID }
+        let now = Date().timeIntervalSince1970
         info.wake = workspace.wake.map { wake in
-            let now = Date().timeIntervalSince1970
             let hold = wakeHold(of: workspace, now: now)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
             let atShell = wakeColumn(workspace, wake: wake, snapshot: snapshot).flatMap { column in
@@ -266,6 +271,9 @@ extension NiruxShellView {
             let state = wake.state(now: now, hold: hold, atShell: atShell)
             let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
             return SidebarWake(state: state, line: wake.line(state, when: when ?? ""), when: when, at: wake.at)
+        }
+        info.last = workspace.last.map { last in
+            SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)
         }
         info.cloud = cloud
         info.frontPill = workspace.frontPill

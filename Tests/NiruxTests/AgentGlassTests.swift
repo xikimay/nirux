@@ -11,7 +11,7 @@ import XCTest
 final class AgentGlassTests: XCTestCase {
     private func row(
         _ id: String, index: Int, lead: Bool = false, kept shape: AgentCharacter.Shape? = nil, asleepUntil at: TimeInterval? = nil,
-        works: Bool = false, selected: Bool = false, handedAQuestion: Bool = false
+        works: Bool = false, selected: Bool = false, handedAQuestion: Bool = false, summary: String? = nil
     ) -> WorkspaceInfo {
         let columns = works ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
@@ -20,7 +20,7 @@ final class AgentGlassTests: XCTestCase {
         var info = WorkspaceInfo(
             id: id, index: index, title: id, profileID: WorkspaceProfile.defaultID, isInactive: false, columnCount: columns.count,
             focusedColumn: 0, gitBranch: nil, notification: handedAQuestion ? .waiting : nil, isActive: selected, columns: columns,
-            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: nil, lastActivityAt: nil
+            prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil, phase: .active, lastSummary: summary, lastActivityAt: nil
         )
         info.isLead = lead
         info.isResident = shape != nil
@@ -280,6 +280,83 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertNotNil(sidebar.blinkTimer)
         sidebar.update(profiles: [], workspaces: Array(rows.dropFirst()))
         XCTAssertNil(sidebar.blinkTimer, "none awake")
+    }
+
+    /// What an agent's last wake found: a dot after its name until its row
+    /// is opened; on its open row, a line above its next wake, which ends
+    /// after a whole word past its second line.
+    func testAnAgentsLastWakeIsADotThenALine() throws {
+        func views(_ info: WorkspaceInfo) -> [NSView] { SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views }
+        func labels(_ info: WorkspaceInfo) -> [NSTextField] { views(info).compactMap { $0 as? NSTextField } }
+        func dots(_ info: WorkspaceInfo) -> [NSView] { views(info).filter { $0.identifier == SidebarWorkspaceCardRenderer.newDotID } }
+        func height(_ info: WorkspaceInfo) -> CGFloat { SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).height }
+        func color(_ label: NSTextField) -> NSColor? { label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
+        let line = "Last: today 9:02 · Both quotes are in"
+        let lineHeight = SidebarExpandedMetrics.statusRowHeight
+
+        var asleep = row("Moving", index: 1, kept: .drop, asleepUntil: 12)
+        let closed = height(asleep)
+        asleep.last = SidebarLast(line: line, words: "Both quotes are in", isNew: true)
+        let dot = try XCTUnwrap(dots(asleep).first)
+        let name = try XCTUnwrap(labels(asleep).first { $0.stringValue == "Moving" })
+        let until = try XCTUnwrap(labels(asleep).first { $0.stringValue.hasSuffix("Dec 12") })
+        XCTAssertEqual(dot.frame.minX, name.frame.minX + ceil(name.fittingSize.width) + 8, accuracy: 1, "right after its name")
+        XCTAssertLessThan(dot.frame.maxX, until.frame.minX)
+        XCTAssertEqual(dot.frame.midY, name.frame.midY, accuracy: 1)
+        // A name too long for its line leaves the dot its room.
+        var wordy = row("Moving the whole household to Lisbon", index: 1, kept: .drop, asleepUntil: 12)
+        let room = try XCTUnwrap(labels(wordy).first { $0.stringValue == wordy.title }).frame.maxX
+        wordy.last = asleep.last
+        XCTAssertEqual(try XCTUnwrap(dots(wordy).first).frame.maxX, room, accuracy: 1)
+        XCTAssertEqual(name.accessibilityLabel(), "Moving, agent, new since you opened it, \(line), asleep until Dec 12")
+        XCTAssertEqual(height(asleep), closed, "its line stays one line")
+        func tip(after summary: String) -> String {
+            var info = row("Moving", index: 1, kept: .drop, asleepUntil: 12, summary: summary)
+            info.last = asleep.last
+            return labels(info).first { $0.stringValue == "Moving" }?.toolTip ?? ""
+        }
+        let wakes = tip(after: "Both quotes are in")
+        XCTAssertEqual(wakes.components(separatedBy: "Both quotes are in").count, 2, "hovering its name says it, once: \(wakes)")
+        let own = tip(after: "boxes labelled")
+        XCTAssertTrue(own.contains(line + "\n") && own.contains("Status: boxes labelled"), "and where its own turn left it: \(own)")
+        asleep.last = SidebarLast(line: line, words: "Both quotes are in", isNew: false)
+        XCTAssertEqual(dots(asleep).count, 0, "read")
+        XCTAssertEqual(labels(asleep).first { $0.stringValue == "Moving" }?.accessibilityLabel(), "Moving, agent, asleep until Dec 12")
+
+        var open = row("Moving", index: 1, kept: .drop, asleepUntil: 12, selected: true)
+        let bare = height(open)
+        open.last = SidebarLast(line: line, words: "Both quotes are in", isNew: true)
+        XCTAssertEqual(dots(open).count, 0, "its open row says it")
+        let last = try XCTUnwrap(labels(open).first { $0.stringValue == line })
+        let next = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Next: ") })
+        XCTAssertEqual(last.frame.minY, next.frame.maxY, "above its next wake")
+        XCTAssertEqual(last.frame.height, 2 * lineHeight, "whole, on two lines")
+        XCTAssertEqual(height(open), bare + 2 * lineHeight)
+        XCTAssertEqual(color(last), Theme.Color.textPrimary)
+
+        // Open because its wake waits, another row selected: the dot, as a closed line.
+        var waiting = row("Moving", index: 1, kept: .drop)
+        waiting.wake = SidebarWake(state: .waitsForClaude, line: "Wake is due · Claude is closed", when: nil, at: 12)
+        let unread = height(waiting)
+        XCTAssertGreaterThan(unread, closed)
+        waiting.last = SidebarLast(line: line, words: "Both quotes are in", isNew: true)
+        XCTAssertEqual(dots(waiting).count, 1)
+        XCTAssertEqual(height(waiting), unread)
+        XCTAssertFalse(labels(waiting).contains { $0.stringValue.hasPrefix("Last: ") })
+
+        open.last = SidebarLast(line: "Last: today 8:00 · nothing new", words: nil, isNew: false)
+        let quiet = try XCTUnwrap(labels(open).first { $0.stringValue.hasSuffix("nothing new") })
+        XCTAssertEqual(color(quiet), Theme.Color.textSecondary)
+        XCTAssertEqual(height(open), bare + lineHeight)
+
+        let long = "Last: today 9:02 · Northside quoted 1480 for Dec 18 and Bell and Sons quoted 1650 for Dec 20 and the third mover never answered"
+        open.last = SidebarLast(line: long, words: String(long.dropFirst(19)), isNew: false)
+        let cut = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Last: today 9:02") })
+        XCTAssertTrue(cut.stringValue.hasSuffix("…"), cut.stringValue)
+        XCTAssertTrue(long.hasPrefix(cut.stringValue.dropLast() + " "), "after a whole word: \(cut.stringValue)")
+        XCTAssertEqual(cut.accessibilityLabel(), long)
+        XCTAssertEqual(cut.toolTip, long)
+        XCTAssertEqual(height(open), bare + 2 * lineHeight)
     }
 
     /// Kept, a task draws its character from its name, apart from its

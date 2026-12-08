@@ -174,6 +174,13 @@ struct SidebarCardLayout {
     let statusText: NSAttributedString
     /// Every word of a status line the row prints cut, for VoiceOver; nil on a line printed whole.
     let uncutStatus: String?
+    /// A kept agent's last wake, on its selected row: whole, or cut after a whole word past `lastLineLimit` lines.
+    let lastText: NSAttributedString?
+    let uncutLast: String?
+    let lastLineCount: Int
+    static let lastLineLimit = 2
+    /// Its last wake's turn is over and its row wasn't opened since: a dot after its name.
+    let showsNewDot: Bool
     let statusBelowStep: Bool
     let statusLineLimit: Int
     let statusLineCount: Int
@@ -270,6 +277,20 @@ struct SidebarCardLayout {
             : nil
         statusText = cutStatus ?? wholeStatus
         uncutStatus = cutStatus == nil ? nil : wholeStatus.string
+        let wholeLast = (workspace.isActive ? workspace.last : nil).map {
+            NSAttributedString(string: $0.line, attributes: [
+                .font: Theme.Font.body, .foregroundColor: $0.words == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary
+            ])
+        }
+        let cutLast = wholeLast.flatMap {
+            SidebarWrappedText.cutAtWord($0, width: max(1, rowWidth), lineHeight: Metrics.statusRowHeight, maxLines: Self.lastLineLimit)
+        }
+        lastText = cutLast ?? wholeLast
+        uncutLast = cutLast == nil ? nil : wholeLast?.string
+        lastLineCount = lastText.map {
+            SidebarWrappedText.lineCount($0, width: max(1, rowWidth), lineHeight: Metrics.statusRowHeight, maxLines: Self.lastLineLimit)
+        } ?? 0
+        showsNewDot = workspace.last?.isNew == true && !workspace.isActive
         // A glass line with nothing to say under its name has no blank line there.
         statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
             : isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
@@ -310,7 +331,7 @@ struct SidebarCardLayout {
             height = Metrics.glassLineHeight
         } else {
             var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
-                + CGFloat(statusLineCount + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0)) * Metrics.statusRowHeight
+                + CGFloat(statusLineCount + lastLineCount + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0)) * Metrics.statusRowHeight
             if planStepLines > 0 { height += Metrics.columnsGap + CGFloat(planStepLines) * SidebarPlanRowRenderer.stepHeight }
             let lineCount = CGFloat(max(rows.count, links.isEmpty ? 0 : 1))
             if lineCount > 0 {

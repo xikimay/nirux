@@ -354,16 +354,25 @@ extension AgentWake {
     /// When, on its row: the time today, the weekday and time within the
     /// week, else the day ("Dec 12").
     public func when(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
-        let date = Date(timeIntervalSince1970: at)
-        let calendar = Self.calendar(in: timeZone)
-        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: now))
-        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
+        Self.when(at, now: now, timeZone: timeZone, locale: locale)
+    }
+
+    /// The same for any `time`, ahead or past: the weekday within a week either way.
+    public static func when(_ time: TimeInterval, now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
+        let days = abs(Self.days(from: now, to: time, timeZone: timeZone))
         // Not kept: no test shows a locale's == tells the user's own clock
         // settings apart.
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone
-        formatter.setLocalizedDateFormatFromTemplate(days <= 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
-        return formatter.string(from: date)
+        formatter.setLocalizedDateFormatFromTemplate(days == 0 ? "jjmm" : days < 7 ? "EEEjjmm" : "MMMd")
+        return formatter.string(from: Date(timeIntervalSince1970: time))
+    }
+
+    /// The local days from `now`'s to `time`'s: 0 the same day, negative before it.
+    public static func days(from now: TimeInterval, to time: TimeInterval, timeZone: TimeZone) -> Int {
+        let calendar = Self.calendar(in: timeZone)
+        let (today, day) = (calendar.startOfDay(for: Date(timeIntervalSince1970: now)), calendar.startOfDay(for: Date(timeIntervalSince1970: time)))
+        return calendar.dateComponents([.day], from: today, to: day).day ?? 0
     }
 }
