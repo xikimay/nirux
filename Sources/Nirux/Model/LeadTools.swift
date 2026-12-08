@@ -268,9 +268,10 @@ enum LeadTools {
                         "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
                         "description": """
                             train, unless it is refused: the batch lands with one CI run and one merge (it needs the merge method \
-                            merge, and no red check). standard, the default: one pull request at a time, each updated and checked \
-                            on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge run. \
-                            express_disjoint: at least two green pull requests with no file in common, merged without updating.
+                            merge, no red check and no auto-merge). standard, the default: one pull request at a time, each updated \
+                            and checked on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge \
+                            run (it needs a post-merge workflow). express_disjoint: at least two green pull requests with no file \
+                            in common, merged without updating.
                             """
                     ],
                     "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
@@ -283,8 +284,8 @@ enum LeadTools {
                 setTaskContext, title: "Set a task's next step and blocker",
                 description: """
                     Keep a task's next step and blocker current, any task of this space: the user reads them on \
-                    its row in the sidebar. Update them after you answer the task, when it completes and when a blocker \
-                    arises or clears. Pass only what changed; an empty string clears one. A field the user \
+                    its row in the sidebar. Update them once its question is answered, by you or the user, when it completes \
+                    and when a blocker arises or clears. Pass only what changed; an empty string clears one. A field the user \
                     wrote by hand stays theirs: Nirux says so, and leaves it.
                     """,
                 properties: [
