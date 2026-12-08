@@ -185,8 +185,9 @@ extension NiruxShellView {
     }
 
     /// Typed as a Mission's message is; the wake is spent once it starts,
-    /// back when none of it went in, else counted in its day. Its Enter
-    /// went: the turn it starts is the wake's. Else its row says that it woke.
+    /// back when none of it went in, else counted in its day: its Enter
+    /// went, the turn it starts is the wake's; held back, its row says that
+    /// it woke.
     func type(
         _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, keepingInFront process: ProcessInstance,
         now: TimeInterval

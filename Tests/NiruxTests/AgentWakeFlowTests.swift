@@ -773,15 +773,14 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// Typed at its time, the status lines on: its turn's end tells what it
     /// found, whatever another conversation's hook took in meanwhile, or
-    /// its own before it woke or after its turn ended, and though Claude
-    /// ignored an Esc of Nirux's.
+    /// its own after its turn ended, and though Claude ignored an Esc of
+    /// Nirux's.
     func testATypedWakesTurnTellsWhatItFound() throws {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let mailbox = MissionWaitHook.mailbox
             let endedAt = Date().timeIntervalSince1970 + 2
-            let claims = [("other", UUID().uuidString, endedAt - 1), ("before", kept.agentUUID, wokeAt - 1), ("after", kept.agentUUID, endedAt + 1)]
-            for (id, conversation, claimedAt) in claims {
+            for (id, conversation, claimedAt) in [("other", UUID().uuidString, endedAt - 1), ("after", kept.agentUUID, endedAt + 1)] {
                 XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
                 XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
             }
@@ -818,16 +817,15 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// A message its waiter hook took in during its turn came with no key:
-    /// its last words may answer that one.
+    /// A message its waiter hook took in came with no key, were it as the
+    /// wake went: its last words may answer that one.
     func testAWakesTurnThatTookAMessageOnlyTellsItWoke() throws {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let mailbox = MissionWaitHook.mailbox
-            XCTAssertTrue(try mailbox.post(.init(id: "tell", text: "Where do you stand?", postedAt: wokeAt, transcriptOffset: nil), to: kept.agentUUID))
-            let endedAt = Date().timeIntervalSince1970 + 2
-            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: endedAt - 1).map(\.id), ["tell"])
-            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.", at: endedAt)
+            XCTAssertTrue(try mailbox.post(.init(id: "tell", text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: kept.agentUUID))
+            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: wokeAt - 1).map(\.id), ["tell"])
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
             XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
             XCTAssertEqual(writer.wakeRuns, 0)
         }
