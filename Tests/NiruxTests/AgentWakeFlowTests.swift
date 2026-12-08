@@ -149,6 +149,7 @@ final class AgentWakeFlowTests: XCTestCase {
     func testCancelWakeIsUndone() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
+            let arrived = try XCTUnwrap(shell.activeWorkspace)
             let task = try keptTask(harness)
             let wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
             task.wake = wake
@@ -159,7 +160,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(banner.message, "“Health” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))")
             XCTAssertEqual(banner.buttons.map(\.title), [NiruxShellView.undoTitle])
             // A workspace that opens by itself meanwhile waits for the Undo to go.
-            shell.presentSpaceArrival(workspaceID: task.id)
+            shell.presentSpaceArrival(workspaceID: arrived.id)
             try XCTUnwrap(shell.banner?.buttons.first { $0.title == NiruxShellView.undoTitle }, "the Undo kept its place").performClick(nil)
             XCTAssertEqual(task.wake, wake)
             XCTAssertEqual(shell.banner?.buttons.last?.title, NiruxShellView.anchorToSpaceTitle, "the arrival's, after it")
@@ -167,11 +168,17 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNil(shell.banner)
 
             shell.cancelWake(of: task)
+            // Moved to a space while its arrival waited: nothing left to offer.
+            shell.presentSpaceArrival(workspaceID: arrived.id)
+            shell.createSpace(NewSpacePanel.Draft(name: "Other", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            shell.moveWorkspaceToSpace(workspaceID: arrived.id, profileID: shell.activeProfileID)
+            XCTAssertNotEqual(arrived.profileID, WorkspaceProfile.defaultID)
             let newer = AgentWake(at: wake.at + 60, reason: "its own")
             task.wake = newer
-            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            try XCTUnwrap(shell.banner?.buttons.first { $0.title == NiruxShellView.undoTitle }).performClick(nil)
             XCTAssertEqual(task.wake, newer)
             XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
+            XCTAssertNil(shell.banner)
 
             // Closed under the banner: nothing to note again.
             shell.cancelWake(of: task)

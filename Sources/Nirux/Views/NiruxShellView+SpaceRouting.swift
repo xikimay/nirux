@@ -166,7 +166,8 @@ extension NiruxShellView {
     func presentSpaceArrival(workspaceID: String) {
         // The user didn't cause it: an Undo they may still want keeps its place.
         guard !showsUndo else { arrivalAfterUndo = workspaceID; return }
-        guard let workspace = workspaces.first(where: { $0.id == workspaceID }) else { return }
+        // Shown after an Undo, it may have moved to a space since.
+        guard let workspace = workspaces.first(where: { $0.id == workspaceID && $0.profileID == WorkspaceProfile.defaultID }) else { return }
         let general = profiles.first { $0.id == WorkspaceProfile.defaultID }?.name ?? WorkspaceProfile.defaultProfile.name
         let move = ActionBanner.Action(title: Self.moveToSpaceTitle) { [weak self] in
             ActionBanner.pop(self?.spaceArrivalMoveMenu(workspaceID: workspaceID), under: $0)
