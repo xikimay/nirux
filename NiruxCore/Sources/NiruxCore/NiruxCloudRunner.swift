@@ -7,7 +7,8 @@ extension NiruxCloud {
     /// is at, takes from the journal the answers that name one of them, and
     /// closes a wait with what the agent got. So an answer reaches the
     /// agent at most once, only at its wait, and the journal says delivered
-    /// only for the one it got.
+    /// only for the one it got, but for a quit at the moments `gives` and
+    /// `resuming` name.
     public struct Runner: Equatable, Sendable {
         public enum Reply: Equatable, Sendable {
             case text(String)
@@ -54,16 +55,25 @@ extension NiruxCloud {
         }
 
         public enum Event: Equatable, Sendable {
-            /// The journal's next entry.
+            /// The journal's next entry, as `journal(after: seen)` lists it.
             case journal(Entry)
             /// The agent waits at exactly these stops: it left every other,
-            /// or Nirux can no longer answer there.
+            /// or Nirux can no longer answer there. It left a turn's end once
+            /// a prompt went in, typed by Nirux too; after a restart, as its
+            /// conversation says.
             case waits(at: [Stop])
-            /// Nirux gives the agent the answer numbered `seq`: it types
-            /// it at the agent's prompt, or passes its choice on, once what
-            /// this writes is kept where a restart finds it. A restart
-            /// then never gives an answer twice.
+            /// Nirux gives the agent the answer numbered `seq`: words, once
+            /// what this writes is kept where a restart finds it, then
+            /// typed at the agent's prompt; a choice, once it reached the
+            /// agent. So a restart gives words again only if they were never
+            /// typed, and a quit while a choice is on its way says it was
+            /// not delivered.
             case gives(seq: Int)
+            /// Nirux can never type the answer numbered `seq`: the next one
+            /// to its wait may be given. The journal says nothing until the
+            /// wait closes (not delivered). Words a restart owes were given
+            /// once: they are never skipped.
+            case skips(seq: Int)
             case status(Status)
             /// The agent wrote `text` to the user.
             case said(String)
@@ -98,6 +108,9 @@ extension NiruxCloud {
         private var open: [Wait] = []
         /// A wait closes once, for good: a stop it named never opens another.
         private var closed: Set<String> = []
+        /// Words kept but never typed, at a turn's end a restart found the
+        /// agent still at (`resuming`).
+        private var owed: [Answer] = []
         private var status: String?
         private var session: String?
 
@@ -106,14 +119,21 @@ extension NiruxCloud {
         /// The waits the agent is at, oldest first.
         public var waits: [String] { open.map(\.name) }
 
-        /// The answer to give the agent now: the oldest a screen sent to a
-        /// wait the agent is at.
-        public var next: Answer? { open.flatMap(\.answers).min { $0.seq < $1.seq } }
+        /// The answers to give the agent now, oldest first: what it is owed,
+        /// and the oldest a screen sent to each wait it is at. Each goes in
+        /// only at its stop, once the agent can take it there.
+        public var toGive: [Answer] { (owed + open.compactMap(\.answers.first)).sorted { $0.seq < $1.seq } }
 
         /// A runner that starts on `journal`, whole, with the agent at
         /// `stops`: a wait the journal left open stays open when its stop
         /// is one of them, with the answers sent meanwhile, and closes
-        /// otherwise.
+        /// otherwise. A turn's end whose wait the journal closed with an
+        /// answer is owed those words: the agent would have left it otherwise.
+        /// Give them before anyone can type there: if the agent leaves that
+        /// turn's end first, or never comes back to it, the journal keeps
+        /// saying they were delivered.
+        /// `journal` is read once every entry Nirux kept is written; the
+        /// caller then says how the agent stands (`status`).
         public static func resuming(_ journal: [Entry], at stops: [Stop]) -> (runner: Runner, write: [EntryData]) {
             var runner = Runner()
             runner.seen = journal.last?.seq ?? 0
@@ -123,6 +143,11 @@ extension NiruxCloud {
             runner.open = openWaits(journal).map { name in
                 let asksPermission = journal.contains { if case .permissionRequested(name, _, _) = $0.data { true } else { false } }
                 return Wait(name: name, asksPermission: asksPermission).reading(journal)
+            }
+            let bySeq = Dictionary(journal.map { ($0.seq, $0) }) { first, _ in first }
+            runner.owed = journal.flatMap { entry -> [Answer] in
+                guard case .waitClosed(let name, let by?) = entry.data else { return [] }
+                return Wait(name: name, asksPermission: false).reading(bySeq[by].map { [$0] } ?? []).answers
             }
             return runner.after(.waits(at: stops))
         }
@@ -142,15 +167,24 @@ extension NiruxCloud {
                 let met = stops.filter { known.insert($0.name).inserted }
                 next.open = open.filter { !left.contains($0) } + met.map { Wait(name: $0.name, asksPermission: $0.permission != nil) }
                 next.closed.formUnion(left.map(\.name))
+                next.owed = owed.filter { answer in stops.contains { $0.name == answer.stop } }
                 return (next, left.map { .waitClosed($0.name, by: nil) } + met.map { stop in
                     stop.permission.map { .permissionRequested(wait: stop.name, tool: $0.tool, summary: $0.summary) }
                         ?? .waitOpened(stop.name)
                 })
             case .gives(let seq):
-                guard let wait = open.first(where: { $0.answers.contains { $0.seq == seq } }) else { return (self, []) }
+                next.owed = owed.filter { $0.seq != seq }
+                guard let wait = open.first(where: { $0.answers.contains { $0.seq == seq } }) else { return (next, []) }
                 next.open.removeAll { $0.name == wait.name }
                 next.closed.insert(wait.name)
                 return (next, [.waitClosed(wait.name, by: seq)])
+            case .skips(let seq):
+                next.open = open.map { wait in
+                    var wait = wait
+                    wait.answers.removeAll { $0.seq == seq }
+                    return wait
+                }
+                return (next, [])
             case .status(let status):
                 guard status.rawValue != self.status else { return (self, []) }
                 next.status = status.rawValue
