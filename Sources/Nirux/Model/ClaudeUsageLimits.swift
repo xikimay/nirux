@@ -8,7 +8,7 @@ import Foundation
 /// (`rate_limits`, Claude Code 2.1.80 or later, Pro and Max plans, absent
 /// until a session's first response). Hooks don't carry them, `/usage` has
 /// no non-interactive form, and nothing under ~/.claude stores them. So when
-/// the user turns the indicator on, Nirux becomes Claude Code's status line
+/// the user turns the readout on, Nirux becomes Claude Code's status line
 /// (see `AgentHookInstaller.installClaudeStatusLine`), and each run of
 /// `Nirux --hook claude --statusline` records its report in one file the
 /// app reads (see `ClaudeUsageLimitsFile`).
@@ -85,9 +85,13 @@ struct ClaudeUsageLimits: Codable, Equatable, Sendable {
 
     /// "resets at 17:30 (in 2h 10m)", "resets Tue 09:00 (in 4d 3h)".
     static func resetText(_ resetsAt: TimeInterval, now: TimeInterval, calendar: Calendar) -> String {
-        let clock = clockText(resetsAt, now: now, calendar: calendar)
-        let sameDay = calendar.isDate(Date(timeIntervalSince1970: resetsAt), inSameDayAs: Date(timeIntervalSince1970: now))
-        return "resets \(sameDay ? "at " : "")\(clock) (in \(remainingText(resetsAt - now)))"
+        "resets \(atClockText(resetsAt, now: now, calendar: calendar)) (in \(remainingText(resetsAt - now)))"
+    }
+
+    /// "at 17:30" today, "Tue 09:00" another day.
+    static func atClockText(_ time: TimeInterval, now: TimeInterval, calendar: Calendar) -> String {
+        let sameDay = calendar.isDate(Date(timeIntervalSince1970: time), inSameDayAs: Date(timeIntervalSince1970: now))
+        return (sameDay ? "at " : "") + clockText(time, now: now, calendar: calendar)
     }
 
     /// "17:30" today, "Tue 09:00" within 6 days, "Dec 2 09:00" further.

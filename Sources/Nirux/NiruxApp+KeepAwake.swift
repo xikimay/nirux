@@ -5,25 +5,21 @@ import AppKit
 extension NiruxApp {
     /// Before the session restore, so the first sidebar refresh after it
     /// already counts the restored agents.
-    func setUpKeepAwake(window: NSWindow, shell: NiruxShellView) {
-        let indicator = KeepAwakeIndicator()
-        window.addTitlebarAccessoryViewController(indicator)
+    func setUpKeepAwake(shell: NiruxShellView) {
         let controller = KeepAwakeController(
             enabled: NiruxShellView.currentKeepMacAwakeEnabled(),
             waitsForChecks: NiruxShellView.currentKeepMacAwakeForChecksEnabled()
         )
-        controller.onChange = { [weak controller, weak indicator] in
+        controller.onChange = { [weak self, weak controller] in
             guard let controller else { return }
             let held = controller.heldFor
-            indicator?.update(
-                isActive: controller.isActive, workingAgentCount: held.agents,
-                isMergeQueueRunning: held.queue, isAwaitingChecks: held.checks
-            )
+            self?.titleBarReadout?.update(keepAwake: controller.isActive ? KeepAwakeController.notice(
+                workingAgentCount: held.agents, isMergeQueueRunning: held.queue, isAwaitingChecks: held.checks
+            ) : nil)
         }
         controller.onRefresh = { [weak shell] in
             shell?.refreshAgentStatusInBackground()
         }
-        keepAwakeIndicator = indicator
         keepAwakeController = controller
         shell.keepAwake = controller
     }

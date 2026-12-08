@@ -463,11 +463,11 @@ final class MergeQueueShellTests: XCTestCase {
         queue.stop()
         XCTAssertFalse(harness.controller.isMergeQueueRunning)
         XCTAssertEqual(
-            KeepAwakeIndicator.toolTip(workingAgentCount: 0, isMergeQueueRunning: true),
+            KeepAwakeController.notice(workingAgentCount: 0, isMergeQueueRunning: true),
             "Keeping your Mac awake while a merge queue runs."
         )
         XCTAssertEqual(
-            KeepAwakeIndicator.toolTip(workingAgentCount: 2, isMergeQueueRunning: true),
+            KeepAwakeController.notice(workingAgentCount: 2, isMergeQueueRunning: true),
             "Keeping your Mac awake while a merge queue runs and 2 agents work."
         )
     }

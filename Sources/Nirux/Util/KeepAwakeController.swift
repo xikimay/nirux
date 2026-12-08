@@ -85,7 +85,7 @@ final class KeepAwakeController {
     private var isShutDown = false
     private var loggedCreateFailure = false
 
-    /// The indicator's state changed: `isActive` or one of its reasons.
+    /// What the cup says changed: `isActive` or one of its reasons.
     var onChange: (() -> Void)?
     /// Asked every `pollInterval` while enabled, and once more before the
     /// grace period ends; answers with `update(workingAgentCount:)`.
@@ -103,9 +103,23 @@ final class KeepAwakeController {
 
     private var isPolling: Bool { isEnabled || waitsForChecks }
 
-    /// What holds the Mac awake now, as the settings allow: the indicator's words.
+    /// What holds the Mac awake now, as the settings allow: the cup's words.
     var heldFor: (agents: Int, queue: Bool, checks: Bool) {
         (isEnabled ? workingAgentCount : 0, isEnabled && isMergeQueueRunning, waitsForChecks && isAwaitingChecks && isOnACPower())
+    }
+
+    /// Why the Mac is kept awake, beside the title bar's cup.
+    nonisolated static func notice(workingAgentCount count: Int, isMergeQueueRunning: Bool = false, isAwaitingChecks: Bool = false) -> String {
+        let reasons = [
+            isMergeQueueRunning ? "a merge queue runs" : nil,
+            count == 0 ? nil : count == 1 ? "1 agent works" : "\(count) agents work",
+            isAwaitingChecks ? "pull request checks run" : nil
+        ].compactMap { $0 }
+        guard let last = reasons.last else {
+            return "Keeping your Mac awake: no agent is working now, sleep is allowed again in about a minute."
+        }
+        let listed = reasons.count == 1 ? last : reasons.dropLast().joined(separator: ", ") + " and " + last
+        return "Keeping your Mac awake while \(listed)."
     }
 
     init(
@@ -143,7 +157,7 @@ final class KeepAwakeController {
         change { $0.isAwaitingChecks = awaiting }
     }
 
-    /// What the indicator says: the reasons the settings and the power source let hold.
+    /// What the cup says: the reasons the settings and the power source let hold.
     private var reasons: [AnyHashable] {
         let held = heldFor
         return [isActive, held.agents, held.queue, held.checks]

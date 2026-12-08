@@ -297,6 +297,8 @@ enum Theme {
         static let more = "ellipsis"
         /// ⌘P's row standing for a folded section.
         static let unfold = "chevron.right"
+        /// A row whose section shows.
+        static let fold = "chevron.down"
         static let back = "chevron.left"
         static let forward = "chevron.right"
         static let reload = "arrow.clockwise"

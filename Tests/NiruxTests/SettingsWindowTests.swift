@@ -770,7 +770,7 @@ final class SettingsWindowTests: XCTestCase {
 
     // MARK: - Claude usage limits
 
-    /// Opt-in: on, the status line is installed and the indicator shows at
+    /// Opt-in: on, the status line is installed and the readout shows at
     /// once; off, the status line goes back and the readings are forgotten.
     @MainActor
     func testUsageLimitsApplyAtOnce() throws {

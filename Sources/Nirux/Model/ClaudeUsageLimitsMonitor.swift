@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reads `ClaudeUsageLimitsFile` for the title bar while the indicator is
-/// on: every `interval`, reloading only when the file was replaced. Each
+/// Reads `ClaudeUsageLimitsFile` for the title bar's readout while its
+/// option is on: every `interval`, reloading only when the file was replaced. Each
 /// tick also drops the windows that reset and refreshes the countdowns.
 @MainActor
 final class ClaudeUsageLimitsMonitor {
@@ -20,7 +20,7 @@ final class ClaudeUsageLimitsMonitor {
     /// Whether Claude Code's status line is Nirux's. Once the user sets one
     /// of their own (Claude Code's `/statusline`, say), no report comes:
     /// the last ones would stay on screen for up to a week.
-    private let isReporting: () -> Bool
+    let isReporting: () -> Bool
     private var loaded: ClaudeUsageLimits?
     /// What identified the file last loaded: each write replaces it (a new
     /// inode), so this changes even within one timestamp tick.

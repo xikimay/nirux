@@ -25,10 +25,12 @@ extension NiruxShellView {
         commandBarToolbar?.island.resolveLevel = resolve
         requestsState.inbox?.resolveLevel = resolve
         requestsState.callout?.resolveLevel = resolve
+        titleBarReadout?.resolveLevel = resolve
         commandBarToolbar?.bar.level = level
         commandBarToolbar?.island.level = level
         requestsState.inbox?.level = level
         requestsState.callout?.level = level
+        titleBarReadout?.level = level
         requestsState.inboxPanel?.invalidateShadowWhenDrawn()
         requestsState.calloutPanel?.invalidateShadowWhenDrawn()
         sidebar.show(level: level, resolveLevel: resolve)

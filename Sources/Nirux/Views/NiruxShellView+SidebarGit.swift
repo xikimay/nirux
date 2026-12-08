@@ -406,6 +406,7 @@ extension NiruxShellView {
         NiruxNotifier.shared.updateDockBadge(attentionCount: attentionCount)
         // Same source, the other way: agents still working.
         updateKeepAwake()
+        titleBarReadout?.update(running: agentsRunning)
 
         if let workspace = activeWorkspace,
            let wsInfo = infos.first(where: { $0.index == activeWSIndex }) {

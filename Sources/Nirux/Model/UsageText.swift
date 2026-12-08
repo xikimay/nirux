@@ -89,12 +89,16 @@ extension UsageText {
         var tone: Tone
     }
 
+    /// "5-hour window", "week".
+    static func windowName(of limit: QuotaLimit) -> String {
+        let minutes = Int(limit.length / 60)
+        return minutes == 10_080 ? "week"
+            : minutes % 1_440 == 0 ? "\(minutes / 1_440)-day window" : "\(max(1, Int((Double(minutes) / 60).rounded())))-hour window"
+    }
+
     /// "Claude · 5-hour window", "Codex · week".
     static func longName(of limit: QuotaLimit) -> String {
-        let minutes = Int(limit.length / 60)
-        let window = minutes == 10_080 ? "week"
-            : minutes % 1_440 == 0 ? "\(minutes / 1_440)-day window" : "\(max(1, Int((Double(minutes) / 60).rounded())))-hour window"
-        return "\(limit.agent == .claude ? "Claude" : "Codex") · \(window)"
+        "\(limit.agent == .claude ? "Claude" : "Codex") · \(windowName(of: limit))"
     }
 
     /// A limit's line in the popover: its pace, then its reset.
@@ -106,10 +110,9 @@ extension UsageText {
             return QuotaTitle(text: "Exhausted · \(reset)".asWarning, tone: .runsOut)
         case .runsOut(let at):
             let clock = ClaudeUsageLimits.clockText(at, now: now, calendar: calendar)
-            let resetClock = ClaudeUsageLimits.clockText(resetsAt, now: now, calendar: calendar)
+            let resetClock = ClaudeUsageLimits.atClockText(resetsAt, now: now, calendar: calendar)
             let before = ClaudeUsageLimits.remainingText(resetsAt - at)
-            let sameDay = calendar.isDate(Date(timeIntervalSince1970: resetsAt), inSameDayAs: Date(timeIntervalSince1970: now))
-            return QuotaTitle(text: "Runs out by \(clock), \(before) before it resets \(sameDay ? "at " : "")\(resetClock)".asWarning, tone: .runsOut)
+            return QuotaTitle(text: "Runs out by \(clock), \(before) before it resets \(resetClock)".asWarning, tone: .runsOut)
         case .atReset(let percent) where percent > Int(limit.latest.usedPercent.rounded()):
             return QuotaTitle(text: "≈ \(100 - percent)% left when it \(reset)", tone: .normal)
         case .atReset:
