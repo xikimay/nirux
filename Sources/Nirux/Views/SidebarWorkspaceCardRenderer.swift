@@ -172,6 +172,15 @@ final class SidebarWorkspaceCardRenderer {
             append(label)
             top -= Metrics.statusRowHeight
         }
+        if let last = layout.lastText {
+            let height = CGFloat(layout.lastLineCount) * Metrics.statusRowHeight
+            let label = SidebarWrappedText.label(last, lineHeight: Metrics.statusRowHeight, maxLines: SidebarCardLayout.lastLineLimit)
+            label.frame = NSRect(x: layout.indentX, y: top - height, width: max(0, layout.contentMaxX - layout.indentX), height: height)
+            label.toolTip = workspace.last?.line
+            if let whole = layout.uncutLast { label.setAccessibilityLabel(whole) }
+            append(label)
+            top -= height
+        }
         if layout.figure == nil { buildStep(top: top) }
         if layout.statusBelowStep { top -= Metrics.statusRowHeight }
         let statusLink = buildStatusLine(top: top)
@@ -252,17 +261,33 @@ final class SidebarWorkspaceCardRenderer {
         title.toolTip = [titleToolTip(), time?.toolTip].compactMap { $0 }.joined(separator: "\n")
         // A plan line has no status line: its title says it.
         // A closed line neither: its right end says it.
+        let news = layout.showsNewDot ? workspace.last.map { "new since you opened it, \($0.line)" } : nil
         let spoken = [
             workspace.title, workspace.isResident ? "agent" : nil, workspace.subtaskText,
-            layout.isPlanLine ? layout.summary.status.words : nil, layout.isClosed ? time?.accessibilityLabel() : nil
+            layout.isPlanLine ? layout.summary.status.words : nil, news, layout.isClosed ? time?.accessibilityLabel() : nil
         ].compactMap(\.self)
         if spoken.count > 1 { title.setAccessibilityLabel(spoken.joined(separator: ", ")) }
+        let dotRoom = layout.showsNewDot ? Self.newDotGap + Self.newDotSide : 0
         title.frame = NSRect(
             x: layout.indentX, y: rowY,
-            width: max(0, titleEnd - layout.indentX), height: Metrics.titleRowHeight + 1
+            width: max(0, titleEnd - dotRoom - layout.indentX), height: Metrics.titleRowHeight + 1
         )
         append(title)
+        guard layout.showsNewDot else { return }
+        let dot = NSImageView(image: SidebarRenderer.dot(Theme.Color.accent, diameter: Self.newDotSide))
+        dot.identifier = Self.newDotID
+        dot.setAccessibilityElement(false)
+        dot.frame = NSRect(
+            x: min(title.frame.maxX, title.frame.minX + ceil(title.fittingSize.width)) + Self.newDotGap, y: midY - Self.newDotSide / 2,
+            width: Self.newDotSide, height: Self.newDotSide
+        )
+        append(dot)
     }
+
+    /// After a kept agent's name: its last wake did something the user hasn't opened its row on.
+    static let newDotID = NSUserInterfaceItemIdentifier("nirux.sidebar.agentNews")
+    private static let newDotSide: CGFloat = 6
+    private static let newDotGap: CGFloat = 8
 
     /// The time since the last activity (how long it has waited, or sat),
     /// how long the turn has run, or the pull request a "Ready to merge" or
@@ -318,7 +343,11 @@ final class SidebarWorkspaceCardRenderer {
         if let stats = workspace.diffStats { lines.append("Changes: \(SidebarRenderer.formatDiffStats(stats))") }
         lines.append("Phase: \(workspace.phase.displayName)")
         if let purpose = workspace.purpose { lines.append("Purpose: \(purpose)") }
-        if let summary = workspace.lastSummary, summary != layout.summary.status.text { lines.append("Last: \(summary)") }
+        if let last = workspace.last { lines.append(last.line) }
+        // An agent's "Last" is its wake's: where its own turns left it reads apart.
+        if let summary = workspace.lastSummary, summary != layout.summary.status.text, summary != workspace.last?.words {
+            lines.append("\(workspace.last == nil ? "Last" : "Status"): \(summary)")
+        }
         if let blocker = workspace.blockerText { lines.append("Blocker: \(blocker)") }
         if let next = workspace.nextStepText { lines.append("Next: \(next)") }
         if workspace.columns.contains(where: { $0.isEditor && $0.editorIsDirty }) { lines.append("Unsaved changes in the editor") }

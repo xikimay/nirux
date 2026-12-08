@@ -15,8 +15,8 @@ extension NiruxShellView {
         guard !caller.startedOutsideNirux else {
             return answer("This workspace was opened by a link from outside Nirux: its agents can't note wakes.", true)
         }
-        guard let claude = caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: ProcessSnapshot()),
-              claude.interactiveAgent == .claude else {
+        guard let column = caller.columns.first(where: { $0.agentUUID == agentUUID }),
+              let claude = column.pty?.foregroundProcess(snapshot: ProcessSnapshot()), claude.interactiveAgent == .claude else {
             return answer("Nirux wakes Claude Code agents only, for now. Nothing was noted.", true)
         }
         let now = Date().timeIntervalSince1970
@@ -31,6 +31,7 @@ extension NiruxShellView {
             // took for failed: that one went.
             if let replaced, replaced.opens(claude.arguments, timeZone: zone) {
                 caller.wokeAt = replaced.counted(in: caller.wokeAt, openedWith: claude.arguments, at: now, timeZone: zone)
+                noteOpened(on: caller, in: column, claude.instance)
             }
             caller.wake = wake
             saveState()
@@ -83,6 +84,7 @@ extension NiruxShellView {
         case .spent:
             task.wake = nil
             task.wokeAt = wake.counted(in: task.wokeAt, openedWith: target.foreground?.arguments ?? [], at: now, timeZone: .current)
+            if let claude = target.foreground { noteOpened(on: task, in: target.column, claude.instance) }
             saveState()
             updateSidebar()
         case .sleep, .retryLater, .hold, .wait, .waitForClaude:
@@ -160,6 +162,18 @@ extension NiruxShellView {
         )
     }
 
+    /// `task`'s wake went when `claude` opened on it in `column`. The
+    /// turn it opened on still runs, no key in its terminal: its end tells
+    /// what it found. Else its row says that it woke.
+    private func noteOpened(on task: WorkspaceState, in column: ColumnState, _ claude: ProcessInstance) {
+        guard let pty = column.pty else { return }
+        if max(pty.lastInputAt, pty.agentLastTurnEndedAt) < claude.startedAt {
+            column.wakeWent(at: claude.startedAt)
+        } else {
+            _ = task.wakeTurnEnded(wokeAt: claude.startedAt, nil)
+        }
+    }
+
     /// Typed as a Mission's message is; the wake is spent once it starts,
     /// back when none of it went in, else counted in its day.
     private func type(
@@ -170,10 +184,11 @@ extension NiruxShellView {
         task.wake = nil
         saveState()
         updateSidebar()
-        typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task] typed in
+        typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             if typed != .left {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                column?.wakeWent(at: now)
                 self.saveState()
             } else if task.isResident, task.wake == nil {
                 task.wake = wake
@@ -195,6 +210,12 @@ extension NiruxShellView {
             if !failed {
                 task.wake = nil
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                // In the worker's column, which may not be the one its wake was noted in.
+                let snapshot = ProcessSnapshot()
+                if let column = self.taskWorker(task, snapshot: snapshot), let claude = column.pty?.foregroundProcess(snapshot: snapshot),
+                   claude.interactiveAgent == .claude {
+                    self.noteOpened(on: task, in: column, claude.instance)
+                }
             } else if wake.byUser {
                 task.wake?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
