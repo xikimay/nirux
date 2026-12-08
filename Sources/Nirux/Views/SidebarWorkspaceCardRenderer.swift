@@ -160,10 +160,15 @@ final class SidebarWorkspaceCardRenderer {
         guard !layout.isClosed else { return }
         top -= Metrics.titleRowHeight + layout.titleGap
         if let goal = layout.goal {
-            let label = textLabel(goal, font: Theme.Font.body, color: Theme.Color.textSecondary)
-            label.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight,
-                                 width: max(0, layout.contentMaxX - layout.indentX), height: Metrics.statusRowHeight)
+            let width = max(0, layout.contentMaxX - layout.indentX)
+            let cut = SidebarWrappedText.cutAtWord(
+                NSAttributedString(string: goal, attributes: [.font: Theme.Font.body]),
+                width: width, lineHeight: Metrics.statusRowHeight, maxLines: 1
+            )?.string
+            let label = textLabel(cut ?? goal, font: Theme.Font.body, color: Theme.Color.textSecondary)
+            label.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight, width: width, height: Metrics.statusRowHeight)
             label.toolTip = goal
+            if cut != nil { label.setAccessibilityLabel(goal) }
             append(label)
             top -= Metrics.statusRowHeight
         }
@@ -710,6 +715,7 @@ final class SidebarWorkspaceCardRenderer {
         label.toolTip = statusToolTip(status)
         // The grey check says it on screen.
         if layout.summary.mark == .finished { label.setAccessibilityLabel("Done: \(status.text)") }
+        else if let whole = layout.uncutStatus { label.setAccessibilityLabel(whole) }
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
         arrive(label, after: 0, on: .fellAsleep, rising: 5)

@@ -826,6 +826,22 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(task.nextStep, "write the import side")
             XCTAssertTrue(task.nextStepIsFromLead && task.blockerIsFromLead)
             XCTAssertEqual(try status(), "Blocked · waits for #212 to merge")
+            // Longer than a row has room for: sent back to be written short, the field as it was.
+            let tooLong = try setContext(["next_step": "write the import side, then the export side, then ask about the date format"])
+            XCTAssertTrue(tooLong.isError && tooLong.text.contains("at most 60 characters"), tooLong.text)
+            XCTAssertEqual(task.nextStep, "write the import side")
+            // One saved before the limit still shows, cut after a whole word, and the Lead reads it whole.
+            let saved = "waits for the vendor's answer about the export service's rate limits, then for #212 to merge and the nightly to pass"
+            task.blocker = saved
+            XCTAssertEqual(try status(), "Blocked · " + saved)
+            let row = SidebarCardLayout(
+                workspace: try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }), sidebarWidth: 260, now: Date()
+            )
+            let printed = row.statusText.string
+            XCTAssertTrue(printed.hasSuffix("…") && ("Blocked · " + saved).hasPrefix(printed.dropLast()), printed)
+            XCTAssertEqual(row.uncutStatus, "Blocked · " + saved)
+            XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker: “\(saved)”"))
+            task.blocker = "waits for #212 to merge"
             let list = try call(LeadTools.listTasks, lead: lead, in: harness).text
             XCTAssertTrue(list.contains("next step: “write the import side”"), list)
             XCTAssertTrue(list.contains("blocker: “waits for #212 to merge”"), list)
@@ -852,29 +868,30 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertNil(task.blocker)
             XCTAssertEqual(try status(), "Next · write the import side")
 
-            // The user types a blocker; the Lead changes the next step while
-            // the panel is open.
+            // The user types a blocker, as long as they like (the Lead reads it whole); the Lead changes the
+            // next step while the panel is open.
+            let byHand = "no API key for the export service yet: the user asks the vendor for one this week"
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
             shell.showWorkspaceContextPanel(workspaceIndex: index)
             defer { shell.workspaceContextPanel?.purposeEditor?.window?.orderOut(nil) }
             XCTAssertFalse(try setContext(["next_step": "user reviews #39"]).isError)
             let save = try XCTUnwrap(shell.workspaceContextPanel?.onSave)
-            save(WorkspaceContextValues(purpose: "", phase: nil, lastSummary: "", nextStep: "write the import side", blocker: "no API key"))
+            save(WorkspaceContextValues(purpose: "", phase: nil, lastSummary: "", nextStep: "write the import side", blocker: byHand))
             XCTAssertEqual(task.nextStep, "user reviews #39", "untouched: the Lead's newer one stays")
             XCTAssertTrue(task.nextStepIsFromLead)
-            XCTAssertEqual(task.blocker, "no API key")
+            XCTAssertEqual(task.blocker, byHand)
             XCTAssertFalse(task.blockerIsFromLead)
 
             let refused = try setContext(["blocker": "something else"])
             XCTAssertTrue(refused.isError)
             XCTAssertTrue(refused.text.contains("by hand"), refused.text)
-            XCTAssertEqual(task.blocker, "no API key")
+            XCTAssertEqual(task.blocker, byHand)
             XCTAssertTrue(try setContext(["next_step": "user reviews #39", "blocker": "x"]).isError, "nothing it asked for happened")
             let partly = try setContext(["next_step": "merge #39", "blocker": ""])
             XCTAssertFalse(partly.isError, "the next step changed")
-            XCTAssertTrue(partly.text.contains("blocker (“no API key”)"), partly.text)
+            XCTAssertTrue(partly.text.contains("blocker (“\(byHand)”)"), partly.text)
             XCTAssertEqual(task.nextStep, "merge #39")
-            XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker (the user wrote it): “no API key”"))
+            XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker (the user wrote it): “\(byHand)”"))
 
             // Cleared by hand: the Lead's again.
             shell.showWorkspaceContextPanel(workspaceIndex: index)

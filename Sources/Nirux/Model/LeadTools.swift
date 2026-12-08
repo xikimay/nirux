@@ -121,8 +121,10 @@ enum LeadTools {
         ]
     }
 
-    /// A next step or blocker: one line on the task's row.
-    static let maxContextLength = 200
+    /// A next step or blocker the Lead writes: a few words, for a task's row.
+    static let maxContextLength = 60
+    /// A next step, blocker or status line as the Lead reads it.
+    static let maxReadContextLength = 200
 
     /// A task's title, as the rename panel takes it.
     static let maxTitleLength = 80
@@ -284,13 +286,13 @@ enum LeadTools {
                     // folding whitespace, a schema check before it.
                     "next_step": [
                         "type": "string",
-                        "description": "What happens next, and who does it, in a few words, at most \(maxContextLength) characters "
-                            + "(\"user reviews #39\", \"write the import side\")."
+                        "description": "What happens next, and who does it: a few plain words, at most \(maxContextLength) "
+                            + "characters (\"user reviews #39\", \"write the import side\"). Longer is refused."
                     ],
                     "blocker": [
                         "type": "string",
-                        "description": "What keeps the task from going on, at most \(maxContextLength) characters "
-                            + "(\"waits for #212 to merge\"); empty once it is gone."
+                        "description": "What keeps the task from going on: a few plain words, at most \(maxContextLength) "
+                            + "characters (\"waits for #212 to merge\"). Longer is refused. Empty once it is gone."
                     ]
                 ],
                 required: ["task"]
@@ -782,7 +784,10 @@ enum LeadTools {
             for (key, value) in fields {
                 guard let value else { continue }
                 guard let text = value else { return "\(key) must be a string." }
-                guard text.count <= maxContextLength else { return "\(key) must hold at most \(maxContextLength) characters." }
+                guard text.count <= maxContextLength else {
+                    return "\(key) is too long for the task's row: write it again in a few plain words, at most "
+                        + "\(maxContextLength) characters."
+                }
             }
             return nil
         case proposeRule:
