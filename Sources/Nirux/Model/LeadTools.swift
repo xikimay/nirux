@@ -171,7 +171,7 @@ enum LeadTools {
                     start it in that repository. When the user turned "Starts tasks without asking" off, it opens \
                     the New sheet filled in for the user to start instead. Separate work goes to a task, not to \
                     your subagents: from the 5th in a session, Nirux flags your row. A task is a new conversation \
-                    that reads the brief and its handover before any work: a follow-up to work a task already did \
+                    that starts from its handover, with none of yours: a follow-up to work a task already did \
                     goes to that task while it is open, with tell.
                     """,
                 properties: startTaskProperties([

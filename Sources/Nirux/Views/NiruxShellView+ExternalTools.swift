@@ -614,7 +614,8 @@ extension NiruxShellView {
         [ -n "$NIRUX_WORKSPACE_ID" ] && echo inside-nirux
         ```
 
-        If it is unset, quote the relevant code in the reply as usual: nothing would open.
+        If it is unset, quote the relevant code in the reply as usual: from outside a Nirux terminal
+        the URL brings Nirux up and asks the user to confirm a request they didn't make.
 
         ## Steps
 
@@ -685,7 +686,8 @@ extension NiruxShellView {
         [ -n "$NIRUX_WORKSPACE_ID" ] && echo inside-nirux
         ```
 
-        If it is unset, give the draft in the reply as usual: nothing would open.
+        If it is unset, give the draft in the reply as usual: from outside a Nirux terminal the
+        URL brings Nirux up and asks the user to confirm a request they didn't make.
 
         ## Steps
 

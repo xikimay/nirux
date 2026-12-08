@@ -16,8 +16,8 @@ enum NiruxMCPServer {
     static let maxLineBytes = 1_000_000
     /// What Claude adds to the system prompt for this server.
     static let instructions = """
-        history_search reads this project's past Claude conversations: use it when the work turns on a past \
-        decision, branch or PR the code doesn't explain. memory_search reads project rules and notes. \
+        history_search reads this project's past Claude conversations: use it when a task builds on earlier \
+        work, or the code makes a choice it doesn't explain. memory_search finds project rules and notes. \
         Nirux's binary ($NIRUX_CLI_PATH) starts no task: run it only for the --mission commands Nirux \
         gives you, and never launch the app itself (open -a Nirux, open -n) to start work: that can open a \
         second Nirux.
