@@ -136,6 +136,14 @@ public struct KnowledgeFlag: Codable, Equatable, Sendable {
     public var faultsItsBrick: Bool { brick != nil && (kind == .error || kind == .contradiction) }
 }
 
+extension KnowledgeState {
+    /// `flags` without those the user dismissed.
+    public func undismissed(_ flags: [KnowledgeFlag]) -> [KnowledgeFlag] {
+        let dismissed = Set(dismissedFlags ?? [])
+        return flags.filter { !dismissed.contains($0.id) }
+    }
+}
+
 extension KnowledgeText {
     /// A pattern, and the ASCII bytes it can't match without: all of
     /// `needs`, and one of `oneOf` when it has any. Text without them isn't

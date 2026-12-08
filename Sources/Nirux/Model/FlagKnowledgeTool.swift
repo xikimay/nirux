@@ -19,13 +19,13 @@ enum FlagKnowledgeTool {
                 Flag, for the user, what the space's knowledge (its bricks, the Nirux space knowledge you may get when you \
                 open a file, or memory_search's) got wrong or lacks: "error" when a brick proved wrong (a test, CI, the \
                 code says otherwise), "contradiction" when two bricks, or a brick and the code, disagree, "gap" when you \
-                needed a fact it didn't have and found it the hard way. Or what in your environment got in your way and \
-                isn't your task's to fix: "environment" (a tool missing or broken, a setup step that fails, a sign-in that \
-                expired, a test that fails without your change). Name the brick (b-…) when one is concerned. It changes \
-                nothing and nobody answers: the user sees it in Space Memory and decides, and a Lead's daily pass reads the \
-                environment ones. When you can't go on without it, ask instead of flagging. Not for bugs in your \
-                task's code, nor for the user's instructions. One line each, no secrets, keys or personal details. Then go \
-                on with your task.
+                needed a fact it didn't have and found it the hard way. Name the brick (b-…) when one is concerned. Or \
+                flag what in your environment got in your way and isn't your task's to fix: "environment", with no brick \
+                (a tool missing or broken, a setup step that fails, a sign-in that expired, a test that already fails on \
+                the base branch). A flag changes nothing and nobody answers it: the user sees it in Space Memory and decides, \
+                and a Lead's daily pass reads the environment ones. When you can't go on without it, ask instead of \
+                flagging. Not for bugs in your task's code, nor for the user's instructions. One line each, no secrets, \
+                keys or personal details. Then go on with your task.
                 """,
             "inputSchema": [
                 "type": "object",
@@ -61,6 +61,7 @@ enum FlagKnowledgeTool {
         else { return refused("Only an agent Nirux started in a space can flag its knowledge.") }
         if arguments["brick"] != nil, !(arguments["brick"] is String) { return refused("brick must be a brick's id (b-…).") }
         let brick = text("brick").flatMap { $0.isEmpty ? nil : $0 }
+        if kind == .environment, brick != nil { return refused("An environment flag names no brick: leave brick out.") }
         if let brick {
             guard KnowledgeLinks.isBrickID(brick), store.load().bricks[brick] != nil else { return refused("This space holds no brick \(brick).") }
         }
@@ -80,6 +81,10 @@ enum FlagKnowledgeTool {
         } catch {
             return refused("Nirux couldn't record the flag: \(error.localizedDescription)")
         }
-        return .init(text: "Flagged for the user, who sees it in Space Memory. It changes no brick: go on with your task.", isError: false)
+        let told = kind == .environment
+            ? "Flagged. Nobody is told now: the user sees it in Space Memory, a Lead in its daily pass. Say it in your result too when it "
+                + "changed what you could do, then go on with your task."
+            : "Flagged for the user, who sees it in Space Memory. It changes no brick: go on with your task."
+        return .init(text: told, isError: false)
     }
 }

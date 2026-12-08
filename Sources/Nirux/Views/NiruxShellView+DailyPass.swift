@@ -126,6 +126,7 @@ extension NiruxShellView {
         }
         let waitWindow = dailyPassState(inSpace: space.id).waitWindow(for: window)
         let ciStore = ciTriageCenter.store
+        let leadID = lead.id
         let base = DailyPass.Facts(
             spaceName: space.name, window: window, findings: [], repositories: [], triagedRuns: [], flakyTests: [], waitWindow: waitWindow,
             missions: DailyPass.missionFacts(missions, window: window),
@@ -148,7 +149,8 @@ extension NiruxShellView {
             facts.tasks = DailyPass.tasks(tasks.map { ($0.activity, $0.repository) }, with: reads)
             facts.reported = reported
             facts.checklistReach = ReviewChecklist.reached(reads.checklistReaches, in: window)
-            facts.environmentFlags = reads.environmentFlags
+            // Its own it knows.
+            facts.environmentFlags = reads.environmentFlags.filter { $0.task != leadID }
             completion(facts)
         }
     }
@@ -393,7 +395,7 @@ extension NiruxShellView {
             let read = DailyPass.Reads(
                 repositories: reports, findings: findings, commits: commits, bases: bases,
                 checklistReaches: ReviewChecklist.reaches.load(spaceID: spaceID),
-                environmentFlags: SpaceKnowledge.store(spaceID: spaceID).map(KnowledgeFlag.load(in:))?.filter { $0.kind == .environment } ?? []
+                environmentFlags: SpaceKnowledge.environmentFlags(spaceID: spaceID)
             )
             DispatchQueue.main.async { @MainActor in completion(read, threadWaits) }
         }

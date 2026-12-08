@@ -140,6 +140,7 @@ struct KnowledgeLinksTests {
         let again = loaded.dismissFlag(gap.id)
         #expect(first && !again)
         #expect(loaded.state.dismissedFlags == [gap.id])
+        #expect(loaded.state.undismissed([gap, error]) == [error])
     }
 }
 

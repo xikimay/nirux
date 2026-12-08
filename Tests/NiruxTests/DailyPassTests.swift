@@ -286,28 +286,35 @@ final class DailyPassTests: XCTestCase {
         XCTAssertTrue(digest.contains("morning triage"))
     }
 
-    /// What an agent flagged in its environment is news the day it is
-    /// flagged, listed with its task; what was flagged before the window
-    /// shows what comes back.
-    func testWhatGotInAgentsWayIsNewsTheDayItIsFlagged() {
+    /// What an agent flagged in its environment is news once (what stays
+    /// broken isn't news twice), listed in its own words with its task;
+    /// what was flagged before the window shows what comes back.
+    func testWhatGotInAgentsWayIsNewsOnceAndListedWithItsTask() {
+        func flag(_ about: String, _ text: String, at time: TimeInterval, evidence: String? = nil, task: String? = nil) -> KnowledgeFlag {
+            KnowledgeFlag(time: time, kind: .environment, brick: nil, about: about, text: text, evidence: evidence, task: task)
+        }
         var facts = DailyPass.Facts(spaceName: "Export", window: window, findings: [], repositories: [], triagedRuns: [],
                                     flakyTests: [], missions: [], proposals: [], briefRules: [])
-        facts.environmentFlags = [
-            KnowledgeFlag(time: now - 72 * hour, kind: .environment, brick: nil, about: "gh", text: "gh is signed out", evidence: nil, task: "w0")
-        ]
+        facts.environmentFlags = [72.0, 48.0].map { flag("gh", "gh is signed out", at: now - $0 * hour) }
         XCTAssertFalse(facts.hasNews, "flagged before the window")
         XCTAssertFalse(DailyPass.digest(facts, timeZone: utc).text.contains("agents’ way"))
-        facts.environmentFlags.append(KnowledgeFlag(
-            time: now - hour, kind: .environment, brick: nil, about: "setup script", text: "npm ci fails with no network",
-            evidence: "scripts/setup.sh", task: "w1"
-        ))
+        facts.environmentFlags.append(flag("GH", "still signed out", at: now - 2 * hour))
+        XCTAssertFalse(facts.hasNews, "what stays broken isn't news twice")
+        facts.environmentFlags.append(flag("setup script", "npm ci fails with no network", at: now - hour, evidence: "scripts/setup.sh", task: "w1"))
         XCTAssertTrue(facts.hasNews)
         facts.tasks = [DailyPass.TaskActivity(id: "w1", title: "Login")]
         let digest = DailyPass.digest(facts, timeZone: utc).text
         XCTAssertTrue(digest.contains("## What got in agents’ way\n"), digest)
-        XCTAssertTrue(
-            digest.contains("- “Login” · setup script: npm ci fails with no network (scripts/setup.sh)\n- flagged before this window: gh"), digest
-        )
+        XCTAssertTrue(digest.contains(
+            "- flagged “GH: still signed out”\n- “Login” flagged “setup script: npm ci fails with no network · scripts/setup.sh”\n"
+                + "- flagged before this window: “gh”"
+        ), digest)
+        XCTAssertFalse(digest.contains("“gh”; “gh”"), "what comes back is said once")
+
+        facts.environmentFlags += (1...DailyPass.maxItems).map { flag("tool \($0)", "missing", at: now - hour + Double($0)) }
+        let cut = DailyPass.digest(facts, timeZone: utc)
+        XCTAssertEqual(cut.readUntil, now - hour + Double(DailyPass.maxItems - 1), "read up to the first flag left out")
+        XCTAssertTrue(cut.text.contains("- … and 2 more"), cut.text)
     }
 
     private func facts() -> DailyPass.Facts {

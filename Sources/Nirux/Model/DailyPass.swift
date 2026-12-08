@@ -465,7 +465,14 @@ enum DailyPass {
                 || proposals.contains { window.contains($0.decidedAt) }
                 || forgottenTasks(tasks, now: window.end).contains { !reported.contains($0.key) }
                 || checklistReach.isBroken
-                || environmentFlags.contains { window.contains($0.time) }
+                || flagsSomethingNew
+        }
+
+        /// The window holds an environment flag about something not flagged
+        /// before it: what stays broken isn't news twice.
+        private var flagsSomethingNew: Bool {
+            let before = Set(environmentFlags.filter { $0.time < window.start }.map { ProjectMemory.folded($0.about) })
+            return environmentFlags.contains { window.contains($0.time) && !before.contains(ProjectMemory.folded($0.about)) }
         }
 
         /// The pass runs on news, or on anything waiting: its morning line
@@ -630,10 +637,10 @@ enum DailyPass {
             - a finding kind seen in two tasks or more, or kinds that name one class in other words;
             - a pull request that needed three review rounds or more, or whose round commits name a class another one's do;
             - a test flaky twice, a message held, given up or crossed, a question you had to hand to the user, the user's answers.
-            A rule is an instruction every later task follows, in one or two lines. A bug in Nirux or a flaky test is a task \
-            to start, not a rule. Cite this digest's handles (#PR, run, test, task) in evidence. Drop a candidate the brief's \
-            rules or the dismissed ones already say, in other words too. Then tell the user in a few lines what you \
-            proposed and what you held back.
+            A rule is an instruction every later task follows, in one or two lines. A bug in Nirux, a flaky test or what got in \
+            agents’ way is a task to start, not a rule. Cite this digest's handles (#PR, run, test, task) in evidence. Drop a \
+            candidate the brief's rules or the dismissed ones already say, in other words too. Then tell the user in a few lines \
+            what you proposed and what you held back.
             """
     }
 
@@ -755,18 +762,20 @@ enum DailyPass {
     }
 
     /// What agents flagged in their environment in the window, by time,
-    /// then the last ones flagged before it: what comes back shows.
+    /// then what the last ones before it were about: what comes back shows.
     private static func environmentSection(_ facts: Facts, _ limit: Limits) -> Part {
         let flags = facts.environmentFlags.sorted { $0.time < $1.time }
         let shown = flags.filter { facts.window.contains($0.time) }
         guard !shown.isEmpty else { return Part() }
-        let what = "Agents flagged these with flag_knowledge and went on. What comes back is a task to start, or a line to the user "
-            + "when the fix is theirs (a sign-in, a tool to install, the setup script)."
+        let what = "Agents flagged these with flag_knowledge and went on; the quoted words are theirs. What comes back is a task to "
+            + "start, or a line to the user when the fix is theirs (a sign-in, a tool to install, the setup script)."
         let lines = shown.prefix(limit.items).map { flag -> String in
-            let task = facts.tasks.first { $0.id == flag.task }.map { "“\(quote($0.title))” · " } ?? ""
-            return "- \(task)\(quote(flag.about)): \(quote(flag.text))" + (flag.evidence.map { " (\(quote($0)))" } ?? "")
+            let task = facts.tasks.first { $0.id == flag.task }.map { "“\(quote($0.title))” " } ?? ""
+            return "- \(task)flagged “\(quote(flag.about)): \(quote(flag.text))" + (flag.evidence.map { " · \(quote($0))" } ?? "") + "”"
         }
-        let earlier = flags.filter { $0.time < facts.window.start }.suffix(limit.sightings).map { quote($0.about) }
+        let earlier = flags.reversed().filter { $0.time < facts.window.start }.map { "“\(quote($0.about))”" }
+            .reduce(into: [String]()) { kept, about in if !kept.contains(about) { kept.append(about) } }
+            .prefix(limit.sightings)
         let before = earlier.isEmpty ? [] : ["- flagged before this window: " + earlier.joined(separator: "; ")]
         return Part(
             text: section("What got in agents’ way", [what] + lines + before, total: 1 + shown.count + before.count),

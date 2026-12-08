@@ -155,6 +155,10 @@ is the one whose bricks the agent was served.
 - A flag naming no brick is listed in Space Memory for the user, who
   dismisses it or asks the Lead for a brick. No agent proposes bricks from
   flags on its own.
-- An environment flag faults no brick. The Lead's daily pass lists the
-  window's ([Daily pass](daily-pass.md)): what comes back is a task to
+- An environment flag names no brick (the tool refuses one), and nobody is
+  told when it is written: the tool's answer says so, and to say it in the
+  task's result too when it changed what the agent could do. It is listed
+  in Space Memory with the others, where the user dismisses it once fixed.
+  The Lead's daily pass lists those of its window the user hasn't
+  dismissed ([Daily pass](daily-pass.md)): what comes back is a task to
   start, or a line to the user when the fix is theirs.

@@ -396,6 +396,23 @@ final class FlagKnowledgeToolTests: XCTestCase {
         XCTAssertTrue(store.load().bricks.isEmpty)
     }
 
+    /// What got in an agent's way names no brick, and leaves what the daily
+    /// pass reads once the user dismissed it.
+    func testAnEnvironmentFlagNamesNoBrickAndGoesWhenDismissed() throws {
+        let broken: [String: Any] = ["kind": "environment", "about": "gh", "text": "gh is signed out"]
+        let named: [String: Any] = ["kind": "environment", "about": "gh", "text": "gh is signed out", "brick": "b-0123456789ab"]
+        let refusal = FlagKnowledgeTool.call(named, context: context(), now: 100)
+        XCTAssertTrue(refusal.isError && refusal.text.hasPrefix("An environment flag"), refusal.text)
+        XCTAssertFalse(FlagKnowledgeTool.call(broken, context: context(), now: 100).isError)
+        XCTAssertFalse(FlagKnowledgeTool.call(["kind": "gap", "about": "merge train", "text": "t"], context: context(), now: 100).isError)
+        let flagged = SpaceKnowledge.environmentFlags(spaceID: "space-1", stateDirectory: state)
+        XCTAssertEqual(flagged.map(\.about), ["gh"])
+        var loaded = store.load()
+        XCTAssertTrue(loaded.dismissFlag(try XCTUnwrap(flagged.first).id))
+        try store.save(loaded.state, now: 200)
+        XCTAssertTrue(SpaceKnowledge.environmentFlags(spaceID: "space-1", stateDirectory: state).isEmpty)
+    }
+
     func testFiveFlagsADayPerTaskEvenAtOnce() {
         let agent = context()
         DispatchQueue.concurrentPerform(iterations: 12) { number in
