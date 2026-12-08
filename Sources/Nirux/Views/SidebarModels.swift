@@ -326,7 +326,7 @@ struct SidebarWake: Hashable {
 enum SidebarWakeOffer: Hashable {
     /// Held past the day's own (`AgentWake.dailyCap`).
     case pastDailyCap
-    /// Its terminal is the user's shell.
+    /// Its terminal is at the user's shell, or runs a program of theirs.
     case claudeClosed
 
     /// Nil: nothing of its own to press (over budget, its budget's Continue is under the row).
@@ -347,7 +347,8 @@ enum SidebarWakeOffer: Hashable {
             "A kept agent wakes by itself at most \(AgentWake.dailyCap) times a day. "
                 + "Continue lets this wake go, as Wake Now does; the count starts again at midnight."
         case .claudeClosed:
-            "Its terminal is at your shell, where Nirux starts nothing by itself. Wake Now starts Claude there and gives it this wake."
+            "Its terminal is at your shell, or runs a program of yours: Nirux starts nothing there by itself. "
+                + "Wake Now starts Claude there and gives it this wake; a program still running has to end first."
         }
     }
 }
