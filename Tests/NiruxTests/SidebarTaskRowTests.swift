@@ -353,13 +353,14 @@ final class SidebarTaskRowTests: XCTestCase {
             let text = NSAttributedString(string: words, attributes: [.font: Theme.Font.body])
             return SidebarWrappedText.cutAtWord(text, width: width, lineHeight: SidebarExpandedMetrics.statusRowHeight, maxLines: 1)?.string
         }
-        XCTAssertNil(cutAt("fixed SidebarCardLayout.swift", 156), "not “fixed…”")
+        XCTAssertNil(cutAt("fixed the SidebarCardLayout.swift tests", 156), "not “fixed the…”")
         XCTAssertEqual(cutAt("fixed the layout of every row", 156), "fixed the layout of every…")
-        // The words before a first " · " name the line: a cut keeps a word after them.
+        // One word alone says less than the label's own cut, which shows the start of the next.
         XCTAssertEqual(cutAt("Next · Write the importer", 90), "Next · Write…")
         XCTAssertNil(cutAt("Next · Write the importer", 60), "not “Next…”")
         XCTAssertEqual(cutAt("Next · 🚀 ship the build tonight", 80), "Next · 🚀…", "a word with no letter is one")
         XCTAssertNil(cutAt("Blocked · - waiting on legal review", 100), "not “Blocked…”")
+        XCTAssertEqual(cutAt("Rewrite the login flow for every client · v2", 170), "Rewrite the login flow for…", "its own “ · ” is no name")
         // What belongs to a word stays with it; a comma or a dash goes with the words left out.
         XCTAssertEqual(cutAt("coverage at 95% on the whole suite", 118), "coverage at 95%…")
         XCTAssertEqual(cutAt("rewrote it in C++ - the hot path", 123), "rewrote it in C++…")
@@ -459,8 +460,9 @@ final class SidebarTaskRowTests: XCTestCase {
         let label = try XCTUnwrap(row.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Needs you · Claude needs") })
         XCTAssertEqual(label.frame.height, 4 * SidebarExpandedMetrics.statusRowHeight)
         XCTAssertEqual(label.maximumNumberOfLines, 4)
+        XCTAssertEqual(label.cell?.truncatesLastVisibleLine, true, "then “…”")
         let kept = String(label.stringValue.dropFirst("Needs you · ".count).dropLast())
-        XCTAssertTrue(label.stringValue.hasSuffix("…") && sentence.hasPrefix(kept + " "), "then “…”, after a whole word: \(label.stringValue)")
+        XCTAssertTrue(label.stringValue.hasSuffix("…") && sentence.hasPrefix(kept + " "), "after a whole word: \(label.stringValue)")
         XCTAssertTrue(label.toolTip?.contains(sentence) == true)
         XCTAssertEqual(500 - row.bottomY, oneLine + 3 * SidebarExpandedMetrics.statusRowHeight)
 

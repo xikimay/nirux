@@ -299,8 +299,8 @@ enum SidebarWrappedText {
     }
 
     /// `text` cut to the longest run of its whole words that fits `maxLines` lines of a label `width` wide, "…"
-    /// after it. Nil where the label's own cut says more: the text fits whole, no word fits after the name
-    /// before its first " · " ("Next · "), or the word left out is wider than half a line (a file's name).
+    /// after it. Nil where the label's own cut says more: the text fits whole, one word alone would be kept
+    /// ("Next…"), or the word left out is wider than half a line (a file's name).
     static func cutAtWord(_ text: NSAttributedString, width: CGFloat, lineHeight: CGFloat, maxLines: Int) -> NSAttributedString? {
         guard width > 0 else { return nil }
         // A line holds fewer characters than it has points: what is past them can't show.
@@ -309,17 +309,19 @@ enum SidebarWrappedText {
         func fits(_ text: NSAttributedString) -> Bool {
             lineCount(text, width: width, lineHeight: lineHeight, maxLines: maxLines + 1) <= maxLines
         }
-        let named = string.range(of: " · ")?.upperBound ?? string.startIndex
-        guard !fits(text), let firstWord = string[named...].firstIndex(where: { !$0.separatesWords }) else { return nil }
+        guard !fits(text) else { return nil }
+        let words = string.split(separator: " ").filter { !$0.allSatisfy(\.separatesWords) }
+        guard words.count > 1 else { return nil }
+        let second = words[1].startIndex
         func cut(at end: String.Index) -> NSAttributedString {
             // A comma or a dash goes with the words left out; "95%" and "C++" stay whole.
-            let last = string[firstWord..<end].lastIndex { !$0.separatesWords } ?? firstWord
+            let last = string[second..<end].lastIndex { !$0.separatesWords } ?? second
             let kept = NSRange(string.startIndex...last, in: string)
             let result = NSMutableAttributedString(attributedString: text.attributedSubstring(from: kept))
             result.append(NSAttributedString(string: "…", attributes: text.attributes(at: kept.length - 1, effectiveRange: nil)))
             return result
         }
-        let ends = string.indices.filter { $0 > firstWord && string[$0] == " " }
+        let ends = string.indices.filter { $0 > second && string[$0] == " " }
         // The longer the run, the wider: the runs that fit come first.
         var fitting: (run: NSAttributedString, end: String.Index)?
         var (low, high) = (0, ends.count)
