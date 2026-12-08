@@ -342,9 +342,12 @@ final class AgentHookCenter {
         // Failed or not, it ends the wake that went before it.
         if event.kind == .claude, [.stop, .stopFailure].contains(event.name), event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp),
            let wake = resolution.column.takeWakeTurn(endedAt: event.timestamp, by: event.emitterProcess) {
-            // A message its waiter hook took in since came with no key: its last words may answer that one.
-            let tookAMessage = MissionWaitHook.mailbox.claims().contains { $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt }
-            writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: wake.isItsOwn && !tookAMessage ? statusMessage : nil)
+            let itsWords = wake.isItsOwn ? statusMessage : nil
+            // A message its waiter hook took in meanwhile came with no key: its last words may answer that one.
+            let tookAMessage = itsWords != nil && MissionWaitHook.mailbox.claims().contains {
+                $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt && $0.claimedAt <= event.timestamp
+            }
+            writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
         }
         return outcome
     }

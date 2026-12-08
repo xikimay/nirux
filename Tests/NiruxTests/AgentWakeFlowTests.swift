@@ -743,12 +743,15 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
-    private func hook(_ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil) throws {
+    private func hook(
+        _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
+        at timestamp: TimeInterval = Date().timeIntervalSince1970
+    ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
-            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: Date().timeIntervalSince1970
+            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: timestamp
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(applied)])
     }
@@ -775,16 +778,18 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// Typed at its time, the status lines on: its turn's end tells what it
     /// found, whatever another conversation's hook took in meanwhile, or
-    /// its own before it woke.
+    /// its own before it woke or after its turn ended.
     func testATypedWakesTurnTellsWhatItFound() throws {
         try UIFlowHarness.run { harness in
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let mailbox = MissionWaitHook.mailbox
-            for (id, conversation, claimedAt) in [("other", UUID().uuidString, wokeAt + 1), ("before", kept.agentUUID, wokeAt - 1)] {
+            let endedAt = Date().timeIntervalSince1970 + 2
+            let claims = [("other", UUID().uuidString, endedAt - 1), ("before", kept.agentUUID, wokeAt - 1), ("after", kept.agentUUID, endedAt + 1)]
+            for (id, conversation, claimedAt) in claims {
                 XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
                 XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
             }
-            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.")
+            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.", at: endedAt)
             let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
             harness.waitUntil("what it found") { kept.task.last == found }
             XCTAssertEqual(kept.task.last, found)
@@ -828,8 +833,9 @@ final class AgentWakeFlowTests: XCTestCase {
             let (kept, column, writer, wokeAt) = try typedWake(harness)
             let mailbox = MissionWaitHook.mailbox
             XCTAssertTrue(try mailbox.post(.init(id: "tell", text: "Where do you stand?", postedAt: wokeAt, transcriptOffset: nil), to: kept.agentUUID))
-            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: Date().timeIntervalSince1970).map(\.id), ["tell"])
-            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
+            let endedAt = Date().timeIntervalSince1970 + 2
+            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: endedAt - 1).map(\.id), ["tell"])
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.", at: endedAt)
             XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
             XCTAssertEqual(writer.wakeRuns, 0)
         }
