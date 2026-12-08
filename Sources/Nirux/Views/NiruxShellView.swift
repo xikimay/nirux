@@ -511,6 +511,11 @@ final class NiruxShellView: NSView {
             return !task.isInactive && Self.isTask(task) && !self.cloudHolds(task)
         }
         sidebar.taskEffort = { [weak self] index in self?.workspaces[safe: index]?.effort }
+        sidebar.offersTaskEffort = { [weak self] index in
+            guard let self, let task = self.workspaces[safe: index] else { return false }
+            let snapshot = self.readsProcesses()
+            return AgentEffort.reaches(task.columns.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) })
+        }
         sidebar.cloudOffer = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return nil }
             return self.cloudOffer(for: task)

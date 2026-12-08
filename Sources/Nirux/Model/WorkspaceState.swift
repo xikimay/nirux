@@ -170,7 +170,7 @@ final class WorkspaceState {
     /// every agent launched here, fresh or resumed, only reads.
     var readOnly = false
     /// What its agents work at (`start_task`'s effort, the ⌘N sheet's): every
-    /// Claude Code or Codex launched here, fresh or resumed, gets it. Nil: the
+    /// Claude Code, Codex or Antigravity launched here, fresh or resumed, gets it. Nil: the
     /// CLI's own.
     var effort: AgentEffort?
     private(set) var gitContext: GitContext?

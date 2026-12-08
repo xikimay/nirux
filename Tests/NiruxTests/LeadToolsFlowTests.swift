@@ -89,8 +89,13 @@ final class LeadToolsFlowTests: XCTestCase {
             let quickIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === quickTask })
             let levels = try XCTUnwrap(shell.sidebar.workspaceActionMenu(workspaceIndex: quickIndex, columnIndex: nil).item(withTitle: "Effort")?.submenu)
             XCTAssertEqual(levels.item(withTitle: "Low")?.state, .on)
+            let next = try XCTUnwrap(NiruxShellView.launch(of: .claude, resume: nil, in: quickTask))
+            levels.performActionForItem(at: levels.indexOfItem(withTitle: "High"))
+            let raised = shell.agentCommand(next, in: quickTask, launchDirectory: harness.repo)
+            XCTAssertTrue(raised.contains(" --effort high"), raised)
             levels.performActionForItem(at: levels.indexOfItem(withTitle: "Default"))
             XCTAssertNil(quickTask.effort)
+            XCTAssertFalse(shell.agentCommand(next, in: quickTask, launchDirectory: harness.repo).contains("--effort"))
         }
     }
 
@@ -110,9 +115,6 @@ final class LeadToolsFlowTests: XCTestCase {
             let level = try call(LeadTools.startTask, ["description": "Compare parsers", "effort": "extreme"], lead: lead, in: harness)
             XCTAssertTrue(level.isError)
             XCTAssertTrue(level.text.contains("low, medium, high, xhigh, max"), level.text)
-            let noEffort = try call(LeadTools.startTask, ["description": "Compare parsers", "agent": "agy", "effort": "low"], lead: lead, in: harness)
-            XCTAssertTrue(noEffort.isError)
-            XCTAssertTrue(noEffort.text.contains("takes no effort"), noEffort.text)
             XCTAssertEqual(harness.shell.workspaces.count, count)
         }
     }

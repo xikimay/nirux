@@ -460,7 +460,9 @@ extension NiruxShellView {
         if task.isResident { line += " · " + Self.residentListing }
         if task.isInactive { line += " · inactive" }
         line += " · " + leadAgentState(of: task, snapshot: snapshot)
-        if let effort = task.effort { line += " · effort \(effort.rawValue)" }
+        if let effort = task.effort, AgentEffort.reaches(task.columns.compactMap({ $0.runningOrDeferredAgent(snapshot: snapshot) })) {
+            line += " · effort \(effort.rawValue)"
+        }
         if let pr = task.prInfo {
             line += " · PR #\(pr.number) \(pr.isDraft ? "draft" : pr.state.word)"
             if let ci = pr.ciStatus { line += ", checks \(ci.lowercased())" }

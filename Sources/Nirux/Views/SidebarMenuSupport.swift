@@ -34,7 +34,7 @@ extension SidebarView {
         menu.addClosureItem(title: "Clean Up Worktree…") { act(.cleanUpWorktree) }
     }
 
-    /// "Effort": what the task's Claude Code or Codex works at from its next
+    /// "Effort": what the task's agent works at from its next
     /// start (see `WorkspaceState.effort`).
     func effortItem(current: AgentEffort?, act: @escaping (WorkspaceSidebarAction) -> Void) -> NSMenuItem {
         let levels = NSMenu()

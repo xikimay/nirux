@@ -155,7 +155,7 @@ enum LeadTools {
                       "description": "Agent to launch. Defaults to the space's task agent."],
             "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."],
             "effort": ["type": "string", "enum": AgentEffort.allCases.map(\.rawValue),
-                       "description": "How hard the agent works, for Claude Code and Codex: low for a small, well-specified change, medium or high for most work, xhigh or max only for the hardest, longest tasks. Omit for the user's own default."]
+                       "description": "How hard the agent works, for Claude Code, Codex and Antigravity: low for a small, well-specified change, medium or high for most work, xhigh or max only for the hardest, longest tasks. Omit for the user's own default."]
         ]
     }
 

@@ -128,7 +128,8 @@ final class WaitingTaskFlowTests: XCTestCase {
             let wait = try XCTUnwrap(task.waitingStart)
             let restored = try JSONDecoder().decode(MergeWait.self, from: JSONEncoder().encode(wait))
             XCTAssertEqual(restored.pendingStart?.selection, TaskAgentSelection(agent: .codex, model: "test-model"))
-            XCTAssertEqual(restored.pendingStart?.options?.effort, .high)
+            XCTAssertNil(restored.pendingStart?.options?.effort, "kept once, on the waiting row")
+            XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.effort, .high)
             shell.followMergeWaits(awaiting: upstream, read: pullRequest(.merged), now: 42)
             harness.waitUntil("the model-specific launch", timeout: 30) { !task.isWaitingTask }
             let command = try XCTUnwrap(harness.agentLaunches.last)

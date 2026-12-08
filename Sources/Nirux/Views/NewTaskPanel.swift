@@ -279,7 +279,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private let listModels: (CodingAgent) async throws -> [AgentModels.Choice]
     private var modelLoad: Task<Void, Never>?
     var selectedModel: String? { modelPopup.selectedItem?.representedObject as? String }
-    /// Claude Code and Codex only (see `WorkspaceState.effort`).
+    /// For the agents that take one (see `WorkspaceState.effort`).
     let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     var selectedEffort: AgentEffort? {
         effortPopup.isHidden ? nil : (effortPopup.selectedItem?.representedObject as? String).flatMap(AgentEffort.init(rawValue:))

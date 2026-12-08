@@ -145,7 +145,7 @@ extension NiruxShellView {
     /// handover flow.
     static func agyCommand(
         executablePath: String? = nil,
-        resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil,
+        resume: AgentResumeTarget? = nil, mode: AgyLaunchMode = .auto, model: String? = nil, effort: AgentEffort? = nil,
         settings: String? = nil, handoverPrompt: String? = nil
     ) -> String {
         var parts = ["command", executablePath.map(Self.shellQuotedArgument) ?? "agy"]
@@ -159,6 +159,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .agy) }
         if let settings { parts += ["--settings", Self.shellQuotedArgument(settings)] }
         if let prompt = handoverPrompt {
             parts.append(contentsOf: ["-i", Self.shellQuotedArgument(prompt)])
@@ -293,7 +294,8 @@ extension NiruxShellView {
             let settings = workspace.startedOutsideNirux || workspace.isFolderTask ? nil
                 : AgyWorktreeTrust.settings(for: launchDirectory, home: sideEffects.homeDirectory())
             return Self.agyCommand(
-                executablePath: executablePath, resume: resume, mode: mode, model: model, settings: settings, handoverPrompt: handoverPrompt
+                executablePath: executablePath, resume: resume, mode: mode, model: model, effort: workspace.effort, settings: settings,
+                handoverPrompt: handoverPrompt
             )
         }
     }
