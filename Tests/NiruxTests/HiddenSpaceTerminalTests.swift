@@ -22,7 +22,7 @@ final class HiddenSpaceTerminalTests: XCTestCase {
     }
 
     /// An agent waiting to resume runs nothing, so it gets no size off
-    /// screen; once its shell starts there (Resume All Agents), it does.
+    /// screen; once its shell starts there (Resume All Sessions), it does.
     func testAnAgentResumedInAnotherSpaceGetsASurface() throws {
         try UIFlowHarness.run { harness in
             let (shell, task) = try Self.hiddenTask(in: harness)

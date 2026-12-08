@@ -308,7 +308,7 @@ final class NiruxShellView: NSView {
     var dailyPassWakeObservers: [NSObjectProtocol] = []
     /// The sheet that adds a rule to a space's brief (LearnedRuleSheet).
     var learnedRuleSheet: LearnedRuleSheet?
-    /// ⌘P's workspace rows and Next Waiting Agent (⌘J).
+    /// ⌘P's workspace rows and Next Waiting Task (⌘J).
     let quickSwitch = QuickSwitchState()
 
     /// Agent launches, the home folder, cookies and modal alerts; tests
@@ -379,12 +379,15 @@ final class NiruxShellView: NSView {
     /// plays (see NiruxShellView+TaskBirth).
     var pendingTaskSheet: TaskSheetPicture?
     var newSpacePanel: NewSpacePanel?
-    /// The banner of a workspace that opened in the default space (see
-    /// NiruxShellView+SpaceRouting), and a count that tells a pending
-    /// dismissal whether it still applies.
-    var spaceArrivalBanner: SpaceArrivalBanner?
-    var spaceArrivalGeneration = 0
-    var spaceArrivalShownAt: TimeInterval = 0
+    /// The window's one banner (see NiruxShellView+Toast), and a count that
+    /// tells a pending dismissal whether it still applies.
+    var banner: ActionBanner?
+    var bannerGeneration = 0
+    var bannerShownAt: TimeInterval = 0
+    /// `bannerGeneration` when the Undo showing came, and the workspace
+    /// whose arrival waits for it to go.
+    var undoGeneration: Int?
+    var arrivalAfterUndo: String?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
@@ -1169,6 +1172,9 @@ extension NiruxShellView {
         saveState()
     }
 
+    /// ⌘P's and the menu bar's Rename, named for what is on screen.
+    static func renameTitle(isAgent: Bool) -> String { isAgent ? "Rename Agent" : "Rename Workspace" }
+
     /// Rename a workspace by index; defaults to the active one (main menu,
     /// command palette). The sidebar context menu passes an explicit index.
     func showRenamePanel(workspaceIndex: Int? = nil) {
@@ -1180,7 +1186,7 @@ extension NiruxShellView {
             guard let self, let workspace else { return }
             self.renameWorkspace(workspace, to: newTitle)
         }
-        nameInputPanel?.show(relativeTo: window, currentValue: workspace.title, placeholder: "Workspace name")
+        nameInputPanel?.show(relativeTo: window, currentValue: workspace.title, placeholder: workspace.isResident ? "Agent name" : "Workspace name")
     }
 
     // MARK: - Worktree

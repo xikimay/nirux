@@ -13,7 +13,7 @@ struct AgentWait: Equatable, Sendable {
     let since: TimeInterval
     /// A turn's question the user saw on screen, or was asked under their
     /// eyes (`AgentStatusMachine.AskedQuestion.isSeen`): it stands until
-    /// answered. Next Waiting Agent goes to it after what they have not
+    /// answered. Next Waiting Task goes to it after what they have not
     /// seen. (A dialog, a failure or an exit never stands this way.)
     var isRead = false
     var waitsWhileWorking = false
@@ -71,7 +71,7 @@ struct WaitingAgent: Equatable, Sendable {
 }
 
 /// The agents blocked on the user, those not seen on screen first, then
-/// those that stand, longest wait first in each: what Next Waiting Agent
+/// those that stand, longest wait first in each: what Next Waiting Task
 /// (⌘J) walks through (the shell's `waitingQueue` gathers them).
 enum WaitingAgentQueue {
     /// Those the user has not seen on screen first, then those that

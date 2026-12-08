@@ -24,7 +24,7 @@ final class SpaceRoutingFlowTests: XCTestCase {
             shell.createWorktreeWorkspace(branch: "feat/child", repoRoot: harness.repo, agent: nil, parentWorkspaceID: parent.id)
             harness.waitUntil("the worktree's workspace", timeout: .gitWork) { workspace("feat/child") != nil }
             XCTAssertEqual(workspace("feat/child")?.profileID, other.id)
-            XCTAssertNil(shell.spaceArrivalBanner)
+            XCTAssertNil(shell.banner)
 
             // Once a space has the repository, its worktrees go there, even
             // when a request from outside names nothing.
@@ -33,7 +33,7 @@ final class SpaceRoutingFlowTests: XCTestCase {
             shell.openRequestedWorkspace(title: "from outside", cwd: harness.worktree, agent: nil, requestedSpaceID: nil)
             harness.waitUntil("the request's workspace") { workspace("from outside") != nil }
             XCTAssertEqual(workspace("from outside")?.profileID, anchored.id)
-            XCTAssertNil(shell.spaceArrivalBanner)
+            XCTAssertNil(shell.banner)
 
             // In no repository: the parent's space, else the space it was
             // started from.
@@ -52,9 +52,9 @@ final class SpaceRoutingFlowTests: XCTestCase {
             harness.waitUntil("the stray workspace") { workspace("stray") != nil }
             let stray = try XCTUnwrap(workspace("stray"))
             XCTAssertEqual(stray.profileID, WorkspaceProfile.defaultID)
-            let banner = try XCTUnwrap(shell.spaceArrivalBanner)
+            let banner = try XCTUnwrap(shell.banner)
             XCTAssertIdentical(banner.superview, shell)
-            XCTAssertEqual(banner.workspaceID, stray.id)
+            XCTAssertEqual(banner.buttons.map(\.title), [NiruxShellView.moveToSpaceTitle, NiruxShellView.anchorToSpaceTitle])
             XCTAssertTrue(banner.message.hasPrefix("“stray” opened in "), banner.message)
             XCTAssertEqual(shell.spaceArrivalMoveMenu(workspaceID: stray.id)?.items.map(\.title), ["Other", "Anchored"])
             let anchorMenu = try XCTUnwrap(shell.spaceArrivalAnchorMenu(workspaceID: stray.id))
@@ -65,7 +65,7 @@ final class SpaceRoutingFlowTests: XCTestCase {
             // workspaces in that folder are offered, unchecked when they
             // aren't in the default space.
             anchorMenu.performActionForItem(at: 0)
-            XCTAssertNil(shell.spaceArrivalBanner)
+            XCTAssertNil(shell.banner)
             harness.waitUntil("the stray workspace to move") { stray.profileID == other.id }
             XCTAssertTrue(harness.alerts.contains("“notes” isn’t in a git repository"))
             XCTAssertEqual(shell.profiles.first { $0.id == other.id }?.anchors, [

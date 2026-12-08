@@ -160,10 +160,15 @@ final class SidebarWorkspaceCardRenderer {
         guard !layout.isClosed else { return }
         top -= Metrics.titleRowHeight + layout.titleGap
         if let goal = layout.goal {
-            let label = textLabel(goal, font: Theme.Font.body, color: Theme.Color.textSecondary)
-            label.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight,
-                                 width: max(0, layout.contentMaxX - layout.indentX), height: Metrics.statusRowHeight)
+            let width = max(0, layout.contentMaxX - layout.indentX)
+            let cut = SidebarWrappedText.cutAtWord(
+                NSAttributedString(string: goal, attributes: [.font: Theme.Font.body]),
+                width: width, lineHeight: Metrics.statusRowHeight, maxLines: 1
+            )?.string
+            let label = textLabel(cut ?? goal, font: Theme.Font.body, color: Theme.Color.textSecondary)
+            label.frame = NSRect(x: layout.indentX, y: top - Metrics.statusRowHeight, width: width, height: Metrics.statusRowHeight)
             label.toolTip = goal
+            if cut != nil { label.setAccessibilityLabel(goal) }
             append(label)
             top -= Metrics.statusRowHeight
         }
@@ -710,6 +715,7 @@ final class SidebarWorkspaceCardRenderer {
         label.toolTip = statusToolTip(status)
         // The grey check says it on screen.
         if layout.summary.mark == .finished { label.setAccessibilityLabel("Done: \(status.text)") }
+        else if let whole = layout.uncutStatus { label.setAccessibilityLabel(whole) }
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
         arrive(label, after: 0, on: .fellAsleep, rising: 5)
@@ -953,17 +959,16 @@ final class SidebarWorkspaceCardRenderer {
                 place.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
                 return place
             })
-        case .wakeCap:
+        case let .wake(offer):
             add(SidebarButtonRow.render(
-                SidebarActionButton.secondary("Continue", label: "Continue: wake \(workspace.title) now"),
-                key: SidebarHoverTarget.wakeContinueButtonKey(workspaceID: workspace.id),
-                region: .wakeContinue(workspaceIndex: workspace.index, workspaceID: workspace.id),
+                SidebarActionButton.secondary(offer.button, label: offer.accessibilityLabel(of: workspace.title)),
+                key: SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspace.id),
+                region: .wakeOffer(workspaceIndex: workspace.index, workspaceID: workspace.id),
                 workspaceIndex: workspace.index, x: x, width: width, top: top
             ) { y, width in
-                let line = textLabel("Waits for midnight", font: Theme.Font.caption, color: Theme.Color.textSecondary)
+                let line = textLabel(offer.caption, font: Theme.Font.caption, color: Theme.Color.textSecondary)
                 line.lineBreakMode = .byTruncatingTail
-                line.toolTip = "A kept agent wakes by itself at most \(AgentWake.dailyCap) times a day. "
-                    + "Continue lets this wake go, as Wake Now does; the count starts again at midnight."
+                line.toolTip = offer.toolTip
                 line.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
                 return line
             })

@@ -943,10 +943,9 @@ extension NiruxShellView {
         answer(text, !changed && !kept.isEmpty)
     }
 
-    /// A next step or blocker for the Lead's prompt: one line, the user's
-    /// as long as they typed it, cut at the tool's limit.
+    /// A next step, blocker or status line for the Lead's prompt: one line, cut at `maxReadContextLength`.
     static func leadContextText(_ text: String?) -> String? {
-        text.flatMap { AgentText.clean(MissionPromptText.quoted($0), maxLength: LeadTools.maxContextLength) }
+        text.flatMap { AgentText.clean(MissionPromptText.quoted($0), maxLength: LeadTools.maxReadContextLength) }
     }
 
     // MARK: queue_merge

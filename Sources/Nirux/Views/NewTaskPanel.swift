@@ -270,7 +270,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
     let headingLabel = NSTextField(labelWithString: "")
     let descriptionView = NewTaskTextView()
-    let placeholderLabel = PassThroughLabel(labelWithString: "Describe a task for an agent. ⇧Return adds a line.")
+    let placeholderLabel = PassThroughLabel(labelWithString: "Describe a task. ⇧Return adds a line.")
     let repositoryPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Where a new repository goes, once a space has one.
     let spacePopup = NSPopUpButton(frame: .zero, pullsDown: false)

@@ -47,7 +47,7 @@ final class MergedCleanupLinkTests: XCTestCase {
             XCTAssertEqual(url, SidebarView.cleanupActionURL(workspaceIndex: worktreeIndex))
 
             try click(link.frame, in: shell.sidebar, window: harness.window)
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · cleaning up…"])
+            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["cleaning up…"], "its badge says Merged")
             XCTAssertNil(cleanupLink(in: shell.sidebar), "a second click does nothing")
             // No GitHub remote: the checks refuse, and nothing goes.
             harness.waitUntil("the clean-up verdict") { !harness.alerts.isEmpty && shell.worktreeCleanupsInFlight.isEmpty }

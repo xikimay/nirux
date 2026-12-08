@@ -9,7 +9,7 @@ Standard macOS shortcuts (copy, paste, quit) work as usual and are not listed. M
 | `Cmd+P` | Command palette and workspace switcher. In the editor, the file picker |
 | `Shift+Cmd+P` | Command palette, also from the editor |
 | `Cmd+N` | New…: a task, or a shell when nothing is typed |
-| `Cmd+J` | Next waiting agent: the one that has waited for you longest, those you have not seen yet first, then the next at each press. With the sidebar folded: the requests under the command bar, and `Cmd+J` again goes to the one chosen |
+| `Cmd+J` | Next Waiting Task: the one that has waited for you longest, those you have not seen yet first, then the next at each press. With the sidebar folded: the requests under the command bar, and `Cmd+J` again goes to the one chosen |
 | `Ctrl+Cmd+B` | Board of the current space |
 | `Ctrl+Cmd+L` | The space's Lead |
 | `Ctrl+Cmd+S` | Collapse or expand the sidebar |
@@ -85,7 +85,7 @@ A full-screen program (vim, less) keeps no scrollback, so Search Everywhere sear
 
 Open the palette with `Cmd+P` and type a few letters of an action:
 
-- **Agents:** Open Claude Code, Open Codex, Open Antigravity, Next Waiting Agent, Resume All Agents, Install Agent Skills
+- **Agents:** Open Claude Code, Open Codex, Open Antigravity, Next Waiting Task, Resume All Sessions, Install Skills
 - **Tasks and workspaces:** New…, Open Worktree, Clean Up Merged Worktrees…, Rename Workspace, Save Checkpoint…, Checkpoints…, Session History… (listed once the space has a session), Space Memory…, What It Knows… (listed on a kept agent)
 - **Columns:** New Terminal, Open Editor, Open Browser, Open Isolated Test Browser, Open Board (listed once the space's team has a task or its Lead), Review Branch, Resize Column (Cycle Width), Open Nirux Cloud (listed once Settings › Nirux Cloud has a server)
 - **Search:** Search Workspace, Search Everywhere

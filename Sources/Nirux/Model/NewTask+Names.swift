@@ -186,8 +186,11 @@ extension NewTask {
         if !endsAWord, let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > limit / 2 {
             head = String(head[..<space])
         }
-        return head.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:—–-")) + "…"
+        return head.trimmingCharacters(in: separators) + "…"
     }
+
+    /// What only separates words: a cut ends before one.
+    static let separators = CharacterSet(charactersIn: " ,;:·—–-")
 
     /// A plain workspace's name: its folder's, `~` for the home folder. Not
     /// its branch, which would name every shell in a main checkout "main".
@@ -253,4 +256,8 @@ extension NewTask {
         let text = words.joined(separator: " ")
         return removedAny ? capitalized(text) : text
     }
+}
+
+extension Character {
+    var separatesWords: Bool { unicodeScalars.allSatisfy(NewTask.separators.contains) }
 }

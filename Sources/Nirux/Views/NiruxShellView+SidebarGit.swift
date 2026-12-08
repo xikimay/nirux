@@ -34,7 +34,7 @@ extension NiruxShellView {
             let colInfos = workspace.columns.enumerated().map { colIndex, col in
                 let isUserFocused = colIndex == workspace.focusedIndex && isActive
                 // Its question read on screen: its column in front, the
-                // user there. Next Waiting Agent goes to it after the others.
+                // user there. Next Waiting Task goes to it after the others.
                 if isUserFocused, col.pty?.agentHasUnseenQuestion == true, userIsThere { col.pty?.noteAgentQuestionSeen() }
                 // A Mission question handed to the user, read on screen the
                 // same way: it stands after the waits not seen yet.

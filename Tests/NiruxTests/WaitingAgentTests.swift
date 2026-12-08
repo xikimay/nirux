@@ -1,7 +1,7 @@
 import XCTest
 @testable import Nirux
 
-/// Agents blocked on the user, and the order Next Waiting Agent (⌘J) walks
+/// Agents blocked on the user, and the order Next Waiting Task (⌘J) walks
 /// them in. Fed with fake hook events and injected time.
 final class WaitingAgentTests: XCTestCase {
     private var machine = AgentStatusMachine()

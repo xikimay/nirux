@@ -325,7 +325,8 @@ extension AgentWake {
     /// theirs.
     public func state(now: TimeInterval, hold: Hold?, atShell: Bool) -> State {
         if !byUser, now < at { return .next }
-        if let failure { return .failed(why: failure.why) }
+        // At their shell nothing tries a failed wake again: Wake Now does.
+        if let failure, !atShell { return .failed(why: failure.why) }
         if byUser { return .waking }
         // The day's Continue is Wake Now: at their shell, that line says
         // what it starts.
@@ -343,9 +344,9 @@ extension AgentWake {
         switch state {
         case .next: "Next: \(when()) · \(reason)"
         case .waking: "Wake waits · prompt busy"
-        case .waitsForClaude: "Wake Now starts Claude"
-        case .held(.overBudget): "Wake held · over budget"
-        case .held(.dailyCap): "Wake held · \(Self.dailyCap) wakes today"
+        case .waitsForClaude: "Wake is due · Claude is closed"
+        case .held(.overBudget): "Needs you · over budget"
+        case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
         case .failed(let why): "Wake failed · \(why)"
         }
     }
