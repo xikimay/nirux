@@ -158,8 +158,12 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertIdentical(banner.superview, shell)
             XCTAssertEqual(banner.message, "“Health” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))")
             XCTAssertEqual(banner.buttons.map(\.title), [NiruxShellView.undoTitle])
-            banner.buttons[0].performClick(nil)
+            // A workspace that opens by itself meanwhile waits for the Undo to go.
+            shell.presentSpaceArrival(workspaceID: task.id)
+            try XCTUnwrap(shell.banner?.buttons.first { $0.title == NiruxShellView.undoTitle }, "the Undo kept its place").performClick(nil)
             XCTAssertEqual(task.wake, wake)
+            XCTAssertEqual(shell.banner?.buttons.last?.title, NiruxShellView.anchorToSpaceTitle, "the arrival's, after it")
+            shell.dismissBanner()
             XCTAssertNil(shell.banner)
 
             shell.cancelWake(of: task)
@@ -225,12 +229,36 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Demoted, it lists among the tasks, whose order moves it: Undo puts
+    /// it back where it was among the agents.
+    func testUndoOfDemoteToTaskKeepsItsPlace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let parent = try XCTUnwrap(shell.activeWorkspace)
+            let first = try keptTask(harness)
+            let folder = harness.home + "/Nirux Tasks/Taxes"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Taxes", cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+            let taxes = try XCTUnwrap(shell.workspaces.first { $0.title == "Taxes" })
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === taxes }), true))
+            // A sub-task listed after the agents: its parent's tree takes the demoted one along.
+            shell.addWorkspace(title: "child", cwd: harness.home, profileID: WorkspaceProfile.defaultID)
+            try XCTUnwrap(shell.workspaces.first { $0.title == "child" }).parentWorkspaceID = parent.id
+            let agents = { shell.workspaces.filter(\.isResident).map(\.title) }
+            XCTAssertEqual(agents(), ["Health", "Taxes"])
+            shell.demoteResident(first)
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertEqual(agents(), ["Health", "Taxes"])
+        }
+    }
+
     /// What It Knows… on an agent with no notes says it writes them only
-    /// while its CLI is Claude Code, the one that does.
+    /// while a terminal of its runs Claude Code, the one that does.
     func testOnlyAClaudeAgentIsSaidToWriteNotes() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let kept = try keptAgent(harness)
+            _ = try keptAgent(harness, in: kept.task)
             shell.showWhatItKnows(kept.task)
             harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
             let model = try XCTUnwrap(shell.projectMemoryPanel?.model)

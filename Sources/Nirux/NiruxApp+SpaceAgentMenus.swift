@@ -161,7 +161,7 @@ extension NiruxApp {
         menu.addItem(withTitle: SidebarView.newSubtaskTitle, action: #selector(newSubtask(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Open Worktree…", action: #selector(openWorktree(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Rename Workspace", action: #selector(renameWorkspace(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: NiruxShellView.renameTitle(isAgent: false), action: #selector(renameWorkspace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "View/Edit Context…", action: #selector(editWorkspaceContext(_:)), keyEquivalent: "")
         menu.addItem(.separator())
 

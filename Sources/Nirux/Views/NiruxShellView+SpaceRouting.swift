@@ -164,6 +164,8 @@ extension NiruxShellView {
     /// its folder (docs/design/spaces.md, "Routing", rule 4), with "Move to…"
     /// and "Anchor to…".
     func presentSpaceArrival(workspaceID: String) {
+        // The user didn't cause it: an Undo they may still want keeps its place.
+        guard !showsUndo else { arrivalAfterUndo = workspaceID; return }
         guard let workspace = workspaces.first(where: { $0.id == workspaceID }) else { return }
         let general = profiles.first { $0.id == WorkspaceProfile.defaultID }?.name ?? WorkspaceProfile.defaultProfile.name
         let move = ActionBanner.Action(title: Self.moveToSpaceTitle) { [weak self] in

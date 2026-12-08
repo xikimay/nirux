@@ -4,7 +4,7 @@ A task without a repository (a folder under `~/Nirux Tasks`) can be kept as an a
 
 ## Keeping a task
 
-**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake; a banner says so, with **Undo** while it shows. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake; a banner says so, with **Undo** while it shows (12 seconds): it comes back with its wake, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
 
 An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes, and its conversations stay in Session History.
 
@@ -43,7 +43,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 
 - One wake at a time: a new one replaces the last. A local time the clocks skip (summer time starts) is refused; one they play twice is its first.
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
-- Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits, the row reads `Wake is due · Claude is closed`, and **Wake Now** under it starts Claude there; while a program of yours still runs, it says so and the wake keeps waiting.
+- Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits, the row reads `Wake is due · Claude is closed`, and **Wake Now** under it starts Claude there; while a program of yours still runs, it says so and the wake keeps waiting. A wake that failed waits the same way once its terminal is back at your shell: nothing tries it again there but Wake Now.
 - After Nirux restarts, an agent asleep stays asleep, its wake still on its line; selecting it resumes its conversation. At its time, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
 - With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
@@ -65,7 +65,7 @@ Asleep, the wake's line shows on the selected row, on up to four lines. A wake t
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
 
-Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while its CLI is Claude Code.
+Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.
 
 ## Its conversations
 

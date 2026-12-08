@@ -325,7 +325,8 @@ extension AgentWake {
     /// theirs.
     public func state(now: TimeInterval, hold: Hold?, atShell: Bool) -> State {
         if !byUser, now < at { return .next }
-        if let failure { return .failed(why: failure.why) }
+        // At their shell nothing tries a failed wake again: Wake Now does.
+        if let failure, !atShell { return .failed(why: failure.why) }
         if byUser { return .waking }
         // The day's Continue is Wake Now: at their shell, that line says
         // what it starts.

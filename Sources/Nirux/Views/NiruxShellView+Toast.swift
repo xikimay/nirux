@@ -95,7 +95,11 @@ extension NiruxShellView {
             self?.dismissBanner()
             undo()
         }])
+        undoGeneration = bannerGeneration
     }
+
+    /// An Undo shows: a banner the user didn't cause waits for it to go.
+    var showsUndo: Bool { undoGeneration == bannerGeneration }
 
     static let undoTitle = "Undo"
 
@@ -105,6 +109,10 @@ extension NiruxShellView {
         banner.removeFromSuperview()
         self.banner = nil
         layoutToast()
+        if let arrival = arrivalAfterUndo {
+            arrivalAfterUndo = nil
+            presentSpaceArrival(workspaceID: arrival)
+        }
     }
 
     /// A click in the window elsewhere than on the banner puts it away, not

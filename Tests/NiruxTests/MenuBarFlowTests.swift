@@ -131,7 +131,7 @@ final class MenuBarFlowTests: XCTestCase {
             harness.waitUntil("the review to read its branch") { review.snapshot != nil }
 
             bar.run(["Agent", "Install Skills"])
-            XCTAssertEqual(harness.alerts, ["Agent Skills Installed"])
+            XCTAssertEqual(harness.alerts, ["Skills Installed"])
             bar.run(["Agent", NiruxShellView.installNiruxCommandTitle])
             XCTAssertEqual(harness.alerts.last, NiruxShellView.niruxCommandInstalled)
 

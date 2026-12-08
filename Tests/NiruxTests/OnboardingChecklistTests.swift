@@ -173,7 +173,7 @@ final class OnboardingChecklistTests: XCTestCase {
     }
 
     func testMissingCommandLineToolsAddAStep() {
-        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "Agent Skills installed", "Status hooks installed"])
+        XCTAssertEqual(checklist().rows.map(\.title), ["Claude Code found", "Skills installed", "Status hooks installed"])
         let missing = checklist(tools: InstallTools(commandLineTools: false))
         XCTAssertEqual(missing.rows[1].title, "Install Apple's command line tools")
         XCTAssertEqual(missing.rows[1].controls.first, .button("Install Tools", .install(.commandLineTools)))
@@ -213,6 +213,7 @@ final class OnboardingChecklistTests: XCTestCase {
 
     func testSkillsRowOffersInstallOrUpdate() {
         XCTAssertEqual(checklist(skills: .missing).skillsRow.controls, [.button("Install", .installSkills)])
+        XCTAssertEqual(checklist(skills: .outdated).skillsRow.title, "Update Skills")
         XCTAssertEqual(checklist(skills: .outdated).skillsRow.controls, [.button("Update", .installSkills)])
         XCTAssertTrue(checklist(skills: .outdated).skillsRow.detail?.contains("Update replaces them") == true)
         let installed = checklist(skills: .installed).skillsRow

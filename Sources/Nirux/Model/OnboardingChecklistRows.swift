@@ -135,7 +135,7 @@ extension OnboardingChecklist {
         switch skills {
         case .installed:
             return OnboardingChecklistRow(
-                mark: .done, title: "Agent Skills installed", detail: purpose, controls: []
+                mark: .done, title: "Skills installed", detail: purpose, controls: []
             )
         case .missing:
             return OnboardingChecklistRow(
@@ -144,7 +144,7 @@ extension OnboardingChecklist {
             )
         case .outdated:
             return OnboardingChecklistRow(
-                mark: .todo, title: "Update Agent Skills",
+                mark: .todo, title: "Update Skills",
                 detail: "The installed copies differ from this version of Nirux. Update replaces them.",
                 controls: [.button("Update", .installSkills)]
             )

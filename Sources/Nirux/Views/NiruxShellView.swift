@@ -384,6 +384,10 @@ final class NiruxShellView: NSView {
     var banner: ActionBanner?
     var bannerGeneration = 0
     var bannerShownAt: TimeInterval = 0
+    /// `bannerGeneration` when the Undo showing came, and the workspace
+    /// whose arrival waits for it to go.
+    var undoGeneration: Int?
+    var arrivalAfterUndo: String?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
@@ -1167,6 +1171,9 @@ extension NiruxShellView {
         updateSidebar()
         saveState()
     }
+
+    /// ⌘P's and the menu bar's Rename, named for what is on screen.
+    static func renameTitle(isAgent: Bool) -> String { isAgent ? "Rename Agent" : "Rename Workspace" }
 
     /// Rename a workspace by index; defaults to the active one (main menu,
     /// command palette). The sidebar context menu passes an explicit index.

@@ -35,7 +35,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Sessions"],
-            "testWorkspaceCommands": ["Rename Workspace", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
+            "testWorkspaceCommands": ["Rename Workspace", "Rename Agent", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
@@ -354,7 +354,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
 
             // A task's folder is the space's memory, under the space's name.
             health.isResident = false
-            harness.runPaletteCommand("Space Memory…")
+            harness.shell.showProjectMemory()
             harness.waitUntil("the space's") { harness.shell.projectMemoryPanel?.model.map { $0.agent == nil } == true }
             XCTAssertEqual(panel.tabTitle?.stringValue, ProjectMemoryPanel.heading)
             XCTAssertEqual(harness.shell.settingsWindow.panel?.title.hasSuffix(" — Memory"), true)
@@ -376,7 +376,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.type("agent", into: try XCTUnwrap(palette.searchField))
             let commands = Set(harness.shell.commandPalette?.actions.map(\.title) ?? [])
             let found = palette.filteredActions.map(\.title).filter(commands.contains)
-            let its = [NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle]
+            let its = [
+                NiruxShellView.renameTitle(isAgent: true), NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle,
+                NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle
+            ]
             XCTAssertEqual(Array(found.prefix(its.count)), its, "\(found)")
         }
     }
@@ -985,6 +988,23 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.waitUntil("Board Settings to open") { shell.boardSettingsPanel?.hostView != nil }
             shell.spaceSettings?.close()
             XCTAssertEqual(client.calls, [])
+
+            // A kept agent on screen: ⌘P and the menu bar name it.
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            health.isResident = true
+            let bar = MenuBar(shell: shell)
+            let rename = try XCTUnwrap(bar.item(["Workspaces", "Rename Workspace"]))
+            XCTAssertTrue(bar.app.validateMenuItem(rename))
+            XCTAssertEqual(rename.title, "Rename Agent")
+            harness.runPaletteCommand("Rename Agent")
+            harness.submit("Body", into: try XCTUnwrap(harness.waitForField(placeholder: "Agent name")))
+            XCTAssertEqual(health.title, "Body")
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === repoWorkspace }))
+            XCTAssertTrue(bar.app.validateMenuItem(rename))
+            XCTAssertEqual(rename.title, "Rename Workspace")
         }
     }
 
@@ -1202,7 +1222,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.sidebar.onboardingChecklist?.skills, .missing)
 
             harness.runPaletteCommand("Install Skills")
-            XCTAssertEqual(harness.alerts, ["Agent Skills Installed"])
+            XCTAssertEqual(harness.alerts, ["Skills Installed"])
             for root in AgentSkillsInstaller.roots(home: harness.home) {
                 for name in NiruxShellView.agentSkills.keys {
                     let file = AgentSkillsInstaller.skillFile(root: root, name: name)

@@ -119,6 +119,8 @@ struct AgentWakeTests {
         #expect(wake.state(now: now, hold: nil, atShell: true) == .waitsForClaude)
         #expect(wake.line(now: now, hold: nil, atShell: true, timeZone: paris, locale: Locale(identifier: "en_US"))
             == "Wake is due · Claude is closed")
+        let failed = AgentWake(at: now, reason: "r", failure: .init(at: now, why: "claude isn’t installed"))
+        #expect(failed.state(now: now, hold: nil, atShell: true) == .waitsForClaude, "nothing tries it again there: Wake Now does")
     }
 
     @Test func aStartThatAnsweredLateTookIt() {

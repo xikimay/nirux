@@ -13,12 +13,6 @@ extension NiruxShellView {
         return terminals.count == 1 ? terminals.first : nil
     }
 
-    /// Its worker's CLI is Claude Code, running or waiting to resume.
-    func runsClaude(_ task: WorkspaceState) -> Bool {
-        let snapshot = ProcessSnapshot()
-        return taskWorker(task, snapshot: snapshot)?.runningOrDeferredAgent(snapshot: snapshot) == .claude
-    }
-
     func showResumeTask(_ task: WorkspaceState) {
         let snapshot = ProcessSnapshot()
         _ = MissionStore.shared.ensureLoaded()

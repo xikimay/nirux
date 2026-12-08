@@ -100,6 +100,12 @@ extension NiruxShellView {
         }
     }
 
+    /// One of its terminals runs Claude Code, or waits to resume it.
+    private func runsClaude(_ task: WorkspaceState) -> Bool {
+        let snapshot = ProcessSnapshot()
+        return task.columns.contains { $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
+    }
+
     /// The one What It Knows… named for the space's settings open, else as
     /// below.
     func projectMemoryWorkspace(inProject profileID: String) -> WorkspaceState? {

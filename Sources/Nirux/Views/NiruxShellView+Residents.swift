@@ -53,21 +53,24 @@ extension NiruxShellView {
     func demoteResident(_ task: WorkspaceState) {
         guard residentOffer(task) == .demote else { return }
         let (wake, character, name) = (task.wake, task.character, Self.bannerName(of: task))
+        let place = workspaces.firstIndex { $0 === task }.flatMap { workspaceStore.siblingGroup(of: $0)?.position }
         setResident(task, false)
         let dropped = wake.map { " · its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped" } ?? ""
         presentUndo("“\(name)” is a task again" + dropped) { [weak self, weak task] in
             guard let self else { return }
-            if let task, self.keepAgain(task, wake: wake, character: character) { return }
+            if let task, self.keepAgain(task, wake: wake, character: character, place: place) { return }
             self.showToast(Self.nothingUndone(name))
         }
     }
 
-    /// Demote to Task undone: kept as it was, with its wake, and its
+    /// Demote to Task undone: kept as it was, with its wake, its place
+    /// among the agents (the tasks' order took it meanwhile), and its
     /// character unless an agent of its space took it since. False when
     /// it can't be kept anymore (closed, archived, a sub-task by now).
-    private func keepAgain(_ task: WorkspaceState, wake: AgentWake?, character: AgentCharacter?) -> Bool {
+    private func keepAgain(_ task: WorkspaceState, wake: AgentWake?, character: AgentCharacter?, place: Int?) -> Bool {
         guard residentOffer(task) == .promote, let index = workspaces.firstIndex(where: { $0 === task }),
               workspaceStore.setResident(at: index, true) else { return false }
+        if let place, let kept = workspaces.firstIndex(where: { $0 === task }) { workspaceStore.moveWorkspace(at: kept, toPosition: place) }
         task.wake = wake
         let taken = workspaces.filter { $0 !== task && $0.profileID == task.profileID }.compactMap(\.character)
         if let character, !taken.contains(character) { task.character = character }

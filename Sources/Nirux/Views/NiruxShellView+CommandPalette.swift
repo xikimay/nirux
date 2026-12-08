@@ -224,8 +224,8 @@ extension NiruxShellView {
                 self?.toggleArchivedTasks()
             },
             PaletteAction(
-                icon: .symbol("pencil"), title: "Rename Workspace",
-                subtitle: "Change the name of the current workspace", shortcut: nil
+                icon: .symbol("pencil"), title: Self.renameTitle(isAgent: activeWorkspace?.isResident == true),
+                subtitle: "Change the name of the current \(activeWorkspace?.isResident == true ? "agent" : "workspace")", shortcut: nil
             ) { [weak self] in
                 self?.showRenamePanel()
             },
