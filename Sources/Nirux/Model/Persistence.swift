@@ -911,7 +911,7 @@ struct PersistedWorkspace: Codable {
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
         readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
-        effort = (try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)).flatMap { $0 }
+        effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
     }
 
     func encode(to encoder: Encoder) throws {

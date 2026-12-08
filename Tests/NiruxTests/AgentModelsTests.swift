@@ -37,19 +37,10 @@ final class AgentModelsTests: XCTestCase {
     }
 
     @MainActor
-    func testEffortGoesOnTheLaunchLineOfTheAgentsThatTakeOne() throws {
+    func testEffortGoesOnTheLaunchLineOfTheAgentsThatTakeOne() {
         let claude = NiruxShellView.claudeCommand(mode: .default, model: "opus", effort: .low)
         XCTAssertEqual(claude, "command claude --model 'opus' --effort low")
         let codex = NiruxShellView.codexCommand(mode: .default, effort: .xhigh)
         XCTAssertEqual(codex, "command codex -c model_reasoning_effort=xhigh")
-        XCTAssertEqual(AgentEffort.max.arguments(for: .agy), [])
-        XCTAssertNil(TaskAgentSelection(agent: .codex, effort: .high).effortRefusal)
-        XCTAssertNil(TaskAgentSelection(agent: .grok).effortRefusal)
-        XCTAssertNotNil(TaskAgentSelection(agent: .grok, effort: .high).effortRefusal)
-        // A checked model keeps the effort asked with it.
-        let checked = try AgentModels.validate(
-            TaskAgentSelection(agent: .claude, model: "Opus", effort: .low), environment: [:], installed: .init(claudePath: "claude")
-        )
-        XCTAssertEqual(checked, TaskAgentSelection(agent: .claude, model: "opus", effort: .low))
     }
 }

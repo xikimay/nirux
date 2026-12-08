@@ -8,6 +8,11 @@ enum AgentEffort: String, Codable, CaseIterable, Sendable {
 
     static let agents: Set<CodingAgent> = [.claude, .codex]
 
+    /// Why `agent` takes no effort, or nil.
+    static func refusal(for agent: CodingAgent) -> String? {
+        agents.contains(agent) ? nil : "\(agent.productName) takes no effort from Nirux: leave effort out, or choose Claude Code or Codex."
+    }
+
     /// "Extra high" for `xhigh`.
     var title: String { BranchReview.ExplainSettings.effortTitle(rawValue) }
 

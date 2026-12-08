@@ -574,8 +574,8 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
                 reloadModels()
             }
             selectModel(selection.model)
-            effortPopup.selectItem(at: selection.effort.flatMap(AgentEffort.allCases.firstIndex(of:)).map { $0 + 1 } ?? 0)
         }
+        effortPopup.select(effortPopup.itemArray.first { $0.representedObject as? String == proposal.options.effort?.rawValue })
         pickedTemplateName = proposal.templateName
         let branch = proposal.options.branch
         if let branch, namesFolder {
@@ -830,7 +830,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         restoreReturnKey()
     }
 
-    @objc private func chromeToggled(_ sender: Any?) { restoreReturnKey() }
+    @objc private func launchOptionChanged(_ sender: Any?) { restoreReturnKey() }
 
     private func selectModel(_ model: String?) {
         guard let model else { return modelPopup.selectItem(at: 0) }
@@ -1497,7 +1497,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         effortPopup.setAccessibilityLabel("Effort")
         effortPopup.toolTip = "How hard the agent works on this task. Default: as its own settings say."
         effortPopup.target = self
-        effortPopup.action = #selector(modelChanged(_:))
+        effortPopup.action = #selector(launchOptionChanged(_:))
         templatePopup.target = self
         templatePopup.action = #selector(templateChanged(_:))
         templatePopup.removeAllItems()
@@ -1565,7 +1565,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         chromeCheckbox.toolTip = "Claude drives your Chrome with the Claude in Chrome extension. Code Mode is off for this task."
         chromeCheckbox.setAccessibilityHelp(chromeCheckbox.toolTip)
         chromeCheckbox.target = self
-        chromeCheckbox.action = #selector(chromeToggled(_:))
+        chromeCheckbox.action = #selector(launchOptionChanged(_:))
         subtaskCheckbox.target = self
         subtaskCheckbox.action = #selector(subtaskToggled(_:))
         subtaskCheckbox.lineBreakMode = .byTruncatingMiddle

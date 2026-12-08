@@ -109,7 +109,7 @@ final class WaitingTaskFlowTests: XCTestCase {
         }
     }
 
-    func testWaitingTaskKeepsAnExplicitAgentAndModelAfterItsDependencyMerges() throws {
+    func testWaitingTaskKeepsAnExplicitAgentModelAndEffortAfterItsDependencyMerges() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let lead = try harness.makeLead()
@@ -121,18 +121,19 @@ final class WaitingTaskFlowTests: XCTestCase {
             harness.waitUntil("the dependency’s branch") { upstream.gitBranch != nil }
             upstream.prInfo = pullRequest(.open)
             let result = try harness.callLeadTool(LeadTools.startTask, [
-                "description": "Check release", "after": upstream.title, "agent": "codex", "model": "test-model"
+                "description": "Check release", "after": upstream.title, "agent": "codex", "model": "test-model", "effort": "high"
             ], lead: lead)
             XCTAssertFalse(result.isError, result.text)
             let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Check release" })
             let wait = try XCTUnwrap(task.waitingStart)
             let restored = try JSONDecoder().decode(MergeWait.self, from: JSONEncoder().encode(wait))
             XCTAssertEqual(restored.pendingStart?.selection, TaskAgentSelection(agent: .codex, model: "test-model"))
+            XCTAssertEqual(restored.pendingStart?.options?.effort, .high)
             shell.followMergeWaits(awaiting: upstream, read: pullRequest(.merged), now: 42)
             harness.waitUntil("the model-specific launch", timeout: 30) { !task.isWaitingTask }
             let command = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(command.hasPrefix("command codex "), command)
-            XCTAssertTrue(command.contains("--model 'test-model'"), command)
+            XCTAssertTrue(command.contains("--model 'test-model' -c model_reasoning_effort=high"), command)
             XCTAssertTrue(command.contains(".codex-handover.md"), command)
         }
     }

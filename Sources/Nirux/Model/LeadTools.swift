@@ -159,12 +159,6 @@ enum LeadTools {
         ]
     }
 
-    /// start_task named an agent, a model or an effort: the choice goes with a proposal or a waiting start, which
-    /// otherwise take the space's agent when they start.
-    static func choosesAgent(_ arguments: [String: Any]) -> Bool {
-        ["agent", "model", "effort"].contains { string(arguments, $0) != nil }
-    }
-
     static var definitions: [[String: Any]] {
         [
             definition(
@@ -671,7 +665,8 @@ enum LeadTools {
     static func startOptions(_ arguments: [String: Any]) -> NewTask.StartOptions {
         NewTask.StartOptions(
             title: title(arguments), branch: string(arguments, "branch"),
-            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) }
+            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
+            effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
         )
     }
 
