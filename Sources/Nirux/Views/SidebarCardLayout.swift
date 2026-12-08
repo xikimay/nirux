@@ -235,12 +235,14 @@ struct SidebarCardLayout {
             if summary.status.tone == .branch { phrase = "" }
         } else if summary.mark == .readyToMerge && step == .ready { phrase = "Checks passed" }
         else if summary.status.tone == .branch || (step == .merged && phrase == "Merged") { phrase = "" }
-        // The step's badge says Merged already: "in your build" alone.
-        else if step == .merged, let words = ChangelogStore.Shipping.allCases.map(\.words).first(where: { phrase == "Merged · " + $0 }) { phrase = words }
+        // The step's badge says Merged already: "in your build" alone. A link stays on the line it was found on.
+        else if step == .merged, summary.status.linkText == nil, phrase.hasPrefix("Merged · ") { phrase = String(phrase.dropFirst("Merged · ".count)) }
         else if let prefix, phrase.hasPrefix(prefix) { phrase = String(phrase.dropFirst(prefix.count)) }
         // A line that opens on the badge's number, and names no other, goes on without it.
-        else if let number, phrase.hasPrefix("#\(number) "), phrase.filter({ $0 == "#" }).count == 1 {
-            phrase = String(phrase.dropFirst("#\(number) ".count))
+        else if let number, phrase.hasPrefix("#\(number)"), phrase.filter({ $0 == "#" }).count == 1 {
+            let rest = phrase.dropFirst("#\(number)".count)
+            let words = rest.drop { $0.separatesWords }
+            if words.startIndex != rest.startIndex, !words.isEmpty { phrase = String(words) }
         }
         // The selected row lists its steps, the current one marked.
         if workspace.isActive, summary.isPlanStep, summary.mark == .working { phrase = "Working" }

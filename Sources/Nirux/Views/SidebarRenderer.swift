@@ -302,31 +302,34 @@ enum SidebarWrappedText {
     /// after it. Nil where the label's own cut says more: the text fits whole, no word fits after the name
     /// before its first " · " ("Next · "), or the word left out is wider than half a line (a file's name).
     static func cutAtWord(_ text: NSAttributedString, width: CGFloat, lineHeight: CGFloat, maxLines: Int) -> NSAttributedString? {
+        guard width > 0 else { return nil }
+        // A line holds fewer characters than it has points: what is past them can't show.
+        let string = String(text.string.prefix(maxLines * Int(width) + 1))
+        let text = text.attributedSubstring(from: NSRange(string.startIndex..., in: string))
         func fits(_ text: NSAttributedString) -> Bool {
             lineCount(text, width: width, lineHeight: lineHeight, maxLines: maxLines + 1) <= maxLines
         }
-        guard width > 0, !fits(text) else { return nil }
-        let string = text.string
-        func cut(at end: String.Index) -> NSAttributedString? {
-            // No comma or separator before the "…".
-            guard let last = string[..<end].lastIndex(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        let named = string.range(of: " · ")?.upperBound ?? string.startIndex
+        guard !fits(text), let firstWord = string[named...].firstIndex(where: { !$0.separatesWords }) else { return nil }
+        func cut(at end: String.Index) -> NSAttributedString {
+            // A comma or a dash goes with the words left out; "95%" and "C++" stay whole.
+            let last = string[firstWord..<end].lastIndex { !$0.separatesWords } ?? firstWord
             let kept = NSRange(string.startIndex...last, in: string)
             let result = NSMutableAttributedString(attributedString: text.attributedSubstring(from: kept))
             result.append(NSAttributedString(string: "…", attributes: text.attributes(at: kept.length - 1, effectiveRange: nil)))
             return result
         }
-        let named = string.range(of: " · ")?.upperBound ?? string.startIndex
-        let ends = string.indices.filter { $0 > named && string[$0] == " " }
+        let ends = string.indices.filter { $0 > firstWord && string[$0] == " " }
         // The longer the run, the wider: the runs that fit come first.
         var fitting: (run: NSAttributedString, end: String.Index)?
         var (low, high) = (0, ends.count)
         while low < high {
             let middle = (low + high) / 2
-            guard let run = cut(at: ends[middle]) else { low = middle + 1; continue }
+            let run = cut(at: ends[middle])
             if fits(run) { (fitting, low) = ((run, ends[middle]), middle + 1) } else { high = middle }
         }
         guard let fitting else { return nil }
-        let leftOut = string[string.index(after: fitting.end)...].prefix { $0 != " " }
+        let leftOut = string[fitting.end...].drop { $0 == " " }.prefix { $0 != " " }
         let leftOutWidth = text.attributedSubstring(from: NSRange(leftOut.startIndex..<leftOut.endIndex, in: string)).size().width
         return leftOutWidth > width / 2 ? nil : fitting.run
     }

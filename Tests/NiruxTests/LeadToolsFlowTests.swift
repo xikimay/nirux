@@ -829,6 +829,18 @@ final class LeadToolsFlowTests: XCTestCase {
             let tooLong = try setContext(["next_step": "write the import side, then the export side, then ask about the date format"])
             XCTAssertTrue(tooLong.isError && tooLong.text.contains("at most 60 characters"), tooLong.text)
             XCTAssertEqual(task.nextStep, "write the import side")
+            // One saved before the limit still shows, cut after a whole word, and the Lead reads it whole.
+            let saved = "waits for the vendor's answer about the export service's rate limits, then for #212 to merge and the nightly to pass"
+            task.blocker = saved
+            XCTAssertEqual(try status(), "Blocked · " + saved)
+            let row = SidebarCardLayout(
+                workspace: try XCTUnwrap(shell.sidebar.displayedWorkspaceInfos.first { $0.id == workspaceID }), sidebarWidth: 260, now: Date()
+            )
+            let printed = row.statusText.string
+            XCTAssertTrue(printed.hasSuffix("…") && ("Blocked · " + saved).hasPrefix(printed.dropLast()), printed)
+            XCTAssertEqual(row.uncutStatus, "Blocked · " + saved)
+            XCTAssertTrue(try call(LeadTools.listTasks, lead: lead, in: harness).text.contains("blocker: “\(saved)”"))
+            task.blocker = "waits for #212 to merge"
             let list = try call(LeadTools.listTasks, lead: lead, in: harness).text
             XCTAssertTrue(list.contains("next step: “write the import side”"), list)
             XCTAssertTrue(list.contains("blocker: “waits for #212 to merge”"), list)

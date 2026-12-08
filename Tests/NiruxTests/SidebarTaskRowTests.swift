@@ -321,6 +321,10 @@ final class SidebarTaskRowTests: XCTestCase {
         let unnumbered = try line(numbered)
         XCTAssertEqual(unnumbered.stringValue, "waits on review")
         XCTAssertEqual(unnumbered.toolTip?.hasPrefix("#39 waits on review"), true)
+        numbered.turnStatusLine = "#39, CI green"
+        XCTAssertEqual(try line(numbered).stringValue, "CI green", "with the separator after it")
+        numbered.turnStatusLine = "#390 waits"
+        XCTAssertEqual(try line(numbered).stringValue, "#390 waits", "not its number")
         numbered.turnStatusLine = "#39 and #40 pushed"
         XCTAssertEqual(try line(numbered).stringValue.hasPrefix("#39 and"), true, "another number: as written")
 
@@ -354,6 +358,11 @@ final class SidebarTaskRowTests: XCTestCase {
         // The words before a first " · " name the line: a cut keeps a word after them.
         XCTAssertEqual(cutAt("Next · Write the importer", 90), "Next · Write…")
         XCTAssertNil(cutAt("Next · Write the importer", 60), "not “Next…”")
+        XCTAssertEqual(cutAt("Next · 🚀 ship the build tonight", 80), "Next · 🚀…", "a word with no letter is one")
+        XCTAssertNil(cutAt("Blocked · - waiting on legal review", 100), "not “Blocked…”")
+        // What belongs to a word stays with it; a comma or a dash goes with the words left out.
+        XCTAssertEqual(cutAt("coverage at 95% on the whole suite", 118), "coverage at 95%…")
+        XCTAssertEqual(cutAt("rewrote it in C++ - the hot path", 123), "rewrote it in C++…")
     }
 
     /// A train merges the base into what it lands: where the queue offers

@@ -47,7 +47,7 @@ final class MergedCleanupLinkTests: XCTestCase {
             XCTAssertEqual(url, SidebarView.cleanupActionURL(workspaceIndex: worktreeIndex))
 
             try click(link.frame, in: shell.sidebar, window: harness.window)
-            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["Merged · cleaning up…"])
+            XCTAssertEqual(cleanupTexts(in: shell.sidebar), ["cleaning up…"], "its badge says Merged")
             XCTAssertNil(cleanupLink(in: shell.sidebar), "a second click does nothing")
             // No GitHub remote: the checks refuse, and nothing goes.
             harness.waitUntil("the clean-up verdict") { !harness.alerts.isEmpty && shell.worktreeCleanupsInFlight.isEmpty }
@@ -129,10 +129,9 @@ final class MergedCleanupLinkTests: XCTestCase {
         sidebar.expandedViews.compactMap { ($0 as? NSTextField)?.stringValue }
     }
 
-    /// The status lines that offer a clean-up or say one runs: every word of a line its row cuts.
+    /// The status lines that offer a clean-up or say one runs.
     private func cleanupTexts(in sidebar: SidebarView) -> [String] {
-        sidebar.expandedViews.compactMap { $0 as? NSTextField }.map { $0.accessibilityLabel() ?? $0.stringValue }
-            .filter { $0.hasSuffix("Clean up") || $0.hasSuffix("cleaning up…") }
+        texts(in: sidebar).filter { $0.hasSuffix("Clean up") || $0.hasSuffix("cleaning up…") }
     }
 
     private func cleanupLink(in sidebar: SidebarView) -> SidebarHitArea? {

@@ -121,9 +121,9 @@ enum LeadTools {
         ]
     }
 
-    /// A next step or blocker the Lead writes: what a task's row has room for, whole where the row is selected.
+    /// A next step or blocker the Lead writes: a few words, for a task's row.
     static let maxContextLength = 60
-    /// One the user wrote, or a task's status line, as the Lead reads it.
+    /// A next step, blocker or status line as the Lead reads it.
     static let maxReadContextLength = 200
 
     /// A task's title, as the rename panel takes it.
