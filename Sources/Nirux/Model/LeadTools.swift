@@ -268,7 +268,7 @@ enum LeadTools {
                         "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
                         "description": """
                             train, unless it is refused: the batch lands with one CI run and one merge (it needs the merge method \
-                            merge, no red check and no auto-merge). standard, the default: one pull request at a time, each updated \
+                            merge, no red check and no auto-merge: a red pull request stays out, it is no reason to change cadence). standard, the default: one pull request at a time, each updated \
                             and checked on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge \
                             run (it needs a post-merge workflow). express_disjoint: at least two green pull requests with no file \
                             in common, merged without updating.

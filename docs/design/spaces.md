@@ -323,7 +323,7 @@ New flow, built on the guarded typing `tell` already uses
   its shells carry `NIRUX_LEAD=1` (blank in every other shell). It starts
   tasks only with its tools, reads `list_tasks` before starting one, and
   ends its turn after starting or telling tasks: Nirux types their messages
-  into its prompt only while it is idle.
+  into its prompt once its turn is over, or brings them in through its hook.
   Its folder is fixed when it starts: Space Settings › Lead says when it is
   none of the space's repositories any more, and turning it off and on moves
   it.
