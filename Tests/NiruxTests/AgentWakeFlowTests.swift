@@ -866,7 +866,10 @@ final class AgentWakeFlowTests: XCTestCase {
             deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: .idle),
             agentUUID: agentUUID, cwd: task.cwd
         )
-        return (task, try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID }))
+        let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
+        // A turn's end would post a system notification, which xctest can't.
+        column.onAgentAttention = { _ in }
+        return (task, column)
     }
 
     /// Its time comes during a turn: the wake waits, and goes once that
