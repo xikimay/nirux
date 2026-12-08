@@ -310,8 +310,9 @@ extension NiruxShellView {
                 title: DeferredAgentLaunch.sessionTitle(fromTerminalTitle: persistedColumn.lastAgentTitle),
                 lastStatus: persistedColumn.lastAgentStatus,
                 asked: persistedColumn.lastAgentQuestion,
-                // Where its space resumes work, and Resume can't open another conversation.
-                goesOn: workspace.isResident && persistedColumn.lastAgentStatus == .working && launch.sessionID != nil
+                // Where its space resumes work, and Resume can't open another conversation; a question waits for the user.
+                goesOn: workspace.isResident && persistedColumn.lastAgentStatus == .working && persistedColumn.lastAgentQuestion == nil
+                    && launch.sessionID != nil
                     && SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
             ),
             agentUUID: persistedColumn.agentUUID ?? UUID().uuidString,

@@ -23,11 +23,11 @@ extension NiruxShellView {
         return false
     }
 
-    /// The column of a kept task whose turn Nirux's quit cut, at rest until
-    /// `goOn` resumes it (`DeferredAgentLaunch.goesOn`).
-    func cutColumn(of task: WorkspaceState) -> ColumnState? {
-        guard task.isResident, !task.isClosing, !task.isInactive else { return nil }
-        return task.columns.first { $0.deferredAgent?.goesOn == true && !needsCodexModeConfirmation($0, in: task) }
+    /// The columns of a kept task whose turn Nirux's quit cut, at rest until
+    /// `goOn` resumes them (`DeferredAgentLaunch.goesOn`).
+    func cutColumns(of task: WorkspaceState) -> [ColumnState] {
+        guard task.isResident, !task.isClosing, !task.isInactive else { return [] }
+        return task.columns.filter { $0.deferredAgent?.goesOn == true && !needsCodexModeConfirmation($0, in: task) }
     }
 
     /// Start a column's deferred agent with the flags it ran with, in the
@@ -119,9 +119,9 @@ extension NiruxShellView {
     private func deferredColumnsOnScreen() -> (workspace: WorkspaceState, columns: [ColumnState])? {
         guard let workspace = activeWorkspace, workspace.columns.contains(where: \.isAwaitingResume) else { return nil }
         let focused = workspace.focusedIndex
-        let cut = cutColumn(of: workspace)
+        let cut = cutColumns(of: workspace)
         let columns = ([focused] + workspace.columns.indices.filter { $0 != focused }).compactMap { index -> ColumnState? in
-            guard let column = workspace.columns[safe: index], column.isAwaitingResume, column !== cut,
+            guard let column = workspace.columns[safe: index], column.isAwaitingResume, !cut.contains(where: { $0 === column }),
                   !needsCodexModeConfirmation(column, in: workspace) else { return nil }
             return index == focused || workspace.showsColumn(at: index) ? column : nil
         }
@@ -159,8 +159,9 @@ extension NiruxShellView {
     /// hook, else typed once its prompt is free, never over a draft. An
     /// agent the user keeps has no Resume on its row: after their Quit too,
     /// a message that waits for it resumes it, whatever its space's switch,
-    /// and, "All at once" or not, its cut turn goes on as a wake does
-    /// (`goOn`) and its question stays on its row until they open it.
+    /// but not one that waited on them, and, "All at once" or not, its cut
+    /// turn goes on as a wake does (`goOn`) and its question stays on its
+    /// row until they open it.
     @discardableResult
     func resumeAfterLaunch(
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
@@ -172,8 +173,10 @@ extension NiruxShellView {
         var continuing: [LeadNotice] = []
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             if workspace.isResident {
-                return column.agentUUID.map(waiting.contains) == true
-                    || (all && cutColumn(of: workspace) !== column && column.deferredAgent?.asked == nil)
+                let deferred = column.deferredAgent
+                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too.
+                let messageWaits = deferred?.lastStatus != .needsAttention && column.agentUUID.map(waiting.contains) == true
+                return messageWaits || (all && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
@@ -310,7 +313,7 @@ extension NiruxShellView {
         column.deferredAgent.map {
             SidebarDeferredAgent(
                 agent: $0.launch.agent, summary: $0.summary, columnID: column.id, asked: $0.asked,
-                choosesMode: needsCodexModeConfirmation(column, in: workspace)
+                choosesMode: needsCodexModeConfirmation(column, in: workspace), goesOn: $0.goesOn
             )
         }
     }

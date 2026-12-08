@@ -747,6 +747,12 @@ final class AgentWakeFlowTests: XCTestCase {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            let second = UUID().uuidString
+            task.addColumn(
+                deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session("s2"), mode: .default), title: nil, lastStatus: .working, goesOn: true),
+                agentUUID: second, cwd: task.cwd
+            )
+            task.columns.last?.onAgentAttention = { _ in }
             let now = Date().timeIntervalSince1970
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(harness.restoredAgentLaunches, [], "the week's usage isn't read yet")
@@ -762,14 +768,14 @@ final class AgentWakeFlowTests: XCTestCase {
                 task[keyPath: gone] = false
             }
             shell.checkAgentWakes(now: now)
-            XCTAssertEqual(harness.restoredAgentLaunches.count, 1)
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 2, "both its Claudes")
             XCTAssertTrue(harness.restoredAgentLaunches.first?.contains("--resume 's1'") == true, harness.restoredAgentLaunches.joined())
-            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
-            XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [try XCTUnwrap(column.agentUUID)])
-            XCTAssertEqual(shell.pendingLeadNotices.map(\.forSessionID), ["s1"], "for the conversation it resumed")
-            XCTAssertEqual(task.wokeAt, [now])
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), Array(repeating: "[Nirux Mission] " + RelaunchResume.continueText, count: 2))
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [try XCTUnwrap(column.agentUUID), second])
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.forSessionID), ["s1", "s2"], "for the conversation each resumed")
+            XCTAssertEqual(task.wokeAt, [now, now])
             shell.checkAgentWakes(now: now)
-            XCTAssertEqual(shell.pendingLeadNotices.count, 1, "once")
+            XCTAssertEqual(shell.pendingLeadNotices.count, 2, "once")
         }
     }
 
@@ -832,6 +838,8 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.cancelWakeTitle))
             task.wake = AgentWake(at: now + 3_600, reason: "renewal")
             XCTAssertTrue(try menu().contains(NiruxShellView.cancelWakeTitle))
+            XCTAssertEqual(harness.paletteCommands().first { $0.title == NiruxShellView.wakeNowTitle }?.subtitle, "Let “Health” go on now",
+                           "it lets the held turn go first")
             XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today", "before its next wake")
             task.wake = nil
 
@@ -851,7 +859,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
             shell.cloudMoves[task.id] = .init(direction: .returning, step: "Fetching")
             shell.wakeNow(task)
-            XCTAssertNotNil(shell.cutColumn(of: task), "Nirux Cloud holds it")
+            XCTAssertFalse(shell.cutColumns(of: task).isEmpty, "Nirux Cloud holds it")
             shell.cloudMoves[task.id] = nil
             column.layoutWithHeader(width: 600, height: 400)
             let notice = ShellExitedOverlay.Content.notResumed(processName: "claude", summary: "claude session · last seen working", goesOn: true)
@@ -860,7 +868,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: Date().timeIntervalSince1970)
             shell.wakeNow(task)
             XCTAssertTrue(column.isAwaitingResume)
-            XCTAssertNil(shell.cutColumn(of: task))
+            XCTAssertTrue(shell.cutColumns(of: task).isEmpty)
             XCTAssertEqual(column.deferredAgentOverlay?.content, .notResumed(processName: "claude", summary: "claude session · last seen working"))
             XCTAssertEqual(harness.restoredAgentLaunches, [])
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)

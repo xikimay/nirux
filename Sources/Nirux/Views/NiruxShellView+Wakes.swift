@@ -95,39 +95,45 @@ extension NiruxShellView {
         return step
     }
 
-    /// Its cut turn goes on as a wake goes: its conversation resumed, told
+    /// Its cut turns go on as a wake goes: each conversation resumed, told
     /// once (`RelaunchResume.continueText`), counted in its day; held as a
-    /// wake is, until the user's press (`byUser`). False when nothing went:
-    /// held, or another terminal runs its conversation, where it rests as a
-    /// task's does.
+    /// wake is, until the user's press (`byUser`). One that can't resume
+    /// (another terminal runs its conversation) rests as a task's does.
+    /// False when none went.
     @discardableResult
     func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
-        guard let column = cutColumn(of: task), let agentUUID = column.agentUUID, let launch = column.deferredAgent?.launch,
-              byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id), !cloudHolds(task)
+        let cut = cutColumns(of: task)
+        guard !cut.isEmpty, byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id), !cloudHolds(task)
         else { return false }
         let liveSessions = Self.liveSessionIDs(in: workspaces)
-        guard launch.openingElsewhere(liveSessions) == launch else {
-            column.letDeferredAgentRest()
-            updateSidebar()
-            return false
+        var went = false
+        for column in cut {
+            guard let agentUUID = column.agentUUID, let launch = column.deferredAgent?.launch,
+                  launch.openingElsewhere(liveSessions) == launch, resumeDeferredAgent(column, in: task, liveSessions: liveSessions)
+            else {
+                column.letDeferredAgentRest()
+                continue
+            }
+            var notice = LeadNotice(
+                workspaceID: task.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
+            )
+            notice.forSessionID = launch.sessionID
+            pendingLeadNotices.append(notice)
+            task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
+                .counted(in: task.wokeAt, at: now, timeZone: .current)
+            went = true
         }
-        guard resumeDeferredAgent(column, in: task, liveSessions: liveSessions) else { return false }
-        var notice = LeadNotice(
-            workspaceID: task.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
-        )
-        notice.forSessionID = launch.sessionID
-        task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
-            .counted(in: task.wokeAt, at: now, timeZone: .current)
-        pendingLeadNotices.append(notice)
-        typeLeadNotices()
-        saveState()
+        if went {
+            typeLeadNotices()
+            saveState()
+        }
         updateSidebar()
-        return true
+        return went
     }
 
     /// The hold on a turn the quit cut, while one holds it.
     func heldGoOn(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        cutColumn(of: task).flatMap { _ in wakeHold(of: task, now: now) }
+        cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
     /// Why `task`'s wake would wait for the user at `now`.
@@ -295,12 +301,12 @@ extension NiruxShellView {
                 self.wakeNow(task)
             }
         }
-        guard let wake = task.wake else {
-            return heldGoOn(of: task, now: Date().timeIntervalSince1970) == nil ? [] : [wakeNow("Let “\(task.title)” go on now")]
-        }
+        // A held cut turn goes first (`wakeNow`).
+        let letGo = heldGoOn(of: task, now: Date().timeIntervalSince1970).map { _ in wakeNow("Let “\(task.title)” go on now") }
+        guard let wake = task.wake else { return letGo.map { [$0] } ?? [] }
         let noted = AgentWake.stamp(wake.at, timeZone: .current)
         return [
-            wakeNow("Wake “\(task.title)” now, not on \(noted)"),
+            letGo ?? wakeNow("Wake “\(task.title)” now, not on \(noted)"),
             Self.agentPaletteAction(
                 icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)"
             ) { [weak self, weak task] in
