@@ -240,15 +240,20 @@ final class GitRepositoryWatcher {
     private var subscriptions: [SharedStreamPool.Subscription] = []
     private var isStopped = false
 
-    /// Rescans, dropped events and a moved/unmounted root all mean "assume
-    /// anything changed".
+    /// Rescans, dropped events and a volume mounted or unmounted below all
+    /// mean "assume anything changed".
     private nonisolated static let rescanFlags = FSEventStreamEventFlags(
         kFSEventStreamEventFlagMustScanSubDirs
             | kFSEventStreamEventFlagUserDropped
             | kFSEventStreamEventFlagKernelDropped
-            | kFSEventStreamEventFlagRootChanged
             | kFSEventStreamEventFlagMount
             | kFSEventStreamEventFlagUnmount
+    )
+
+    /// At the checkout's own path: it was renamed, moved or deleted, and
+    /// its branch is to read again as after a change to git's files.
+    private nonisolated static let movedOrRemovedFlags = FSEventStreamEventFlags(
+        kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved
     )
 
     init?(
@@ -306,6 +311,7 @@ final class GitRepositoryWatcher {
     ) -> GitRepositoryChange? {
         if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagHistoryDone) != 0 { return nil }
         if flags & rescanFlags != 0 { return .metadata }
+        if flags & movedOrRemovedFlags != 0, path == layout.worktreeRoot { return .metadata }
         return layout.classify(path, branch: branch)
     }
 
@@ -424,11 +430,15 @@ private final class SharedStreamPool {
             release: releaseWatcher,
             copyDescription: nil
         )
+        // Not kFSEventStreamCreateFlagWatchRoot: it keeps a descriptor on
+        // every folder above each watched path, per stream, and every
+        // process Nirux starts then pays for them all (the kernel closes
+        // each one in the child). A folder above that moves sends nothing:
+        // the sidebar's fallback poll sees it, Branch Review its next read.
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagUseCFTypes
                 | kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer
-                | kFSEventStreamCreateFlagWatchRoot
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,
