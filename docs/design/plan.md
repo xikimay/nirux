@@ -38,8 +38,8 @@ sidebar that exists today.
   connectors and proposes lines, grouped by feature, each with its source and
   why. The user adds, starts or drops each in one click, or tells the Lead.
   Nirux adds no integration.
-- **Rules for the Lead go in its tools' descriptions**: its instructions sit at
-  2,030 of 2,048 characters.
+- **Rules for the Lead go in its tools' descriptions**: its instructions keep
+  its goal and the reasons, under Claude Code's cut at 2,048 characters.
 
 ## The model
 

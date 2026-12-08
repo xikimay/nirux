@@ -65,7 +65,7 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertTrue(lead.contains("Merge only via queue_merge, with cadence train"))
         XCTAssertTrue(lead.contains("never tell a task to merge the base branch unless its pull request conflicts, the queue left it "
             + "out of a red train, or it builds on what just landed"))
-        XCTAssertTrue(lead.contains("Use standard when train is refused"))
+        XCTAssertTrue(lead.contains("Use standard where the repository can't take a train"))
         XCTAssertTrue(NiruxMCPServer.taskInstructions.contains("When Nirux's merge queue lands your pull request, merge the base "
             + "branch into yours only when it conflicts, the queue left it out of a red train, or you build on what just landed"))
         XCTAssertFalse(LeadTools.afterDescription.contains("merge origin/main"), "tell's after example builds on what landed instead")
@@ -82,8 +82,11 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertTrue(leads.contains("history_search reads"), "history_search stays")
         XCTAssertTrue(leads.contains("propose_rule"), "it knows when to propose a rule")
         XCTAssertTrue(leads.contains("record_review"), "it records its reviews for the daily pass")
+        let queueMerge = try XCTUnwrap(LeadTools.definitions.first { $0["name"] as? String == LeadTools.queueMerge })
+        let queueFields = try XCTUnwrap((queueMerge["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        let cadences = try XCTUnwrap(queueFields["cadence"]?["description"] as? String)
         for cadence in MergeQueue.Cadence.allCases {
-            XCTAssertTrue(leads.contains(cadence.toolArgument), "the Lead can discover the \(cadence.title) cadence")
+            XCTAssertTrue(cadences.contains(cadence.toolArgument), "queue_merge says what the \(cadence.title) cadence does")
         }
         XCTAssertLessThanOrEqual(leads.count, 2048, "Claude Code cuts server instructions at 2,048 characters")
         let others = try XCTUnwrap(result(try send(initialize))?["instructions"] as? String)

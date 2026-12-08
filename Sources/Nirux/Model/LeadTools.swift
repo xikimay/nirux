@@ -166,7 +166,7 @@ enum LeadTools {
                 description: """
                     Start a task in a new worktree of this space, from origin's base branch, fetched: Nirux writes \
                     the description into its handover, launches the chosen agent and links the task to you (its \
-                    questions and result are typed into your prompt). One repository per task. Work that needs no \
+                    questions and result come back as [Nirux Mission] messages). One repository per task. Work that needs no \
                     repository (research, writing, a one-off script) starts in a new folder of its own instead, \
                     with no git, branch or pull request: repo "\(noRepository)", or any task in a space without a \
                     repository. Never "\(noRepository)" for work that reads or changes a repository of this space: \
@@ -269,7 +269,16 @@ enum LeadTools {
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,
                 properties: [
-                    "cadence": ["type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard"],
+                    "cadence": [
+                        "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
+                        "description": """
+                            train, unless it is refused: the batch lands with one CI run and one merge (it needs the merge method \
+                            merge, no red check and no auto-merge: a red pull request stays out, it is no reason to change cadence). standard, the default: one pull request at a time, each updated \
+                            and checked on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge \
+                            run (it needs a post-merge workflow). express_disjoint: at least two green pull requests with no file \
+                            in common, merged without updating.
+                            """
+                    ],
                     "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
                     "replace": ["type": "boolean", "default": false, "description": "Replace the idle Board selection only when the user asks. Requires Lead auto-start."],
                     "repo": queueRepoArgument
@@ -280,7 +289,8 @@ enum LeadTools {
                 setTaskContext, title: "Set a task's next step and blocker",
                 description: """
                     Keep a task's next step and blocker current, any task of this space: the user reads them on \
-                    its row in the sidebar. Pass only what changed; an empty string clears one. A field the user \
+                    its row in the sidebar. Update them once its question is answered, by you or the user, when it completes \
+                    and when a blocker arises or clears. Pass only what changed; an empty string clears one. A field the user \
                     wrote by hand stays theirs: Nirux says so, and leaves it.
                     """,
                 properties: [

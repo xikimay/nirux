@@ -193,7 +193,7 @@ Lead", in the slot of today's "1 message waiting" line.
 - "waits for “Fix login” (#657) to merge, then starts from origin/main";
 - "1 message held until #651 merges".
 
-**Lead's instructions:** untouched (2,030/2,048). The guidance goes in the
+**Lead's instructions:** untouched. The guidance goes in the
 `after` descriptions and the new tool's schema.
 
 ## 6. Pull requests
