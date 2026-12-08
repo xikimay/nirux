@@ -778,6 +778,44 @@ final class KeepAwakeShellTests: XCTestCase {
         }
     }
 
+    /// A reading begun before the table on screen was read may hold an
+    /// older table: it is replaced, though it began after that reading did.
+    func testAReadingBegunBeforeTheShownTableWasReadIsReplaced() throws {
+        try withShell { shell in
+            var begunLater: ProcessSnapshot?
+            let shown = ProcessSnapshot { buffer, size in
+                guard buffer != nil else {
+                    size = MemoryLayout<kinfo_proc>.stride
+                    return 0
+                }
+                // Another reading begins and ends while this one reads.
+                begunLater = ProcessSnapshot()
+                size = 0
+                return 0
+            }
+            shell.noteShown(shown)
+            let landing = try XCTUnwrap(begunLater)
+            XCTAssertFalse(shell.newest(landing) === landing)
+        }
+    }
+
+    /// A refresh asked after a reading began, before its table was read,
+    /// may come from a change that table misses: it is replaced.
+    func testAReadingBegunBeforeARefreshWasAskedIsReplaced() throws {
+        try withShell { shell in
+            let reading = ProcessSnapshot { buffer, size in
+                guard buffer != nil else {
+                    size = MemoryLayout<kinfo_proc>.stride
+                    return 0
+                }
+                shell.metadataRequestedAt = ProcessInfo.processInfo.systemUptime
+                size = 0
+                return 0
+            }
+            XCTAssertFalse(shell.newest(reading) === reading)
+        }
+    }
+
     /// Takes its first reading, then holds it back until released.
     private final class HeldReading: Sendable {
         private let taken = OSAllocatedUnfairLock(initialState: false)
