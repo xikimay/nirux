@@ -143,3 +143,116 @@ struct UsageLedgerTests {
         #expect(TokenCounts(input: 2, output: 1, cacheWrite: 4, cacheRead: 40, hourCacheWrite: 2).weighted(model: "claude-fable-5-2") == 29)
     }
 }
+
+
+extension UsageLedgerTests {
+    private static func rollout(_ id: String, at path: String, responses: Int = 1) throws {
+        var lines = [UsageFixture.json(["type": "session_meta", "payload": ["id": id, "cwd": "/Users/dev/app"]])]
+        for index in 0..<responses {
+            let usage = ["input_tokens": 20_000 + index, "cached_input_tokens": 15_000, "output_tokens": 200]
+            lines.append(UsageFixture.codexTokenCount(time: "2026-12-06T10:00:00.000Z", last: usage, total: usage))
+        }
+        try UsageFixture.write(lines, to: path)
+    }
+
+    /// A resumed Codex thread goes on writing in its first day's folder.
+    @Test func aRolloutWrittenSinceIsReadInAnOldDaysFolder() throws {
+        let home = UsageFixture.temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let sources = UsageSources(home: home)
+        let day = sources.codexSessions + "/2025/11/25"
+        try Self.rollout("resumed", at: day + "/rollout-2025-11-25-resumed.jsonl")
+        let longAgo = Date(timeIntervalSinceNow: -40 * 86_400)
+        for folder in [day, sources.codexSessions + "/2025/11", sources.codexSessions + "/2025"] {
+            try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: folder)
+        }
+        var ledger = UsageLedger(sources: sources)
+        let caughtUp = ledger.refresh(since: Date().timeIntervalSince1970 - 3_600)
+        #expect(caughtUp)
+        #expect(ledger.sessions.map(\.key) == [UsageSessionKey(.codex, "resumed")])
+    }
+
+    /// The rollouts read are the ones FileManager.subpaths finds.
+    @Test func theRolloutsReadAreTheOnesSubpathsFinds() throws {
+        let home = UsageFixture.temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let sources = UsageSources(home: home)
+        let elsewhere = home + "/elsewhere"
+        let written = [
+            sources.codexSessions + "/2026/12/06/rollout-plain.jsonl": "plain",
+            sources.codexSessions + "/archive/2025/01/02/rollout-deep.jsonl": "deep",
+            sources.codexSessions + "/2026/12/06/session-misnamed.jsonl": "misnamed",
+            elsewhere + "/folder/rollout-in-linked-folder.jsonl": "in-linked-folder",
+            elsewhere + "/rollout-linked-file.jsonl": "linked-file",
+        ]
+        for (path, id) in written { try Self.rollout(id, at: path) }
+        try FileManager.default.createSymbolicLink(atPath: sources.codexSessions + "/linked", withDestinationPath: elsewhere + "/folder")
+        try FileManager.default.createSymbolicLink(
+            atPath: sources.codexSessions + "/2026/12/06/rollout-link.jsonl", withDestinationPath: elsewhere + "/rollout-linked-file.jsonl"
+        )
+        let found = (FileManager.default.subpaths(atPath: sources.codexSessions) ?? [])
+            .filter { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
+            .map { sources.codexSessions + "/" + $0 }
+            .filter { FileStatus($0)?.isFile == true }
+        var ledger = UsageLedger(sources: sources)
+        let caughtUp = ledger.refresh(since: 0)
+        #expect(caughtUp)
+        #expect(Set(ledger.sessions.map(\.key.id)) == Set(found.compactMap { path in
+            written.first { (try? FileManager.default.destinationOfSymbolicLink(atPath: $0.key)) == nil && URL(fileURLWithPath: $0.key).resolvingSymlinksInPath().path == URL(fileURLWithPath: path).resolvingSymlinksInPath().path }?.value
+        }))
+        #expect(Set(ledger.sessions.map(\.key.id)) == ["plain", "deep"])
+    }
+
+    /// A project's or a conversation's folder may be a link, as
+    /// contentsOfDirectory followed them.
+    @Test func linkedProjectAndConversationFoldersAreRead() throws {
+        let home = UsageFixture.temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let sources = UsageSources(home: home)
+        let elsewhere = home + "/elsewhere"
+        try UsageFixture.write([
+            UsageFixture.claudeUser(cwd: "/Users/dev/app"),
+            UsageFixture.claudeResponse(id: "m1", time: "2026-12-06T10:00:00.000Z", cacheWrite: 40_000)
+        ], to: elsewhere + "/project/linked-claude.jsonl")
+        let waiting = elsewhere + "/project/waiting.jsonl"
+        try UsageFixture.write([UsageFixture.claudeResponse(id: "w1", time: "2026-11-01T10:00:00.000Z", cacheRead: 9_000)], to: waiting)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30 * 86_400)], ofItemAtPath: waiting)
+        try UsageFixture.write([
+            UsageFixture.claudeResponse(id: "ws1", time: "2026-12-06T10:02:00.000Z", cacheRead: 3_000, sidechain: true)
+        ], to: elsewhere + "/waiting-folder/subagents/agent-b.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: elsewhere + "/project/waiting", withDestinationPath: elsewhere + "/waiting-folder")
+        try FileManager.default.createDirectory(atPath: sources.claudeProjects, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: sources.claudeProjects + "/-Users-dev-app", withDestinationPath: elsewhere + "/project")
+        try UsageFixture.write(
+            [UsageFixture.agyResponse(time: "2026-12-06T12:00:00Z", input: 30_000, cacheRead: 50_000, output: 300)],
+            to: elsewhere + "/conversation/.system_generated/logs/transcript_full.jsonl"
+        )
+        try FileManager.default.createDirectory(atPath: sources.agyBrain, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: sources.agyBrain + "/agy-linked", withDestinationPath: elsewhere + "/conversation")
+        var ledger = UsageLedger(sources: sources)
+        let caughtUp = ledger.refresh(since: Date().timeIntervalSince1970 - 86_400)
+        #expect(caughtUp)
+        #expect(Set(ledger.sessions.map(\.key)) == [
+            UsageSessionKey(.claude, "linked-claude"), UsageSessionKey(.claude, "waiting"), UsageSessionKey(.agy, "agy-linked")
+        ])
+    }
+
+    /// Each call of a catch-up lists the transcripts again: one deleted
+    /// meanwhile is gone when it ends, one written meanwhile is read.
+    @Test func aCatchUpListsTheTranscriptsAtEachCall() throws {
+        let home = UsageFixture.temporaryFolder()
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let sources = UsageSources(home: home)
+        let deleted = sources.codexSessions + "/2026/12/06/rollout-deleted.jsonl"
+        try Self.rollout("deleted", at: deleted, responses: 8)
+        var ledger = UsageLedger(sources: sources)
+        let caughtUp = ledger.refresh(since: 0, budget: 400)
+        #expect(!caughtUp)
+        try FileManager.default.removeItem(atPath: deleted)
+        try Self.rollout("late", at: sources.codexSessions + "/2026/12/06/rollout-late.jsonl", responses: 8)
+        var calls = 1
+        while !ledger.refresh(since: 0, budget: 400) { calls += 1 }
+        #expect(calls > 1)
+        #expect(ledger.sessions.map(\.key.id) == ["late"])
+    }
+}

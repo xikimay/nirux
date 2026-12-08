@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// `history_search`, the tool Nirux gives the Claude agents it launches
 /// (see `NiruxMCPServer`): the messages of the project's past conversations
@@ -131,10 +132,10 @@ enum HistorySearch {
             var lineNumber = 0
             let reading = TranscriptSearch.readLines(transcriptAt: transcript.path, budget: &budget, maxBytes: maxBytes) { bytes in
                 lineNumber += 1
+                guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
                 if titles.read(bytes) { return }
-                guard !TranscriptSearch.isToolResult(bytes) else { return }
-                Folding.fold(bytes, into: &folded)
-                guard patterns.allSatisfy({ Folding.contains(folded, $0) }),
+                guard mayHold(bytes, patterns, folded: &folded),
+                      !TranscriptSearch.isToolResult(bytes),
                       let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object),
                       query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true,
                       query.terms.allSatisfy({ firstMatch(of: $0, in: message.text) != nil })
@@ -330,6 +331,19 @@ extension HistorySearch {
 // MARK: - Folding
 
 extension HistorySearch {
+    /// Whether `bytes` may hold each pattern (a folded term): a line of ASCII
+    /// as it is, any other folded first, into `folded`. An empty pattern, a
+    /// term that folds away, holds nothing back.
+    static func mayHold(_ bytes: UnsafeRawBufferPointer, _ patterns: [[UInt8]], folded: inout [UInt8]) -> Bool {
+        if Folding.isPureASCII(bytes) {
+            return patterns.allSatisfy { $0.isEmpty || TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
+        }
+        Folding.fold(bytes, into: &folded)
+        return patterns.allSatisfy { Folding.contains(folded, $0) }
+    }
+}
+
+extension HistorySearch {
     /// Case and accents folded byte by byte over UTF-8, so that a line's
     /// raw JSON can be checked for a term before it is parsed. Each
     /// character of the Basic Multilingual Plane folds alone: decomposed
@@ -339,9 +353,41 @@ extension HistorySearch {
     /// (`firstMatch`), so no match is lost, except between characters
     /// beyond the plane; a line kept for nothing only costs a parse.
     enum Folding {
-        /// Indexed by scalar value; nil: unchanged.
-        private static let table: [[UInt8]?] = (0..<UInt32(0x10000)).map { value in
-            Unicode.Scalar(value).flatMap(fold)
+        /// Lazily built 256-scalar pages of the BMP so cold ASCII searches build 0 pages.
+        private static let pageCache = OSAllocatedUnfairLock(initialState: [Int: [[UInt8]?]]())
+
+        private static func foldedBMP(_ value: UInt32) -> [UInt8]? {
+            let pageIndex = Int(value >> 8)
+            let slot = Int(value & 0xFF)
+            if let page = pageCache.withLock({ $0[pageIndex] }) {
+                return page[slot]
+            }
+            let base = UInt32(pageIndex << 8)
+            let built: [[UInt8]?] = (0..<UInt32(256)).map { offset in
+                Unicode.Scalar(base + offset).flatMap(fold)
+            }
+            pageCache.withLock { $0[pageIndex] = built }
+            return built[slot]
+        }
+
+        static func isPureASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
+            guard let rawBase = bytes.baseAddress else { return true }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            let count = bytes.count
+            var i = 0
+            let hiBit = SIMD16<UInt8>(repeating: 0x80)
+            let zero = SIMD16<UInt8>(repeating: 0)
+            while i + 16 <= count {
+                var chunk = SIMD16<UInt8>()
+                withUnsafeMutableBytes(of: &chunk) { _ = memcpy($0.baseAddress!, base + i, 16) }
+                if any((chunk & hiBit) .!= zero) { return false }
+                i += 16
+            }
+            while i < count {
+                if base[i] >= 0x80 { return false }
+                i += 1
+            }
+            return true
         }
 
         private static func fold(_ scalar: Unicode.Scalar) -> [UInt8]? {
@@ -396,7 +442,7 @@ extension HistorySearch {
                     index += 1
                     continue
                 }
-                if let folded = table[Int(value)] {
+                if let folded = foldedBMP(value) {
                     out.append(contentsOf: folded)
                 } else {
                     out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<index + length]))

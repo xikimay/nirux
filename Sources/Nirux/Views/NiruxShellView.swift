@@ -433,8 +433,15 @@ final class NiruxShellView: NSView {
     var needsDisplayResync = false
     /// The app-wide display observers are added once, whatever the windows.
     private var observesDisplays = false
+    private weak var observedWindow: NSWindow?
+    private var windowObservers: [NSObjectProtocol] = []
+    var lastVisibleStripSize: NSSize = .zero
 
-    override init(frame: NSRect) {
+    override convenience init(frame: NSRect) {
+        self.init(frame: frame, willRestoreState: false)
+    }
+
+    init(frame: NSRect, willRestoreState: Bool) {
         // How Nirux looks, from one read of the settings.
         let settings = Persistence.load()?.settings
         animatesInterface = settings?.animatesInterface ?? true
@@ -468,15 +475,9 @@ final class NiruxShellView: NSView {
         addSubview(statusBar)
         statusBar.onContentChange = { [weak self] in self?.relayout(animated: false) }
 
-        let workspace = WorkspaceState(
-            title: NewTask.folderTitle(NSHomeDirectory(), home: NSHomeDirectory()),
-            cwd: NSHomeDirectory(),
-            profileID: activeProfileID,
-            missionHandoffsEnabled: Self.currentMissionHandoffsEnabled()
-        )
-        wireWorkspace(workspace)
-        workspaces.append(workspace)
-        verticalStrip.addSubview(workspace.containerView)
+        if !willRestoreState {
+            installInitialHomeWorkspace()
+        }
         sidebar.onOpenTaskThread = { [weak self] id, card in
             guard let self else { return }
             let space = activeProfileID
@@ -628,10 +629,25 @@ final class NiruxShellView: NSView {
             guard self.activeWSIndex == wsIndex else { return }
             self.goToColumn(colIndex)
         }
-        updateSidebar()
-        relayoutForNewSize()
+        if !willRestoreState {
+            updateSidebar()
+            relayoutForNewSize()
+        }
 
         startHeartbeat()
+    }
+
+    func installInitialHomeWorkspace() {
+        let home = NSHomeDirectory()
+        let workspace = WorkspaceState(
+            title: NewTask.folderTitle(home, home: home),
+            cwd: home,
+            profileID: activeProfileID,
+            missionHandoffsEnabled: Self.currentMissionHandoffsEnabled()
+        )
+        wireWorkspace(workspace)
+        workspaceStore.appendWorkspace(workspace, activate: true)
+        verticalStrip.addSubview(workspace.containerView)
     }
 
     @available(*, unavailable)
@@ -916,40 +932,47 @@ final class NiruxShellView: NSView {
         relayout(animated: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.scheduleMetadataRefresh() }
 
-        if let window {
-            NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.relayout(animated: false)
-                    self?.scheduleTerminalStabilizationAfterFullscreen()
-                }
-            }
-            NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.relayout(animated: false)
-                    self?.scheduleTerminalStabilizationAfterFullscreen()
-                }
-            }
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.syncTerminalOcclusion()
-                    // Covered or minimized: no light moves unseen.
-                    self?.applyAgentLights()
-                    // Uncovered: a stale review reads its branch again.
-                    self?.refreshStaleBranchReviewsOnScreen()
-                    // Shown, so on a display that is on: told again after a
-                    // wake, when the woken display may not have been usable.
-                    if self?.window?.occlusionState.contains(.visible) == true, self?.needsDisplayResync == true {
-                        self?.sendDisplayToTerminals()
+        if window !== observedWindow {
+            for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
+            windowObservers.removeAll()
+            observedWindow = window
+            if let window {
+                windowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.relayout(animated: false)
+                        self?.scheduleTerminalStabilizationAfterFullscreen()
                     }
-                }
+                })
+                windowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.relayout(animated: false)
+                        self?.scheduleTerminalStabilizationAfterFullscreen()
+                    }
+                })
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.syncTerminalOcclusion()
+                        // Covered or minimized: no light moves unseen.
+                        self?.applyAgentLights()
+                        // Uncovered: a stale review reads its branch again.
+                        self?.refreshStaleBranchReviewsOnScreen()
+                        // Shown, so on a display that is on: told again after a
+                        // wake, when the woken display may not have been usable.
+                        if self?.window?.occlusionState.contains(.visible) == true, self?.needsDisplayResync == true {
+                            self?.sendDisplayToTerminals()
+                        }
+                    }
+                })
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.sendDisplayToTerminals() }
+                })
             }
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeScreenNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sendDisplayToTerminals() }
-            }
+        }
+        if window != nil {
             if !observesDisplays {
                 observesDisplays = true
                 let displayChanges = [

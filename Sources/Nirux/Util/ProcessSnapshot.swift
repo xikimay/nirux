@@ -123,16 +123,22 @@ final class ProcessSnapshot {
         instanceMap[entry.pid] = ProcessInstance(pid: entry.pid, startedAt: entry.startedAt)
     }
 
-    /// The first `maxArgs` arguments of `pid`, read once per snapshot.
-    func resolvedArguments(of pid: pid_t, maxArgs: Int) -> [String] {
+    /// The first `maxArgs` arguments of `pid`, read (`read`: from the
+    /// kernel) once per snapshot. A read that gave none failed, since a
+    /// process has its own name: the next ask reads again.
+    func resolvedArguments(
+        of pid: pid_t,
+        maxArgs: Int,
+        read: (pid_t, Int) -> [String] = ProcessSnapshot.arguments(of:maxArgs:)
+    ) -> [String] {
         if let capturedArguments {
             return capturedArguments[pid] ?? []
         }
         if let hit = cachedArguments.withLock({ $0[pid] }), hit.maxArgs >= maxArgs {
             return hit.args.count > maxArgs ? Array(hit.args.prefix(maxArgs)) : hit.args
         }
-        let fetched = Self.arguments(of: pid, maxArgs: maxArgs)
-        cachedArguments.withLock { $0[pid] = (maxArgs, fetched) }
+        let fetched = read(pid, maxArgs)
+        if !fetched.isEmpty { cachedArguments.withLock { $0[pid] = (maxArgs, fetched) } }
         return fetched
     }
 

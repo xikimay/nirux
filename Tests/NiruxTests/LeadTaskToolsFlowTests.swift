@@ -16,7 +16,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         let agentUUID = UUID().uuidString
         workspace.addColumn(command: command, agentUUID: agentUUID, cwd: workspace.cwd)
         let pty = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
-        harness.waitUntil("its claude") { pty.runningAgent(snapshot: ProcessSnapshot()) == .claude }
+        harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
         let hook: @MainActor (AgentHookEvent.Name) -> Void = { name in
             _ = pty.applyAgentHook(AgentHookEvent(
                 kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID,
@@ -140,7 +140,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
             peek.addColumn(command: "sleep 60", cwd: harness.worktree)
             let sleeper = try XCTUnwrap(peek.columns.last?.pty)
-            harness.waitUntil("the program") { sleeper.foregroundProcess(snapshot: ProcessSnapshot())?.name == "sleep" }
+            harness.waitUntil("the program") { sleeper.foregroundProcess(snapshot: harness.shownReading())?.name == "sleep" }
             try refusal("Peek", "runs sleep in a terminal")
 
             let agent = AgentStandIn()
@@ -148,7 +148,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let agentUUID = UUID().uuidString
             sub.addColumn(command: agent.command(), agentUUID: agentUUID, cwd: subFolder)
             let pty = try XCTUnwrap(sub.columns.first { $0.agentUUID == agentUUID }?.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit] {
                 _ = pty.applyAgentHook(AgentHookEvent(
@@ -300,7 +300,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             defer { standIn.remove() }
             task.addColumn(command: standIn.command(named: "codex"), cwd: folder)
             let pty = try XCTUnwrap(task.columns.last?.pty)
-            harness.waitUntil("Codex in the foreground") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .codex }
+            harness.waitUntil("Codex in the foreground") { pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .codex }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             let report = { (state: AgentProgramStatus.State, kind: String?) in
                 pty.noteCodexStatus(.init(state: state, kind: kind, message: nil, agent: .codex), from: process)
@@ -652,7 +652,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let busyFolder = try XCTUnwrap(busy.taskFolder)
             let shellPID = try XCTUnwrap(busy.columns.first?.pty?.shellPID)
             busy.columns.first?.pty?.sendRaw("nohup sleep 60 >/dev/null 2>&1 &\r")
-            harness.waitUntil("the job") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" } }
+            harness.waitUntil("the job") { harness.shownReading().tree(of: shellPID).contains { $0.name == "sleep" } }
             let job = try XCTUnwrap(ProcessSnapshot().tree(of: shellPID).first { $0.name == "sleep" }).process
             defer { kill(job.pid, SIGKILL) }
             let waited = try harness.callLeadTool(LeadTools.closeTask, ["task": "Keep it busy"], lead: lead)
@@ -940,7 +940,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         task.addColumn(command: agent.command(holdable: holdable), agentUUID: agentUUID, cwd: harness.worktree)
         let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
         let pty = try XCTUnwrap(column.pty)
-        harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         let hook: @MainActor (AgentHookEvent.Name) -> Void = { name in
             _ = pty.applyAgentHook(AgentHookEvent(
@@ -1072,7 +1072,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let movedAgentUUID = UUID().uuidString
             moved.workspace.addColumn(command: movedAgent.command(), agentUUID: movedAgentUUID, cwd: harness.worktree)
             let movedPty = try XCTUnwrap(moved.workspace.columns.first { $0.agentUUID == movedAgentUUID }?.pty)
-            harness.waitUntil("its claude") { movedPty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { movedPty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let toMoved = try tell("Moved", review)
             XCTAssertTrue(toMoved.text.hasSuffix("still go to the user."), toMoved.text)
             XCTAssertTrue(MissionStore.shared.missions.contains { $0.oneWay == true && $0.childAgentUUID == movedAgentUUID })
@@ -1394,7 +1394,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
             // Back in its conversation, at its prompt: the tell goes in.
             let pty = try XCTUnwrap(paused.column.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             let started = AgentHookEvent(
                 kind: .claude, name: .sessionStart, agentUUID: paused.column.agentUUID, sessionID: session, emitterProcess: claude,
@@ -1409,7 +1409,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: claude.startedAt)], ofItemAtPath: record.path)
             harness.waitUntil("the tell in its prompt") {
                 shell.missionWaits.checkedAt = nil
-                shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+                shell.checkMissionWaits(snapshot: harness.shownReading(), now: Date().timeIntervalSince1970)
                 return standIn.input.contains("Go on.")
             }
 
@@ -1579,7 +1579,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let elsewhereUUID = UUID().uuidString
             lead.workspace.addColumn(command: elsewhere.command(arguments: ["--resume", held]), agentUUID: elsewhereUUID, cwd: harness.repo)
             let elsewherePty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == elsewhereUUID }?.pty)
-            harness.waitUntil("the other claude") { elsewherePty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the other claude") { elsewherePty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let twice = try restingTask("Twice", .claude(resume: .session(held), mode: .default), lead: lead, harness: harness)
             let toTwice = try tell("Twice")
             XCTAssertTrue(toTwice.hasPrefix(rests("Twice", "Claude Code", "another terminal runs its conversation")), toTwice)
@@ -1614,8 +1614,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try "".write(toFile: transcript, atomically: true, encoding: .utf8)
             task.column.followClaudeTranscript(at: transcript, sessionID: "task", process: task.claude)
             let interrupt = { try harness.callLeadTool(LeadTools.interruptTask, ["task": "Builder"], lead: lead) }
+            func assertInterrupt(says part: String, line: UInt = #line) throws {
+                let answer = try interrupt().text
+                XCTAssertTrue(answer.contains(part), answer, line: line)
+            }
 
-            XCTAssertTrue(try interrupt().text.contains("isn't working"))
+            try assertInterrupt(says: "isn't working")
             // A turn over, a background subagent at work: no turn of its own.
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
@@ -1625,9 +1629,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 kind: .claude, name: .preToolUse, agentUUID: task.column.agentUUID, sessionID: "task", emitterProcess: task.claude,
                 agentID: "subagent", timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            XCTAssertTrue(try interrupt().text.contains("isn't working"))
+            try assertInterrupt(says: "isn't working")
             task.hook(.userPromptSubmit)
-            XCTAssertTrue(try interrupt().text.contains("hasn't called a tool since its prompt"))
+            try assertInterrupt(says: "hasn't called a tool since its prompt")
             task.hook(.preToolUse)
             // A dialog waits on the user; answered at the terminal, its
             // command runs on, and that turn may be stopped.
@@ -1635,7 +1639,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 kind: .claude, name: .permissionRequest, agentUUID: task.column.agentUUID, sessionID: "task",
                 emitterProcess: task.claude, toolName: "Bash", toolKey: "swift test", timestamp: Date().timeIntervalSince1970
             ), isUserFocused: false)
-            XCTAssertTrue(try interrupt().text.contains("waits on a dialog"))
+            try assertInterrupt(says: "waits on a dialog")
             pty.sendRaw("1")
             // A message sent while it works waits for the turn's end.
             XCTAssertFalse(try harness.callLeadTool(LeadTools.tell, ["task": "Builder", "message": "Build the docs instead."], lead: lead).isError)
@@ -1662,7 +1666,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
             task.column.pty?.sendRaw("y")
-            XCTAssertTrue(try interrupt().text.contains("Keys reached"))
+            try assertInterrupt(says: "Keys reached")
             task.hook(.stop)
             // An Esc Claude doesn't confirm, past a tool's result: said so,
             // the turn still runs. Past its reads, the turn waits on the model
@@ -1672,9 +1676,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             task.hook(.userPromptSubmit)
             task.hook(.preToolUse)
             task.hook(.postToolUse)
-            XCTAssertTrue(try interrupt().text.contains("shows no interrupt"))
-            XCTAssertTrue(try interrupt().text.contains("Esc already went into this turn"), "a second Esc would open the rewind")
-            harness.waitUntil("the Esc read as ignored") { pty.agentAwaitsModel(foreground: pty.foregroundProcess(snapshot: ProcessSnapshot())) }
+            try assertInterrupt(says: "shows no interrupt")
+            // A second Esc would open the rewind.
+            try assertInterrupt(says: "Esc already went into this turn")
+            harness.waitUntil("the Esc read as ignored") { pty.agentAwaitsModel(foreground: pty.foregroundProcess(snapshot: harness.shownReading())) }
             // Its transcript ends on the tool's result: past the threshold,
             // list_tasks says the turn went silent, without the row's advice
             // to press Esc, which is the user's.
@@ -1814,7 +1819,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 task.addColumn(command: agent.command(named: "codex", launchPrompt: prompt), agentUUID: agentUUID, cwd: harness.worktree)
                 let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
                 let pty = try XCTUnwrap(column.pty)
-                harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "codex" }
+                harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex" }
                 return (column, try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())), agent)
             }
             @MainActor func report(_ state: AgentProgramStatus.State, in column: ColumnState) {
@@ -1915,7 +1920,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let bareTask = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
             bareTask.addColumn(command: bare.command(named: "codex"), agentUUID: bareUUID, cwd: harness.worktree)
             let barePty = try XCTUnwrap(bareTask.columns.first { $0.agentUUID == bareUUID }?.pty)
-            harness.waitUntil("its codex") { barePty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "codex" }
+            harness.waitUntil("its codex") { barePty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex" }
             let refused = try harness.callLeadTool(LeadTools.tell, ["task": "Bare Codex", "message": "Rebase."], lead: lead)
             XCTAssertTrue(refused.isError && refused.text.contains("started without a prompt"), refused.text)
             // One from the CLI is given up as Nirux takes it, its sender told.
@@ -1958,7 +1963,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 workspace.addColumn(command: agent.command(named: "agy", arguments: ["-i", "Read .agy-handover.md"]), agentUUID: agentUUID, cwd: harness.worktree)
                 let column = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID })
                 let pty = try XCTUnwrap(column.pty)
-                harness.waitUntil("its agy") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "agy" }
+                harness.waitUntil("its agy") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "agy" }
                 // Its alerts aren't what this tests, and reach no notification center.
                 column.onAgentAttention = { _ in }
                 return (column, agent)
@@ -2052,7 +2057,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let resumedTell = try XCTUnwrap(instruction(of: resumedColumn))
             XCTAssertTrue(MissionStore.shared.noteConversation("conv-1", ofInstruction: resumedTell.id))
             let resumedPty = try XCTUnwrap(resumedColumn.pty)
-            harness.waitUntil("its agy, resumed") { resumedPty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "agy" }
+            harness.waitUntil("its agy, resumed") { resumedPty.foregroundProcess(snapshot: harness.shownReading())?.name == "agy" }
             report(.working, in: resumedColumn)
             report(.done, in: resumedColumn)
             harness.waitUntil("typed into the agy that resumed its conversation") { resumedAgent.input.hasSuffix("\u{1B}[201~\n") }
@@ -2090,7 +2095,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                     harness.waitUntil("its shell") { pty.shellPID != nil }
                     pty.sendShellLaunchCommand("(\(command))")
                 }
-                harness.waitUntil("its agy, resumed") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "agy" }
+                harness.waitUntil("its agy, resumed") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "agy" }
                 return (column, agent)
             }
             @MainActor func report(_ state: AgentProgramStatus.State, in column: ColumnState) {

@@ -14,13 +14,25 @@ extension SidebarView {
             return
         }
         defer { taskPreview.refresh() }
+        lastLayoutSize = bounds.size
+        isRebuildAsked = false
         rebuildSkippedDuringDrag = false
         // Before the rows go: what the list hangs by.
         let anchor = scrollAnchor()
         builtRowIDs = Dictionary(lastInfos.map { ($0.index, $0.id) }, uniquingKeysWith: { first, _ in first })
+        // The last build's cards: this one takes back each whose key holds
+        // (`takeBackCard`); it drops those it won't before it builds
+        // (`dropCardsNotTakenBack`), and any left as it ends (`dropUnusedCards`).
+        reusableCards = builtCards
+        builtCards = [:]
         resetRenderState()
         showIconRail()
+        defer {
+            turnCharactersToPointer()
+            scheduleBlink()
+        }
         guard isExpanded else {
+            dropUnusedCards()
             // Kept across rebuilds, put back by the next expanded one.
             onboardingCardView?.removeFromSuperview()
             approvalButtonArming.removeAll()
@@ -33,7 +45,9 @@ extension SidebarView {
         // The space's Lead, then its residents, go above the Tasks header
         // (docs/design/spaces.md).
         let leadInfos = self.leadInfos
-        let residentInfos = self.residentInfos
+        let sleepers = groupedSleepers
+        groupedSleeperIDs = Set(sleepers.map(\.id))
+        let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
         let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
@@ -46,6 +60,7 @@ extension SidebarView {
             let height = expandedContentHeight(
                 hasPicker: activeProfile != nil,
                 pinnedInfos: leadInfos + residentInfos,
+                sleeperCount: sleepers.count,
                 planned: planned,
                 archivedHeight: inactiveInfos.isEmpty ? nil : archived,
                 onboardingHeight: onboardingCardHeight(listWidth: width),
@@ -55,6 +70,14 @@ extension SidebarView {
         }
         listWidth = fitted.width
         let (archivedHeight, contentH) = fitted.measured
+        let plannedInfos = (planned.lead + planned.tasks + planned.plan).compactMap { row in
+            if case .workspace(let info) = row { info } else { nil }
+        }
+        // The lines with a character stand in one pane of glass, the sleepers' last.
+        let inPane = (leadInfos + residentInfos).filter { $0.figure != nil }.map(\.id)
+        let ends = GlassPaneEnds(first: inPane.first, last: sleepers.isEmpty ? inPane.last : nil)
+        dropCardsNotTakenBack(by: leadInfos + residentInfos + plannedInfos + listedInactiveInfos, width: listWidth, pane: ends)
+        let offered = reusableCards.count
         let onboardingCard = preparedOnboardingCard()
 
         let docHeight = max(bounds.height, contentH)
@@ -66,14 +89,28 @@ extension SidebarView {
             yOffset -= SidebarExpandedMetrics.pickerBottomGap
         }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
-        if !leadInfos.isEmpty || !residentInfos.isEmpty {
-            let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset))
+        if !leadInfos.isEmpty || !residentInfos.isEmpty || !sleepers.isEmpty {
+            let viewsBefore = expandedViews.count
+            let lead = buildPlanRows(planned.lead, yOffset: buildWorkspaceGroup(leadInfos, yOffset: yOffset, pane: ends))
             builtLeadLines = zip(planned.lead, lead.frames).compactMap { row, frame in
                 guard case .plan(.leadLine(let line)) = row else { return nil }
                 return (line.id, frame)
             }
-            yOffset = buildWorkspaceGroup(residentInfos, yOffset: lead.bottomY)
-                + SidebarExpandedMetrics.workspaceGap - SidebarExpandedMetrics.leadGap
+            var bottom = buildWorkspaceGroup(residentInfos, yOffset: lead.bottomY, pane: ends) + SidebarExpandedMetrics.workspaceGap
+            var inPaneY = builtRows().filter { inPane.contains($0.id) }.flatMap { [$0.frame.minY, $0.frame.maxY] }
+            if !sleepers.isEmpty {
+                let top = bottom - SidebarExpandedMetrics.workspaceGap
+                bottom = buildSleepers(sleepers, top: top)
+                inPaneY += [bottom, top]
+            }
+            if let paneTop = inPaneY.max(), let paneBottom = inPaneY.min() {
+                let inset = SidebarExpandedMetrics.workspaceInsetX
+                let pane = GlassPaneView(frame: NSRect(x: inset, y: paneBottom, width: listWidth - 2 * inset, height: paneTop - paneBottom))
+                // Under its lines, in the order the views are kept (`restoreBuiltOrder`).
+                contentDocumentView.addSubview(pane, positioned: .below, relativeTo: expandedViews[viewsBefore])
+                expandedViews.insert(pane, at: viewsBefore)
+            }
+            yOffset = bottom - SidebarExpandedMetrics.leadGap
         }
         yOffset = buildSectionHeader(top: yOffset)
         if let catchUp { yOffset = buildCatchUpCard(catchUp, top: yOffset) }
@@ -100,6 +137,11 @@ extension SidebarView {
         }
         // Last: VoiceOver reads the rows in their views' order.
         if navigation.hasHistory { buildHistoryRow() }
+        // A card taken back sits where the last build left it; with none, the
+        // views are in the order they were added, as a build drawing every card leaves them.
+        let tookBack = reusableCards.count < offered
+        dropUnusedCards()
+        if tookBack { restoreBuiltOrder() }
 
         restoreScroll(to: anchor)
         refreshHoverTargetFromMouse()
@@ -140,10 +182,11 @@ extension SidebarView {
         var hold: Hold?
     }
 
-    /// Each row's workspace id and frame, as built.
+    /// Each row's workspace id and frame, as built. A sleeper on the shared
+    /// line has none.
     func builtRows() -> [(id: String, frame: NSRect)] {
         hitAreas.compactMap { area in
-            guard case .workspace(let index) = area.region, let id = builtRowIDs[index] else { return nil }
+            guard case .workspace(let index) = area.region, let id = builtRowIDs[index], !groupedSleeperIDs.contains(id) else { return nil }
             return (id, area.frame)
         }
     }
@@ -224,16 +267,18 @@ extension SidebarView {
     /// `archivedHeight`: the archived list's (`archivedListHeight`), nil
     /// without an Archived row.
     private func expandedContentHeight(
-        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>),
+        hasPicker: Bool, pinnedInfos: [WorkspaceInfo], sleeperCount: Int,
+        planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>),
         archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
         var height = Metrics.topPadding + Metrics.tasksHeaderHeight
             + planRowsHeight(planned.tasks, width: width)
         if plan != nil { height += planRowsHeight(planned.plan, width: width) }
-        if !pinnedInfos.isEmpty {
-            height += Metrics.groupHeight(for: pinnedInfos, sidebarWidth: width) + planRowsHeight(planned.lead, width: width)
+        if !pinnedInfos.isEmpty || sleeperCount > 0 {
+            height += Metrics.groupHeight(for: pinnedInfos, sidebarWidth: width, now: wallClock()) + planRowsHeight(planned.lead, width: width)
                 - Metrics.workspaceGap + Metrics.leadGap
+            if sleeperCount > 0 { height += Self.sleepersHeight(count: sleeperCount, width: width) + Metrics.workspaceGap }
         }
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
         // The Board row under the header, History at the bottom.
@@ -252,7 +297,7 @@ extension SidebarView {
     private func archivedListHeight(_ listed: [WorkspaceInfo], width: CGFloat) -> CGFloat {
         guard !listed.isEmpty else { return 0 }
         return 1 + SidebarExpandedMetrics.workspaceGap
-            + SidebarExpandedMetrics.groupHeight(for: listed, sidebarWidth: width)
+            + SidebarExpandedMetrics.groupHeight(for: listed, sidebarWidth: width, now: wallClock())
             - SidebarExpandedMetrics.workspaceGap + SidebarExpandedMetrics.archivedListGap
     }
 
@@ -260,7 +305,13 @@ extension SidebarView {
     /// pass before rebuilding.
     private func resetRenderState() {
         lastRebuildAt = clock()
-        expandedViews.forEach { $0.removeFromSuperview() }
+        // Unlit, no link underlined: a card taken back comes in as one drawn
+        // again. The pointer lights its row after the build, its link once
+        // it moves.
+        setHoverTarget(nil)
+        dropLinkUnderline()
+        let kept = Set(reusableCards.values.flatMap(\.result.views).map(ObjectIdentifier.init))
+        for view in expandedViews where !kept.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
         expandedViews.removeAll()
         builtLeadLines.removeAll()
         builtPlanRows.removeAll()
@@ -271,6 +322,7 @@ extension SidebarView {
         cardHoverViews.removeAll()
         menuBadgeViews.removeAll()
         trailingLabels.removeAll()
+        characterViews.removeAll()
         columnHoverViews.removeAll()
         approvalButtonViews.removeAll()
         spacePickerHoverView = nil
@@ -281,7 +333,95 @@ extension SidebarView {
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
         archivedCountLabel = nil
-        hoveredTarget = nil
+    }
+
+    /// Puts the views in the order a build that draws every card leaves them,
+    /// which VoiceOver reads: what outlives builds, then this build's as built.
+    /// Moves only the views out of that order: setting `subviews` makes every
+    /// later removal from the list cost about half as much again.
+    private func restoreBuiltOrder() {
+        let built = Set(expandedViews.map(ObjectIdentifier.init))
+        let subviews = contentDocumentView.subviews
+        // What outlives builds stays where it is: the plan's field keeps the keyboard.
+        let lastKept = subviews.lastIndex { !built.contains(ObjectIdentifier($0)) }
+        let inPlace = subviews[(lastKept.map { $0 + 1 } ?? 0)...]
+        guard !inPlace.elementsEqual(expandedViews, by: ===) else { return }
+        let moved = Set(expandedViews.difference(from: inPlace, by: ===).insertions.compactMap { change in
+            if case .insert(let offset, _, _) = change { offset } else { nil }
+        })
+        for (offset, view) in expandedViews.enumerated() where moved.contains(offset) {
+            let previous = offset > 0 ? expandedViews[offset - 1] : lastKept.map { subviews[$0] }
+            contentDocumentView.addSubview(view, positioned: previous == nil ? .below : .above, relativeTo: previous)
+        }
+    }
+
+    /// The last build's cards none of `rows` takes back at `width`, removed
+    /// before the build: a list built beside them pays for each of their views.
+    private func dropCardsNotTakenBack(by rows: [WorkspaceInfo], width: CGFloat, pane: GlassPaneEnds) {
+        let now = clock(), date = wallClock()
+        let rows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let unused = reusableCards.filter { id, _ in
+            rows[id].flatMap { cardToTakeBack($0, key: cardKey($0, width: width, glassPlace: pane.place(of: id), now: now, date: date)) } == nil
+        }
+        for (id, card) in unused {
+            card.result.views.forEach { $0.removeFromSuperview() }
+            reusableCards[id] = nil
+        }
+    }
+
+    /// The last build's cards this one didn't take back.
+    private func dropUnusedCards() {
+        for card in reusableCards.values { card.result.views.forEach { $0.removeFromSuperview() } }
+        reusableCards = [:]
+    }
+
+    /// Rows move at `now` while a birth, a fold, a move among the pinned
+    /// rows (a promotion's too) or a kept agent's moment plays: each one's
+    /// views carry its motion, so no card is kept. Each is over when its
+    /// motion is, whether or not it is still stored.
+    private func rowsMove(at now: CFTimeInterval) -> Bool {
+        rowOpensAt.values.contains { now - $0 < Self.birthDuration }
+            || folds.contains { now - $0.startedAt < Self.foldMotionDuration }
+            || residentMoves.contains { now - $0.startedAt < Self.residentMoveDuration }
+            || agentMoments.values.contains { now - $0.at < AgentMoment.duration }
+    }
+
+    /// A moment plays on the row at `now`, timed as its card draws it: its
+    /// turn's end, its checks passing, its merge, its character's change.
+    private func playsMoment(_ workspaceID: String, at now: CFTimeInterval) -> Bool {
+        typealias Card = SidebarWorkspaceCardRenderer
+        let plays = { (start: CFTimeInterval?, duration: CFTimeInterval) in start.map { now - $0 < duration } ?? false }
+        return plays(turnEndNotedAt[workspaceID], Card.checkDuration) || plays(readyAt[workspaceID], Card.readyCheckDuration)
+            || plays(mergedAt[workspaceID], Card.mergeSweepDuration)
+            || plays(characterChanges[workspaceID]?.at, AgentCharacterView.changeDuration)
+    }
+
+    /// What `workspace`'s card drawn at `now` and `date` is drawn from, a
+    /// glass line's at `glassPlace` in its pane; nil while a moment plays
+    /// on it or rows move.
+    func cardKey(
+        _ workspace: WorkspaceInfo, width: CGFloat, glassPlace: SidebarWorkspaceCardRenderer.GlassPlace? = nil, now: CFTimeInterval, date: Date
+    ) -> BuiltCard.Key? {
+        guard !rowsMove(at: now), !playsMoment(workspace.id, at: now) else { return nil }
+        return BuiltCard.Key(
+            workspace: workspace, clock: .init(workspace, at: date), width: width, animates: animates,
+            glassPlace: workspace.figure == nil ? nil : glassPlace
+        )
+    }
+
+    /// The last build's card for `workspace`, if its key is `key`: the one
+    /// `takeBackCard` would take.
+    func cardToTakeBack(_ workspace: WorkspaceInfo, key: BuiltCard.Key?) -> BuiltCard? {
+        guard let key, let card = reusableCards[workspace.id], card.key == key else { return nil }
+        return card
+    }
+
+    /// Takes the last build's card for `workspace` out of those to take back,
+    /// if its key is `key`.
+    private func takeBackCard(_ workspace: WorkspaceInfo, key: BuiltCard.Key?) -> BuiltCard? {
+        let card = cardToTakeBack(workspace, key: key)
+        if card != nil { reusableCards[workspace.id] = nil }
+        return card
     }
 
     /// Index of the active workspace in `lastInfos`, or -1 if none. Used by
@@ -476,10 +616,18 @@ extension SidebarView {
     /// What the Tasks header's "+" and the rail's "+" open: ⌘N's sheet.
     static let newTaskTitle = "New…"
 
-    private func buildWorkspaceGroup(_ infos: [WorkspaceInfo], yOffset: CGFloat) -> CGFloat {
+    /// The pane's first and last lines, by workspace: they touch its round corners.
+    struct GlassPaneEnds {
+        let first: String?
+        let last: String?
+
+        func place(of id: String) -> SidebarWorkspaceCardRenderer.GlassPlace { .init(isFirst: id == first, isLast: id == last) }
+    }
+
+    private func buildWorkspaceGroup(_ infos: [WorkspaceInfo], yOffset: CGFloat, pane: GlassPaneEnds? = nil) -> CGFloat {
         var currentY = yOffset
         for workspace in infos {
-            currentY = buildWorkspaceSection(workspace: workspace, yOffset: currentY)
+            currentY = buildWorkspaceSection(workspace: workspace, yOffset: currentY, glassPlace: pane?.place(of: workspace.id))
             currentY -= SidebarExpandedMetrics.workspaceGap
         }
         return currentY
@@ -704,24 +852,41 @@ extension SidebarView {
 
     // MARK: - Workspace section
 
-    func buildWorkspaceSection(workspace: WorkspaceInfo, yOffset: CGFloat) -> CGFloat {
-        let result = SidebarWorkspaceCardRenderer(
-            workspace: workspace,
-            sidebarWidth: listWidth,
-            yOffset: yOffset,
-            animates: animates,
-            turnEndedAt: turnEndNotedAt[workspace.id],
-            readyAt: readyAt[workspace.id],
-            mergedAt: mergedAt[workspace.id],
-            promotedAt: promotedAt(workspace.id),
-            agentMoment: agentMoments[workspace.id],
-            now: clock(),
-            onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
-        ).render()
-        result.views.forEach(addExpandedView)
+    func buildWorkspaceSection(
+        workspace: WorkspaceInfo, yOffset: CGFloat, glassPlace: SidebarWorkspaceCardRenderer.GlassPlace? = nil
+    ) -> CGFloat {
+        let now = clock(), date = wallClock()
+        let key = cardKey(workspace, width: listWidth, glassPlace: glassPlace, now: now, date: date)
+        var result: SidebarWorkspaceCardRenderResult
+        if let card = takeBackCard(workspace, key: key) {
+            result = card.result
+            result.move(by: yOffset - card.top)
+            // Left where it was until the build is over (`restoreBuiltOrder`).
+            expandedViews += result.views
+        } else {
+            result = SidebarWorkspaceCardRenderer(
+                workspace: workspace,
+                sidebarWidth: listWidth,
+                yOffset: yOffset,
+                animates: animates,
+                turnEndedAt: turnEndNotedAt[workspace.id],
+                readyAt: readyAt[workspace.id],
+                mergedAt: mergedAt[workspace.id],
+                promotedAt: promotedAt(workspace.id),
+                agentMoment: agentMoments[workspace.id],
+                characterChange: characterChanges[workspace.id],
+                glassPlace: glassPlace,
+                now: now,
+                date: date,
+                onCheckStep: { [weak self] in self?.onCheckPlanLine?($0) }
+            ).render()
+            result.views.forEach(addExpandedView)
+        }
+        if let key { builtCards[workspace.id] = BuiltCard(key: key, top: yOffset, result: result) }
         hitAreas.append(contentsOf: result.hitAreas)
         cardHoverViews[workspace.index] = result.cardHoverView
         trailingLabels[workspace.index] = result.trailingLabel
+        characterViews[workspace.id] = result.character
         if let badge = result.menuBadge {
             menuBadgeViews[workspace.index] = badge
             // VoiceOver's press: the menu a click on it opens.
@@ -769,5 +934,44 @@ extension SidebarView {
         label.textColor = color
         label.lineBreakMode = .byTruncatingTail
         return label
+    }
+}
+
+extension SidebarView {
+    /// A card as built, and what from: a later build takes it back while
+    /// its key holds (`buildWorkspaceSection`).
+    struct BuiltCard {
+        struct Key: Equatable {
+            let workspace: WorkspaceInfo
+            let clock: SidebarWorkspaceCardRenderer.Clock
+            let width: CGFloat
+            let animates: Bool
+            /// A glass line's place in its pane: its band and its hairline.
+            let glassPlace: SidebarWorkspaceCardRenderer.GlassPlace?
+        }
+
+        let key: Key
+        let top: CGFloat
+        let result: SidebarWorkspaceCardRenderResult
+    }
+}
+
+extension SidebarWorkspaceCardRenderResult {
+    /// Moves the card `dy` up: its views, and its hit areas with them.
+    @MainActor
+    mutating func move(by dy: CGFloat) {
+        guard dy != 0 else { return }
+        for view in views { view.frame.origin.y += dy }
+        self = Self(
+            bottomY: bottomY + dy,
+            views: views,
+            hitAreas: hitAreas.map { SidebarHitArea(frame: $0.frame.offsetBy(dx: 0, dy: dy), region: $0.region) },
+            cardHoverView: cardHoverView,
+            menuBadge: menuBadge,
+            trailingLabel: trailingLabel,
+            character: character,
+            columnHoverViews: columnHoverViews,
+            approvalButtons: approvalButtons
+        )
     }
 }

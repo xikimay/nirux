@@ -40,10 +40,11 @@ final class BranchReviewSendFlowTests: XCTestCase {
             let claudes = workspace.columns.suffix(5).prefix(3).compactMap(\.pty)
             XCTAssertEqual(claudes.count, 3)
             harness.waitUntil("the launcher's claude, the background one") {
-                launched.runningAgent(snapshot: ProcessSnapshot()) == .claude
-                    && launched.foregroundProcess(snapshot: ProcessSnapshot())?.name == "time"
-                    && background.runningAgent(snapshot: ProcessSnapshot()) == .claude
-                    && background.foregroundProcess(snapshot: ProcessSnapshot())?.name == "zsh"
+                let reading = harness.shownReading()
+                return launched.runningAgent(snapshot: reading) == .claude
+                    && launched.foregroundProcess(snapshot: reading)?.name == "time"
+                    && background.runningAgent(snapshot: reading) == .claude
+                    && background.foregroundProcess(snapshot: reading)?.name == "zsh"
             }
             for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] {
                 _ = shellColumn.applyAgentHook(AgentHookEvent(
@@ -51,7 +52,8 @@ final class BranchReviewSendFlowTests: XCTestCase {
                 ), isUserFocused: false)
             }
             harness.waitUntil("three claudes") {
-                claudes.allSatisfy { $0.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+                let reading = harness.shownReading()
+                return claudes.allSatisfy { $0.foregroundProcess(snapshot: reading)?.name == "claude" }
             }
             // Each at its prompt: it took one since it started.
             for pty in claudes {

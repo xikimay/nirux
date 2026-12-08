@@ -81,7 +81,9 @@ extension SidebarView {
         iconRail.animates = animates && !iconRail.isHidden
         guard !iconRail.isHidden else { return }
         iconRail.frame = iconRailFrame
-        iconRail.show(railContent)
+        // On the layers' clock, as the rail's other movements.
+        let ahead = CACurrentMediaTime() - clock()
+        iconRail.show(railContent, changes: characterChanges.mapValues { CharacterChange(from: $0.from, at: $0.at + ahead) })
     }
 
     /// The Lead, its residents, then the tasks the rail lists, the one on screen chosen,
@@ -131,9 +133,12 @@ extension SidebarView {
         // a row that says less than the amber icon: then the icon's state
         // says more.
         let saysLess = summary.status.tone == .branch || icon != rowIcon
+        let character = info.figure.map {
+            IconRail.Item.Character(figure: $0, state: WorkspaceInfo.railCharacterState(info.characterState(summary: summary), icon: icon))
+        }
         return IconRail.Item(
             id: info.id, title: info.title, icon: icon, detail: saysLess ? nil : summary.status.words,
-            label: info.isLead ? nil : initials[info.id], isResident: info.isResident, sleeps: info.sleeps
+            label: info.isLead ? nil : initials[info.id], character: character, isResident: info.isResident
         )
     }
 }
@@ -156,6 +161,14 @@ extension WorkspaceInfo {
     /// `railIcon` from the row's icon and the rail's state.
     static func railIcon(_ rowIcon: StateIcon, state: SidebarCardState) -> StateIcon {
         state == .waiting && !rowIcon.waitsForUser ? StateIcon(.needsYou(.question)) : rowIcon
+    }
+
+    /// Its character on the rail: amber wherever its icon is (a question
+    /// handed to the user), else as its row's.
+    var railCharacterState: CharacterState { Self.railCharacterState(characterState, icon: railIcon) }
+
+    static func railCharacterState(_ rowState: CharacterState, icon: StateIcon) -> CharacterState {
+        icon.waitsForUser ? .asking : rowState
     }
 
     /// The row's mark as an icon, its wait's reason from the column a

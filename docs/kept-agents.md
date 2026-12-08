@@ -4,25 +4,53 @@ A task without a repository (a folder under `~/Nirux Tasks`) can be kept as an a
 
 ## Keeping a task
 
-**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: its row stays on top of its space, apart from the tasks, its face in place of its state icon. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+
+## Its character and its line
+
+Nirux draws each agent a glass character from its name, a shape and a light: no two agents of a space look alike, and an agent keeps its character under another name. The agents stand in one pane of glass on top of the space, a line each. In a space that keeps an agent, its Lead stands first in that pane, as a blue star.
+
+The character says how the agent is:
+
+- **Asleep until its wake**: eyes closed, its light down, a small "z". Its line ends with a moon and the day of its wake.
+- **Its wake came and waits**: eyes half open.
+- **Working**: a green ring, its eyes going over what it reads. Its line ends with `Working`.
+- **Asking you**: an amber ring. Its line opens on its question and the buttons to answer.
+- **A wake that failed**: a red ring.
+- **Nothing to say**: eyes open.
+
+<img src="images/kept-agents-states.png" width="268" alt="The agents' pane: the Lead's star at work, then an agent asleep until Dec 12, one working, one asking a question with its buttons, one awake, one whose wake failed, one whose wake waits">
+
+A line stays one line, the name and how it ends, while the agent sleeps or works. It opens to what a task's row shows (its goal, its status line, its links and buttons) when you select it, when it asks, and when something waits for you: a wake that waits or failed, a step of yours, a pull request.
+
+<img src="images/kept-agents-selected.png" width="268" alt="The same pane with the sleeping agent selected: its line open on its goal, its next wake and its terminal">
+
+From nine agents in a space, those asleep with nothing to read share the pane's last line: a character each, and under them how many sleep and the soonest wake. Hovering one names it and its wake; a click goes to it.
+
+<img src="images/kept-agents-sleepers.png" width="268" alt="A space with twelve agents: three lines, then nine sleeping characters on one line, over “9 asleep · next wake Dec 12”">
+
+Folded, the rail shows each agent as its character, with its ring, and a line between the Lead's star and the agents. In ⌘P, **Promote to Agent…** shows the character the task would get.
+
+<img src="images/kept-agents-rail.png" width="52" alt="The folded rail: the Lead's star, a line, six characters with their rings, a line, two tasks">
 
 ## Wakes
 
-A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its row then reads `Next: Dec 12 · prescription renewal`, and its face closes its eyes. At that time Nirux types the reason into its prompt. The agent reads its notes, then asks you something, or notes its next wake and rests again. "Every morning" works this way: at each wake, the agent notes the next morning.
+A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its character then falls asleep and its line ends with the day; selected, it reads `Next: Dec 12 · prescription renewal`. At that time Nirux types the reason into its prompt. The agent reads its notes, then asks you something, or notes its next wake and rests again. "Every morning" works this way: at each wake, the agent notes the next morning.
 
 - One wake at a time: a new one replaces the last. A local time the clocks skip (summer time starts) is refused; one they play twice is its first.
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
 - Nirux never starts Claude over your shell. If the agent's terminal is at a shell, or runs a program of yours, the wake waits and the row reads `Wake Now starts Claude`.
-- After Nirux restarts, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
+- After Nirux restarts, an agent asleep stays asleep, its wake still on its line; selecting it resumes its conversation. At its time, an agent waiting to resume goes on in its conversation, then gets the wake at its prompt.
 - With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, the wake goes once, as soon as it can, and tells the agent it is late.
 - Past the space's task budget, no wake goes. The row reads `Wake held · over budget` until you press **Continue** on its card or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
+- A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Wake held · 30 wakes today` and its card offers **Continue**, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
-- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time or budget; at your shell, it starts Claude there.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there.
 - What waits for you (a step of yours, a blocker, an agent to resume) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
 
-A wake line takes up to two lines, four on the selected row; a failed wake, which waits for you, takes up to four on any row. Hovering it shows it whole.
+Asleep, the wake's line shows on the selected row, on up to four lines. A wake that waits takes up to two lines on any row; a failed one, which waits for you, up to four. Hovering the line, or the day at the end of a closed one, shows it whole.
 
 ## What it knows
 
@@ -36,4 +64,6 @@ Session History, in its panel and in ⌘P's Sessions section, lists a kept agent
 
 ## Motion
 
-With motion on, the eyes close and a small "z" floats off as the agent falls asleep; they open and blink once when it wakes, before it turns green. A question makes its row grow and its buttons come in one after another; the button you click goes down under it. With Reduce Motion, or **Animate the interface** off, the row only changes state. Kept or demoted, its row rises to its place or goes back among the tasks, the rows it passes making room; folded, its icon does the same on the rail. At rest nothing moves.
+With motion on, a character closes its eyes, then its light goes down and a small "z" comes up as its agent falls asleep; it stretches and blinks twice when it wakes; at work its eyes go back and forth. On a question it hops, its line opens and its buttons come in one after another, the rows under it and the pane's edge following; the button you click goes down under it. Kept or demoted, its row rises to its place or goes back among the tasks, the rows it passes making room, and its character comes in from small; folded, its icon does the same on the rail.
+
+At rest one thing moves: a character awake and not at work (nothing to do, or waiting for your answer) looks toward the pointer over the sidebar, and one of them blinks every few seconds. With Reduce Motion, or **Animate the interface** off, nothing moves: characters only show their state.

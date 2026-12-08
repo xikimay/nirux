@@ -38,19 +38,29 @@ extension NiruxShellView {
     /// Knows…), else on the space's workspace on screen.
     func showProjectMemory(profileID: String? = nil, of workspace: WorkspaceState? = nil) {
         let spaceID = workspace?.profileID ?? profileID ?? activeProfileID
-        if let settings = spaceSettings, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
-            settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
-            return settings.refuse("Finish what is open in Space Memory first")
+        // Another space's is `showSpaceSettings`' to refuse.
+        if let settings = spaceSettings, settings.spaceID == spaceID, memoryKeepsItsFolder(in: settings, over: spaceID, named: workspace?.id) {
+            return refuseForMemory(in: settings)
         }
         showSpaceSettings(profileID: spaceID, tab: .memory, memoryWorkspaceID: workspace?.id)
     }
 
-    /// An edit or a write under way in Space Memory stays (`onTabShown`):
-    /// true while one is, when Memory for `named` in `spaceID` would read
-    /// another space or folder.
+    /// Says in the window, on its Memory tab, that what is open there
+    /// comes first.
+    func refuseForMemory(in settings: SpaceSettingsSection) {
+        settings.show(tab: .memory, title: Self.spaceSettingsTitle(settings.spaceID, in: profiles))
+        settings.refuse("Finish what is open in Space Memory first")
+    }
+
+    /// What is under way in Space Memory stays (`onTabShown`): true when
+    /// Memory for `named` in `spaceID` would read another folder during an
+    /// edit, an addition or a write, or another space during an edit or an
+    /// addition, its item's write included. Any other write ends without
+    /// its window (`writeProjectMemory`).
     func memoryKeepsItsFolder(in settings: SpaceSettingsSection, over spaceID: String, named: String?) -> Bool {
-        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost), panel.isBusy else { return false }
-        guard settings.spaceID == spaceID else { return true }
+        guard let panel = projectMemoryPanel, panel.shows(in: settings.memoryHost) else { return false }
+        guard settings.spaceID == spaceID else { return panel.hasOpenItem }
+        guard panel.isBusy else { return false }
         let shown = projectMemoryWorkspace(inProject: spaceID, named: settings.memoryWorkspaceID)
         return projectMemoryWorkspace(inProject: spaceID, named: named) !== shown
     }
@@ -111,10 +121,9 @@ extension NiruxShellView {
         settings.hideMemoryPlaceholder()
         if projectMemoryPanel == nil { projectMemoryPanel = ProjectMemoryPanel() }
         settings.memoryPanel = projectMemoryPanel
-        projectMemoryPanel?.show(
-            in: settings.memoryHost, model: model,
-            actions: projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
-        )
+        var actions = projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
+        actions.noteSheet = { [weak settings] sheet, parent in settings?.noteSheet(sheet, on: parent) ?? {} }
+        projectMemoryPanel?.show(in: settings.memoryHost, model: model, actions: actions)
     }
 
     // MARK: - Actions

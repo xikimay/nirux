@@ -464,8 +464,12 @@ extension BranchReview {
             in parent: URL = FileManager.default.temporaryDirectory, olderThan age: TimeInterval = leftoverAge,
             now: Date = Date()
         ) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path) else { return }
-            for name in names where name.hasPrefix(folderPrefix) {
+            var names: [String] = []
+            DirectoryEntries.forEach(in: parent.path) { name, _ in
+                if name.hasPrefix(folderPrefix) { names.append(name) }
+                return true
+            }
+            for name in names {
                 let path = parent.appendingPathComponent(name).path
                 if name.hasSuffix(lockSuffix) {
                     // A lock whose folder is gone: a run that stopped

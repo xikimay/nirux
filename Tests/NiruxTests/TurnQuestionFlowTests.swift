@@ -35,7 +35,7 @@ final class TurnQuestionFlowTests: UIFlowTestCase {
         var looks = 0
         UIFlowHarness.waitUntil("its claude in front (looked \(looks) times, last seen: \(Self.running(in: pty)))") {
             looks += 1
-            return pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+            return pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude"
         }
         return (task, task.columns.count - 1, pty, elsewhere)
     }

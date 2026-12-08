@@ -19,7 +19,7 @@ final class SpacePlanFlowTests: XCTestCase {
             workspace.addColumn(command: standIn.command(), agentUUID: UUID().uuidString, cwd: harness.repo)
             let column = try XCTUnwrap(workspace.columns.last)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             shell.addWorkspace(title: "other", cwd: harness.repo)
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace }), column: workspace.columns.count - 1)
 
@@ -51,7 +51,7 @@ final class SpacePlanFlowTests: XCTestCase {
             workspace.addColumn(command: standIn.command(), agentUUID: UUID().uuidString, cwd: harness.repo)
             let column = try XCTUnwrap(workspace.columns.last)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             shell.addWorkspace(title: "other", cwd: harness.repo)
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace }), column: workspace.columns.count - 1)
             shell.sideEffects.reducesMotion = { false }

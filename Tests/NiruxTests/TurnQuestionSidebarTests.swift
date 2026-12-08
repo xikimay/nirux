@@ -67,7 +67,7 @@ final class TurnQuestionSidebarTests: XCTestCase {
         XCTAssertTrue(labels(result).contains { $0.stringValue == "Needs you · a question" })
         XCTAssertEqual(card.rowSummary.status.text, "Needs you · Shall I merge it?")
         XCTAssertEqual(
-            800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260), accuracy: 0.5,
+            800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5,
             "layout matches the metrics the scroll view is sized with"
         )
         // Dismiss, quiet at the left of the buttons' line.
@@ -106,10 +106,10 @@ final class TurnQuestionSidebarTests: XCTestCase {
         guard case .actionBlock? = region(at: NSPoint(x: (dismiss.maxX + reply.minX) / 2, y: reply.midY)) else {
             return XCTFail("inert between the buttons")
         }
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
         XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260)
-                - SidebarExpandedMetrics.workspaceHeight(for: workspace([column(yesNo)]), sidebarWidth: 260),
+            SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date())
+                - SidebarExpandedMetrics.workspaceHeight(for: workspace([column(yesNo)]), sidebarWidth: 260, now: Date()),
             (lines - 1) * SidebarExpandedMetrics.questionLineHeight, accuracy: 0.5, "taller by its lines alone"
         )
     }
@@ -138,7 +138,7 @@ final class TurnQuestionSidebarTests: XCTestCase {
         let reply = try XCTUnwrap(frame(of: .reply, in: result))
         XCTAssertLessThanOrEqual(reply.maxY, asked.frame.minY + 3, "the buttons under them all")
         XCTAssertGreaterThanOrEqual(reply.minY, result.bottomY, "inside its card")
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
         XCTAssertNotEqual(column(which), column(open), "choices redraw the card")
         // One indent for a list, past its widest marker.
         XCTAssertEqual(SidebarQuestionText.choices(which.choices).indent, SidebarExpandedMetrics.choiceIndent)
@@ -207,7 +207,7 @@ final class TurnQuestionSidebarTests: XCTestCase {
         // padding above the card's edge.
         let hint = try XCTUnwrap(stack.last)
         XCTAssertEqual(hint.frame.minY, result.bottomY + SidebarExpandedMetrics.rowPaddingY - 1, accuracy: 0.5)
-        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260), accuracy: 0.5)
+        XCTAssertEqual(800 - result.bottomY, SidebarExpandedMetrics.workspaceHeight(for: card, sidebarWidth: 260, now: Date()), accuracy: 0.5)
         // A click anywhere on it brings the dialog's column in front,
         // selected row or not, whichever column the row's own click picks.
         XCTAssertTrue(result.approvalButtons.isEmpty)

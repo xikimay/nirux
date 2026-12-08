@@ -147,7 +147,9 @@ extension NiruxShellView {
     }
 
     private static func modificationDate(of path: String) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000)
     }
 
     /// Where a task works, from its linked worktree's `.git` file (no git):
@@ -623,46 +625,67 @@ extension NiruxShellView {
 
     func applyChromeLayout(_ frames: ChromeFrames, animated: Bool) {
         if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = Self.chromeDuration
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                sidebar.animator().frame = frames.sidebar
-                divider.animator().frame = frames.divider
-                viewport.animator().frame = frames.viewport
-                edgeGlowLeft.animator().frame = frames.glowLeft
-                edgeGlowRight.animator().frame = frames.glowRight
-                edgeGlowTop.animator().frame = frames.glowTop
-                edgeGlowBottom.animator().frame = frames.glowBottom
-                columnIndicator.animator().frame = frames.indicator
+            let pairs: [(NSView, NSRect)] = [
+                (sidebar, frames.sidebar),
+                (divider, frames.divider),
+                (viewport, frames.viewport),
+                (edgeGlowLeft, frames.glowLeft),
+                (edgeGlowRight, frames.glowRight),
+                (edgeGlowTop, frames.glowTop),
+                (edgeGlowBottom, frames.glowBottom),
+                (columnIndicator, frames.indicator)
+            ]
+            if pairs.contains(where: { $0.0.frame != $0.1 }) {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = Self.chromeDuration
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    for (view, target) in pairs where view.frame != target {
+                        view.animator().frame = target
+                    }
+                }
             }
         } else {
-            sidebar.frame = frames.sidebar
-            divider.frame = frames.divider
-            viewport.frame = frames.viewport
-            edgeGlowLeft.frame = frames.glowLeft
-            edgeGlowRight.frame = frames.glowRight
-            edgeGlowTop.frame = frames.glowTop
-            edgeGlowBottom.frame = frames.glowBottom
-            columnIndicator.frame = frames.indicator
+            if sidebar.frame != frames.sidebar { sidebar.frame = frames.sidebar }
+            if divider.frame != frames.divider { divider.frame = frames.divider }
+            if viewport.frame != frames.viewport { viewport.frame = frames.viewport }
+            if edgeGlowLeft.frame != frames.glowLeft { edgeGlowLeft.frame = frames.glowLeft }
+            if edgeGlowRight.frame != frames.glowRight { edgeGlowRight.frame = frames.glowRight }
+            if edgeGlowTop.frame != frames.glowTop { edgeGlowTop.frame = frames.glowTop }
+            if edgeGlowBottom.frame != frames.glowBottom { edgeGlowBottom.frame = frames.glowBottom }
+            if columnIndicator.frame != frames.indicator { columnIndicator.frame = frames.indicator }
         }
-        sidebarResizeHandle.isHidden = !isSidebarExpanded
-        sidebarResizeHandle.frame = frames.divider.insetBy(dx: -3, dy: 0)
-        statusBar.frame = frames.statusBar
+        let handleHidden = !isSidebarExpanded
+        if sidebarResizeHandle.isHidden != handleHidden { sidebarResizeHandle.isHidden = handleHidden }
+        let handleFrame = frames.divider.insetBy(dx: -3, dy: 0)
+        if sidebarResizeHandle.frame != handleFrame { sidebarResizeHandle.frame = handleFrame }
+        if statusBar.frame != frames.statusBar { statusBar.frame = frames.statusBar }
     }
 
     /// Set the frame of each workspace container and of the strip that
-    /// holds them.
-    private func applyWorkspaceFrames(_ layout: StripLayout) {
-        verticalStrip.frame = NSRect(x: 0, y: layout.targetY, width: layout.viewportW, height: layout.totalH)
-        let visible = visibleWorkspaceIndices
+    /// holds them. Off screen, a workspace whose terminals all sleep, and
+    /// that holds nothing else, stays hidden: AppKit skips its constraint
+    /// layout and tracking areas at each display cycle.
+    private func applyWorkspaceFrames(_ layout: StripLayout, visible: [Int], leaving: WorkspaceState?) {
+        let stripFrame = NSRect(x: 0, y: layout.targetY, width: layout.viewportW, height: layout.totalH)
+        if verticalStrip.frame != stripFrame { verticalStrip.frame = stripFrame }
         let visibleSet = Set(visible)
+        let active = activeWorkspace
+        let floorLeavingID = workspaceSwitch.floors?.leaving
         for (index, workspace) in workspaces.enumerated() {
-            workspace.containerView.isHidden = !visibleSet.contains(index)
+            let sleeps = workspace !== active && workspace !== leaving && workspace.id != floorLeavingID
+                && workspace.columns.allSatisfy { $0.pty != nil && !$0.isShellStartScheduled }
+            let hidden = !visibleSet.contains(index) || sleeps
+            if workspace.containerView.isHidden != hidden {
+                workspace.containerView.isHidden = hidden
+            }
         }
         for (position, index) in visible.enumerated() {
             let workspace = workspaces[index]
             let wsY = layout.totalH - CGFloat(position + 1) * layout.rowH
-            workspace.containerView.frame = NSRect(x: 0, y: wsY, width: layout.viewportW, height: layout.rowH)
+            let target = NSRect(x: 0, y: wsY, width: layout.viewportW, height: layout.rowH)
+            if workspace.containerView.frame != target {
+                workspace.containerView.frame = target
+            }
         }
     }
 
@@ -719,12 +742,30 @@ extension NiruxShellView {
         let animated = layout.animated
 
         let leaving = workspaceOnScreenBeforeLayout()
-        applyWorkspaceFrames(layout)
-        // Only the workspace on screen glides its cards.
+        let visible = visibleWorkspaceIndices
+        let targetSize = NSSize(width: viewportW, height: rowH)
+        let sizeChanged = targetSize != lastVisibleStripSize
+        lastVisibleStripSize = targetSize
+        applyWorkspaceFrames(layout, visible: visible, leaving: leaving)
+        // Only the workspace on screen glides its cards; off-screen workspaces
+        // only lay out when leaving screen, when the viewport resized, or when
+        // a live shell still needs an initial surface size.
         let glides = animated && agentLightsMayMove
-        for index in visibleWorkspaceIndices {
+        let active = activeWorkspace
+        for index in visible {
             let workspace = workspaces[index]
-            workspace.layoutAndScroll(viewportWidth: viewportW, height: rowH, animated: animated, glides: glides && workspace === activeWorkspace)
+            let isActive = workspace === active
+            let needsLayout = isActive
+                || workspace === leaving
+                || (sizeChanged && workspace.columns.contains { $0.isShellStartScheduled || !$0.view.frame.isEmpty })
+                || workspace.columns.contains { $0.isShellStartScheduled && !$0.hasSurface }
+            guard needsLayout else { continue }
+            // One arriving may not have been laid out since it changed: in
+            // place at once, as if it had.
+            let arrives = isActive && leaving != nil && workspace !== leaving
+            workspace.layoutAndScroll(
+                viewportWidth: viewportW, height: rowH, animated: animated && !arrives, glides: glides && isActive && !arrives
+            )
         }
         resizeTerminalsOffScreen(to: NSSize(width: viewportW, height: rowH))
         // The workspace chosen comes on screen as a floor, when it changed.

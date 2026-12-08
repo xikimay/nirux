@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct LineMomentTests {
@@ -122,6 +122,17 @@ struct LineMomentTests {
         #expect(edited?.messageID == "edit")
         let heredoc = Self.call("Bash", ["command": "cat > \(Self.path) <<'EOF'\nimport Foundation\n\(target)\nEOF"])
         #expect(search([Self.prompt("p"), Self.reply(heredoc, uuid: "cat")], target: target).found[23]?.messageID == "cat")
+    }
+
+    @Test func aScriptCanWriteBothWholeAndQuotedLinesInOneCall() {
+        let quoted = "let secondValue = 42"
+        let target = [Self.written, quoted, quoted + "0"].enumerated().map {
+            LineMomentSearch.Target(line: $0.offset, text: $0.element, path: Self.path, before: nil)
+        }
+        let script = "cat >> \(Self.path) <<'END'\n\(Self.written)\nEND\nprintf '%s' '\(quoted)' >> \(Self.path)"
+        var search = LineMomentSearch(targets: target, roots: Self.roots)
+        search.consume(line: Data(Self.reply(Self.call("Bash", ["command": script])).utf8))
+        #expect(Set(search.found.keys) == [0, 1])
     }
 
     @Test func aScriptWritingThroughAVariableOrATemplateIsAWrite() {
@@ -284,5 +295,20 @@ struct LineMomentTests {
         try Data("kept".utf8).write(to: transcript)
         #expect(!archive.restore(sessionID: UUID().uuidString, to: transcript))
         #expect(try String(contentsOf: transcript, encoding: .utf8) == "kept")
+    }
+
+    /// A reply's time, with a fraction or none, as ISO8601FormatStyle with
+    /// fractions reads it.
+    @Test func aReplyTimeIsReadAsTheFractionalStyleReadsIt() {
+        var random = SeededRandom(state: 3)
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        for _ in 0..<5_000 {
+            let fraction = (0..<Int.random(in: 0...7, using: &random)).map { _ in String(Int.random(in: 0...9, using: &random)) }.joined()
+            let fields = [Int.random(in: 1900...2200, using: &random), Int.random(in: 1...13, using: &random), Int.random(in: 1...31, using: &random),
+                          Int.random(in: 0...24, using: &random), Int.random(in: 0...59, using: &random), Int.random(in: 0...60, using: &random)]
+            let text = String(format: "%04ld-%02ld-%02ldT%02ld:%02ld:%02ld", fields[0], fields[1], fields[2], fields[3], fields[4], fields[5])
+                + (fraction.isEmpty ? "" : "." + fraction) + "Z"
+            #expect(LineMomentSearch.parseTimestamp(text) == (try? style.parse(text)), "\(text)")
+        }
     }
 }

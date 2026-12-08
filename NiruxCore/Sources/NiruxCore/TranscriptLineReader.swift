@@ -6,6 +6,17 @@ public protocol TranscriptLineParser {
     mutating func consume(line: Data)
 }
 
+extension TranscriptLineParser {
+    /// A progress or file history snapshot line, by its first bytes: its
+    /// type is that one, JSONSerialization keeping the first of two equal keys.
+    static func isProgressOrSnapshot(_ line: Data) -> Bool {
+        line.starts(with: progressPrefix) || line.starts(with: snapshotPrefix)
+    }
+}
+
+private let progressPrefix = Data(#"{"type":"progress","#.utf8)
+private let snapshotPrefix = Data(#"{"type":"file-history-snapshot","#.utf8)
+
 /// Reads a growing transcript incrementally, a whole line at a time: each
 /// read resumes where the previous one stopped, keeps an unfinished last
 /// line for the next, and starts over with the parser it began with when
@@ -29,6 +40,8 @@ public struct TranscriptLineReader<Parser: TranscriptLineParser> {
         let device: dev_t
         let inode: ino_t
     }
+    private var lastMtimeSec: Int = 0
+    private var lastMtimeNsec: Int = 0
 
     /// Where the next read starts: the file's size once it was read through.
     public var readOffset: off_t { offset }
@@ -67,6 +80,20 @@ public struct TranscriptLineReader<Parser: TranscriptLineParser> {
     /// The same, taking the bytes it reads off `budget`: readers that share
     /// one stop together.
     public mutating func readAppended(budget: inout Int) -> Bool {
+        var scratch = Data()
+        return readAppended(budget: &budget, knownStatus: nil, scratch: &scratch)
+    }
+
+    mutating func readAppended(budget: inout Int, knownStatus: FileStatus?, scratch: inout Data) -> Bool {
+        if let knownStatus, knownStatus.isFile,
+           let fileIdentity,
+           fileIdentity.device == knownStatus.device,
+           fileIdentity.inode == knownStatus.inode,
+           knownStatus.size == offset,
+           knownStatus.mtimeSec == lastMtimeSec,
+           knownStatus.mtimeNsec == lastMtimeNsec {
+            return true
+        }
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return true }
         defer { close(fd) }
@@ -85,22 +112,27 @@ public struct TranscriptLineReader<Parser: TranscriptLineParser> {
                 isSkippingLine = true
             }
         }
+        lastMtimeSec = info.st_mtimespec.tv_sec
+        lastMtimeNsec = info.st_mtimespec.tv_nsec
 
         let start = offset
         defer { budget -= Int(offset - start) }
         let end = min(info.st_size, offset + off_t(max(0, budget)))
         guard offset < end else { return offset >= info.st_size }
-        var chunk = Data(count: chunkSize)
+        let needed = Int(min(off_t(chunkSize), end - offset))
+        if scratch.count < needed {
+            scratch = Data(count: needed)
+        }
         while offset < end {
             let wanted = Int(min(off_t(chunkSize), end - offset))
-            let count = chunk.withUnsafeMutableBytes { buffer in
+            let count = scratch.withUnsafeMutableBytes { buffer in
                 pread(fd, buffer.baseAddress, wanted, offset)
             }
             guard count > 0 else { return true } // shrank under us, or EIO: retry next read
             offset += off_t(count)
             // Frees what JSONSerialization autoreleased: a catch-up would
             // otherwise hold every parsed line until its read ends.
-            autoreleasepool { consume(chunk.prefix(count)) }
+            autoreleasepool { consume(scratch.prefix(count)) }
         }
         return offset >= info.st_size
     }
@@ -119,7 +151,13 @@ public struct TranscriptLineReader<Parser: TranscriptLineParser> {
                     parser.consume(line: partialLine)
                 }
             }
-            if !partialLine.isEmpty { partialLine = Data() }
+            if !partialLine.isEmpty {
+                if partialLine.count <= chunkSize {
+                    partialLine.removeAll(keepingCapacity: true)
+                } else {
+                    partialLine = Data()
+                }
+            }
             start = bytes.index(after: newline)
         }
         let rest = bytes[start...]

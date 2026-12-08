@@ -140,8 +140,8 @@ extension WorkspaceInfo {
     /// task stands, else the branch.
     var rowSummary: SidebarRowSummary { rowSummary(includesNextStep: true) }
 
-    func rowSummary(includesNextStep: Bool) -> SidebarRowSummary {
-        let age = lastActivityAt.map { SidebarRowSummary.Trailing.age(SidebarView.cardAge(since: $0)) }
+    func rowSummary(includesNextStep: Bool, now: Date = Date()) -> SidebarRowSummary {
+        let age = lastActivityAt.map { SidebarRowSummary.Trailing.age(SidebarView.cardAge(since: $0, now: now)) }
         func row(_ mark: SidebarRowMark, _ text: String, _ tone: SidebarStatusLine.Tone,
                  _ action: SidebarStatusLine.Action? = nil, linkText: String? = nil,
                  trailing: SidebarRowSummary.Trailing? = nil) -> SidebarRowSummary {
@@ -197,7 +197,7 @@ extension WorkspaceInfo {
         // asking comes before work. An answer waiting to be typed comes
         // after: a Claude restarted since works through the user's prompt.
         if case .asking(let asking, let pending)? = step {
-            let wait = pending.waitAge.map { " · " + $0 } ?? ""
+            let wait = pending.waitAge(now: now).map { " · " + $0 } ?? ""
             return row(.asking, "Asking \(pending.parentTitle)" + wait, .neutral, .missionQuestion(columnIndex: asking.index))
         }
         if case .working(let working)? = step {
@@ -226,8 +226,8 @@ extension WorkspaceInfo {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
-        // too.
-        if let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
+        // too. A kept agent asleep until a wake still ahead sleeps on.
+        if wake?.state != .next, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
             return SidebarRowSummary(
                 mark: .idle,
                 status: SidebarStatusLine(

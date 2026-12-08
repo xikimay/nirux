@@ -92,7 +92,11 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
 
     private func decode(_ data: Data) -> [Entry] {
         let decoder = JSONDecoder()
-        return data.split(separator: UInt8(ascii: "\n")).compactMap { try? decoder.decode(Entry.self, from: $0) }
+        var out: [Entry] = []
+        data.forEachLine { line in
+            if let entry = try? decoder.decode(Entry.self, from: line) { out.append(entry) }
+        }
+        return out
     }
 
     /// Reads only the first line, unless it is past `keptDays` (or can't be
@@ -107,9 +111,9 @@ struct SpaceLog<Entry: Codable & Sendable>: Sendable {
         // Never over a file it couldn't read.
         guard case .data(let data) = BoardConfigStore.read(url, maxBytes: readLimit) else { return }
         let kept = decode(data).filter { time($0) >= now - Double(keptDays - 1) * Self.day }
-        let lines = kept.compactMap { try? JSONEncoder().encode($0) }.map { $0 + Data("\n".utf8) }
+        let encoded = Data.encodeJSONLines(kept, capacityHint: kept.count * 128)
         do {
-            try SpaceDefaultsStore.writePrivately(lines.reduce(Data(), +), to: url)
+            try SpaceDefaultsStore.writePrivately(encoded, to: url)
         } catch {
             NiruxDebugLog.log("\(fileName): could not trim \(url.path): \(error)")
         }

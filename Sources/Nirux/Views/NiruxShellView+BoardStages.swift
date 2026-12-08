@@ -41,7 +41,8 @@ extension NiruxShellView {
                     )
                 }
                 return sidebarWorkspaceInfo(
-                    at: index, columns: columns, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }
+                    at: index, columns: columns, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title },
+                    snapshot: snapshot
                 )
             }()
             if workspace.isLead {

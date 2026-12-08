@@ -884,7 +884,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 space.addColumn(command: agent.command(), cwd: space.cwd)
                 let column = try XCTUnwrap(space.columns.last)
                 let pty = try XCTUnwrap(column.pty)
-                waitUntil("Claude in the new terminal") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+                waitUntil("Claude in the new terminal") { pty.foregroundProcess(snapshot: shell.shownReading())?.name == "claude" }
                 let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
                 for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit, .stop] {
                     _ = pty.applyAgentHook(.init(kind: .claude, name: name, sessionID: "s", emitterProcess: process,

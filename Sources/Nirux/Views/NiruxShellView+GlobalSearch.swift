@@ -61,9 +61,7 @@ extension NiruxShellView {
             .filter { !$0.isClosing }
             .flatMap { workspace in
                 workspace.columns.enumerated().compactMap { index, column -> GlobalSearchPanel.Target? in
-                    guard !column.isClosing, column.terminalView != nil,
-                          let pty = column.pty, !pty.hasExited
-                    else { return nil }
+                    guard !column.isClosing, let pty = column.pty, !pty.hasExited else { return nil }
                     let session = pty.terminalSession
                     return GlobalSearchPanel.Target(
                         column: column,

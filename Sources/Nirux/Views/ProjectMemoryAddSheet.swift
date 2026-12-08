@@ -15,6 +15,10 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         let text: String
     }
 
+    /// Told the sheet and its parent as it goes up; what it returns is
+    /// called once the sheet ends, whoever ends it.
+    typealias Note = @MainActor (NSWindow, NSWindow) -> @MainActor () -> Void
+
     static let size = NSSize(width: 520, height: 400)
     static let addTitle = "Add"
 
@@ -26,18 +30,19 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
     let descriptionField = NSTextField()
     let textView = NSTextView()
     private(set) var addButton: NSButton?
-    private var onAdd: (Item) -> Void = { _ in }
+    private var onEnd: (Item?) -> Void = { _ in }
     /// The memory folder's names, read once: the file a memory would get.
     private var takenNames: Set<String> = []
     private var scopes: [ProjectMemory.Scope] = [.whenRelevant, .always]
 
-    /// Shows the sheet on `parent`; `onAdd` gets the item once the user adds
-    /// it. Without `allowsMemory` (auto-memory off), only Always is offered.
+    /// Shows the sheet on `parent`; `onEnd` gets the item once the user adds
+    /// it, nil once they cancel. Without `allowsMemory` (auto-memory off),
+    /// only Always is offered.
     func begin(
         on parent: NSWindow, memoryFolder: URL, allowsMemory: Bool, filledWith item: Item? = nil,
-        onAdd: @escaping (Item) -> Void
+        noting note: Note = { _, _ in {} }, onEnd: @escaping (Item?) -> Void
     ) {
-        self.onAdd = onAdd
+        self.onEnd = onEnd
         takenNames = ProjectMemory.fileNames(in: memoryFolder)
         scopes = allowsMemory ? [.whenRelevant, .always] : [.always]
         let window = makeWindow()
@@ -50,7 +55,8 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
             textView.string = item.text
         }
         update()
-        parent.beginSheet(window)
+        let ended = note(window, parent)
+        parent.beginSheet(window) { _ in MainActor.assumeIsolated { ended() } }
         window.makeFirstResponder(titleField)
     }
 
@@ -69,11 +75,12 @@ final class ProjectMemoryAddSheet: NSObject, NSTextFieldDelegate, NSTextViewDele
         let item = item
         guard isComplete(item) else { return NSSound.beep() }
         close()
-        onAdd(item)
+        onEnd(item)
     }
 
     @objc func cancel() {
         close()
+        onEnd(nil)
     }
 
     private func close() {

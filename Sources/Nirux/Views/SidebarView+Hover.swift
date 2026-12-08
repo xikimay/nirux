@@ -16,8 +16,10 @@ extension SidebarView {
     private func applyHover(_ target: SidebarHoverTarget?, on: Bool) {
         guard let target else { return }
         if let workspaceIndex = target.workspaceIndex {
-            cardHoverViews[workspaceIndex]?.layer?.backgroundColor =
-                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            let fill = on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+            let hover = cardHoverViews[workspaceIndex]
+            // A glass line's band is a layer of its own.
+            if let band = hover as? GlassBandView { band.fill = fill } else { hover?.layer?.backgroundColor = fill }
             menuBadgeViews[workspaceIndex]?.isCardHovered = on
             trailingLabels[workspaceIndex]?.isHidden = on
         }
@@ -117,7 +119,8 @@ extension SidebarView {
              .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _):
+             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
+             .wakeContinue(let workspaceIndex, _):
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
             }

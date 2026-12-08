@@ -243,6 +243,15 @@ final class SidebarView: NSView {
     /// its hit area carries: `lastInfos` is already the next build's when
     /// a rebuild reads where the list was (`scrollAnchor`).
     var builtRowIDs: [Int: String] = [:]
+    /// The size the rows were last built for, and a rebuild asked of the
+    /// next layout pass whatever the size: idle passes build nothing.
+    var lastLayoutSize: NSSize?
+    var isRebuildAsked = false
+    /// The last build's cards, by task; and while a build runs (from its
+    /// start to its end, `rebuildContent`), the previous build's it may still
+    /// take back: a card whose key holds moves instead of being drawn again.
+    var builtCards: [String: BuiltCard] = [:]
+    var reusableCards: [String: BuiltCard] = [:]
 
     /// First-launch checklist, shown below the workspaces while set; nil
     /// hides it. Owned by NiruxShellView.
@@ -299,7 +308,8 @@ final class SidebarView: NSView {
     /// this space's list: `update` folds it back on a space switch or once
     /// the list is empty, so it never reappears unfolded. Not saved.
     private(set) var isInactiveSectionCollapsed = true
-    /// The last render's views, the cards': the next one tears them down.
+    /// The last render's views, in their built order: the next one tears them
+    /// down, but for the cards it takes back.
     var expandedViews: [NSView] = []
     var hitAreas: [SidebarHitArea] = []
 
@@ -436,9 +446,12 @@ final class SidebarView: NSView {
 
     override func layout() {
         super.layout()
-        isTilingScrollView = true
-        contentScrollView.frame = bounds
-        isTilingScrollView = false
+        if contentScrollView.frame != bounds {
+            isTilingScrollView = true
+            contentScrollView.frame = bounds
+            isTilingScrollView = false
+        }
+        guard isRebuildAsked || bounds.size != lastLayoutSize else { return }
         rebuildContent()
     }
 
@@ -465,6 +478,7 @@ final class SidebarView: NSView {
     @objc private func clipResized() {
         guard !isTilingScrollView, contentScrollView.frame.size == bounds.size,
               contentScrollView.contentSize.width != listWidth else { return }
+        isRebuildAsked = true
         needsLayout = true
     }
 
@@ -490,6 +504,7 @@ final class SidebarView: NSView {
             noteRowMoments(from: lastInfos, to: workspaces)
             noteResidentMoves(from: lastInfos, to: workspaces)
             noteAgentMoments(from: lastInfos, to: workspaces)
+            noteCharacterChanges(from: lastInfos, to: workspaces)
         }
         lastProfiles = profiles
         lastInfos = workspaces
@@ -536,6 +551,16 @@ final class SidebarView: NSView {
     /// A kept agent fell asleep, woke, asked or was answered (see
     /// SidebarView+Wakes), by workspace.
     var agentMoments: [String: AgentMoment] = [:]
+    /// What the Lead's and the agents' characters showed a moment ago, by
+    /// workspace, while the change plays (see SidebarView+Characters).
+    var characterChanges: [String: CharacterChange] = [:]
+    /// The characters the rows show, by workspace.
+    var characterViews: [String: AgentCharacterView] = [:]
+    /// The agents asleep on the line they share, as built: none has a row of its own.
+    var groupedSleeperIDs: Set<String> = []
+    var blinkTimer: Timer?
+    /// Between two blinks; tests set it.
+    var blinkPause: () -> TimeInterval = { .random(in: 2.6...6.4) }
     var archivedBumpAt: CFTimeInterval?
     weak var archivedCountLabel: NSTextField?
 
@@ -548,6 +573,8 @@ final class SidebarView: NSView {
 
     /// The clock the rows' movements are timed from; tests set it.
     var clock: () -> CFTimeInterval = { CACurrentMediaTime() }
+    /// The wall clock the cards' ages read; tests set it.
+    var wallClock: () -> Date = { Date() }
 
     /// For the stale-rows log (see SidebarView+StaleLog), on the `clock`:
     /// when the rows were last rebuilt, when an update last came, when
@@ -653,12 +680,13 @@ final class SidebarView: NSView {
         }
         hasher.combine(animates)
         hasher.combine(navigation)
+        let date = wallClock()
         for workspace in lastInfos {
             if let question = WorkspaceInfo.questionColumn(in: workspace.columns)?.missionQuestion {
-                hasher.combine(question.waitAge)
+                hasher.combine(question.waitAge(now: date))
             }
             if let lastActivityAt = workspace.lastActivityAt {
-                hasher.combine(Self.cardAge(since: lastActivityAt))
+                hasher.combine(Self.cardAge(since: lastActivityAt, now: date))
             }
         }
         hasher.combine(bounds.width)
@@ -793,6 +821,7 @@ final class SidebarView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         notePointer(.move)
+        turnCharacters(to: event.locationInWindow)
         let point = contentDocumentView.convert(event.locationInWindow, from: nil)
 
         trackTaskPreview(at: point)
@@ -855,7 +884,8 @@ final class SidebarView: NSView {
              .agentInterrupt(let workspaceIndex, _, _), .missionTypeNow(let workspaceIndex, _, _),
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
-             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _):
+             .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
+             .wakeContinue(let workspaceIndex, _):
             clearHover()
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
@@ -952,7 +982,7 @@ final class SidebarView: NSView {
             workspaceActionMenu(workspaceIndex: workspaceIndex, columnIndex: nil)
                 .popUp(positioning: nil, at: point, in: self)
         case .permissionDecision, .agentResume, .agentInterrupt, .missionTypeNow, .deferredAgentResume, .turnAnswer, .missionAnswer,
-             .contextOffer, .budgetChoice, .cloudAction, .actionBlock, .inert:
+             .contextOffer, .budgetChoice, .cloudAction, .wakeContinue, .actionBlock, .inert:
             break // buttons go through trackApprovalClick; the block is inert
         }
     }
@@ -1200,7 +1230,8 @@ final class SidebarView: NSView {
                  .contextOffer(let workspaceIndex, let columnIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
-                 .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _):
+                 .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
+                 .wakeContinue(let workspaceIndex, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
             case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:
@@ -1211,6 +1242,7 @@ final class SidebarView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        turnCharacters(to: nil)
         if isExpanded, let id = taskPreview.workspaceID { taskPreview.leave(id) }
         clearHover()
         setHoverTarget(nil)
@@ -1239,12 +1271,18 @@ final class SidebarView: NSView {
     }
 
     private func clearHover() {
+        guard hoveredLabel != nil else { return }
+        dropLinkUnderline()
+        NSCursor.arrow.set()
+    }
+
+    /// The link under the pointer loses its underline; the cursor stays.
+    func dropLinkUnderline() {
         guard let label = hoveredLabel else { return }
         let attr = NSMutableAttributedString(attributedString: label.attributedStringValue)
         attr.removeAttribute(.underlineStyle, range: NSRange(location: 0, length: attr.length))
         label.attributedStringValue = attr
         hoveredLabel = nil
-        NSCursor.arrow.set()
     }
 
     static func leadRecoveryURL(_ issue: LeadLaunchIssue, workspaceID: String) -> String {

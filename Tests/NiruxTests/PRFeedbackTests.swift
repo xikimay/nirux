@@ -227,8 +227,8 @@ final class PRFeedbackTests: XCTestCase {
         XCTAssertEqual(label.stringValue.replacingOccurrences(of: "\u{FFFC}", with: ""), "12")
         XCTAssertEqual(label.toolTip, "PR feedback nobody dealt with: 1 from people, 2 from bots")
         XCTAssertEqual(
-            SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260),
-            SidebarExpandedMetrics.workspaceHeight(for: info(nil), sidebarWidth: 260),
+            SidebarExpandedMetrics.workspaceHeight(for: workspace, sidebarWidth: 260, now: Date()),
+            SidebarExpandedMetrics.workspaceHeight(for: info(nil), sidebarWidth: 260, now: Date()),
             "no row of its own"
         )
     }

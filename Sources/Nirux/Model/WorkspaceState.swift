@@ -136,6 +136,15 @@ final class WorkspaceState {
     /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
     /// launches; a task let go loses it.
     var wake: AgentWake?
+    /// A resident's character, drawn from its name when it is kept
+    /// (`WorkspaceStore.setResident`): its own under another name, and in
+    /// another space unless an agent there has it. Kept across launches; a
+    /// task let go loses it.
+    var character: AgentCharacter?
+    /// When its wakes went by themselves, on the local day of the last:
+    /// `AgentWake.dailyCap` of them hold the next (`AgentWake.hold`).
+    /// Kept across launches.
+    var wokeAt: [TimeInterval] = []
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the
@@ -345,7 +354,8 @@ final class WorkspaceState {
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
         initialAgentUUID: String = UUID().uuidString,
-        firstColumn: ColumnState? = nil
+        firstColumn: ColumnState? = nil,
+        createDefaultColumn: Bool = true
     ) {
         self.id = id
         self.taskFolder = taskFolder
@@ -376,7 +386,7 @@ final class WorkspaceState {
 
         if let firstColumn {
             insertColumn(firstColumn)
-        } else {
+        } else if createDefaultColumn {
             addColumn(agentUUID: initialAgentUUID)
         }
     }

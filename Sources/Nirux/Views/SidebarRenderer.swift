@@ -10,24 +10,36 @@ enum SidebarRenderer {
 
     // MARK: - Diff stats
 
+    private static func digitsBefore(_ word: String, in raw: String) -> Substring? {
+        let target = " " + word
+        var searchStart = raw.startIndex
+        while let found = raw.range(of: target, range: searchStart..<raw.endIndex) {
+            var numStart = found.lowerBound
+            while numStart > raw.startIndex {
+                let prev = raw.index(before: numStart)
+                let scalar = raw[prev]
+                guard scalar.isASCII && scalar.isNumber else { break }
+                numStart = prev
+            }
+            if numStart < found.lowerBound {
+                return raw[numStart..<found.lowerBound]
+            }
+            searchStart = found.upperBound
+        }
+        return nil
+    }
+
     /// Format "2 files changed, 42 insertions(+), 8 deletions(-)" → "2 files, +42 -8"
     static func formatDiffStats(_ raw: String) -> String {
-        var files = ""
-        var changes: [String] = []
-        if let range = raw.range(of: #"(\d+) file"#, options: .regularExpression) {
-            let num = String(raw[range]).prefix(while: \.isNumber)
-            files = "\(num) files"
+        guard let filesNum = digitsBefore("file", in: raw) else { return raw }
+        let ins = digitsBefore("insertion", in: raw)
+        let del = digitsBefore("deletion", in: raw)
+        switch (ins, del) {
+        case (nil, nil): return "\(filesNum) files"
+        case (let i?, nil): return "\(filesNum) files, +\(i)"
+        case (nil, let d?): return "\(filesNum) files, -\(d)"
+        case (let i?, let d?): return "\(filesNum) files, +\(i) -\(d)"
         }
-        if let range = raw.range(of: #"(\d+) insertion"#, options: .regularExpression) {
-            let num = String(raw[range]).prefix(while: \.isNumber)
-            changes.append("+\(num)")
-        }
-        if let range = raw.range(of: #"(\d+) deletion"#, options: .regularExpression) {
-            let num = String(raw[range]).prefix(while: \.isNumber)
-            changes.append("-\(num)")
-        }
-        if files.isEmpty { return raw }
-        return changes.isEmpty ? files : "\(files), \(changes.joined(separator: " "))"
     }
 
     /// The card's diff: "+214 −38" in green and red, "3 files" when only
@@ -35,8 +47,7 @@ enum SidebarRenderer {
     static func diffAttributedString(_ raw: String) -> NSAttributedString {
         let font = Theme.Font.mono
         func number(_ word: String) -> String? {
-            raw.range(of: #"(\d+) \#(word)"#, options: .regularExpression)
-                .map { String(raw[$0].prefix(while: \.isNumber)) }
+            digitsBefore(word, in: raw).map(String.init)
         }
         let insertions = number("insertion")
         let deletions = number("deletion")
@@ -123,12 +134,25 @@ enum SidebarRenderer {
 
     // MARK: - Column icons
 
+    private struct SymbolKey: Hashable {
+        let name: String
+        let color: NSColor
+        let pointSizeTenths: Int
+    }
+
+    private static var symbolCache: [SymbolKey: NSImage] = [:]
+
     /// An SF Symbol in one color.
     static func symbol(_ name: String, color: NSColor, pointSize: CGFloat = 10) -> NSImage? {
+        let key = SymbolKey(name: name, color: color, pointSizeTenths: Int((pointSize * 10).rounded()))
+        if let cached = symbolCache[key] { return cached }
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-        return symbol.withSymbolConfiguration(config)
+        guard let configured = symbol.withSymbolConfiguration(config) else { return nil }
+        if symbolCache.count >= 256 { symbolCache.removeAll(keepingCapacity: true) }
+        symbolCache[key] = configured
+        return configured
     }
 
     /// Icon of a column chip (web globe, agent app icon, or process-

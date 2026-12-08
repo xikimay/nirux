@@ -16,17 +16,19 @@ extension NiruxShellView {
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
-        circlingHintEnabled = PersistedSettings.effective(persisted?.settings).agentCirclingHint
-        turnStatusEnabled = PersistedSettings.effective(persisted?.settings).showTurnStatus
-        catchUpEnabled = PersistedSettings.effective(persisted?.settings).showCatchUp
-        boardOrder = PersistedSettings.effective(persisted?.settings).boardOrder
+        let effectiveSettings = PersistedSettings.effective(persisted?.settings)
+        circlingHintEnabled = effectiveSettings.agentCirclingHint
+        turnStatusEnabled = effectiveSettings.showTurnStatus
+        catchUpEnabled = effectiveSettings.showCatchUp
+        boardOrder = effectiveSettings.boardOrder
         // Before anything saves: the decision needs this launch's starting point.
+        let hasStored = persisted != nil || Persistence.hasStoredState
         decideOnboardingChecklist(
             persisted: persisted,
-            hasUnreadableState: persisted == nil && Persistence.hasStoredState
+            hasUnreadableState: persisted == nil && hasStored
         )
         permissionsOnDemand = PermissionsOnDemand.atLaunch(
-            saved: persisted?.settings?.permissionsOnDemand, hasStoredState: persisted != nil || Persistence.hasStoredState
+            saved: persisted?.settings?.permissionsOnDemand, hasStoredState: hasStored
         )
         let loadedProfiles = projectStore.load(
             mirror: persisted?.workspaceProfiles,
@@ -35,6 +37,11 @@ extension NiruxShellView {
         workspaceStore.deletedProfileIDs = projectStore.deletedIDs
         guard let state = persisted, !state.workspaces.isEmpty else {
             workspaceStore.replaceProfiles(loadedProfiles, activeProfileID: activeProfileID)
+            if workspaces.isEmpty {
+                installInitialHomeWorkspace()
+                updateSidebar()
+                relayoutForNewSize()
+            }
             return
         }
         for workspace in workspaces { workspace.containerView.removeFromSuperview() }
@@ -60,6 +67,11 @@ extension NiruxShellView {
         // One Lead per space, never in General (a hand-edited or merged
         // file, a space deleted by an older build): the first one stays.
         var spacesWithALead = Set<String>()
+        var restored: [WorkspaceState] = []
+        restored.reserveCapacity(state.workspaces.count)
+        var restoredBoardSpaces = Set<String>()
+        var restoredReviewWorktrees: [String] = []
+        let missionHandoffs = effectiveSettings.missionHandoffsEnabled
         for persistedWS in state.workspaces {
             let persistedProfileID = persistedWS.profileID ?? WorkspaceProfile.defaultID
             let profileID = validProfileIDs.contains(persistedProfileID)
@@ -78,17 +90,20 @@ extension NiruxShellView {
                 parentWorkspaceID: persistedWS.parentWorkspaceID ?? persistedWS.id.flatMap { missionChildParents[$0] ?? nil },
                 parentIsSettled: persistedWS.parentIsSettled || persistedWS.parentWorkspaceID != nil || persistedWS.missionID == nil
                     || persistedWS.id.map { missionChildParents[$0] != nil } == true,
-                missionHandoffsEnabled: PersistedSettings.effective(state.settings).missionHandoffsEnabled,
+                missionHandoffsEnabled: missionHandoffs,
                 startedOutsideNirux: persistedWS.startedOutsideNirux,
                 startedByAgent: persistedWS.startedByAgent,
                 isLead: isLead,
                 reportsToLead: persistedWS.reportsToLead,
                 reportsToTask: persistedWS.reportsToTask,
                 taskFolder: isLead ? nil : persistedWS.taskFolder,
-                firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil
+                firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil,
+                createDefaultColumn: false
             )
             workspace.isResident = persistedWS.isResident && !isLead
             workspace.wake = workspace.isResident ? persistedWS.wake : nil
+            workspace.character = workspace.isResident ? persistedWS.character : nil
+            workspace.wokeAt = persistedWS.wokeAt ?? []
             // A Lead, or a resident, is never parked.
             workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
@@ -111,13 +126,13 @@ extension NiruxShellView {
             }
             workspace.mergeWaits = waits
             workspace.cloudTask = persistedWS.cloudTask
-            // Remove the default column created by WorkspaceState.init
-            if !waiting, let first = workspace.columns.first { first.view.removeFromSuperview(); workspace.columns.removeAll() }
             for persistedColumn in persistedWS.columns where !waiting {
                 restoreColumn(
                     persistedColumn,
                     in: workspace,
                     spacesWithTheirOwnBoard: spacesWithTheirOwnBoard,
+                    restoredBoardSpaces: &restoredBoardSpaces,
+                    restoredReviewWorktrees: &restoredReviewWorktrees,
                     claimedSessionIDs: &claimedSessionIDs
                 )
             }
@@ -128,9 +143,11 @@ extension NiruxShellView {
             }
             workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
             wireWorkspace(workspace)
-            workspaces.append(workspace)
+            restored.append(workspace)
             verticalStrip.addSubview(workspace.containerView)
         }
+        workspaceStore.replaceWorkspaces(restored)
+        workspaceStore.drawMissingCharacters()
         if let activeWorkspaceID = state.activeWorkspaceID,
            workspaceStore.selectWorkspace(id: activeWorkspaceID) {
             // Restored by stable identity.
@@ -172,6 +189,8 @@ extension NiruxShellView {
         _ persistedColumn: PersistedColumn,
         in workspace: WorkspaceState,
         spacesWithTheirOwnBoard: Set<String>,
+        restoredBoardSpaces: inout Set<String>,
+        restoredReviewWorktrees: inout [String],
         claimedSessionIDs: inout ClaimedSessionIDs
     ) {
         let holdsWorker = workspace.cloudTask.map { $0.workerID == persistedColumn.agentUUID && persistedColumn.agentUUID != nil } == true
@@ -242,11 +261,11 @@ extension NiruxShellView {
             let projectID = workspace.profileID
             let wasSwitched = persistedColumn.boardProjectID.map { $0 != projectID } ?? false
             if !hasTeam(inSpace: projectID)
-                || projectBoardLocation(projectID: projectID) != nil
-                || workspace.columns.contains(where: { $0.projectBoard?.projectID == projectID })
+                || restoredBoardSpaces.contains(projectID)
                 || wasSwitched && spacesWithTheirOwnBoard.contains(projectID) {
                 workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)
             } else {
+                restoredBoardSpaces.insert(projectID)
                 let board = makeProjectBoard(projectID: projectID, offersSettings: false)
                 workspace.addProjectBoardColumn(board)
                 board.reload()
@@ -254,10 +273,10 @@ extension NiruxShellView {
         case .branchReview:
             // One review per worktree: a second one (a hand-edited state)
             // comes back as a terminal, as in an older build.
-            if branchReviewLocation(worktree: persistedColumn.cwd) != nil
-                || workspace.columns.contains(where: { $0.branchReview.map { Self.isSameFolder($0.worktree, persistedColumn.cwd) } == true }) {
+            if restoredReviewWorktrees.contains(where: { Self.isSameFolder($0, persistedColumn.cwd) }) {
                 workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)
             } else {
+                restoredReviewWorktrees.append(persistedColumn.cwd)
                 // It loads its page and reads the branch once its
                 // workspace shows (`scheduleBranchReviewsOnScreen`).
                 workspace.addBranchReviewColumn(makeBranchReview(
@@ -445,6 +464,8 @@ extension NiruxShellView {
                     isImported: workspace.isImported,
                     isResident: workspace.isResident,
                     wake: workspace.isResident ? workspace.wake : nil,
+                    character: workspace.isResident ? workspace.character : nil,
+                    wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

@@ -202,9 +202,9 @@ struct SidebarMissionQuestion: Hashable {
     /// When the child asked (epoch seconds): its place in ⌘J's queue and
     /// the inbox once handed to the user.
     var askedAt: TimeInterval = 0
-    var waitAge: String? {
+    func waitAge(now: Date = Date()) -> String? {
         guard askedAt > 0, handOff == nil, !isAnswered else { return nil }
-        return SidebarView.cardAge(since: askedAt)
+        return SidebarView.cardAge(since: askedAt, now: now)
     }
 
     /// What blocks the child, and the answer it recommends (what it needs,
@@ -317,6 +317,9 @@ struct SidebarPermissionApproval: Hashable {
 struct SidebarWake: Hashable {
     let state: AgentWake.State
     let line: String
+    /// Asleep until then: the day its line says ("Dec 12"), and the moment.
+    var when: String?
+    var at: TimeInterval = 0
 }
 
 struct WorkspaceInfo: Hashable {
@@ -367,16 +370,35 @@ struct WorkspaceInfo: Hashable {
     /// The space's Lead: first, never moved, dragged or parked.
     var isLead = false
     /// A task kept as an agent (`WorkspaceState.isResident`): under the
-    /// Lead, with a face; moved among the others only, never dragged or
-    /// parked.
+    /// Lead; moved among the others only, never dragged or parked.
     var isResident = false
     /// Listed above the Plan and Tasks headers.
     var isPinned: Bool { isLead || isResident }
     /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
     var wake: SidebarWake?
-    /// A kept agent at rest until its wake, which its row says: its face's
-    /// eyes are closed.
-    @MainActor var sleeps: Bool { wake?.state == .next && rowSummary.saysWake }
+    /// A kept agent's character (`WorkspaceState.character`).
+    var character: AgentCharacter?
+    /// The Lead of a space that keeps agents: it stands with them, as its star.
+    var leadsAgents = false
+    /// Its glass character, where its line is one of the agents' pane (docs/kept-agents.md).
+    var figure: GlassFigure? {
+        if isLead { return leadsAgents ? .lead : nil }
+        return isResident ? character.map(GlassFigure.agent) : nil
+    }
+
+    /// What its character shows of it, from its row's words.
+    @MainActor func characterState(summary: SidebarRowSummary) -> CharacterState {
+        switch summary.mark {
+        case .needsYou: return .asking
+        case .error: return .failed
+        case .working: return .working
+        default: break
+        }
+        guard let wake, summary.saysWake else { return .idle }
+        return wake.state == .next ? .asleep : .waking
+    }
+
+    @MainActor var characterState: CharacterState { characterState(summary: rowSummary) }
     /// The task this one is listed under (a sub-task, or a Mission child):
     /// drawn indented, moved among its siblings only, never dragged.
     var parentTitle: String?
@@ -530,6 +552,8 @@ enum SidebarHitRegion {
     case budgetChoice(workspaceIndex: Int, offer: SidebarBudgetOffer, choice: BudgetChoice)
     /// Resume Here (or Retry…) under a task Nirux Cloud holds.
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
+    /// Continue under a kept agent whose wake waits past the day's own.
+    case wakeContinue(workspaceIndex: Int, workspaceID: String)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -649,6 +673,11 @@ enum SidebarHoverTarget: Hashable {
     /// moves; another action (Retry after Resume Here) arms again.
     static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
         "cloud|\(offer.workspaceID)|\(offer.action)"
+    }
+
+    /// Key of a held wake's Continue: its task, wherever its row moves.
+    static func wakeContinueButtonKey(workspaceID: String) -> String {
+        "wake-continue|\(workspaceID)"
     }
 
     /// Key of a budget choice's button: its task and budget, wherever its

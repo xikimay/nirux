@@ -7,13 +7,23 @@ import Foundation
 public enum KnowledgeLinks {
     static let idPattern = #"b-[0-9a-f]{12}"#
 
+    private static let citedRegex = try? NSRegularExpression(pattern: #"\b"# + idPattern + #"\b"#)
+
     public static func isBrickID(_ text: String) -> Bool {
-        text.range(of: "^\(idPattern)\\z", options: .regularExpression) != nil
+        var copy = text
+        return copy.withUTF8 { buf in
+            guard buf.count == 14, buf[0] == 0x62, buf[1] == 0x2D else { return false }
+            for i in 2..<14 {
+                let b = buf[i]
+                if !((b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66)) { return false }
+            }
+            return true
+        }
     }
 
     /// The brick ids `text` cites, in order, once each.
     public static func cited(in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: #"\b"# + idPattern + #"\b"#) else { return [] }
+        guard let regex = citedRegex else { return [] }
         var seen = Set<String>()
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             guard let range = Range(match.range, in: text) else { return nil }

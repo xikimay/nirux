@@ -35,9 +35,10 @@ extension Plan {
             let inFeature = top.kind == .feature
             let isFolded = inFeature && folded.contains(top.id)
             if inFeature { listing.entries.append(.feature(top, isFolded: isFolded)) }
-            for line in (inFeature ? top.descendants : [top] + top.descendants) where Self.listedKinds.contains(line.kind) {
+            top.visit { line in
+                guard Self.listedKinds.contains(line.kind) else { return }
                 if let workspaceID = line.workspaceID {
-                    guard listed.contains(workspaceID) else { continue }
+                    guard listed.contains(workspaceID) else { return }
                     inPlan.insert(workspaceID)
                     if !isFolded || shown.contains(workspaceID) { listing.entries.append(.task(workspaceID: workspaceID, inFeature: inFeature)) }
                 } else if leadLinesApart, !inFeature, line.kind == .lead {

@@ -79,6 +79,11 @@ public struct Plan: Codable, Hashable, Sendable {
         /// What it holds, at any depth, from the top down.
         public var descendants: [Line] { children.flattened }
 
+        func visit(_ body: (Line) -> Void) {
+            body(self)
+            for child in children { child.visit(body) }
+        }
+
         public var waitsForUser: Bool { kind == .session && current.map { $0.kind == .step && $0.isForUser } == true }
     }
 
@@ -121,7 +126,7 @@ public struct Plan: Codable, Hashable, Sendable {
     }
 
     public func line(ofWorkspace workspaceID: String) -> Line? {
-        lines.flattened.first { $0.workspaceID == workspaceID }
+        lines.path(where: { $0.workspaceID == workspaceID }).map { lines[path: $0] }
     }
 
     /// The lines from the top of the plan down to the line, the line last.
@@ -138,13 +143,21 @@ public struct Plan: Codable, Hashable, Sendable {
 }
 
 extension [Plan.Line] {
-    var flattened: [Plan.Line] { flatMap { [$0] + $0.children.flattened } }
+    var flattened: [Plan.Line] {
+        var result: [Plan.Line] = []
+        for line in self { line.visit { result.append($0) } }
+        return result
+    }
 
     /// Offsets from the top down to the line.
     func path(to id: String) -> [Int]? {
+        path(where: { $0.id == id })
+    }
+
+    func path(where matches: (Plan.Line) -> Bool) -> [Int]? {
         for (index, line) in enumerated() {
-            if line.id == id { return [index] }
-            if let rest = line.children.path(to: id) { return [index] + rest }
+            if matches(line) { return [index] }
+            if let rest = line.children.path(where: matches) { return [index] + rest }
         }
         return nil
     }
