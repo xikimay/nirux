@@ -17,7 +17,7 @@ enum NiruxMCPServer {
     /// What Claude adds to the system prompt for this server.
     static let instructions = """
         history_search reads this project's past Claude conversations: use it when a task builds on earlier \
-        work, or the code makes a choice it doesn't explain. memory_search finds project rules and notes. \
+        work, or the user or the code brings up a past decision. memory_search finds project rules and notes. \
         Nirux's binary ($NIRUX_CLI_PATH) starts no task: run it only for the --mission commands Nirux \
         gives you, and never launch the app itself (open -a Nirux, open -n) to start work: that can open a \
         second Nirux.
@@ -421,7 +421,9 @@ enum HistorySearchTool {
                 message; case and accents are ignored; "double quotes" make a phrase one term. The \
                 conversations may be in another language than yours: use their words. Returns dated \
                 excerpts, newest first, with the branch and session. A branch name or a PR number finds the \
-                conversations about it.
+                conversations about it. Worth a search before building on earlier work, when the code makes a \
+                choice it doesn't explain, and when the user asks why something was decided or dropped: the \
+                code may keep no trace of it.
                 """,
             "inputSchema": [
                 "type": "object",
