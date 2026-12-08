@@ -734,6 +734,9 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(harness.restoredAgentLaunches, [])
             XCTAssertTrue(column.isAwaitingResume)
             XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · Shall I renew it?")
+            shell.wakeNow(task)
+            XCTAssertEqual(harness.restoredAgentLaunches, [])
+            XCTAssertEqual(shell.toast?.message, "“Health” wakes once it rests: it is working, or its prompt holds a draft, a dialog or a question.")
         }
     }
 
@@ -825,6 +828,8 @@ final class AgentWakeFlowTests: XCTestCase {
             }
             XCTAssertTrue(try menu().contains(NiruxShellView.wakeNowTitle))
             XCTAssertFalse(try menu().contains(NiruxShellView.cancelWakeTitle))
+            XCTAssertTrue(harness.paletteCommandTitles().contains(NiruxShellView.wakeNowTitle), "⌘P too")
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.cancelWakeTitle))
             task.wake = AgentWake(at: now + 3_600, reason: "renewal")
             XCTAssertTrue(try menu().contains(NiruxShellView.cancelWakeTitle))
             XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today", "before its next wake")
@@ -838,16 +843,25 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// Its conversation open in another terminal, nothing goes, the user's
-    /// press neither: Resume would open another.
-    func testATurnTheQuitCutWaitsWhileAnotherTerminalRunsItsConversation() throws {
+    /// Its conversation open in another terminal, or its task on Nirux
+    /// Cloud, nothing goes; in another terminal, it rests as a task's does.
+    func testATurnTheQuitCutRestsWhileAnotherTerminalRunsItsConversation() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            shell.cloudMoves[task.id] = .init(direction: .returning, step: "Fetching")
+            shell.wakeNow(task)
+            XCTAssertNotNil(shell.cutColumn(of: task), "Nirux Cloud holds it")
+            shell.cloudMoves[task.id] = nil
+            column.layoutWithHeader(width: 600, height: 400)
+            let notice = ShellExitedOverlay.Content.notResumed(processName: "claude", summary: "claude session · last seen working", goesOn: true)
+            XCTAssertEqual(column.deferredAgentOverlay?.content, notice)
             _ = try keptAgent(harness, in: task, session: "s1")
             shell.checkAgentWakes(now: Date().timeIntervalSince1970)
             shell.wakeNow(task)
             XCTAssertTrue(column.isAwaitingResume)
+            XCTAssertNil(shell.cutColumn(of: task))
+            XCTAssertEqual(column.deferredAgentOverlay?.content, .notResumed(processName: "claude", summary: "claude session · last seen working"))
             XCTAssertEqual(harness.restoredAgentLaunches, [])
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }

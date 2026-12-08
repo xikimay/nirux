@@ -313,7 +313,9 @@ final class LazyRestoreTests: XCTestCase {
                            "Not resumed yet — click to resume", "showing it doesn't")
             let asked = try agent("resting", in: shell)
             XCTAssertEqual(asked.deferredAgent?.asked, "Shall I renew it?")
-            XCTAssertEqual(NiruxShellView.sidebarDeferredAgent(of: asked)?.asked, "Shall I renew it?")
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: asked, in: try task("resting", in: shell))?.asked, "Shall I renew it?")
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: asked, in: try task("resting", in: shell))?.choosesMode, false)
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: try agent("outside", in: shell), in: try task("outside", in: shell))?.choosesMode, true)
             let saved = shell.persistedState().workspaces.first { $0.title == "resting" }
             XCTAssertEqual(saved?.columns.first?.lastAgentQuestion, "Shall I renew it?", "kept until it resumes")
             // Weighed when its column came back: a task kept since isn't told, nor an agent that is one no more.
@@ -324,6 +326,10 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertNil(shell.cutColumn(of: other))
             try keep(kept, false)
             XCTAssertNil(shell.cutColumn(of: kept))
+            try keep(kept, true)
+            XCTAssertNil(shell.cutColumn(of: kept), "let go since: nothing tells it to go on")
+            XCTAssertEqual(cut.deferredAgentOverlay?.content, cut.deferredAgent?.notice)
+            XCTAssertEqual(cut.deferredAgent?.goesOn, false)
         }
         try withRestoredShell(state(.allAtOnce)) { shell, _ in
             XCTAssertTrue(try agent("kept", in: shell).isAwaitingResume, "its turn goes on as a wake does")

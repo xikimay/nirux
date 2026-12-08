@@ -1333,7 +1333,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// A task of the Lead's whose agent rests since Nirux restarted, off
     /// screen.
     private func restingTask(
-        _ title: String, _ launch: AgentLaunch, lead: UIFlowHarness.Lead, harness: UIFlowHarness
+        _ title: String, _ launch: AgentLaunch, lead: UIFlowHarness.Lead, harness: UIFlowHarness, startedOutsideNirux: Bool = false
     ) throws -> (workspace: WorkspaceState, column: ColumnState, mission: Mission) {
         let workspaceID = UUID().uuidString, agentUUID = UUID().uuidString
         let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
@@ -1342,7 +1342,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             branch: harness.worktreeBranch, reportsToLead: true
         ), enabled: true))
         harness.shell.addWorkspace(
-            title: title, cwd: harness.worktree, profileID: lead.space, workspaceID: workspaceID, missionID: mission.id, reportsToLead: true
+            title: title, cwd: harness.worktree, profileID: lead.space, workspaceID: workspaceID, missionID: mission.id, reportsToLead: true,
+            startedOutsideNirux: startedOutsideNirux
         )
         harness.shell.workspaceStore.selectWorkspace(id: lead.workspace.id)
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
@@ -1519,6 +1520,12 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let listed = try harness.callLeadTool(LeadTools.listTasks, [:], lead: lead).text
             XCTAssertTrue(listed.contains(" at rest since Nirux restarted (a message resumes it)"), listed)
             XCTAssertFalse(listed.contains(" awaiting Resume"), listed)
+            // A Codex opened by a link waits for the user's Resume, which asks its launch mode.
+            let link = try restingTask(
+                "Opened by a link", .codex(resume: .session(UUID().uuidString), mode: nil), lead: lead, harness: harness, startedOutsideNirux: true
+            )
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === link.workspace }), true))
+            XCTAssertTrue(try harness.callLeadTool(LeadTools.listTasks, [:], lead: lead).text.contains(" awaiting Resume"))
             // Its space's switch doesn't hold it.
             shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
             XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))

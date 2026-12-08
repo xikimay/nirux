@@ -18,7 +18,7 @@ extension NiruxShellView {
         workspaces.reduce(0) { count, workspace in count + workspace.columns.filter(\.isAwaitingResume).count }
     }
 
-    private func needsCodexModeConfirmation(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
+    func needsCodexModeConfirmation(_ column: ColumnState, in workspace: WorkspaceState) -> Bool {
         if case .codex(_, nil, _)? = column.deferredAgent?.launch { return workspace.startedOutsideNirux }
         return false
     }
@@ -306,9 +306,12 @@ extension NiruxShellView {
     }
 
     /// What a column row shows of an agent that hasn't resumed.
-    static func sidebarDeferredAgent(of column: ColumnState) -> SidebarDeferredAgent? {
+    func sidebarDeferredAgent(of column: ColumnState, in workspace: WorkspaceState) -> SidebarDeferredAgent? {
         column.deferredAgent.map {
-            SidebarDeferredAgent(agent: $0.launch.agent, summary: $0.summary, columnID: column.id, asked: $0.asked)
+            SidebarDeferredAgent(
+                agent: $0.launch.agent, summary: $0.summary, columnID: column.id, asked: $0.asked,
+                choosesMode: needsCodexModeConfirmation(column, in: workspace)
+            )
         }
     }
 }

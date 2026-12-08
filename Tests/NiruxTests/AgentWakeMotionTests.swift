@@ -17,7 +17,8 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private func row(
         _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
-        selected: Bool = false, paused: Bool = false, asked: String? = nil, ended: Bool = false, line: String = "Next: Dec 12 · renewal"
+        selected: Bool = false, paused: Bool = false, asked: String? = nil, choosesMode: Bool = false, ended: Bool = false,
+        line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
         let columns = asks ? [ColumnInfo(
@@ -33,7 +34,9 @@ final class AgentWakeMotionTests: XCTestCase {
                 index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
                 terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
             )
-            column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID, asked: asked)
+            column.deferredAgent = SidebarDeferredAgent(
+                agent: .claude, summary: "claude --resume", columnID: columnID, asked: asked, choosesMode: choosesMode
+            )
             return column
         }()] : ended ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
@@ -508,6 +511,7 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(asked.rowSummary.status, SidebarStatusLine(text: "Needs you · Shall I renew it?", tone: .needsYou))
         XCTAssertEqual(asked.characterState, .asking)
         XCTAssertEqual(asked.rowSummary.focusColumn, 0, "its row opens the column that asked")
+        XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text, "Paused · Resume", "only its Resume, which asks its launch mode, starts it")
         XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused · Resume")
     }
 

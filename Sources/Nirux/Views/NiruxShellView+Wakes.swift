@@ -98,14 +98,20 @@ extension NiruxShellView {
     /// Its cut turn goes on as a wake goes: its conversation resumed, told
     /// once (`RelaunchResume.continueText`), counted in its day; held as a
     /// wake is, until the user's press (`byUser`). False when nothing went:
-    /// held, or another terminal runs its conversation.
+    /// held, or another terminal runs its conversation, where it rests as a
+    /// task's does.
     @discardableResult
     func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
         guard let column = cutColumn(of: task), let agentUUID = column.agentUUID, let launch = column.deferredAgent?.launch,
-              byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id)
+              byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id), !cloudHolds(task)
         else { return false }
         let liveSessions = Self.liveSessionIDs(in: workspaces)
-        guard launch.openingElsewhere(liveSessions) == launch, resumeDeferredAgent(column, in: task, liveSessions: liveSessions) else { return false }
+        guard launch.openingElsewhere(liveSessions) == launch else {
+            column.letDeferredAgentRest()
+            updateSidebar()
+            return false
+        }
+        guard resumeDeferredAgent(column, in: task, liveSessions: liveSessions) else { return false }
         var notice = LeadNotice(
             workspaceID: task.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
         )
@@ -117,6 +123,11 @@ extension NiruxShellView {
         saveState()
         updateSidebar()
         return true
+    }
+
+    /// The hold on a turn the quit cut, while one holds it.
+    func heldGoOn(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
+        cutColumn(of: task).flatMap { _ in wakeHold(of: task, now: now) }
     }
 
     /// Why `task`'s wake would wait for the user at `now`.
@@ -155,8 +166,12 @@ extension NiruxShellView {
         let latest = usageMonitor?.report?.latestSessions[task.id]
         let spaceAllows = { SpaceDefaultsStore.defaults(forSpace: task.profileID).leadStartsFreshWhenCold }
         if let paused = column.deferredAgent?.launch {
-            // What it had asked the user stays on its row: the wake waits for them to open it.
-            guard paused.agent == .claude, column.deferredAgent?.asked == nil else { return nil }
+            guard paused.agent == .claude else { return nil }
+            // What it had asked the user stays on its row: the wake waits for its answer, as behind a live question.
+            if column.deferredAgent?.asked != nil {
+                let asking = AgentWake.Agent(terminal: .claude(promptFree: false, openedOnTheWake: false), hold: hold, startsFresh: false)
+                return WakeTarget(column: column, foreground: nil, model: paused.model, agent: asking)
+            }
             let cold = isWorker && ColdLead.startsFresh(
                 latest: latest, sessionID: paused.sessionID, runningSince: 0, now: now, spaceAllows: spaceAllows(), holdings: LeadHoldings()
             )
@@ -271,17 +286,21 @@ extension NiruxShellView {
     static let wakeNowTitle = "Wake Now"
     static let cancelWakeTitle = "Cancel Wake"
 
-    /// ⌘P's, for the kept agent in front while a wake is noted.
+    /// ⌘P's, for the kept agent in front while a wake is noted, or a turn
+    /// the quit cut is held.
     func wakePaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
-        guard let wake = task.wake else { return [] }
-        let noted = AgentWake.stamp(wake.at, timeZone: .current)
-        return [
-            Self.agentPaletteAction(
-                icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: "Wake “\(task.title)” now, not on \(noted)"
-            ) { [weak self, weak task] in
+        let wakeNow = { (subtitle: String) in
+            Self.agentPaletteAction(icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: subtitle) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.wakeNow(task)
-            },
+            }
+        }
+        guard let wake = task.wake else {
+            return heldGoOn(of: task, now: Date().timeIntervalSince1970) == nil ? [] : [wakeNow("Let “\(task.title)” go on now")]
+        }
+        let noted = AgentWake.stamp(wake.at, timeZone: .current)
+        return [
+            wakeNow("Wake “\(task.title)” now, not on \(noted)"),
             Self.agentPaletteAction(
                 icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)"
             ) { [weak self, weak task] in

@@ -289,6 +289,8 @@ struct SidebarDeferredAgent: Hashable {
     let columnID: UUID
     /// `DeferredAgentLaunch.asked`.
     var asked: String? = nil
+    /// A Codex opened by a link: only its Resume, which asks its launch mode, starts it.
+    var choosesMode = false
 
     var tooltip: String {
         "Not resumed yet: \(summary). Resume starts it here; showing its column does too."

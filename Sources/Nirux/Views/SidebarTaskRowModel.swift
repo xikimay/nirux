@@ -227,7 +227,8 @@ extension WorkspaceInfo {
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
         // too. A kept agent rests as it did: Nirux resumes it when it is needed.
-        if !isResident, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
+        if let paused = columns.first(where: { $0.deferredAgent.map { !isResident || $0.choosesMode } == true }),
+           let agent = paused.deferredAgent {
             return SidebarRowSummary(
                 mark: .idle,
                 status: SidebarStatusLine(

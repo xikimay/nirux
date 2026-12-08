@@ -82,8 +82,8 @@ extension BoardStages.TaskReading {
     /// The sidebar's Resume: an agent stopped on an error first (held back
     /// with why while it can't go out), else a `claude` that exited
     /// mid-turn, as the table offered it, else an agent restored at launch
-    /// that hasn't resumed ("Paused · Resume"), but a kept one: Nirux
-    /// resumes it when it is needed.
+    /// that hasn't resumed ("Paused · Resume"), but a kept one Nirux
+    /// resumes when it is needed.
     private static func resume(of info: WorkspaceInfo) -> BoardStages.Resume? {
         let columns = info.columns
         for column in columns {
@@ -96,7 +96,7 @@ extension BoardStages.TaskReading {
                 return BoardStages.Resume(kind: .afterExit, column: id)
             }
         }
-        guard !info.isResident else { return nil }
-        return columns.lazy.compactMap(\.deferredAgent).first.map { BoardStages.Resume(kind: .afterRelaunch, column: $0.columnID) }
+        return columns.lazy.compactMap(\.deferredAgent).first { !info.isResident || $0.choosesMode }
+            .map { BoardStages.Resume(kind: .afterRelaunch, column: $0.columnID) }
     }
 }

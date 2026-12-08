@@ -525,7 +525,8 @@ extension NiruxShellView {
         let agents = agentReadings(of: workspace, snapshot: snapshot)
         guard let first = agents.first else {
             let deferred = workspace.columns.compactMap { $0.taskAgentSelection(foreground: nil)?.label }
-            let rest = workspace.isResident ? " at rest since Nirux restarted (a message resumes it)" : " awaiting Resume"
+            let resumes = workspace.isResident && !workspace.columns.contains { needsCodexModeConfirmation($0, in: workspace) }
+            let rest = resumes ? " at rest since Nirux restarted (a message resumes it)" : " awaiting Resume"
             return deferred.isEmpty ? "no agent running" : deferred.joined(separator: ", ") + rest
         }
         if let waiting = agents.first(where: \.needsUser) {
