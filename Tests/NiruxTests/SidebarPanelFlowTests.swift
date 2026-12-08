@@ -150,7 +150,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.restartedAgent = claude.command()
             harness.waitUntil("its shell in front") {
                 guard let pty = health.columns.first?.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             harness.perform([NiruxShellView.wakeNowTitle], in: try menu())
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }
@@ -328,7 +328,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let task = try XCTUnwrap(shell.activeWorkspace)
             harness.waitUntil("its shell in front") {
                 guard let pty = task.columns.first?.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             let menu = shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
             harness.perform([NiruxShellView.promoteToLeadTitle], in: menu)

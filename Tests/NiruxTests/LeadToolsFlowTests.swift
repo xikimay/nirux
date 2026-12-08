@@ -47,7 +47,7 @@ final class LeadToolsFlowTests: XCTestCase {
             task.addColumn(command: standIn.command(named: "agy", arguments: ["--model", "neon-low"]), cwd: task.cwd)
             let column = try XCTUnwrap(task.columns.last)
             harness.waitUntil("the chosen model is running") {
-                column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .agy
+                column.pty?.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .agy
             }
             let list = try call(LeadTools.listTasks, lead: lead, in: harness)
             XCTAssertTrue(list.text.contains("Antigravity (neon-low)"), list.text)
@@ -124,7 +124,8 @@ final class LeadToolsFlowTests: XCTestCase {
                 try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == uuid }?.pty)
             }
             harness.waitUntil("both claudes in front") {
-                claudes.map { $0.foregroundProcess(snapshot: ProcessSnapshot())?.agent } == [.claude, .claude]
+                let reading = harness.shownReading()
+                return claudes.map { $0.foregroundProcess(snapshot: reading)?.agent } == [.claude, .claude]
             }
             XCTAssertLessThan(
                 try XCTUnwrap(lead.workspace.columns.firstIndex { $0.agentUUID == headless }),
@@ -400,7 +401,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let agentUUID = UUID().uuidString
             lead.workspace.addColumn(command: resumed.command(), agentUUID: agentUUID, cwd: harness.repo)
             let pty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             @MainActor func hook(_ name: AgentHookEvent.Name, source: String? = nil) {
                 _ = pty.applyAgentHook(AgentHookEvent(
@@ -464,7 +465,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let agentUUID = UUID().uuidString
             lead.workspace.addColumn(command: resumed.command(), agentUUID: agentUUID, cwd: harness.repo)
             let pty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID }?.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             _ = pty.applyAgentHook(AgentHookEvent(
                 kind: .claude, name: .sessionStart, agentUUID: agentUUID, sessionID: "lead", emitterProcess: claude,
@@ -515,7 +516,7 @@ final class LeadToolsFlowTests: XCTestCase {
 
             try write("idle")
             harness.waitUntil("its record settled") {
-                pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) == nil
+                pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: harness.shownReading()) == nil
             }
             @MainActor func handOff(at now: TimeInterval) -> SidebarMissionQuestion.HandOff? {
                 shell.missionQuestions(
@@ -562,7 +563,7 @@ final class LeadToolsFlowTests: XCTestCase {
         /// The row's waiting messages, as a check past a stall's length keeps them.
         func waiting() throws -> SidebarWaitingMessages {
             shell.missionWaits.checkedAt = nil
-            shell.checkMissionWaits(snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970 + NiruxShellView.missionMessageStallAge)
+            shell.checkMissionWaits(snapshot: shell.shownReading(), now: Date().timeIntervalSince1970 + NiruxShellView.missionMessageStallAge)
             return try XCTUnwrap(shell.missionWaits.shown[column.id])
         }
 
@@ -575,7 +576,7 @@ final class LeadToolsFlowTests: XCTestCase {
         func offer(_ harness: UIFlowHarness) throws -> SidebarWaitingMessages {
             harness.waitUntil("the offer") {
                 let now = Date().timeIntervalSince1970
-                return pty.missionPromptRefusal(runningSince: now, snapshot: ProcessSnapshot(), seenByUser: true, now: now) == nil
+                return pty.missionPromptRefusal(runningSince: now, snapshot: harness.shownReading(), seenByUser: true, now: now) == nil
                     && (try? waiting().offersTypeNow) == true
             }
             return try waiting()
@@ -607,7 +608,7 @@ final class LeadToolsFlowTests: XCTestCase {
         lead.workspace.addColumn(command: standIn.command(arguments: arguments), agentUUID: agentUUID, cwd: harness.repo)
         let column = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == agentUUID })
         let pty = try XCTUnwrap(column.pty)
-        harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+        harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
             id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: agentUUID,
             childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
@@ -1524,7 +1525,7 @@ final class LeadToolsFlowTests: XCTestCase {
             defer { worker.remove(); fresh.remove() }
             harness.waitUntil("task shell") { pty.shellPID != nil }
             pty.sendShellLaunchCommand("(\(worker.command()))")
-            harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             harness.waitUntil("Fresh start at rest") {
                 shell.updateSidebar()
                 return budgetOffer(of: task, in: shell)?.choices == BudgetChoice.allCases
@@ -1540,7 +1541,7 @@ final class LeadToolsFlowTests: XCTestCase {
             task.budgetPassedAt = nil
             let column = try XCTUnwrap(shell.taskWorker(task, snapshot: ProcessSnapshot()))
             let freshPty = try XCTUnwrap(column.pty)
-            harness.waitUntil("the new worker") { freshPty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the new worker") { freshPty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let agentUUID = try XCTUnwrap(column.agentUUID)
             for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit] {
                 _ = freshPty.applyAgentHook(AgentHookEvent(
@@ -1589,7 +1590,7 @@ final class LeadToolsFlowTests: XCTestCase {
             defer { worker.remove() }
             harness.waitUntil("task shell") { pty.shellPID != nil }
             pty.sendShellLaunchCommand("(\(worker.command()))")
-            harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             var holdings: LeadHoldings? = LeadHoldings(isBusy: true)
             shell.claudeHoldings = { _, held, _ in held === column ? holdings : nil }
             func compacts() -> Int { worker.input.components(separatedBy: "/compact").count - 1 }
