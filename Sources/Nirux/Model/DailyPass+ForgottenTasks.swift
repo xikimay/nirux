@@ -264,5 +264,6 @@ extension DailyPass {
         /// Each repository folder's base branch.
         var bases: [String: Base]
         var checklistReaches: [ReviewChecklist.Reach] = []
+        var environmentFlags: [KnowledgeFlag] = []
     }
 }

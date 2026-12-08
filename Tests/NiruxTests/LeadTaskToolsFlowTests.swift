@@ -95,6 +95,34 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// What a task flagged in its environment reaches the Lead's daily pass
+    /// under the task's title; the Lead's own flag doesn't.
+    func testDailyPassListsWhatATaskFlaggedInItsEnvironment() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.addWorkspace(title: "Fix", cwd: harness.worktree, profileID: lead.space)
+            let fix = try XCTUnwrap(shell.workspaces.first { $0.title == "Fix" })
+            shell.refreshGitContextNow(for: fix)
+            harness.waitUntil("its branch") { fix.gitBranch == harness.worktreeBranch }
+            for (task, about) in [(fix.id, "setup script"), (lead.workspace.id, "gh")] {
+                let flagger = NiruxMCPServer.Context(
+                    workingDirectory: harness.worktree,
+                    environment: [
+                        "NIRUX_PROFILE_ID": lead.space, "NIRUX_WORKSPACE_ID": task, "NIRUX_AGENT_UUID": lead.agentUUID,
+                        NiruxLaunchAuthorization.environmentKey: "launch"
+                    ],
+                    stateDirectory: URL(fileURLWithPath: harness.stateDirectory), claudeProjects: URL(fileURLWithPath: harness.home)
+                )
+                let flagged = FlagKnowledgeTool.call(["kind": "environment", "about": about, "text": "fails"], context: flagger)
+                XCTAssertFalse(flagged.isError, flagged.text)
+            }
+            let day = try harness.callLeadTool(LeadTools.dailyPass, lead: lead)
+            XCTAssertTrue(day.text.contains("- “Fix” flagged “setup script: fails”"), day.text)
+            XCTAssertFalse(day.text.contains("“gh: fails”"), day.text)
+        }
+    }
+
     /// close_task never closes the Lead, another space's workspace, a main
     /// checkout, a task with sub-tasks, a name two workspaces answer, nor
     /// one whose terminals still work: a program, its agent's turn, an

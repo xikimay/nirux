@@ -7,6 +7,12 @@ enum SpaceKnowledge {
         SpaceBrief.directory(spaceID: spaceID, stateDirectory: stateDirectory).map(KnowledgeStore.init(spaceFolder:))
     }
 
+    /// What agents flagged in their environment, the user's dismissals left out.
+    static func environmentFlags(spaceID: String, stateDirectory: URL = Persistence.stateDirectory) -> [KnowledgeFlag] {
+        guard let store = store(spaceID: spaceID, stateDirectory: stateDirectory) else { return [] }
+        return store.load().state.undismissed(KnowledgeFlag.load(in: store)).filter { $0.kind == .environment }
+    }
+
     static var macOS: Int { ProcessInfo.processInfo.operatingSystemVersion.majorVersion }
 
     /// The pass that reads pages too, trims the uses and drops old sessions.

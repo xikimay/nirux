@@ -4,11 +4,13 @@ import Foundation
 /// What an agent signals about the space's knowledge, with no right to
 /// change it (`flag_knowledge`): a fact it lacked (gap), a brick proven
 /// wrong (error), two that disagree or a brick the code contradicts
-/// (contradiction). One line of `knowledge/flags.jsonl`, kept 90 days. The
-/// user sees them in Space Memory; an error or contradiction on a brick in
-/// two tasks makes it suspect, as corrections do.
+/// (contradiction); or what in its environment got in its way and isn't
+/// its task's to fix (environment). One line of `knowledge/flags.jsonl`,
+/// kept 90 days. The user sees them in Space Memory; an error or
+/// contradiction on a brick in two tasks makes it suspect, as corrections
+/// do.
 public struct KnowledgeFlag: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case gap, error, contradiction }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case gap, error, contradiction, environment }
 
     public var id: String
     public var time: TimeInterval
@@ -126,12 +128,20 @@ public struct KnowledgeFlag: Codable, Equatable, Sendable {
     }
 
     static let logKeys: KnowledgeLog.Keys = [
-        ("id", .string), ("t", .time), ("kind", .word(["gap", "error", "contradiction"])), ("brick", .optionalString),
+        ("id", .string), ("t", .time), ("kind", .word(["gap", "error", "contradiction", "environment"])), ("brick", .optionalString),
         ("about", .string), ("text", .string), ("evidence", .optionalString), ("task", .optionalString)
     ]
 
     /// Says a brick is wrong: it counts toward suspicion.
-    public var faultsItsBrick: Bool { brick != nil && kind != .gap }
+    public var faultsItsBrick: Bool { brick != nil && (kind == .error || kind == .contradiction) }
+}
+
+extension KnowledgeState {
+    /// `flags` without those the user dismissed.
+    public func undismissed(_ flags: [KnowledgeFlag]) -> [KnowledgeFlag] {
+        let dismissed = Set(dismissedFlags ?? [])
+        return flags.filter { !dismissed.contains($0.id) }
+    }
 }
 
 extension KnowledgeText {
