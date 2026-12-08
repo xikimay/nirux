@@ -15,7 +15,10 @@ struct TaskNameSuggestion: Decodable, Equatable, Sendable {
         in titleLimit characters. Start the goal with a verb and say what the task delivers in at most
         34 characters. Use one line each. Omit branch names, slugs, PR numbers and commentary.
         """,
-        timeout: 5, maxBudgetUSD: "0.02", maxConcurrentRuns: 2, folderName: "NiruxTaskNames"
+        // Without it Haiku thinks on most runs, whatever MAX_THINKING_TOKENS says: 9 runs of 15, the
+        // slowest past the timeout, against 1 of 15.
+        timeout: 5, maxBudgetUSD: "0.02", extraArguments: ["--effort", "low"], maxConcurrentRuns: 2,
+        folderName: "NiruxTaskNames"
     ))
 
     @Sendable static func generate(description: String, titleLimit: Int) async -> Self? {

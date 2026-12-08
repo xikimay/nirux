@@ -234,7 +234,7 @@ extension NiruxShellView {
             } else {
                 line += mission == nil ? " · doesn't report to you (the user started it)" : " · reports to another agent of this task"
             }
-            line += taskListStatusLine(subtask)
+            line += taskListBudgetLine(subtask) + taskListStatusLine(subtask)
             lines.append(line)
         }
         let running = runningSubtaskCount(of: caller, among: subtasks)

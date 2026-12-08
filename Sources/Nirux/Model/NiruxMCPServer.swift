@@ -16,8 +16,8 @@ enum NiruxMCPServer {
     static let maxLineBytes = 1_000_000
     /// What Claude adds to the system prompt for this server.
     static let instructions = """
-        Before starting a task or asking about a past decision, use history_search for this project's past \
-        Claude conversations (try a branch name or PR number). Use memory_search for project rules and notes. \
+        history_search reads this project's past Claude conversations: use it when the work turns on a past \
+        decision, branch or PR the code doesn't explain. memory_search reads project rules and notes. \
         Nirux's binary ($NIRUX_CLI_PATH) starts no task: run it only for the --mission commands Nirux \
         gives you, and never launch the app itself (open -a Nirux, open -n) to start work: that can open a \
         second Nirux.
@@ -420,7 +420,8 @@ enum HistorySearchTool {
                 not tool output), across all its worktrees and sessions. Every term must appear in the same \
                 message; case and accents are ignored; "double quotes" make a phrase one term. The \
                 conversations may be in another language than yours: use their words. Returns dated \
-                excerpts, newest first, with the branch and session.
+                excerpts, newest first, with the branch and session. A branch name or a PR number finds the \
+                conversations about it.
                 """,
             "inputSchema": [
                 "type": "object",

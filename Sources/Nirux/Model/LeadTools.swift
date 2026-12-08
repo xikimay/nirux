@@ -170,7 +170,9 @@ enum LeadTools {
                     repository. Never "\(noRepository)" for work that reads or changes a repository of this space: \
                     start it in that repository. When the user turned "Starts tasks without asking" off, it opens \
                     the New sheet filled in for the user to start instead. Separate work goes to a task, not to \
-                    your subagents: from the 5th in a session, Nirux flags your row.
+                    your subagents: from the 5th in a session, Nirux flags your row. A task is a new conversation \
+                    that reads the brief and its handover before any work: a follow-up to work a task already did \
+                    goes to that task, with tell.
                     """,
                 properties: startTaskProperties([
                     "description": ["type": "string", "description": "What the task must do, as you would tell the agent."],
@@ -199,7 +201,8 @@ enum LeadTools {
                 description: """
                     A space's tasks and repositories: each task's title, branch, repository, agent state (working, \
                     needs the user, asking you, stopped on an API error, silent, exited mid-turn, idle, done), pull request and checks, the \
-                    last questions it got answered, and the question or result it sent you, its next step and blocker. Defaults to your \
+                    last questions it got answered, and the question or result it sent you, its next step and blocker, and a line \
+                    when it is past its space's week budget. Defaults to your \
                     space; pass space to inspect another space. Read it again after a /clear: Nirux keeps the state, your \
                     conversation doesn't.
                     """,
