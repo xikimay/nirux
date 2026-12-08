@@ -810,6 +810,8 @@ final class AgentWakeFlowTests: XCTestCase {
             ) { _, _ in }
             harness.waitUntil("its row says that it woke") { kept.task.last == AgentLast(at: wokeAt, state: .unread) }
             XCTAssertNil(column.wakeTurn)
+            // A message a hook brings starts the next turn, with no key.
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
             try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
             XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
             XCTAssertEqual(writer.wakeRuns, 0)
