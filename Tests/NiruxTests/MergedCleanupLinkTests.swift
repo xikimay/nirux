@@ -129,9 +129,10 @@ final class MergedCleanupLinkTests: XCTestCase {
         sidebar.expandedViews.compactMap { ($0 as? NSTextField)?.stringValue }
     }
 
-    /// The status lines that offer a clean-up or say one runs.
+    /// The status lines that offer a clean-up or say one runs: every word of a line its row cuts.
     private func cleanupTexts(in sidebar: SidebarView) -> [String] {
-        texts(in: sidebar).filter { $0.hasSuffix("Clean up") || $0.hasSuffix("cleaning up…") }
+        sidebar.expandedViews.compactMap { $0 as? NSTextField }.map { $0.accessibilityLabel() ?? $0.stringValue }
+            .filter { $0.hasSuffix("Clean up") || $0.hasSuffix("cleaning up…") }
     }
 
     private func cleanupLink(in sidebar: SidebarView) -> SidebarHitArea? {
