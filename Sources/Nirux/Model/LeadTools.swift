@@ -264,7 +264,15 @@ enum LeadTools {
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,
                 properties: [
-                    "cadence": ["type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard"],
+                    "cadence": [
+                        "type": "string", "enum": MergeQueue.Cadence.allCases.map(\.toolArgument), "default": "standard",
+                        "description": """
+                            train, unless it is refused: the batch lands with one CI run and one merge (it needs the merge method \
+                            merge, and no red check). standard, the default: one pull request at a time, each updated and checked \
+                            on the new base. batch_post_merge: as standard, awaiting only the last merge's post-merge run. \
+                            express_disjoint: at least two green pull requests with no file in common, merged without updating.
+                            """
+                    ],
                     "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
                     "replace": ["type": "boolean", "default": false, "description": "Replace the idle Board selection only when the user asks. Requires Lead auto-start."],
                     "repo": queueRepoArgument
@@ -275,7 +283,8 @@ enum LeadTools {
                 setTaskContext, title: "Set a task's next step and blocker",
                 description: """
                     Keep a task's next step and blocker current, any task of this space: the user reads them on \
-                    its row in the sidebar. Pass only what changed; an empty string clears one. A field the user \
+                    its row in the sidebar. Update them after you answer the task, when it completes and when a blocker \
+                    arises or clears. Pass only what changed; an empty string clears one. A field the user \
                     wrote by hand stays theirs: Nirux says so, and leaves it.
                     """,
                 properties: [
