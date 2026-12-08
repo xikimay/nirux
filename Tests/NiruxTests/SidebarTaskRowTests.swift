@@ -324,6 +324,14 @@ final class SidebarTaskRowTests: XCTestCase {
         numbered.turnStatusLine = "#39 and #40 pushed"
         XCTAssertEqual(try line(numbered).stringValue.hasPrefix("#39 and"), true, "another number: as written")
 
+        // The goal over it ends the same way.
+        let purpose = "Explain the login flow to the new support team in one page"
+        let aimed = SidebarWorkspaceCardRenderer(workspace: workspace([column()], purpose: purpose), sidebarWidth: 260, yOffset: 400).render()
+        let goal = try XCTUnwrap(aimed.views.compactMap { $0 as? NSTextField }.first { $0.toolTip == purpose })
+        XCTAssertEqual(goal.stringValue, "Explain the login flow to the new…")
+        XCTAssertEqual(goal.cell?.expansionFrame(withFrame: goal.bounds, in: goal), .zero)
+        XCTAssertEqual(goal.accessibilityLabel(), purpose)
+
         // What stops a task has four lines: the fourth ends the same way.
         let blocker = "the design review of the export screen, then the copy of every label, then the legal check of the footer text"
         let blocked = try line(workspace([column()], blocker: blocker))

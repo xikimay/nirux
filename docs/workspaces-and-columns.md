@@ -18,9 +18,9 @@ Each workspace is a row of two lines: its title and time, then one status line. 
 | `Next · …` | the next step noted in the workspace's context |
 | the branch or folder | nothing else to say |
 
-A line with no room for all its words ends after a whole word, then `…`: point at it to read the rest. What stops a task (it waits for you, an error, a blocker) takes up to four lines first. A line that opens on the pull request number its badge already shows goes on without it.
+A status line or a goal with no room for all its words ends after a whole word, then `…`: point at it to read the rest. What stops a task (it waits for you, an error, a blocker) takes up to four lines first. A line that opens on the pull request number its badge already shows goes on without it.
 
-<img src="images/row-lines-after.png" width="260" alt="Five task rows: three finished turns with a short line each, a blocker on four lines that ends after a whole word, and a day plan step cut after a whole word.">
+<img src="images/row-lines-after.png" width="260" alt="Five task rows: three finished turns with a short line each, one under its goal cut after a whole word, a blocker on four lines that ends after a whole word, and a day plan step cut after a whole word.">
 
 The row of the workspace on screen also lists its columns, its changes and its pull request's links.
 
