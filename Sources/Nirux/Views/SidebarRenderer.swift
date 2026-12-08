@@ -299,7 +299,8 @@ enum SidebarWrappedText {
     }
 
     /// `text` cut to the longest run of its whole words that fits `maxLines` lines of a label `width` wide, "…"
-    /// after it. Nil when it fits whole, and when its first word doesn't: the label cuts that one.
+    /// after it. Nil where the label's own cut says more: the text fits whole, no word fits after the name
+    /// before its first " · " ("Next · "), or the word left out is wider than half a line (a file's name).
     static func cutAtWord(_ text: NSAttributedString, width: CGFloat, lineHeight: CGFloat, maxLines: Int) -> NSAttributedString? {
         func fits(_ text: NSAttributedString) -> Bool {
             lineCount(text, width: width, lineHeight: lineHeight, maxLines: maxLines + 1) <= maxLines
@@ -314,16 +315,20 @@ enum SidebarWrappedText {
             result.append(NSAttributedString(string: "…", attributes: text.attributes(at: kept.length - 1, effectiveRange: nil)))
             return result
         }
-        let ends = string.indices.filter { string[$0] == " " }
+        let named = string.range(of: " · ")?.upperBound ?? string.startIndex
+        let ends = string.indices.filter { $0 > named && string[$0] == " " }
         // The longer the run, the wider: the runs that fit come first.
-        var fitting: NSAttributedString?
+        var fitting: (run: NSAttributedString, end: String.Index)?
         var (low, high) = (0, ends.count)
         while low < high {
             let middle = (low + high) / 2
             guard let run = cut(at: ends[middle]) else { low = middle + 1; continue }
-            if fits(run) { (fitting, low) = (run, middle + 1) } else { high = middle }
+            if fits(run) { (fitting, low) = ((run, ends[middle]), middle + 1) } else { high = middle }
         }
-        return fitting
+        guard let fitting else { return nil }
+        let leftOut = string[string.index(after: fitting.end)...].prefix { $0 != " " }
+        let leftOutWidth = text.attributedSubstring(from: NSRange(leftOut.startIndex..<leftOut.endIndex, in: string)).size().width
+        return leftOutWidth > width / 2 ? nil : fitting.run
     }
 
     static func label(_ text: NSAttributedString, lineHeight: CGFloat, maxLines: Int, indent: CGFloat = 0) -> NSTextField {

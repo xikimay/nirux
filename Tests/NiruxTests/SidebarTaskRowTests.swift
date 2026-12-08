@@ -338,13 +338,22 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(blocked.stringValue, "Blocked · the design review of the export screen, then the copy of every label, then the…")
         XCTAssertEqual(blocked.accessibilityLabel(), "Blocked · " + blocker)
 
-        // A link is pressed on its words, and one long word is the label's to cut.
+        // A link is pressed on its words, and a long word is the label's to cut: more of it shows.
         let done = SidebarCardLayout(workspace: workspace([column(), column(1, .needsAttention, reason: .turnFinished)]), sidebarWidth: 150, now: Date())
         XCTAssertEqual(done.statusText.string, "Done · See changes")
         finished.turnStatusLine = "Internationalization-and-localization"
         let word = SidebarCardLayout(workspace: finished, sidebarWidth: 200, now: Date())
         XCTAssertEqual(word.statusText.string, "Internationalization-and-localization")
-        XCTAssertFalse(word.statusIsCut)
+        XCTAssertNil(word.uncutStatus)
+        func cutAt(_ words: String, _ width: CGFloat) -> String? {
+            let text = NSAttributedString(string: words, attributes: [.font: Theme.Font.body])
+            return SidebarWrappedText.cutAtWord(text, width: width, lineHeight: SidebarExpandedMetrics.statusRowHeight, maxLines: 1)?.string
+        }
+        XCTAssertNil(cutAt("fixed SidebarCardLayout.swift", 156), "not “fixed…”")
+        XCTAssertEqual(cutAt("fixed the layout of every row", 156), "fixed the layout of every…")
+        // The words before a first " · " name the line: a cut keeps a word after them.
+        XCTAssertEqual(cutAt("Next · Write the importer", 90), "Next · Write…")
+        XCTAssertNil(cutAt("Next · Write the importer", 60), "not “Next…”")
     }
 
     /// A train merges the base into what it lands: where the queue offers

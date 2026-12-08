@@ -172,8 +172,8 @@ struct SidebarCardLayout {
     let stepSpace: CGFloat
     /// The status line as the row prints it: whole, or cut after a whole word where it has no room.
     let statusText: NSAttributedString
-    /// The row prints fewer words than the status has: the tooltip and VoiceOver have them all.
-    let statusIsCut: Bool
+    /// Every word of a status line the row prints cut, for VoiceOver; nil on a line printed whole.
+    let uncutStatus: String?
     let statusBelowStep: Bool
     let statusLineLimit: Int
     let statusLineCount: Int
@@ -238,7 +238,7 @@ struct SidebarCardLayout {
         // The step's badge says Merged already: "in your build" alone.
         else if step == .merged, let words = ChangelogStore.Shipping.allCases.map(\.words).first(where: { phrase == "Merged · " + $0 }) { phrase = words }
         else if let prefix, phrase.hasPrefix(prefix) { phrase = String(phrase.dropFirst(prefix.count)) }
-        // A turn's line that opens on the badge's number, and names no other, goes on without it.
+        // A line that opens on the badge's number, and names no other, goes on without it.
         else if let number, phrase.hasPrefix("#\(number) "), phrase.filter({ $0 == "#" }).count == 1 {
             phrase = String(phrase.dropFirst("#\(number) ".count))
         }
@@ -267,7 +267,7 @@ struct SidebarCardLayout {
             ? SidebarWrappedText.cutAtWord(wholeStatus, width: statusWidth, lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit)
             : nil
         statusText = cutStatus ?? wholeStatus
-        statusIsCut = cutStatus != nil
+        uncutStatus = cutStatus == nil ? nil : wholeStatus.string
         // A glass line with nothing to say under its name has no blank line there.
         statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
             : isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(

@@ -25,8 +25,9 @@ protocol TurnStatusWriter: Sendable {
 /// the median, 97 in 100 whole beside a row's "Code" badge (53 when asked
 /// for "about 25 characters"), 1.5 s at the median; by Opus's reading 221
 /// of 233 say where the task stands, 6 are true but generic and 6
-/// unfaithful. Without "name the thing itself", 33 were generic. Haiku
-/// added lines and comments, and mixed languages.
+/// unfaithful. Without "name the thing itself", 33 were generic; with it,
+/// a third of the lines name a pull request by its "#". Haiku added lines
+/// and comments, and mixed languages.
 final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
     static let shared = ClaudeTurnStatusWriter(account: .shared)
 
