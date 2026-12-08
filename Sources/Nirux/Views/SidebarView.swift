@@ -83,6 +83,10 @@ final class SidebarView: NSView {
     /// Whether the workspace's menu offers "New Sub-task…". Asked on each
     /// menu.
     var offersTaskResume: ((Int) -> Bool)?
+    /// See `WorkspaceState.effort`. Asked on each menu.
+    var taskEffort: ((Int) -> AgentEffort?)?
+    /// Whether the task's agents take an effort (`AgentEffort.reaches`).
+    var offersTaskEffort: ((Int) -> Bool)?
     /// What the menu offers about Nirux Cloud, if anything.
     var cloudOffer: ((Int) -> WorkspaceSidebarAction?)?
     var offersLeadPromotion: ((Int) -> Bool)?
@@ -1104,6 +1108,7 @@ final class SidebarView: NSView {
         if workspace?.isLead != true {
             if offersTaskResume?(workspaceIndex) == true {
                 menu.addClosureItem(title: "Resume with…") { act(.resumeWith) }
+                if offersTaskEffort?(workspaceIndex) == true { menu.addItem(effortItem(current: taskEffort?(workspaceIndex), act: act)) }
             }
             switch cloudOffer?(workspaceIndex) {
             case .sendOnline?: menu.addClosureItem(title: Self.sendOnlineTitle) { act(.sendOnline) }

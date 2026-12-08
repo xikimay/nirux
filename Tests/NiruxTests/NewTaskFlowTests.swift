@@ -447,6 +447,8 @@ final class NewTaskFlowTests: UIFlowTestCase {
             harness.waitUntil("the Codex models") { sheet.modelPopup.itemTitles == ["Default", "Fast"] }
             XCTAssertEqual(sheet.modelPopup.titleOfSelectedItem, "Default")
             select("Fast", in: sheet.modelPopup)
+            XCTAssertEqual(sheet.effortPopup.itemTitles, ["Default effort", "Low effort", "Medium effort", "High effort", "Extra high effort", "Max effort"])
+            select("Low effort", in: sheet.effortPopup)
             XCTAssertEqual(sheet.branch, "feat/why-cache-cold")
             // Closed while it starts: the workspace still opens.
             sheet.startButton.performClick(nil)
@@ -470,7 +472,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(try UIFlowHarness.git(["status", "--porcelain"], at: worktree), "")
             let launch = try XCTUnwrap(harness.agentLaunches.last)
             XCTAssertTrue(launch.hasPrefix("command codex --dangerously-bypass-approvals-and-sandbox "), launch)
-            XCTAssertTrue(launch.contains("--model 'codex-fast'"), launch)
+            XCTAssertTrue(launch.contains("--model 'codex-fast' -c model_reasoning_effort=low"), launch)
             XCTAssertTrue(launch.contains("Read .codex-handover.md for full context"), launch)
         }
     }

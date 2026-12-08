@@ -155,7 +155,9 @@ enum LeadTools {
         [
             "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue),
                       "description": "Agent to launch. Defaults to the space's task agent."],
-            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."]
+            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."],
+            "effort": ["type": "string", "enum": AgentEffort.allCases.map(\.rawValue),
+                       "description": "How hard the agent works, for Claude Code, Codex and Antigravity: low for a small, well-specified change, medium or high for most work, xhigh or max only for the hardest, longest tasks. Omit for the user's own default."]
         ]
     }
 
@@ -678,7 +680,8 @@ enum LeadTools {
     static func startOptions(_ arguments: [String: Any]) -> NewTask.StartOptions {
         NewTask.StartOptions(
             title: title(arguments), branch: string(arguments, "branch"),
-            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) }
+            goal: (arguments["goal"] as? String).flatMap { AgentText.clean($0, maxLength: maxGoalLength * 2) },
+            effort: string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
         )
     }
 
@@ -730,6 +733,9 @@ enum LeadTools {
                 return "Unknown agent “\(string(arguments, "agent") ?? "")”. Choices: \(CodingAgent.launchable.map(\.rawValue).joined(separator: ", "))."
             }
             if arguments["model"] != nil, string(arguments, "model") == nil { return "model must be a nonempty string." }
+            if arguments["effort"] != nil, string(arguments, "effort").flatMap(AgentEffort.init(rawValue:)) == nil {
+                return "effort must be one of \(AgentEffort.allCases.map(\.rawValue).joined(separator: ", "))."
+            }
             guard string(arguments, "description") != nil else { return "description must say what the task must do." }
             let options = startOptions(arguments)
             let titleLength = subtask ? maxSubtaskTitleLength : maxTaskTitleLength

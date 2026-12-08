@@ -34,6 +34,19 @@ extension SidebarView {
         menu.addClosureItem(title: "Clean Up Worktree…") { act(.cleanUpWorktree) }
     }
 
+    /// "Effort": what the task's agent works at from its next
+    /// start (see `WorkspaceState.effort`).
+    func effortItem(current: AgentEffort?, act: @escaping (WorkspaceSidebarAction) -> Void) -> NSMenuItem {
+        let levels = NSMenu()
+        levels.addClosureItem(title: "Default") { act(.setEffort(nil)) }.state = current == nil ? .on : .off
+        for level in AgentEffort.allCases {
+            levels.addClosureItem(title: level.title) { act(.setEffort(level)) }.state = level == current ? .on : .off
+        }
+        let item = NSMenuItem(title: "Effort", action: nil, keyEquivalent: "")
+        item.submenu = levels
+        return item
+    }
+
     /// The two CI failure actions, while the workspace's pull request is red
     /// (docs/design/ci-failure-actions.md). A rerun needs a GitHub Actions run. A
     /// failure that looks flaky says why and puts the rerun first

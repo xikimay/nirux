@@ -73,6 +73,7 @@ extension NiruxShellView {
         let agent = LeadTools.string(arguments, "agent").flatMap(CodingAgent.init(launchable:))
             ?? defaultTaskAgent(forSpace: spaceID)
         let selection = TaskAgentSelection(agent: agent, model: LeadTools.string(arguments, "model"))
+        if LeadTools.string(arguments, "effort") != nil, let refusal = AgentEffort.refusal(for: agent) { return answer(refusal, true) }
         guard arguments["agent"] != nil || selection.model != nil else { return start(selection) }
         let validate = sideEffects.validateTaskAgent
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
@@ -195,6 +196,7 @@ extension NiruxShellView {
             )
             request.title = options.title
             request.goal = options.goal
+            request.effort = options.effort
             configure(&request)
             return startLeadTask(request, repository: nil, fetchError: nil, answer: answer)
         }
@@ -214,6 +216,7 @@ extension NiruxShellView {
             )
             request.title = options.title
             request.goal = options.goal
+            request.effort = options.effort
             configure(&request)
             self.startLeadTask(request, repository: repository.name, fetchError: nil, answer: answer)
         }
@@ -271,7 +274,8 @@ extension NiruxShellView {
                 warning = ""
             }
             let model = request.model.map { ", model \($0)" } ?? ""
-            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model).\(warning) "
+            let effort = request.effort.map { ", effort \($0.rawValue)" } ?? ""
+            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model)\(effort).\(warning) "
                 + (reports ? "It reports to you: its questions and its result come to your prompt."
                     : "It doesn’t report to you (\(alone)): the user follows it."), false)
         })
@@ -392,7 +396,8 @@ extension NiruxShellView {
         var lines: [String] = []
         for task in tasks {
             if let wait = task.waitingStart, let state = wait.waitingState {
-                lines.append("- “\(MissionPromptText.quoted(task.title))” · \(state.line) · \(wait.pendingStart?.repository ?? "") · \(task.leadTaskReference)")
+                lines.append("- “\(MissionPromptText.quoted(task.title))” · \(state.line) · \(wait.pendingStart?.repository ?? "") · \(task.leadTaskReference)"
+                    + (task.effort.map { " · effort \($0.rawValue)" } ?? ""))
                 continue
             }
             var line = taskListHead(task, in: space, parentTitle: parentTitles[task.id], reference: task.leadTaskReference, snapshot: snapshot)
@@ -456,6 +461,9 @@ extension NiruxShellView {
         if task.isResident { line += " · " + Self.residentListing }
         if task.isInactive { line += " · inactive" }
         line += " · " + leadAgentState(of: task, snapshot: snapshot)
+        if let effort = task.effort, AgentEffort.reaches(task.columns.compactMap({ $0.runningOrDeferredAgent(snapshot: snapshot) })) {
+            line += " · effort \(effort.rawValue)"
+        }
         if let pr = task.prInfo {
             line += " · PR #\(pr.number) \(pr.isDraft ? "draft" : pr.state.word)"
             if let ci = pr.ciStatus { line += ", checks \(ci.lowercased())" }

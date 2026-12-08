@@ -48,8 +48,11 @@ extension NiruxShellView {
             ancestor = current.waitingStart.flatMap { wait in workspaces.first { $0.id == wait.awaited.workspaceID } }
         }
         let now = Date().timeIntervalSince1970
+        // Its effort lives on the waiting row alone, as a started task's does.
+        var kept = start
+        kept.options?.effort = nil
         var wait = MergeWait(id: UUID().uuidString, awaited: .init(workspaceID: awaited.id, title: awaited.title),
-                             action: .start(start), createdAt: now)
+                             action: .start(kept), createdAt: now)
         let step = wait.step(after: .read(awaited.prInfo))
         if case .fail(let failure) = step { return answer(wait.sentence(failure), true) }
         if step == .release { wait.mergedAt = now }
@@ -64,6 +67,7 @@ extension NiruxShellView {
             addWorkspace(title: title, purpose: start.options?.goal, cwd: placeholder, profileID: current.id, workspaceID: id,
                          waitingStart: wait, activate: false)
             guard let created = workspaces.first(where: { $0.id == id }) else { return answer("The task couldn't be added.", true) }
+            created.effort = start.options?.effort
             holder = created
             // The waiting row takes the planned session's place.
             if let planLine { linkPlanLine(planLine, toWorkspace: id, title: title, inSpace: current.id) }

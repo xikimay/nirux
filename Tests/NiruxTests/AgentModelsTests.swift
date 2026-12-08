@@ -35,4 +35,25 @@ final class AgentModelsTests: XCTestCase {
         XCTAssertNil(AgentModels.launchModel(arguments: ["agy", "--model="]))
         XCTAssertNil(AgentModels.launchModel(arguments: ["codex", "--model", "--sandbox"]))
     }
+
+    @MainActor
+    func testEffortGoesOnTheLaunchLineOfTheAgentsThatTakeOne() {
+        let claude = NiruxShellView.claudeCommand(mode: .default, model: "opus", effort: .low)
+        XCTAssertEqual(claude, "command claude --model 'opus' --effort low")
+        let codex = NiruxShellView.codexCommand(mode: .default, effort: .xhigh)
+        XCTAssertEqual(codex, "command codex -c model_reasoning_effort=xhigh")
+        let agy = NiruxShellView.agyCommand(model: "neon", effort: .high)
+        XCTAssertTrue(agy.contains("--model 'neon' --effort high"), agy)
+        XCTAssertFalse(NiruxShellView.agyCommand(model: "neon").contains("--effort"))
+    }
+
+    /// Grok Build takes none: start_task refuses it one, and a task that runs
+    /// only Grok Build shows none.
+    func testEffortIsForTheAgentsThatTakeOne() {
+        XCTAssertNil(AgentEffort.refusal(for: .agy))
+        XCTAssertEqual(AgentEffort.refusal(for: .grok)?.contains("takes no effort"), true)
+        XCTAssertTrue(AgentEffort.reaches([]), "no agent started yet")
+        XCTAssertTrue(AgentEffort.reaches([.grok, .codex]))
+        XCTAssertFalse(AgentEffort.reaches([.grok]))
+    }
 }

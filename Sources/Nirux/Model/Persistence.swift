@@ -766,6 +766,8 @@ struct PersistedWorkspace: Codable {
     var usesChrome: Bool
     /// See `WorkspaceState.readOnly`. Written only when true.
     var readOnly: Bool
+    /// See `WorkspaceState.effort`. One this build can't read is dropped.
+    var effort: AgentEffort?
 
     init(
         id: String? = nil,
@@ -807,6 +809,7 @@ struct PersistedWorkspace: Codable {
         mergeWaits: [MergeWait]? = nil,
         usesChrome: Bool = false,
         readOnly: Bool = false,
+        effort: AgentEffort? = nil,
         cloudTask: CloudTask? = nil
     ) {
         self.id = id
@@ -848,6 +851,7 @@ struct PersistedWorkspace: Codable {
         self.mergeWaits = mergeWaits
         self.usesChrome = usesChrome
         self.readOnly = readOnly
+        self.effort = effort
         self.cloudTask = cloudTask
     }
 
@@ -859,7 +863,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits, usesChrome, readOnly, cloudTask
+        case taskFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask
     }
 
     init(from decoder: Decoder) throws {
@@ -912,6 +916,7 @@ struct PersistedWorkspace: Codable {
         mergeWaits = waits.isEmpty ? nil : waits
         usesChrome = (try? container.decodeIfPresent(Bool.self, forKey: .usesChrome)) ?? false
         readOnly = (try? container.decodeIfPresent(Bool.self, forKey: .readOnly)) ?? false
+        effort = try? container.decodeIfPresent(AgentEffort.self, forKey: .effort)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -957,6 +962,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
         if usesChrome { try container.encode(true, forKey: .usesChrome) }
         if readOnly { try container.encode(true, forKey: .readOnly) }
+        try container.encodeIfPresent(effort, forKey: .effort)
         try container.encodeIfPresent(cloudTask, forKey: .cloudTask)
     }
 }

@@ -279,6 +279,11 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private let listModels: (CodingAgent) async throws -> [AgentModels.Choice]
     private var modelLoad: Task<Void, Never>?
     var selectedModel: String? { modelPopup.selectedItem?.representedObject as? String }
+    /// For the agents that take one (see `WorkspaceState.effort`).
+    let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    var selectedEffort: AgentEffort? {
+        effortPopup.isHidden ? nil : (effortPopup.selectedItem?.representedObject as? String).flatMap(AgentEffort.init(rawValue:))
+    }
 
     let templatePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// The branch and where it starts from, where a shell opens, or why no
@@ -570,6 +575,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
             }
             selectModel(selection.model)
         }
+        effortPopup.select(effortPopup.itemArray.first { $0.representedObject as? String == proposal.options.effort?.rawValue })
         pickedTemplateName = proposal.templateName
         let branch = proposal.options.branch
         if let branch, namesFolder {
@@ -824,7 +830,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         restoreReturnKey()
     }
 
-    @objc private func chromeToggled(_ sender: Any?) { restoreReturnKey() }
+    @objc private func launchOptionChanged(_ sender: Any?) { restoreReturnKey() }
 
     private func selectModel(_ model: String?) {
         guard let model else { return modelPopup.selectItem(at: 0) }
@@ -969,6 +975,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         request.planLine = opensInSheetSpace ? planLine : nil
         request.planFeature = opensInSheetSpace && planLine == nil && subtaskParentID == nil ? planFeature : nil
         request.usesChrome = selectedAgent == .claude && chromeCheckbox.state == .on
+        request.effort = selectedEffort
         request.readOnly = isReadOnly
         if let proposal, taskText.firstLine == (proposal.options.title ?? proposal.description.firstLine) {
             request.title = proposal.options.title
@@ -1164,6 +1171,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         trustHint.isHidden = !showsHint
         // Only a task's Claude reads it: nothing typed opens a shell.
         chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
+        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
         layout()
     }
 
@@ -1201,7 +1209,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         descriptionView.isEditable = enabled
         descriptionView.textColor = enabled ? Theme.Color.textPrimary : Theme.Color.textTertiary
         let controls: [NSControl] = [
-            repositoryPopup, spacePopup, agentPopup, modelPopup, templatePopup, branchField, existingBranchButton, chromeCheckbox,
+            repositoryPopup, spacePopup, agentPopup, effortPopup, modelPopup, templatePopup, branchField, existingBranchButton, chromeCheckbox,
             subtaskCheckbox, reportCheckbox
         ]
         for control in controls {
@@ -1347,7 +1355,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         }
         y += 108 + 14
 
-        for row in [[repositoryPopup, spacePopup, templatePopup], [agentPopup, modelPopup]] {
+        for row in [[repositoryPopup, spacePopup, templatePopup], [agentPopup, effortPopup, modelPopup]] {
             let popups = row.filter { !$0.isHidden }
             guard !popups.isEmpty else { continue }
             var x = margin
@@ -1480,6 +1488,16 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         modelPopup.setAccessibilityLabel("Model")
         modelPopup.target = self
         modelPopup.action = #selector(modelChanged(_:))
+        effortPopup.removeAllItems()
+        effortPopup.addItem(withTitle: "Default effort")
+        for effort in AgentEffort.allCases {
+            effortPopup.addItem(withTitle: "\(effort.title) effort")
+            effortPopup.lastItem?.representedObject = effort.rawValue
+        }
+        effortPopup.setAccessibilityLabel("Effort")
+        effortPopup.toolTip = "How hard the agent works on this task. Default: as its own settings say."
+        effortPopup.target = self
+        effortPopup.action = #selector(launchOptionChanged(_:))
         templatePopup.target = self
         templatePopup.action = #selector(templateChanged(_:))
         templatePopup.removeAllItems()
@@ -1531,7 +1549,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
 
         content.subviews.forEach { $0.removeFromSuperview() }
         let views: [NSView] = [
-            headingLabel, descriptionBox, repositoryPopup, spacePopup, agentPopup, modelPopup, templatePopup, lineLabel, editBranchButton,
+            headingLabel, descriptionBox, repositoryPopup, spacePopup, agentPopup, effortPopup, modelPopup, templatePopup, lineLabel, editBranchButton,
             branchField, fromLabel, trustHint, chromeCheckbox, subtaskCheckbox, reportCheckbox, reportHint, errorLabel, existingBranchButton,
             cancelButton, startButton
         ]
@@ -1547,7 +1565,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         chromeCheckbox.toolTip = "Claude drives your Chrome with the Claude in Chrome extension. Code Mode is off for this task."
         chromeCheckbox.setAccessibilityHelp(chromeCheckbox.toolTip)
         chromeCheckbox.target = self
-        chromeCheckbox.action = #selector(chromeToggled(_:))
+        chromeCheckbox.action = #selector(launchOptionChanged(_:))
         subtaskCheckbox.target = self
         subtaskCheckbox.action = #selector(subtaskToggled(_:))
         subtaskCheckbox.lineBreakMode = .byTruncatingMiddle

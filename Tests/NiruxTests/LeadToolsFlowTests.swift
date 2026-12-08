@@ -67,12 +67,35 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(untrusted.text.contains("may ask the user to trust"), untrusted.text)
             XCTAssertFalse(try XCTUnwrap(harness.agentLaunches.last).contains("--settings"))
 
-            let child = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex", "model": "fast"],
+            let child = try call(LeadTools.startTask, ["description": "Time parser", "agent": "codex", "model": "fast", "effort": "high"],
                                  from: task, agentUUID: try XCTUnwrap(task.columns.first?.agentUUID), in: harness)
             XCTAssertFalse(child.isError, child.text)
             let command = try XCTUnwrap(harness.agentLaunches.last)
-            XCTAssertTrue(command.hasPrefix("command codex --model 'fast'"), command)
+            XCTAssertTrue(command.hasPrefix("command codex --model 'fast' -c model_reasoning_effort=high"), command)
             XCTAssertTrue(command.contains("Read .codex-handover.md"))
+
+            // The effort stays with the task: its launch line, its saved state, the Lead's list.
+            let quick = try call(LeadTools.startTask, ["description": "Rename a flag", "effort": "low"], lead: lead, in: harness)
+            XCTAssertFalse(quick.isError, quick.text)
+            XCTAssertTrue(quick.text.contains("with claude, effort low"), quick.text)
+            let quickLaunch = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(quickLaunch.contains(" --effort low "), quickLaunch)
+            let quickTask = try XCTUnwrap(shell.workspaces.first { $0.title == "Rename a flag" })
+            let savedQuick = shell.persistedState().workspaces.first { $0.id == quickTask.id }
+            XCTAssertEqual(savedQuick?.effort, .low)
+            let listedQuick = try call(LeadTools.listTasks, lead: lead, in: harness).text
+            XCTAssertTrue(listedQuick.contains(" · effort low"), listedQuick)
+            // The user changes it from the task's menu, for its agent's next start.
+            let quickIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === quickTask })
+            let levels = try XCTUnwrap(shell.sidebar.workspaceActionMenu(workspaceIndex: quickIndex, columnIndex: nil).item(withTitle: "Effort")?.submenu)
+            XCTAssertEqual(levels.item(withTitle: "Low")?.state, .on)
+            let next = try XCTUnwrap(NiruxShellView.launch(of: .claude, resume: nil, in: quickTask))
+            levels.performActionForItem(at: levels.indexOfItem(withTitle: "High"))
+            let raised = shell.agentCommand(next, in: quickTask, launchDirectory: harness.repo)
+            XCTAssertTrue(raised.contains(" --effort high"), raised)
+            levels.performActionForItem(at: levels.indexOfItem(withTitle: "Default"))
+            XCTAssertNil(quickTask.effort)
+            XCTAssertFalse(shell.agentCommand(next, in: quickTask, launchDirectory: harness.repo).contains("--effort"))
         }
     }
 
@@ -89,6 +112,9 @@ final class LeadToolsFlowTests: XCTestCase {
             let model = try call(LeadTools.startTask, ["description": "Compare parsers", "model": "unknown"], lead: lead, in: harness)
             XCTAssertTrue(model.isError)
             XCTAssertTrue(model.text.contains("Unknown Claude model"), model.text)
+            let level = try call(LeadTools.startTask, ["description": "Compare parsers", "effort": "extreme"], lead: lead, in: harness)
+            XCTAssertTrue(level.isError)
+            XCTAssertTrue(level.text.contains("low, medium, high, xhigh, max"), level.text)
             XCTAssertEqual(harness.shell.workspaces.count, count)
         }
     }
@@ -2236,7 +2262,9 @@ final class LeadToolsFlowTests: XCTestCase {
                 if agent == .codex { throw AgentModels.Refusal("Catalog offline") }
                 return [.init(slug: "sonnet", label: "Sonnet")]
             }
-            let proposed = try call(LeadTools.startTask, ["description": "Search page", "agent": "codex", "model": "fast"], lead: lead, in: harness)
+            let proposed = try call(
+                LeadTools.startTask, ["description": "Search page", "agent": "codex", "model": "fast", "effort": "high"], lead: lead, in: harness
+            )
             XCTAssertFalse(proposed.isError, proposed.text)
             XCTAssertTrue(proposed.text.hasPrefix("Proposed to the user"))
             let sheet = try XCTUnwrap(shell.newTaskPanel)
@@ -2245,6 +2273,7 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(sheet.selectedAgent, .codex)
             harness.waitUntil("the failed catalog") { sheet.modelPopup.toolTip == "Catalog offline" }
             XCTAssertEqual(sheet.selectedModel, "fast")
+            XCTAssertEqual(sheet.selectedEffort, .high)
             XCTAssertEqual(sheet.modelPopup.itemTitles.first, "Default")
             XCTAssertEqual(sheet.reportsTo, NewTask.MissionParent(workspaceID: lead.workspace.id, agentUUID: lead.agentUUID))
             XCTAssertEqual(shell.workspaces.count, tasksBefore, "nothing starts by itself")
@@ -2262,7 +2291,8 @@ final class LeadToolsFlowTests: XCTestCase {
             // Started as proposed, it keeps the title as given, and the goal.
             let title = "Let's merge in order"
             let queued = try call(
-                LeadTools.startTask, ["description": "fix: another one", "title": title, "goal": "Merge stacked PRs in order", "model": "claude-custom"],
+                LeadTools.startTask,
+                ["description": "fix: another one", "title": title, "goal": "Merge stacked PRs in order", "model": "claude-custom", "effort": "low"],
                 lead: lead, in: harness
             )
             XCTAssertFalse(queued.isError)
@@ -2279,13 +2309,15 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(next.selectedAgent, .claude)
             harness.waitUntil("the Claude choices") { next.modelPopup.itemTitles.contains("Sonnet") }
             XCTAssertEqual(next.selectedModel, "claude-custom")
+            XCTAssertEqual(next.selectedEffort, .low)
             XCTAssertEqual(next.branchField.stringValue, "fix/let-merge-in-order")
             harness.waitUntil("the repository read") { next.startButton.isEnabled }
             next.startButton.performClick(nil)
             harness.waitUntil("the proposed task", timeout: .gitWork) { shell.workspaces.contains { $0.title == title } }
             XCTAssertEqual(shell.workspaces.first { $0.title == title }?.purpose, "Merge stacked PRs in order")
 
-            XCTAssertTrue(try XCTUnwrap(harness.agentLaunches.last).contains("--model 'claude-custom'"))
+            let proposedLaunch = try XCTUnwrap(harness.agentLaunches.last)
+            XCTAssertTrue(proposedLaunch.contains("--model 'claude-custom' --effort low"), proposedLaunch)
 
             let edited = try call(
                 LeadTools.startTask, ["description": "docs: parser notes", "title": "Parser notes", "goal": "Compare parser tradeoffs"],

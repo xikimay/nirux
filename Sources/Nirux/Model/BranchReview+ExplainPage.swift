@@ -51,7 +51,7 @@ extension BranchReview.ExplainSettings {
     /// 4.2): Opus found the most, Sonnet runs faster.
     static let models = ["claude-opus-5-5", "claude-sonnet-5-5"]
     /// What `claude --effort` takes.
-    static let efforts = ["low", "medium", "high", "xhigh", "max"]
+    static let efforts = AgentEffort.allCases.map(\.rawValue)
 
     /// The saved model and effort, or the defaults. A model set by hand in
     /// the state file stays, if it reads as a model id: it becomes an
