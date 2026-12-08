@@ -142,18 +142,12 @@ extension SidebarView {
     }
 
     /// The row picked up off the list while it moves, as a dragged one is:
-    /// under its views, riding with them, gone by its landing. The card is
-    /// a layer of its own: a corner radius on the view's layer would have
-    /// AppKit clip its shadow.
+    /// under its views, riding with them, gone by its landing.
     private func addResidentLift(under card: NSRect, from offset: CGFloat, at start: CFTimeInterval) {
         guard clock() - start < Self.residentRiseDuration else { return }
         let lift = SidebarBackgroundView(frame: card)
         lift.identifier = Self.residentLiftID
-        lift.wantsLayer = true
-        guard let layer = lift.layer else { return }
-        let lifted = CALayer()
-        lifted.frame = layer.bounds
-        Self.liftCard(lifted)
+        guard let lifted = Self.addLiftedCard(to: lift), let layer = lift.layer else { return }
         // Opaque, as the drag ghost isn't: the rows it passes don't show
         // through. Shown by its animation only, opaque within a frame,
         // before it passes anything.
@@ -165,7 +159,6 @@ extension SidebarView {
         show.duration = Self.residentRiseDuration
         show.beginTime = start
         lifted.add(show, forKey: Self.residentLiftKey)
-        layer.addSublayer(lifted)
         layer.add(Self.birthSpring(from: offset, at: start, damping: Self.residentDamping), forKey: Self.residentMoveKey)
         layer.add(Self.riseAbove(at: start, by: 1), forKey: Self.residentAboveKey)
         addExpandedView(lift)

@@ -138,6 +138,7 @@ final class ProjectMemoryFlowTests: XCTestCase {
             harness.waitUntil("the item back in its sheet") { panel.addSheet?.item == typed }
             XCTAssertFalse(FileManager.default.fileExists(atPath: memory + "/unwritten-fact.md"))
             panel.addSheet?.cancel()
+            XCTAssertFalse(panel.isBusy, "cancelled: nothing is under way")
         }
     }
 }
