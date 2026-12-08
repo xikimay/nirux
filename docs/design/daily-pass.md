@@ -178,7 +178,7 @@ section limit's count at most.
     Listed last time too, nothing changed since:
     - “Stale rows” · branch feat/stale-rows · not yours (started by the user) · no pull request · quiet: last activity 11-16 08:40 (a turn), 4 d 21 h ago → ask the user
 
-**Lead instructions.** They don't change (2,030/2,048). The `daily_pass`
+**Lead instructions.** They don't change. The `daily_pass`
 description gains "the tasks you may have forgotten".
 
 **Lane 2.** It changes when the daily line is typed into the Lead's terminal,

@@ -164,7 +164,7 @@ enum LeadTools {
                 description: """
                     Start a task in a new worktree of this space, from origin's base branch, fetched: Nirux writes \
                     the description into its handover, launches the chosen agent and links the task to you (its \
-                    questions and result are typed into your prompt). One repository per task. Work that needs no \
+                    questions and result come back as [Nirux Mission] messages). One repository per task. Work that needs no \
                     repository (research, writing, a one-off script) starts in a new folder of its own instead, \
                     with no git, branch or pull request: repo "\(noRepository)", or any task in a space without a \
                     repository. Never "\(noRepository)" for work that reads or changes a repository of this space: \
