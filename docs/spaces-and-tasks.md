@@ -168,6 +168,7 @@ Once a day, after 06:00, Nirux asks the Lead to look back at the space's day. Th
 - what its reviews found, by kind (it records each review it sends);
 - the pull requests merged and their review rounds;
 - CI failures and reruns;
+- what agents flagged in their environment (a broken tool, a sign-in that expired);
 - Mission messages held, given up or crossed;
 - your answers.
 

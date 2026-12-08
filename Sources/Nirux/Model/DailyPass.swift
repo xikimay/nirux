@@ -782,7 +782,7 @@ enum DailyPass {
             .prefix(limit.sightings).map { "“\(quote($0))”" }
         let before = earlier.isEmpty ? [] : ["- flagged before this window: " + earlier.joined(separator: "; ")]
         return Part(
-            text: section("What got in agents’ way", [what] + lines + before, total: 1 + shown.count + before.count),
+            text: ([section("What got in agents’ way", [what] + lines, total: 1 + shown.count)] + before).joined(separator: "\n"),
             leftOut: shown.dropFirst(limit.items).map(\.time), times: shown.map(\.time)
         )
     }
