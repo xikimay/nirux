@@ -137,7 +137,7 @@ extension NiruxShellView {
         }
     }
 
-    /// Resume All Agents (palette, Workspaces menu). True when one started.
+    /// Resume All Sessions (palette, Workspaces menu). True when one started.
     @discardableResult
     func resumeAllDeferredAgents() -> Bool {
         resumeDeferredAgents { _, _ in true }

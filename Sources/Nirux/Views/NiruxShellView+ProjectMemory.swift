@@ -115,6 +115,7 @@ extension NiruxShellView {
             in: settings.memoryHost, model: model,
             actions: projectMemoryActions(context: context, workspace: workspace, spaceID: spaceID)
         )
+        settings.memoryShown()
     }
 
     // MARK: - Actions

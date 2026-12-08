@@ -118,7 +118,7 @@ struct AgentWakeTests {
         #expect(wake.step(agent(.shell), now: now) == .waitForClaude)
         #expect(wake.state(now: now, hold: nil, atShell: true) == .waitsForClaude)
         #expect(wake.line(now: now, hold: nil, atShell: true, timeZone: paris, locale: Locale(identifier: "en_US"))
-            == "Wake Now starts Claude")
+            == "Wake is due · Claude is closed")
     }
 
     @Test func aStartThatAnsweredLateTookIt() {
@@ -166,7 +166,7 @@ struct AgentWakeTests {
         #expect(next.state(now: now + 900, hold: .dailyCap, atShell: false) == .held(.dailyCap))
         #expect(next.state(now: now + 900, hold: .dailyCap, atShell: true) == .waitsForClaude, "its Continue would start Claude over their shell")
         #expect(next.line(now: now + 900, hold: .dailyCap, atShell: false, timeZone: paris, locale: Locale(identifier: "en_US"))
-            == "Wake held · \(AgentWake.dailyCap) wakes today")
+            == "Needs you · \(AgentWake.dailyCap) wakes today")
     }
 
     /// Continue and Wake Now: the user's own wake goes past the day's, and
@@ -251,7 +251,7 @@ struct AgentWakeTests {
         let locale = Locale(identifier: "en_US")
         #expect(wake.line(now: now, hold: .overBudget, atShell: true, timeZone: paris, locale: locale) == "Next: Dec 12 · prescription renewal")
         #expect(wake.line(now: wake.at, hold: nil, atShell: false, timeZone: paris, locale: locale) == "Wake waits · prompt busy")
-        #expect(wake.line(now: wake.at, hold: .overBudget, atShell: true, timeZone: paris, locale: locale) == "Wake held · over budget")
+        #expect(wake.line(now: wake.at, hold: .overBudget, atShell: true, timeZone: paris, locale: locale) == "Needs you · over budget")
         let failed = AgentWake(at: wake.at, reason: "r", failure: .init(at: wake.at, why: "Try again."))
         #expect(failed.line(now: wake.at, hold: .overBudget, atShell: false, timeZone: paris, locale: locale) == "Wake failed · Try again.")
         #expect(failed.state(now: wake.at - 1, hold: nil, atShell: false) == .next)

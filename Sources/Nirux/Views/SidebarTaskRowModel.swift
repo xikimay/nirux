@@ -250,10 +250,17 @@ extension WorkspaceInfo {
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
         // A kept agent at rest says its next wake, not its finished turn: it falls asleep on it.
         if let wake {
-            var summary = if case .failed = wake.state { row(.error, wake.line, .error) } else { row(.idle, wake.line, .neutral) }
+            var summary = switch wake.state {
+            case .failed: row(.error, wake.line, .error)
+            // Only the user lets a held wake go.
+            case .held: row(.needsYou, wake.line, .needsYou)
+            case .next, .waking, .waitsForClaude: row(.idle, wake.line, .neutral)
+            }
             summary.saysWake = true
             return summary
         }
+        // With none noted, it never wakes by itself.
+        if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         if columns.contains(where: { $0.attention == .finished }) {
             if let turnStatusLine { return row(.finished, turnStatusLine, .neutral) }
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
@@ -275,6 +282,8 @@ extension WorkspaceInfo {
         let place = gitBranch ?? columns.first(where: \.isFocused)?.abbreviatedCwd ?? columns.first?.abbreviatedCwd
         return row(.idle, place ?? "No activity yet", place == nil ? .neutral : .branch)
     }
+
+    static let noWakeLine = "No wake noted"
 
     /// What its agents do, the most pressing first: the agents' steps of
     /// `rowSummary`'s ladder, which the Board as stages reads too

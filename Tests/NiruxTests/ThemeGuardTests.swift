@@ -98,6 +98,7 @@ final class ThemeGuardTests: XCTestCase {
     }
 
     private static let literalCounts: [String: Int] = [
+        "Views/ActionBanner.swift": 3,
         "Views/CommandPalette+URLMode.swift": 4,
         "Views/CommandPalette.swift": 3,
         "Views/EditorSearchPanel.swift": 4,
@@ -112,7 +113,6 @@ final class ThemeGuardTests: XCTestCase {
         "Views/SidebarView+Drag.swift": 5,
         "Views/SidebarView+Rendering.swift": 1,
         "Views/SidebarWorkspaceCardRenderer.swift": 1,
-        "Views/SpaceArrivalBanner.swift": 3,
         "Views/SpaceFileEditorPane.swift": 1,
         "Views/SpaceSettingsDefaultsPane.swift": 1,
         "Views/SpaceSettingsGeneralPane.swift": 3,

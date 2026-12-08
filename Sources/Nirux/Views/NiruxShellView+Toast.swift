@@ -2,8 +2,9 @@ import AppKit
 
 // MARK: - Toast
 
-/// The window's one toast (see ToastView): above the columns, centered on
-/// the viewport, over the column dots.
+/// The window's one toast (see ToastView) and its one banner (see
+/// ActionBanner): above the columns, centered on the viewport, over the
+/// column dots.
 extension NiruxShellView {
     /// Long enough to read it; an error a little longer.
     static func toastDuration(for message: String, tone: ToastView.Tone) -> TimeInterval {
@@ -63,9 +64,59 @@ extension NiruxShellView {
         }
     }
 
+    // MARK: - Banner
+
+    /// Shows `message` with its buttons (see ActionBanner) for
+    /// `ActionBanner.duration`, in place of the one showing.
+    func presentBanner(_ message: String, actions: [ActionBanner.Action]) {
+        bannerGeneration += 1
+        let generation = bannerGeneration
+        let banner = banner ?? ActionBanner()
+        self.banner = banner
+        banner.show(message, actions: actions)
+        banner.onClose = { [weak self] in self?.dismissBanner() }
+        addSubview(banner, positioned: .above, relativeTo: nil)
+        bannerShownAt = ProcessInfo.processInfo.systemUptime
+        layoutToast()
+        NSAccessibility.post(
+            element: window ?? banner,
+            notification: .announcementRequested,
+            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue]
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + ActionBanner.duration) { [weak self] in
+            guard let self, generation == self.bannerGeneration else { return }
+            self.dismissBanner()
+        }
+    }
+
+    /// Says what just went, with "Undo" while it shows.
+    func presentUndo(_ message: String, undo: @escaping @MainActor () -> Void) {
+        presentBanner(message, actions: [ActionBanner.Action(title: Self.undoTitle) { [weak self] _ in
+            self?.dismissBanner()
+            undo()
+        }])
+    }
+
+    static let undoTitle = "Undo"
+
+    func dismissBanner() {
+        guard let banner else { return }
+        bannerGeneration += 1
+        banner.removeFromSuperview()
+        self.banner = nil
+        layoutToast()
+    }
+
+    /// A click in the window elsewhere than on the banner puts it away, not
+    /// in its first half second (a click already on its way).
+    func dismissBannerOnClick(_ event: NSEvent) {
+        guard let banner, ProcessInfo.processInfo.systemUptime - bannerShownAt > Self.toastInputGrace else { return }
+        let point = banner.convert(event.locationInWindow, from: nil)
+        if !banner.bounds.contains(point) { dismissBanner() }
+    }
+
     /// Over the column dots and the status bar, centered on the viewport,
-    /// above the space arrival banner when one shows (see
-    /// NiruxShellView+SpaceRouting). `relayout` passes the frames it is
+    /// above the banner when one shows. `relayout` passes the frames it is
     /// moving them to.
     func layoutToast(_ frames: ChromeFrames? = nil) {
         let viewportFrame = frames?.viewport ?? viewportRestFrame
@@ -73,7 +124,7 @@ extension NiruxShellView {
             frames?.statusBar.maxY ?? (statusBar.isHidden ? 0 : statusBar.frame.maxY),
             frames?.indicator.maxY ?? columnIndicator.frame.maxY
         )
-        if let banner = spaceArrivalBanner {
+        if let banner {
             banner.frame = banner.frame(centeredIn: NSRect(x: viewportFrame.minX, y: bottom, width: viewportFrame.width, height: 0))
             banner.needsLayout = true
             bottom = banner.frame.maxY - ToastView.bottomGap / 2

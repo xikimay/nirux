@@ -9,13 +9,13 @@ import AppKit
 /// the button or a double click opens that file. An item of the brief or of
 /// the memory switches between Always and When relevant, is edited as
 /// written, or deleted; "+ Add" adds one (see `Actions`: the shell writes).
-/// The team's files change in the editor. The History tab comes later.
+/// The team's files change in the editor.
 @MainActor
 final class ProjectMemoryPanel: NSObject {
     static let panelSize = NSSize(width: 900, height: 600)
     static let listWidth: CGFloat = 380
     static let title = "Space Memory"
-    static let tabs = ["What agents know", "History"]
+    static let heading = "What agents know"
     static let openTitle = "Open in Editor"
     static let addTitle = "+ Add"
     static let editTitle = "Edit"
@@ -34,7 +34,8 @@ final class ProjectMemoryPanel: NSObject {
         var agent: String? = nil
     }
 
-    static func title(of model: Model) -> String { model.agent.map { "What \($0) knows" } ?? tabs[0] }
+    /// Whose knowledge shows: the panel's heading, and for a kept agent the window's title.
+    static func title(of model: Model) -> String { model.agent.map { "What \($0) knows" } ?? heading }
 
     static func placeholder(of model: Model) -> String {
         model.agent.map { "Filter what \($0) knows…" } ?? "Filter what agents know about \(model.repository)…"
@@ -52,10 +53,9 @@ final class ProjectMemoryPanel: NSObject {
     private(set) var openButton: NSButton?
     private var scrollView: NSScrollView?
     private(set) var noticeRow: NSView?
-    /// The first tab's title, its underline, and the greyed tabs after it.
+    /// Its heading, and the line under it.
     private(set) var tabTitle: NSTextField?
     private var tabUnderline: NSView?
-    private var laterTabs: [NSTextField] = []
 
     /// What the panel asks the shell to do. A write returns whether it
     /// started; one that did ends with `update(model:selecting:)` or
@@ -286,11 +286,7 @@ final class ProjectMemoryPanel: NSObject {
 
     static func emptyText(model: Model, filtered: Bool) -> String {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
-        if let agent = model.agent {
-            return "\(agent) has no notes yet.\n\n"
-                + "A Claude Code agent notes what it learns as it works, in its folder’s memory; Codex and Antigravity keep none there. "
-                + "Every agent follows the space brief’s rules (Space Settings › Brief) and its folder’s AGENTS.md or CLAUDE.md."
-        }
+        if let agent = model.agent { return "\(agent) has no notes yet. It writes them as it works." }
         return "Agents know nothing about \(model.repository) yet.\n\n"
             + "The space brief’s rules (Space Settings › Brief) apply to every session; "
             + "Claude Code notes what it learns as its sessions work."
@@ -588,53 +584,40 @@ final class ProjectMemoryPanel: NSObject {
         layoutBody(noticeShown: false)
     }
 
-    /// Its tabs: "What agents know", and "History", greyed until it exists.
-    /// The window's toolbar names it.
+    /// Its heading: whose knowledge shows.
     private func addTabRow(to background: NSView) {
         let size = Self.panelSize
         let row = NSView(frame: NSRect(x: 0, y: size.height - Self.tabRowHeight, width: size.width, height: Self.tabRowHeight))
         row.wantsLayer = true
         row.layer?.backgroundColor = Theme.Color.canvas.cgColor
-        func label(_ text: String, font: NSFont, color: NSColor, x: CGFloat) -> NSTextField {
-            let label = NSTextField(labelWithString: text)
-            label.font = font
-            label.textColor = color
-            label.sizeToFit()
-            label.frame.origin = NSPoint(x: x, y: (Self.tabRowHeight - label.frame.height) / 2)
-            row.addSubview(label)
-            return label
-        }
-        let current = label(Self.tabs[0], font: Theme.Font.bodyEmphasized, color: Theme.Color.textPrimary, x: Theme.Space.lg)
-        current.lineBreakMode = .byTruncatingTail
+        let heading = NSTextField(labelWithString: "")
+        heading.font = Theme.Font.bodyEmphasized
+        heading.textColor = Theme.Color.textPrimary
+        heading.lineBreakMode = .byTruncatingTail
+        row.addSubview(heading)
         let underline = NSView()
         underline.wantsLayer = true
         underline.layer?.backgroundColor = Theme.Color.accent.cgColor
         row.addSubview(underline)
-        let history = label(Self.tabs[1], font: Theme.Font.body, color: Theme.Color.textDisabled, x: 0)
-        let later = label("later", font: Theme.Font.caption, color: Theme.Color.textDisabled, x: 0)
-        for view in [history, later] { view.toolTip = "Coming later: what was said and decided in this space" }
         row.addSubview(Self.line(at: 0))
         background.addSubview(row)
-        (tabTitle, tabUnderline, laterTabs) = (current, underline, [history, later])
-        layoutTabs(title: Self.tabs[0])
+        (tabTitle, tabUnderline) = (heading, underline)
+        layoutTabs(title: Self.heading)
     }
 
-    /// The first tab says whose knowledge shows; the greyed tabs follow it.
     private func layoutTabs(title: String) {
-        guard let current = tabTitle else { return }
-        current.stringValue = title
-        current.sizeToFit()
-        // A long name is cut before it pushes History off the row.
-        current.frame.size.width = min(current.frame.width, Self.panelSize.width / 2)
-        tabUnderline?.frame = NSRect(x: current.frame.minX, y: 0, width: current.frame.width, height: 2)
-        var x = current.frame.maxX + Theme.Space.xl
-        for tab in laterTabs {
-            tab.frame.origin.x = x
-            x = tab.frame.maxX + Theme.Space.xs
-        }
+        guard let heading = tabTitle else { return }
+        heading.stringValue = title
+        heading.sizeToFit()
+        // A long name is cut within the row.
+        heading.frame = NSRect(
+            x: Theme.Space.lg, y: (Self.tabRowHeight - heading.frame.height) / 2,
+            width: min(heading.frame.width, Self.panelSize.width - 2 * Theme.Space.lg), height: heading.frame.height
+        )
+        tabUnderline?.frame = NSRect(x: heading.frame.minX, y: 0, width: heading.frame.width, height: 2)
     }
 
-    /// The field, under the tabs.
+    /// The field, under the heading.
     private func addFieldRow(to background: NSView) {
         let size = Self.panelSize
         let y = size.height - Self.tabRowHeight - Self.fieldRowHeight

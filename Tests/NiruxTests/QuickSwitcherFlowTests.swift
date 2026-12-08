@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import Nirux
 
-/// The quick switcher and Next Waiting Agent in a real window (see
+/// The quick switcher and Next Waiting Task in a real window (see
 /// UIFlowHarness): type a workspace's name in ⌘P and press Return; press
 /// ⌘J to go from one blocked agent to the next. Blocked agents are faked
 /// through `quickSwitch.agentWait`: a real one needs a `claude` in front.

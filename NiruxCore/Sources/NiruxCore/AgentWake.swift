@@ -343,9 +343,9 @@ extension AgentWake {
         switch state {
         case .next: "Next: \(when()) · \(reason)"
         case .waking: "Wake waits · prompt busy"
-        case .waitsForClaude: "Wake Now starts Claude"
-        case .held(.overBudget): "Wake held · over budget"
-        case .held(.dailyCap): "Wake held · \(Self.dailyCap) wakes today"
+        case .waitsForClaude: "Wake is due · Claude is closed"
+        case .held(.overBudget): "Needs you · over budget"
+        case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
         case .failed(let why): "Wake failed · \(why)"
         }
     }

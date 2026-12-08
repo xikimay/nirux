@@ -699,7 +699,7 @@ final class LazyRestoreTests: XCTestCase {
         try withRestoredShell(layout()) { shell, recorder in
             let app = NiruxApp()
             app.shell = shell
-            let item = NSMenuItem(title: "Resume All Agents", action: #selector(NiruxApp.resumeAllAgents(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: "Resume All Sessions", action: #selector(NiruxApp.resumeAllAgents(_:)), keyEquivalent: "")
             XCTAssertTrue(app.validateMenuItem(item))
             app.resumeAllAgents(item)
             XCTAssertEqual(recorder.launches.count, 5)

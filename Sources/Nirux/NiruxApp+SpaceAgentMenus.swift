@@ -184,12 +184,12 @@ extension NiruxApp {
                 .representedObject = agent
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Next Waiting Agent", action: #selector(jumpToNextWaitingAgent(_:)), shortcut: .nextWaitingAgent)
-        menu.addItem(withTitle: "Resume All Agents", action: #selector(resumeAllAgents(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Next Waiting Task", action: #selector(jumpToNextWaitingAgent(_:)), shortcut: .nextWaitingAgent)
+        menu.addItem(withTitle: "Resume All Sessions", action: #selector(resumeAllAgents(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Review Branch", action: #selector(reviewBranch(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Install Agent Skills", action: #selector(installAgentSkills(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Install Skills", action: #selector(installAgentSkills(_:)), keyEquivalent: "")
         menu.addItem(withTitle: NiruxShellView.installNiruxCommandTitle, action: #selector(installNiruxCommand(_:)), keyEquivalent: "")
         let item = NSMenuItem()
         item.submenu = menu

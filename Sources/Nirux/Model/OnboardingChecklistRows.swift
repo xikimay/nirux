@@ -139,7 +139,7 @@ extension OnboardingChecklist {
             )
         case .missing:
             return OnboardingChecklistRow(
-                mark: .todo, title: "Install Agent Skills", detail: purpose,
+                mark: .todo, title: "Install Skills", detail: purpose,
                 controls: [.button("Install", .installSkills)]
             )
         case .outdated:

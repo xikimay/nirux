@@ -7,8 +7,9 @@
 Status: decided with the user on 2026-10-05. The list shipped first, read-only;
 changing it (section 4) came second. On 2026-10-06 the user chose to keep
 their decisions, read from the project's sessions, as memories here (section
-5), designed in `project-memory-tree.md`, section 3.8. The History tab,
-greyed for now, is optional and designed there too. On 2026-11-08 the
+5), designed in `project-memory-tree.md`, section 3.8. The History tab
+is optional and designed there too; its greyed placeholder left the panel on
+2026-12-08. On 2026-11-08 the
 project history journal that section 5 builds on was removed (#180), never
 having been turned on: section 5 is a design, not a feature.
 

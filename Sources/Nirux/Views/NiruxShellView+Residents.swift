@@ -52,8 +52,28 @@ extension NiruxShellView {
 
     func demoteResident(_ task: WorkspaceState) {
         guard residentOffer(task) == .demote else { return }
+        let (wake, character) = (task.wake, task.character)
         setResident(task, false)
+        let dropped = wake.map { " · its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped" } ?? ""
+        presentUndo("“\(task.title)” is a task again" + dropped) { [weak self, weak task] in
+            guard let self, let task else { return }
+            self.keepAgain(task, wake: wake, character: character)
+        }
     }
+
+    /// Demote to Task undone: kept as it was, with its wake, and its
+    /// character unless an agent of its space took it since.
+    private func keepAgain(_ task: WorkspaceState, wake: AgentWake?, character: AgentCharacter?) {
+        guard residentOffer(task) == .promote, let index = workspaces.firstIndex(where: { $0 === task }),
+              workspaceStore.setResident(at: index, true) else { return showToast(Self.nothingUndone(task)) }
+        task.wake = wake
+        let taken = workspaces.filter { $0 !== task && $0.profileID == task.profileID }.compactMap(\.character)
+        if let character, !taken.contains(character) { task.character = character }
+        saveState()
+        updateSidebar()
+    }
+
+    static func nothingUndone(_ task: WorkspaceState) -> String { "“\(task.title)” changed meanwhile. Nothing was undone." }
 
     /// Space Memory on its folder: the notes its Claude keeps there, where
     /// the user corrects or deletes them, beside the space brief's rules
@@ -92,6 +112,14 @@ extension NiruxShellView {
         .image(GlassFigure.agent(task.character ?? workspaceStore.drawnCharacter(of: task)).image(side: 16))
     }
 
+    /// A kept agent's command: ⌘P finds it on "agent" too.
+    static func agentPaletteAction(icon: PaletteIcon, title: String, subtitle: String, action: @escaping () -> Void) -> PaletteAction {
+        PaletteAction(
+            icon: icon, title: title, subtitle: subtitle, shortcut: nil,
+            ranking: PaletteRanking.Candidate(title: title, keys: [subtitle, "agent"]), action: action
+        )
+    }
+
     /// ⌘P's Promote to Agent… or Demote to Task, for the task on screen.
     func residentPaletteActions() -> [PaletteAction] {
         guard let task = activeWorkspace else { return [] }
@@ -105,16 +133,16 @@ extension NiruxShellView {
                 self.requestResidentPromotion(of: task)
             }]
         case .demote?:
-            let knows = PaletteAction(
+            let knows = Self.agentPaletteAction(
                 icon: .symbol(Theme.Symbol.projectMemory), title: Self.whatItKnowsTitle,
-                subtitle: "Read, correct or delete the notes of “\(task.title)”", shortcut: nil
+                subtitle: "Read, correct or delete the notes of “\(task.title)”"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.showWhatItKnows(task)
             }
-            let demote = PaletteAction(
+            let demote = Self.agentPaletteAction(
                 icon: residentPaletteIcon(task), title: Self.demoteToTaskTitle,
-                subtitle: "List “\(task.title)” among the tasks again", shortcut: nil
+                subtitle: "List “\(task.title)” among the tasks again"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.demoteResident(task)

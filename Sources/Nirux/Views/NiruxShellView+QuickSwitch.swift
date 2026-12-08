@@ -1,6 +1,6 @@
 import AppKit
 
-/// What the quick switcher (⌘P's workspace rows) and Next Waiting Agent
+/// What the quick switcher (⌘P's workspace rows) and Next Waiting Task
 /// (⌘J) keep on the shell.
 @MainActor
 final class QuickSwitchState {
@@ -19,7 +19,7 @@ final class QuickSwitchState {
     /// The column the user last moved to, then each one ⌘J landed on
     /// since, in order: a press goes on to one the walk hasn't visited.
     private(set) var walk: [UUID] = []
-    /// "No agent is waiting on you" (see `showTransientHint`).
+    /// "No task is waiting on you" (see `showTransientHint`).
     var hint: TransientHintView?
 
     /// The user moved the focus (or ⌘J did, which then notes where it
@@ -35,7 +35,7 @@ final class QuickSwitchState {
     }
 }
 
-// MARK: - Quick switcher (⌘P workspaces) and Next Waiting Agent (⌘J)
+// MARK: - Quick switcher (⌘P workspaces) and Next Waiting Task (⌘J)
 
 extension NiruxShellView {
     /// The sections ⌘P lists beside its actions: the active space's
@@ -147,11 +147,11 @@ extension NiruxShellView {
         switchToWorkspace(index)
     }
 
-    // MARK: - Next Waiting Agent
+    // MARK: - Next Waiting Task
 
-    static let noWaitingAgentHint = "No agent is waiting on you"
+    static let noWaitingAgentHint = "No task is waiting on you"
 
-    /// Next Waiting Agent (⌘J, the command bar's badge). The sidebar
+    /// Next Waiting Task (⌘J, the command bar's badge). The sidebar
     /// folded, requests waiting: the inbox opens under the bar (over a
     /// callout, which closes), and ⌘J again goes to the request chosen in
     /// it. Else, as the sidebar unfolded, where the requests stay in the

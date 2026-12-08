@@ -1,29 +1,30 @@
 import AppKit
 
-/// Says that a workspace opened in the default space because no space
-/// claims its folder (docs/design/spaces.md, "Routing", rule 4), with "Move to…"
-/// and "Anchor to…" menus. At the bottom of the viewport, where the toast
-/// shows; the toast goes above it. Unlike the toast it takes clicks, and
-/// keys don't put it away: the agent it opened may be typed into.
+/// Says what just happened with what can be done about it: a workspace
+/// that opened in the default space ("Move to…", "Anchor to…"), a wake
+/// dropped ("Undo"). At the bottom of the viewport, where the toast shows;
+/// the toast goes above it. Unlike the toast it takes clicks, and keys
+/// don't put it away: an agent may be typed into meanwhile.
 @MainActor
-final class SpaceArrivalBanner: NSView {
+final class ActionBanner: NSView {
+    /// A button on it; `run` gets the button, to pop a menu under it.
+    struct Action {
+        let title: String
+        let run: @MainActor (NSButton) -> Void
+    }
+
     private enum Style {
         static let height: CGFloat = 36
     }
 
     static let duration: TimeInterval = 12
 
-    /// The workspace it is about.
-    private(set) var workspaceID = ""
     private(set) var message = ""
+    private var actions: [Action] = []
     let label = NSTextField(labelWithString: "")
-    let moveButton = NSButton(title: "Move to…", target: nil, action: nil)
-    let anchorButton = NSButton(title: "Anchor to…", target: nil, action: nil)
+    private(set) var buttons: [NSButton] = []
     let closeButton = NSButton(title: "", target: nil, action: nil)
 
-    /// Each button's menu, built when it is clicked: spaces may have changed.
-    var moveMenu: (() -> NSMenu?)?
-    var anchorMenu: (() -> NSMenu?)?
     var onClose: (() -> Void)?
 
     init() {
@@ -41,15 +42,6 @@ final class SpaceArrivalBanner: NSView {
         label.textColor = Theme.Color.textPrimary
         label.lineBreakMode = .byTruncatingMiddle
         addSubview(label)
-        for button in [moveButton, anchorButton] {
-            button.bezelStyle = .rounded
-            button.controlSize = .small
-            button.font = Theme.Font.caption
-            button.target = self
-            addSubview(button)
-        }
-        moveButton.action = #selector(showMoveMenu(_:))
-        anchorButton.action = #selector(showAnchorMenu(_:))
         closeButton.isBordered = false
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
@@ -64,20 +56,29 @@ final class SpaceArrivalBanner: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ message: String, workspaceID: String, offersMove: Bool) {
+    func show(_ message: String, actions: [Action]) {
         self.message = message
-        self.workspaceID = workspaceID
+        self.actions = actions
         label.stringValue = message
         setAccessibilityLabel(message)
-        moveButton.isHidden = !offersMove
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons = actions.indices.map { index in
+            let button = NSButton(title: actions[index].title, target: self, action: #selector(run(_:)))
+            button.tag = index
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.font = Theme.Font.caption
+            addSubview(button)
+            return button
+        }
         needsLayout = true
     }
 
     /// Centered on `area`'s bottom edge plus the toast's gap, never wider
     /// than `area` minus a margin.
     func frame(centeredIn area: NSRect) -> NSRect {
-        let buttons = visibleButtons.reduce(0) { $0 + ceil($1.fittingSize.width) + Theme.Space.sm }
-        let content = ceil(label.fittingSize.width) + Theme.Space.md + buttons + 16
+        let buttonsWidth = buttons.reduce(0) { $0 + ceil($1.fittingSize.width) + Theme.Space.sm }
+        let content = ceil(label.fittingSize.width) + Theme.Space.md + buttonsWidth + 16
         let width = min(content + Theme.Space.md * 2, max(0, area.width - Theme.Space.md * 4))
         return NSRect(
             x: (area.midX - width / 2).rounded(), y: area.minY + ToastView.bottomGap,
@@ -85,15 +86,13 @@ final class SpaceArrivalBanner: NSView {
         )
     }
 
-    private var visibleButtons: [NSButton] { [moveButton, anchorButton].filter { !$0.isHidden } }
-
     override func layout() {
         super.layout()
         let closeSize: CGFloat = 16
         var right = bounds.width - Theme.Space.sm - closeSize
         closeButton.frame = NSRect(x: right, y: ((bounds.height - closeSize) / 2).rounded(), width: closeSize, height: closeSize)
         right -= Theme.Space.sm
-        for button in visibleButtons.reversed() {
+        for button in buttons.reversed() {
             let size = button.fittingSize
             right -= ceil(size.width)
             button.frame = NSRect(x: right, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
@@ -109,19 +108,16 @@ final class SpaceArrivalBanner: NSView {
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
-    @objc private func showMoveMenu(_ sender: NSButton) {
-        pop(moveMenu?(), under: sender)
-    }
-
-    @objc private func showAnchorMenu(_ sender: NSButton) {
-        pop(anchorMenu?(), under: sender)
+    @objc private func run(_ sender: NSButton) {
+        actions[safe: sender.tag]?.run(sender)
     }
 
     @objc private func close(_ sender: Any?) {
         onClose?()
     }
 
-    private func pop(_ menu: NSMenu?, under button: NSButton) {
+    /// A button's menu, built when it is clicked: what it lists may have changed.
+    static func pop(_ menu: NSMenu?, under button: NSButton) {
         guard let menu else { return NSSound.beep() }
         let below = button.isFlipped ? button.bounds.maxY + 4 : -4
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)

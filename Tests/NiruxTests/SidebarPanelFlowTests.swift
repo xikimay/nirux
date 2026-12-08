@@ -25,6 +25,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
+            "testAgentMenuItems": [SidebarView.renameAgentTitle, SidebarView.closeAgentTitle],
             "testWhatItKnowsMenuItem": [NiruxShellView.whatItKnowsTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
@@ -420,6 +421,51 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "archived, its task may come back")
             child.parentWorkspaceID = "a closed task"
             XCTAssertEqual(shell.residentOffer(child), .promote)
+        }
+    }
+
+    /// A kept agent's menu calls it an agent and reviews no branch. Close
+    /// Agent… always asks, saying what goes and what stays: nothing
+    /// archives an agent.
+    func testAgentMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Moving"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Moving", cwd: folder, taskFolder: folder)
+            let moving = try XCTUnwrap(shell.activeWorkspace)
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving }), columnIndex: nil)
+            }
+            let workspaceWords = ["Review Branch", "Rename Workspace", "Close Workspace"]
+            XCTAssertEqual(try menu().items.map(\.title).filter(workspaceWords.contains), workspaceWords, "a task")
+            moving.isResident = true
+            let wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "final quote")
+            moving.wake = wake
+            let titles = try menu().items.map(\.title)
+            XCTAssertEqual(titles.filter(workspaceWords.contains), [])
+            XCTAssertEqual(titles.filter([SidebarView.renameAgentTitle, SidebarView.closeAgentTitle].contains), [SidebarView.renameAgentTitle, SidebarView.closeAgentTitle])
+
+            harness.perform([SidebarView.renameAgentTitle], in: try menu())
+            harness.submit("Movers", into: try XCTUnwrap(harness.waitForField(placeholder: "Agent name")))
+            XCTAssertEqual(moving.title, "Movers")
+
+            // Idle, with one terminal, where a task closes without a word.
+            let asked = harness.alerts.count
+            harness.perform([SidebarView.closeAgentTitle], in: try menu())
+            XCTAssertEqual(harness.alerts.count, asked + 1)
+            XCTAssertEqual(harness.alerts.last, "Close agent “Movers”?")
+            XCTAssertEqual(
+                harness.alertDetails.last,
+                "Its wake on \(AgentWake.stamp(wake.at, timeZone: .current)) is dropped.\nIts conversations stay in Session History."
+            )
+            XCTAssertTrue(shell.workspaces.contains { $0 === moving }, "cancelled")
+            moving.wake = nil
+            harness.alertResponses = [.alertSecondButtonReturn]
+            harness.perform([SidebarView.closeAgentTitle], in: try menu())
+            XCTAssertEqual(harness.alertDetails.last, "Its conversations stay in Session History.")
+            harness.waitUntil("the agent to close") { !shell.workspaces.contains { $0 === moving } }
         }
     }
 

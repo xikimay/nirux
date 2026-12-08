@@ -231,7 +231,7 @@ struct NiruxURLRequest: Equatable, Sendable {
         // One wording whether the launch ID is missing or stale: a caller
         // could add a fake `launch=` to pick a more reassuring text.
         let intro = "This request didn’t come from a current Nirux terminal. That happens with an agent "
-            + "using an outdated Nirux skill (run “Install Agent Skills” from the command palette), or a "
+            + "using an outdated Nirux skill (run “Install Skills” from the command palette), or a "
             + "terminal started before Nirux last restarted (for example inside tmux). It may also come "
             + "from a web page, a document or another app. Only continue if you started it."
         // Confirming runs git in the folder (worktree creation, sidebar status),

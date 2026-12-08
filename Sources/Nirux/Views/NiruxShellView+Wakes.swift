@@ -216,14 +216,14 @@ extension NiruxShellView {
         guard let wake = task.wake else { return [] }
         let noted = AgentWake.stamp(wake.at, timeZone: .current)
         return [
-            PaletteAction(
-                icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: "Wake “\(task.title)” now, not on \(noted)", shortcut: nil
+            Self.agentPaletteAction(
+                icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: "Wake “\(task.title)” now, not on \(noted)"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.wakeNow(task)
             },
-            PaletteAction(
-                icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)", shortcut: nil
+            Self.agentPaletteAction(
+                icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.cancelWake(of: task)
@@ -248,9 +248,17 @@ extension NiruxShellView {
     }
 
     func cancelWake(of task: WorkspaceState) {
-        guard task.wake != nil else { return }
+        guard let wake = task.wake else { return }
         task.wake = nil
         saveState()
         updateSidebar()
+        presentUndo("“\(task.title)” won’t wake on \(AgentWake.stamp(wake.at, timeZone: .current))") { [weak self, weak task] in
+            guard let self, let task else { return }
+            // Still kept, and no wake noted since.
+            guard task.isResident, task.wake == nil else { return self.showToast(Self.nothingUndone(task)) }
+            task.wake = wake
+            self.saveState()
+            self.updateSidebar()
+        }
     }
 }

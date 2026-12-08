@@ -1077,7 +1077,9 @@ final class SidebarView: NSView {
         }
 
         let cleanup = worktreeCleanupOffer?(workspaceIndex)
-        menu.addClosureItem(title: "Review Branch") { act(.reviewBranch) }
+        // A kept agent is called an agent, and has a branch only once its folder is a repository.
+        let isAgent = workspace?.isResident == true
+        if !isAgent || workspace?.gitBranch != nil { menu.addClosureItem(title: "Review Branch") { act(.reviewBranch) } }
         addCIFailureItems(to: menu, pullRequest: workspace?.prInfo, flakyReason: workspace?.ciFlakyReason, act: act)
         // The card's own Dismiss, for each question the row says: also
         // while its card has no buttons to put it next to.
@@ -1137,7 +1139,7 @@ final class SidebarView: NSView {
             menu.addItem(organizeItem(workspaceIndex: workspaceIndex, workspace: workspace, act: act))
             menu.addItem(.separator())
         }
-        menu.addClosureItem(title: "Rename Workspace") { act(.rename) }
+        menu.addClosureItem(title: isAgent ? Self.renameAgentTitle : "Rename Workspace") { act(.rename) }
         menu.addClosureItem(title: "View/Edit Context…") { act(.editContext) }
         menu.addClosureItem(title: Self.addRuleTitle) { act(.addRuleToBrief) }
         // Apart, so a click aimed at the context doesn't close the workspace.
@@ -1152,11 +1154,14 @@ final class SidebarView: NSView {
             menu.addClosureItem(title: NiruxShellView.restartLeadTitle) { act(.restartLead) }
             menu.addClosureItem(title: Self.turnOffLeadTitle) { act(.turnOffLead) }
         } else {
-            menu.addClosureItem(title: "Close Workspace") { act(.close) }
+            menu.addClosureItem(title: isAgent ? Self.closeAgentTitle : "Close Workspace") { act(.close) }
                 .isEnabled = WorkspaceClosePolicy.canClose(totalWorkspaceCount: totalWorkspaceCount)
         }
         return menu
     }
+
+    static let renameAgentTitle = "Rename…"
+    static let closeAgentTitle = "Close Agent…"
 
     /// Where the workspace a menu was built for is now (`workspaceIndexForID`);
     /// nil once it is gone, or when it can't be told: never another card.

@@ -953,17 +953,16 @@ final class SidebarWorkspaceCardRenderer {
                 place.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
                 return place
             })
-        case .wakeCap:
+        case let .wake(offer):
             add(SidebarButtonRow.render(
-                SidebarActionButton.secondary("Continue", label: "Continue: wake \(workspace.title) now"),
+                SidebarActionButton.secondary(offer.button, label: "\(offer.button): wake \(workspace.title) now"),
                 key: SidebarHoverTarget.wakeContinueButtonKey(workspaceID: workspace.id),
                 region: .wakeContinue(workspaceIndex: workspace.index, workspaceID: workspace.id),
                 workspaceIndex: workspace.index, x: x, width: width, top: top
             ) { y, width in
-                let line = textLabel("Waits for midnight", font: Theme.Font.caption, color: Theme.Color.textSecondary)
+                let line = textLabel(offer.caption, font: Theme.Font.caption, color: Theme.Color.textSecondary)
                 line.lineBreakMode = .byTruncatingTail
-                line.toolTip = "A kept agent wakes by itself at most \(AgentWake.dailyCap) times a day. "
-                    + "Continue lets this wake go, as Wake Now does; the count starts again at midnight."
+                line.toolTip = offer.toolTip
                 line.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
                 return line
             })

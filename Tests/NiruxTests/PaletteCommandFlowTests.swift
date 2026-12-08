@@ -23,7 +23,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testBrowserCommands": ["Open Browser", "Toggle Web Inspector"],
             "testOpenIsolatedTestBrowser": ["Open Isolated Test Browser"],
             "testImportBrowserCookies": ["Import Browser Cookies"],
-            "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Open Grok Build", "Next Waiting Agent"],
+            "testAgentCommands": ["Open Claude Code", "Open Codex", "Open Antigravity", "Open Grok Build", "Next Waiting Task"],
             "testSessionHistoryCommand": ["Session History…"],
             "testImportConversationsCommand": ["Import Conversations…"],
             "testTokenUsageCommand": ["Token Usage"],
@@ -34,14 +34,14 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testWakeCommands": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
-            "testResumeAllAgentsCommand": ["Resume All Agents"],
+            "testResumeAllAgentsCommand": ["Resume All Sessions"],
             "testWorkspaceCommands": ["Rename Workspace", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
             "testCheckpointCommands": ["Save Checkpoint…", "Checkpoints…"],
             "testReviewBranchCommand": ["Review Branch"],
             "testSetupCommands": [
-                "Show Getting Started", "Install Agent Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
+                "Show Getting Started", "Install Skills", NiruxShellView.installNiruxCommandTitle, "Open Settings"
             ]
         ],
         exemptions: [:]
@@ -340,8 +340,41 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             health.isResident = true
             harness.runPaletteCommand(NiruxShellView.whatItKnowsTitle)
             harness.waitUntil("its notes") { harness.shell.projectMemoryPanel?.model?.agent == "Health" }
-            XCTAssertEqual(harness.shell.projectMemoryPanel?.tabTitle?.stringValue, "What Health knows")
-            XCTAssertEqual(harness.shell.projectMemoryPanel?.model?.knowledge.count(.whenRelevant), 0, "no notes yet")
+            let panel = try XCTUnwrap(harness.shell.projectMemoryPanel)
+            // One name, on the window too, and no greyed tab beside it.
+            XCTAssertEqual(panel.tabTitle?.stringValue, "What Health knows")
+            XCTAssertEqual(harness.shell.settingsWindow.panel?.title, "What Health knows")
+            XCTAssertEqual(panel.tabTitle?.superview?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }, ["What Health knows"])
+            let model = try XCTUnwrap(panel.model)
+            XCTAssertEqual(model.knowledge.count(.whenRelevant), 0, "no notes yet")
+            XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet. It writes them as it works.")
+
+            // A task's folder is the space's memory, under the space's name.
+            health.isResident = false
+            harness.runPaletteCommand("Space Memory…")
+            harness.waitUntil("the space's") { harness.shell.projectMemoryPanel?.model.map { $0.agent == nil } == true }
+            XCTAssertEqual(panel.tabTitle?.stringValue, ProjectMemoryPanel.heading)
+            XCTAssertEqual(harness.shell.settingsWindow.panel?.title.hasSuffix(" — Memory"), true)
+        }
+    }
+
+    /// "agent" names what a kept agent's row offers, before any other command.
+    func testAgentFindsAKeptAgentsCommands() throws {
+        try UIFlowHarness.run { harness in
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(harness.shell.activeWorkspace)
+            health.isResident = true
+            health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
+            harness.shell.showCommandPalette()
+            let palette = try XCTUnwrap(harness.shell.commandPalette)
+            defer { palette.dismiss() }
+            harness.type("agent", into: try XCTUnwrap(palette.searchField))
+            let commands = Set(harness.shell.commandPalette?.actions.map(\.title) ?? [])
+            let found = palette.filteredActions.map(\.title).filter(commands.contains)
+            let its = [NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle]
+            XCTAssertEqual(Array(found.prefix(its.count)), its, "\(found)")
         }
     }
 
@@ -878,7 +911,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let wait = AgentWait(reason: .question(nil), since: Date().timeIntervalSince1970 - 60)
             harness.shell.quickSwitch.agentWait = { column, _, _, _ in column === claude ? wait : nil }
             XCTAssertNotIdentical(workspace.columns[safe: workspace.focusedIndex], claude)
-            harness.runPaletteCommand("Next Waiting Agent")
+            harness.runPaletteCommand("Next Waiting Task")
             XCTAssertIdentical(workspace.columns[safe: workspace.focusedIndex], claude)
         }
     }
@@ -902,7 +935,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.deferredAgentCount, 1)
             XCTAssertEqual(harness.restoredAgentLaunches, [])
 
-            harness.runPaletteCommand("Resume All Agents")
+            harness.runPaletteCommand("Resume All Sessions")
             let settings = try XCTUnwrap(ClaudeSpaceSettings.fileURL(spaceID: restored.profileID)).path
             XCTAssertEqual(harness.restoredAgentLaunches, ["command claude --resume '\(session)' '--settings=\(settings)'"])
             XCTAssertEqual(shell.deferredAgentCount, 0)
@@ -1165,7 +1198,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // Read from the fake home, where nothing is installed yet.
             XCTAssertEqual(shell.sidebar.onboardingChecklist?.skills, .missing)
 
-            harness.runPaletteCommand("Install Agent Skills")
+            harness.runPaletteCommand("Install Skills")
             XCTAssertEqual(harness.alerts, ["Agent Skills Installed"])
             for root in AgentSkillsInstaller.roots(home: harness.home) {
                 for name in NiruxShellView.agentSkills.keys {
