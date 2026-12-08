@@ -298,6 +298,34 @@ enum SidebarWrappedText {
         CGFloat(lineCount(text, width: width, lineHeight: lineHeight, maxLines: maxLines, indent: indent)) * lineHeight
     }
 
+    /// `text` cut to the longest run of its whole words that fits `maxLines` lines of a label `width` wide, "…"
+    /// after it. Nil when it fits whole, and when its first word doesn't: the label cuts that one.
+    static func cutAtWord(_ text: NSAttributedString, width: CGFloat, lineHeight: CGFloat, maxLines: Int) -> NSAttributedString? {
+        func fits(_ text: NSAttributedString) -> Bool {
+            lineCount(text, width: width, lineHeight: lineHeight, maxLines: maxLines + 1) <= maxLines
+        }
+        guard width > 0, !fits(text) else { return nil }
+        let string = text.string
+        func cut(at end: String.Index) -> NSAttributedString? {
+            // No comma or separator before the "…".
+            guard let last = string[..<end].lastIndex(where: { $0.isLetter || $0.isNumber }) else { return nil }
+            let kept = NSRange(string.startIndex...last, in: string)
+            let result = NSMutableAttributedString(attributedString: text.attributedSubstring(from: kept))
+            result.append(NSAttributedString(string: "…", attributes: text.attributes(at: kept.length - 1, effectiveRange: nil)))
+            return result
+        }
+        let ends = string.indices.filter { string[$0] == " " }
+        // The longer the run, the wider: the runs that fit come first.
+        var fitting: NSAttributedString?
+        var (low, high) = (0, ends.count)
+        while low < high {
+            let middle = (low + high) / 2
+            guard let run = cut(at: ends[middle]) else { low = middle + 1; continue }
+            if fits(run) { (fitting, low) = (run, middle + 1) } else { high = middle }
+        }
+        return fitting
+    }
+
     static func label(_ text: NSAttributedString, lineHeight: CGFloat, maxLines: Int, indent: CGFloat = 0) -> NSTextField {
         let label = NSTextField(labelWithAttributedString: wrapping(text, lineHeight: lineHeight, indent: indent))
         label.maximumNumberOfLines = maxLines

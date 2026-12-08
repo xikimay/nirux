@@ -228,13 +228,22 @@ final class LeadChannelTests: XCTestCase {
     }
 
     /// set_task_context needs one field at least, a string within the
-    /// limit; "" clears one, null leaves it out. One line on the row.
-    func testTaskContextArgumentsAreCheckedBeforeTheApp() {
+    /// limit; "" clears one, null leaves it out. One line on the row: a
+    /// longer one is sent back to be written short, and the tool says its limit.
+    func testTaskContextArgumentsAreCheckedBeforeTheApp() throws {
         let problem = { (arguments: [String: Any]) in LeadTools.problem(tool: LeadTools.setTaskContext, arguments: arguments) }
         let longest = String(repeating: "x", count: LeadTools.maxContextLength)
         XCTAssertNil(problem(["task": "a", "blocker": ""]), "an empty string clears it")
         XCTAssertNil(problem(["task": "a", "next_step": longest, "blocker": NSNull()]))
-        XCTAssertNotNil(problem(["task": "a", "next_step": longest + "x"]))
+        XCTAssertEqual(
+            problem(["task": "a", "blocker": longest + "x"]),
+            "blocker is too long for the task's row: write it again in a few plain words, at most 60 characters."
+        )
+        let schema = try XCTUnwrap(LeadTools.definitions.first { $0["name"] as? String == LeadTools.setTaskContext }?["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+        for key in ["next_step", "blocker"] {
+            XCTAssertEqual((properties[key]?["description"] as? String)?.contains("at most 60 characters"), true, key)
+        }
         XCTAssertNotNil(problem(["task": "a"]))
         XCTAssertNotNil(problem(["task": "a", "blocker": NSNull()]), "null is left out")
         XCTAssertNotNil(problem(["task": "a", "next_step": 3]))

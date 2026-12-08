@@ -296,6 +296,49 @@ final class SidebarTaskRowTests: XCTestCase {
         XCTAssertEqual(task.rowSummary.mark, .idle)
     }
 
+    /// A status line the row has no room for ends after a whole word, with no comma before its "…", and the label
+    /// cuts nothing more; the tooltip and VoiceOver keep every word.
+    func testAStatusLineWithNoRoomEndsAfterAWholeWord() throws {
+        func line(_ task: WorkspaceInfo, width: CGFloat = 260) throws -> NSTextField {
+            let shown = SidebarCardLayout(workspace: task, sidebarWidth: width, now: Date()).statusText.string
+            let views = SidebarWorkspaceCardRenderer(workspace: task, sidebarWidth: width, yOffset: 400).render().views
+            return try XCTUnwrap(views.compactMap { $0 as? NSTextField }.first { $0.stringValue == shown })
+        }
+        var finished = workspace([column(0, .needsAttention, reason: .turnFinished)])
+        finished.turnStatusLine = "fix pushed, CI green"
+        XCTAssertEqual(try line(finished).stringValue, "fix pushed, CI green", "it fits")
+        finished.turnStatusLine = "Mockups added, awaits your feedback"
+        let cut = try line(finished)
+        XCTAssertEqual(cut.stringValue, "Mockups added, awaits…")
+        XCTAssertEqual(cut.cell?.expansionFrame(withFrame: cut.bounds, in: cut), .zero, "the label cuts nothing more")
+        XCTAssertEqual(cut.toolTip?.hasPrefix("Mockups added, awaits your feedback"), true)
+        XCTAssertEqual(cut.accessibilityLabel(), "Done: Mockups added, awaits your feedback")
+        XCTAssertEqual(try line(finished, width: 230).stringValue, "Mockups added…", "no comma before it")
+
+        // Its badge says the pull request's number: a line that opens on it goes on without, all its words in the tooltip.
+        var numbered = workspace([column(0, .needsAttention, reason: .turnFinished)], pr: pullRequest())
+        numbered.turnStatusLine = "#39 waits on review"
+        let unnumbered = try line(numbered)
+        XCTAssertEqual(unnumbered.stringValue, "waits on review")
+        XCTAssertEqual(unnumbered.toolTip?.hasPrefix("#39 waits on review"), true)
+        numbered.turnStatusLine = "#39 and #40 pushed"
+        XCTAssertEqual(try line(numbered).stringValue.hasPrefix("#39 and"), true, "another number: as written")
+
+        // What stops a task has four lines: the fourth ends the same way.
+        let blocker = "the design review of the export screen, then the copy of every label, then the legal check of the footer text"
+        let blocked = try line(workspace([column()], blocker: blocker))
+        XCTAssertEqual(blocked.stringValue, "Blocked · the design review of the export screen, then the copy of every label, then the…")
+        XCTAssertEqual(blocked.accessibilityLabel(), "Blocked · " + blocker)
+
+        // A link is pressed on its words, and one long word is the label's to cut.
+        let done = SidebarCardLayout(workspace: workspace([column(), column(1, .needsAttention, reason: .turnFinished)]), sidebarWidth: 150, now: Date())
+        XCTAssertEqual(done.statusText.string, "Done · See changes")
+        finished.turnStatusLine = "Internationalization-and-localization"
+        let word = SidebarCardLayout(workspace: finished, sidebarWidth: 200, now: Date())
+        XCTAssertEqual(word.statusText.string, "Internationalization-and-localization")
+        XCTAssertFalse(word.statusIsCut)
+    }
+
     /// A train merges the base into what it lands: where the queue offers
     /// trains, a pull request behind its base is ready.
     func testBehindItsBaseIsReadyToMergeWhereTheQueueOffersTrains() throws {
@@ -387,10 +430,11 @@ final class SidebarTaskRowTests: XCTestCase {
         let oneLine = SidebarExpandedMetrics.rowPaddingY * 2 + SidebarExpandedMetrics.titleRowHeight
             + SidebarExpandedMetrics.statusGap + SidebarExpandedMetrics.statusRowHeight
         let row = render(waiting)
-        let label = try XCTUnwrap(row.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Needs you · \(sentence)" })
+        let label = try XCTUnwrap(row.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Needs you · Claude needs") })
         XCTAssertEqual(label.frame.height, 4 * SidebarExpandedMetrics.statusRowHeight)
         XCTAssertEqual(label.maximumNumberOfLines, 4)
-        XCTAssertEqual(label.cell?.truncatesLastVisibleLine, true, "then “…”")
+        let kept = String(label.stringValue.dropFirst("Needs you · ".count).dropLast())
+        XCTAssertTrue(label.stringValue.hasSuffix("…") && sentence.hasPrefix(kept + " "), "then “…”, after a whole word: \(label.stringValue)")
         XCTAssertTrue(label.toolTip?.contains(sentence) == true)
         XCTAssertEqual(500 - row.bottomY, oneLine + 3 * SidebarExpandedMetrics.statusRowHeight)
 
@@ -419,7 +463,7 @@ final class SidebarTaskRowTests: XCTestCase {
 
         // What follows a status of several lines starts under it.
         let tall = render(workspace([column()], isActive: true, blocker: sentence))
-        let status = try XCTUnwrap(tall.views.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Blocked · \(sentence)" })
+        let status = try XCTUnwrap(tall.views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Blocked · Claude needs") })
         let chip = try XCTUnwrap(tall.hitAreas.first { if case .column = $0.region { true } else { false } })
         XCTAssertLessThanOrEqual(chip.frame.maxY, status.frame.minY)
     }

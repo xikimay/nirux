@@ -710,6 +710,7 @@ final class SidebarWorkspaceCardRenderer {
         label.toolTip = statusToolTip(status)
         // The grey check says it on screen.
         if layout.summary.mark == .finished { label.setAccessibilityLabel("Done: \(status.text)") }
+        else if layout.statusIsCut { label.setAccessibilityLabel(layout.summary.lineText) }
         if let question = shownQuestion(status) { Self.describe(label, question: question) }
         append(label)
         arrive(label, after: 0, on: .fellAsleep, rising: 5)

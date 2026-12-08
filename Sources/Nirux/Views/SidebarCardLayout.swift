@@ -170,7 +170,10 @@ struct SidebarCardLayout {
     let stepWidth: CGFloat
     /// The step's badge and the gap after it; 0 on a glass line, which shows none.
     let stepSpace: CGFloat
+    /// The status line as the row prints it: whole, or cut after a whole word where it has no room.
     let statusText: NSAttributedString
+    /// The row prints fewer words than the status has: the tooltip and VoiceOver have them all.
+    let statusIsCut: Bool
     let statusBelowStep: Bool
     let statusLineLimit: Int
     let statusLineCount: Int
@@ -235,9 +238,13 @@ struct SidebarCardLayout {
         // The step's badge says Merged already: "in your build" alone.
         else if step == .merged, let words = ChangelogStore.Shipping.allCases.map(\.words).first(where: { phrase == "Merged · " + $0 }) { phrase = words }
         else if let prefix, phrase.hasPrefix(prefix) { phrase = String(phrase.dropFirst(prefix.count)) }
+        // A turn's line that opens on the badge's number, and names no other, goes on without it.
+        else if let number, phrase.hasPrefix("#\(number) "), phrase.filter({ $0 == "#" }).count == 1 {
+            phrase = String(phrase.dropFirst("#\(number) ".count))
+        }
         // The selected row lists its steps, the current one marked.
         if workspace.isActive, summary.isPlanStep, summary.mark == .working { phrase = "Working" }
-        statusText = SidebarWorkspaceCardRenderer.statusText(summary, shown: phrase)
+        let wholeStatus = SidebarWorkspaceCardRenderer.statusText(summary, shown: phrase)
         // Working on a step, or waiting at the user's: the bar says which.
         let showsBar = !workspace.planSteps.isEmpty && !workspace.isActive && !workspace.isLead && !isClosed
             && (isPlanLine || !isCompact && (summary.isPlanStep || summary.mark == .working))
@@ -248,16 +255,23 @@ struct SidebarCardLayout {
         let besideStep = rowWidth - stepSpace - segmentsWidth
         // The bar stays beside the badge, its step cut: the selected row lists it whole.
         statusBelowStep = figure == nil && segmentsWidth == 0 && summary.mark == .working && SidebarWrappedText.lineCount(
-            statusText, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
+            wholeStatus, width: max(1, besideStep), lineHeight: Metrics.statusRowHeight, maxLines: 2
         ) > 1
         // A kept agent's wake is read whole too: its reason ends the line.
         statusLineLimit = [.needsYou, .error, .blocked, .asking].contains(summary.mark) || summary.saysWake
             ? summary.statusLineLimit(isSelected: workspace.isActive) : 1
+        let statusWidth = max(1, statusBelowStep ? rowWidth : besideStep)
+        // A link is pressed on its words, and a branch is one word: the label cuts those.
+        let showsStatus = !isCompact && !workspace.isLead && !isClosed
+        let cutStatus = showsStatus && summary.status.linkText == nil && summary.status.tone != .branch
+            ? SidebarWrappedText.cutAtWord(wholeStatus, width: statusWidth, lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit)
+            : nil
+        statusText = cutStatus ?? wholeStatus
+        statusIsCut = cutStatus != nil
         // A glass line with nothing to say under its name has no blank line there.
         statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
             : isCompact || workspace.isLead || statusLineLimit == 1 ? 1 : SidebarWrappedText.lineCount(
-                statusText, width: max(1, statusBelowStep ? rowWidth : besideStep),
-                lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit
+                statusText, width: statusWidth, lineHeight: Metrics.statusRowHeight, maxLines: statusLineLimit
             )
 
         let linksWidth = links.reduce(CGFloat(0)) { $0 + $1.width } + Self.linkGaps(links)

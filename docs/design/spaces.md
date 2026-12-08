@@ -420,8 +420,9 @@ New flow, built on the guarded typing `tell` already uses
     It stops this instance’s queue before its next command and records
     **Stopped by Lead**. Any GitHub command already sent finishes.
   - `set_task_context(task, next_step?, blocker?)` (shipped with S13): a task's
-    next step and blocker (View/Edit Context…), one line each, at most 200
-    characters; an empty string clears one. Its role says when: after a
+    next step and blocker (View/Edit Context…), a few words each, at most 60
+    characters (what a row has room for: a longer one is sent back to be
+    written short); an empty string clears one. Its role says when: after a
     task's question is answered, when it completes, when it notices a
     blocker. A field the user changed stays theirs (the tool says so) until
     they clear it; one they didn't touch stays the Lead's, even one it

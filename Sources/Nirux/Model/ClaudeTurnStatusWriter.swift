@@ -21,9 +21,12 @@ protocol TurnStatusWriter: Sendable {
 /// Writes the line with Claude Sonnet through a headless `claude -p`, on the
 /// account `claude` is logged in with (`ClaudeOneShotRunner`: a Claude
 /// subscription only, the message and nothing else in front of the model).
-/// Measured on 240 real turn ends: a line every time, 2 unfaithful and 2
-/// vague of 230 by Opus's reading, 5 words at the median, 2.6 s at the
-/// median. Haiku added lines and comments, and mixed languages.
+/// Measured on 240 real turn ends: a line every time, 19 characters at
+/// the median, 97 in 100 whole beside a row's "Code" badge (53 when asked
+/// for "about 25 characters"), 1.5 s at the median; by Opus's reading 221
+/// of 233 say where the task stands, 6 are true but generic and 6
+/// unfaithful. Without "name the thing itself", 33 were generic. Haiku
+/// added lines and comments, and mixed languages.
 final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
     static let shared = ClaudeTurnStatusWriter(account: .shared)
 
@@ -38,10 +41,11 @@ final class ClaudeTurnStatusWriter: TurnStatusWriter, @unchecked Sendable {
         You read the final message an AI coding agent wrote at the end of its turn, and write where the task stands \
         now, for a one-line task list.
 
-        Always in English, even when the message is in another language. At most 4 short words (about 25 \
-        characters), no final period. Name the outcome or what the work waits on ("fix pushed, CI green", "waits on \
-        merge go-ahead", "tests fail on CI"), not the steps taken. Write "-" only when the turn changed nothing about \
-        the work: it only explained or answered a question, and reports no change, fix, result or new state.
+        Always in English, even when the message is in another language. At most 20 characters: 3 or 4 short \
+        words, no punctuation but a comma. Name the outcome or what the work waits on ("fix pushed, CI green", \
+        "waits on merge", "tests fail on CI"), not the steps taken, and name the thing itself: the file, the test, \
+        the number, what it waits on. Write "-" only when the turn changed nothing about the work: it only explained \
+        or answered a question, and reports no change, fix, result or new state.
 
         Reply with the status line only.
         """
