@@ -167,7 +167,7 @@ extension NiruxShellView {
     /// what it found. Else its row says that it woke.
     private func noteOpened(on task: WorkspaceState, in column: ColumnState, _ claude: ProcessInstance) {
         guard let pty = column.pty else { return }
-        if max(pty.lastInputAt, pty.agentLastTurnEndedAt) < claude.startedAt {
+        if max(pty.lastKeyOrEscAt, pty.agentLastTurnEndedAt) < claude.startedAt {
             column.wakeWent(at: claude.startedAt)
         } else {
             _ = task.wakeTurnEnded(wokeAt: claude.startedAt, nil)
@@ -175,8 +175,9 @@ extension NiruxShellView {
     }
 
     /// Typed as a Mission's message is; the wake is spent once it starts,
-    /// back when none of it went in, else counted in its day.
-    private func type(
+    /// back when none of it went in, else counted in its day. Its Enter
+    /// went: the turn it starts is the wake's. Else its row says that it woke.
+    func type(
         _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, keepingInFront process: ProcessInstance,
         now: TimeInterval
     ) {
@@ -188,7 +189,7 @@ extension NiruxShellView {
             guard let self, let task else { return }
             if typed != .left {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
-                column?.wakeWent(at: now)
+                if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             } else if task.isResident, task.wake == nil {
                 task.wake = wake

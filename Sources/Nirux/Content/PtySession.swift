@@ -154,6 +154,8 @@ final class PtySession: @unchecked Sendable {
 
     /// When a key or paste last reached the terminal.
     var lastInputAt: TimeInterval { state.machine.lastInputAt }
+    /// The same, or Nirux's own Esc after it (`sendInterrupt`), which no key notes.
+    var lastKeyOrEscAt: TimeInterval { max(state.machine.lastInputAt, state.machine.interruptSentAt) }
     /// The same, for what may sit in the prompt (scrolled arrows too).
     var lastDraftInputAt: TimeInterval { state.machine.lastDraftInputAt }
 

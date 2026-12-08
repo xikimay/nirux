@@ -20,23 +20,24 @@ final class ColumnState {
     var webViewColumn: WebViewColumn?
     var editorColumn: EditorColumn?
     /// A wake went into its Claude and the turn it started isn't over:
-    /// when it went, and the last key its terminal had then
-    /// (`PtySession.lastInputAt`). In memory only, as the turn.
+    /// when it went, and the last key or Esc its terminal had then
+    /// (`PtySession.lastKeyOrEscAt`). In memory only, as the turn.
     var wakeTurn: (wokeAt: TimeInterval, inputAt: TimeInterval)?
 
     func wakeWent(at now: TimeInterval) {
-        wakeTurn = (now, pty?.lastInputAt ?? 0)
+        wakeTurn = (now, pty?.lastKeyOrEscAt ?? 0)
     }
 
     /// The turn `claude` ended here at `time`: when the wake before it
     /// went, if one did, and whether the turn is that wake's own: the
     /// Claude it went into, and no key in its terminal since (the user's
-    /// Esc or prompt, a message Nirux typed). Either way that wake is over.
+    /// Esc or prompt, a message Nirux typed) nor an Esc of Nirux's, after
+    /// which another turn may be the one that ends. Either way that wake is over.
     func takeWakeTurn(endedAt time: TimeInterval, by claude: ProcessInstance?) -> (wokeAt: TimeInterval, isItsOwn: Bool)? {
         guard let turn = wakeTurn, turn.wokeAt <= time else { return nil }
         wakeTurn = nil
         let itsClaude = claude.map { $0.startedAt <= turn.wokeAt } ?? true
-        return (turn.wokeAt, itsClaude && turn.inputAt == pty?.lastInputAt)
+        return (turn.wokeAt, itsClaude && turn.inputAt == pty?.lastKeyOrEscAt)
     }
 
     /// The workspace's front editor column (`WorkspaceState.front`), not one of its row.

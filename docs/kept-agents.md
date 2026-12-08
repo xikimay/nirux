@@ -68,7 +68,7 @@ After a wake, an agent's line tells what it found without you opening its termin
 - The words come from **Show a one-line status per task** (Settings › Notifications): at the end of the wake's turn, Sonnet reads its last message and writes what the agent found or did, in about 20 characters. When it found everything as before, the line says `nothing new` and no dot shows.
 - News you haven't read stays on the line, with its dot, when a later wake finds nothing new. A later wake's news takes its place.
 - With that option off, or when no line could be written, the line says when the agent last woke, with the dot: something may be new.
-- Only a wake's own turn tells what it found. After a wake you step into (a key typed in its terminal before its turn ends, Esc included), the line only says when it woke. A turn you start leaves the line as it was, and so does a wake cut short because Nirux quit.
+- Only a wake's own turn tells what it found. After a wake you step into (a key typed in its terminal before its turn ends, Esc included), one Nirux stops (the Lead's interrupt, Interrupt on its row) or one that took in a message from the Lead or another task before it ended, the line only says when it woke. A turn you start leaves the line as it was, and so does a wake cut short because Nirux quit.
 - The line takes two lines at most and ends after a whole word, then `…`: point at it to read the rest.
 - Demote to Task drops it; Undo brings it back.
 

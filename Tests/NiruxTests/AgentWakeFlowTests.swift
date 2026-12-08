@@ -495,16 +495,21 @@ final class AgentWakeFlowTests: XCTestCase {
     /// Found while the turn it opened on still runs: that turn's end tells
     /// what the wake found.
     func testAStartFoundLateTellsWhatItsTurnFinds() throws {
-        try startFoundLate(typedIn: false)
+        try startFoundLate(after: nil)
     }
 
     /// Once someone typed in its terminal the turn may be theirs: its row
     /// only says that it woke.
     func testAStartFoundLateAndTypedInOnlyTellsItWoke() throws {
-        try startFoundLate(typedIn: true)
+        try startFoundLate { $0.sendRaw("x") }
     }
 
-    private func startFoundLate(typedIn: Bool) throws {
+    /// As after Nirux's own Esc, which is no key.
+    func testAStartFoundLateAndStoppedByNiruxOnlyTellsItWoke() throws {
+        try startFoundLate { XCTAssertNotNil($0.sendInterrupt()) }
+    }
+
+    private func startFoundLate(after touch: ((PtySession) -> Void)?) throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -513,7 +518,8 @@ final class AgentWakeFlowTests: XCTestCase {
             let wake = AgentWake(at: now - 20 * 60, reason: "renewal", failure: .init(at: now - 16 * 60, why: "Nirux couldn’t confirm claude started."))
             let kept = try keptAgent(harness, launchPrompt: "Handover. " + wake.prompt(now: now - 17 * 60, timeZone: .current), firstTurnEnded: false)
             let column = try XCTUnwrap(kept.column)
-            if typedIn { kept.pty.sendRaw("x") }
+            let typedIn = touch != nil
+            touch?(kept.pty)
             kept.task.wake = wake
             shell.checkAgentWakes(now: now)
             XCTAssertNil(kept.task.wake, "spent")
@@ -736,15 +742,119 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// A hook event of `column`'s Claude, through the app's drain.
-    private func hook(_ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView) throws {
+    /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
+    private func hook(_ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
-            source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: Date().timeIntervalSince1970
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+    }
+
+    // MARK: - Whose turn ends
+
+    /// A wake typed into a kept agent's prompt, the status lines on: the
+    /// turn it starts runs. `writer` says what a wake found.
+    private func typedWake(_ harness: UIFlowHarness) throws -> (kept: Kept, column: ColumnState, writer: WakeWriter, wokeAt: TimeInterval) {
+        let shell = harness.shell
+        let writer = WakeWriter()
+        AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+        AgentHookCenter.shared.turnStatusWriter = writer
+        addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.turnStatusWriter) = (nil, nil) }
+        let kept = try keptAgent(harness)
+        let column = try XCTUnwrap(kept.column)
+        let now = Date().timeIntervalSince1970
+        kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
+        shell.checkAgentWakes(now: now)
+        harness.waitUntil("the turn it starts is the wake's") { column.wakeTurn?.wokeAt == now }
+        try hook(.userPromptSubmit, of: column, in: shell)
+        return (kept, column, writer, now)
+    }
+
+    /// Typed at its time, the status lines on: its turn's end tells what it
+    /// found, whatever another conversation's hook took in meanwhile, or
+    /// its own before it woke.
+    func testATypedWakesTurnTellsWhatItFound() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let mailbox = MissionWaitHook.mailbox
+            for (id, conversation, claimedAt) in [("other", UUID().uuidString, wokeAt + 1), ("before", kept.agentUUID, wokeAt - 1)] {
+                XCTAssertTrue(try mailbox.post(.init(id: id, text: "Where do you stand?", postedAt: wokeAt - 2, transcriptOffset: nil), to: conversation))
+                XCTAssertEqual(try mailbox.claim(conversation, at: claimedAt).map(\.id), [id])
+            }
+            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.")
+            let found = AgentLast(at: wokeAt, state: .unread, words: "Both quotes are in")
+            harness.waitUntil("what it found") { kept.task.last == found }
+            XCTAssertEqual(kept.task.last, found)
+            XCTAssertEqual(writer.wakeRuns, 1)
+        }
+    }
+
+    /// Nirux's own Esc stops its turn with no Stop and no key: the turn
+    /// that ends next, started by a message a hook brought, isn't the
+    /// wake's.
+    func testAWakesTurnNiruxStoppedOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let promptAt = try XCTUnwrap(kept.pty.sendInterrupt())
+            XCTAssertTrue(kept.pty.noteInterrupted(promptAt: promptAt))
+            XCTAssertEqual(column.wakeTurn?.wokeAt, wokeAt, "no Stop ended it")
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
+            XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
+            XCTAssertNil(column.wakeTurn)
+            XCTAssertEqual(writer.wakeRuns, 0)
+
+            // That Esc is behind its next wake, whose turn is its own.
+            let next = Date().timeIntervalSince1970
+            kept.task.wake = AgentWake(at: next - 1, reason: "check-up")
+            harness.waitUntil("its next wake goes") {
+                harness.shell.checkAgentWakes(now: next)
+                return column.wakeTurn?.wokeAt == next
+            }
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
+            try hook(.stop, of: column, in: harness.shell, saying: "Both quotes are in.")
+            let found = AgentLast(at: next, state: .unread, words: "Both quotes are in")
+            harness.waitUntil("what it found") { kept.task.last == found }
+            XCTAssertEqual(kept.task.last, found)
+        }
+    }
+
+    /// A message its waiter hook took in during its turn came with no key:
+    /// its last words may answer that one.
+    func testAWakesTurnThatTookAMessageOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let (kept, column, writer, wokeAt) = try typedWake(harness)
+            let mailbox = MissionWaitHook.mailbox
+            XCTAssertTrue(try mailbox.post(.init(id: "tell", text: "Where do you stand?", postedAt: wokeAt, transcriptOffset: nil), to: kept.agentUUID))
+            XCTAssertEqual(try mailbox.claim(kept.agentUUID, at: Date().timeIntervalSince1970).map(\.id), ["tell"])
+            try hook(.stop, of: column, in: harness.shell, saying: "Told the Lead where it stands.")
+            XCTAssertEqual(kept.task.last, AgentLast(at: wokeAt, state: .unread))
+            XCTAssertEqual(writer.wakeRuns, 0)
+        }
+    }
+
+    /// Its Enter never went (a key meanwhile): no turn is the wake's, and
+    /// its row says at once that it woke.
+    func testAWakeLeftInItsPromptOnlyTellsItWoke() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let column = try XCTUnwrap(kept.column)
+            let claude = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            shell.sideEffects.willPressEnter = { $0.sendRaw("x") }
+            let now = Date().timeIntervalSince1970
+            let wake = AgentWake(at: now - 1, reason: "renewal")
+            kept.task.wake = wake
+            // Longer than a wake's: only a paste the terminal's queue can't hold waits for its Enter.
+            let long = String(repeating: "x", count: PtySession.inputQueueBytes)
+            shell.type(wake, saying: long, into: column, of: kept.task, keepingInFront: claude, now: now)
+            harness.waitUntil("its row says it woke") { kept.task.last == AgentLast(at: now, state: .unread) }
+            XCTAssertEqual(kept.task.last, AgentLast(at: now, state: .unread))
+            XCTAssertNil(column.wakeTurn)
+            XCTAssertEqual(kept.task.wokeAt, [now])
+        }
     }
 
     /// A kept task whose Claude waits to be resumed in conversation
@@ -961,5 +1071,18 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("for: renewal.") }
             XCTAssertEqual(harness.terminalRestarts, [])
         }
+    }
+}
+
+/// Says what a wake found, and counts the runs that ask it.
+private final class WakeWriter: TurnStatusWriter, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked = 0
+    var wakeRuns: Int { lock.withLock { asked } }
+
+    func status(of message: String, afterWake: Bool) async -> TurnStatus? {
+        guard afterWake else { return nil }
+        lock.withLock { asked += 1 }
+        return .line("Both quotes are in")
     }
 }
