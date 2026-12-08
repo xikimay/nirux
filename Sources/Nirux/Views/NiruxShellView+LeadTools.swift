@@ -396,7 +396,8 @@ extension NiruxShellView {
         var lines: [String] = []
         for task in tasks {
             if let wait = task.waitingStart, let state = wait.waitingState {
-                lines.append("- “\(MissionPromptText.quoted(task.title))” · \(state.line) · \(wait.pendingStart?.repository ?? "") · \(task.leadTaskReference)")
+                lines.append("- “\(MissionPromptText.quoted(task.title))” · \(state.line) · \(wait.pendingStart?.repository ?? "") · \(task.leadTaskReference)"
+                    + (task.effort.map { " · effort \($0.rawValue)" } ?? ""))
                 continue
             }
             var line = taskListHead(task, in: space, parentTitle: parentTitles[task.id], reference: task.leadTaskReference, snapshot: snapshot)

@@ -130,6 +130,8 @@ final class WaitingTaskFlowTests: XCTestCase {
             XCTAssertEqual(restored.pendingStart?.selection, TaskAgentSelection(agent: .codex, model: "test-model"))
             XCTAssertNil(restored.pendingStart?.options?.effort, "kept once, on the waiting row")
             XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.effort, .high)
+            let listed = try harness.callLeadTool(LeadTools.listTasks, [:], lead: lead).text
+            XCTAssertTrue(listed.contains(" · effort high"), listed)
             shell.followMergeWaits(awaiting: upstream, read: pullRequest(.merged), now: 42)
             harness.waitUntil("the model-specific launch", timeout: 30) { !task.isWaitingTask }
             let command = try XCTUnwrap(harness.agentLaunches.last)
