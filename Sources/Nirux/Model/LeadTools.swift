@@ -172,7 +172,7 @@ enum LeadTools {
                     the New sheet filled in for the user to start instead. Separate work goes to a task, not to \
                     your subagents: from the 5th in a session, Nirux flags your row. A task is a new conversation \
                     that reads the brief and its handover before any work: a follow-up to work a task already did \
-                    goes to that task, with tell.
+                    goes to that task while it is open, with tell.
                     """,
                 properties: startTaskProperties([
                     "description": ["type": "string", "description": "What the task must do, as you would tell the agent."],
