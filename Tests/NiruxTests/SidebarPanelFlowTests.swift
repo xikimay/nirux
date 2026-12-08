@@ -22,6 +22,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             ],
             "testOrganizeMenuItems": ["Organize"],
             "testResumeTaskMenuItem": ["Resume with…"],
+            "testEffortMenuItem": ["Effort"],
             "testPromoteToLeadMenuItem": [NiruxShellView.promoteToLeadTitle],
             "testPromoteToAgentMenuItems": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
@@ -113,7 +114,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Focus Column", "Close Column", "",
                 "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
-                "Resume with…", NiruxShellView.promoteToLeadTitle, "New Sub-task…", "Organize", "",
+                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, "New Sub-task…", "Organize", "",
                 "Rename Workspace", "View/Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
             ])
@@ -303,6 +304,24 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.loadProjectMemoryTab(spaceID: space)
             harness.waitUntil("the task on screen's") { panel.model != nil && panel.model?.agent == nil }
             XCTAssertFalse(panel.rows.contains { panel.model?.knowledge.entries[safe: $0]?.title == "Insurer" })
+        }
+    }
+
+    /// Effort ▸ a level is what the task's agents work at from their next
+    /// start, ticked in the menu; Default clears it.
+    func testEffortMenuItem() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.addWorkspace(title: "Tune me", cwd: harness.worktree)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            @MainActor func menu() throws -> NSMenu {
+                shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: nil)
+            }
+            harness.perform(["Effort", "High"], in: try menu())
+            XCTAssertEqual(task.effort, .high)
+            XCTAssertEqual(try menu().item(withTitle: "Effort")?.submenu?.item(withTitle: "High")?.state, .on)
+            harness.perform(["Effort", "Default"], in: try menu())
+            XCTAssertNil(task.effort)
         }
     }
 
