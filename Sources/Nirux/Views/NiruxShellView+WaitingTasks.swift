@@ -68,6 +68,7 @@ extension NiruxShellView {
             // The waiting row takes the planned session's place.
             if let planLine { linkPlanLine(planLine, toWorkspace: id, title: title, inSpace: current.id) }
         }
+        holder.effort = start.options?.effort
         saveState()
         updateSidebar()
         if step == .release {
@@ -121,7 +122,6 @@ extension NiruxShellView {
                                           place: .worktree(target, branch: branch), fetchesFirst: true)
             request.title = task.title
             request.goal = task.purpose
-            request.effort = start.options?.effort
             self.createTask(request) { [weak self] result in
                 guard let self, self.workspaces.contains(where: { $0 === task }), task.waitingStart?.id == wait.id else { return }
                 switch result {

@@ -85,6 +85,12 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(savedQuick?.effort, .low)
             let listedQuick = try call(LeadTools.listTasks, lead: lead, in: harness).text
             XCTAssertTrue(listedQuick.contains(" · effort low"), listedQuick)
+            // The user changes it from the task's menu, for its agent's next start.
+            let quickIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === quickTask })
+            let levels = try XCTUnwrap(shell.sidebar.workspaceActionMenu(workspaceIndex: quickIndex, columnIndex: nil).item(withTitle: "Effort")?.submenu)
+            XCTAssertEqual(levels.item(withTitle: "Low")?.state, .on)
+            levels.performActionForItem(at: levels.indexOfItem(withTitle: "Default"))
+            XCTAssertNil(quickTask.effort)
         }
     }
 

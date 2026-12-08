@@ -597,6 +597,8 @@ enum WorkspaceSidebarAction {
     case startWaitingTask
     case moveUp, moveDown, markActive, markInactive
     case close, rename, editContext, reviewBranch, resumeWith, promoteToLead, newSubtask, moveOutOfParent
+    /// The task menu's Effort (see `WorkspaceState.effort`); nil is Default.
+    case setEffort(AgentEffort?)
     /// Promote to Agent…, Demote to Task and What It Knows…
     /// (NiruxShellView+Residents).
     case promoteToResident, demoteResident, whatItKnows

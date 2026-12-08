@@ -1171,7 +1171,7 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         trustHint.isHidden = !showsHint
         // Only a task's Claude reads it: nothing typed opens a shell.
         chromeCheckbox.isHidden = selectedAgent != .claude || taskText.isEmpty
-        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent)
+        effortPopup.isHidden = !AgentEffort.agents.contains(selectedAgent) || taskText.isEmpty
         layout()
     }
 

@@ -501,6 +501,11 @@ extension NiruxShellView {
         case .resumeWith:
             showResumeTask(workspaces[workspaceIndex])
             return
+        case .setEffort(let effort):
+            workspaces[workspaceIndex].effort = effort
+            saveState()
+            showToast("\(effort?.title ?? "Default") effort from this task’s next agent start.")
+            return
         case .sendOnline:
             sendOnline(workspaces[workspaceIndex])
             return

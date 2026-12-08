@@ -510,6 +510,7 @@ final class NiruxShellView: NSView {
             guard let self, let task = self.workspaces[safe: index] else { return false }
             return !task.isInactive && Self.isTask(task) && !self.cloudHolds(task)
         }
+        sidebar.taskEffort = { [weak self] index in self?.workspaces[safe: index]?.effort }
         sidebar.cloudOffer = { [weak self] index in
             guard let self, let task = self.workspaces[safe: index] else { return nil }
             return self.cloudOffer(for: task)
