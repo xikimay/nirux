@@ -1,0 +1,128 @@
+import Foundation
+
+extension NiruxCloud {
+    public enum Author: String, Codable, Sendable {
+        case agent, user
+    }
+
+    /// What a journal entry says (packages/protocol's JournalData), as far
+    /// as the Mac reads or writes it; `unread` names any other type.
+    public enum EntryData: Equatable, Sendable {
+        /// "working", "needs-you", "idle" or "stopped".
+        case status(String)
+        /// The Claude conversation the agent runs.
+        case session(String)
+        /// `answers`: the wait a user's message answers, when it names one.
+        case message(from: Author, text: String, answers: String?)
+        /// Opens the wait `wait`: the agent asks to use `tool`.
+        case permissionRequested(wait: String, tool: String, summary: String)
+        case permissionAnswered(wait: String, allow: Bool)
+        /// The agent ended a turn and waits for a reply.
+        case waitOpened(String)
+        /// `by`: the journal number of the answer the agent got, nil when
+        /// the wait ended any other way.
+        case waitClosed(String, by: Int?)
+        case unread(String)
+    }
+
+    /// A numbered entry of a task's journal.
+    public struct Entry: Decodable, Equatable, Sendable {
+        public let seq: Int
+        public let data: EntryData
+
+        public init(seq: Int, data: EntryData) {
+            self.seq = seq
+            self.data = data
+        }
+
+        private enum CodingKeys: String, CodingKey { case seq }
+
+        public init(from decoder: Decoder) throws {
+            seq = try decoder.container(keyedBy: CodingKeys.self).decode(Int.self, forKey: .seq)
+            data = try EntryData(from: decoder)
+        }
+    }
+
+    /// The waits `journal` leaves open, oldest first: opened by a turn's
+    /// end or a permission request, and never closed. A wait closes once,
+    /// for good (packages/protocol's foldWaits).
+    public static func openWaits(_ journal: [Entry]) -> [String] {
+        let closed = Set(journal.compactMap { if case .waitClosed(let wait, _) = $0.data { wait } else { nil } })
+        return journal.reduce(into: [String]()) { open, entry in
+            let opened: String? = switch entry.data {
+            case .waitOpened(let wait), .permissionRequested(let wait, _, _): wait
+            default: nil
+            }
+            if let opened, !closed.contains(opened), !open.contains(opened) { open.append(opened) }
+        }
+    }
+}
+
+extension NiruxCloud.EntryData: Codable {
+    private enum CodingKeys: String, CodingKey { case type, data }
+
+    private struct Fields: Codable {
+        var status: String?
+        var id: String?
+        var from: NiruxCloud.Author?
+        var text: String?
+        var answers: String?
+        var requestId: String?
+        var tool: String?
+        var summary: String?
+        var allow: Bool?
+        var wait: String?
+        var by: Int?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        let fields = (try? container.decode(Fields.self, forKey: .data)) ?? Fields()
+        self = Self.read(type, fields) ?? .unread(type)
+    }
+
+    private static func read(_ type: String, _ fields: Fields) -> Self? {
+        switch type {
+        case "task.status":
+            return fields.status.map(Self.status)
+        case "agent.session":
+            return fields.id.map(Self.session)
+        case "message":
+            guard let from = fields.from, let text = fields.text else { return nil }
+            return .message(from: from, text: text, answers: fields.answers)
+        case "permission.requested":
+            guard let wait = fields.requestId, let tool = fields.tool, let summary = fields.summary else { return nil }
+            return .permissionRequested(wait: wait, tool: tool, summary: summary)
+        case "permission.answered":
+            guard let wait = fields.requestId, let allow = fields.allow else { return nil }
+            return .permissionAnswered(wait: wait, allow: allow)
+        case "wait.opened":
+            return fields.wait.map(Self.waitOpened)
+        case "wait.closed":
+            return fields.wait.map { .waitClosed($0, by: fields.by) }
+        default:
+            return nil
+        }
+    }
+
+    private var written: (type: String, fields: Fields) {
+        switch self {
+        case .status(let status): ("task.status", Fields(status: status))
+        case .session(let id): ("agent.session", Fields(id: id))
+        case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
+        case .permissionRequested(let wait, let tool, let summary):
+            ("permission.requested", Fields(requestId: wait, tool: tool, summary: summary))
+        case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
+        case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
+        case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
+        case .unread(let type): (type, Fields())
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(written.type, forKey: .type)
+        try container.encode(written.fields, forKey: .data)
+    }
+}

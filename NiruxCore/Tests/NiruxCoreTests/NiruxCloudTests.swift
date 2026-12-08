@@ -50,6 +50,36 @@ struct NiruxCloudTests {
         #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Secret") == "s3cr3t")
     }
 
+    // A task this Mac runs: started once per key, each entry written as the Mac, once per key.
+    @Test func aTaskTheMacRunsIsWrittenInTheServersJournal() async throws {
+        let sent = Seen()
+        let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            sent.keep(request)
+            let path = request.url!.path
+            if path == "/protocol" { return (Data(#"{"version":2}"#.utf8), Self.answer(200, request.url!)) }
+            if path == "/tasks" { return (Data(#"{"task":{"id":"task_0000000007"},"entry":{"seq":1}}"#.utf8), Self.answer(201, request.url!)) }
+            return (Data(#"{"taskId":"task_0000000007","seq":4,"at":"2026-12-08T10:00:00.000Z","type":"wait.opened","data":{"wait":"w1"}}"#.utf8), Self.answer(200, request.url!))
+        }
+        let key = try #require(UUID(uuidString: "0B8C5A0E-6A0B-4F0E-9D53-0C1D2E3F4A5B"))
+        #expect(try await client.protocolVersion() == 2)
+        #expect(try await client.startOnMac(title: "Login", workspace: .folder, key: key) == "task_0000000007")
+        #expect(try await client.append(.waitOpened("w1"), to: "task_0000000007", key: key) == 4)
+        let bodies = try sent.requests.dropFirst().map { request in
+            let body = try #require(request.httpBody)
+            return try #require(try JSONSerialization.jsonObject(with: body) as? NSDictionary)
+        }
+        #expect(sent.requests.map(\.url?.path) == ["/protocol", "/tasks", "/tasks/task_0000000007/journal"])
+        #expect(bodies == [
+            ["title": "Login", "agent": "claude", "workspace": ["kind": "folder"], "owner": "mac", "key": "0b8c5a0e-6a0b-4f0e-9d53-0c1d2e3f4a5b"],
+            ["key": "0b8c5a0e-6a0b-4f0e-9d53-0c1d2e3f4a5b", "from": "mac", "data": ["type": "wait.opened", "data": ["wait": "w1"]]],
+        ] as [NSDictionary])
+
+        let older = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+            (Data("404 Not Found".utf8), Self.answer(404, request.url!))
+        }
+        #expect(try await older.protocolVersion() == 1, "a server from before it said: no task the Mac runs there")
+    }
+
     /// GET /tasks as nirux-cloud's API (b1e64f8) answered it, with a status
     /// it doesn't have yet, and a task this Nirux can't read, left out.
     @Test func theTaskListReadsAsTheAPIWritesIt() async throws {
