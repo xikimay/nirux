@@ -860,6 +860,7 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.cloudMoves[task.id] = .init(direction: .returning, step: "Fetching")
             shell.wakeNow(task)
             XCTAssertFalse(shell.cutColumns(of: task).isEmpty, "Nirux Cloud holds it")
+            XCTAssertEqual(shell.toast?.message, "Nirux can't resume “Health” now: its task is on Nirux Cloud or switching CLI.")
             shell.cloudMoves[task.id] = nil
             column.layoutWithHeader(width: 600, height: 400)
             let notice = ShellExitedOverlay.Content.notResumed(processName: "claude", summary: "claude session · last seen working", goesOn: true)

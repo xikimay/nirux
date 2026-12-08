@@ -174,8 +174,10 @@ extension NiruxShellView {
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             if workspace.isResident {
                 let deferred = column.deferredAgent
-                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too.
-                let messageWaits = deferred?.lastStatus != .needsAttention && column.agentUUID.map(waiting.contains) == true
+                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too,
+                // its question read or not.
+                let messageWaits = deferred?.lastStatus != .needsAttention && deferred?.asked == nil
+                    && column.agentUUID.map(waiting.contains) == true
                 // Its cut turn goes on with the message that resumes it.
                 if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                     continuing.append(notice)

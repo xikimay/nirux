@@ -1334,7 +1334,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// screen.
     private func restingTask(
         _ title: String, _ launch: AgentLaunch, lead: UIFlowHarness.Lead, harness: UIFlowHarness, startedOutsideNirux: Bool = false,
-        lastStatus: PersistedAgentStatus = .idle, goesOn: Bool = false
+        lastStatus: PersistedAgentStatus = .idle, asked: String? = nil, goesOn: Bool = false
     ) throws -> (workspace: WorkspaceState, column: ColumnState, mission: Mission) {
         let workspaceID = UUID().uuidString, agentUUID = UUID().uuidString
         let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
@@ -1349,7 +1349,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         harness.shell.workspaceStore.selectWorkspace(id: lead.workspace.id)
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
         task.addColumn(
-            deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: lastStatus, goesOn: goesOn), agentUUID: agentUUID,
+            deferredAgent: DeferredAgentLaunch(launch: launch, title: nil, lastStatus: lastStatus, asked: asked, goesOn: goesOn), agentUUID: agentUUID,
             cwd: harness.worktree
         )
         return (task, try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID }), mission)
@@ -1446,11 +1446,14 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let asking = try restingTask(
                 "Asking", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness, lastStatus: .needsAttention
             )
-            for agent in [kept, asking] {
+            let read = try restingTask(
+                "Read", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness, asked: "Shall I renew it?"
+            )
+            for agent in [kept, asking, read] {
                 XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === agent.workspace }), true))
             }
             let before = try XCTUnwrap(ProcessInstance.running(pid: getpid())).startedAt - 60
-            for mission in [kept.mission, task.mission, asking.mission] {
+            for mission in [kept.mission, task.mission, asking.mission, read.mission] {
                 let tell = MissionEvent(
                     id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
                     childAgentUUID: mission.childAgentUUID, parentWorkspaceID: mission.parentWorkspaceID,
@@ -1466,6 +1469,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(harness.restoredAgentLaunches.first?.contains("--resume '\(session)'") == true, harness.restoredAgentLaunches.joined())
             XCTAssertTrue(task.column.isAwaitingResume)
             XCTAssertTrue(asking.column.isAwaitingResume, "it waited on the user")
+            XCTAssertTrue(read.column.isAwaitingResume, "its question, read, waits for the user")
             XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText], "its cut turn goes on too")
             XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [kept.column.agentUUID])
         }

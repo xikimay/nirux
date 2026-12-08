@@ -316,7 +316,10 @@ extension NiruxShellView {
     /// turn the quit cut goes first, whatever holds it.
     func wakeNow(_ task: WorkspaceState) {
         if goOn(task, byUser: true, now: Date().timeIntervalSince1970) { return }
-        guard task.wake != nil else { return }
+        guard task.wake != nil else {
+            if !cutColumns(of: task).isEmpty { showToast("Nirux can't resume “\(task.title)” now: its task is on Nirux Cloud or switching CLI.") }
+            return
+        }
         task.wake?.byUser = true
         saveState()
         updateSidebar()
