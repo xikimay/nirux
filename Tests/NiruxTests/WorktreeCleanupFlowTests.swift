@@ -26,7 +26,7 @@ final class WorktreeCleanupFlowTests: XCTestCase {
             let shellPID = try XCTUnwrap(pty.shellPID)
             // A dev server, say, that takes a few seconds to stop.
             pty.sendRaw("perl -e '$SIG{HUP} = sub { $SIG{HUP} = \"IGNORE\"; sleep 1 for 1 .. 3; exit }; sleep 600'\r")
-            harness.waitUntil("the job") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "perl" } }
+            harness.waitUntil("the job") { harness.shownReading().tree(of: shellPID).contains { $0.name == "perl" } }
             let job = try XCTUnwrap(ProcessSnapshot().tree(of: shellPID).first { $0.name == "perl" }).process
             defer { if ProcessInstance.running(pid: job.pid) == job { kill(job.pid, SIGKILL) } }
             let ran = try Self.gitNotingWhether(job.pid, runsAtRemoval: harness)

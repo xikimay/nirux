@@ -20,7 +20,7 @@ final class LeadRestartFlowTests: XCTestCase {
         harness.waitUntil("its shell") { pty.shellPID != nil }
         let line = "(. \(NiruxShellView.shellQuotedArgument(script.path)))"
         if asLaunchLine { pty.sendShellLaunchCommand(line) } else { pty.sendRaw(line + "\n") }
-        harness.waitUntil("its \(name)") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == name }
+        harness.waitUntil("its \(name)") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == name }
         return try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
     }
 
@@ -343,7 +343,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertTrue(command.contains("--sandbox read-only"), command)
             XCTAssertTrue(try XCTUnwrap(harness.alertDetails.last).contains("Codex will resume"))
             harness.waitUntil("the same Codex thread") {
-                guard let process = pty.foregroundProcess(snapshot: ProcessSnapshot()) else { return false }
+                guard let process = pty.foregroundProcess(snapshot: harness.shownReading()) else { return false }
                 return process.instance != original && column.leadSessionID(for: process) == id
             }
         }
@@ -382,7 +382,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertTrue(command.hasPrefix("command agy --conversation " + NiruxShellView.shellQuotedArgument(id)), command)
             XCTAssertTrue(command.hasSuffix("-i " + NiruxShellView.shellQuotedArgument(prompt)), command)
             harness.waitUntil("the resumed Antigravity conversation") {
-                guard let current = pty.foregroundProcess(snapshot: ProcessSnapshot()) else { return false }
+                guard let current = pty.foregroundProcess(snapshot: harness.shownReading()) else { return false }
                 return current.instance != original && lead.workspace.runsRestartedLead(current) && column.leadSessionID(for: current) == id
             }
             XCTAssertEqual(lead.workspace.leadTerminal?.agentUUID, lead.agentUUID)
@@ -443,7 +443,7 @@ final class LeadRestartFlowTests: XCTestCase {
                 XCTAssertTrue(command.contains(part), command)
             }
             harness.waitUntil("the resumed Lead") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot())?.arguments.last == NiruxShellView.leadRelaunchPrompt
+                pty.foregroundProcess(snapshot: harness.shownReading())?.arguments.last == NiruxShellView.leadRelaunchPrompt
             }
             XCTAssertNotEqual(ProcessInstance.running(pid: original.pid), original)
             XCTAssertIdentical(column, lead.workspace.leadTerminal)
@@ -548,7 +548,7 @@ final class LeadRestartFlowTests: XCTestCase {
             }
             relaunch()
             harness.waitUntil("one resumed Claude in the Lead") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot())?.arguments.last == sessionID
+                pty.foregroundProcess(snapshot: harness.shownReading())?.arguments.last == sessionID
             }
             XCTAssertEqual(lead.workspace.columns.count, columnCount)
             XCTAssertNil(column.relaunchingLeadSessionID)
@@ -566,21 +566,21 @@ final class LeadRestartFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let column = try XCTUnwrap(lead.workspace.leadTerminal)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("the bare shell") { pty.foregroundProcess(snapshot: ProcessSnapshot()) != nil }
+            harness.waitUntil("the bare shell") { pty.foregroundProcess(snapshot: harness.shownReading()) != nil }
             let manual = AgentStandIn(), fresh = AgentStandIn()
             defer { manual.remove(); fresh.remove() }
             harness.restartedAgent = manual.command(arguments: ["--mcp-config={}", "--permission-mode", "plan"])
             shell.updateSidebar()
             harness.alertResponses = [.alertSecondButtonReturn]
             try clickLeadLine("Lead agent isn’t running · Restart Lead", in: harness)
-            harness.waitUntil("the unmanaged Claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the unmanaged Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             shell.updateSidebar()
             XCTAssertEqual(shell.sidebar.lastInfos.first(where: \.isLead)?.leadLaunchIssue, .missingTools)
             harness.restartedAgent = fresh.command(launchPrompt: NiruxShellView.leadRestartPrompt)
             harness.alertResponses = [.alertSecondButtonReturn]
             try clickLeadLine("Started without Nirux’s tools · Restart Lead", in: harness)
             harness.waitUntil("the fresh conversation") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot())?.arguments.last == NiruxShellView.leadRestartPrompt
+                pty.foregroundProcess(snapshot: harness.shownReading())?.arguments.last == NiruxShellView.leadRestartPrompt
             }
             XCTAssertEqual(harness.terminalRestarts.count, 2)
             for command in harness.terminalRestarts {
@@ -629,7 +629,7 @@ final class LeadRestartFlowTests: XCTestCase {
             }
             XCTAssertFalse(command.contains("--resume"), "a fresh conversation")
             harness.waitUntil("a fresh claude in its column") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot()).map { $0.name == "claude" && $0.instance != oldClaude } == true
+                pty.foregroundProcess(snapshot: harness.shownReading()).map { $0.name == "claude" && $0.instance != oldClaude } == true
             }
             XCTAssertEqual(try String(contentsOfFile: variables, encoding: .utf8), "new\nunset\n1\n\(lead.agentUUID)\n")
             shell.typeMissionMessages()
@@ -697,7 +697,7 @@ final class LeadRestartFlowTests: XCTestCase {
             shell.requestRestartLead(spaceID: lead.space)
             let pty = try XCTUnwrap(column.pty)
             harness.waitUntil("the fresh claude") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot()).map { $0.name == "claude" && $0.instance.startedAt > question.timestamp } == true
+                pty.foregroundProcess(snapshot: harness.shownReading()).map { $0.name == "claude" && $0.instance.startedAt > question.timestamp } == true
             }
             let now = Date().timeIntervalSince1970
             let foreground = { (column: ColumnState) in column.pty?.foregroundProcess(snapshot: ProcessSnapshot()) }
@@ -760,13 +760,13 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertNil(column.restoredColumn, "a save keeps the fresh conversation")
             XCTAssertEqual(column.launchDirectory, restored.cwd)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("the fresh claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the fresh claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             // Its terminal ends: Restart Shell starts a plain shell.
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             kill(claude.instance.pid, SIGKILL)
             harness.waitUntil("its terminal to end") { pty.hasExited }
             column.restartShell()
-            harness.waitUntil("a shell") { pty.foregroundProcess(snapshot: ProcessSnapshot()) != nil }
+            harness.waitUntil("a shell") { pty.foregroundProcess(snapshot: harness.shownReading()) != nil }
             XCTAssertNotEqual(pty.foregroundProcess(snapshot: ProcessSnapshot())?.name, "claude")
         }
     }
@@ -829,7 +829,7 @@ final class LeadRestartFlowTests: XCTestCase {
             if ProcessInstance.running(pid: stuck.pid) == stuck { kill(stuck.pid, SIGKILL) }
             harness.alertResponses = [.alertSecondButtonReturn]
             harness.shell.requestRestartLead(spaceID: lead.space)
-            harness.waitUntil("the new Lead after the job exits") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the new Lead after the job exits") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         }
     }
 
@@ -918,7 +918,7 @@ final class LeadRestartFlowTests: XCTestCase {
             lead.workspace.addColumn(command: other.command(), agentUUID: otherUUID, cwd: harness.repo)
             while lead.workspace.focusedIndex > 0 { lead.workspace.moveColumn(.left) }
             let otherPty = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == otherUUID }?.pty)
-            harness.waitUntil("the other claude") { otherPty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("the other claude") { otherPty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             XCTAssertEqual(shell.leadMissionParent(inSpace: lead.space)?.agentUUID, otherUUID, "its own runs no Claude")
             let own = AgentStandIn()
             defer { own.remove() }
@@ -1046,7 +1046,7 @@ final class LeadRestartFlowTests: XCTestCase {
             harness.perform([NiruxShellView.promoteToLeadTitle], in: shell.sidebar.workspaceActionMenu(workspaceIndex: index, columnIndex: nil))
             XCTAssertEqual(harness.alerts.last, "Make “Coordinator” the Lead of “Tools”?", shell.toast?.message ?? "")
             harness.waitUntil("the promoted conversation in the Lead's column") {
-                leadPty.foregroundProcess(snapshot: ProcessSnapshot())?.arguments.contains(sessionID) == true
+                leadPty.foregroundProcess(snapshot: harness.shownReading())?.arguments.contains(sessionID) == true
             }
             XCTAssertEqual(harness.terminalRestarts.count, 2, "\(harness.terminalRestarts)")
             XCTAssertTrue(harness.terminalRestarts.first?.contains(NiruxShellView.promotionNoticeLine) == true)
@@ -1071,7 +1071,7 @@ final class LeadRestartFlowTests: XCTestCase {
             XCTAssertEqual(task.lastSummary, NiruxShellView.promotionNoticeLine)
             harness.waitUntil("the task's plain shell") {
                 guard let pty = column.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             XCTAssertEqual(MissionStore.shared.missions.first { $0.id == own.id }?.status, .completed)
             XCTAssertFalse(MissionStore.shared.pendingPromptDeliveries().contains { $0.event.id == ownQuestion.id })
@@ -1130,7 +1130,7 @@ final class LeadRestartFlowTests: XCTestCase {
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.requestLeadPromotion(of: task)
             harness.waitUntil("the promoted conversation in the Lead's column") {
-                leadPty.foregroundProcess(snapshot: ProcessSnapshot())?.arguments.contains(sessionID) == true
+                leadPty.foregroundProcess(snapshot: harness.shownReading())?.arguments.contains(sessionID) == true
             }
             XCTAssertNil(subtask.parentWorkspaceID)
             let moved = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id })
@@ -1145,7 +1145,7 @@ final class LeadRestartFlowTests: XCTestCase {
             // resume, at a relaunch or from Session History.
             harness.waitUntil("the task's plain shell") {
                 guard let pty = column.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             let saved = shell.persistedState()
             XCTAssertFalse(try XCTUnwrap(saved.workspaces.first { $0.id == task.id }).columns.contains { $0.claudeSessionID == sessionID })
@@ -1174,11 +1174,11 @@ final class LeadRestartFlowTests: XCTestCase {
             task.addColumn(command: worker.command(named: "codex", launchPrompt: "Go."), agentUUID: agentUUID, cwd: harness.worktree)
             let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "codex" }
+            harness.waitUntil("its codex") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "codex" }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             // Codex says it waits at its prompt with OSC 7501.
             pty.onProgramStatus?(AgentProgramStatus(state: .idle, kind: nil, message: nil, agent: .codex))
-            harness.waitUntil("Codex at rest") { pty.programStatus(of: pty.foregroundProcess(snapshot: ProcessSnapshot()))?.state == .idle }
+            harness.waitUntil("Codex at rest") { pty.programStatus(of: pty.foregroundProcess(snapshot: harness.shownReading()))?.state == .idle }
             let (subtaskID, subtaskUUID) = (UUID().uuidString, UUID().uuidString)
             let subMission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
                 id: UUID().uuidString, parentWorkspaceID: task.id, parentAgentUUID: agentUUID,

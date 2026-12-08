@@ -77,7 +77,7 @@ final class MergedCleanupLinkTests: XCTestCase {
             // The system notification needs an app bundle, which xctest isn't.
             column.onAgentAttention = { _ in }
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("its claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             waitForGitContext(of: task, at: harness.worktree, shell: shell, harness: harness)
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === mainCheckout }))

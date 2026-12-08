@@ -422,7 +422,7 @@ final class CITriageFlowTests: XCTestCase {
             // The shell at its prompt: the process in front stays the same.
             var foreground: ForegroundProcess?
             harness.waitUntil("the column's shell at its prompt") {
-                foreground = column.pty?.foregroundProcess(snapshot: ProcessSnapshot())
+                foreground = column.pty?.foregroundProcess(snapshot: harness.shownReading())
                 return foreground != nil && foreground?.instance.pid == column.pty?.shellPID
             }
             let process = try XCTUnwrap(foreground).instance

@@ -1443,7 +1443,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             XCTAssertEqual(pty.agentBlockedWait(now: Date().timeIntervalSince1970, waitThreshold: nil, foreground: claude)?.reason, AgentTrustPrompt.reason)
             // The other one shows the same screen, as long as two reads take.
             harness.waitUntil("the other agent's screen") {
-                elsewhere.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+                elsewhere.foregroundProcess(snapshot: harness.shownReading())?.name == "claude"
                     && AgentTrustPrompt.isShown(in: elsewhere.terminalSession.readViewportText() ?? "")
             }
             let readsLater = Date().addingTimeInterval(AgentTrustPrompt.readInterval * 2 + 0.5)
@@ -1556,7 +1556,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             // /bin/sh execs the shell it stands for, its arguments unreadable
             // meanwhile: agy has started once its sleep runs.
             UIFlowHarness.waitUntil("agy in front, running its sleep") {
-                let snapshot = ProcessSnapshot()
+                let snapshot = harness.shownReading()
                 guard let front = pty.foregroundProcess(snapshot: snapshot), front.name == "agy" else { return false }
                 return snapshot.tree(of: front.instance.pid).contains { $0.name == "sleep" }
             }

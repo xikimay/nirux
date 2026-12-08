@@ -40,7 +40,7 @@ final class AgentWakeFlowTests: XCTestCase {
         // A turn's end would post a system notification, which xctest can't.
         column.onAgentAttention = { _ in }
         let pty = try XCTUnwrap(column.pty)
-        harness.waitUntil("its claude") { pty.runningAgent(snapshot: ProcessSnapshot()) == .claude }
+        harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
         try endFirstTurn(of: column, session: agentUUID)
         if harness.shell.usageMonitor == nil { harness.shell.usageMonitor = Self.monitor(harness) }
         return Kept(task: task, pty: pty, agentUUID: agentUUID, claude: claude)
@@ -354,7 +354,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let pty = try XCTUnwrap(other.pty)
             harness.waitUntil("its shell in front") {
                 guard let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             kept.task.wake = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "renewal", agentUUID: try XCTUnwrap(other.agentUUID))
             shell.checkAgentWakes()
@@ -374,7 +374,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.waitUntil("its shell in front") {
                 guard let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             task.wake = AgentWake(at: Date().timeIntervalSince1970 - 1, reason: "renewal")
             shell.checkAgentWakes()
@@ -423,7 +423,7 @@ final class AgentWakeFlowTests: XCTestCase {
             task.addColumn(cwd: folder)
             harness.waitUntil("its worker's shell in front") {
                 guard let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             let now = Date().timeIntervalSince1970
             task.wokeAt = Array(repeating: now, count: AgentWake.dailyCap)
@@ -458,7 +458,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotNil(task.wake, "it goes in at its prompt")
 
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its claude") { pty.runningAgent(snapshot: ProcessSnapshot()) == .claude }
+            harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
             column.onAgentAttention = { _ in }
             _ = try endFirstTurn(of: column, session: "s1", source: "resume")
             shell.checkAgentWakes()
