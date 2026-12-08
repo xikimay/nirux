@@ -13,7 +13,7 @@ struct AgyQuota: Equatable, Sendable {
         init(group: String, window: String, fraction: Double?, resetsAt: TimeInterval?, isDisabled: Bool = false) {
             self.group = group
             self.window = window
-            self.fraction = fraction
+            self.fraction = isDisabled ? nil : fraction
             self.resetsAt = resetsAt
             self.isDisabled = isDisabled
         }
@@ -43,9 +43,8 @@ struct AgyQuota: Equatable, Sendable {
                     guard CFGetTypeID(value) != CFBooleanGetTypeID(), (0...1).contains(value.doubleValue) else { return nil }
                     return value.doubleValue
                 }
-                let isDisabled = item["disabled"] as? Bool == true
-                return Bucket(group: name, window: window, fraction: isDisabled ? nil : fraction,
-                              resetsAt: reset.flatMap { $0 > 0 ? $0 : nil }, isDisabled: isDisabled)
+                return Bucket(group: name, window: window, fraction: fraction, resetsAt: reset.flatMap { $0 > 0 ? $0 : nil },
+                              isDisabled: item["disabled"] as? Bool == true)
             }
         }
         return buckets.isEmpty ? nil : Self(buckets: buckets, reportedAt: now)

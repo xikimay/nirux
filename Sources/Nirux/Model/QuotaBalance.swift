@@ -45,7 +45,11 @@ struct QuotaBalance: Equatable {
             let window = bucket.window == "weekly" ? "week" : short
             let remaining = (bucket.resetsAt ?? .infinity) > now ? bucket.fraction.map { $0 * 100 } : nil
             let detail: String
-            if remaining == nil {
+            if bucket.isDisabled {
+                detail = "Off in your plan."
+            } else if let resetsAt = bucket.resetsAt, resetsAt <= now {
+                detail = "Reset since this reading."
+            } else if remaining == nil {
                 detail = "Check /usage in agy."
             } else if let resetsAt = bucket.resetsAt, remaining == 0 {
                 detail = "Exhausted · \(ClaudeUsageLimits.resetText(resetsAt, now: now, calendar: calendar))".asWarning

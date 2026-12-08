@@ -35,7 +35,8 @@ final class AgyQuotaTests: XCTestCase {
         let json = #"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","disabled":true,"remaining_fraction":0.5},{"window":"weekly"}]}]}}}"#
         let reading = try XCTUnwrap(AgyQuota.parse(Data(json.utf8), now: 0))
         XCTAssertEqual(reading.buckets.map(\.isDisabled), [true, false])
-        XCTAssertEqual(reading.buckets.map(\.fraction), [nil, nil])
+        XCTAssertEqual(reading.buckets.map(\.fraction), [nil, nil], "a disabled window carries no share")
+        XCTAssertEqual(QuotaBalance.antigravity(reading, now: 0, calendar: .current).map(\.detail), ["Off in your plan.", "Check /usage in agy."])
     }
 
     func testExpiredWindowsAndStaleSnapshots() {
@@ -47,6 +48,7 @@ final class AgyQuotaTests: XCTestCase {
         let rows = QuotaBalance.antigravity(reading, now: 601, calendar: .current)
         XCTAssertEqual(rows.map(\.remaining), [nil, 75])
         XCTAssertTrue(rows[1].stale, "a probe was missed")
+        XCTAssertTrue(rows[0].detail.hasPrefix("Reset since this reading."))
         XCTAssertTrue(rows[1].detail.contains("Last read"))
         XCTAssertTrue(QuotaBalance.antigravity(reading, now: 1801, calendar: .current).isEmpty)
     }

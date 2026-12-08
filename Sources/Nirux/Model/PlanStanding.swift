@@ -21,9 +21,9 @@ struct PlanStanding: Equatable {
     /// The leading limit's: "5-hour window", "Gemini Models · week".
     let limitName: String?
     let resetsAt: TimeInterval?
-    /// Every limit it runs on is freshly read and far from full (the
-    /// leading one, for Antigravity's open model groups): the next task
-    /// can start there.
+    /// Every limit it runs on is freshly read and far from full (for
+    /// Antigravity, the windows of its open model groups, one past its
+    /// reset counting as refilled): the next task can start there.
     let hasRoom: Bool
 
     var leading: QuotaBalance? { balances.first }
@@ -60,11 +60,13 @@ struct PlanStanding: Equatable {
     }
 
     /// A full window closes its model group; the others still run. So the
-    /// lowest window of an open group leads, and Antigravity is out only
-    /// with every group closed, until the first of them has all its full
-    /// windows reset. A disabled window opens nothing; one whose share can't
-    /// be read closes nothing. With no share read at all there is no
-    /// standing, as with no reading.
+    /// lowest window of an open group leads, and Antigravity is out once a
+    /// group is closed and none is open, until the first of them has all
+    /// its full windows reset. A disabled window opens nothing. A window
+    /// with no share closes nothing and never leads over one that has:
+    /// past its reset it has refilled, unreadable it leaves no room, and
+    /// room needs a share that leads. A reading with no share at all is
+    /// no reading.
     private static func antigravity(_ reading: AgyQuota?, now: TimeInterval, calendar: Calendar) -> PlanStanding? {
         guard let reading else { return nil }
         let balances = QuotaBalance.antigravity(reading, now: now, calendar: calendar)
@@ -80,9 +82,9 @@ struct PlanStanding: Equatable {
         guard let leading = open.min(by: { left($0) < left($1) }) ?? reopening.min(by: { back($0) < back($1) }) else { return nil }
         return PlanStanding(
             agent: .agy, balances: [balances[leading]] + balances.indices.filter { $0 != leading }.map { balances[$0] },
-            outlook: open.isEmpty && !full.isEmpty ? .out : .fine,
+            outlook: open.isEmpty ? .out : .fine,
             limitName: balances[leading].name, resetsAt: reading.buckets[leading].resetsAt,
-            hasRoom: !open.isEmpty && balances[leading].leavesRoom
+            hasRoom: !open.isEmpty && balances[leading].leavesRoom && !open.contains { balances[$0].remaining == nil && back($0) > now }
         )
     }
 }
