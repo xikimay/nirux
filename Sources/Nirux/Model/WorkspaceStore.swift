@@ -276,8 +276,33 @@ final class WorkspaceStore {
         workspaces[index].isResident = isResident
         // A task let go has no wake: nothing would show or take it.
         if !isResident { workspaces[index].wake = nil }
+        workspaces[index].character = isResident ? drawnCharacter(of: workspaces[index]) : nil
         keepTreeOrder(in: workspaces[index].profileID)
         return true
+    }
+
+    /// A resident kept by a build before the characters gets its own.
+    func drawMissingCharacters() {
+        for resident in workspaces where resident.isResident && resident.character == nil {
+            resident.character = drawnCharacter(of: resident)
+        }
+    }
+
+    /// An agent arriving in a space where another has its character draws
+    /// again: no two alike in a space.
+    private func drawAgainIfTaken(_ resident: WorkspaceState) {
+        guard let character = resident.character, workspaces.contains(where: {
+            $0 !== resident && $0.profileID == resident.profileID && $0.character == character
+        }) else { return }
+        resident.character = drawnCharacter(of: resident)
+    }
+
+    /// The character `resident` draws from its name, apart from its space's agents'.
+    func drawnCharacter(of resident: WorkspaceState) -> AgentCharacter {
+        AgentCharacter.drawn(
+            from: resident.title,
+            apartFrom: workspaces.filter { $0.profileID == resident.profileID && $0 !== resident }.compactMap(\.character)
+        )
     }
 
     /// A new space, in the color asked for or one no space uses. Its
@@ -387,6 +412,7 @@ final class WorkspaceStore {
             workspace.profileID = WorkspaceProfile.defaultID
             // General has no Lead: it becomes a plain workspace there.
             workspace.isLead = false
+            drawAgainIfTaken(workspace)
         }
         profiles.remove(at: index)
         deletedProfileIDs.insert(id)
@@ -420,6 +446,7 @@ final class WorkspaceStore {
         let neighbourID = neighbourIndex.map { workspaces[$0].id }
 
         workspace.profileID = profileID
+        drawAgainIfTaken(workspace)
         workspaces.remove(at: index)
         workspaces.append(workspace)
         keepTreeOrder(in: profileID)

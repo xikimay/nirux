@@ -136,6 +136,11 @@ final class WorkspaceState {
     /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
     /// launches; a task let go loses it.
     var wake: AgentWake?
+    /// A resident's character, drawn from its name when it is kept
+    /// (`WorkspaceStore.setResident`): its own under another name, and in
+    /// another space unless an agent there has it. Kept across launches; a
+    /// task let go loses it.
+    var character: AgentCharacter?
     /// When its wakes went by themselves, on the local day of the last:
     /// `AgentWake.dailyCap` of them hold the next (`AgentWake.hold`).
     /// Kept across launches.
