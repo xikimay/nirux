@@ -4,8 +4,19 @@ struct AgyQuota: Equatable, Sendable {
     struct Bucket: Equatable, Sendable {
         let group: String
         let window: String
+        /// nil: no share could be read, or the window is disabled.
         let fraction: Double?
         let resetsAt: TimeInterval?
+        /// Turned off in the plan: it says nothing of its group.
+        let isDisabled: Bool
+
+        init(group: String, window: String, fraction: Double?, resetsAt: TimeInterval?, isDisabled: Bool = false) {
+            self.group = group
+            self.window = window
+            self.fraction = fraction
+            self.resetsAt = resetsAt
+            self.isDisabled = isDisabled
+        }
     }
 
     let buckets: [Bucket]
@@ -32,8 +43,9 @@ struct AgyQuota: Equatable, Sendable {
                     guard CFGetTypeID(value) != CFBooleanGetTypeID(), (0...1).contains(value.doubleValue) else { return nil }
                     return value.doubleValue
                 }
-                return Bucket(group: name, window: window, fraction: item["disabled"] as? Bool == true ? nil : fraction,
-                              resetsAt: reset.flatMap { $0 > 0 ? $0 : nil })
+                let isDisabled = item["disabled"] as? Bool == true
+                return Bucket(group: name, window: window, fraction: isDisabled ? nil : fraction,
+                              resetsAt: reset.flatMap { $0 > 0 ? $0 : nil }, isDisabled: isDisabled)
             }
         }
         return buckets.isEmpty ? nil : Self(buckets: buckets, reportedAt: now)

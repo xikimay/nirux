@@ -62,20 +62,22 @@ struct PlanStanding: Equatable {
     /// A full window closes its model group; the others still run. So the
     /// lowest window of an open group leads, and Antigravity is out only
     /// with every group closed, until the first of them has all its full
-    /// windows reset. A window with no share (a disabled one) opens nothing.
+    /// windows reset. A disabled window opens nothing; one whose share can't
+    /// be read closes nothing. With no share read at all there is no
+    /// standing, as with no reading.
     private static func antigravity(_ reading: AgyQuota?, now: TimeInterval, calendar: Calendar) -> PlanStanding? {
         guard let reading else { return nil }
         let balances = QuotaBalance.antigravity(reading, now: now, calendar: calendar)
+        guard balances.contains(where: { $0.remaining != nil }) else { return nil }
         let group = { (index: Int) in reading.buckets[index].group }
         let left = { (index: Int) in balances[index].remaining ?? .infinity }
         let back = { (index: Int) in reading.buckets[index].resetsAt ?? .infinity }
         let full = balances.indices.filter { balances[$0].remaining == 0 }
         let open = balances.indices.filter { index in
-            reading.buckets[index].fraction != nil && !full.contains { group($0) == group(index) }
+            !reading.buckets[index].isDisabled && !full.contains { group($0) == group(index) }
         }
         let reopening = full.filter { index in !full.contains { group($0) == group(index) && back($0) > back(index) } }
-        guard let leading = open.min(by: { left($0) < left($1) }) ?? reopening.min(by: { back($0) < back($1) }) ?? balances.indices.first
-        else { return nil }
+        guard let leading = open.min(by: { left($0) < left($1) }) ?? reopening.min(by: { back($0) < back($1) }) else { return nil }
         return PlanStanding(
             agent: .agy, balances: [balances[leading]] + balances.indices.filter { $0 != leading }.map { balances[$0] },
             outlook: open.isEmpty && !full.isEmpty ? .out : .fine,

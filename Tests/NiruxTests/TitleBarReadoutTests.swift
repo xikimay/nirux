@@ -108,15 +108,22 @@ final class TitleBarReadoutTests: XCTestCase {
         XCTAssertEqual(out.phrase(short: false, now: now, calendar: utc), "back 17:00")
         XCTAssertEqual(PlanVerdict([out], now: now, calendar: utc).agent, .agy)
 
-        // A disabled group opens nothing: with the other one full, Antigravity is out.
-        let disabled = AgyQuota.Bucket(group: "Gemini Models", window: "weekly", fraction: nil, resetsAt: nil)
+        // A disabled window opens nothing: with the other group full, Antigravity is out.
+        let disabled = AgyQuota.Bucket(group: "Gemini Models", window: "weekly", fraction: nil, resetsAt: nil, isDisabled: true)
         let shut = try agy([disabled, closed])
         XCTAssertEqual(shut.outlook, .out)
         XCTAssertEqual(shut.phrase(short: false, now: now, calendar: utc), "back 15:00")
-        let unread = try agy([disabled])
-        XCTAssertEqual(QuotaRing(unread).tone, .faint)
-        XCTAssertFalse(unread.hasRoom)
-        XCTAssertEqual(PlanVerdict([unread], now: now, calendar: utc).title, "No recent reading")
+        // A share that can't be read closes nothing, and promises nothing.
+        let unread = AgyQuota.Bucket(group: "Gemini Models", window: "weekly", fraction: nil, resetsAt: nil)
+        let unknown = try agy([unread, closed])
+        XCTAssertEqual(unknown.outlook, .fine)
+        XCTAssertEqual(QuotaRing(unknown).tone, .faint)
+        XCTAssertFalse(unknown.hasRoom)
+        XCTAssertEqual(PlanVerdict([unknown], now: now, calendar: utc).title, "No recent reading")
+        // Nothing read at all: no ring, unless Antigravity runs and waits for one.
+        for nothing in [[disabled], [unread]] {
+            XCTAssertTrue(PlanStanding.all(limits: [], agy: AgyQuota(buckets: nothing, reportedAt: now), running: [], now: now, calendar: utc).isEmpty)
+        }
     }
 
     /// Room is every limit's: a week nearly spent behind a 5-hour window

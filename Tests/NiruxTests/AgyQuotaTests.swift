@@ -31,6 +31,13 @@ final class AgyQuotaTests: XCTestCase {
         XCTAssertNil(AgyQuota.parse(Data("96%".utf8), now: 0))
     }
 
+    func testADisabledWindowIsToldFromAShareThatCantBeRead() throws {
+        let json = #"{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","disabled":true,"remaining_fraction":0.5},{"window":"weekly"}]}]}}}"#
+        let reading = try XCTUnwrap(AgyQuota.parse(Data(json.utf8), now: 0))
+        XCTAssertEqual(reading.buckets.map(\.isDisabled), [true, false])
+        XCTAssertEqual(reading.buckets.map(\.fraction), [nil, nil])
+    }
+
     func testExpiredWindowsAndStaleSnapshots() {
         let reading = AgyQuota(buckets: [
             .init(group: "Gemini Models", window: "5h", fraction: 0.5, resetsAt: 100),
