@@ -66,7 +66,12 @@ final class TitleBarReadoutTests: XCTestCase {
         let view = QuotaRingView(stopping)
         XCTAssertEqual(view.arc.strokeEnd, 0.4, accuracy: 0.001)
         XCTAssertNil(view.arc.lineDashPattern)
-        view.show(QuotaRing(stale), animated: false)
+        view.show(calm)
+        XCTAssertNil(view.arc.animation(forKey: QuotaRingView.sweepKey), "a ring nobody told it may move shows at once")
+        let moving = QuotaRingView(stopping, animates: { true })
+        moving.show(calm)
+        XCTAssertNotNil(moving.arc.animation(forKey: QuotaRingView.sweepKey))
+        view.show(QuotaRing(stale))
         XCTAssertEqual(view.arc.lineDashPattern?.count, 2, "the sidebar's dashes")
         XCTAssertEqual(view.track.lineDashPattern, view.arc.lineDashPattern)
     }
@@ -102,6 +107,76 @@ final class TitleBarReadoutTests: XCTestCase {
         XCTAssertEqual(out.limitName, "Gemini Models · 5h")
         XCTAssertEqual(out.phrase(short: false, now: now, calendar: utc), "back 17:00")
         XCTAssertEqual(PlanVerdict([out], now: now, calendar: utc).agent, .agy)
+
+        // A disabled group opens nothing: with the other one full, Antigravity is out.
+        let disabled = AgyQuota.Bucket(group: "Gemini Models", window: "weekly", fraction: nil, resetsAt: nil)
+        let shut = try agy([disabled, closed])
+        XCTAssertEqual(shut.outlook, .out)
+        XCTAssertEqual(shut.phrase(short: false, now: now, calendar: utc), "back 15:00")
+        let unread = try agy([disabled])
+        XCTAssertEqual(QuotaRing(unread).tone, .faint)
+        XCTAssertFalse(unread.hasRoom)
+        XCTAssertEqual(PlanVerdict([unread], now: now, calendar: utc).title, "No recent reading")
+    }
+
+    /// Room is every limit's: a week nearly spent behind a 5-hour window
+    /// that leads is no room for the next task.
+    func testRoomIsEveryLimits() throws {
+        func codex(weekUsed: Double) throws -> PlanStanding {
+            let climbing = (0..<4).map { index in
+                QuotaReading(time: now - Double(3 - index) * 300, usedPercent: 40 - Double(3 - index) * 4.5, resetsAt: now + hour)
+            }
+            let limits = [
+                QuotaLimit(agent: .codex, length: 5 * hour, readings: climbing, now: now),
+                QuotaLimit(agent: .codex, length: 168 * hour, readings: [QuotaReading(time: now, usedPercent: weekUsed, resetsAt: now + 100 * hour)], now: now)
+            ].compactMap { $0 }
+            return try XCTUnwrap(PlanStanding.all(limits: limits, agy: nil, running: [], now: now, calendar: utc).first)
+        }
+        XCTAssertTrue(try codex(weekUsed: 30).hasRoom)
+        let spent = try codex(weekUsed: 88)
+        XCTAssertEqual(spent.outlook, .fine)
+        XCTAssertEqual(spent.limitName, "5-hour window", "the window that fills most by its reset leads")
+        XCTAssertEqual(spent.leading?.value, "60% left")
+        XCTAssertFalse(spent.hasRoom, "12% of its week left")
+    }
+
+    /// A ring waits ten minutes for a first reading, then goes until one
+    /// comes: an agent on an API key reports no plan limit.
+    func testAWaitingRingGoesAfterItsPatience() {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
+        readout.update(limits: nil, now: now)
+        readout.update(running: [.codex])
+        XCTAssertEqual(readout.standings.map(\.agent), [.codex])
+        readout.update(limits: nil, now: now + TitleBarReadout.patience - 1)
+        XCTAssertTrue(readout.isShowing)
+        readout.update(limits: nil, now: now + TitleBarReadout.patience)
+        XCTAssertTrue(readout.standings.isEmpty)
+        XCTAssertFalse(readout.isShowing, "and it takes no room")
+        // Leaving and coming back starts no new wait; a reading shows.
+        readout.update(running: [])
+        readout.update(running: [.codex])
+        XCTAssertTrue(readout.standings.isEmpty)
+        let later = now + TitleBarReadout.patience + 60
+        readout.update(codex: CodexRateLimits(primary: .init(usedPercent: 12, minutes: 300, resetsAt: later + 3 * hour), reportedAt: later), now: later)
+        XCTAssertEqual(readout.standings.first?.leading?.value, "88% left")
+    }
+
+    /// A failed probe keeps Antigravity's last reading: dashed once a probe
+    /// was missed, gone after half an hour.
+    func testAFailedProbeKeepsAntigravitysReading() {
+        let readout = TitleBarReadout()
+        readout.calendar = utc
+        readout.update(limits: nil, now: now)
+        readout.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "5h", fraction: 0, resetsAt: now + 3 * hour)], reportedAt: now), now: now)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.phrase), ["back 17:00"])
+        readout.update(agy: nil, now: now + 5 * 60 + 15)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.phrase), ["back 17:00"], "a timeout erases nothing")
+        XCTAssertEqual(readout.standings.first?.leading?.stale, false)
+        readout.update(agy: nil, now: now + 10 * 60 + 15)
+        XCTAssertEqual(readout.standings.first?.leading?.stale, true)
+        readout.update(agy: nil, now: now + 30 * 60 + 15)
+        XCTAssertTrue(readout.standings.isEmpty)
     }
 
     /// A status line of the user's own keeps Claude's limits from Nirux:

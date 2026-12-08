@@ -29,9 +29,13 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
         guard view.window != nil else { return }
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: view.isFlipped ? .maxY : .minY)
     }
-    /// Whether a ring may sweep now: the shell's answer
-    /// (`NiruxShellView.agentLightsMayMove`), or a test's.
-    var animates: () -> Bool = { false }
+    /// A ring waits this long for a first reading: an agent whose plan
+    /// reports no limit (on an API key, say) would wait for ever.
+    static let patience: TimeInterval = 10 * 60
+    var animates: @MainActor () -> Bool {
+        get { capsule.animates }
+        set { capsule.animates = newValue }
+    }
     /// Times read in the user's calendar; a test sets its own.
     var calendar = Calendar.current
     var level: InterfaceTransparency {
@@ -54,6 +58,8 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
     private var codexReadings: [Int: [QuotaReading]] = [:]
     private var agy: AgyQuota?
     private var running: Set<CodingAgent> = []
+    /// Since when each running agent has shown no reading; a reading ends it.
+    private var waitingSince: [CodingAgent: TimeInterval] = [:]
     private var keepAwake: String?
     private var room = CGFloat.greatestFiniteMagnitude
     private var readAt: TimeInterval = 0
@@ -116,8 +122,10 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
         read(now: now)
     }
 
+    /// nil: the probe failed. The last reading stays until its age takes
+    /// it away (`QuotaBalance.antigravity`).
     func update(agy: AgyQuota?, now: TimeInterval) {
-        self.agy = agy
+        self.agy = agy ?? self.agy
         read(now: now)
     }
 
@@ -179,11 +187,14 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
     private func show() {
         loadViewIfNeeded()
         let waited = claudeReports ? running : running.subtracting([.claude])
-        standings = enabled ? PlanStanding.all(limits: limits, agy: agy, running: waited, now: readAt, calendar: calendar) : []
+        let all = enabled ? PlanStanding.all(limits: limits, agy: agy, running: waited, now: readAt, calendar: calendar) : []
+        waitingSince = waitingSince.filter { wait in enabled && !all.contains { $0.agent == wait.key && $0.leading != nil } }
+        for standing in all where standing.leading == nil { waitingSince[standing.agent] = waitingSince[standing.agent] ?? readAt }
+        standings = all.filter { $0.leading != nil || readAt - (waitingSince[$0.agent] ?? readAt) < Self.patience }
         let content = ReadoutCapsule.content(
             fitting: room, standings: standings, showsCup: keepAwake != nil, now: readAt, calendar: calendar
         )
-        capsule.show(content, animated: animates())
+        capsule.show(content)
         let awake = [keepAwake].compactMap { $0 }
         let lines = standings.map(\.line) + awake
         capsule.toolTip = lines.isEmpty ? nil : lines.joined(separator: "\n")

@@ -21,15 +21,13 @@ struct PlanStanding: Equatable {
     /// The leading limit's: "5-hour window", "Gemini Models · week".
     let limitName: String?
     let resetsAt: TimeInterval?
+    /// Every limit it runs on is freshly read and far from full (the
+    /// leading one, for Antigravity's open model groups): the next task
+    /// can start there.
+    let hasRoom: Bool
 
     var leading: QuotaBalance? { balances.first }
     var isInTrouble: Bool { outlook != .fine }
-
-    /// A fresh reading far from its limit: the next task can start there.
-    var hasRoom: Bool {
-        guard let leading, let remaining = leading.remaining, !leading.stale else { return false }
-        return outlook == .fine && remaining > Double(100 - ClaudeUsageLimits.nearLimitPercent)
-    }
 
     /// Claude's, Codex's and Antigravity's, in that order: each one with a
     /// reading, or in `running` (the agents running in Nirux) and waited for.
@@ -41,7 +39,7 @@ struct PlanStanding: Equatable {
                 ? antigravity(agy, now: now, calendar: calendar)
                 : plan(agent, limits.filter { $0.agent.rawValue == agent.rawValue }, now: now, calendar: calendar)
             if let read { return read }
-            return running.contains(agent) ? PlanStanding(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil) : nil
+            return running.contains(agent) ? PlanStanding(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil, hasRoom: false) : nil
         }
     }
 
@@ -54,16 +52,17 @@ struct PlanStanding: Equatable {
         case .runsOut(let at): outlook = .stops(at: at)
         case .atReset, .quiet, .unknown: outlook = .fine
         }
+        let balances = ([binding] + others).map { QuotaBalance.limit($0, now: now, calendar: calendar) }
         return PlanStanding(
-            agent: agent, balances: ([binding] + others).map { QuotaBalance.limit($0, now: now, calendar: calendar) },
-            outlook: outlook, limitName: UsageText.windowName(of: binding), resetsAt: binding.latest.resetsAt
+            agent: agent, balances: balances, outlook: outlook, limitName: UsageText.windowName(of: binding),
+            resetsAt: binding.latest.resetsAt, hasRoom: outlook == .fine && balances.allSatisfy(\.leavesRoom)
         )
     }
 
     /// A full window closes its model group; the others still run. So the
     /// lowest window of an open group leads, and Antigravity is out only
     /// with every group closed, until the first of them has all its full
-    /// windows reset.
+    /// windows reset. A window with no share (a disabled one) opens nothing.
     private static func antigravity(_ reading: AgyQuota?, now: TimeInterval, calendar: Calendar) -> PlanStanding? {
         guard let reading else { return nil }
         let balances = QuotaBalance.antigravity(reading, now: now, calendar: calendar)
@@ -71,13 +70,17 @@ struct PlanStanding: Equatable {
         let left = { (index: Int) in balances[index].remaining ?? .infinity }
         let back = { (index: Int) in reading.buckets[index].resetsAt ?? .infinity }
         let full = balances.indices.filter { balances[$0].remaining == 0 }
-        let open = balances.indices.filter { index in !full.contains { group($0) == group(index) } }
+        let open = balances.indices.filter { index in
+            reading.buckets[index].fraction != nil && !full.contains { group($0) == group(index) }
+        }
         let reopening = full.filter { index in !full.contains { group($0) == group(index) && back($0) > back(index) } }
-        guard let leading = open.min(by: { left($0) < left($1) }) ?? reopening.min(by: { back($0) < back($1) }) else { return nil }
+        guard let leading = open.min(by: { left($0) < left($1) }) ?? reopening.min(by: { back($0) < back($1) }) ?? balances.indices.first
+        else { return nil }
         return PlanStanding(
             agent: .agy, balances: [balances[leading]] + balances.indices.filter { $0 != leading }.map { balances[$0] },
-            outlook: open.isEmpty ? .out : .fine,
-            limitName: balances[leading].name, resetsAt: reading.buckets[leading].resetsAt
+            outlook: open.isEmpty && !full.isEmpty ? .out : .fine,
+            limitName: balances[leading].name, resetsAt: reading.buckets[leading].resetsAt,
+            hasRoom: !open.isEmpty && balances[leading].leavesRoom
         )
     }
 }
@@ -137,7 +140,7 @@ struct PlanVerdict: Equatable {
             return 0
         }
         guard let first = standings.filter(\.isInTrouble).min(by: { rank($0) < rank($1) }) else {
-            let isFresh = standings.contains { $0.leading?.stale == false }
+            let isFresh = standings.contains { $0.leading.map { !$0.stale && $0.remaining != nil } ?? false }
             title = isFresh ? "You can keep working" : standings.contains { $0.leading != nil } ? "No recent reading" : "No reading yet"
             detail = isFresh ? "At the current pace, no limit fills before it resets." : "A limit shows once its agent reports it."
             agent = nil

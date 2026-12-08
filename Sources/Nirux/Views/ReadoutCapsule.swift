@@ -76,6 +76,9 @@ final class ReadoutCapsule: NSView {
     }
     /// It went in or out of a window: the room it may take changed.
     var onWindowChange: (() -> Void)?
+    /// Whether a ring may sweep and a phrase fade in now: the shell's
+    /// answer (`NiruxShellView.agentLightsMayMove`), or a test's.
+    var animates: @MainActor () -> Bool = { false }
 
     private(set) var content = ReadoutContent()
     private let glass: GlassView
@@ -143,10 +146,11 @@ final class ReadoutCapsule: NSView {
         density == .names ? Theme.Space.md : Theme.Space.sm
     }
 
-    /// `animated`: a ring's new share sweeps and a new phrase fades in;
-    /// else everything shows at once.
-    func show(_ content: ReadoutContent, animated: Bool) {
+    /// While `animates` says so, a ring's new share sweeps and a new phrase
+    /// fades in; else everything shows at once.
+    func show(_ content: ReadoutContent) {
         guard content != self.content else { return }
+        let animated = animates()
         let before = self.content
         self.content = content
         let isCapsule = !content.agents.isEmpty
@@ -161,10 +165,9 @@ final class ReadoutCapsule: NSView {
             segments[agent] = nil
         }
         for agent in content.agents {
-            let known = segments[agent.agent]
-            let segment = known ?? makeSegment(agent.ring)
+            let segment = segments[agent.agent] ?? makeSegment(agent.ring)
             segments[agent.agent] = segment
-            segment.ring.show(agent.ring, animated: animated && known != nil)
+            segment.ring.show(agent.ring)
             segment.name.stringValue = agent.name ?? ""
             segment.name.textColor = switch agent.ring.tone {
             case .stops, .out: Theme.Color.textPrimary
@@ -187,7 +190,7 @@ final class ReadoutCapsule: NSView {
     }
 
     private func makeSegment(_ ring: QuotaRing) -> Segment {
-        let segment = Segment(ring: QuotaRingView(ring))
+        let segment = Segment(ring: QuotaRingView(ring, animates: { [weak self] in self?.animates() == true }))
         segment.name.font = Self.nameFont
         segment.phrase.font = Self.phraseFont
         segment.phrase.textColor = Theme.Color.error

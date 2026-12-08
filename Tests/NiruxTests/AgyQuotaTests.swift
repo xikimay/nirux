@@ -36,11 +36,12 @@ final class AgyQuotaTests: XCTestCase {
             .init(group: "Gemini Models", window: "5h", fraction: 0.5, resetsAt: 100),
             .init(group: "Gemini Models", window: "weekly", fraction: 0.75, resetsAt: 1000)
         ], reportedAt: 0)
-        let rows = QuotaBalance.antigravity(reading, now: 301, calendar: .current)
+        XCTAssertFalse(QuotaBalance.antigravity(reading, now: 301, calendar: .current)[1].stale, "one poll period: its usual age")
+        let rows = QuotaBalance.antigravity(reading, now: 601, calendar: .current)
         XCTAssertEqual(rows.map(\.remaining), [nil, 75])
-        XCTAssertTrue(rows[1].stale)
+        XCTAssertTrue(rows[1].stale, "a probe was missed")
         XCTAssertTrue(rows[1].detail.contains("Last read"))
-        XCTAssertTrue(QuotaBalance.antigravity(reading, now: 601, calendar: .current).isEmpty)
+        XCTAssertTrue(QuotaBalance.antigravity(reading, now: 1801, calendar: .current).isEmpty)
     }
 
     @MainActor

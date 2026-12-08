@@ -347,6 +347,11 @@ final class ClaudeUsageLimitsTests: XCTestCase {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
         XCTAssertFalse(texts.contains("Claude · week"), "its other limit waits for a press")
+        func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
+        XCTAssertEqual(
+            labels(in: readout.popoverContent.view).first { $0.stringValue == "Claude" }?.isAccessibilityElement(), false,
+            "the row's button says it: VoiceOver doesn't read it twice"
+        )
         func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
         func row(_ action: String) throws -> NiruxButton {
             try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.accessibilityLabel()?.hasSuffix("\(action) its other limits") == true })

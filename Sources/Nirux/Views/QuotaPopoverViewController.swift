@@ -15,7 +15,8 @@ final class QuotaPopoverViewController: NSViewController {
     }
 
     /// What the panel says. The same words keep the same views, so
-    /// VoiceOver's place and a click in progress survive an update.
+    /// VoiceOver's place and a click in progress survive an update that
+    /// changes no word; a changed word rebuilds the panel.
     private struct Panel: Equatable {
         struct Agent: Equatable {
             var standing: PlanStanding
@@ -208,6 +209,11 @@ final class QuotaPopoverViewController: NSViewController {
             top.widthAnchor.constraint(equalToConstant: textWidth)
         ])
         guard hasHidden else { return row }
+        // The button says the row: its labels aren't read a second time.
+        for label in [name, value] + lines.compactMap({ $0 as? NSTextField }) {
+            label.setAccessibilityElement(false)
+            label.cell?.setAccessibilityElement(false)
+        }
         let button = NiruxButton(title: "", kind: .quiet, target: self, action: #selector(toggleLimits(_:)))
         button.tag = index
         button.translatesAutoresizingMaskIntoConstraints = false

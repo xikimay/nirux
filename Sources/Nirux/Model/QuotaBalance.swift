@@ -20,6 +20,9 @@ struct QuotaBalance: Equatable {
 
     var description: String { "\(name), \(value). \(detail)" }
 
+    /// Freshly read and far from full.
+    var leavesRoom: Bool { !stale && (remaining ?? 0) > Double(100 - ClaudeUsageLimits.nearLimitPercent) }
+
     static func limit(_ limit: QuotaLimit, now: TimeInterval, calendar: Calendar) -> Self {
         let detail = UsageText.detail(limit, now: now, calendar: calendar)
         let stale = now - limit.latest.time > QuotaPace.span(forWindowOf: limit.length)
@@ -31,9 +34,11 @@ struct QuotaBalance: Equatable {
                     tone: detail.tone == .normal && near ? .warning : detail.tone, stale: stale)
     }
 
+    /// Stale once a probe was missed (two poll periods), gone after the
+    /// short pace span.
     static func antigravity(_ reading: AgyQuota?, now: TimeInterval, calendar: Calendar) -> [Self] {
-        guard let reading, reading.reportedAt <= now, now - reading.reportedAt <= 2 * AgyQuotaMonitor.interval else { return [] }
-        let stale = now - reading.reportedAt > AgyQuotaMonitor.interval
+        guard let reading, reading.reportedAt <= now, now - reading.reportedAt <= QuotaPace.sessionSpan else { return [] }
+        let stale = now - reading.reportedAt > 2 * AgyQuotaMonitor.interval
         let age = stale ? " · Last read \(ClaudeUsageLimits.remainingText(now - reading.reportedAt)) ago" : ""
         return reading.buckets.map { bucket in
             let short = bucket.window == "weekly" ? "7d" : bucket.window

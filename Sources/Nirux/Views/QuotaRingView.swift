@@ -55,11 +55,14 @@ final class QuotaRingView: NSView {
     private static let radius = (side - lineWidth) / 2 - 0.5
 
     private(set) var ring: QuotaRing
+    /// Whether a new share may sweep now: its owner's answer, no unless given.
+    private let animates: @MainActor () -> Bool
     let track = CAShapeLayer()
     let arc = CAShapeLayer()
 
-    init(_ ring: QuotaRing) {
+    init(_ ring: QuotaRing, animates: @escaping @MainActor () -> Bool = { false }) {
         self.ring = ring
+        self.animates = animates
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         wantsLayer = true
         for shape in [track, arc] {
@@ -82,9 +85,10 @@ final class QuotaRingView: NSView {
         reshape()
     }
 
-    /// `animated`: a new share sweeps from where the arc shows; else it
-    /// shows at once, a sweep on its way cut short.
-    func show(_ ring: QuotaRing, animated: Bool) {
+    /// While `animates` says so, a new share sweeps from where the arc
+    /// shows; else it shows at once, a sweep on its way cut short.
+    func show(_ ring: QuotaRing) {
+        let animated = animates()
         if !animated { arc.removeAnimation(forKey: Self.sweepKey) }
         guard ring != self.ring else { return }
         let shown = arc.presentation()?.strokeEnd ?? arc.strokeEnd
