@@ -62,6 +62,15 @@ enum AgentAttentionReason: Hashable, Sendable {
         }
     }
 
+    /// What it asks the user, as its row says it after "Needs you · ": kept
+    /// for an agent that rests since a relaunch (`DeferredAgentLaunch.asked`).
+    var asked: String? {
+        switch self {
+        case .question(let text), .askedInReply(let text): AgentText.clean(text ?? "", maxLength: 300) ?? "a question"
+        default: nil
+        }
+    }
+
     /// The turn ended, whatever its final message says: the agent waits
     /// for its next prompt.
     var isTurnEnd: Bool {

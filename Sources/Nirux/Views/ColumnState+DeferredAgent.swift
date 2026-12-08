@@ -23,7 +23,7 @@ extension ColumnState {
     /// resumes. The terminal stays empty: no shell runs yet.
     func showDeferredAgentNotice(_ deferred: DeferredAgentLaunch) {
         let overlay = ShellExitedOverlay(content: .notResumed(
-            processName: deferred.launch.agent.rawValue, summary: deferred.summary
+            processName: deferred.launch.agent.rawValue, summary: deferred.summary, goesOn: deferred.goesOn
         ))
         overlay.onRestart = { [weak self] in self?.onResumeDeferredAgent?() }
         if let terminal = terminalView { overlay.frame = terminal.frame }

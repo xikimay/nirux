@@ -1429,9 +1429,39 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// A tell from before the user's Quit waits for an agent they keep, whose
+    /// row has no Resume: the launch resumes it, whatever its space's
+    /// switch. A task's waits for its Resume.
+    func testATellFromBeforeAQuitResumesAKeptAgentAtLaunch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell, lead = try harness.makeLead()
+            let session = UUID().uuidString
+            let kept = try restingTask("Kept", .claude(resume: .session(session), mode: .default), lead: lead, harness: harness)
+            let task = try restingTask("Task", .claude(resume: .session(UUID().uuidString), mode: .default), lead: lead, harness: harness)
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept.workspace }), true))
+            let before = try XCTUnwrap(ProcessInstance.running(pid: getpid())).startedAt - 60
+            for mission in [kept.mission, task.mission] {
+                let tell = MissionEvent(
+                    id: UUID().uuidString, missionID: mission.id, childWorkspaceID: mission.childWorkspaceID,
+                    childAgentUUID: mission.childAgentUUID, parentWorkspaceID: mission.parentWorkspaceID,
+                    parentAgentUUID: mission.parentAgentUUID, kind: .instruction, message: "Go on.", timestamp: before
+                )
+                guard case .accepted = MissionStore.shared.process(tell, enabled: true) else { return XCTFail("the tell wasn't recorded") }
+            }
+            let reloaded = MissionStore(fileURL: MissionStore.shared.fileURL)
+            XCTAssertTrue(reloaded.load())
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
+            XCTAssertTrue(shell.resumeAfterLaunch(all: false, afterUncleanExit: false, store: reloaded))
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 1)
+            XCTAssertTrue(harness.restoredAgentLaunches.first?.contains("--resume '\(session)'") == true, harness.restoredAgentLaunches.joined())
+            XCTAssertTrue(task.column.isAwaitingResume)
+        }
+    }
+
     /// An answer for an agent resting since Nirux restarted resumes it: the
     /// Lead's reply, which says so, and the user's. A sub-task's question
-    /// leaves its resting task at rest.
+    /// leaves its resting task at rest, and resumes an agent the user keeps,
+    /// whose row has no Resume.
     func testAnAnswerResumesTheRestingAgentItIsFor() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1483,6 +1513,17 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))
             XCTAssertTrue(parent.column.isAwaitingResume)
             XCTAssertEqual(harness.restoredAgentLaunches.count, 4)
+            XCTAssertTrue(try harness.callLeadTool(LeadTools.listTasks, [:], lead: lead).text.contains(" awaiting Resume"))
+
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === parent.workspace }), true))
+            let listed = try harness.callLeadTool(LeadTools.listTasks, [:], lead: lead).text
+            XCTAssertTrue(listed.contains(" at rest since Nirux restarted (a message resumes it)"), listed)
+            XCTAssertFalse(listed.contains(" awaiting Resume"), listed)
+            // Its space's switch doesn't hold it.
+            shell.changeSpaceDefaults(spaceID: lead.space) { $0.resumeWorkOnRelaunch = false }
+            XCTAssertTrue(shell.handleMissionEvent(sub, event: try ask(sub)))
+            XCTAssertFalse(parent.column.isAwaitingResume)
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 5)
         }
     }
 

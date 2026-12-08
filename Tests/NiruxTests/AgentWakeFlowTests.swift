@@ -32,7 +32,8 @@ final class AgentWakeFlowTests: XCTestCase {
     /// prompt, in a conversation named after its column. `launchPrompt`:
     /// what it opened on. The week budget is known (a usage report in).
     private func keptAgent(
-        _ harness: UIFlowHarness, in task: WorkspaceState? = nil, launchPrompt: String? = nil, firstTurnEnded: Bool = true
+        _ harness: UIFlowHarness, in task: WorkspaceState? = nil, launchPrompt: String? = nil, firstTurnEnded: Bool = true,
+        session: String? = nil
     ) throws -> Kept {
         let task = try task ?? keptTask(harness)
         let claude = AgentStandIn()
@@ -44,7 +45,7 @@ final class AgentWakeFlowTests: XCTestCase {
         column.onAgentAttention = { _ in }
         let pty = try XCTUnwrap(column.pty)
         harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
-        try endFirstTurn(of: column, session: agentUUID, ended: firstTurnEnded)
+        try endFirstTurn(of: column, session: session ?? agentUUID, ended: firstTurnEnded)
         if harness.shell.usageMonitor == nil { harness.shell.usageMonitor = Self.monitor(harness) }
         return Kept(task: task, pty: pty, agentUUID: agentUUID, claude: claude)
     }
@@ -428,6 +429,24 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes()
             XCTAssertNotNil(kept.task.wake, "still noted")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"), kept.claude.input)
+
+            // Saved with its column, read or not: its row still asks after a relaunch.
+            @MainActor func savedQuestion() -> String? {
+                shell.persistedState().workspaces.first { $0.id == kept.task.id }?.columns.first { $0.agentUUID == kept.agentUUID }?.lastAgentQuestion
+            }
+            XCTAssertEqual(savedQuestion(), "Shall I renew it?")
+            kept.pty.clearAgentAttention()
+            XCTAssertNil(kept.pty.agentAttentionReason)
+            XCTAssertEqual(savedQuestion(), "Shall I renew it?")
+            // A dialog's question, open at the quit, the same.
+            for name in [AgentHookEvent.Name.userPromptSubmit, .permissionRequest] {
+                let tool = name == .permissionRequest ? "AskUserQuestion" : nil
+                _ = kept.pty.applyAgentHook(AgentHookEvent(
+                    kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude.instance,
+                    toolName: tool, toolSummary: tool.map { _ in "Which plan?" }, toolKey: tool, timestamp: Date().timeIntervalSince1970
+                ), isUserFocused: false)
+            }
+            XCTAssertEqual(savedQuestion(), "Which plan?")
         }
     }
 
@@ -674,8 +693,7 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     /// Nirux relaunched: its Claude waits to be resumed. Warm, the wake
-    /// resumes its conversation, then goes in at its free prompt; its row
-    /// said Paused before.
+    /// resumes its conversation, then goes in at its free prompt.
     func testAPausedAgentResumesItsConversationThenWakes() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -689,7 +707,6 @@ final class AgentWakeFlowTests: XCTestCase {
                 if started === column { started.startShell(command: claude.command()) }
             }
             task.wake = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "renewal", agentUUID: column.agentUUID)
-            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Paused · Resume", "what the user can do comes first")
             shell.checkAgentWakes()
             XCTAssertEqual(launches.count, 1)
             XCTAssertTrue(launches.first?.contains("--resume 's1'") == true, launches.joined())
@@ -702,6 +719,137 @@ final class AgentWakeFlowTests: XCTestCase {
             _ = try endFirstTurn(of: column, session: "s1", source: "resume")
             shell.checkAgentWakes()
             harness.waitUntil("the wake in its prompt") { claude.input.contains("for: renewal.") }
+        }
+    }
+
+    /// What it had asked before the relaunch stays on its row: its wake waits
+    /// for the user to open it, as behind a question it asks while running.
+    func testAQuestionFromBeforeARelaunchHoldsTheWake() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", asked: "Shall I renew it?")
+            shell.usageMonitor = Self.monitor(harness)
+            task.wake = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "renewal", agentUUID: column.agentUUID)
+            shell.checkAgentWakes()
+            XCTAssertEqual(harness.restoredAgentLaunches, [])
+            XCTAssertTrue(column.isAwaitingResume)
+            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · Shall I renew it?")
+        }
+    }
+
+    /// Nirux quit in the middle of its turn: once the week's usage is read,
+    /// its conversation resumes and it is told once to go on, counted in its
+    /// day as a wake is.
+    func testATurnTheQuitCutGoesOnAsAWakeDoes() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            let now = Date().timeIntervalSince1970
+            shell.checkAgentWakes(now: now)
+            XCTAssertEqual(harness.restoredAgentLaunches, [], "the week's usage isn't read yet")
+            shell.usageMonitor = Self.monitor(harness)
+            shell.resumingTasks.insert(task.id)
+            shell.checkAgentWakes(now: now)
+            XCTAssertEqual(harness.restoredAgentLaunches, [], "its task switches CLI")
+            shell.resumingTasks.remove(task.id)
+            for gone: ReferenceWritableKeyPath<WorkspaceState, Bool> in [\.isClosing, \.isInactive] {
+                task[keyPath: gone] = true
+                shell.checkAgentWakes(now: now)
+                XCTAssertEqual(harness.restoredAgentLaunches, [], "its task closes, or is archived")
+                task[keyPath: gone] = false
+            }
+            shell.checkAgentWakes(now: now)
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 1)
+            XCTAssertTrue(harness.restoredAgentLaunches.first?.contains("--resume 's1'") == true, harness.restoredAgentLaunches.joined())
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.agentUUID), [try XCTUnwrap(column.agentUUID)])
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.forSessionID), ["s1"], "for the conversation it resumed")
+            XCTAssertEqual(task.wokeAt, [now])
+            shell.checkAgentWakes(now: now)
+            XCTAssertEqual(shell.pendingLeadNotices.count, 1, "once")
+        }
+    }
+
+    /// Past its space's week budget, the cut turn waits as a wake does: its
+    /// row says so, and its budget's Continue lets it go.
+    func testTheWeekBudgetHoldsATurnTheQuitCut() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            let now = Date().timeIntervalSince1970
+            let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
+            monitor.report = UsageReport(sessions: [UsageSession(
+                key: UsageSessionKey(.claude, "spent"),
+                attribution: UsageAttribution(spaceID: WorkspaceProfile.defaultID, taskID: task.id),
+                events: [UsageEvent(timestamp: now - 60, model: "claude-opus-5-5", counts: TokenCounts(input: 30_000_000))]
+            )], now: now)
+            shell.usageMonitor = monitor
+            shell.taskBudgets = [WorkspaceProfile.defaultID: SpaceDefaults.defaultTaskBudget]
+            shell.checkAgentWakes(now: now)
+            XCTAssertTrue(column.isAwaitingResume, "held")
+            let held = try row(of: task, in: shell)
+            XCTAssertEqual(held.rowSummary.status.text, "Needs you · over budget")
+            XCTAssertEqual(held.rowSummary.mark, .needsYou)
+            XCTAssertTrue(held.cardActions.contains { if case .budget(let offer) = $0 { offer.choices.contains(.keepGoing) } else { false } })
+
+            shell.takeBudgetChoice(.keepGoing, workspaceID: task.id)
+            shell.checkAgentWakes(now: now)
+            XCTAssertFalse(column.isAwaitingResume)
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
+            XCTAssertEqual(task.wokeAt, [now])
+        }
+    }
+
+    /// Past the day's wakes too: its row says so, and Continue under it
+    /// lets the cut turn go, uncounted.
+    func testTheDaysWakesHoldATurnTheQuitCut() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            let now = Date().timeIntervalSince1970
+            shell.usageMonitor = Self.monitor(harness)
+            // The row reads the clock, maybe past a midnight by then: a day's on each side.
+            let woke = [now, now + 60].flatMap { Array(repeating: $0, count: AgentWake.dailyCap) }
+            task.wokeAt = woke
+            shell.checkAgentWakes(now: now)
+            XCTAssertTrue(column.isAwaitingResume, "held")
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            let held = try row(of: task, in: shell)
+            XCTAssertEqual(held.rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today")
+            XCTAssertEqual(held.rowSummary.mark, .needsYou)
+            XCTAssertTrue(held.cardActions.contains(.wake(.pastDailyCap)))
+            // Its menu lets it go; Cancel Wake is for a wake it noted.
+            @MainActor func menu() throws -> [String] {
+                shell.sidebar.workspaceActionMenu(workspaceIndex: try row(of: task, in: shell).index, columnIndex: nil).items.map(\.title)
+            }
+            XCTAssertTrue(try menu().contains(NiruxShellView.wakeNowTitle))
+            XCTAssertFalse(try menu().contains(NiruxShellView.cancelWakeTitle))
+            task.wake = AgentWake(at: now + 3_600, reason: "renewal")
+            XCTAssertTrue(try menu().contains(NiruxShellView.cancelWakeTitle))
+            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · \(AgentWake.dailyCap) wakes today", "before its next wake")
+            task.wake = nil
+
+            let button = SidebarHitRegion.wakeOffer(workspaceIndex: held.index, workspaceID: task.id)
+            harness.waitUntil("Continue, armed, pressed") { shell.sidebar.pressApprovalButton(button) }
+            harness.waitUntil("its conversation resumed") { !column.isAwaitingResume }
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
+            XCTAssertEqual(task.wokeAt, woke, "the user's own isn't counted")
+        }
+    }
+
+    /// Its conversation open in another terminal, nothing goes, the user's
+    /// press neither: Resume would open another.
+    func testATurnTheQuitCutWaitsWhileAnotherTerminalRunsItsConversation() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            _ = try keptAgent(harness, in: task, session: "s1")
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970)
+            shell.wakeNow(task)
+            XCTAssertTrue(column.isAwaitingResume)
+            XCTAssertEqual(harness.restoredAgentLaunches, [])
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }
     }
 
@@ -857,11 +1005,16 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// A kept task whose Claude waits to be resumed in conversation
     /// `session`, as after a relaunch.
-    private func pausedAgent(_ harness: UIFlowHarness, session: String) throws -> (WorkspaceState, ColumnState) {
+    private func pausedAgent(
+        _ harness: UIFlowHarness, session: String, cut: Bool = false, asked: String? = nil
+    ) throws -> (WorkspaceState, ColumnState) {
         let task = try keptTask(harness)
         let agentUUID = UUID().uuidString
         task.addColumn(
-            deferredAgent: DeferredAgentLaunch(launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: .idle),
+            deferredAgent: DeferredAgentLaunch(
+                launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: cut ? .working : .idle, asked: asked,
+                goesOn: cut
+            ),
             agentUUID: agentUUID, cwd: task.cwd
         )
         let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })

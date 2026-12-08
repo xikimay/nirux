@@ -31,7 +31,7 @@ extension BoardStages.TaskReading {
         flakyReason = info.ciFlakyReason
         cleanUp = info.mergedCleanup.map { $0 == .available ? .offered : .running }
         shipping = info.shipping
-        resume = Self.resume(of: info.columns)
+        resume = Self.resume(of: info)
         // The pull request detection found merged is one at the HEAD it merged at.
         mergedPullRequest = info.prInfo.flatMap { $0.state == .merged ? $0.number : nil }
         mergedPullRequestRepository = info.prInfo.flatMap { $0.state == .merged ? GitHubRepository(pullRequestURL: $0.url) : nil }
@@ -82,8 +82,10 @@ extension BoardStages.TaskReading {
     /// The sidebar's Resume: an agent stopped on an error first (held back
     /// with why while it can't go out), else a `claude` that exited
     /// mid-turn, as the table offered it, else an agent restored at launch
-    /// that hasn't resumed ("Paused · Resume").
-    private static func resume(of columns: [ColumnInfo]) -> BoardStages.Resume? {
+    /// that hasn't resumed ("Paused · Resume"), but a kept one: Nirux
+    /// resumes it when it is needed.
+    private static func resume(of info: WorkspaceInfo) -> BoardStages.Resume? {
+        let columns = info.columns
         for column in columns {
             if case .stoppedOnError(_, _, let failedAt, let resume)? = column.stuck, let id = column.id {
                 return BoardStages.Resume(kind: .afterError, column: id, failedAt: failedAt, blocked: resume.status)
@@ -94,6 +96,7 @@ extension BoardStages.TaskReading {
                 return BoardStages.Resume(kind: .afterExit, column: id)
             }
         }
+        guard !info.isResident else { return nil }
         return columns.lazy.compactMap(\.deferredAgent).first.map { BoardStages.Resume(kind: .afterRelaunch, column: $0.columnID) }
     }
 }

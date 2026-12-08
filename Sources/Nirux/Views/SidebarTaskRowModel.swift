@@ -226,8 +226,8 @@ extension WorkspaceInfo {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
-        // too. A kept agent asleep until a wake still ahead sleeps on.
-        if wake?.state != .next, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
+        // too. A kept agent rests as it did: Nirux resumes it when it is needed.
+        if !isResident, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
             return SidebarRowSummary(
                 mark: .idle,
                 status: SidebarStatusLine(
@@ -236,6 +236,12 @@ extension WorkspaceInfo {
                 ),
                 trailing: age
             )
+        }
+        // What a kept agent had asked before the relaunch still waits: opening it resumes its conversation.
+        if let resting = columns.first(where: { $0.deferredAgent?.asked != nil }), let asked = resting.deferredAgent?.asked {
+            var summary = row(.needsYou, "Needs you · \(asked)", .needsYou)
+            summary.focusColumn = resting.index
+            return summary
         }
         // A step for the user stops the agent, until its pull request merged or closed.
         if let current = currentPlanStep, current.isForUser, prInfo.map({ $0.state == .open }) ?? true {

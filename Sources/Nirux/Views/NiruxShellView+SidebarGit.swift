@@ -260,7 +260,14 @@ extension NiruxShellView {
         info.leadsAgents = workspace.isLead
             && workspaces.contains { $0.isResident && !$0.isInactive && $0.profileID == workspace.profileID }
         let now = Date().timeIntervalSince1970
-        info.wake = workspace.wake.map { wake in
+        // A turn the quit cut, held as a wake is, says so before its next wake.
+        let heldGoOn = cutColumn(of: workspace).flatMap { _ in wakeHold(of: workspace, now: now) }.map { hold in
+            SidebarWake(
+                state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""),
+                isCutTurn: workspace.wake == nil
+            )
+        }
+        info.wake = heldGoOn ?? workspace.wake.map { wake in
             let hold = wakeHold(of: workspace, now: now)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
             let atShell = wakeColumn(workspace, wake: wake, snapshot: snapshot).flatMap { column in

@@ -55,9 +55,11 @@ extension NiruxShellView {
 
     /// Each kept agent's wake that is due, written: once a minute, after a
     /// turn ends. Nothing is read while none is due, and none goes by
-    /// itself before the first usage report tells the week budget.
+    /// itself before the first usage report tells the week budget; nor does
+    /// a turn the quit cut (`goOn`).
     func checkAgentWakes(now: TimeInterval = Date().timeIntervalSince1970, snapshot: () -> ProcessSnapshot = { ProcessSnapshot() }) {
         let budgetKnown = usageMonitor?.report != nil
+        if budgetKnown { for task in workspaces { goOn(task, now: now) } }
         let due = workspaces.filter { task in
             task.isResident && task.wake.map { $0.isDue(now: now) && ($0.byUser || budgetKnown) } == true
         }
@@ -91,6 +93,30 @@ extension NiruxShellView {
             break
         }
         return step
+    }
+
+    /// Its cut turn goes on as a wake goes: its conversation resumed, told
+    /// once (`RelaunchResume.continueText`), counted in its day; held as a
+    /// wake is, until the user's press (`byUser`). False when nothing went:
+    /// held, or another terminal runs its conversation.
+    @discardableResult
+    func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
+        guard let column = cutColumn(of: task), let agentUUID = column.agentUUID, let launch = column.deferredAgent?.launch,
+              byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id)
+        else { return false }
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        guard launch.openingElsewhere(liveSessions) == launch, resumeDeferredAgent(column, in: task, liveSessions: liveSessions) else { return false }
+        var notice = LeadNotice(
+            workspaceID: task.id, agentUUID: agentUUID, text: "\(MissionPromptText.prefix) \(RelaunchResume.continueText)", queuedAt: now
+        )
+        notice.forSessionID = launch.sessionID
+        task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
+            .counted(in: task.wokeAt, at: now, timeZone: .current)
+        pendingLeadNotices.append(notice)
+        typeLeadNotices()
+        saveState()
+        updateSidebar()
+        return true
     }
 
     /// Why `task`'s wake would wait for the user at `now`.
@@ -129,7 +155,8 @@ extension NiruxShellView {
         let latest = usageMonitor?.report?.latestSessions[task.id]
         let spaceAllows = { SpaceDefaultsStore.defaults(forSpace: task.profileID).leadStartsFreshWhenCold }
         if let paused = column.deferredAgent?.launch {
-            guard paused.agent == .claude else { return nil }
+            // What it had asked the user stays on its row: the wake waits for them to open it.
+            guard paused.agent == .claude, column.deferredAgent?.asked == nil else { return nil }
             let cold = isWorker && ColdLead.startsFresh(
                 latest: latest, sessionID: paused.sessionID, runningSince: 0, now: now, spaceAllows: spaceAllows(), holdings: LeadHoldings()
             )
@@ -264,8 +291,10 @@ extension NiruxShellView {
         ]
     }
 
-    /// Its wake goes as soon as its prompt is free, whatever its time.
+    /// Its wake goes as soon as its prompt is free, whatever its time; a
+    /// turn the quit cut goes first, whatever holds it.
     func wakeNow(_ task: WorkspaceState) {
+        if goOn(task, byUser: true, now: Date().timeIntervalSince1970) { return }
         guard task.wake != nil else { return }
         task.wake?.byUser = true
         saveState()
