@@ -300,6 +300,9 @@ final class DailyPassTests: XCTestCase {
         XCTAssertFalse(DailyPass.digest(facts, timeZone: utc).text.contains("agents’ way"))
         facts.environmentFlags.append(flag("GH", "still signed out", at: now - 2 * hour))
         XCTAssertFalse(facts.hasNews, "what stays broken isn't news twice")
+        var back = facts
+        back.environmentFlags = [flag("gh", "gh is signed out", at: now - 10 * 24 * hour), flag("GH", "signed out again", at: now - 2 * hour)]
+        XCTAssertTrue(back.hasNews, "back after more than a week")
         facts.environmentFlags.append(flag("setup script", "npm ci fails with no network", at: now - hour, evidence: "scripts/setup.sh", task: "w1"))
         XCTAssertTrue(facts.hasNews)
         facts.tasks = [DailyPass.TaskActivity(id: "w1", title: "Login")]

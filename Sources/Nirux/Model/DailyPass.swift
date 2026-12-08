@@ -469,9 +469,11 @@ enum DailyPass {
         }
 
         /// The window holds an environment flag about something not flagged
-        /// before it: what stays broken isn't news twice.
+        /// in the week before it: what stays broken isn't news twice, what
+        /// comes back later is.
         private var flagsSomethingNew: Bool {
-            let before = Set(environmentFlags.filter { $0.time < window.start }.map { ProjectMemory.folded($0.about) })
+            let week = (window.start - 7 * 86_400)..<window.start
+            let before = Set(environmentFlags.filter { week.contains($0.time) }.map { ProjectMemory.folded($0.about) })
             return environmentFlags.contains { window.contains($0.time) && !before.contains(ProjectMemory.folded($0.about)) }
         }
 
@@ -773,9 +775,11 @@ enum DailyPass {
             let task = facts.tasks.first { $0.id == flag.task }.map { "“\(quote($0.title))” " } ?? ""
             return "- \(task)flagged “\(quote(flag.about)): \(quote(flag.text))" + (flag.evidence.map { " · \(quote($0))" } ?? "") + "”"
         }
-        let earlier = flags.reversed().filter { $0.time < facts.window.start }.map { "“\(quote($0.about))”" }
-            .reduce(into: [String]()) { kept, about in if !kept.contains(about) { kept.append(about) } }
-            .prefix(limit.sightings)
+        let earlier = flags.reversed().filter { $0.time < facts.window.start }.map(\.about)
+            .reduce(into: [String]()) { kept, about in
+                if !kept.contains(where: { ProjectMemory.folded($0) == ProjectMemory.folded(about) }) { kept.append(about) }
+            }
+            .prefix(limit.sightings).map { "“\(quote($0))”" }
         let before = earlier.isEmpty ? [] : ["- flagged before this window: " + earlier.joined(separator: "; ")]
         return Part(
             text: section("What got in agents’ way", [what] + lines + before, total: 1 + shown.count + before.count),
