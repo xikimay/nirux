@@ -732,7 +732,7 @@ extension NiruxApp {
     }
 
     /// Installs or takes back Nirux's Claude Code status line, and shows or
-    /// hides the indicator (see applyUsageLimits).
+    /// hides the readout's rings (see applyUsageLimits).
     @objc func settingsUsageLimitsChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
         guard saveSetting(revert: Self.toggledBack(sender), { $0.showClaudeUsageLimits = enabled }) else { return }

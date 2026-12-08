@@ -10,7 +10,7 @@ final class CommandBarToolbarTests: XCTestCase {
     /// it.
     private func window(
         width: CGFloat = 1100, level: InterfaceTransparency = .opaque, indicators: Bool = false
-    ) -> (NSWindow, CommandBarToolbar, cup: KeepAwakeIndicator?) {
+    ) -> (NSWindow, CommandBarToolbar, readout: TitleBarReadout?) {
         let window = NiruxApp.makeMainWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: 400))
         window.isReleasedWhenClosed = false
         let bar = CommandBarView(level: level)
@@ -22,21 +22,19 @@ final class CommandBarToolbarTests: XCTestCase {
             taskIcon: StateIcon(.working), taskDetail: "Working 12m", waitingCount: 2
         ))
         toolbar.install(in: window)
-        var cup: KeepAwakeIndicator?
+        var readout: TitleBarReadout?
         if indicators {
-            let usage = ClaudeUsageIndicator()
+            let usage = TitleBarReadout()
             window.addTitlebarAccessoryViewController(usage)
             let now = Date().timeIntervalSince1970
             usage.update(limits: ClaudeUsageLimits(fiveHour: .init(usedPercentage: 42, resetsAt: now + 3600, reportedAt: now)), now: now)
             usage.update(codex: .init(secondary: .init(usedPercent: 4, minutes: 10080, resetsAt: now + 86400), reportedAt: now), now: now)
             usage.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "weekly", fraction: 0.8, resetsAt: nil)], reportedAt: now), now: now)
-            let indicator = KeepAwakeIndicator()
-            window.addTitlebarAccessoryViewController(indicator)
-            indicator.update(isActive: true, workingAgentCount: 1)
-            cup = indicator
+            usage.update(keepAwake: KeepAwakeController.notice(workingAgentCount: 1))
+            readout = usage
         }
         window.contentView?.superview?.layoutSubtreeIfNeeded()
-        return (window, toolbar, cup)
+        return (window, toolbar, readout)
     }
 
     /// An empty unified toolbar with the bar as its centred item (the Lead
@@ -97,47 +95,112 @@ final class CommandBarToolbarTests: XCTestCase {
         }
     }
 
-    /// At the minimum width, the cup coming after the bar was laid out makes
-    /// the bar give it room, and its going gives the room back.
+    /// At the minimum width, the cup coming into the readout after the bar
+    /// was laid out makes the bar give it room, and its going gives the
+    /// room back.
     func testTheBarMakesRoomWhenTheCupComes() throws {
-        let (window, toolbar, cup) = window(width: 600, indicators: true)
+        let (window, toolbar, shown) = window(width: 600, indicators: true)
         defer { window.close() }
-        let indicator = try XCTUnwrap(cup)
+        let readout = try XCTUnwrap(shown)
         let frameView = try XCTUnwrap(window.contentView?.superview)
-        indicator.update(isActive: false, workingAgentCount: 0)
+        readout.update(keepAwake: nil)
         frameView.layoutSubtreeIfNeeded()
         let wide = toolbar.bar.frame.width
-        indicator.update(isActive: true, workingAgentCount: 2)
+        let withoutCup = readout.view.frame.width
+        readout.update(keepAwake: KeepAwakeController.notice(workingAgentCount: 2))
         frameView.layoutSubtreeIfNeeded()
         let bar = toolbar.bar.convert(toolbar.bar.bounds, to: nil)
-        let cupFrame = indicator.view.convert(indicator.view.bounds, to: nil)
-        XCTAssertGreaterThan(cupFrame.width, 0)
-        XCTAssertLessThanOrEqual(bar.maxX, cupFrame.minX, "the cup came: the bar made room")
+        let readoutFrame = readout.view.convert(readout.view.bounds, to: nil)
+        XCTAssertGreaterThan(readoutFrame.width, withoutCup)
+        XCTAssertLessThanOrEqual(bar.maxX, readoutFrame.minX, "the cup came: the bar made room")
         XCTAssertTrue(toolbar.toolbar.visibleItems?.contains { $0.itemIdentifier == CommandBarToolbar.barItemID } == true)
-        indicator.update(isActive: false, workingAgentCount: 0)
+        readout.update(keepAwake: nil)
         frameView.layoutSubtreeIfNeeded()
         XCTAssertEqual(toolbar.bar.frame.width, wide, accuracy: 0.5, "it went: the room came back")
     }
 
-    /// The usage limits keep the window's edge, the cup on their left, and
-    /// the bar stays in the window at every width down to the minimum, left
-    /// of them: never sent to the toolbar's » menu.
-    func testTheBarStaysInNarrowWindowsLeftOfTheIndicators() throws {
-        for width: CGFloat in [1100, 760, 600] {
-            let (window, toolbar, cup) = window(width: width, indicators: true)
+    /// The readout keeps the window's edge and says as much as the window
+    /// leaves room for: names in a wide one, rings alone at the minimum
+    /// width. The bar stays in the window at every width, left of it:
+    /// never sent to the toolbar's » menu.
+    func testTheBarStaysInNarrowWindowsLeftOfTheReadout() throws {
+        for (width, density): (CGFloat, ReadoutContent.Density) in [(1100, .names), (760, .names), (600, .troubles)] {
+            let (window, toolbar, shown) = window(width: width, indicators: true)
             defer { window.close() }
-            let cupView = try XCTUnwrap(cup?.view)
-            let limits = try XCTUnwrap(window.titlebarAccessoryViewControllers.first { $0 is ClaudeUsageIndicator }?.view)
-            XCTAssertTrue(toolbar.bar.window === window, "in the window at \(width) pt")
-            XCTAssertTrue(toolbar.toolbar.visibleItems?.contains { $0.itemIdentifier == CommandBarToolbar.barItemID } == true,
-                          "not in the » menu at \(width) pt")
-            let bar = toolbar.bar.convert(toolbar.bar.bounds, to: nil)
-            let cupFrame = cupView.convert(cupView.bounds, to: nil)
-            let limitsFrame = limits.convert(limits.bounds, to: nil)
-            XCTAssertGreaterThanOrEqual(bar.width, CommandBarToolbar.minimumBarWidth, "at \(width) pt")
-            XCTAssertLessThanOrEqual(bar.maxX, cupFrame.minX, "left of the cup at \(width) pt")
-            XCTAssertEqual(cupFrame.maxX, limitsFrame.minX, accuracy: 0.5)
-            XCTAssertGreaterThan(limitsFrame.maxX, width - 40, "the limits at the window's edge")
+            let readout = try XCTUnwrap(shown)
+            XCTAssertEqual(readout.capsule.content.density, density, "at \(width) pt")
+            try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
         }
+    }
+
+    /// At the minimum width troubles say less, down to the rings alone when
+    /// every agent is in trouble, and the bar keeps its minimum; the words
+    /// come back as the window grows.
+    func testTheReadoutGivesWayInANarrowWindow() throws {
+        let (window, toolbar, shown) = window(width: 600, indicators: true)
+        defer { window.close() }
+        let readout = try XCTUnwrap(shown)
+        let frameView = try XCTUnwrap(window.contentView?.superview)
+        let now = Date().timeIntervalSince1970
+        readout.update(limits: ClaudeUsageLimits(fiveHour: .init(usedPercentage: 100, resetsAt: now + 3600, reportedAt: now)), now: now)
+        frameView.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(readout.capsule.content.density, .names)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.ring.tone), [.out, .calm, .calm])
+        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
+
+        readout.update(codex: .init(secondary: .init(usedPercent: 100, minutes: 10080, resetsAt: now + 86400), reportedAt: now), now: now)
+        readout.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "weekly", fraction: 0, resetsAt: now + 86400)], reportedAt: now), now: now)
+        frameView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(readout.capsule.content.density, .rings)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.ring.tone), [.out, .out, .out])
+        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
+
+        window.setFrame(NSRect(x: 100, y: 100, width: 1100, height: 400), display: false)
+        frameView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(readout.capsule.content.density, .names)
+        XCTAssertEqual(readout.capsule.content.agents.map(\.name), ["Claude", "Codex", "agy"])
+        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
+    }
+
+    /// The Lead island keeps its place beside the bar: the readout gives it
+    /// the room its names took, and takes it back once the island goes.
+    func testTheReadoutGivesWayToTheLeadIsland() throws {
+        let (window, toolbar, shown) = window(width: 900, indicators: true)
+        defer { window.close() }
+        let readout = try XCTUnwrap(shown)
+        let frameView = try XCTUnwrap(window.contentView?.superview)
+        XCTAssertEqual(readout.capsule.content.density, .names)
+        // Toolbars of one identifier share their items: none is left for the next window.
+        defer { toolbar.showIsland(nil) }
+        let lead = LeadIslandView.Content(now: "Ship the rounding fix", toDos: 2, proposed: 1)
+        toolbar.showIsland(lead)
+        readout.fit()
+        frameView.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(readout.capsule.content.density, .names)
+        XCTAssertTrue(toolbar.showIsland(lead), "the island is in view")
+        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
+        XCTAssertLessThanOrEqual(
+            toolbar.island.convert(toolbar.island.bounds, to: nil).maxX, toolbar.bar.convert(toolbar.bar.bounds, to: nil).minX
+        )
+
+        toolbar.showIsland(nil)
+        readout.fit()
+        frameView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(readout.capsule.content.density, .names)
+        try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
+    }
+
+    private func assertTheBarKeepsItsRoom(
+        _ toolbar: CommandBarToolbar, beside readout: TitleBarReadout, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let width = window.frame.width
+        XCTAssertTrue(toolbar.bar.window === window, "in the window at \(width) pt", file: file, line: line)
+        XCTAssertTrue(toolbar.toolbar.visibleItems?.contains { $0.itemIdentifier == CommandBarToolbar.barItemID } == true,
+                      "not in the » menu at \(width) pt", file: file, line: line)
+        let bar = toolbar.bar.convert(toolbar.bar.bounds, to: nil)
+        let readoutFrame = readout.view.convert(readout.view.bounds, to: nil)
+        XCTAssertGreaterThanOrEqual(bar.width, CommandBarToolbar.minimumBarWidth, "at \(width) pt", file: file, line: line)
+        XCTAssertLessThanOrEqual(bar.maxX, readoutFrame.minX, "left of the readout at \(width) pt", file: file, line: line)
+        XCTAssertGreaterThan(readoutFrame.maxX, width - 40, "the readout at the window's edge", file: file, line: line)
     }
 }

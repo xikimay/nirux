@@ -42,6 +42,8 @@ struct QuotaBalance: Equatable {
             let detail: String
             if remaining == nil {
                 detail = "Check /usage in agy."
+            } else if let resetsAt = bucket.resetsAt, remaining == 0 {
+                detail = "Exhausted · \(ClaudeUsageLimits.resetText(resetsAt, now: now, calendar: calendar))".asWarning
             } else if let resetsAt = bucket.resetsAt {
                 let reset = ClaudeUsageLimits.resetText(resetsAt, now: now, calendar: calendar)
                 detail = reset.prefix(1).uppercased() + reset.dropFirst()
@@ -51,15 +53,5 @@ struct QuotaBalance: Equatable {
             return Self(provider: .agy, name: "\(bucket.group) · \(window)", window: short, remaining: remaining,
                         detail: detail + age, tone: remaining == 0 ? .runsOut : .normal, stale: stale)
         }
-    }
-
-    static func unavailable(_ provider: CodingAgent) -> Self {
-        Self(provider: provider, name: provider.productName, window: "", remaining: nil,
-             detail: provider == .agy ? "Check /usage in agy for model-group limits." : "No current plan reading.",
-             tone: .normal, stale: false)
-    }
-
-    static func lowest(_ balances: [Self]) -> Self? {
-        balances.min { ($0.remaining ?? .infinity) < ($1.remaining ?? .infinity) }
     }
 }

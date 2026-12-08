@@ -14,9 +14,9 @@ extension NSTitlebarAccessoryViewController {
 /// (docs/design/glass-interface.md, step 3.1): empty and unified, with the
 /// command bar as its centred item. AppKit sets it level with the window's
 /// buttons, moves the window from the empty strip on either side, zooms on a
-/// double-click there, and keeps the toolbar in full screen. The usage
-/// limits and the keep-awake cup stay trailing title bar accessories, at its
-/// right end.
+/// double-click there, and keeps the toolbar in full screen. The readout
+/// (`TitleBarReadout`: the keep-awake cup and the plan limits' rings) stays
+/// a trailing title bar accessory, at its right end.
 @MainActor
 final class CommandBarToolbar: NSObject, NSToolbarDelegate {
     static let barItemID = NSToolbarItem.Identifier("nirux.commandBar")

@@ -202,8 +202,9 @@ error or exited, which ⌘J also visits, nor the column on screen, which it
 never goes to. The task's detail is its row's status as the row says it
 ("Working 12m", the turn's time only while it works). In full screen AppKit
 moves the toolbar into a window of its own, which ⌘P's placement accepts. On macOS 26 the bar's toolbar item asks for no glass of the
-system's (not bordered, the plain style): the bar draws its own. The usage
-limits and the cup stay at the toolbar's right end. The title bar's New,
+system's (not bordered, the plain style): the bar draws its own. The readout
+(the keep-awake cup and the plan limits' rings, docs/agent-status.md) stays
+at the toolbar's right end, in a capsule as tall as the bar. The title bar's New,
 Board and Search buttons went: New is in the sidebar and ⌘N, the Board is an
 icon at the bottom of the rail (3.2).
 

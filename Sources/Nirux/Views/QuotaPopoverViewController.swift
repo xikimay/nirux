@@ -1,7 +1,11 @@
 import AppKit
 
+/// The readout's panel: whether the user can keep working, what spends
+/// Claude's session, then each agent with the limit that stops it first; a
+/// press on an agent shows its other limits, a full one shows without.
 final class QuotaPopoverViewController: NSViewController {
     static let width: CGFloat = 320
+    private static var rowWidth: CGFloat { width - 2 * Theme.Space.lg }
 
     var onShowUsage: (() -> Void)?
     /// A burning task's action, by its task ID.
@@ -10,15 +14,36 @@ final class QuotaPopoverViewController: NSViewController {
         override var isFlipped: Bool { true }
     }
 
+    /// What the panel says. The same words keep the same views, so
+    /// VoiceOver's place and a click in progress survive an update.
+    private struct Panel: Equatable {
+        struct Agent: Equatable {
+            var standing: PlanStanding
+            /// "62% left", "stops ≈ 16:40", "No reading yet".
+            var value: String
+        }
+
+        var verdict: PlanVerdict
+        var agents: [Agent]
+        var burn: [QuotaBurnRow]
+        var keepAwake: String?
+        var footer: String
+        /// The agents whose other limits show.
+        var expanded: Set<CodingAgent>
+    }
+
     private let stack = NSStackView()
     private let scroll = NSScrollView()
     private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
-    /// What the rows last said: the same words keep the same views, so
-    /// VoiceOver's place and a click in progress survive an update.
-    private var shown: [QuotaBalance] = []
-    private var shownFooter = ""
-    private var shownBurn: [QuotaBurnRow] = []
+    private var shown: Panel?
     private var burnActions: [(String, QuotaBurnRow.Action)] = []
+    /// What a press on an agent's row changes, by the agent's place.
+    private struct Disclosure {
+        let block: NSStackView
+        let chevron: NSImageView
+        let button: NiruxButton
+    }
+    private var disclosures: [Int: Disclosure] = [:]
 
     override func loadView() {
         stack.orientation = .vertical
@@ -62,32 +87,166 @@ final class QuotaPopoverViewController: NSViewController {
         limits.sorted { ($0.agent == .claude ? 0 : 1, $0.length) < ($1.agent == .claude ? 0 : 1, $1.length) }
     }
 
-    func update(balances: [QuotaBalance], burn: [QuotaBurnRow] = [], readAt: TimeInterval?, now: TimeInterval, calendar: Calendar) {
+    func update(
+        standings: [PlanStanding], burn: [QuotaBurnRow] = [], keepAwake: String? = nil,
+        readAt: TimeInterval?, now: TimeInterval, calendar: Calendar
+    ) {
         loadViewIfNeeded()
-        let footerText = readAt.map { "Last reading at \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet"
-        guard balances != shown || footerText != shownFooter || burn != shownBurn else { return }
-        shown = balances
-        shownFooter = footerText
-        shownBurn = burn
+        show(Panel(
+            verdict: PlanVerdict(standings, now: now, calendar: calendar),
+            agents: standings.map { standing in
+                let value = standing.phrase(short: false, now: now, calendar: calendar) ?? standing.leading?.value ?? "No reading yet"
+                return Panel.Agent(standing: standing, value: value)
+            },
+            burn: burn, keepAwake: keepAwake,
+            footer: readAt.map { "Last reading at \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet",
+            expanded: (shown?.expanded ?? []).intersection(standings.filter { $0.balances.count > 1 }.map(\.agent))
+        ))
+    }
+
+    private func show(_ panel: Panel) {
+        guard panel != shown else { return }
+        shown = panel
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         burnActions = []
-        let agy = balances.filter { $0.provider == .agy }
-        let minimum = QuotaBalance.lowest(agy)
-        for balance in balances {
-            if balance.provider == .agy, balance == agy.first, !balance.window.isEmpty {
-                stack.addArrangedSubview(label("Antigravity", font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary))
-            }
-            let isMinimum = balance.provider == .agy && balance == minimum && balance.remaining != nil
-            stack.addArrangedSubview(Self.limitRow(balance, width: Self.width - 2 * Theme.Space.lg, minimum: isMinimum))
+        disclosures = [:]
+        stack.addArrangedSubview(verdictView(panel.verdict))
+        if !panel.burn.isEmpty {
+            stack.addArrangedSubview(sectionLabel(panel.verdict.agent == .claude ? "What to do" : "What spends Claude’s session · last 30 min"))
+            for row in panel.burn { stack.addArrangedSubview(burnRow(row)) }
         }
-        if !burn.isEmpty {
-            let heading = label("What spends your session · last 30 min", font: Theme.Font.captionEmphasized, color: Theme.Color.textSecondary)
-            stack.addArrangedSubview(heading)
-            for row in burn { stack.addArrangedSubview(burnRow(row)) }
+        if !panel.agents.isEmpty { stack.addArrangedSubview(sectionLabel("Plan limits")) }
+        for (index, agent) in panel.agents.enumerated() {
+            stack.addArrangedSubview(agentBlock(agent, index: index, isOpen: panel.expanded.contains(agent.standing.agent)))
         }
-        stack.addArrangedSubview(footer(footerText))
+        if let keepAwake = panel.keepAwake { stack.addArrangedSubview(keepAwakeRow(keepAwake)) }
+        stack.addArrangedSubview(footer(panel.footer))
+        fitHeight()
+    }
+
+    private func fitHeight() {
         height.constant = min(ceil(stack.fittingSize.height), 600)
         preferredContentSize = NSSize(width: Self.width, height: height.constant)
+    }
+
+    /// An agent's row, then its other limits while it is open.
+    private func agentBlock(_ agent: Panel.Agent, index: Int, isOpen: Bool) -> NSView {
+        let block = NSStackView()
+        block.orientation = .vertical
+        block.alignment = .leading
+        block.spacing = stack.spacing
+        block.addArrangedSubview(agentRow(agent, index: index, in: block))
+        setOpen(isOpen, agent, at: index, in: block)
+        return block
+    }
+
+    /// In place: the button VoiceOver or a click stands on stays. A full
+    /// limit shows open or not: a closed model group of Antigravity's, say.
+    private func setOpen(_ isOpen: Bool, _ agent: Panel.Agent, at index: Int, in block: NSStackView) {
+        block.arrangedSubviews.dropFirst().forEach { $0.removeFromSuperview() }
+        for balance in agent.standing.balances.dropFirst() where isOpen || balance.remaining == 0 {
+            block.addArrangedSubview(otherLimitRow(balance))
+        }
+        guard let disclosure = disclosures[index] else { return }
+        disclosure.chevron.image = NSImage(systemSymbolName: isOpen ? Theme.Symbol.fold : Theme.Symbol.unfold, accessibilityDescription: nil)
+        disclosure.button.setAccessibilityLabel("\(agent.standing.line) \(isOpen ? "Hide" : "Show") its other limits")
+    }
+
+    private func verdictView(_ verdict: PlanVerdict) -> NSView {
+        let title = wrapping(verdict.title, font: Theme.Font.title, color: verdict.isWarning ? Theme.Color.error : Theme.Color.textPrimary)
+        let lines = [verdict.detail, verdict.advice].compactMap { $0 }.map {
+            wrapping($0, font: Theme.Font.caption, color: Theme.Color.textSecondary)
+        }
+        let view = NSStackView(views: [title] + lines)
+        view.orientation = .vertical
+        view.alignment = .leading
+        view.spacing = Theme.Space.xs
+        return view
+    }
+
+    /// An agent's ring, name and leading limit, or where its reading comes
+    /// from; with other limits that aren't full, the whole row is a button
+    /// that shows or hides them under it, in `block`.
+    private func agentRow(_ agent: Panel.Agent, index: Int, in block: NSStackView) -> NSView {
+        let standing = agent.standing
+        let ring = QuotaRingView(QuotaRing(standing))
+        ring.setContentHuggingPriority(.required, for: .horizontal)
+        let name = label(standing.name, font: Theme.Font.captionEmphasized, color: Theme.Color.textPrimary)
+        name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let value = label(
+            agent.value, font: Theme.Font.captionDigits,
+            color: standing.isInTrouble ? Theme.Color.error : standing.leading == nil ? Theme.Color.textTertiary : Theme.Color.textPrimary
+        )
+        value.alignment = .right
+        let hasHidden = standing.balances.dropFirst().contains { $0.remaining != 0 }
+        let chevron = NSImageView()
+        chevron.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: Theme.Font.label.pointSize, weight: .semibold)
+        chevron.contentTintColor = Theme.Color.textTertiary
+        let top = NSStackView(views: hasHidden ? [name, value, chevron] : [name, value])
+        top.distribution = .fill
+        let textWidth = Self.rowWidth - QuotaRingView.side - Theme.Space.sm
+        var lines: [NSView] = [top]
+        if let leading = standing.leading {
+            lines.append(wrapping(
+                [standing.limitName, leading.detail].compactMap { $0 }.joined(separator: " · "), font: Theme.Font.caption,
+                color: leading.tone == .runsOut ? Theme.Color.error : Theme.Color.textSecondary, width: textWidth
+            ))
+        } else {
+            lines.append(wrapping(standing.source, font: Theme.Font.caption, color: Theme.Color.textTertiary, width: textWidth))
+        }
+        let texts = NSStackView(views: lines)
+        texts.orientation = .vertical
+        texts.alignment = .leading
+        texts.spacing = Theme.Space.xs
+        let row = NSStackView(views: [ring, texts])
+        row.distribution = .fill
+        row.alignment = .top
+        row.spacing = Theme.Space.sm
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.widthAnchor.constraint(equalToConstant: Self.rowWidth),
+            top.widthAnchor.constraint(equalToConstant: textWidth)
+        ])
+        guard hasHidden else { return row }
+        let button = NiruxButton(title: "", kind: .quiet, target: self, action: #selector(toggleLimits(_:)))
+        button.tag = index
+        button.translatesAutoresizingMaskIntoConstraints = false
+        disclosures[index] = Disclosure(block: block, chevron: chevron, button: button)
+        row.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: -Theme.Space.sm),
+            button.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: Theme.Space.sm),
+            button.topAnchor.constraint(equalTo: row.topAnchor, constant: -Theme.Space.xs),
+            button.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: Theme.Space.xs)
+        ])
+        return row
+    }
+
+    /// One more limit of an open agent, under its texts.
+    private func otherLimitRow(_ balance: QuotaBalance) -> NSView {
+        let indent = QuotaRingView.side + Theme.Space.sm
+        let row = NSStackView(views: [Self.limitRow(balance, width: Self.rowWidth - indent)])
+        row.edgeInsets = NSEdgeInsets(top: 0, left: indent, bottom: 0, right: 0)
+        return row
+    }
+
+    private func keepAwakeRow(_ text: String) -> NSView {
+        let cup = ReadoutCapsule.makeCup()
+        cup.setContentHuggingPriority(.required, for: .horizontal)
+        let row = NSStackView(views: [
+            cup, wrapping(text, font: Theme.Font.caption, color: Theme.Color.textSecondary, width: Self.rowWidth - QuotaRingView.side - Theme.Space.sm)
+        ])
+        row.alignment = .top
+        row.spacing = Theme.Space.sm
+        return row
+    }
+
+    @objc private func toggleLimits(_ sender: NSButton) {
+        guard var panel = shown, let agent = panel.agents[safe: sender.tag], let block = disclosures[sender.tag]?.block else { return }
+        panel.expanded.formSymmetricDifference([agent.standing.agent])
+        shown = panel
+        setOpen(panel.expanded.contains(agent.standing.agent), agent, at: sender.tag, in: block)
+        fitHeight()
     }
 
     /// Its estimated points of the 5-hour window when calibrated, else its
@@ -127,9 +286,8 @@ final class QuotaPopoverViewController: NSViewController {
         onBurnAction?(workspaceID, action)
     }
 
-    static func limitRow(_ balance: QuotaBalance, width: CGFloat? = nil, minimum: Bool = false) -> NSView {
-        let row = textRow(width: width, balance.name, value: balance.value,
-                          detail: (minimum ? "Lowest · " : "") + balance.detail,
+    static func limitRow(_ balance: QuotaBalance, width: CGFloat? = nil) -> NSView {
+        let row = textRow(width: width, balance.name, value: balance.value, detail: balance.detail,
                           detailColor: balance.tone == .runsOut ? Theme.Color.error : Theme.Color.textSecondary)
         guard let remaining = balance.remaining else { return row }
         let meter = QuotaShareBar()
@@ -146,7 +304,7 @@ final class QuotaPopoverViewController: NSViewController {
     }
 
     private func textRow(_ name: String, value: String, detail: String, detailColor: NSColor) -> NSStackView {
-        Self.textRow(width: Self.width - 2 * Theme.Space.lg, name, value: value, detail: detail, detailColor: detailColor)
+        Self.textRow(width: Self.rowWidth, name, value: value, detail: detail, detailColor: detailColor)
     }
 
     private static func textRow(width: CGFloat?, _ name: String, value: String, detail: String, detailColor: NSColor) -> NSStackView {
@@ -180,8 +338,27 @@ final class QuotaPopoverViewController: NSViewController {
         usage.toolTip = "Token usage over the last days (⇧⌘U)"
         let footer = NSStackView(views: [note, usage])
         footer.translatesAutoresizingMaskIntoConstraints = false
-        footer.widthAnchor.constraint(equalToConstant: Self.width - 2 * Theme.Space.lg).isActive = true
+        footer.widthAnchor.constraint(equalToConstant: Self.rowWidth).isActive = true
         return footer
+    }
+
+    /// Uppercased and tracked, as section labels are (`Theme.Font.label`).
+    private func sectionLabel(_ text: String) -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.attributedStringValue = NSAttributedString(string: text.uppercased(), attributes: [
+            .font: Theme.Font.label, .foregroundColor: Theme.Color.textTertiary, .kern: Theme.Font.labelKern
+        ])
+        return label
+    }
+
+    private func wrapping(
+        _ text: String, font: NSFont, color: NSColor, width: CGFloat = QuotaPopoverViewController.rowWidth
+    ) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = font
+        label.textColor = color
+        label.preferredMaxLayoutWidth = width
+        return label
     }
 
     private func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {

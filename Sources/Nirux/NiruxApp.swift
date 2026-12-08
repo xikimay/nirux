@@ -62,8 +62,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     weak var settingsTriageCIFailuresCheckbox: NSButton?
     weak var settingsWarnQuotaForecastCheckbox: NSButton?
     var keepAwakeController: KeepAwakeController?
-    var keepAwakeIndicator: KeepAwakeIndicator?
-    var usageLimitsIndicator: ClaudeUsageIndicator?
+    var titleBarReadout: TitleBarReadout?
     var usageLimitsMonitor: ClaudeUsageLimitsMonitor?
     /// What Settings reports about Claude Code's status line, and how it
     /// installs Nirux's; Settings tests stub both, so they never write to
@@ -206,7 +205,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         // bar's height: even margins all round.
         window.setFrame(rect, display: false)
         setUpUsageLimits(window: window)
-        setUpKeepAwake(window: window, shell: shellView)
+        setUpKeepAwake(shell: shellView)
         setupStatusBarNotices()
         // Copies of a branch an Explain run left when Nirux quit or crashed.
         BranchReview.ExplainCopy.sweepInBackground()

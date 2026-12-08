@@ -11,6 +11,7 @@ extension NiruxShellView {
             LeadIslandView.Content(now: $0.now?.title, toDos: $0.toDos.count, proposed: $0.proposed.reduce(0) { $0 + $1.proposals.count })
         }
         let inView = commandBarToolbar?.showIsland(content) == true
+        titleBarReadout?.fit()
         sidebar.leadLinesInIsland = inView
         guard let popover = leadIslandPopover, popover.isShown, let panel = popover.contentViewController as? LeadIslandPanel else { return }
         // Opened from the island, it goes once the island is out of view; from the » menu, it hangs from the bar.

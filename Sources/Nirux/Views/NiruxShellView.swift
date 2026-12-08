@@ -180,6 +180,7 @@ final class NiruxShellView: NSView {
 
     /// Owned by NiruxApp; nil in tests, which never touch power settings.
     weak var keepAwake: KeepAwakeController?
+    weak var titleBarReadout: TitleBarReadout?
     var checksWatch = ChecksWatch()
     /// The power source the away reads ask (`refreshPullRequestsAway`); tests answer for it.
     var isOnACPower: @MainActor () -> Bool = { isOnPowerAdapter() }
