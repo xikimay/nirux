@@ -85,6 +85,8 @@ enum NewTask {
         /// Antigravity's plan mode, Codex's read-only sandbox. Grok has none:
         /// only the description asks it.
         var readOnly = false
+        /// What its agents work at (see `WorkspaceState.effort`).
+        var effort: AgentEffort?
         /// A repository no space had, picked in the sheet: once the task is
         /// made, a space is born from it, or it joins the one chosen.
         var newRepository: NewRepository?

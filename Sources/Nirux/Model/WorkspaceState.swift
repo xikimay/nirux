@@ -169,6 +169,10 @@ final class WorkspaceState {
     /// Started from "Explain this project" (`NewTask.Request.readOnly`):
     /// every agent launched here, fresh or resumed, only reads.
     var readOnly = false
+    /// What its agents work at (`start_task`'s effort, the ⌘N sheet's): every
+    /// Claude Code or Codex launched here, fresh or resumed, gets it. Nil: the
+    /// CLI's own.
+    var effort: AgentEffort?
     private(set) var gitContext: GitContext?
     private var gitContextObservationGeneration: UInt64 = 0
     private var gitContextObservation: GitContextObservation?

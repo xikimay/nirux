@@ -29,6 +29,7 @@ extension NiruxShellView {
         startedOutsideNirux: Bool = false,
         codexMode: CodexLaunchMode? = nil,
         readOnly: Bool = false,
+        effort: AgentEffort? = nil,
         isImported: Bool = false,
         startedByAgent: Bool = false,
         setupScript: URL? = nil,
@@ -74,6 +75,7 @@ extension NiruxShellView {
         workspace.purpose = purpose
         workspace.usesChrome = usesChrome
         workspace.readOnly = readOnly
+        workspace.effort = effort
         workspace.isImported = isImported
         workspace.mergeWaits = waitingStart.map { [$0] } ?? []
         wireWorkspace(workspace)

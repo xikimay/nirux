@@ -121,6 +121,7 @@ extension NiruxShellView {
                                           place: .worktree(target, branch: branch), fetchesFirst: true)
             request.title = task.title
             request.goal = task.purpose
+            request.effort = start.selection?.effort
             self.createTask(request) { [weak self] result in
                 guard let self, self.workspaces.contains(where: { $0 === task }), task.waitingStart?.id == wait.id else { return }
                 switch result {

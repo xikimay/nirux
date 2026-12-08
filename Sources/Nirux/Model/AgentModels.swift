@@ -3,8 +3,15 @@ import Foundation
 struct TaskAgentSelection: Codable, Equatable, Sendable {
     let agent: CodingAgent
     var model: String?
+    var effort: AgentEffort?
 
     var label: String { agent.productName + (model.map { " (\($0))" } ?? "") }
+
+    /// Why `agent` can't work at the effort asked for, or nil.
+    var effortRefusal: String? {
+        effort == nil || AgentEffort.agents.contains(agent)
+            ? nil : "\(agent.productName) takes no effort from Nirux: leave effort out, or choose Claude Code or Codex."
+    }
 }
 
 enum AgentModels {
@@ -32,14 +39,14 @@ enum AgentModels {
             guard claudeAliases.contains(name) || name.wholeMatch(of: /claude-[a-z0-9][a-z0-9.-]*(\[1m\])?/) != nil else {
                 throw Refusal("Unknown Claude model “\(model)”. Use \(claudeAliases.joined(separator: ", ")), or a full claude- model ID.")
             }
-            return TaskAgentSelection(agent: .claude, model: name)
+            return TaskAgentSelection(agent: .claude, model: name, effort: selection.effort)
         }
         let choices = try catalog(selection.agent, executable, environment)
         guard let match = choices.first(where: { $0.slug.caseInsensitiveCompare(model) == .orderedSame }) else {
             throw Refusal("Unknown \(selection.agent.rawValue) model “\(model)”. Choices: "
                 + choices.filter(\.listed).map(\.label).joined(separator: ", ") + ".")
         }
-        return TaskAgentSelection(agent: selection.agent, model: match.slug)
+        return TaskAgentSelection(agent: selection.agent, model: match.slug, effort: selection.effort)
     }
 
     private static func executable(for agent: CodingAgent, installed: AgentCLIAvailability) throws -> String {

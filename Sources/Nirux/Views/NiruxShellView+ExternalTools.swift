@@ -35,6 +35,7 @@ extension NiruxShellView {
         resume: AgentResumeTarget? = nil,
         mode: ClaudeLaunchMode,
         model: String? = nil,
+        effort: AgentEffort? = nil,
         sessionName: String? = nil,
         briefFile: String? = nil,
         settingsFile: String? = nil,
@@ -53,6 +54,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .claude) }
         if usesChrome { parts.append("--chrome") }
         if resume == nil, let sessionName {
             // One `--name=` argument, so a name starting with "-" can't be
@@ -103,6 +105,7 @@ extension NiruxShellView {
         workingDirectory: String? = nil,
         mode: CodexLaunchMode,
         model: String? = nil,
+        effort: AgentEffort? = nil,
         briefFile: String? = nil,
         niruxExecutable: String? = NiruxShellView.niruxExecutable,
         shell: String = PtySession.defaultShell,
@@ -120,6 +123,7 @@ extension NiruxShellView {
         }
         parts.append(contentsOf: mode.cliArgs)
         if let model { parts += ["--model", Self.shellQuotedArgument(model)] }
+        if let effort { parts += effort.arguments(for: .codex) }
         if let briefFile, let override = Self.codexDeveloperInstructionsOverride(briefFile: briefFile, shell: shell) {
             parts.append(contentsOf: ["-c", override])
         }
@@ -271,14 +275,14 @@ extension NiruxShellView {
             let file = claudeSpaceSettingsFile(for: workspace, prepared: settingsFiles)
             if let column, column === workspace.leadTerminal { column.recordLeadSafety(file: file) }
             return Self.claudeCommand(
-                executablePath: executablePath, resume: resume, mode: mode, model: model, sessionName: sessionName,
+                executablePath: executablePath, resume: resume, mode: mode, model: model, effort: workspace.effort, sessionName: sessionName,
                 briefFile: spaceBriefInjection(for: workspace)?.claudePromptFile,
                 settingsFile: file, handoverPrompt: handoverPrompt, usesChrome: workspace.usesChrome
             )
         case .codex(let resume, let mode, let model):
             return Self.codexCommand(
                 executablePath: executablePath, resume: resume, workingDirectory: resumeDirectory,
-                mode: mode ?? Self.codexLaunchMode(for: workspace), model: model,
+                mode: mode ?? Self.codexLaunchMode(for: workspace), model: model, effort: workspace.effort,
                 briefFile: codexInstructionsFile(for: workspace, launchDirectory: launchDirectory, resumes: resume != nil),
                 handoverPrompt: handoverPrompt
             )

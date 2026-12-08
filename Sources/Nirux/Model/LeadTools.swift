@@ -153,8 +153,16 @@ enum LeadTools {
         [
             "agent": ["type": "string", "enum": CodingAgent.launchable.map(\.rawValue),
                       "description": "Agent to launch. Defaults to the space's task agent."],
-            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."]
+            "model": ["type": "string", "description": "Optional --model for that agent: a grok models ID, an agy models slug, a codex debug models slug, or a Claude alias or full ID. Omit for its default. Preselected in the New sheet when approval is required."],
+            "effort": ["type": "string", "enum": AgentEffort.allCases.map(\.rawValue),
+                       "description": "How hard the agent works, for Claude Code and Codex: low for a small, well-specified change, medium or high for most work, xhigh or max only for the hardest, longest tasks. Omit for the user's own default."]
         ]
+    }
+
+    /// start_task named an agent, a model or an effort: the choice goes with a proposal or a waiting start, which
+    /// otherwise take the space's agent when they start.
+    static func choosesAgent(_ arguments: [String: Any]) -> Bool {
+        ["agent", "model", "effort"].contains { string(arguments, $0) != nil }
     }
 
     static var definitions: [[String: Any]] {
@@ -715,6 +723,9 @@ enum LeadTools {
                 return "Unknown agent “\(string(arguments, "agent") ?? "")”. Choices: \(CodingAgent.launchable.map(\.rawValue).joined(separator: ", "))."
             }
             if arguments["model"] != nil, string(arguments, "model") == nil { return "model must be a nonempty string." }
+            if arguments["effort"] != nil, string(arguments, "effort").flatMap(AgentEffort.init(rawValue:)) == nil {
+                return "effort must be one of \(AgentEffort.allCases.map(\.rawValue).joined(separator: ", "))."
+            }
             guard string(arguments, "description") != nil else { return "description must say what the task must do." }
             let options = startOptions(arguments)
             let titleLength = subtask ? maxSubtaskTitleLength : maxTaskTitleLength

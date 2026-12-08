@@ -72,7 +72,11 @@ extension NiruxShellView {
     ) {
         let agent = LeadTools.string(arguments, "agent").flatMap(CodingAgent.init(launchable:))
             ?? defaultTaskAgent(forSpace: spaceID)
-        let selection = TaskAgentSelection(agent: agent, model: LeadTools.string(arguments, "model"))
+        let selection = TaskAgentSelection(
+            agent: agent, model: LeadTools.string(arguments, "model"),
+            effort: LeadTools.string(arguments, "effort").flatMap(AgentEffort.init(rawValue:))
+        )
+        if let refusal = selection.effortRefusal { return answer(refusal, true) }
         guard arguments["agent"] != nil || selection.model != nil else { return start(selection) }
         let validate = sideEffects.validateTaskAgent
         let environment = SpaceDefaultsStore.defaults(forSpace: spaceID).effectiveEnvironment
@@ -123,7 +127,7 @@ extension NiruxShellView {
         guard leadStartsTasksWithoutAsking(spaceID: space.id) else {
             if after != nil { return answer("Waiting tasks require Starts tasks without asking in Space Settings.", true) }
             return leadProposeTask(
-                description, options: options, selection: arguments["agent"] != nil || selection.model != nil ? selection : nil,
+                description, options: options, selection: LeadTools.choosesAgent(arguments) ? selection : nil,
                 repository: repository, withoutRepository: asksNoRepository, templateName: templateName,
                 planLine: planLine, in: space, parent: parent, answer: answer
             )
@@ -143,7 +147,7 @@ extension NiruxShellView {
                 if let templateName, template == nil { return answer("No template named “\(templateName)”.", true) }
                 let pending = MergeWait.PendingStart(description: description, repositoryKey: repository.key,
                                                      repository: repository.name, template: template,
-                                                     selection: arguments["agent"] != nil || selection.model != nil ? selection : nil, options: options)
+                                                     selection: LeadTools.choosesAgent(arguments) ? selection : nil, options: options)
                 return self.queueWaitingTask(pending, after: after, planLine: planLine, in: space, answer: answer)
             }
             var folder: NewTask.Place?
@@ -195,6 +199,7 @@ extension NiruxShellView {
             )
             request.title = options.title
             request.goal = options.goal
+            request.effort = selection.effort
             configure(&request)
             return startLeadTask(request, repository: nil, fetchError: nil, answer: answer)
         }
@@ -214,6 +219,7 @@ extension NiruxShellView {
             )
             request.title = options.title
             request.goal = options.goal
+            request.effort = selection.effort
             configure(&request)
             self.startLeadTask(request, repository: repository.name, fetchError: nil, answer: answer)
         }
@@ -271,7 +277,8 @@ extension NiruxShellView {
                 warning = ""
             }
             let model = request.model.map { ", model \($0)" } ?? ""
-            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model).\(warning) "
+            let effort = request.effort.map { ", effort \($0.rawValue)" } ?? ""
+            answer("Started “\(title)” \(place), with \(request.agent.rawValue)\(model)\(effort).\(warning) "
                 + (reports ? "It reports to you: its questions and its result come to your prompt."
                     : "It doesn’t report to you (\(alone)): the user follows it."), false)
         })
@@ -456,6 +463,7 @@ extension NiruxShellView {
         if task.isResident { line += " · " + Self.residentListing }
         if task.isInactive { line += " · inactive" }
         line += " · " + leadAgentState(of: task, snapshot: snapshot)
+        if let effort = task.effort { line += " · effort \(effort.rawValue)" }
         if let pr = task.prInfo {
             line += " · PR #\(pr.number) \(pr.isDraft ? "draft" : pr.state.word)"
             if let ci = pr.ciStatus { line += ", checks \(ci.lowercased())" }

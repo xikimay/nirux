@@ -136,7 +136,7 @@ extension NiruxShellView {
         let options = LeadTools.startOptions(arguments)
         guard leadStartsTasksWithoutAsking(spaceID: space.id) else {
             return taskProposeSubtask(
-                description, options: options, templateName: templateName, selection: arguments["agent"] != nil || selection.model != nil ? selection : nil,
+                description, options: options, templateName: templateName, selection: LeadTools.choosesAgent(arguments) ? selection : nil,
                 under: caller, parent: parent, answer: answer
             )
         }
