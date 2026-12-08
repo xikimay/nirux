@@ -578,6 +578,9 @@ final class UIFlowHarness {
         NiruxTests.waitUntil(description, timeout: timeout, file: file, line: line, condition)
     }
 
+    /// `NiruxShellView.shownReading`, for a test holding a harness.
+    func shownReading() -> ProcessSnapshot { shell.shownReading() }
+
     /// The tests' one wait (`waitUntil`), as the harness's callers have it.
     @discardableResult
     static func waitUntil(
@@ -716,4 +719,12 @@ private struct IsolatedEnvironment {
         }
         try? FileManager.default.removeItem(atPath: root)
     }
+}
+
+extension NiruxShellView {
+    /// A reading of the processes that the shell counts as shown, as it does
+    /// the one its hooks' events are applied with: a reading it began
+    /// earlier then lands as one taken now (`newest`), not over what a test
+    /// goes on to set from this one.
+    func shownReading() -> ProcessSnapshot { noteShown(ProcessSnapshot()) }
 }

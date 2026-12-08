@@ -67,7 +67,7 @@ final class TaskResumeFlowTests: XCTestCase {
         let pty = try XCTUnwrap(task.columns.first?.pty)
         harness.waitUntil("task shell") { pty.shellPID != nil }
         pty.sendShellLaunchCommand("(\(worker.command(named: agent)))")
-        harness.waitUntil("original worker") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == agent }
+        harness.waitUntil("original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         return (task, pty, process)
     }
@@ -217,7 +217,7 @@ final class TaskResumeFlowTests: XCTestCase {
             harness.alertResponses = [.alertSecondButtonReturn, .alertSecondButtonReturn]
             harness.shell.showResumeTask(task)
             harness.waitUntil("explicit discard switched CLI") {
-                !harness.shell.resumingTasks.contains(task.id) && pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+                !harness.shell.resumingTasks.contains(task.id) && pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude"
             }
             XCTAssertEqual(harness.terminalRestarts.count, 1)
         }
@@ -243,7 +243,7 @@ final class TaskResumeFlowTests: XCTestCase {
             defer { old.remove() }
             harness.waitUntil("task shell") { pty.shellPID != nil }
             pty.sendShellLaunchCommand("(\(old.command()))")
-            harness.waitUntil("old Claude worker") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("old Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let original = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             let pullRequest = try SidebarPanelFlowTests.redPullRequest()
             task.prInfo = pullRequest

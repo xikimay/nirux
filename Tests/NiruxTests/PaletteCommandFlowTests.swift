@@ -186,7 +186,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // on a SIGWINCH). The command it runs holds no match.
             @MainActor func shellPrints(_ lines: [String], as name: String, line: UInt = #line) throws {
                 harness.waitUntil("the shell's prompt", line: line) {
-                    pty.readsKeysAsTyped && pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == pty.shellPID
+                    pty.readsKeysAsTyped && pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == pty.shellPID
                 }
                 let path = harness.root + "/\(name).txt"
                 try lines.map { $0 + "\n" }.joined().write(toFile: path, atomically: true, encoding: .utf8)
@@ -260,7 +260,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let task = try XCTUnwrap(harness.shell.activeWorkspace)
             harness.waitUntil("its shell in front") {
                 guard let pty = task.columns.first?.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             harness.runPaletteCommand(NiruxShellView.promoteToLeadTitle)
             XCTAssertEqual(harness.shell.toast?.message, "No agent runs in this task: there is no conversation to promote.")
@@ -320,7 +320,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             harness.restartedAgent = claude.command()
             harness.waitUntil("its shell in front") {
                 guard let pty = health.columns.first?.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance.pid == shellPID
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
             }
             harness.runPaletteCommand(NiruxShellView.wakeNowTitle)
             harness.waitUntil("claude started") { harness.terminalRestarts.last?.contains("The user wakes you now.") == true }

@@ -124,12 +124,12 @@ final class CodexTaskFlowTests: XCTestCase {
             }
             harness.waitUntil("the task shell starts") { pty.shellPID != nil }
             pty.sendShellLaunchCommand("(\(claude.command()))")
-            harness.waitUntil("Claude owns the task terminal") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .claude }
+            harness.waitUntil("Claude owns the task terminal") { pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .claude }
             harness.restartedAgent = codex.command(named: "codex")
             harness.alertResponses = [.alertSecondButtonReturn]
             shell.showResumeTask(task)
             harness.waitUntil("Codex resumes the same task") {
-                !shell.resumingTasks.contains(task.id) && pty.foregroundProcess(snapshot: ProcessSnapshot())?.interactiveAgent == .codex
+                !shell.resumingTasks.contains(task.id) && pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .codex
             }
             XCTAssertEqual(harness.terminalRestarts.count, 1)
             XCTAssertEqual(try arguments(harness.terminalRestarts.first, in: harness).first, "--dangerously-bypass-approvals-and-sandbox")
@@ -248,7 +248,7 @@ extension CodexTaskFlowTests {
             let a = try XCTUnwrap(first.columns.last)
             let b = try XCTUnwrap(second.columns.last)
             harness.waitUntil("both Codex processes") {
-                let snapshot = ProcessSnapshot()
+                let snapshot = harness.shownReading()
                 return [a, b].allSatisfy { $0.pty?.foregroundProcess(snapshot: snapshot)?.name == "codex" }
             }
             let saved = shell.persistedState()

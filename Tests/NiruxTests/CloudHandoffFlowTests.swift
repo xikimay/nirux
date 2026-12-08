@@ -22,7 +22,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertTrue(details.contains("), to nirux.example.com."), details)
             XCTAssertTrue(details.contains("Its Claude conversation ("), details)
             XCTAssertEqual(harness.terminalRestarts.first, NiruxShellView.onlineNotice(Self.server))
-            harness.waitUntil("Claude stopped here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name != "claude" }
+            harness.waitUntil("Claude stopped here") { pty.foregroundProcess(snapshot: harness.shownReading())?.name != "claude" }
             let sent = try XCTUnwrap(cloud.imports.first)
             XCTAssertEqual(sent["title"] as? String, task.title)
             XCTAssertEqual(sent["workspace"] as? [String: String], ["kind": "folder"])
@@ -79,7 +79,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: memory.appendingPathComponent("MEMORY.md"), encoding: .utf8), "- learned online")
             let resumed = try XCTUnwrap(harness.terminalRestarts.last)
             XCTAssertTrue(resumed.contains("--resume") && resumed.contains(cloud.sessionIDs.first ?? "?"), resumed)
-            harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             XCTAssertTrue(other.pty === otherPTY)
             XCTAssertNil(harness.shell.cloudLine(task))
             XCTAssertNil(original.cloudOverlay)
@@ -224,7 +224,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.restartedAgent = worker.command(named: "claude")
             shell.resumeHere(task)
             harness.waitUntil("local Claude restarted offline") {
-                task.cloudTask == nil && task.columns.first?.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude"
+                task.cloudTask == nil && task.columns.first?.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "claude"
             }
             harness.waitUntil("offline cleanup attempted") { !shell.cloudCleanupRunning }
             let saved = try XCTUnwrap(Persistence.load()?.pendingCloudCleanups)
@@ -262,7 +262,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.holdsOn = false
             harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
             let pty = try XCTUnwrap(task.columns.first?.pty)
-            harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("Claude resumed here") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         }
     }
 
@@ -340,7 +340,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
             let column = try XCTUnwrap(task.columns.first)
             harness.waitUntil("a reader in the sender's terminal") {
-                column.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.name == "stand-in"
+                column.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "stand-in"
             }
             harness.shell.switchToWorkspace(try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }), column: 0)
             harness.shell.updateSidebar()
@@ -386,7 +386,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.waitUntil("task shell") { pty.shellPID != nil }
             pty.sendShellLaunchCommand("(\(worker.command(named: "claude")))")
-            harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
 
             let sessionID = UUID().uuidString.lowercased()

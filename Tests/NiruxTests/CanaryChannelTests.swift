@@ -263,7 +263,7 @@ final class CanaryChannelTests: XCTestCase {
                 defer { standIn.remove() }
                 harness.waitUntil("the terminal's shell") { terminal.shellPID != nil }
                 terminal.sendRaw(standIn.command(named: "cat") + "\n")
-                harness.waitUntil("the stand-in") { terminal.foregroundProcess(snapshot: ProcessSnapshot())?.name == "cat" }
+                harness.waitUntil("the stand-in") { terminal.foregroundProcess(snapshot: harness.shownReading())?.name == "cat" }
                 app.send(NiruxApp.keys(typing: "hi"), to: harness.window)
                 harness.waitUntil("the keys in the terminal") { standIn.input == "hi" }
                 harness.shell.openEditorColumn()
