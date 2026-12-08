@@ -695,15 +695,15 @@ extension NiruxShellView {
         }
     }
 
-    /// `reading`, from the background, unless the screen shows a newer one or
-    /// a refresh was asked while it was read: then one taken now.
+    /// `reading`, from the background, unless the screen shows a table read
+    /// after it began, or a refresh was asked since: then one taken now.
     func newest(_ reading: ProcessSnapshot) -> ProcessSnapshot {
         reading.takenAt >= max(shownReadingAt, metadataRequestedAt) ? reading : ProcessSnapshot()
     }
 
     @discardableResult
     func noteShown(_ reading: ProcessSnapshot) -> ProcessSnapshot {
-        shownReadingAt = max(shownReadingAt, reading.takenAt)
+        shownReadingAt = max(shownReadingAt, reading.readAt)
         return reading
     }
 

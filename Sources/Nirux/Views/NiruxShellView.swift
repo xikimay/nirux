@@ -165,8 +165,8 @@ final class NiruxShellView: NSView {
     var isMetadataSnapshotInFlight = false
     var isHeartbeatSnapshotInFlight = false
     /// When the last metadata refresh was asked, and when the newest
-    /// reading on screen was taken: a reading from the background older than
-    /// either is replaced (see `newest(_:)`).
+    /// table on screen had been read: a reading from the background begun
+    /// before either is replaced (see `newest(_:)`).
     var metadataRequestedAt: TimeInterval = 0
     var shownReadingAt: TimeInterval = 0
     /// Reads the process table off the main thread; tests hold a reading back.
