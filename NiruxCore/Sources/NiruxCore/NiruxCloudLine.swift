@@ -6,7 +6,9 @@ extension NiruxCloud {
     /// the server took it, in order and once, and the journal read after
     /// them. The caller keeps the line with its workspace, performs `step`
     /// and tells the line what came of it; a step that fails is performed
-    /// again.
+    /// again unless `Event(failing:with:)` says otherwise. While it can't
+    /// write, it keeps its newest status and messages and the waits still
+    /// open.
     public struct Line: Equatable, Sendable {
         /// An entry kept to write, under the key that writes it once.
         public struct Kept: Codable, Equatable, Sendable {
@@ -55,6 +57,9 @@ extension NiruxCloud {
                 if case .launched = self { true } else { false }
             }
         }
+
+        /// Final messages a line keeps unwritten, at most: the oldest go first.
+        public static let maxKeptMessages = 20
 
         public let key: UUID
         public private(set) var taskID: String?
@@ -117,8 +122,25 @@ extension NiruxCloud {
 
         private mutating func keep(_ entries: [EntryData]) {
             guard let run else { return }
-            kept += entries.enumerated().map { Kept(key: Self.key(run, keptCount + $0.offset), data: $0.element) }
+            kept = Self.trimmed(kept + entries.enumerated().map { Kept(key: Self.key(run, keptCount + $0.offset), data: $0.element) })
             keptCount += entries.count
+        }
+
+        /// `kept` behind its first entry, which may be on its way: its
+        /// newest status only, its newest `maxKeptMessages` messages, and
+        /// no wait both opened and closed unanswered there.
+        static func trimmed(_ kept: [Kept]) -> [Kept] {
+            guard let first = kept.first else { return [] }
+            let rest = Array(kept.dropFirst())
+            let newestStatus = rest.lastIndex { $0.data.isStatus }
+            let oldMessages = Set(rest.indices.filter { rest[$0].data.isMessage }.dropLast(maxKeptMessages))
+            let unseenWaits = Set(rest.compactMap(\.data.opensWait)).intersection(rest.compactMap(\.data.closesUnanswered))
+            return [first] + rest.indices.filter { index in
+                let data = rest[index].data
+                if data.isStatus { return index == newestStatus }
+                if let wait = data.opensWait ?? data.closesUnanswered { return !unseenWaits.contains(wait) }
+                return !oldMessages.contains(index)
+            }.map { rest[$0] }
         }
 
         /// The run's `n`th key: `n` in its last four bytes, its version and
@@ -130,6 +152,27 @@ extension NiruxCloud {
             }
             return UUID(uuid: uuid)
         }
+    }
+}
+
+private extension NiruxCloud.EntryData {
+    var isStatus: Bool {
+        if case .status = self { true } else { false }
+    }
+
+    var isMessage: Bool {
+        if case .message = self { true } else { false }
+    }
+
+    var opensWait: String? {
+        switch self {
+        case .waitOpened(let wait), .permissionRequested(let wait, _, _): wait
+        default: nil
+        }
+    }
+
+    var closesUnanswered: String? {
+        if case .waitClosed(let wait, nil) = self { wait } else { nil }
     }
 }
 

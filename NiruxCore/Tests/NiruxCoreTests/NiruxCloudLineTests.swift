@@ -83,6 +83,20 @@ struct NiruxCloudLineTests {
         #expect(lost.step == nil, "lost for good")
     }
 
+    @Test func aLineKeepsItsNewestStatusMessagesAndOpenWaitWhileItCantWrite() {
+        var line = Self.line().after(.started(taskID: "task_7"))
+        for turn in 0..<30 {
+            line = line.after(.agent(.status(turn.isMultiple(of: 2) ? .working : .idle))).after(.agent(.said("turn \(turn)")))
+                .after(.agent(.waits(at: [.init(name: "w\(turn)")])))
+        }
+        #expect(line.kept.first?.data == .status("working"), "the first, maybe on its way, stays")
+        let rest = line.kept.dropFirst()
+        #expect(rest.filter { if case .status = $0.data { true } else { false } }.map(\.data) == [.status("idle")], "the newest status wins")
+        #expect(rest.compactMap { if case .message(_, let text, _) = $0.data { text } else { nil } } == (10..<30).map { "turn \($0)" })
+        #expect(rest.filter { if case .waitOpened = $0.data { true } else if case .waitClosed = $0.data { true } else { false } }
+            .map(\.data) == [.waitOpened("w29")], "a wait opened and closed unseen never shows")
+    }
+
     @Test func aFailureSaysWhatItMeansForTheLine() throws {
         typealias Failure = NiruxCloudClient.Failure
         let kept = try #require(Self.line().after(.started(taskID: "task_7")).after(.agent(.said("ok"))).kept.first)
@@ -245,7 +259,8 @@ struct NiruxCloudLineTests {
                 rounds += 1
             }
             #expect(rounds < 500, "everything written, read and given")
-            #expect(world.server.fromTheMac.map { world.server.journal[$0 - 1].data } == world.everKept.map(\.data), "each kept entry once, in order")
+            let written = world.everKept.filter { world.server.keys[$0.key] != nil }
+            #expect(world.server.fromTheMac.map { world.server.journal[$0 - 1].data } == written.map(\.data), "each kept entry at most once, in order")
             let closes = world.server.journal.compactMap { if case .waitClosed(let wait, let by) = $0.data { (wait, by) } else { nil } }
             #expect(Set(closes.map(\.0)).count == closes.count, "a wait closes once")
             for (wait, by) in closes { #expect(by == world.got[wait], "closed by what the agent got") }
