@@ -1276,67 +1276,6 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// A Claude no one has prompted since it started, as one Nirux starts at
-    /// the launch, is as cold as its conversation: rested past the hour with
-    /// a heavy context, it wakes in a new conversation at once.
-    func testAnUnpromptedClaudeOfAColdConversationWakesInANewOne() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            let task = try keptTask(harness)
-            let claude = AgentStandIn()
-            defer { claude.remove() }
-            let agentUUID = UUID().uuidString
-            task.addColumn(command: claude.command(), agentUUID: agentUUID, cwd: task.cwd)
-            let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
-            column.onAgentAttention = { _ in }
-            let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
-            let snapshot = ProcessSnapshot()
-            let foreground = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
-            let resumed = AgentHookEvent(
-                kind: .claude, name: .sessionStart, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: foreground.instance,
-                source: "resume", timestamp: Date().timeIntervalSince1970
-            )
-            _ = column.admitClaudeHook(resumed, foregroundProcess: foreground, snapshot: snapshot)
-            _ = pty.applyAgentHook(resumed, isUserFocused: false)
-            // Its REPL says it sits idle at its first prompt.
-            let started = foreground.instance
-            let record = ClaudeSessionRecord.url(pid: started.pid, environment: ProcessInfo.processInfo.environment)
-            try FileManager.default.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(#"{"status":"idle","statusUpdatedAt":\#(started.startedAt * 1000 + 1)}"#.utf8).write(to: record)
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: started.startedAt)], ofItemAtPath: record.path)
-            let fresh = AgentStandIn()
-            defer { fresh.remove() }
-            harness.restartedAgent = fresh.command()
-            let now = Date().timeIntervalSince1970
-            let lastResponse = now - 2 * UsageSummary.hourCacheLifetime
-            shell.usageMonitor = Self.monitor(harness, [Self.conversation(agentUUID, of: task, context: 300_000, lastResponse: lastResponse)])
-            task.wake = AgentWake(at: now - 60, reason: "renewal")
-            harness.waitUntil("the fresh claude's launch") {
-                shell.checkAgentWakes(now: now)
-                return harness.terminalRestarts.contains { $0.contains("You asked to wake") }
-            }
-            XCTAssertFalse(claude.input.contains("[Nirux]"), "not typed into the old conversation")
-        }
-    }
-
-    /// A Claude prompted since it started waits an hour from its start, as
-    /// the Lead's: its conversation rested past the hour with a heavy
-    /// context, the wake still goes on in it.
-    func testAClaudePromptedSinceItStartedWaitsItsHour() throws {
-        try UIFlowHarness.run { harness in
-            let shell = harness.shell
-            let kept = try keptAgent(harness)
-            let now = Date().timeIntervalSince1970
-            let lastResponse = now - 2 * UsageSummary.hourCacheLifetime
-            shell.usageMonitor = Self.monitor(harness, [Self.conversation(kept.agentUUID, of: kept.task, context: 300_000, lastResponse: lastResponse)])
-            kept.task.wake = AgentWake(at: now - 60, reason: "renewal")
-            shell.checkAgentWakes(now: now)
-            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("for: renewal.") }
-            XCTAssertEqual(harness.terminalRestarts, [])
-        }
-    }
-
     /// Rested two hours with a light context: not cold as the Lead's rule
     /// reads it, the wake goes on in its conversation.
     func testAnAgentAtRestWithALightContextWakesInItsConversation() throws {

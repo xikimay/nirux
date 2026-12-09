@@ -368,11 +368,13 @@ final class LazyRestoreTests: XCTestCase {
     /// A kept agent at rest starts in its conversation at the launch, after
     /// the user's Quit too and whatever its space's switch, with nothing
     /// typed and no wake counted. One that asked the user and one whose
-    /// conversation Nirux can't name rest, as a task's agent does.
+    /// conversation Nirux can't name rest, as a task's agent does, and one
+    /// whose wake comes within the hour rests until it.
     func testAKeptAgentAtRestStartsAtLaunch() throws {
-        func kept(_ title: String, _ column: PersistedColumn) -> PersistedWorkspace {
+        func kept(_ title: String, _ column: PersistedColumn, wakesIn: TimeInterval? = nil) -> PersistedWorkspace {
             var kept = workspace(title, [column])
             kept.isResident = true
+            kept.wake = wakesIn.map { AgentWake(at: Date().timeIntervalSince1970 + $0, reason: "renewal") }
             return kept
         }
         var asking = Self.claude(Self.sessionB, status: .needsAttention, cwd: root)
@@ -382,6 +384,8 @@ final class LazyRestoreTests: XCTestCase {
             kept("rests", Self.claude(Self.sessionA, status: .idle, cwd: root)),
             kept("asks", asking),
             kept("fresh", Self.claude(nil, status: .idle, cwd: root)),
+            kept("wakes soon", Self.claude(Self.sessionD, status: .idle, cwd: root), wakesIn: UsageSummary.hourCacheLifetime - 60),
+            kept("wakes later", Self.claude(Self.sessionE, status: .idle, cwd: root), wakesIn: UsageSummary.hourCacheLifetime + 60),
             workspace("task", [Self.claude(Self.sessionC, status: .idle, cwd: root)])
         ], activeWorkspaceIndex: 0)
         state.quitByUser = true
@@ -393,11 +397,13 @@ final class LazyRestoreTests: XCTestCase {
             @MainActor func agent(_ title: String) throws -> ColumnState {
                 try XCTUnwrap(shell.workspaces.first { $0.title == title }?.columns.first)
             }
-            XCTAssertEqual(recorder.commands.sorted(), [Self.resume(Self.sessionA), "command codex resume '\(Self.thread)'"].sorted())
+            XCTAssertEqual(
+                recorder.commands.sorted(), [Self.resume(Self.sessionA), Self.resume(Self.sessionE), "command codex resume '\(Self.thread)'"].sorted()
+            )
             XCTAssertFalse(try agent("rests").isAwaitingResume)
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty, "nothing typed")
             XCTAssertEqual(shell.workspaces.first { $0.title == "rests" }?.wokeAt, [], "no wake counted")
-            for title in ["asks", "fresh", "task"] {
+            for title in ["asks", "fresh", "wakes soon", "task"] {
                 XCTAssertTrue(try agent(title).isAwaitingResume, title)
             }
         }
@@ -438,7 +444,7 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertTrue(onCloud.isAwaitingResume, "Nirux Cloud holds its task")
             held.cloudTask = nil
             shell.resumeAfterLaunch(all: false, afterUncleanExit: false)
-            XCTAssertEqual(recorder.commands, started + [Self.resume(Self.sessionE)], "back from Nirux Cloud, it starts")
+            XCTAssertEqual(recorder.commands, started + [Self.resume(Self.sessionE)], "a launch with its task back starts it")
         }
     }
 

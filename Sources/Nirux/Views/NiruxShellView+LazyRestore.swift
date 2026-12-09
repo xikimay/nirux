@@ -7,7 +7,8 @@ import AppKit
 /// stayed a moment in the workspace on screen (its focus included), when
 /// the user clicks Resume on its column or its sidebar row, or with Resume
 /// All Agents. Settings can start them all with the window instead, as
-/// before.
+/// before. An agent the user keeps starts with the window
+/// (`resumeAfterLaunch`).
 extension NiruxShellView {
     static func currentAgentResumeOnLaunch() -> AgentResumeOnLaunch {
         Persistence.load()?.settings?.agentResumeOnLaunch ?? .defaultValue
@@ -184,6 +185,9 @@ extension NiruxShellView {
                 let launch = deferred?.launch
                 let ownsConversation = launch.map { $0.sessionID != nil && $0.openingElsewhere(liveSessions) == $0 } == true
                 let resumable = ownsConversation && !workspace.isInactive && !cloudHolds(workspace)
+                // One whose wake comes within the hour starts at it, where its wake weighs whether its conversation
+                // went cold (`ColdLead`): a Claude started now would keep it warm for that hour.
+                let wakesSoon = workspace.nextWake.map { $0.at < now + UsageSummary.hourCacheLifetime } == true
                 // An answer to its own Mission question resumes one that asked the user too.
                 let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
                     && resumable && column.agentUUID.map(waiting.contains) == true
@@ -191,8 +195,9 @@ extension NiruxShellView {
                 if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                     continuing.append((column, notice))
                 }
-                // As `RelaunchResume.resumes`: one that waited on the user waits for them.
-                return messageWaits || ((all || resumable) && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
+                // One that waited on the user (its question or dialog kept) waits for them.
+                return messageWaits
+                    || ((all || (resumable && !wakesSoon)) && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch

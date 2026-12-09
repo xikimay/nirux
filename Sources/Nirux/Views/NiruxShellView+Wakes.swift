@@ -196,12 +196,10 @@ extension NiruxShellView {
         // A question to the user stays on top: the wake waits for its answer.
         let free = pty.missionPromptRefusal(runningSince: Date().timeIntervalSince1970, snapshot: snapshot) == nil
             && pty.agentQuestion(foreground: foreground) == nil
-        // Read only at a free prompt, which holds nothing: no turn, dialog, question or draft. A Claude no one has
-        // prompted since it started (Nirux starts a kept agent's at launch) is as cold as its conversation.
-        let prompted = max(pty.lastInputAt, pty.agentLastTurnEndedAt) >= foreground.instance.startedAt
+        // Read only at a free prompt, which holds nothing: no turn, dialog, question or draft.
         let cold = free && isWorker && ColdLead.startsFresh(
-            latest: latest, sessionID: column.claudeSessionID(of: foreground), runningSince: prompted ? foreground.instance.startedAt : 0,
-            now: now, spaceAllows: spaceAllows(), holdings: LeadHoldings()
+            latest: latest, sessionID: column.claudeSessionID(of: foreground), runningSince: foreground.instance.startedAt, now: now,
+            spaceAllows: spaceAllows(), holdings: LeadHoldings()
         )
         let terminal = AgentWake.Agent.Terminal.claude(promptFree: free, openedOnTheWake: wake.opens(foreground.arguments, timeZone: .current))
         return WakeTarget(
