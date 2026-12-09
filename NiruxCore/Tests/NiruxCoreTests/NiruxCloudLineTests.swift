@@ -94,7 +94,9 @@ struct NiruxCloudLineTests {
         }
         #expect(Line.Event(failing: write, with: Failure.answered(status: 409, reason: "not the owner")) == .lost)
         #expect(Line.Event(failing: .read(after: 3), with: Failure.answered(status: 404, reason: "task not found")) == .lost)
-        #expect(Line.Event(failing: .start(key: Self.start), with: Failure.answered(status: 400, reason: "bad title")) == .lost)
+        for status in [400, 413, 422] {
+            #expect(Line.Event(failing: .start(key: Self.start), with: Failure.answered(status: status, reason: "bad title")) == .lost, "never started: \(status)")
+        }
         let retried: [Error] = [
             Failure.answered(status: 400, reason: nil), Failure.answered(status: 404, reason: nil), Failure.answered(status: 401, reason: nil),
             Failure.answered(status: 429, reason: nil),

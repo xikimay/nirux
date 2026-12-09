@@ -39,8 +39,8 @@ extension NiruxCloud {
             /// the key (`keyTaken`). The line goes on without it.
             case refused(UUID)
             /// The task is no longer this Mac's (409), no longer on the server
-            /// (the API's own 404), or never to be started there (a 400 on the
-            /// start).
+            /// (the API's own 404), or never to be started there (a 400 with
+            /// its reason, 413 or 422 on the start).
             case lost
             /// The whole journal, with the agent at `stops`.
             case resumed([Entry], at: [Runner.Stop])
@@ -138,7 +138,8 @@ extension NiruxCloud.Line.Event {
     /// performed again.
     public init?(failing step: NiruxCloud.Line.Step, with error: Error) {
         switch (error as? NiruxCloudClient.Failure, step) {
-        case (.answered(409, _)?, _), (.answered(404, _?)?, _), (.answered(400, _?)?, .start):
+        case (.answered(409, _)?, _), (.answered(404, _?)?, _), (.answered(400, _?)?, .start), (.answered(413, _)?, .start),
+             (.answered(422, _)?, .start):
             self = .lost
         case (.answered(400, _?)?, .write(let kept)), (.answered(413, _)?, .write(let kept)), (.answered(422, _)?, .write(let kept)),
              (.keyTaken?, .write(let kept)):

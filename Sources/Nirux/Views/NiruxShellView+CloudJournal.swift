@@ -248,9 +248,9 @@ extension NiruxShellView {
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess?, snapshot: ProcessSnapshot) {
         let endedAt = pty.agentLastTurnEndedAt
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
-        // A slash command or a shell line would run, not answer.
+        // A slash command, a shell line or a task for the web would run, not answer.
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
-              !typed.hasPrefix("/"), !typed.hasPrefix("!"), let input = TypedPromptSanitizer.terminalInput(for: typed)
+              !["/", "!", "&"].contains(where: typed.hasPrefix), let input = TypedPromptSanitizer.terminalInput(for: typed)
         else {
             if let line = workspace.cloudJournal?.line { workspace.cloudJournal?.line = line.after(.agent(.skips(seq: answer.seq))) }
             return

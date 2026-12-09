@@ -52,9 +52,10 @@ final class CloudJournalFlowTests: XCTestCase {
 
             cloud.answer(" /clear", to: wait)
             cloud.answer("!rm -rf build", to: wait)
+            cloud.answer("& fix the tests", to: wait)
             let answer = cloud.answer("Yes, renew it", to: wait)
             sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
-            XCTAssertFalse(worker.input.contains("/clear") || worker.input.contains("rm -rf"), "commands never typed: \(worker.input)")
+            XCTAssertFalse(["/clear", "rm -rf", "fix the tests"].contains(where: worker.input.contains), "commands never typed: \(worker.input)")
             sync(harness, until: "its wait closed by that answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
             }

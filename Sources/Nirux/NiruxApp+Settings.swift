@@ -584,6 +584,7 @@ extension NiruxApp {
                 if saved, let center = self?.shell?.cloudJournalCenter {
                     center.server = (server, Date())
                     center.clients = [:]
+                    center.protocols = [:]
                 }
                 return saved
             },
