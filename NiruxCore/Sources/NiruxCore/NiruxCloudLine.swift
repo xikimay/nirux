@@ -12,6 +12,9 @@ extension NiruxCloud {
         public struct Kept: Codable, Equatable, Sendable {
             public let key: UUID
             public let data: EntryData
+            /// The journal's number the line had read up to when it kept the
+            /// entry: writing it takes a later one.
+            public let seen: Int
         }
 
         public enum Step: Equatable, Sendable {
@@ -27,8 +30,10 @@ extension NiruxCloud {
 
         public enum Event: Equatable, Sendable {
             case started(taskID: String)
-            /// The server took the kept entry `key`.
-            case wrote(UUID)
+            /// The server took the kept entry `key` as entry `seq`. A number
+            /// the line had read before keeping it is another entry under the
+            /// same key, as `taken`.
+            case wrote(UUID, seq: Int)
             /// The server will never take the kept entry `key` (it answered
             /// 400): the line goes on without it and reads the journal again,
             /// which says what the server holds.
@@ -37,8 +42,9 @@ extension NiruxCloud {
             /// (`keyTaken`): an older save named it again. The entry takes
             /// the next key.
             case taken(UUID)
-            /// The task is no longer this Mac's (409), or no longer on the
-            /// server (the API's own 404).
+            /// The task is no longer this Mac's (409), no longer on the server
+            /// (the API's own 404), or never to be started there (a 400 on the
+            /// start).
             case lost
             /// The whole journal, with the agent at `stops`.
             case resumed([Entry], at: [Runner.Stop])
@@ -79,18 +85,21 @@ extension NiruxCloud {
             case .started(let id):
                 guard taskID == nil else { return self }
                 next.taskID = id
-            case .wrote(let written):
-                if kept.first?.key == written { next.kept.removeFirst() }
+            case .wrote(let written, let seq):
+                guard let first = kept.first, first.key == written else { return self }
+                guard seq > first.seen else { return after(.taken(written)) }
+                next.kept.removeFirst()
             case .refused(let refused):
                 guard kept.first?.key == refused else { return self }
                 next.kept.removeFirst()
                 next.runner = nil
             case .taken(let taken):
                 guard let first = kept.first, first.key == taken else { return self }
-                next.kept[0] = Kept(key: Self.key(key, keptCount), data: first.data)
+                next.kept[0] = Kept(key: Self.key(key, keptCount), data: first.data, seen: first.seen)
                 next.keptCount += 1
             case .lost:
                 next.isLost = true
+                next.runner = nil
                 next.kept = []
                 next.unsaid = []
             case .resumed(let journal, let stops):
@@ -100,7 +109,7 @@ extension NiruxCloud {
                 next.keptCount = max(keptCount, journal.last?.seq ?? 0)
                 let (resumed, write) = Runner.resuming(journal, at: stops)
                 next.runner = resumed
-                next.keep(unsaid.flatMap { resumed.after(.said($0)).write } + write)
+                next.keep(unsaid.flatMap { resumed.after(.said($0)).write } + write, seen: resumed.seen)
                 next.unsaid = []
             case .read(let entries):
                 next.runner = runner.map { entries.reduce($0) { $0.after(.journal($1)).runner } }
@@ -109,13 +118,13 @@ extension NiruxCloud {
             case .agent(let event):
                 guard let (moved, write) = runner?.after(event) else { return self }
                 next.runner = moved
-                next.keep(write)
+                next.keep(write, seen: moved.seen)
             }
             return next
         }
 
-        private mutating func keep(_ entries: [EntryData]) {
-            kept += entries.enumerated().map { Kept(key: Self.key(key, keptCount + $0.offset), data: $0.element) }
+        private mutating func keep(_ entries: [EntryData], seen: Int) {
+            kept += entries.enumerated().map { Kept(key: Self.key(key, keptCount + $0.offset), data: $0.element, seen: seen) }
             keptCount += entries.count
         }
 

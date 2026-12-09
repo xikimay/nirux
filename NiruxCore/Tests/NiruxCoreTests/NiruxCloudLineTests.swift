@@ -21,13 +21,14 @@ struct NiruxCloudLineTests {
         #expect(Set(kept.map(\.key) + [Self.start]).count == 3, "a key of its own each, never the start's")
         #expect(kept.allSatisfy { Array($0.key.uuidString)[14] == "4" && "89AB".contains(Array($0.key.uuidString)[19]) }, "a version 4 key")
         #expect(line.step == .write(kept[0]))
-        #expect(line.after(.wrote(kept[1].key)) == line, "in order")
-        line = line.after(.wrote(kept[0].key)).after(.wrote(kept[0].key))
+        #expect(line.after(.wrote(kept[1].key, seq: 3)) == line, "in order")
+        line = line.after(.wrote(kept[0].key, seq: 2)).after(.wrote(kept[0].key, seq: 2))
         #expect(line.step == .write(kept[1]), "once")
         #expect(line.after(.refused(kept[0].key)) == line, "only the entry being written")
         #expect(line.after(.refused(kept[1].key)).step == .resume, "the server will never take it: read what it holds")
         let lost = line.after(.lost)
-        #expect(lost.step == nil && lost.kept.isEmpty && lost.after(.agent(.said("more"))) == lost)
+        #expect(lost.step == nil && lost.kept.isEmpty && lost.runner == nil, "nothing more to write or give")
+        #expect(lost.after(.agent(.said("more"))) == lost)
     }
 
     @Test func aLaunchWritesWhatWasKeptThenReadsTheWholeJournal() throws {
@@ -38,7 +39,7 @@ struct NiruxCloudLineTests {
         #expect(back.after(.agent(.waits(at: []))) == back, "the agent isn't taken before the journal is read")
         #expect(back.after(.read([.init(seq: 1, data: .unread("task.created"))])) == back)
         let early = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(back.after(.agent(.said("early")))))
-        let written = early.after(.wrote(line.kept[0].key))
+        let written = early.after(.wrote(line.kept[0].key, seq: 2))
         #expect(written.step == .resume)
         let journal: [NiruxCloud.Entry] = [.init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: .waitOpened("w1"))]
         let resumed = written.after(.resumed(journal, at: []))
@@ -78,24 +79,32 @@ struct NiruxCloudLineTests {
         #expect(moved.step == .write(moved.kept[0]))
         #expect(Set(moved.after(.agent(.said("five"))).kept.map(\.key)).count == 2, "the next entry takes a key of its own")
         #expect(moved.after(.taken(four.key)) == moved, "only the entry being written")
+        let repeated = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved))
+            .after(.resumed([created, .init(seq: 2, data: three.data)], at: [])).after(.agent(.said("three")))
+        #expect(repeated.kept.map(\.key) == [three.key])
+        let past = repeated.after(.wrote(three.key, seq: 2))
+        let rekeyed = try #require(past.kept.first, "the same words under a key the server holds: an entry it had, not this one")
+        #expect(past.kept.count == 1 && rekeyed.data == three.data && rekeyed.key != three.key)
+        #expect(past.after(.wrote(rekeyed.key, seq: 3)).kept.isEmpty)
     }
 
     /// The server's journal: each key writes once.
     private struct Server {
         var journal: [NiruxCloud.Entry] = []
-        var keys: [UUID: Data] = [:]
+        var keys: [UUID: NiruxCloud.Entry] = [:]
         var fromTheMac: [Int] = []
 
         mutating func add(_ data: Data, key: UUID? = nil) {
+            let entry = NiruxCloud.Entry(seq: journal.count + 1, data: data)
             if let key {
                 guard keys[key] == nil else { return }
-                keys[key] = data
+                keys[key] = entry
             }
-            journal.append(.init(seq: journal.count + 1, data: data))
+            journal.append(entry)
         }
 
         func holds(_ kept: Line.Kept) -> Bool {
-            keys[kept.key].map { $0 == kept.data } ?? true
+            keys[kept.key].map { $0.data == kept.data } ?? true
         }
     }
 
@@ -129,7 +138,7 @@ struct NiruxCloudLineTests {
                     server.fromTheMac.append(server.journal.count + 1)
                     server.add(kept.data, key: kept.key)
                 }
-                if outcome >= 2 { tell(.wrote(kept.key)) }
+                if outcome >= 2, let entry = server.keys[kept.key] { tell(.wrote(kept.key, seq: entry.seq)) }
             case .resume?:
                 guard outcome >= 2 else { return }
                 tell(.resumed(server.journal, at: asked))
@@ -189,7 +198,7 @@ struct NiruxCloudLineTests {
     // Through lost requests, lost answers and restarts, the journal holds
     // each entry the Mac kept once, in order, and says what the agent got.
     @Test func throughFailuresAndRestartsTheJournalSaysWhatTheAgentGot() {
-        var random = SplitMix(state: 2026_12_09)
+        var random = SeededRandom(state: 2026_12_09)
         for _ in 0..<300 {
             var world = World()
             for _ in 0..<100 {
