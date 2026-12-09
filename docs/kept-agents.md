@@ -55,7 +55,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now sends the first of its wake and its look, as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows; it notes the wake again unless the agent noted another or was closed since.
 - An agent at rest with no wake noted says `No wake noted` on its selected line: it won't wake by itself. A turn that just ended, or a pull request, says its own line first.
 - What waits for you (a step of yours, a blocker) and a pull request ready to merge or with checks running show on the row before its wake.
-- Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
+- Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask. A wake or a look due while another agent runs in its terminal says so on its row: `Wake waits · Codex runs there`.
 
 Asleep, the wake's line shows on the selected row, on up to four lines. A wake that waits takes up to two lines on any row; a failed one, which waits for you, up to four. Hovering the line, or the day at the end of a closed one, shows it whole.
 

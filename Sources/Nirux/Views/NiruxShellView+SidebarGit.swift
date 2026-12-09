@@ -275,8 +275,7 @@ extension NiruxShellView {
                     column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
                 }
             } ?? false
-            let blocked = column.map { $0.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" } }
-                ?? "no Claude to take it"
+            let blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" }
             let state = wake.state(now: now, hold: hold, atShell: atShell, blocked: blocked)
             let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
             return SidebarWake(state: state, line: wake.line(state, when: when ?? ""), when: when, at: wake.at)
