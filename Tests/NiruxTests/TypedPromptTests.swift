@@ -5,6 +5,21 @@ import XCTest
 /// Address, "Ask Agent Why CI Failed"): what is typed, and the dialog that
 /// holds one back.
 final class TypedPromptTests: XCTestCase {
+    /// An answer from another screen is typed only when Claude Code would
+    /// read it as words.
+    func testWhatClaudeCodeWouldRunReadsAsACommand() {
+        let commands = [
+            "/clear", " !rm -rf build", "& fix the tests", "# remember this", "\u{FEFF}!rm -rf build", "\u{200B}/clear",
+            "\u{2060}& fix", "！rm -rf build", "／clear", "＆ fix the tests", "＃ note", "\u{3000}/clear",
+        ]
+        for command in commands {
+            XCTAssertTrue(TypedPromptSanitizer.readsAsCommand(command), command)
+        }
+        for words in ["Yes, renew it", "a/b", "renew it!", "", "\u{FEFF}"] {
+            XCTAssertFalse(TypedPromptSanitizer.readsAsCommand(words), words)
+        }
+    }
+
     /// The gate's source of truth: a PermissionRequest leaves a pending
     /// dialog on the column's PTY until hooks prove it closed.
     func testPtyKeepsPendingDialogUntilItsCallRuns() {

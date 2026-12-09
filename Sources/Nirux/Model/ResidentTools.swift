@@ -1,11 +1,20 @@
 import Foundation
 
-/// The tool of a task kept as an agent (Promote to Agent…), its space's
-/// team on or off, as the searches are: wake_me notes its next wake. The
-/// Nirux MCP server lists it to a kept task's agent alone; the app checks
-/// each call (NiruxShellView+Wakes).
+/// The tools of a task kept as an agent (Promote to Agent…), its space's
+/// team on or off, as the searches are: wake_me notes its next wake;
+/// ask_agent asks another agent of its space one question, which answers
+/// it with answer_agent. The Nirux MCP server lists them to a kept task's
+/// agent alone, answer_agent while a question to it is open; the app
+/// checks each call (NiruxShellView+Wakes, NiruxShellView+Talk).
 enum ResidentTools {
     static let wakeMe = "wake_me"
+    static let askAgent = "ask_agent"
+    static let answerAgent = "answer_agent"
+    static let names = [wakeMe, askAgent, answerAgent]
+
+    static func definitions(answering: Bool) -> [[String: Any]] {
+        [definition, askDefinition] + (answering ? [answerDefinition] : [])
+    }
 
     /// Its role, after the server's own instructions.
     static let instructions = """
@@ -33,6 +42,54 @@ enum ResidentTools {
                 ]
             ],
             required: ["at", "reason"]
+        )
+    }
+
+    /// Blanks filled: the question's, or its answer's.
+    private static func fields(_ description: String, least: Int) -> [String: Any] {
+        [
+            "type": "array", "minItems": least, "maxItems": AgentQuestion.maxFields, "description": description,
+            "items": [
+                "type": "object", "required": ["name", "value"], "additionalProperties": false,
+                "properties": [
+                    "name": ["type": "string", "description": "At most \(AgentQuestion.maxNameLength) characters."],
+                    "value": ["type": "string", "description": "At most \(AgentQuestion.maxValueLength) characters."]
+                ]
+            ]
+        ]
+    }
+
+    static var askDefinition: [String: Any] {
+        LeadTools.definition(
+            askAgent, title: "Ask another agent",
+            description: """
+                Ask one question of another agent the user keeps in your space, by its name as the sidebar shows it. Nirux wakes \
+                it, it answers once in a few fields, and Nirux types its answer into your prompt, or why none came, within \
+                \(Int(AgentQuestion.deadline / 3_600)) hours. Only the subject and the fields go: put what it needs in them. The \
+                user allows the first question from you to that agent; their Allow covers the next ones. One question at a time; \
+                an agent answering one asks no one. Claude Code agents only. After asking, end your turn: don't wait or poll.
+                """,
+            properties: [
+                "to": ["type": "string", "description": "The agent's name, as the sidebar shows it."],
+                "subject": [
+                    "type": "string",
+                    "description": "What you ask, in a few words (at most \(AgentQuestion.maxSubjectLength) characters): Deductible amounts."
+                ],
+                "fields": fields("The question's blanks, filled: what it needs to answer (category: moving costs; year: 2026).", least: 0)
+            ],
+            required: ["to", "subject"]
+        )
+    }
+
+    static var answerDefinition: [String: Any] {
+        LeadTools.definition(
+            answerAgent, title: "Answer an agent's question",
+            description: """
+                Answer, once, the question another agent of your space asked you through Nirux: Nirux types your fields into \
+                its prompt as you wrote them, and the question ends. If you can't answer, say so in a field.
+                """,
+            properties: ["fields": fields("Your answer, in fields (deductible: yes; up to: 1,480).", least: 1)],
+            required: ["fields"]
         )
     }
 }

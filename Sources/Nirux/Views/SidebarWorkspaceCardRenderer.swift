@@ -1006,6 +1006,8 @@ final class SidebarWorkspaceCardRenderer {
                 line.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
                 return line
             })
+        case let .talk(consent):
+            add(SidebarTalkBlockRenderer(consent: consent, workspaceIndex: workspace.index, x: x, width: width, top: top).render())
         case let .contextOffer(columnIndex, offer):
             add(SidebarContextOfferBlockRenderer(
                 offer: offer, workspaceIndex: workspace.index, columnIndex: columnIndex, x: x, width: width, top: top

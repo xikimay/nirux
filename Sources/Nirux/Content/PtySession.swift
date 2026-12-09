@@ -154,6 +154,8 @@ final class PtySession: @unchecked Sendable {
 
     /// When a key or paste last reached the terminal.
     var lastInputAt: TimeInterval { state.machine.lastInputAt }
+    /// The same, for the user's keys only (Esc, a prompt), none Nirux typed.
+    var lastUserInputAt: TimeInterval { state.machine.lastUserInputAt }
     /// The same, for what may sit in the prompt (scrolled arrows too).
     var lastDraftInputAt: TimeInterval { state.machine.lastDraftInputAt }
 
@@ -217,12 +219,15 @@ final class PtySession: @unchecked Sendable {
     /// .acceptsQuickAnswer`), as a prompt the user's click sends; false,
     /// and nothing typed, otherwise.
     func typeQuickAnswer(_ terminalInput: String, to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
-        readTranscriptPrompts()
-        guard !hasExited, state.machine.acceptsQuickAnswer(
-            to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970
-        ) else { return false }
+        guard acceptsQuickAnswer(to: turnEndedAt, foreground: foreground) else { return false }
         typePromptFromUser(terminalInput)
         return true
+    }
+
+    /// See `AgentStatusMachine.acceptsQuickAnswer`.
+    func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
+        readTranscriptPrompts()
+        return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
     }
 
     /// Types a prompt the user's click sends into this agent (see

@@ -266,8 +266,14 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
             DispatchQueue.main.async { shellView?.turnEndSettled() }
         }
         hooks.onTurnStatus = { [weak shellView] _ in shellView?.turnStatusChanged() }
+        hooks.onClaudeTurnEnd = { [weak shellView] task, column, endedAt, failed in
+            shellView?.claudeTurnEnded(in: task, column: column, at: endedAt, failed: failed)
+        }
         hooks.onTurnDone = { [weak shellView] resolution, endedAt in
             shellView?.agentTurnDone(in: resolution.column, endedAt: endedAt)
+        }
+        hooks.onTurnSaid = { [weak shellView] resolution, words in
+            shellView?.cloudJournalSaid(words, by: resolution.column, in: resolution.workspace)
         }
         hooks.resolver = { [weak shellView] uuid in
             shellView?.resolveAgentColumn(uuid: uuid)

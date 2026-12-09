@@ -482,14 +482,19 @@ extension NiruxShellView {
         }
     }
 
+    /// Of the call's wait, what stays once git has named the folders.
+    private static let anchorAnswerMargin: TimeInterval = 5
+
     /// The anchors `paths` name, in their order, identified side by side off
     /// the main thread: a path in a git repository names that repository.
     private func resolveAnchors(
         _ paths: [String], then done: @escaping @MainActor @Sendable (Result<[SpaceAnchor], SpaceRefusal>) -> Void
     ) {
         let folders = paths.map { ($0 as NSString).expandingTildeInPath }
-        let deadline = Date().addingTimeInterval(sideEffects.leadAnchorWait)
-        Self.identifyAllOffMain(folders, timeout: Self.anchorPickTimeout) { [weak self] identities in
+        let wait = sideEffects.leadAnchorWait
+        let deadline = Date().addingTimeInterval(wait)
+        // git's first call in a process can wait many seconds: as long as the call allows.
+        Self.identifyAllOffMain(folders, timeout: max(0, wait - Self.anchorAnswerMargin)) { [weak self] identities in
             guard let self else { return done(.failure(SpaceRefusal(message: "Nirux closed meanwhile: nothing changed."))) }
             // Past the call's wait, the Lead heard nothing came back: nothing may change then.
             guard Date() < deadline else { return done(.failure(SpaceRefusal(message: "git took too long to name the folders: nothing changed."))) }
@@ -501,6 +506,10 @@ extension NiruxShellView {
         var anchors: [SpaceAnchor] = []
         for folder in folders {
             guard let identity = identities[folder] else { return .failure(SpaceRefusal(message: "No folder at \(folder).")) }
+            // Unnamed, a repository would join as a folder another space's repository holds.
+            guard identity.gitAnswered else {
+                return .failure(SpaceRefusal(message: "git didn't answer whether \(folder) is in a repository: nothing changed. Call again."))
+            }
             let anchor = identity.anchor
             // A repository holding the home folder would take in every folder under it too.
             let top = anchor.folder ?? identity.topLevel ?? identity.path

@@ -536,6 +536,19 @@ extension NiruxShellView {
         case .stopKeepingAnEye:
             stopKeepingAnEye(workspaces[workspaceIndex])
             return
+        case .allowQuestion(let id), .declineQuestion(let id), .withdrawQuestion(let id):
+            // The question the user saw, not one asked since.
+            let asker = workspaces[workspaceIndex]
+            guard asker.asking?.id == id else { return }
+            switch action {
+            case .allowQuestion: allowQuestion(of: asker)
+            case .declineQuestion: declineQuestion(of: asker)
+            default: withdrawQuestion(of: asker)
+            }
+            return
+        case .stopLettingAsk(let answererID):
+            stopLettingAsk(workspaces[workspaceIndex], answererID: answererID)
+            return
         case .startWaitingTask:
             startWaitingTask(workspaces[workspaceIndex])
             return
