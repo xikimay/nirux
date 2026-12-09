@@ -117,22 +117,30 @@ final class ShellLaunchTests: XCTestCase {
 
     func testAnInterruptedStartupLeavesTheUsersShell() throws {
         let column = try column(startup: """
-            if [ ! -f "$HOME/ready" ]; then
-                trap 'exit 130' INT
-                echo ready > "$HOME/ready"
+            if [ ! -f "$HOME/startup" ]; then
+                trap 'echo interrupted > "$HOME/startup"; exit 130' INT
+                stty -a > "$HOME/tty"
+                echo ready > "$HOME/startup"
                 read -r answer
             fi
             """)
         let pty = try XCTUnwrap(column.pty)
         column.launch(agent, agent: .claude)
-        guard waitUntil("the startup installed its interrupt trap", { self.file("ready") == "ready\n" }) else { return }
+        func terminalState() -> String {
+            let args = pty.shellPID.map { ProcessSnapshot.arguments(of: $0, maxArgs: 4) } ?? []
+            let trap = file("startup").trimmingCharacters(in: .newlines)
+            let tty = file("tty").split(whereSeparator: \.isNewline).joined(separator: " ")
+            return "trap=\(trap), pid=\(String(describing: pty.shellPID)), args=\(args), exited=\(pty.hasExited), "
+                + "didNotStart=\(String(describing: column.shellLaunch?.didNotStart)), ran=\(!file("ran").isEmpty), tty=\(tty)"
+        }
+        guard waitUntil("the startup installed its interrupt trap (\(terminalState()))", { self.file("startup") == "ready\n" }) else { return }
         let launchPID = try XCTUnwrap(pty.shellPID)
         pty.sendRaw("\u{3}")
-        guard waitUntil("the user's shell replaced the interrupted launch", {
+        guard waitUntil("the user's shell to replace launch PID \(launchPID) (\(terminalState()))", {
             pty.shellPID != launchPID && self.shellIsAtItsOwnPrompt(column)
         }) else { return }
         pty.sendRaw("echo yes > \"$HOME/answered\"\n")
-        waitUntil("the user's shell executed a command") { self.file("answered") == "yes\n" }
+        waitUntil("the user's shell to execute a command (\(terminalState()))") { self.file("answered") == "yes\n" }
         XCTAssertEqual(column.shellLaunch?.didNotStart, true)
         XCTAssertEqual(file("ran"), "")
     }

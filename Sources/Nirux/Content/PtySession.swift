@@ -1149,8 +1149,18 @@ final class PtySession: @unchecked Sendable {
         let pid = forkpty(&fd, nil, nil, &ws)
 
         if pid == 0 {
-            // A background launcher can leave SIGINT ignored across exec.
+            // The new terminal inherits both Nirux's signal dispositions and the forking thread's mask.
             signal(SIGINT, SIG_DFL)
+            signal(SIGQUIT, SIG_DFL)
+            signal(SIGTSTP, SIG_DFL)
+            signal(SIGTTIN, SIG_DFL)
+            signal(SIGTTOU, SIG_DFL)
+            signal(SIGCHLD, SIG_DFL)
+            signal(SIGPIPE, SIG_DFL)
+            var mask = sigset_t()
+            sigemptyset(&mask)
+            sigprocmask(SIG_SETMASK, &mask, nil)
+
             // Child: exec shell via execv (not execl which is unavailable in Swift 6)
             setenv("PATH", effectivePath, 1)
             setenv("TERM", "xterm-256color", 1)
