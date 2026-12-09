@@ -1095,15 +1095,16 @@ final class PtySession: @unchecked Sendable {
     /// the first 1,024 bytes of a line and drops the rest, its Return with it.
     var shellReadsLine: Bool { !hasExited && shellIsInFront && readsKeysAsTyped }
 
-    /// How long the shell's ended children ran: it grows with each program
-    /// the shell runs and waits for, however short.
-    var shellChildrenTime: UInt64? {
+    /// The shell's own processor time, which grows while it works (a line
+    /// editor taking in a long line), and how long its ended children ran,
+    /// which grows with each program it runs and waits for, however short.
+    var shellTimes: (own: UInt64, children: UInt64)? {
         guard let shellPID else { return nil }
         var usage = rusage_info_v2()
         let read = withUnsafeMutablePointer(to: &usage) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(shellPID, RUSAGE_INFO_V2, $0) }
         }
-        return read == 0 ? usage.ri_child_elapsed_abstime : nil
+        return read == 0 ? (usage.ri_user_time + usage.ri_system_time, usage.ri_child_elapsed_abstime) : nil
     }
 
     /// Force a SIGWINCH to the foreground process group so TUI apps redraw.

@@ -54,7 +54,7 @@ struct ShellSideEffects {
 
     /// Types an agent's launch command into a new terminal column.
     var launchAgent: @MainActor (_ column: ColumnState, _ command: String) -> Void = { column, command in
-        column.launchInShell(command, now: Date().timeIntervalSince1970)
+        column.launchInShell(command, now: ProcessInfo.processInfo.systemUptime)
     }
 
     /// Ends a terminal's shell and starts it again running an agent's

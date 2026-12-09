@@ -45,7 +45,7 @@ final class ShellLaunchTests: XCTestCase {
     /// its prompt, then goes in whole, and nothing restarts the shell.
     func testALongLaunchWaitsForTheShellsPrompt() throws {
         let column = try column(zsh: "sleep 1.5", bash: "sleep 1.5")
-        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0, "typed into its first shell")
     }
@@ -54,7 +54,7 @@ final class ShellLaunchTests: XCTestCase {
     /// a line-mode question, then goes in at the prompt that follows the answer.
     func testALongLaunchWaitsOutAQuestionOfTheStartup() throws {
         let column = try column(zsh: "read -r answer", bash: "read -r answer")
-        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch waiting past its patience") { column.shellLaunch?.toldLate == true }
         XCTAssertNil(column.shellLaunch?.typed)
         column.pty?.sendRaw("yes\n")
@@ -65,7 +65,7 @@ final class ShellLaunchTests: XCTestCase {
     /// A line the shell ran and was done with between two looks counts as run: it never runs again.
     func testAQuickLaunchRunsOnce() throws {
         let column = try column()
-        column.launchInShell(longLine(then: "/bin/echo x >> '\(home.path)/count'"), patience: 0.5, now: Date().timeIntervalSince1970)
+        column.launchInShell(longLine(then: "/bin/echo x >> '\(home.path)/count'"), patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("count") == "x\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0)
         XCTAssertEqual(file("count"), "x\n")
@@ -76,7 +76,7 @@ final class ShellLaunchTests: XCTestCase {
     func testAProgramTheStartupLeftInFrontGetsTheLine() throws {
         let program = "stty -icanon min 1 time 0; exec /bin/cat > \"$HOME/received\""
         let column = try column(zsh: program, bash: program)
-        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the program got the line") { self.file("received") == self.launch + "\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0)
     }
@@ -84,7 +84,7 @@ final class ShellLaunchTests: XCTestCase {
     /// A shell reading its prompt in line mode gets a line short enough for it.
     func testAShellWithoutLineEditorGetsAShortLine() throws {
         let column = try column(zsh: "unsetopt zle", bash: "set +o emacs +o vi")
-        column.launchInShell("/bin/echo ran > '\(home.path)/ran'", patience: 0.5, now: Date().timeIntervalSince1970)
+        column.launchInShell("/bin/echo ran > '\(home.path)/ran'", patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 0)
     }
@@ -93,15 +93,40 @@ final class ShellLaunchTests: XCTestCase {
     /// nothing in it) is run as the command of a new shell.
     func testALaunchTheShellDoesNotRunBecomesItsCommand() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
-        column.launchInShell(launch, patience: 1, now: Date().timeIntervalSince1970)
+        column.launchInShell(launch, patience: 1, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 1)
+    }
+
+    /// A line editor still working on the line past the patience (slow
+    /// highlighting on each key) runs it in its first shell.
+    func testALineEditorStillAtWorkIsNotRestarted() throws {
+        let busy = "end=$((SECONDS + 2)); while (( SECONDS < end )); do :; done"
+        let column = try column(
+            zsh: "busy() { \(busy); zle accept-line }; zle -N busy; bindkey '^J' busy",
+            bash: "bind -x '\"\\C-xb\": \(busy)'; bind '\"\\C-xa\": accept-line'; bind '\"\\C-j\": \"\\C-xb\\C-xa\"'",
+            firstOnly: true
+        )
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
+    /// A line not run in a shell that runs another program (a job its startup
+    /// left) is left to the user: hanging the shell up would end the job.
+    func testALaunchNotRunBesideAJobIsLeftToTheUser() throws {
+        let column = try column(zsh: "sleep 60 &!; bindkey -r '^M'; bindkey -r '^J'", bash: "sleep 60 & disown; bind -r '\\C-m'; bind -r '\\C-j'")
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the line typed") { column.shellLaunch?.typed != nil }
+        waitUntil("the launch let go") { column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+        XCTAssertEqual(file("ran"), "")
     }
 
     /// Keys typed after the line leave it to the user: nothing restarts their shell.
     func testKeysTypedAfterTheLaunchLeaveItToTheUser() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
-        column.launchInShell(launch, patience: 1, now: Date().timeIntervalSince1970)
+        column.launchInShell(launch, patience: 1, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the line typed") { column.shellLaunch?.typed != nil }
         column.pty?.sendRaw("y")
         waitUntil("the launch let go") { column.shellLaunch == nil }

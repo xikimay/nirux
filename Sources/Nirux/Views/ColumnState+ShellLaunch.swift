@@ -8,9 +8,11 @@ struct ShellLaunch {
     struct Typed {
         /// `PtySession.lastInputAt`: a key after it is the user's.
         let inputAt: TimeInterval
-        /// `PtySession.shellChildrenTime`: a program the shell ran since adds to
-        /// it, the line's or its prompt's own worker.
+        /// `PtySession.shellTimes.children`: a program the shell ran since adds
+        /// to it, the line's or its prompt's own worker.
         let childrenTime: UInt64
+        /// `PtySession.shellTimes.own` at the last look: grown, the shell still works on the line.
+        var shellTime: UInt64
     }
 
     let id = UUID()
@@ -33,7 +35,8 @@ extension ColumnState {
     /// short enough for line mode; else it waits for the prompt, looking once
     /// a second. A line typed at the prompt that the shell doesn't run within
     /// `patience`, nor the user takes over, is run as the command of a new
-    /// shell, as Resume with… does.
+    /// shell, as Resume with… does, when nothing else runs in it. Patience
+    /// counts from the shell's start; `now` is `ProcessInfo.systemUptime`.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
         if shellLaunch != nil { Self.launchLog.notice("launch replaced before it ran") }
         let launch = ShellLaunch(command: command, shellGeneration: shellGeneration, patience: patience, deadline: now + patience)
@@ -43,7 +46,7 @@ extension ColumnState {
 
     private func followShellLaunch(_ launch: ShellLaunch) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (launch.toldLate ? 1 : 0.05)) { [weak self] in
-            self?.advanceShellLaunch(launch.id, now: Date().timeIntervalSince1970)
+            self?.advanceShellLaunch(launch.id, now: ProcessInfo.processInfo.systemUptime)
         }
     }
 
@@ -51,19 +54,29 @@ extension ColumnState {
         guard var launch = shellLaunch, launch.id == id else { return }
         shellLaunch = nil
         guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else { return }
-        if let typed = launch.typed {
-            if !pty.shellIsInFront || pty.shellChildrenTime != typed.childrenTime { return Self.launchLog.info("launch ran") }
+        if pty.shellPID == nil {
+            launch.deadline = now + launch.patience
+        } else if var typed = launch.typed {
+            let times = pty.shellTimes
+            if !pty.shellIsInFront || times?.children != typed.childrenTime { return Self.launchLog.info("launch ran") }
             if pty.lastInputAt > typed.inputAt { return Self.launchLog.info("launch left to the user's keys") }
-            guard now < launch.deadline else {
+            let works = times?.own != typed.shellTime
+            typed.shellTime = times?.own ?? 0
+            launch.typed = typed
+            guard now < launch.deadline || works else {
+                let beside = pty.shellPID.map { pid in ProcessSnapshot().tree(of: pid).filter { $0.process.pid != pid }.map(\.name) } ?? []
+                guard beside.isEmpty else {
+                    return Self.launchLog.notice("launch didn't run, left to the user: \(beside, privacy: .public) run in its shell")
+                }
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
                 return restartTerminal(running: launch.command) { remaining in
                     if !remaining.isEmpty { Self.launchLog.notice("launch not restarted: \(remaining, privacy: .public) outlived the shell") }
                     return true
                 }
             }
-        } else if pty.shellReadsLine, let childrenTime = pty.shellChildrenTime {
+        } else if pty.shellReadsLine, let times = pty.shellTimes {
             pty.sendShellLaunchCommand(launch.command)
-            launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: childrenTime)
+            launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times.children, shellTime: times.own)
             launch.deadline = now + launch.patience
         } else if now >= launch.deadline {
             if pty.readsKeysAsTyped || launch.command.utf8.count < PtySession.inputQueueBytes {
