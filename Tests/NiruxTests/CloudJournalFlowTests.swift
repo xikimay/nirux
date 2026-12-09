@@ -177,13 +177,17 @@ final class CloudJournalFlowTests: XCTestCase {
             let shell = harness.shell
             shell.cloudJournalCenter.retryDelay = 0
             let wait = try question(in: task, harness, cloud)
-            cloud.takesNoWrites = true
+            harness.waitUntil("no request on its way") { shell.cloudJournalCenter.performing.isEmpty }
+            // Words still to write when the answer comes don't hold it back.
+            let line = try XCTUnwrap(task.cloudJournal).line.after(.agent(.said("Renewing needs your OK.")))
+            task.cloudJournal?.line = line
+            cloud.losesWaitCloses = true
             let answer = cloud.answer("Yes, renew it", to: wait)
             sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
             try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
-            harness.waitUntil("its write failed") { shell.cloudJournalCenter.performing.isEmpty }
+            harness.waitUntil("its close lost") { shell.cloudJournalCenter.performing.isEmpty }
             task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
-            cloud.takesNoWrites = false
+            cloud.losesWaitCloses = false
             shell.syncCloudJournals(snapshot: harness.shownReading())
             harness.waitUntil("its journal read back") { task.cloudJournal?.line.runner != nil }
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.map(\.seq), [], "never offered again")
@@ -395,8 +399,8 @@ private final class JournalCloud {
     var losesStartAnswers = false
     /// Access turns the token down: every request gets a bare 403.
     var turnsTokensDown = false
-    /// Each journal write fails as a lost connection does.
-    var takesNoWrites = false
+    /// Each wait.closed write fails as a lost connection does.
+    var losesWaitCloses = false
     private(set) var missed = 0
     private(set) var started: [(id: String, title: String, owner: String)] = []
     private(set) var entries: [Entry] = []
@@ -434,10 +438,10 @@ private final class JournalCloud {
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):
-            if takesNoWrites { throw URLError(.networkConnectionLost) }
+            let data = try XCTUnwrap(body?["data"] as? [String: Any])
+            if losesWaitCloses, data["type"] as? String == "wait.closed" { throw URLError(.networkConnectionLost) }
             let key = try XCTUnwrap(body?["key"] as? String)
             if let seq = keys[key] { return try reply(json(entries[seq - 1])) }
-            let data = try XCTUnwrap(body?["data"] as? [String: Any])
             entries.append(Entry(seq: entries.count + 1, type: try XCTUnwrap(data["type"] as? String), fields: data["data"] as? [String: Any] ?? [:]))
             keys[key] = entries.count
             return try reply(json(entries[entries.count - 1]))
