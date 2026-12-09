@@ -63,6 +63,7 @@ extension NiruxCloud {
         public private(set) var runner: Runner? = Runner()
         public private(set) var isLost = false
 
+        /// `key`: a new UUID for each task.
         public init(key: UUID) {
             self.key = key
             run = Self.turned(key)
