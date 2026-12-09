@@ -83,22 +83,43 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     func testTurningTheSwitchOffClosesItsQuestion() throws {
-        try leavingThePage { _, task in try show(task, false) }
+        try leavingThePage { _, task, _ in try show(task, false) }
     }
 
     func testClosingATaskClosesItsQuestion() throws {
-        try leavingThePage { harness, task in
-            harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
-            harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
+        try leavingThePage { harness, task, _ in try close(task, harness) }
+    }
+
+    /// Its journal goes on once the server is back, the task gone.
+    func testATaskClosedWhileTheServerIsOutSaysSoLater() throws {
+        try leavingThePage { harness, task, cloud in
+            harness.shell.cloudJournalCenter.retryDelay = 0
+            cloud.isDown = true
+            try close(task, harness)
+            sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
+            cloud.isDown = false
+        }
+    }
+
+    private func close(_ task: WorkspaceState, _ harness: UIFlowHarness) throws {
+        harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
+        harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
+    }
+
+    /// From "checking the server" on: an answer typed now would start a
+    /// turn the move cuts.
+    func testSendingATaskOnlineClosesItsQuestion() throws {
+        try leavingThePage { harness, task, _ in
+            harness.shell.cloudMoves[task.id] = NiruxShellView.CloudMove(direction: .sending(Self.server), step: "checking the server")
         }
     }
 
     /// Once `leave` takes the task off the page, its question closes
     /// unanswered, it shows as stopped, and nothing more is written or typed.
-    private func leavingThePage(_ leave: (UIFlowHarness, WorkspaceState) throws -> Void) throws {
+    private func leavingThePage(_ leave: (UIFlowHarness, WorkspaceState, JournalCloud) throws -> Void) throws {
         try withClaudeTask { harness, task, cloud, worker in
             let wait = try question(in: task, harness, cloud)
-            try leave(harness, task)
+            try leave(harness, task, cloud)
             sync(harness, until: "its question closed unanswered, Claude stopped") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
                     && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
@@ -204,6 +225,9 @@ private final class JournalCloud {
     }
 
     var version = 2
+    /// Out: each request fails as a lost connection does.
+    var isDown = false
+    private(set) var missed = 0
     private(set) var started: [(id: String, title: String, owner: String)] = []
     private(set) var entries: [Entry] = []
     private(set) var requests: [String] = []
@@ -217,6 +241,10 @@ private final class JournalCloud {
     }
 
     func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        guard !isDown else {
+            missed += 1
+            throw URLError(.notConnectedToInternet)
+        }
         let url = try XCTUnwrap(request.url)
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(url.path)")

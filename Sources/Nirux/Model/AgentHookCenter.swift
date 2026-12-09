@@ -60,8 +60,9 @@ final class AgentHookCenter {
     /// Something reads Claude turns' final messages. Not: they're dropped
     /// as they arrive.
     var readsFinalMessages: Bool { turnEndClassifier != nil || turnStatusWriter != nil || journalsFinalMessages }
-    /// A task shows in Nirux Cloud (NiruxShellView+CloudJournal): its
-    /// Claude's final messages go to `onTurnSaid`.
+    /// A space shows its tasks in Nirux Cloud (NiruxShellView+CloudJournal):
+    /// every Claude's final messages go to `onTurnSaid`, which keeps those
+    /// of the tasks shown.
     var journalsFinalMessages = false
     /// A main-thread Claude turn end the column took, with its final
     /// message, while `journalsFinalMessages`.

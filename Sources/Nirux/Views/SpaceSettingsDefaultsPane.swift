@@ -423,7 +423,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
             hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its status, what Claude "
                 + "says at the end of a turn, and that turn’s end as a question any screen can answer. An answer is typed at "
-                + "Claude’s prompt once Claude waits there with nothing typed. Off by default."
+                + "Claude’s prompt once Claude waits there with nothing typed. Needs a server in Settings › Nirux Cloud. "
+                + "Off by default."
         )
 
         let header = NSTextField(labelWithString: "Environment")
