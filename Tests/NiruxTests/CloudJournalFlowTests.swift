@@ -206,6 +206,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
             harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
             XCTAssertEqual(center.turnedDown[server]?.token, old)
+            XCTAssertNil(shell.cloudJournalProblem(), "Settings already holds the replacement")
             sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
         }
     }

@@ -259,9 +259,12 @@ extension NiruxShellView {
     func cloudJournalProblem() -> String? {
         let center = cloudJournalCenter
         guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
-        if center.turnedDown[server] != nil { return "Nirux Cloud turned the token down: save a new one in Settings › Nirux Cloud." }
-        if case .success(nil) = center.tokens[server]?.answer ?? Result(catching: { try sideEffects.cloudToken(server) }) {
-            return "Settings › Nirux Cloud holds no token for this server."
+        let saved = center.tokens[server]?.answer ?? Result(catching: { try sideEffects.cloudToken(server) })
+        if case .success(let token) = saved {
+            guard let token else { return "Settings › Nirux Cloud holds no token for this server." }
+            if let down = center.turnedDown[server], down.token == token, down.until > Date() {
+                return "Nirux Cloud turned the token down: save a new one in Settings › Nirux Cloud."
+            }
         }
         if let version = center.protocols[server], version < 2 { return "This server can’t show tasks a Mac runs: update nirux-cloud." }
         return nil
