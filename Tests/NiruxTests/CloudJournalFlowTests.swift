@@ -461,6 +461,15 @@ final class CloudJournalFlowTests: XCTestCase {
                 }
             }
             harness.waitUntil("the previous request finished") { shell.cloudJournalCenter.performing.isEmpty }
+            if shortcut == 26 {
+                let command = cloud.answer("/clear", to: wait)
+                let snapshot = harness.shownReading()
+                harness.waitUntil("the suspended question reads the command") {
+                    shell.syncCloudJournals(snapshot: snapshot)
+                    return (task.cloudJournal?.line.runner?.seen ?? 0) >= command
+                }
+                XCTAssertNil(shell.cloudAnswerWait(task, snapshot: snapshot)?.answer, "a command is never offered for paste")
+            }
             let answer = received ?? cloud.answer("Renew it", to: wait)
             let link = CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer)
             if shortcut == 26 {
@@ -664,10 +673,19 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(task.cloudJournal?.line, prior, "the second Claude cannot publish into the first one's journal")
             shell.pasteCloudAnswer(link)
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            pty.sendRaw("first marker")
+            harness.waitUntil("the worker read past the refused click") { worker.input.hasSuffix("first marker") }
             XCTAssertFalse(worker.input.contains("For the first Claude"))
             shell.readsProcesses = { ProcessSnapshot() }
-            try hook(.stop, of: column, in: shell, saying: "First Claude returned")
-            shell.syncCloudJournals(snapshot: harness.shownReading())
+            let returned = harness.shownReading()
+            shell.syncCloudJournals(snapshot: returned)
+            XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: returned)?.answer, link)
+            shell.pasteCloudAnswer(link)
+            harness.waitUntil("the original Claude received its answer after fg without a new Stop") {
+                worker.input.contains("first marker\u{1B}[200~For the first Claude\u{1B}[201~")
+            }
+            try hook(.stop, of: column, in: shell, saying: "A later turn")
+            shell.syncCloudJournals(snapshot: returned)
             shell.readsProcesses = { ProcessSnapshot(entries: replacement) }
             shell.syncCloudJournals(snapshot: alone)
             let stopped = try XCTUnwrap(task.cloudJournal).line

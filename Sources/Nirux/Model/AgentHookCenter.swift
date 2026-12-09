@@ -330,6 +330,10 @@ final class AgentHookCenter {
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
         let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
+        if let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
+           event.emitterProcess == nil || owner.claude == event.emitterProcess {
+            resolution.workspace.cloudJournal?.questionOwner?.turnEndedAt = nil
+        }
         let outcome = pty.applyAgentHook(event, isUserFocused: resolution.isUserFocused)
         if let said, event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
             onTurnSaid?(resolution, said)
