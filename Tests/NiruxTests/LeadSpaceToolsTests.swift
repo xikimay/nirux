@@ -13,6 +13,12 @@ final class LeadSpaceToolsTests: XCTestCase {
         return path
     }
 
+    /// A HEAD made a FIFO back to a file: a later git won't block on it.
+    private func restoreHead(_ head: String) throws {
+        try FileManager.default.removeItem(atPath: head)
+        try "ref: refs/heads/main\n".write(toFile: head, atomically: true, encoding: .utf8)
+    }
+
     private func makePlainFolder(named name: String, in root: String) throws -> String {
         let path = root + "/" + name
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -168,6 +174,43 @@ final class LeadSpaceToolsTests: XCTestCase {
             let homeRepository = try harness.callLeadTool(LeadTools.createSpace, ["name": "Home", "anchors": [inHome]], lead: lead)
             XCTAssertTrue(homeRepository.isError, homeRepository.text)
             XCTAssertNil(shell.profiles.first { $0.name == "Home" })
+
+            // A repository git doesn't name in time never joins as a folder.
+            let silent = try makeGitRepo(named: "silent", in: harness.root)
+            let head = silent + "/.git/HEAD"
+            try FileManager.default.removeItem(atPath: head)
+            XCTAssertEqual(mkfifo(head, 0o644), 0, "git blocks opening it")
+            shell.sideEffects.leadAnchorWait = 6
+            let unnamed = try harness.callLeadTool(LeadTools.createSpace, ["name": "Silent", "anchors": [silent]], lead: lead)
+            XCTAssertTrue(unnamed.isError, unnamed.text)
+            XCTAssertTrue(unnamed.text.contains("git didn't answer whether"), unnamed.text)
+            XCTAssertNil(shell.profiles.first { $0.name == "Silent" })
+            try restoreHead(head)
+
+            // One git names after 6 s, as a runner's first git call can: still a repository.
+            let slow = try makeGitRepo(named: "slow", in: harness.root)
+            let slowHead = slow + "/.git/HEAD"
+            try FileManager.default.removeItem(atPath: slowHead)
+            XCTAssertEqual(mkfifo(slowHead, 0o644), 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                // Each open of the FIFO by git reads the branch once; a write
+                // end opens only while git waits on it, until a bound.
+                let end = Date().addingTimeInterval(10)
+                while Date() < end {
+                    let pipe = open(slowHead, O_WRONLY | O_NONBLOCK)
+                    guard pipe >= 0 else { usleep(10_000); continue }
+                    _ = fcntl(pipe, F_SETNOSIGPIPE, 1)
+                    _ = "ref: refs/heads/main\n".withCString { write(pipe, $0, strlen($0)) }
+                    close(pipe)
+                    // One line for each read of it.
+                    usleep(200_000)
+                }
+            }
+            shell.sideEffects.leadAnchorWait = 20
+            let named = try harness.callLeadTool(LeadTools.createSpace, ["name": "Slow", "anchors": [slow]], lead: lead)
+            XCTAssertFalse(named.isError, named.text)
+            XCTAssertTrue(named.text.contains("with repository “slow”"), named.text)
+            try restoreHead(slowHead)
 
             // Past the call's wait, nothing is created.
             shell.sideEffects.leadAnchorWait = 0

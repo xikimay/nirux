@@ -12,3 +12,20 @@ struct Lossy<Value: Decodable>: Decodable {
         ((try? container.decodeIfPresent([Lossy<Value>].self, forKey: key)) ?? []).compactMap(\.value)
     }
 }
+
+/// An array saved whole, read back without the elements that can't be.
+struct LossyArray<Element: Codable>: Codable {
+    var elements: [Element]
+
+    init(_ elements: [Element]) {
+        self.elements = elements
+    }
+
+    init(from decoder: Decoder) throws {
+        elements = ((try? [Lossy<Element>](from: decoder)) ?? []).compactMap(\.value)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try elements.encode(to: encoder)
+    }
+}

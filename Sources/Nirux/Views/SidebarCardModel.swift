@@ -279,6 +279,7 @@ extension WorkspaceInfo {
             )))
         }
         if let offer = wake.flatMap({ SidebarWakeOffer($0.state) }) { actions.append(.wake(offer)) }
+        if let consent = talk?.consent { actions.append(.talk(consent)) }
         // The blocker is the status line's, or waits behind what comes
         // first (the tooltip has it). The selected row adds the next step
         // below its columns.
@@ -358,6 +359,8 @@ enum SidebarCardAction: Hashable {
     case budget(SidebarBudgetOffer)
     /// What a kept agent's due wake offers the user to press.
     case wake(SidebarWakeOffer)
+    /// A kept agent's first question to another, over Not Now and Allow.
+    case talk(SidebarTalkConsent)
     /// A task in no feature of the day plan: Move to… lists the features.
     case moveToFeature
 
@@ -376,7 +379,7 @@ enum SidebarCardAction: Hashable {
              .moveToFeature, .wake:
             return true
         case .missionQuestion(_, let question): return question.handOff == nil
-        case .approval, .resume, .interrupt, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation: return false
+        case .approval, .resume, .interrupt, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation, .talk: return false
         }
     }
 }
