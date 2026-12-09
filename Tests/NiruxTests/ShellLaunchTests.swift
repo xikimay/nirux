@@ -115,21 +115,26 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(file("ran") + file("setup"), "")
     }
 
-    /// Ctrl-C in the startup files never ends the terminal: where it ends
-    /// the shell (zsh), the user's shell takes the terminal; bash goes on
-    /// to the launch.
     func testAnInterruptedStartupLeavesTheUsersShell() throws {
-        let column = try column(startup: "sleep 30")
+        let column = try column(startup: """
+            if [ ! -f "$HOME/ready" ]; then
+                trap 'exit 130' INT
+                echo ready > "$HOME/ready"
+                read -r answer
+            fi
+            """)
+        let pty = try XCTUnwrap(column.pty)
         column.launch(agent, agent: .claude)
-        waitUntil("the startup runs") {
-            guard let pid = column.pty?.shellPID else { return false }
-            return ProcessSnapshot().tree(of: pid).contains { $0.name == "sleep" }
-        }
-        column.pty?.sendRaw("\u{3}")
-        waitUntil("the agent or the user's shell took the terminal") {
-            column.shellLaunch == nil || column.shellLaunch?.didNotStart == true
-        }
-        XCTAssertEqual(column.pty?.hasExited, false)
+        guard waitUntil("the startup installed its interrupt trap", { self.file("ready") == "ready\n" }) else { return }
+        let launchPID = try XCTUnwrap(pty.shellPID)
+        pty.sendRaw("\u{3}")
+        guard waitUntil("the user's shell replaced the interrupted launch", {
+            pty.shellPID != launchPID && self.shellIsAtItsOwnPrompt(column)
+        }) else { return }
+        pty.sendRaw("echo yes > \"$HOME/answered\"\n")
+        waitUntil("the user's shell executed a command") { self.file("answered") == "yes\n" }
+        XCTAssertEqual(column.shellLaunch?.didNotStart, true)
+        XCTAssertEqual(file("ran"), "")
     }
 
     /// When the agent exits, an interactive shell takes the terminal.

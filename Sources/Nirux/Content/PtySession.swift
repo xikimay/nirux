@@ -1149,6 +1149,8 @@ final class PtySession: @unchecked Sendable {
         let pid = forkpty(&fd, nil, nil, &ws)
 
         if pid == 0 {
+            // A background launcher can leave SIGINT ignored across exec.
+            signal(SIGINT, SIG_DFL)
             // Child: exec shell via execv (not execl which is unavailable in Swift 6)
             setenv("PATH", effectivePath, 1)
             setenv("TERM", "xterm-256color", 1)
