@@ -70,9 +70,9 @@ public struct AgentWake: Codable, Hashable, Sendable {
     }
 
     /// The look Keep an Eye On… notes: `what` at `every`'s first time after
-    /// `now`. Nil without `lookWords`.
-    public static func look(on what: String, every: Rhythm, now: TimeInterval, timeZone: TimeZone) -> AgentWake? {
-        lookWords(what).map { AgentWake(at: every.next(after: now, timeZone: timeZone), reason: $0, every: every) }
+    /// `now`, for the Claude of `agentUUID`. Nil without `lookWords`.
+    public static func look(on what: String, every: Rhythm, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil) -> AgentWake? {
+        lookWords(what).map { AgentWake(at: every.next(after: now, timeZone: timeZone), reason: $0, agentUUID: agentUUID, every: every) }
     }
 
     /// What a look keeps an eye on: `what` cleaned as a reason is, when it
@@ -84,7 +84,7 @@ public struct AgentWake: Codable, Hashable, Sendable {
     /// What takes its place once it went at `now`: nothing after a wake of
     /// its agent's own; a look's next, a rest later at least, whoever sent it.
     public func again(after now: TimeInterval, timeZone: TimeZone) -> AgentWake? {
-        every.map { AgentWake(at: $0.next(after: now + Self.shortestRest, timeZone: timeZone), reason: reason, every: $0) }
+        every.map { AgentWake(at: $0.next(after: now + Self.shortestRest, timeZone: timeZone), reason: reason, agentUUID: agentUUID, every: $0) }
     }
 
     /// Of an agent's own wake and its look, the one that goes first: the
@@ -339,7 +339,7 @@ extension AgentWake {
         let opening = if byUser {
             "\(Self.userOpening) \(look) This look was noted for \(noted)."
         } else if isLate {
-            "[Nirux] \(look) Your look of \(noted) waited. \(missed)"
+            "[Nirux] \(look) Your look of \(noted) waited: it is \(Self.stamp(now, timeZone: timeZone)) now."
         } else {
             "[Nirux] \(noted). \(look)"
         }
@@ -394,12 +394,15 @@ extension AgentWake {
         case waitsForClaude
         case held(Hold)
         case failed(why: String)
+        /// No Claude can take it: another agent runs in its terminal.
+        case blocked(why: String)
     }
 
     /// `atShell`: its terminal is at the user's shell or a program of
-    /// theirs.
-    public func state(now: TimeInterval, hold: Hold?, atShell: Bool) -> State {
+    /// theirs. `blocked`: why no Claude can take it.
+    public func state(now: TimeInterval, hold: Hold?, atShell: Bool, blocked: String? = nil) -> State {
         if !byUser, now < at { return .next }
+        if let blocked { return .blocked(why: blocked) }
         // At their shell nothing tries a failed wake again: Wake Now does.
         if let failure, !atShell { return .failed(why: failure.why) }
         if byUser { return .waking }
@@ -423,6 +426,7 @@ extension AgentWake {
         case .held(.overBudget): "Needs you · over budget"
         case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
         case .failed(let why): "Wake failed · \(why)"
+        case .blocked(let why): "Wake waits · \(why)"
         }
     }
 

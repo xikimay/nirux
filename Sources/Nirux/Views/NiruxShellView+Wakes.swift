@@ -304,7 +304,12 @@ extension NiruxShellView {
         }
         // A cut turn goes first (`wakeNow`).
         let letGo = cutColumns(of: task).isEmpty ? nil : wakeNow("Let “\(task.title)” go on now")
-        let next = task.nextWake.map { wakeNow("Wake “\(task.title)” now, not on \(stamp($0))") }
+        let now = Date().timeIntervalSince1970
+        // A look goes now, and again on its rhythm.
+        let next = task.nextWake.map { wake in
+            wakeNow(wake.again(after: now, timeZone: .current).map { "“\(task.title)” looks now, then on \(stamp($0))" }
+                ?? "Wake “\(task.title)” now, not on \(stamp(wake))")
+        }
         let cancel = task.wake.map { own in
             Self.agentPaletteAction(
                 icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(stamp(own))"

@@ -1322,6 +1322,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let look = try XCTUnwrap(kept.task.watch)
             XCTAssertEqual(look.reason, "new quotes")
             XCTAssertEqual(look.every, .hour)
+            XCTAssertEqual(look.agentUUID, kept.agentUUID, "its Claude's")
             XCTAssertTrue(look.at > before && look.at <= Date().timeIntervalSince1970 + 3_600, "the next hour")
             XCTAssertEqual(Calendar.current.component(.minute, from: Date(timeIntervalSince1970: look.at)), 0)
             let rhythm = try XCTUnwrap(look.rhythm(timeZone: .current, locale: .current))
@@ -1431,6 +1432,8 @@ final class AgentWakeFlowTests: XCTestCase {
             let task = try keptTask(harness)
             let look = try XCTUnwrap(AgentWake.look(on: "new quotes", every: .morning, now: Date().timeIntervalSince1970, timeZone: .current))
             task.watch = look
+            let subtitle = try XCTUnwrap(shell.wakePaletteActions(task).first?.subtitle)
+            XCTAssertTrue(subtitle.hasPrefix("“Health” looks now, then on "), subtitle)
             let claude = AgentStandIn()
             defer { claude.remove() }
             harness.restartedAgent = claude.command()
@@ -1447,12 +1450,16 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
-    /// Its looks go as wakes do, to Claude Code only for now: on a Codex
-    /// agent, Keep an Eye On… says so and opens nothing.
+    /// Its looks go as wakes do, to Claude Code only for now: at its shell
+    /// or on a Codex agent, Keep an Eye On… says so and opens nothing. A
+    /// look whose terminal runs Codex since says so on its row.
     func testOnlyAClaudeAgentKeepsAnEye() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let task = try keptTask(harness)
+            shell.requestWatch(for: task)
+            XCTAssertNil(shell.keepAnEyeSheet)
+            XCTAssertEqual(shell.toast?.message, "Open Claude Code in “Health” first: its looks go to it.")
             let codex = AgentStandIn()
             addTeardownBlock { codex.remove() }
             task.addColumn(command: codex.command(named: "codex"), agentUUID: UUID().uuidString, cwd: task.cwd)
@@ -1462,6 +1469,40 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNil(shell.keepAnEyeSheet)
             XCTAssertNil(harness.window.attachedSheet)
             XCTAssertEqual(shell.toast?.message, "Nirux wakes Claude Code agents only, for now: “Health” runs Codex.")
+            let ran = try XCTUnwrap(task.columns.last?.agentUUID)
+            task.watch = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "new quotes", agentUUID: ran, every: .hour)
+            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Wake waits · Codex runs there")
+        }
+    }
+
+    /// Beside another agent's terminal, its looks go to its one Claude
+    /// Code; with two, Keep an Eye On… says why not.
+    func testALookGoesToItsOneClaude() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let codex = AgentStandIn()
+            addTeardownBlock { codex.remove() }
+            kept.task.addColumn(command: codex.command(named: "codex"), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
+            let codexPTY = try XCTUnwrap(kept.task.columns.last?.pty)
+            harness.waitUntil("its codex") { codexPTY.runningAgent(snapshot: harness.shownReading()) == .codex }
+            XCTAssertNil(shell.keepAnEye(kept.task, on: "new quotes", every: .hour, now: Date().timeIntervalSince1970))
+            let look = try XCTUnwrap(kept.task.watch)
+            XCTAssertEqual(look.agentUUID, kept.agentUUID)
+            shell.checkAgentWakes(now: look.at)
+            harness.waitUntil("the look in its Claude's prompt") { kept.claude.input.contains("on: new quotes.") }
+            XCTAssertFalse(codex.input.contains("[Nirux]"), "nor in Codex's")
+
+            shell.stopKeepingAnEye(kept.task)
+            shell.dismissBanner()
+            let second = AgentStandIn()
+            addTeardownBlock { second.remove() }
+            kept.task.addColumn(command: second.command(), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
+            let secondPTY = try XCTUnwrap(kept.task.columns.last?.pty)
+            harness.waitUntil("a second claude") { secondPTY.runningAgent(snapshot: harness.shownReading()) == .claude }
+            shell.requestWatch(for: kept.task)
+            XCTAssertNil(shell.keepAnEyeSheet)
+            XCTAssertEqual(shell.toast?.message, "“Health” runs Claude Code in several terminals: close all but one, so its looks go to one.")
         }
     }
 }

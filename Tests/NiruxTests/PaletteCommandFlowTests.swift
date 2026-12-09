@@ -378,6 +378,11 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let health = try XCTUnwrap(harness.shell.activeWorkspace)
             XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.keepAnEyeTitle), "not kept")
             health.isResident = true
+            let claude = AgentStandIn()
+            addTeardownBlock { claude.remove() }
+            health.addColumn(command: claude.command(), agentUUID: UUID().uuidString, cwd: folder)
+            let claudePTY = try XCTUnwrap(health.columns.last?.pty)
+            harness.waitUntil("its claude") { claudePTY.runningAgent(snapshot: harness.shownReading()) == .claude }
             harness.runPaletteCommand(NiruxShellView.keepAnEyeTitle)
             let sheet = try XCTUnwrap(harness.shell.keepAnEyeSheet)
             XCTAssertIdentical(harness.window.attachedSheet, sheet.window)

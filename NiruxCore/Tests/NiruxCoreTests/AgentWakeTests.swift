@@ -293,11 +293,22 @@ extension AgentWakeTests {
         #expect(morning == AgentWake(at: try local("2026-12-04T09:00"), reason: "new quotes", every: .morning))
         #expect(morning.again(after: morning.at, timeZone: paris) == AgentWake(at: try local("2026-12-05T09:00"), reason: "new quotes", every: .morning))
         #expect(morning.counted(in: [now], at: morning.at, timeZone: paris) == [now], "the user set it: it isn't the agent's to count")
+        let onItsClaude = try #require(AgentWake.look(on: "new quotes", every: .hour, now: now, timeZone: paris, agentUUID: "A"))
+        #expect(onItsClaude.again(after: onItsClaude.at, timeZone: paris)?.agentUUID == "A", "each goes to the Claude it was set on")
         var pressed = AgentWake(at: try local("2026-12-03T23:00"), reason: "new quotes", byUser: true, every: .hour)
         pressed.failure = .init(at: now, why: "no Claude")
         let after = pressed.again(after: try local("2026-12-03T22:50"), timeZone: paris)
         #expect(after == AgentWake(at: try local("2026-12-04T00:00"), reason: "new quotes", every: .hour), "23:00 is too close")
         #expect(AgentWake(at: now, reason: "renewal").again(after: now, timeZone: paris) == nil)
+    }
+
+    /// Its time come, another agent in its terminal: its row says why it waits.
+    @Test func aWakeNoClaudeCanTakeSaysWhy() {
+        let look = AgentWake(at: now, reason: "new quotes", every: .hour)
+        #expect(look.state(now: now - 60, hold: nil, atShell: false, blocked: "Codex runs there") == .next)
+        let blocked = look.state(now: now, hold: .dailyCap, atShell: true, blocked: "Codex runs there")
+        #expect(blocked == .blocked(why: "Codex runs there"))
+        #expect(look.line(blocked, when: "") == "Wake waits · Codex runs there")
     }
 
     /// What it keeps an eye on is cleaned as a wake's reason, and fits its row.
@@ -335,8 +346,9 @@ extension AgentWakeTests {
             + "note no wake for it.")
         #expect(look.opens(["claude", prompt], timeZone: paris))
         #expect(!AgentWake(at: look.at, reason: "new quotes").opens(["claude", prompt], timeZone: paris), "a wake of its own is for something")
+        // Behind a turn, a hold or a closed Nirux: it says it waited, not why.
         #expect(look.prompt(now: look.at + 3_600, timeZone: paris).hasPrefix(
-            "[Nirux] The user has you keep an eye, every morning, on: new quotes. Your look of Dec 4 at 09:00 waited. Nirux was closed"
+            "[Nirux] The user has you keep an eye, every morning, on: new quotes. Your look of Dec 4 at 09:00 waited: it is Dec 4 at 10:00 now. Read"
         ))
         var pressed = look
         pressed.byUser = true

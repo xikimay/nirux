@@ -182,6 +182,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.requestWatch(for: health)
             XCTAssertNil(shell.keepAnEyeSheet, "nor from a menu older than that")
             health.isResident = true
+            let claude = AgentStandIn()
+            addTeardownBlock { claude.remove() }
+            health.addColumn(command: claude.command(), agentUUID: UUID().uuidString, cwd: folder)
+            let claudePTY = try XCTUnwrap(health.columns.last?.pty)
+            harness.waitUntil("its claude") { claudePTY.runningAgent(snapshot: harness.shownReading()) == .claude }
             harness.perform([NiruxShellView.keepAnEyeTitle], in: try menu())
             let sheet = try XCTUnwrap(shell.keepAnEyeSheet)
             XCTAssertIdentical(harness.window.attachedSheet, sheet.window)
