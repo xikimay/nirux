@@ -65,7 +65,8 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         let allowed = caller.mayAsk.contains(answerer.id)
         let question = AgentQuestion(
-            to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now, waitsForUser: !allowed
+            id: UUID().uuidString, to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now,
+            waitsForUser: !allowed
         )
         caller.asking = question
         if allowed { give(question, from: caller, to: answerer, at: now, snapshot: snapshot) }

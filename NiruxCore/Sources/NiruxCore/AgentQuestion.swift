@@ -54,7 +54,7 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     public var wentTo: String?
 
     public init(
-        id: String = UUID().uuidString, to: String, toName: String, agentUUID: String?, subject: String, fields: [Field],
+        id: String, to: String, toName: String, agentUUID: String?, subject: String, fields: [Field],
         askedAt: TimeInterval, waitsForUser: Bool
     ) {
         self.id = id

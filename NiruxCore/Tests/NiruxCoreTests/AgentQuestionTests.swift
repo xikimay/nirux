@@ -16,7 +16,7 @@ struct AgentQuestionTests {
 
     private func question(_ fields: [AgentQuestion.Field] = [.init(name: "category", value: "moving costs"), .init(name: "year", value: "2026")])
         -> AgentQuestion {
-        AgentQuestion(to: "taxes", toName: "Taxes", agentUUID: "a", subject: "Deductible amounts", fields: fields, askedAt: now, waitsForUser: false)
+        AgentQuestion(id: "q", to: "taxes", toName: "Taxes", agentUUID: "a", subject: "Deductible amounts", fields: fields, askedAt: now, waitsForUser: false)
     }
 
     @Test func aQuestionIsASubjectAndAFewFieldsOneLineEach() throws {
