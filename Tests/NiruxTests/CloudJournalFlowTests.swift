@@ -50,8 +50,11 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertTrue(note.stringValue.contains("update nirux-cloud"), note.stringValue)
 
             cloud.version = 2
-            center.retryAt[Self.server.absoluteString] = .distantPast
-            sync(harness, until: "the task shown once the server is updated") { task.cloudJournal != nil }
+            let app = NiruxApp()
+            app.shell = harness.shell
+            app.noteCloudCheck(CloudCheck(server: Self.server, outcome: "Connected"))
+            XCTAssertNil(center.protocols[Self.server])
+            sync(harness, until: "the upgraded server receives the task") { cloud.entries.contains { $0.type == "task.status" } }
         }
     }
 
@@ -154,6 +157,183 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testARefusalBelongsToTheClientThatSentTheRequest() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
+                    if request.url?.path == "/tasks" {
+                        // The start succeeds with the old client. Its chained write still uses that client.
+                        center.tokens[server] = (.success(new), Date())
+                    } else if request.httpMethod == "POST" {
+                        cloud.turnsTokensDown = id == old.clientID
+                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
+                    }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
+            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testAProtocolRefusalBelongsToTheTokenSent() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    cloud.turnsTokensDown = request.value(forHTTPHeaderField: "CF-Access-Client-Id") == old.clientID
+                    if cloud.turnsTokensDown { center.tokens[server] = (.success(new), Date()) }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            harness.waitUntil("the protocol refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testAnEditorOrSuspendedClaudeKeepsItsQuestion() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
+            let shellPID = try XCTUnwrap(pty.shellPID)
+            let answer = cloud.answer("Renew it", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            harness.waitUntil("Claude could take the answer") { pty.acceptsQuickAnswer(to: pty.agentLastTurnEndedAt, foreground: claude) }
+            let held = try XCTUnwrap(task.cloudJournal).line
+            let pid = claude.instance.pid
+            let editor: pid_t = 999_999
+            for (front, group) in [(shellPID, editor), (editor, editor), (pid, pid)] {
+                let entries = terminal(shellPID, claude: claude, editor: editor, editorGroup: group, front: front)
+                harness.shell.syncCloudJournals(snapshot: ProcessSnapshot(entries: entries))
+                XCTAssertEqual(task.cloudJournal?.line, held, "the live wait and pending answer survive")
+            }
+            sync(harness, until: "Claude back at its prompt receives the answer") { worker.input.contains("Renew it") }
+            sync(harness, until: "the wait closed by its answer") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+            }
+        }
+    }
+
+    func testOnlyAPeerReadingTheTerminalHoldsAnAnswer() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pipe = folder.appendingPathComponent("control")
+        let phase = folder.appendingPathComponent("phase")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        let control = try FileHandle(forUpdating: pipe)
+        defer { try? control.close() }
+        let peer = """
+        set +m
+        /bin/sh -c 'echo ready > "$1"; read -r line; exec 3</dev/tty; echo editing > "$1"; read -r line; exec 3<&-; echo done > "$1"; read -r line' \
+            sh \(NiruxShellView.shellQuotedArgument(phase.path)) < \(NiruxShellView.shellQuotedArgument(pipe.path)) >/dev/null 2>&1 &
+        """
+        try withClaudeTask(beforeWorker: peer) { harness, task, cloud, worker in
+            @MainActor func waitForPeer(_ expected: String) {
+                harness.waitUntil("peer " + expected) { (try? String(contentsOf: phase, encoding: .utf8)) == expected + "\n" }
+            }
+            waitForPeer("ready")
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let snapshot = harness.shownReading()
+            let claude = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+            guard !snapshot.sharesTerminalInput(claude.instance) else { return XCTFail("a pipe-only peer must allow delivery") }
+            let wait = try question(in: task, harness, cloud)
+            let answer = cloud.answer("Renew it", to: wait)
+            waitForAnswer(answer, in: task, harness)
+            let shellPID = try XCTUnwrap(pty.shellPID)
+            let beforeEditor = ProcessSnapshot(entries: terminal(shellPID, claude: claude, front: claude.instance.pid))
+            try control.write(contentsOf: Data("open\n".utf8))
+            waitForPeer("editing")
+            harness.waitUntil("Claude could take an answer") { pty.acceptsQuickAnswer(to: pty.agentLastTurnEndedAt, foreground: claude) }
+            harness.shell.syncCloudJournals(snapshot: beforeEditor)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer, "an older heartbeat cannot type into the editor")
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer, "the terminal peer holds the answer")
+            try control.write(contentsOf: Data("close\n".utf8))
+            waitForPeer("done")
+            sync(harness, until: "the answer typed with a pipe-only peer") { worker.input.contains("Renew it") }
+            try control.write(contentsOf: Data("exit\n".utf8))
+        }
+    }
+
+    func testResumeWaitsForClaudeToReturnFromTheEditor() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            let shell = harness.shell
+            harness.waitUntil("the wait written") { shell.cloudJournalCenter.performing.isEmpty }
+            XCTAssertTrue(shell.saveState())
+            task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
+            let column = try XCTUnwrap(task.columns.first)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
+            let shellPID = try XCTUnwrap(column.pty?.shellPID)
+            let editor: pid_t = 999_999
+            let entries = terminal(shellPID, claude: claude, editor: editor, editorGroup: editor, front: editor)
+            let answer = cloud.answer("Renew it", to: wait)
+            shell.readsProcesses = { ProcessSnapshot(entries: entries) }
+            shell.syncCloudJournals(snapshot: ProcessSnapshot(entries: entries))
+            harness.waitUntil("the resume attempt finished") { shell.cloudJournalCenter.performing.isEmpty }
+            XCTAssertEqual(task.cloudJournal?.line.step, .resume)
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            shell.readsProcesses = { ProcessSnapshot() }
+            sync(harness, until: "the saved question answered at Claude's prompt") { worker.input.contains("Renew it") }
+            sync(harness, until: "the wait closed by its answer") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+            }
+        }
+    }
+
+    func testClaudeLeavingTheProcessTableClosesItsQuestion() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let wait = try question(in: task, harness, cloud)
+            let claude = try XCTUnwrap(task.columns.first?.lastForegroundAgent)
+            XCTAssertEqual(kill(claude.instance.pid, SIGTERM), 0)
+            sync(harness, until: "the question closed and Claude stopped") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
+                    && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
+        }
+    }
+
+    private func waitForAnswer(_ seq: Int, in task: WorkspaceState, _ harness: UIFlowHarness) {
+        harness.waitUntil("the answer read and ready for delivery") {
+            if task.cloudJournal?.line.runner?.toGive.first?.seq == seq { return true }
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            return false
+        }
+    }
+
+    private func terminal(_ shell: pid_t, claude: ForegroundProcess, editor: pid_t? = nil, editorGroup: pid_t? = nil, front: pid_t) -> [ProcessSnapshot.Entry] {
+        let pid = claude.instance.pid
+        return [
+            .init(pid: shell, parentPID: 1, processGroupID: shell, terminalForegroundProcessGroupID: front,
+                  name: "zsh", startedAt: 1, arguments: ["zsh"]),
+            .init(pid: pid, parentPID: shell, processGroupID: pid, terminalForegroundProcessGroupID: front,
+                  name: claude.name, startedAt: claude.instance.startedAt, arguments: claude.arguments),
+        ] + (editor.map {
+            [.init(pid: $0, parentPID: pid, processGroupID: editorGroup ?? $0, terminalForegroundProcessGroupID: front,
+                   name: "vim", startedAt: 2, arguments: ["vim"])]
+        } ?? [])
+    }
+
     /// An answer is typed only once saved as given: a save that fails holds it.
     func testAnAnswerWaitsUntilItsGivingIsSaved() throws {
         try withClaudeTask { harness, task, cloud, worker in
@@ -226,9 +406,11 @@ final class CloudJournalFlowTests: XCTestCase {
                 try await MainActor.run { try (request.url?.host == other.host ? otherCloud : cloud).answer(request) }
             }
             cloud.isDown = true
-            // As Settings › Nirux Cloud sets it.
-            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = other.absoluteString })
-            shell.cloudJournalCenter.server = nil
+            let app = NiruxApp()
+            app.shell = shell
+            shell.cloudJournalCenter.protocols[other] = 1
+            shell.cloudJournalCenter.retryAt[other.absoluteString] = Date().addingTimeInterval(600)
+            XCTAssertTrue(app.writeCloudServer(other))
             sync(harness, until: "its question on the server set") { otherCloud.entries.contains { $0.type == "wait.opened" } }
             XCTAssertEqual(task.cloudJournal?.server, other)
             cloud.isDown = false
@@ -355,7 +537,7 @@ final class CloudJournalFlowTests: XCTestCase {
 
     /// A task whose worker is a stand-in Claude, on a state where
     /// Settings › Nirux Cloud has `server`.
-    private func withClaudeTask(_ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
+    private func withClaudeTask(beforeWorker: String = "", _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
         try UIFlowHarness.run { harness in
             addTeardownBlock { @MainActor in
                 AgentHookCenter.shared.resolver = nil
@@ -375,7 +557,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
             let pty = try XCTUnwrap(task.columns.first?.pty)
             harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command(named: "claude")))")
+            pty.sendShellLaunchCommand("(\(beforeWorker)\n\(worker.command(named: "claude")))")
             harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             try body(harness, task, cloud, worker)
         }

@@ -35,6 +35,7 @@ final class ProcessSnapshot {
 
     private var childrenMap: [pid_t: [pid_t]] = [:]
     private var processGroupMap: [pid_t: [pid_t]] = [:]
+    private var terminalDevices: [pid_t: dev_t] = [:]
     private var terminalForegroundProcessGroupMap: [pid_t: pid_t] = [:]
     private var commMap: [pid_t: String] = [:]
     private var instanceMap: [pid_t: ProcessInstance] = [:]
@@ -71,6 +72,9 @@ final class ProcessSnapshot {
             let ppid = procs[i].kp_eproc.e_ppid
             let processGroupID = procs[i].kp_eproc.e_pgid
             let terminalForegroundProcessGroupID = procs[i].kp_eproc.e_tpgid
+            if terminalForegroundProcessGroupID > 0 {
+                terminalDevices[terminalForegroundProcessGroupID] = procs[i].kp_eproc.e_tdev
+            }
             let name = withUnsafePointer(to: &procs[i].kp_proc.p_comm) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
                     String(cString: $0)
@@ -176,6 +180,16 @@ final class ProcessSnapshot {
                 ?? members.first
         }
         return groupedPID ?? childrenMap[shellPID]?.first ?? shellPID
+    }
+
+    /// Ctrl-G can leave the editor in Claude's foreground group. Read each
+    /// peer's descriptors live. An unreadable peer holds input for this heartbeat.
+    func sharesTerminalInput(_ process: ProcessInstance) -> Bool {
+        guard contains(process), let group = terminalForegroundProcessGroupMap[process.pid],
+              let members = processGroupMap[group] else { return false }
+        return members.contains { peer in
+            peer != process.pid && OpenFiles.canReadTerminal(of: peer, device: terminalDevices[group]) != false
+        }
     }
 
     /// This exact process (pid and start time) is still running.

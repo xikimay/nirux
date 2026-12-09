@@ -6,7 +6,7 @@ public struct NiruxCloudClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     public let server: URL
-    private let token: NiruxCloud.ServiceToken
+    public let token: NiruxCloud.ServiceToken
     private let transport: Transport
 
     public init(server: URL, token: NiruxCloud.ServiceToken, transport: @escaping Transport = NiruxCloudClient.network) {

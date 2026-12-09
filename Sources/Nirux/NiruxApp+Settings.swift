@@ -578,33 +578,35 @@ extension NiruxApp {
         let pane = CloudSettingsPane(
             keychain: cloudTokens,
             readServer: NiruxShellView.currentCloudServer,
-            writeServer: { [weak self] server in
-                let saved = Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
-                // Tasks shown in Nirux Cloud follow it at the next heartbeat.
-                if saved, let center = self?.shell?.cloudJournalCenter {
-                    center.server = (server, Date())
-                    center.tokens = [:]
-                    center.turnedDown = [:]
-                    center.protocols = [:]
-                }
-                return saved
-            },
+            writeServer: { [weak self] in self?.writeCloudServer($0) ?? false },
             listTasks: listCloudTasks,
             openPage: { [weak self] server in
                 if let shell = self?.shell { shell.openCloudPage(server) } else { NSWorkspace.shared.open(server) }
             },
             tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
-            noteCheck: { [weak self] check in
-                self?.cloudCheck = check
-                // Tasks shown in Nirux Cloud try the token just checked at once.
-                self?.shell?.cloudJournalCenter.tokens[check.server] = nil
-                self?.shell?.cloudJournalCenter.turnedDown[check.server] = nil
-            }
+            noteCheck: { [weak self] in self?.noteCloudCheck($0) }
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane
         return pane.view
+    }
+
+    func writeCloudServer(_ server: URL?) -> Bool {
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
+        if let center = shell?.cloudJournalCenter {
+            center.server = (server, Date())
+            center.tokens = [:]
+            center.turnedDown = [:]
+            center.protocols = [:]
+            if let server { center.retryAt[server.absoluteString] = nil }
+        }
+        return true
+    }
+
+    func noteCloudCheck(_ check: CloudCheck) {
+        cloudCheck = check
+        shell?.cloudJournalCenter.recheck(check.server)
     }
 
     // MARK: - Applying a change

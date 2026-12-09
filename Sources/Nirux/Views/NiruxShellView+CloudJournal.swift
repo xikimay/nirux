@@ -35,6 +35,13 @@ final class CloudJournalCenter {
     var retiring: [CloudJournal] = []
     /// Workspaces that are no tasks: the folder they were in, and when.
     var notTasks: [String: (cwd: String, at: Date)] = [:]
+
+    func recheck(_ server: URL) {
+        tokens[server] = nil
+        turnedDown[server] = nil
+        protocols[server] = nil
+        retryAt[server.absoluteString] = nil
+    }
 }
 
 /// Each Claude task of a space with "Show tasks in Nirux Cloud" on keeps a
@@ -91,18 +98,28 @@ extension NiruxShellView {
         for workspace in shown {
             // No worker (two agents, or its Mission gone): Claude stopped.
             guard let column = readCloudWorker(of: workspace, snapshot: snapshot) else { continue }
-            let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
-            let claude = foreground?.interactiveAgent == .claude ? column?.pty : nil
-            guard workspace.cloudJournal != nil || (claude != nil && isCloudTask(workspace, now: now)) else { continue }
+            let agent = cloudAgent(in: column, snapshot: snapshot)
+            if workspace.cloudJournal == nil {
+                guard case .foreground = agent, isCloudTask(workspace, now: now) else { continue }
+            }
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
-            let stops = claude.map { cloudStops(of: $0, foreground: foreground) } ?? []
-            for event in cloudAgentEvents(of: column, claude: claude, foreground: foreground, at: stops) {
-                line = line.after(.agent(event))
+            var waitsSince: TimeInterval?
+            switch agent {
+            case .foreground(let pty, let foreground):
+                let stops = cloudStops(of: pty, foreground: foreground)
+                for event in cloudAgentEvents(of: column, claude: pty, foreground: foreground, at: stops) {
+                    line = line.after(.agent(event))
+                }
+                if !stops.isEmpty { waitsSince = pty.agentLastTurnEndedAt }
+            case .stopped:
+                line = line.after(.agent(.waits(at: []))).after(.agent(.status(.stopped)))
+            case .away: break
             }
             workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line)
-            if let claude { giveCloudAnswer(in: workspace, pty: claude, foreground: foreground, snapshot: snapshot) }
-            let waitsSince = stops.isEmpty ? nil : claude?.agentLastTurnEndedAt
+            if case .foreground(let pty, let foreground) = agent {
+                giveCloudAnswer(in: workspace, pty: pty, foreground: foreground)
+            }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
         }
     }
@@ -215,7 +232,7 @@ extension NiruxShellView {
         if center.tokens[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
             center.tokens[server] = (Result { try sideEffects.cloudToken(server) }, now)
         }
-        guard let token = cloudJournalToken(for: server) else { return nil }
+        guard let token = try? center.tokens[server]?.answer.get() else { return nil }
         if let down = center.turnedDown[server] {
             guard down.token != token || down.until <= now else { return nil }
             center.turnedDown[server] = nil
@@ -223,17 +240,12 @@ extension NiruxShellView {
         return NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
     }
 
-    /// The token `cloudJournalClient` sends to `server`.
-    private func cloudJournalToken(for server: URL) -> NiruxCloud.ServiceToken? {
-        try? cloudJournalCenter.tokens[server]?.answer.get()
-    }
-
     /// Whether `error` says Access turned `token` down, kept as the one
     /// it turned down.
-    private func noteTurnedDown(_ error: Error, sentWith token: NiruxCloud.ServiceToken?, to server: URL) -> Bool {
+    private func noteTurnedDown(_ error: Error, sentWith token: NiruxCloud.ServiceToken, to server: URL) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .refused?, .signInAsked?:
-            cloudJournalCenter.turnedDown[server] = token.map { ($0, Date().addingTimeInterval(600)) }
+            cloudJournalCenter.turnedDown[server] = (token, Date().addingTimeInterval(600))
             return true
         default:
             return false
@@ -275,7 +287,6 @@ extension NiruxShellView {
         if let version = center.protocols[server], version >= 2 || !isDue { return version >= 2 }
         guard isDue else { return false }
         center.performing.insert(id)
-        let token = cloudJournalToken(for: server)
         Task {
             defer { center.performing.remove(id) }
             do {
@@ -285,17 +296,29 @@ extension NiruxShellView {
                 Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown")
                 center.retryAt[id] = Date().addingTimeInterval(600)
             } catch {
-                if !noteTurnedDown(error, sentWith: token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
+                if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
         }
         return false
     }
 
-    /// Where the column's agent stands; with `claude` nil, Claude stopped.
+    private enum CloudAgent {
+        case foreground(PtySession, ForegroundProcess)
+        case away
+        case stopped
+    }
+
+    private func cloudAgent(in column: ColumnState?, snapshot: ProcessSnapshot) -> CloudAgent {
+        if let pty = column?.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent == .claude {
+            return snapshot.sharesTerminalInput(foreground.instance) ? .away : .foreground(pty, foreground)
+        }
+        if let last = column?.lastForegroundAgent, last.interactiveAgent == .claude, snapshot.contains(last.instance) { return .away }
+        return .stopped
+    }
+
     private func cloudAgentEvents(
-        of column: ColumnState?, claude: PtySession?, foreground: ForegroundProcess?, at stops: [NiruxCloud.Runner.Stop]
+        of column: ColumnState?, claude: PtySession, foreground: ForegroundProcess, at stops: [NiruxCloud.Runner.Stop]
     ) -> [NiruxCloud.Runner.Event] {
-        guard let claude else { return [.waits(at: []), .status(.stopped)] }
         let status: NiruxCloud.Status = switch claude.cachedAgentState {
         case .working: .working
         case .needsAttention: .needsYou
@@ -318,7 +341,7 @@ extension NiruxShellView {
     /// The oldest answer to the turn end Claude waits at, typed once its
     /// prompt can take it: saved as given first, so that a relaunch never
     /// types it again.
-    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess?, snapshot: ProcessSnapshot) {
+    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess) {
         let endedAt = pty.agentLastTurnEndedAt
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
@@ -331,6 +354,9 @@ extension NiruxShellView {
         guard AgentHookCenter.shared.drain(), pty.acceptsQuickAnswer(to: endedAt, foreground: foreground),
               let held = workspace.cloudJournal
         else { return }
+        // An editor can take the terminal after the heartbeat sampled it.
+        let snapshot = readsProcesses()
+        guard pty.foregroundInstance(snapshot: snapshot) == foreground.instance, !snapshot.sharesTerminalInput(foreground.instance) else { return }
         workspace.cloudJournal?.line = held.line.after(.agent(.gives(seq: answer.seq)))
         guard saveState(snapshot: snapshot) else {
             workspace.cloudJournal = held
@@ -356,7 +382,6 @@ extension NiruxShellView {
             center.reads[id] = (waitsSince, now.addingTimeInterval(min(max(waited / 10, 2), 300)))
         }
         center.performing.insert(id)
-        let token = cloudJournalToken(for: server)
         Task { [weak self] in
             let event: NiruxCloud.Line.Event?
             do {
@@ -364,7 +389,7 @@ extension NiruxShellView {
             } catch {
                 event = NiruxCloud.Line.Event(failing: step, with: error)
                 // A token turned down waits for another instead.
-                if event == nil, self?.noteTurnedDown(error, sentWith: token, to: server) == false {
+                if event == nil, self?.noteTurnedDown(error, sentWith: client.token, to: server) == false {
                     center.retryAt[id] = Date().addingTimeInterval(center.retryDelay)
                 }
                 Self.cloudJournalLogger.error("\(id, privacy: .public): step failed: \(error.localizedDescription, privacy: .public)")
@@ -396,11 +421,13 @@ extension NiruxShellView {
             // A journal retiring waits at no stop.
             var stops: [NiruxCloud.Runner.Stop] = []
             if let task = cloudTask(holding: key) {
-                let snapshot = ProcessSnapshot()
+                let snapshot = readsProcesses()
                 guard let column = readCloudWorker(of: task, snapshot: snapshot) else { return nil }
-                let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
-                let claude = foreground?.interactiveAgent == .claude ? column?.pty : nil
-                stops = claude.map { cloudStops(of: $0, foreground: foreground) } ?? []
+                switch cloudAgent(in: column, snapshot: snapshot) {
+                case .away: return nil
+                case .foreground(let pty, let foreground): stops = cloudStops(of: pty, foreground: foreground)
+                case .stopped: break
+                }
             }
             return .resumed(try await client.wholeJournal(taskID), at: stops)
         }
