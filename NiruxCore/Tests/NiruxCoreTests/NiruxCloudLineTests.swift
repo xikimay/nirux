@@ -14,6 +14,7 @@ struct NiruxCloudLineTests {
         #expect(line.step == .start(key: Self.start))
         line = line.after(.started(taskID: "task_7"))
         #expect(line.step == .read(after: 0), "nothing to write yet")
+        #expect(line.after(.started(taskID: "task_8")) == line, "a late reply changes nothing")
         line = line.after(.agent(.waits(at: [.init(name: "w1")]))).after(.agent(.said("Done?")))
         let kept = line.kept
         #expect(kept.map(\.data) == [.waitOpened("w1"), .message(from: .agent, text: "Done?", answers: nil)])

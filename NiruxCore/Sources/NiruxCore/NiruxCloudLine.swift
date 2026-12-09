@@ -39,9 +39,10 @@ extension NiruxCloud {
             /// The whole journal, with the agent at `stops`.
             case resumed([Entry], at: [Runner.Stop])
             case read([Entry])
-            /// What the agent did. Until the journal is read at a launch, only
-            /// what it says is kept for later: the caller says the stops, the
-            /// status and the session again.
+            /// What the agent did. While the line has no runner (from a launch
+            /// or a refusal until the journal is read), only what it says is
+            /// kept for later: the caller says the stops, the status and the
+            /// session again, and gives nothing, as no `toGive` offers it.
             case agent(Runner.Event)
         }
 
@@ -72,6 +73,7 @@ extension NiruxCloud {
             var next = self
             switch event {
             case .started(let id):
+                guard taskID == nil else { return self }
                 next.taskID = id
             case .wrote(let written):
                 if kept.first?.key == written { next.kept.removeFirst() }

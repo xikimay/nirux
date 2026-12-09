@@ -62,12 +62,13 @@ extension NiruxCloud {
             /// a prompt went in, typed by Nirux too; after a restart, as its
             /// conversation says.
             case waits(at: [Stop])
-            /// Nirux gives the agent the answer numbered `seq`: words, once
-            /// the agent can take them, what this writes is kept where a
-            /// restart finds it, then typed at once at the agent's prompt; a choice, once it reached the
-            /// agent. So a restart gives words again only if they were never
-            /// typed, and a quit while a choice is on its way says it was
-            /// not delivered.
+            /// Nirux gives the agent the answer numbered `seq`, taken from
+            /// `toGive`. Words: once the agent can take them, Nirux keeps
+            /// what this writes where a restart finds it, then types them.
+            /// Owed words write nothing. A choice: once it reached the agent.
+            /// So a restart gives words again only if they were never typed,
+            /// and a quit while a choice is on its way says it was not
+            /// delivered.
             case gives(seq: Int)
             /// Nirux can never type the answer numbered `seq`: the next one
             /// to its wait may be given. The journal says nothing until the
