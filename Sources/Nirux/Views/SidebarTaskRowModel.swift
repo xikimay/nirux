@@ -271,8 +271,8 @@ extension WorkspaceInfo {
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
             return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
-        // A kept agent goes on after its pull request merged.
-        if let pullRequest, !(isResident && pullRequest.mark == .merged) { return pullRequest }
+        // A kept agent goes on after its pull request merged or closed.
+        if let pullRequest, !(isResident && prInfo?.state != .open) { return pullRequest }
         // At rest with no wake noted, it never wakes by itself.
         if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         // The plan's step says itself on every row; the Lead's next step only where asked.

@@ -336,6 +336,7 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Health" }
             let model = try XCTUnwrap(shell.projectMemoryPanel?.model)
             XCTAssertEqual(ProjectMemoryPanel.emptyText(model: model, filtered: false), "Health has no notes yet. It writes them as it works.")
+            XCTAssertNil(model.notice, "its folder's notes, no repository's")
         }
     }
 

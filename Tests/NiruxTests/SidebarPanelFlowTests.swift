@@ -494,6 +494,15 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "archived, its task may come back")
             child.parentWorkspaceID = "a closed task"
             XCTAssertEqual(shell.residentOffer(child), .promote)
+
+            let goneFolder = harness.root + "/repo.gone"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/gone", goneFolder], at: harness.repo)
+            shell.addWorkspace(title: "Gone", cwd: goneFolder, profileID: lead.space)
+            let gone = try named("Gone")
+            try FileManager.default.removeItem(atPath: goneFolder)
+            let goneItem = try XCTUnwrap(try menu(gone).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(goneItem.isEnabled)
+            XCTAssertEqual(goneItem.toolTip, NiruxShellView.goneResidentRefusal)
         }
     }
 
@@ -539,6 +548,17 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(shell.mergedCleanupOffer(workspaceIndex: try index()))
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: try index()))
             XCTAssertEqual(try row().status.text, WorkspaceInfo.noWakeLine, "it goes on after its merge")
+            @MainActor func pullRequest(_ state: GitHub.PullRequestState) -> PRInfo {
+                PRInfo(
+                    number: 7, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                    url: "https://github.com/o/r/pull/7", additions: nil, deletions: nil, changedFiles: nil
+                )
+            }
+            parser.prInfo = pullRequest(.closed)
+            XCTAssertEqual(try row().status.text, WorkspaceInfo.noWakeLine, "nor after it closed")
+            parser.prInfo = pullRequest(.open)
+            XCTAssertEqual(try row().status.text, "#7 · open", "an open one says itself")
+            parser.prInfo = pullRequest(.merged)
             let kept = try titles()
             XCTAssertEqual(kept.filter(["Review Branch", NiruxShellView.keepTitle].contains), ["Review Branch", NiruxShellView.keepTitle])
             XCTAssertEqual(kept.filter([NiruxShellView.discardTitle, "Clean Up Worktree…"].contains), [])
@@ -550,6 +570,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.addWorkspace(title: "Beside", cwd: folder, profileID: lead.space)
             let beside = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(beside.id) }, "nor a workspace beside it")
+            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === beside })))
             let path = try XCTUnwrap(NiruxShellView.worktreeCleanupPath(forCwd: folder))
             XCTAssertEqual(
                 shell.worktreeCleanupCandidate(path: path).inUseProblems, ["“Parser”, an agent you keep, works in this folder: Demote to Task first."],
@@ -581,6 +602,24 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 panel.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
             }
             XCTAssertEqual(panel.noticeRow?.isHidden, false)
+
+            // Keep in Project… merges its branch; the agent and its folder stay.
+            var tools = shell.worktreeCleanupTools()
+            tools.environment = [
+                "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
+            ]
+            let stubbed = tools
+            shell.worktreeCleanupTools = { stubbed }
+            try "kept\n".write(toFile: folder + "/kept.txt", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "kept.txt"], at: folder)
+            try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "keep me"], at: folder)
+            try UIFlowHarness.git(["checkout", "--", "README.md"], at: harness.repo)
+            shell.keepInProject(parser)
+            harness.waitUntil("the merge") { shell.toast?.message == "Kept “Parser”: feat/kept is merged into main" }
+            XCTAssertTrue(parser.isResident)
+            XCTAssertTrue(shell.workspaces.contains { $0 === parser && !$0.isClosing })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/kept.txt"))
 
             // Clean Up Merged Worktrees… lists the worktrees no workspace is open in, never its own.
             let idle = harness.root + "/repo.idle"

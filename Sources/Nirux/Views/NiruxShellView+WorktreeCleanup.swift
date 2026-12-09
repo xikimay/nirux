@@ -66,10 +66,10 @@ extension NiruxShellView {
     }
 
     /// What "Clean Up Worktree…" would clean up for this workspace. Never
-    /// a kept agent: it goes on in its folder.
+    /// a folder a kept agent works in: it goes on there.
     func worktreeCleanupPath(workspaceIndex: Int) -> String? {
-        guard let workspace = workspaces[safe: workspaceIndex], !workspace.isResident else { return nil }
-        return worktreePath(workspaceIndex: workspaceIndex)
+        guard let path = worktreePath(workspaceIndex: workspaceIndex), !keptAgentWorks(in: path) else { return nil }
+        return path
     }
 
     /// The worktree this workspace works in. Never a task without a
@@ -175,13 +175,13 @@ extension NiruxShellView {
         }
     }
 
-    /// The workspaces open at `path` or below it.
     /// An agent the user keeps is open at `path` or below it: nothing
     /// offers to clean that folder up.
     func keptAgentWorks(in path: String) -> Bool {
         worktreeMembers(path).contains(where: \.isResident)
     }
 
+    /// The workspaces open at `path` or below it.
     func worktreeMembers(_ path: String) -> [WorkspaceState] {
         let isInside = Self.containment(in: path)
         return workspaces.filter { !$0.isClosing && !$0.isWaitingTask && isInside($0.cwd) }

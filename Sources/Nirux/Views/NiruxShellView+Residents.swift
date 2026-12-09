@@ -25,16 +25,18 @@ extension NiruxShellView {
     static let archivedResidentRefusal = "Archived: unarchive it first."
     static let waitingResidentRefusal = "Not started: it starts once what it waits for merges."
     static let notTaskResidentRefusal = "Only a task can become an agent: start one with ⌘N."
+    static let goneResidentRefusal = "Its folder is gone: nothing is left to keep."
 
-    /// Nil: nothing to offer (the Lead, a closing one). A workspace that is
-    /// no task (a main checkout) is refused, and a sub-task while its task
-    /// is open, kept or archived as it may be; its task closed, it is a
-    /// task like the others.
+    /// Nil: nothing to offer (the Lead, a closing one). A workspace whose
+    /// folder is gone or that is no task (a main checkout) is refused, and
+    /// a sub-task while its task is open, kept or archived as it may be;
+    /// its task closed, it is a task like the others.
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isLead else { return nil }
         if workspace.isResident { return .demote }
         if workspace.isInactive { return .refused(Self.archivedResidentRefusal) }
         if workspace.isWaitingTask { return .refused(Self.waitingResidentRefusal) }
+        guard FileManager.default.fileExists(atPath: workspace.cwd) else { return .refused(Self.goneResidentRefusal) }
         guard Self.isTask(workspace) else { return .refused(Self.notTaskResidentRefusal) }
         guard isSubtask(workspace) else { return .promote }
         let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
