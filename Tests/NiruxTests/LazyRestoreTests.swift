@@ -263,7 +263,7 @@ final class LazyRestoreTests: XCTestCase {
     /// what one had asked comes back for its row. A task waits for its
     /// Resume. In a space that leaves work at rest after a relaunch, the one
     /// last seen working starts at the launch as the others do, untold.
-    func testAKeptAgentRestsThroughTheUsersQuit() throws {
+    func testAKeptAgentAfterTheUsersQuit() throws {
         func state(_ resumeOnLaunch: AgentResumeOnLaunch = .lazily) -> PersistedState {
             var kept = workspace("kept", [Self.claude(Self.sessionA, status: .working, cwd: root), Self.claude(Self.sessionE, status: .working, cwd: root)])
             kept.isResident = true
@@ -393,13 +393,52 @@ final class LazyRestoreTests: XCTestCase {
             @MainActor func agent(_ title: String) throws -> ColumnState {
                 try XCTUnwrap(shell.workspaces.first { $0.title == title }?.columns.first)
             }
-            XCTAssertEqual(Set(recorder.commands), [Self.resume(Self.sessionA), "command codex resume '\(Self.thread)'"])
+            XCTAssertEqual(recorder.commands.sorted(), [Self.resume(Self.sessionA), "command codex resume '\(Self.thread)'"].sorted())
             XCTAssertFalse(try agent("rests").isAwaitingResume)
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty, "nothing typed")
             XCTAssertEqual(shell.workspaces.first { $0.title == "rests" }?.wokeAt, [], "no wake counted")
             for title in ["asks", "fresh", "task"] {
                 XCTAssertTrue(try agent(title).isAwaitingResume, title)
             }
+        }
+    }
+
+    /// As at the launch, a kept agent rests while another column runs its
+    /// conversation, and while Nirux Cloud holds its task.
+    func testAKeptAgentRestsAtLaunchWhereItCantStartHere() throws {
+        var state = layout()
+        state.workspaces[1].columns = [Self.claude(Self.sessionD, cwd: root, width: 1)]
+        state.workspaces[2].columns = [Self.claude(Self.sessionE, cwd: root, width: 1)]
+        try withRestoredShell(state) { shell, recorder in
+            let (elsewhere, held) = (shell.workspaces[1], shell.workspaces[2])
+            let (runsElsewhere, onCloud) = (try column(shell, 1, 0), try column(shell, 2, 0))
+            let active = try XCTUnwrap(shell.activeWorkspace)
+            // perl keeps its arguments once running; a shell would exec them away.
+            active.addColumn(command: "exec /usr/bin/perl -e 'sleep 30' \(Self.sessionD)")
+            let running = try column(shell, 0, active.focusedIndex)
+            @MainActor func runsSession() -> Bool {
+                let foreground = running.pty?.foregroundProcess(snapshot: ProcessSnapshot())
+                return foreground?.name == "perl" && foreground?.arguments.contains(Self.sessionD) == true
+            }
+            let deadline = Date().addingTimeInterval(5)
+            while !runsSession(), Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            XCTAssertTrue(runsSession(), "the other column's shell didn't start")
+            held.cloudTask = CloudTask(
+                id: "remote", server: URL(fileURLWithPath: root), sessionID: "s1", branch: nil, taken: CloudSnapshot.Taken(content: "digest")
+            )
+            for task in [elsewhere, held] {
+                XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), true))
+            }
+            let started = recorder.commands
+            shell.resumeAfterLaunch(all: false, afterUncleanExit: false)
+            XCTAssertEqual(recorder.commands, started)
+            XCTAssertTrue(runsElsewhere.isAwaitingResume, "another column runs its conversation")
+            XCTAssertTrue(onCloud.isAwaitingResume, "Nirux Cloud holds its task")
+            held.cloudTask = nil
+            shell.resumeAfterLaunch(all: false, afterUncleanExit: false)
+            XCTAssertEqual(recorder.commands, started + [Self.resume(Self.sessionE)], "back from Nirux Cloud, it starts")
         }
     }
 
@@ -481,7 +520,7 @@ final class LazyRestoreTests: XCTestCase {
         try withRestoredShell(state()) { shell, recorder in
             XCTAssertTrue(try column(shell, 1, 0).isAwaitingResume)
             XCTAssertTrue(try column(shell, 2, 0).isAwaitingResume)
-            XCTAssertEqual(Set(recorder.commands), ["command codex resume '\(Self.thread)'", Self.resume(Self.sessionD)],
+            XCTAssertEqual(recorder.commands.sorted(), ["command codex resume '\(Self.thread)'", Self.resume(Self.sessionD)].sorted(),
                            "the column on screen, and the kept agent as any kept one")
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }

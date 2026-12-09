@@ -179,8 +179,11 @@ extension NiruxShellView {
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             if workspace.isResident {
                 let deferred = column.deferredAgent
-                // One archived, or whose conversation Nirux can't name, rests.
-                let resumable = deferred?.launch.sessionID != nil && !workspace.isInactive
+                // One archived or on Nirux Cloud rests, and so does one whose conversation Nirux can't name or
+                // another terminal runs.
+                let launch = deferred?.launch
+                let ownsConversation = launch.map { $0.sessionID != nil && $0.openingElsewhere(liveSessions) == $0 } == true
+                let resumable = ownsConversation && !workspace.isInactive && !cloudHolds(workspace)
                 // An answer to its own Mission question resumes one that asked the user too.
                 let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
                     && resumable && column.agentUUID.map(waiting.contains) == true
