@@ -276,6 +276,21 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testPeerDescriptorsAreReadOnlyForAnAnswerReadyToType() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            var checks = 0
+            harness.shell.sideEffects.sharesTerminalInput = { snapshot, process in
+                checks += 1
+                return snapshot.sharesTerminalInput(process)
+            }
+            let wait = try question(in: task, harness, cloud)
+            XCTAssertEqual(checks, 0)
+            cloud.answer("Renew it", to: wait)
+            sync(harness, until: "the answer typed") { worker.input.contains("Renew it") }
+            XCTAssertGreaterThan(checks, 0)
+        }
+    }
+
     func testOnlyAPeerReadingTheTerminalHoldsAnAnswer() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

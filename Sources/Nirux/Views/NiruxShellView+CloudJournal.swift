@@ -120,7 +120,7 @@ extension NiruxShellView {
             }
             workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line)
             if case .foreground(let pty, let foreground) = agent {
-                giveCloudAnswer(in: workspace, pty: pty, foreground: foreground)
+                giveCloudAnswer(in: workspace, pty: pty, foreground: foreground, heartbeat: snapshot)
             }
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
         }
@@ -319,7 +319,7 @@ extension NiruxShellView {
 
     private func cloudAgent(in column: ColumnState?, snapshot: ProcessSnapshot) -> CloudAgent {
         if let pty = column?.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent == .claude {
-            return snapshot.sharesTerminalInput(foreground.instance) ? .away : .foreground(pty, foreground)
+            return .foreground(pty, foreground)
         }
         if column?.survivingForegroundAgent(in: snapshot) == .claude { return .away }
         return .stopped
@@ -350,7 +350,7 @@ extension NiruxShellView {
     /// The oldest answer to the turn end Claude waits at, typed once its
     /// prompt can take it: saved as given first, so that a relaunch never
     /// types it again.
-    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess) {
+    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot) {
         let endedAt = pty.agentLastTurnEndedAt
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
@@ -361,11 +361,11 @@ extension NiruxShellView {
         }
         // A hook still in the queue may say Claude moved on.
         guard AgentHookCenter.shared.drain(), pty.acceptsQuickAnswer(to: endedAt, foreground: foreground),
-              let held = workspace.cloudJournal
+              !sideEffects.sharesTerminalInput(heartbeat, foreground.instance), let held = workspace.cloudJournal
         else { return }
         // An editor can take the terminal after the heartbeat sampled it.
         let snapshot = readsProcesses()
-        guard pty.foregroundInstance(snapshot: snapshot) == foreground.instance, !snapshot.sharesTerminalInput(foreground.instance) else { return }
+        guard pty.foregroundInstance(snapshot: snapshot) == foreground.instance, !sideEffects.sharesTerminalInput(snapshot, foreground.instance) else { return }
         workspace.cloudJournal?.line = held.line.after(.agent(.gives(seq: answer.seq)))
         guard saveState(snapshot: snapshot) else {
             workspace.cloudJournal = held
