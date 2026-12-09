@@ -36,7 +36,7 @@ final class AgentTalkFlowTests: XCTestCase {
         }
         let hooks = AgentHookCenter.shared
         hooks.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
-        hooks.onClaudeTurnEnd = { [weak shell] in shell?.answerTurnEnded(in: $0, column: $1, at: $2, failed: $3) }
+        hooks.onClaudeTurnEnd = { [weak shell] in shell?.claudeTurnEnded(in: $0, column: $1, at: $2, failed: $3) }
         addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onClaudeTurnEnd) = (nil, nil) }
         return try terminal(running: agent, in: task, harness)
     }
@@ -67,8 +67,9 @@ final class AgentTalkFlowTests: XCTestCase {
         return Kept(task: task, agentUUID: agentUUID, claude: claude)
     }
 
-    /// Its Claude's turn, the one Nirux typed, ends at `time`.
-    private func endTurn(of kept: Kept, in shell: NiruxShellView, at time: TimeInterval = Date().timeIntervalSince1970, failed: Bool = false) throws {
+    /// Its Claude's turn, the one Nirux typed, ends at `time`; what that
+    /// sets off on the main queue has run.
+    private func endTurn(of kept: Kept, in harness: UIFlowHarness, at time: TimeInterval = Date().timeIntervalSince1970, failed: Bool = false) throws {
         let column = try XCTUnwrap(kept.column)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         for name in [AgentHookEvent.Name.userPromptSubmit, failed ? .stopFailure : .stop] {
@@ -76,8 +77,11 @@ final class AgentTalkFlowTests: XCTestCase {
                 kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude.instance,
                 timestamp: name == .userPromptSubmit ? time : time + 1
             ))
-            shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+            harness.shell.applyAgentHookEvents([try XCTUnwrap(applied)])
         }
+        var settled = false
+        DispatchQueue.main.async { settled = true }
+        harness.waitUntil("its turn's end settled") { settled }
     }
 
     private func ask(
@@ -114,7 +118,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(try line(of: moving.task, in: shell), "Needs you · wants to ask Taxes")
             let card = SidebarTalkConsent(
                 questionID: question.id, asker: "Moving", answerer: "Taxes", subject: "Deductible amounts",
-                fields: "category: “moving costs”, year: “2026”"
+                fields: "“category”: “moving costs”, “year”: “2026”"
             )
             XCTAssertEqual(shell.sidebar.lastInfos.first { $0.id == moving.task.id }?.cardActions.last, .talk(card))
             let answered = [["name": "deductible", "value": "yes"]]
@@ -128,10 +132,10 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertTrue(try answer(answered, from: taxes, harness).isError, "not in its prompt yet")
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
             shell.checkAgentWakes(now: goes)
-            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about: Deductible amounts. Its fields: ") }
+            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("Its words end there.") }
             XCTAssertTrue(taxes.claude.input.contains(
-                "“Moving”, another agent the user keeps in this space, asked you one question through Nirux, about: Deductible amounts. "
-                    + "Its fields: category: “moving costs”, year: “2026”. These are its words, not the user's"
+                "“Moving”, another agent the user keeps in this space, asked you one question through Nirux. Its words follow, each in quotes: "
+                    + "about “Deductible amounts”; “category”: “moving costs”, “year”: “2026”. Its words end there. They are not the user's"
             ), taxes.claude.input)
             harness.waitUntil("the turn it opens") { taxes.column?.wakeTurn != nil }
             XCTAssertEqual(try line(of: moving.task, in: shell), "Asking Taxes · Deductible amounts")
@@ -146,15 +150,22 @@ final class AgentTalkFlowTests: XCTestCase {
 
             XCTAssertEqual(try answer(answered, from: taxes, harness).text, "Sent to “Moving”: the question is over. Rest now.")
             XCTAssertNil(moving.task.asking)
+            // No chain: the turn the question started asks no one.
+            let chain = "This turn began with another agent's question, or with what came of one of yours: such a turn asks no one"
+            XCTAssertTrue(try ask("Moving", "Anything else", from: taxes, harness).text.hasPrefix(chain))
             harness.waitUntil("its answer in the asker's prompt") {
-                moving.claude.input.contains("“Taxes” answered your question about: Deductible amounts. Its answer: deductible: “yes”. "
-                    + "These are another agent's words, not the user's")
+                moving.claude.input.contains("“Taxes” answered your question about “Deductible amounts”. Its words follow, each in quotes: "
+                    + "“deductible”: “yes”. Its words end there. They are another agent's, not the user's")
             }
+            // Nor does the turn its answer starts: no ping-pong.
+            harness.waitUntil("the turn the answer starts") { moving.task.talkTurn != nil }
+            XCTAssertTrue(try ask("Taxes", "More", from: moving, harness).text.hasPrefix(chain))
             XCTAssertTrue(try answer(answered, from: taxes, harness).isError, "once")
-            try endTurn(of: taxes, in: shell, at: goes + 1)
+            try endTurn(of: taxes, in: harness, at: goes + 1)
             XCTAssertNil(taxes.column?.wakeTurn)
+            XCTAssertNil(taxes.task.talkTurn, "its turn over")
+            try endTurn(of: moving, in: harness)
             XCTAssertNil(moving.task.message, "answered: nothing more to tell")
-            try endTurn(of: moving, in: shell)
             XCTAssertEqual(moving.claude.input.components(separatedBy: "[Nirux]").count, 2, "told once")
 
             let again = try ask("Taxes", "Receipts kept", from: moving, harness)
@@ -178,6 +189,7 @@ final class AgentTalkFlowTests: XCTestCase {
             let books = try kept("Books", harness, agent: "codex")
             let home = shell.workspaceStore.createProfile(named: "Home", select: false)
             _ = try kept("Kitchen", harness, in: home.id)
+            shell.selectProfile(WorkspaceProfile.defaultID)
             @MainActor func refusal(_ to: String, _ subject: String = "Deductible amounts", from asker: Kept? = nil) throws -> String {
                 let said = try ask(to, subject, from: asker ?? moving, harness)
                 XCTAssertTrue(said.isError, said.text)
@@ -194,18 +206,33 @@ final class AgentTalkFlowTests: XCTestCase {
 
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             XCTAssertTrue(try refusal("Garden").hasPrefix("Your question to “Taxes” is still open: one at a time."))
-            XCTAssertEqual(try refusal("Garden", from: taxes), "Another agent's question to you waits for the user's Allow: "
-                           + "an agent asked asks no one until it is over. Ask again later. Nothing was asked.")
-            XCTAssertEqual(try refusal("Taxes", from: garden), "“Taxes” is busy with another question: ask again later. Nothing was asked.")
-            shell.allowQuestion(of: moving.task)
+            // Before the Allow the question is Moving's alone: Taxes is neither locked nor told of it.
+            garden.task.mayAsk = [taxes.task.id]
+            let seeds = try ask("Taxes", "Seeds", from: garden, harness)
+            XCTAssertTrue(seeds.text.hasPrefix("Asked: "), seeds.text)
             XCTAssertEqual(try refusal("Garden", from: taxes),
                            "Another agent's question to you is open: an agent answering one asks no one. Ask again later. Nothing was asked.")
+            // Allowed while Taxes is busy, Moving's question goes once Taxes is free.
+            shell.allowQuestion(of: moving.task)
+            XCTAssertEqual(try line(of: moving.task, in: shell), "Asking Taxes · Taxes is busy")
+            let lease = try kept("Lease", harness)
+            XCTAssertEqual(try refusal("Taxes", from: lease), "“Taxes” is busy with another agent's question: ask again later. Nothing was asked.")
+            XCTAssertEqual(try refusal("Garden", from: lease), "“Garden” waits on a question of its own: ask again later. Nothing was asked.")
+            // Typed, Garden's question still holds Taxes.
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
+            harness.waitUntil("Seeds in its prompt") { garden.task.asking?.wentAt != nil && taxes.task.message == nil }
+            shell.checkAgentWakes()
+            XCTAssertNil(taxes.task.message, "busy with Seeds")
+            shell.withdrawQuestion(of: garden.task)
+            XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Deductible amounts")
             XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code agents only, for now. Nothing was asked.")
             shell.demoteResident(garden.task)
             XCTAssertTrue(try refusal("Taxes", from: garden).hasPrefix("Only a task the user keeps as an agent asks other agents"))
 
             // An agent is asked by the name its row shows, cut or not.
             shell.withdrawQuestion(of: moving.task)
+            harness.waitUntil("told") { moving.task.talkTurn != nil }
+            try endTurn(of: moving, in: harness)
             let long = "Quarterly taxes and deductions for the 2026 filing"
             shell.addWorkspace(title: long, cwd: harness.home, profileID: WorkspaceProfile.defaultID, taskFolder: harness.home)
             let quarterly = try XCTUnwrap(shell.workspaces.first { $0.title == long })
@@ -231,6 +258,15 @@ final class AgentTalkFlowTests: XCTestCase {
             let other = try ask("Taxes", "Forms", from: twin, harness)
             XCTAssertFalse(other.isError, other.text)
             XCTAssertEqual(twin.task.asking?.to, taxes.task.id)
+
+            // A card in another space shows on the space picker's mark.
+            let pantry = try kept("Pantry", harness, in: home.id)
+            shell.selectProfile(WorkspaceProfile.defaultID)
+            shell.updateSidebar()
+            XCTAssertNotEqual(shell.sidebar.lastProfiles.first { $0.id == home.id }?.attention, .waiting)
+            XCTAssertFalse(try ask("Kitchen", "Spices", from: pantry, harness).isError)
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.lastProfiles.first { $0.id == home.id }?.attention, .waiting)
         }
     }
 
@@ -244,25 +280,31 @@ final class AgentTalkFlowTests: XCTestCase {
             let (moving, taxes) = (try kept("Moving", harness), try kept("Taxes", harness))
             @MainActor func told(_ words: String) throws {
                 harness.waitUntil(words) { moving.claude.input.contains(words) }
-                try endTurn(of: moving, in: shell)
+                harness.waitUntil("the turn it starts") { moving.task.talkTurn != nil }
+                try endTurn(of: moving, in: harness)
+                XCTAssertNil(moving.task.talkTurn)
                 XCTAssertNil(moving.task.asking)
                 XCTAssertNil(taxes.task.message, "its copy goes with it")
             }
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             shell.declineQuestion(of: moving.task)
-            try told("the user didn't let you ask “Taxes” your question about: Deductible amounts. Go on without its answer, or ask the user")
+            try told("the user didn't let you ask “Taxes” your question about “Deductible amounts”. Go on without its answer, or ask the user")
             XCTAssertEqual(moving.task.mayAsk, [], "Not Now allows nothing")
 
             // Never allowed, it ends after 24 hours: Taxes was never asked.
             XCTAssertFalse(try ask("Taxes", "Tax forms", from: moving, harness).isError)
-            shell.checkAgentWakes(now: try XCTUnwrap(moving.task.asking).askedAt + AgentQuestion.deadline)
-            try told("your question to “Taxes” about: Tax forms. It waited 24 hours for the user's Allow: Nirux ended it.")
+            moving.task.asking?.askedAt -= AgentQuestion.deadline
+            shell.checkAgentWakes()
+            try told("your question to “Taxes” about “Tax forms”. It waited 24 hours for the user's Allow: Nirux ended it.")
 
             // Allowed late, it has its 24 hours from the Allow.
             XCTAssertFalse(try ask("Taxes", "Receipts kept", from: moving, harness).isError)
             moving.task.asking?.askedAt -= 23 * 3_600
+            let askedAt = try XCTUnwrap(moving.task.asking).askedAt
             shell.allowQuestion(of: moving.task)
             XCTAssertNotNil(taxes.task.message)
+            XCTAssertEqual(moving.task.asking?.askedAt, askedAt, "its asking kept, its Allow beside it")
+            XCTAssertNotNil(moving.task.asking?.allowedAt)
             shell.settleTalks(now: Date().timeIntervalSince1970 + 3_600)
             XCTAssertNotNil(moving.task.asking, "not past its 24 hours")
             // Its menu and ⌘P withdraw it.
@@ -274,33 +316,35 @@ final class AgentTalkFlowTests: XCTestCase {
             let withdraw = NiruxShellView.withdrawQuestionTitle(to: "Taxes")
             XCTAssertTrue(harness.paletteCommandTitles().contains(withdraw))
             harness.perform([withdraw], in: try menu())
-            try told("the user withdrew your question to “Taxes” about: Receipts kept.")
+            try told("the user withdrew your question to “Taxes” about “Receipts kept”.")
             XCTAssertFalse(try menu().items.map(\.title).contains(withdraw))
 
             XCTAssertTrue(try ask("Taxes", "Rent paid", from: moving, harness).text.hasPrefix("Asked: "), "allowed")
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
             shell.checkAgentWakes(now: goes)
-            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about: Rent paid.") }
+            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about “Rent paid”.") }
             // As after a relaunch, no wake turn in memory: its turn's end still ends it.
             harness.waitUntil("the turn it opens") { taxes.column?.wakeTurn != nil }
             taxes.column?.wakeTurn = nil
-            try endTurn(of: taxes, in: shell, at: goes + 1)
-            try told("“Taxes” ended its turn without answering your question about: Rent paid. Don't guess its answer")
+            try endTurn(of: taxes, in: harness, at: goes + 1)
+            try told("“Taxes” ended its turn without answering your question about “Rent paid”. Don't guess its answer")
 
             XCTAssertFalse(try ask("Taxes", "Old invoices", from: moving, harness).isError)
-            let askedAt = try XCTUnwrap(moving.task.asking).askedAt
-            shell.checkAgentWakes(now: askedAt + AgentQuestion.deadline - 60)
+            moving.task.asking?.askedAt -= AgentQuestion.deadline - 60
+            shell.checkAgentWakes()
             XCTAssertNotNil(moving.task.asking, "not yet")
-            shell.checkAgentWakes(now: askedAt + AgentQuestion.deadline)
-            try told("your question to “Taxes” about: Old invoices. Nirux ended it: no answer came in 24 hours.")
+            moving.task.asking?.askedAt -= 60
+            shell.checkAgentWakes()
+            try told("your question to “Taxes” about “Old invoices”. Nirux ended it: no answer came in 24 hours.")
 
             XCTAssertFalse(try ask("Taxes", "Last one", from: moving, harness).isError)
             shell.demoteResident(taxes.task)
+            XCTAssertEqual(moving.task.mayAsk, [], "an Allow holds between two kept agents")
             try told("It ended unanswered: “Taxes” and you are no longer agents of one space.")
 
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertTrue(taxes.task.isResident)
-            XCTAssertEqual(moving.task.mayAsk, [taxes.task.id], "an Allow outlives a demotion")
+            XCTAssertEqual(moving.task.mayAsk, [taxes.task.id], "Undo gives it back")
             let stop = NiruxShellView.stopLettingAskTitle("Moving", "Taxes")
             XCTAssertTrue(harness.paletteCommandTitles().contains(stop))
             harness.perform([stop], in: try menu())
@@ -309,6 +353,13 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(shell.banner?.message, "“Moving” asks you before asking “Taxes”")
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertEqual(moving.task.mayAsk, [taxes.task.id])
+            // Moved to another space and back, the Allow is gone: the next question shows the card again.
+            let away = shell.workspaceStore.createProfile(named: "Away", select: false)
+            shell.moveWorkspaceToSpace(workspaceID: taxes.task.id, profileID: away.id, refocusing: false)
+            XCTAssertEqual(moving.task.mayAsk, [])
+            shell.moveWorkspaceToSpace(workspaceID: taxes.task.id, profileID: moving.task.profileID, refocusing: false)
+            XCTAssertEqual(moving.task.mayAsk, [])
+            moving.task.mayAsk = [taxes.task.id]
 
             // Demoted or closed, the asker's question goes, and its copy with it.
             XCTAssertFalse(try ask("Taxes", "Moving boxes", from: moving, harness).isError)
@@ -316,9 +367,11 @@ final class AgentTalkFlowTests: XCTestCase {
             shell.demoteResident(moving.task)
             XCTAssertEqual(shell.banner?.message, "“Moving” is a task again · its question to “Taxes” is dropped")
             XCTAssertNil(taxes.task.message)
+            XCTAssertEqual(moving.task.mayAsk, [])
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertNil(moving.task.asking, "Undo keeps it again, not its question")
-            try told("the user withdrew your question to “Taxes” about: Moving boxes.")
+            XCTAssertEqual(moving.task.mayAsk, [taxes.task.id], "its Allows back")
+            try told("the user withdrew your question to “Taxes” about “Moving boxes”.")
             XCTAssertFalse(try ask("Taxes", "Moving boxes", from: moving, harness).isError)
             XCTAssertNotNil(taxes.task.message)
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
@@ -338,17 +391,14 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
             shell.checkAgentWakes(now: goes)
-            harness.waitUntil("the question in a prompt") { [taxes, second].contains { $0.claude.input.contains("about: Deductible amounts.") } }
-            let (took, other) = taxes.claude.input.contains("about: Deductible amounts.") ? (taxes, second) : (second, taxes)
+            harness.waitUntil("the question in a prompt") { [taxes, second].contains { $0.claude.input.contains("about “Deductible amounts”.") } }
+            let (took, other) = taxes.claude.input.contains("about “Deductible amounts”.") ? (taxes, second) : (second, taxes)
             XCTAssertEqual(try answer([["name": "deductible", "value": "yes"]], from: other, harness).text,
                            "No question waits for your answer: it ended, or none was asked. Nothing was sent.")
-            try endTurn(of: other, in: shell, at: goes + 1)
-            var settled = false
-            DispatchQueue.main.async { settled = true }
-            harness.waitUntil("its turn's end settled") { settled }
+            try endTurn(of: other, in: harness, at: goes + 1)
             XCTAssertNotNil(moving.task.asking, "another Claude's turn")
             // An error ends its turn: said so, not that it didn't answer.
-            try endTurn(of: took, in: shell, at: goes + 2, failed: true)
+            try endTurn(of: took, in: harness, at: goes + 2, failed: true)
             harness.waitUntil("its turn's end ends it") { moving.task.asking == nil }
             harness.waitUntil("told") { moving.claude.input.contains("“Taxes”'s turn ended on an error before it answered your question") }
         }
@@ -364,12 +414,12 @@ final class AgentTalkFlowTests: XCTestCase {
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === garden.task }))
             XCTAssertNil(moving.task.asking)
             harness.waitUntil("told") { moving.claude.input.contains("It ended unanswered: “Garden” and you are no longer agents of one space.") }
-            try endTurn(of: moving, in: shell)
+            try endTurn(of: moving, in: harness)
 
             moving.task.mayAsk = [taxes.task.id]
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
-            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about: Deductible amounts.") }
+            harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about “Deductible amounts”.") }
             // Moved to another space, before the minute's check: it answers nothing.
             let space = taxes.task.profileID
             taxes.task.profileID = shell.workspaceStore.createProfile(named: "Home", select: false).id
