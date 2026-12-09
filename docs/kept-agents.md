@@ -4,9 +4,9 @@ A task without a repository (a folder under `~/Nirux Tasks`) can be kept as an a
 
 ## Keeping a task
 
-**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake; a banner says so, with **Undo** while it shows (12 seconds): it comes back with its wake, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+**Promote to Agent…** on a task's row, or in ⌘P, keeps the task as an agent once you confirm: it gets a character of its own and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake and what it keeps an eye on; a banner says so, with **Undo** while it shows (12 seconds): it comes back with them, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
 
-An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes, and its conversations stay in Session History.
+An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes and what it stops keeping an eye on, and its conversations stay in Session History.
 
 <img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
@@ -39,7 +39,7 @@ Folded, the rail shows each agent as its character, with its ring, and a line be
 
 ## Wakes
 
-A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its character then falls asleep and its line ends with the day; selected, it reads `Next: Dec 12 · prescription renewal`. At that time Nirux types the reason into its prompt. The agent reads its notes, then asks you something, or notes its next wake and rests again. "Every morning" works this way: at each wake, the agent notes the next morning.
+A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and time at least 15 minutes away, and a few words saying why. Its character then falls asleep and its line ends with the day; selected, it reads `Next: Dec 12 · prescription renewal`. At that time Nirux types the reason into its prompt. The agent reads its notes, then asks you something, or notes its next wake and rests again. For something to look at again and again, see [Keep an Eye On…](#keep-an-eye-on).
 
 - One wake at a time: a new one replaces the last. A local time the clocks skip (summer time starts) is refused; one they play twice is its first.
 - Nirux types the wake only at a free prompt. While you write there, a dialog is open, a question to you waits or a turn runs, the row reads `Wake waits · prompt busy`.
@@ -52,7 +52,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - Past the space's task budget, no wake goes. The row reads `Needs you · over budget`, in amber, until you press **Continue** under it or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
 - A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Needs you · 30 wakes today`, in amber, with **Continue** under it, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
-- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now goes as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows; it notes the wake again unless the agent noted another or was closed since.
+- The row's menu, and ⌘P, have **Wake Now** and **Cancel Wake**. Wake Now sends the first of its wake and its look, as soon as the agent's prompt is free, whatever its time, its budget or the day's count; at your shell, it starts Claude there. After Cancel Wake, a banner offers **Undo** while it shows; it notes the wake again unless the agent noted another or was closed since.
 - An agent at rest with no wake noted says `No wake noted` on its selected line: it won't wake by itself. A turn that just ended, or a pull request, says its own line first.
 - What waits for you (a step of yours, a blocker) and a pull request ready to merge or with checks running show on the row before its wake.
 - Only Claude Code agents have wakes for now. Codex and Antigravity agents are told so when they ask.
@@ -73,6 +73,19 @@ After a wake, an agent's line tells what it found without you opening its termin
 - Only a wake's own turn tells what it found. After a wake you step into (a key typed in its terminal before its turn ends, Esc included), one Nirux stops (the Lead's interrupt, Interrupt on its row) or one that took in a message from the Lead or another task before it ended, the line only says when it woke. A turn you start leaves the line as it was, and so does a wake cut short because Nirux quit.
 - The line takes two lines at most and ends after a whole word, then `…`: point at it to read the rest.
 - Demote to Task drops it; Undo brings it back.
+
+## Keep an Eye On…
+
+**Keep an Eye On…** on a kept agent's menu, or in ⌘P while it is on screen, gives it something to look at for you on a rhythm: a few words (120 characters at most) and **Every morning** (9:00), **Every Monday** (9:00) or **Every hour** (on the hour). A toast says it: `“Moving” keeps an eye on “new quotes from the movers”, every morning at 09:00.` The agent then sleeps until its first look; selected, its row reads `Keeps an eye on: new quotes from the movers`, then `Next: Thu 09:00 · every morning`.
+
+<img src="images/kept-agents-keep-an-eye.png" width="440" alt="The sheet: What should “Moving” keep an eye on? A field holding New quotes from the movers, then Every morning, Every Monday and Every hour, then Cancel and Keep an Eye"> <img src="images/kept-agents-keep-an-eye-row.png" width="268" alt="Moving selected: its goal, then Last: today 09:00 · a third quote came in: 1,390, then Keeps an eye on: new quotes from the movers, then Next: Fri 09:00 · every morning">
+
+- At its time, Nirux types the look into the agent's prompt as it types a wake, `[Nirux] Dec 10 at 09:00. The user has you keep an eye, every morning, on: new quotes from the movers.`, and notes the next one: the next morning, Monday or hour, at least 15 minutes later. The agent reads its notes, looks, and says what is new since its last look, or that nothing is; its row's **Last** line says it, with a dot when there is news.
+- A look is a wake: it waits for a free prompt and the week's budget as a wake does, and holds while the agent's own wakes are past 30 today. It doesn't count among them: you set it. A look missed while Nirux was closed or the Mac asleep goes once, as soon as it can, then the rhythm goes on. **Wake Now** sends it at once; the next one comes at its usual time, 15 minutes later at least.
+- One thing at a time, beside the agent's own wake: `wake_me` neither replaces nor moves it, and the first of the two shows on the row. **Cancel Wake** is for the agent's own wake only.
+- **Stop Keeping an Eye**, in place of Keep an Eye On… on its menu and in ⌘P, ends it; a banner offers **Undo** while it shows, which brings it back unless you gave it another since. To change what it looks at or how often, stop it, then keep an eye again.
+- The words stay as you typed them, capitals included; only spaces and line breaks are tidied.
+- Looks go to Claude Code only, as wakes do: on an agent whose terminal runs Codex or Antigravity, Keep an Eye On… says so and opens nothing.
 
 ## What it knows
 

@@ -172,12 +172,12 @@ final class SidebarWorkspaceCardRenderer {
             append(label)
             top -= Metrics.statusRowHeight
         }
-        if let last = layout.lastText {
-            let height = CGFloat(layout.lastLineCount) * Metrics.statusRowHeight
-            let label = SidebarWrappedText.label(last, lineHeight: Metrics.statusRowHeight, maxLines: SidebarCardLayout.lastLineLimit)
+        for line in layout.agentLines {
+            let height = CGFloat(line.lineCount) * Metrics.statusRowHeight
+            let label = SidebarWrappedText.label(line.text, lineHeight: Metrics.statusRowHeight, maxLines: SidebarCardLayout.AgentLine.limit)
             label.frame = NSRect(x: layout.indentX, y: top - height, width: max(0, layout.contentMaxX - layout.indentX), height: height)
-            label.toolTip = workspace.last?.line
-            if let whole = layout.uncutLast { label.setAccessibilityLabel(whole) }
+            label.toolTip = line.whole
+            if line.isCut { label.setAccessibilityLabel(line.whole) }
             append(label)
             top -= height
         }
@@ -344,6 +344,7 @@ final class SidebarWorkspaceCardRenderer {
         lines.append("Phase: \(workspace.phase.displayName)")
         if let purpose = workspace.purpose { lines.append("Purpose: \(purpose)") }
         if let last = workspace.last { lines.append(last.line) }
+        if let watch = workspace.watch { lines.append(watch) }
         // An agent's "Last" is its wake's: where its own turns left it reads apart.
         if let summary = workspace.lastSummary, summary != layout.summary.status.text, summary != workspace.last?.words {
             lines.append("\(workspace.last == nil ? "Last" : "Status"): \(summary)")

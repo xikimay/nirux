@@ -267,3 +267,88 @@ struct AgentWakeTests {
         #expect(try JSONDecoder().decode(AgentWake.self, from: JSONEncoder().encode(wake)) == wake)
     }
 }
+
+// MARK: - Keep an Eye On…
+
+extension AgentWakeTests {
+    /// Each rhythm at its first time after a moment: 9:00, Monday's 9:00,
+    /// the hour's start.
+    @Test func aLookComesAtItsRhythmsTime() throws {
+        func next(_ rhythm: AgentWake.Rhythm, after text: String) throws -> TimeInterval { rhythm.next(after: try local(text), timeZone: paris) }
+        #expect(try next(.morning, after: "2026-12-03T22:00") == local("2026-12-04T09:00"))
+        #expect(try next(.morning, after: "2026-12-04T08:59") == local("2026-12-04T09:00"))
+        #expect(try next(.morning, after: "2026-12-04T09:00") == local("2026-12-05T09:00"), "after it, not at it")
+        #expect(try next(.monday, after: "2026-12-03T22:00") == local("2026-12-07T09:00"))
+        #expect(try next(.monday, after: "2026-12-07T08:00") == local("2026-12-07T09:00"))
+        #expect(try next(.hour, after: "2026-12-03T22:10") == local("2026-12-03T23:00"))
+        #expect(try next(.hour, after: "2026-12-03T23:00") == local("2026-12-04T00:00"))
+        #expect(try next(.hour, after: "2026-03-29T01:30") == local("2026-03-29T03:00"), "the night the clocks skip 02:00")
+        #expect(AgentWake.Rhythm.allCases.map(\.title) == ["Every morning", "Every Monday", "Every hour"])
+    }
+
+    /// Gone, a look is noted again at its rhythm, a rest at least later,
+    /// whoever sent it; a wake of the agent's own isn't.
+    @Test func aLookComesBackAndAWakeDoesNot() throws {
+        let morning = try #require(AgentWake.look(on: "new quotes", every: .morning, now: now, timeZone: paris))
+        #expect(morning == AgentWake(at: try local("2026-12-04T09:00"), reason: "new quotes", every: .morning))
+        #expect(morning.again(after: morning.at, timeZone: paris) == AgentWake(at: try local("2026-12-05T09:00"), reason: "new quotes", every: .morning))
+        #expect(morning.counted(in: [now], at: morning.at, timeZone: paris) == [now], "the user set it: it isn't the agent's to count")
+        var pressed = AgentWake(at: try local("2026-12-03T23:00"), reason: "new quotes", byUser: true, every: .hour)
+        pressed.failure = .init(at: now, why: "no Claude")
+        let after = pressed.again(after: try local("2026-12-03T22:50"), timeZone: paris)
+        #expect(after == AgentWake(at: try local("2026-12-04T00:00"), reason: "new quotes", every: .hour), "23:00 is too close")
+        #expect(AgentWake(at: now, reason: "renewal").again(after: now, timeZone: paris) == nil)
+    }
+
+    /// What it keeps an eye on is cleaned as a wake's reason, and fits its row.
+    @Test func aLooksWordsAreCleanedAndFitItsRow() {
+        #expect(AgentWake.lookWords("  new quotes\n") == "new quotes")
+        #expect(AgentWake.lookWords(" \n ") == nil)
+        #expect(AgentWake.lookWords(String(repeating: "a", count: AgentWake.maxReasonLength)) != nil)
+        #expect(AgentWake.lookWords(String(repeating: "a", count: AgentWake.maxReasonLength + 1)) == nil)
+        #expect(AgentWake.look(on: String(repeating: "a", count: AgentWake.maxReasonLength + 1), every: .hour, now: now, timeZone: paris) == nil)
+    }
+
+    @Test func ofAWakeAndALookTheFirstGoes() {
+        let own = AgentWake(at: now + 7_200, reason: "renewal")
+        let look = AgentWake(at: now + 3_600, reason: "new quotes", every: .hour)
+        #expect(AgentWake.first(own, look) == look)
+        #expect(AgentWake.first(nil, look) == look)
+        #expect(AgentWake.first(own, nil) == own)
+        var sent = own
+        sent.byUser = true
+        #expect(AgentWake.first(sent, look) == sent, "the one the user sent")
+        var lookSent = look
+        lookSent.at = own.at + 60
+        lookSent.byUser = true
+        #expect(AgentWake.first(own, lookSent) == lookSent)
+        #expect(AgentWake.first(AgentWake(at: look.at, reason: "renewal"), look)?.every == nil, "at the same time, the agent's own")
+    }
+
+    /// Its prompt says what the agent keeps an eye on and how often, and
+    /// that Nirux wakes it again; its row ends on its rhythm.
+    @Test func aLookSaysWhatItIsAndThatItComesBack() throws {
+        let look = AgentWake(at: try local("2026-12-04T09:00"), reason: "new quotes", every: .morning)
+        let prompt = look.prompt(now: look.at, timeZone: paris)
+        #expect(prompt == "[Nirux] Dec 4 at 09:00. The user has you keep an eye, every morning, on: new quotes. Read your notes, look, then say "
+            + "what is new since your last look, or that nothing is; end on a question if the user is needed. Nirux wakes you for it again: "
+            + "note no wake for it.")
+        #expect(look.opens(["claude", prompt], timeZone: paris))
+        #expect(!AgentWake(at: look.at, reason: "new quotes").opens(["claude", prompt], timeZone: paris), "a wake of its own is for something")
+        #expect(look.prompt(now: look.at + 3_600, timeZone: paris).hasPrefix(
+            "[Nirux] The user has you keep an eye, every morning, on: new quotes. Your look of Dec 4 at 09:00 waited. Nirux was closed"
+        ))
+        var pressed = look
+        pressed.byUser = true
+        #expect(pressed.prompt(now: now, timeZone: paris).hasPrefix(
+            "[Nirux] The user wakes you now. The user has you keep an eye, every morning, on: new quotes. This look was noted for Dec 4 at 09:00."
+        ))
+        #expect(look.line(.next, when: "tomorrow 9:00") == "Next: tomorrow 9:00 · every morning")
+        #expect(look.watchLine == "Keeps an eye on: new quotes")
+        let british = Locale(identifier: "en_GB")
+        #expect(look.rhythm(timeZone: paris, locale: british) == "every morning at 09:00")
+        #expect(AgentWake(at: try local("2026-12-03T23:00"), reason: "q", every: .hour).rhythm(timeZone: paris, locale: british) == "every hour from 23:00")
+        #expect(AgentWake(at: now, reason: "renewal").rhythm(timeZone: paris, locale: british) == nil)
+        #expect(try JSONDecoder().decode(AgentWake.self, from: JSONEncoder().encode(look)) == look, "kept in state.json")
+    }
+}

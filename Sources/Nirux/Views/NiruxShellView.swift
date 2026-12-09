@@ -309,6 +309,7 @@ final class NiruxShellView: NSView {
     var dailyPassWakeObservers: [NSObjectProtocol] = []
     /// The sheet that adds a rule to a space's brief (LearnedRuleSheet).
     var learnedRuleSheet: LearnedRuleSheet?
+    var keepAnEyeSheet: KeepAnEyeSheet?
     /// ⌘P's workspace rows and Next Waiting Task (⌘J).
     let quickSwitch = QuickSwitchState()
 

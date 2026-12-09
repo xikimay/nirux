@@ -326,8 +326,6 @@ struct SidebarWake: Hashable {
     /// Asleep until then: the day its line says ("Dec 12"), and the moment.
     var when: String?
     var at: TimeInterval = 0
-    /// A turn Nirux's quit cut, held (`NiruxShellView.goOn`): no wake of its own to cancel.
-    var isCutTurn = false
 }
 
 /// A kept agent's last wake on its row (`AgentLast.line`).
@@ -422,8 +420,12 @@ struct WorkspaceInfo: Hashable {
     var isResident = false
     /// Listed above the Plan and Tasks headers.
     var isPinned: Bool { isLead || isResident }
-    /// A kept agent's wake (`WorkspaceState.wake`), as its row says it.
+    /// A kept agent's next wake (`WorkspaceState.nextWake`), as its row says it.
     var wake: SidebarWake?
+    /// A wake of its own is noted: Cancel Wake's.
+    var hasOwnWake = false
+    /// What it keeps an eye on (`AgentWake.watchLine`), on its selected row.
+    var watch: String?
     /// A kept agent's last wake (`WorkspaceState.last`), as its row says it.
     var last: SidebarLast?
     /// A kept agent's character (`WorkspaceState.character`).
@@ -654,6 +656,8 @@ enum WorkspaceSidebarAction {
     case promoteToResident, demoteResident, whatItKnows
     /// A kept agent's wake (NiruxShellView+Wakes).
     case wakeNow, cancelWake
+    /// What it keeps an eye on (NiruxShellView+KeepAnEye).
+    case keepAnEye, stopKeepingAnEye
     /// A finished turn's "Done · See changes".
     case seeChanges
     /// Nirux Cloud (NiruxShellView+CloudHandoff).

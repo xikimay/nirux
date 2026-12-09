@@ -28,6 +28,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             "testWakeMenuItems": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testAgentMenuItems": [SidebarView.renameAgentTitle, SidebarView.closeAgentTitle],
             "testWhatItKnowsMenuItem": [NiruxShellView.whatItKnowsTitle],
+            "testKeepAnEyeMenuItems": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
             "testNewSubtaskMenuItem": [SidebarView.newSubtaskTitle],
             "testAddRuleMenuItem": [SidebarView.addRuleTitle],
             "testCIFailureMenuItems": ["Ask Agent Why CI Failed", "Rerun Failed CI Jobs…"],
@@ -104,7 +105,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.workspaces[keptIndex].wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
             shell.updateSidebar()
             let waking = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
-            let titles = (menus + [leadMenu, promotable, kept, waking]).flatMap(\.items)
+            // Keeping an eye: Stop Keeping an Eye.
+            shell.workspaces[keptIndex].watch = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "new quotes", every: .morning)
+            shell.updateSidebar()
+            let watching = shell.sidebar.workspaceActionMenu(workspaceIndex: keptIndex, columnIndex: nil)
+            let titles = (menus + [leadMenu, promotable, kept, waking, watching]).flatMap(\.items)
                 .filter { !$0.isSeparatorItem && !spaces.contains(ObjectIdentifier($0)) }.map(\.title)
             Self.menuCoverage.checkEveryItemIsCovered(
                 offered: Array(Set(titles)), testNames: UIFlowCoverage.testNames(of: Self.self)
@@ -159,6 +164,41 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
+    /// A kept agent's menu: Keep an Eye On… opens its sheet, whose Cancel
+    /// notes nothing; once it keeps an eye, Stop Keeping an Eye in its
+    /// place drops the look.
+    func testKeepAnEyeMenuItems() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(shell.activeWorkspace)
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === health }), columnIndex: nil)
+            }
+            XCTAssertFalse(try menu().items.contains { $0.title == NiruxShellView.keepAnEyeTitle }, "not kept")
+            shell.requestWatch(for: health)
+            XCTAssertNil(shell.keepAnEyeSheet, "nor from a menu older than that")
+            health.isResident = true
+            harness.perform([NiruxShellView.keepAnEyeTitle], in: try menu())
+            let sheet = try XCTUnwrap(shell.keepAnEyeSheet)
+            XCTAssertIdentical(harness.window.attachedSheet, sheet.window)
+            let rhythms = (0..<sheet.rhythmControl.segmentCount).map { sheet.rhythmControl.label(forSegment: $0) }
+            XCTAssertEqual(rhythms, ["Every morning", "Every Monday", "Every hour"])
+            harness.type("new quotes", into: sheet.whatField)
+            sheet.cancel()
+            XCTAssertFalse(sheet.isOpen)
+            XCTAssertNil(health.watch)
+
+            health.watch = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "new quotes", every: .morning)
+            XCTAssertFalse(try menu().items.contains { $0.title == NiruxShellView.keepAnEyeTitle })
+            harness.perform([NiruxShellView.stopKeepingAnEyeTitle], in: try menu())
+            XCTAssertNil(health.watch)
+        }
+    }
+
     /// A kept agent's menu, another task on screen: What It Knows… opens
     /// its notes in Space Memory, named after it; a note corrected and one
     /// deleted there are so on disk. A task that isn't kept is offered
@@ -197,7 +237,8 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             health.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
             let titles = try menu(health).items.map(\.title)
             let agentItems = [
-                NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle
+                NiruxShellView.whatItKnowsTitle, NiruxShellView.keepAnEyeTitle, NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle,
+                NiruxShellView.demoteToTaskTitle
             ]
             XCTAssertEqual(titles.filter(agentItems.contains), agentItems)
             harness.perform([NiruxShellView.whatItKnowsTitle], in: try menu(health))
