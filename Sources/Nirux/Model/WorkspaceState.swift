@@ -267,6 +267,8 @@ final class WorkspaceState {
     private(set) var awaitedTurnStatus: TimeInterval?
     private(set) var settledTurnStatus: TimeInterval?
     var lastActivityAt: TimeInterval?
+    /// When the user chose Keep in Tasks: its row stays out of Finished until it moves again (`DailyPass.finish`).
+    var keptInTasksAt: TimeInterval?
     var nextStep: String?
     var blocker: String?
     /// The Lead wrote `nextStep` (or `blocker`), not the user: its next

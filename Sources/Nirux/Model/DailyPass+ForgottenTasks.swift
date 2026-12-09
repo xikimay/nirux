@@ -58,6 +58,13 @@ extension DailyPass {
         var lastCommitAt: TimeInterval?
         /// Its result, when nothing came after it (`resultAt`).
         var resultAt: TimeInterval?
+        /// When the user kept it in Tasks (`WorkspaceState.keptInTasksAt`).
+        var keptInTasksAt: TimeInterval?
+
+        /// Kept in Tasks by the user, and nothing moved since: not finished, not forgotten.
+        var isKept: Bool {
+            keptInTasksAt.map { kept in (lastActivity?.time ?? -.infinity) <= kept } ?? false
+        }
 
         /// The newest start of its pull request's checks: a push, or a rerun.
         var lastCheckRunAt: TimeInterval? {
@@ -74,6 +81,36 @@ extension DailyPass {
         /// No pull request, as read: a task whose branch was never read may
         /// have one.
         var hasNoPullRequest: Bool { pullRequest == nil && (isFolderTask || pullRequestReadAt != nil) }
+    }
+
+    /// How a task's work ended: what the digest calls closable and the sidebar folds under Finished.
+    enum Finish: Hashable, Sendable {
+        case merged(pullRequest: Int)
+        case closedUnmerged(pullRequest: Int)
+        case resultSent(at: TimeInterval)
+    }
+
+    /// `task`'s work over at `now`: its pull request merged or closed, or its result with nothing after it, no pull
+    /// request and a day gone. Nil while the user keeps it in Tasks.
+    static func finish(of task: TaskActivity, now: TimeInterval) -> Finish? {
+        guard !task.isKept, let outcome = outcome(of: task) else { return nil }
+        if case .resultSent(let result) = outcome {
+            // A day since the result, whatever came just before it.
+            guard let last = task.lastActivity, now - max(last.time, result) >= unattendedAfter else { return nil }
+        }
+        return outcome
+    }
+
+    /// How `task`'s work ended, however recently.
+    private static func outcome(of task: TaskActivity) -> Finish? {
+        if let pull = task.pullRequest {
+            if task.mergedLately || pull.state == .merged { return .merged(pullRequest: pull.number) }
+            if pull.state == .closed { return .closedUnmerged(pullRequest: pull.number) }
+        }
+        // Activity past the turn that sent the result is new work.
+        guard task.hasNoPullRequest, let result = task.resultAt, let last = task.lastActivity, last.time <= result + resultTurn
+        else { return nil }
+        return .resultSent(at: result)
     }
 
     struct ForgottenTask: Equatable, Sendable {
@@ -118,7 +155,7 @@ extension DailyPass {
 
     private static func forgotten(_ task: TaskActivity, now: TimeInterval, timeZone: TimeZone) -> ForgottenTask? {
         // Kept by the user: what it waits on still opens the morning line.
-        guard !task.isResident else { return nil }
+        guard !task.isResident, !task.isKept else { return nil }
         let last = task.lastActivity
         func entry(_ kind: ForgottenTask.Kind, _ reason: String, _ move: String) -> ForgottenTask {
             var line = "- “\(MissionPromptText.quoted(task.title))”"
@@ -132,21 +169,21 @@ extension DailyPass {
         }
         // Not its own to close: its parent's, else the user's.
         let owner = task.notYours.map { _ in task.parentTitle.map { "tell “\(MissionPromptText.quoted($0))”, the task that started it" } ?? "ask the user" }
-        let pull = task.pullRequest
-        if let pull, task.mergedLately || pull.state == .merged {
-            return entry(.closable, "PR #\(pull.number) merged", task.isImported
+        switch outcome(of: task) {
+        case .merged(let number)?:
+            return entry(.closable, "PR #\(number) merged", task.isImported
                 ? "close_task (its worktree stays: Nirux didn't make it, ask the user whether to remove it)" : "close_task")
-        }
-        if let pull, pull.state == .closed {
-            return entry(.closable, "PR #\(pull.number) closed unmerged", "ask the user whether it was dropped, then close_task")
-        }
-        guard let last else { return nil }
-        if task.hasNoPullRequest, let result = task.resultAt, last.time <= result + resultTurn {
-            // A day since the result, whatever came just before it.
-            guard now - max(last.time, result) >= unattendedAfter else { return nil }
+        case .closedUnmerged(let number)?:
+            return entry(.closable, "PR #\(number) closed unmerged", "ask the user whether it was dropped, then close_task")
+        case .resultSent(let result)?:
+            guard finish(of: task, now: now) != nil else { return nil }
             let close = task.isFolderTask ? "close_task once the user has its result (its folder goes to the Trash)" : "close_task"
             return entry(.closable, "result sent \(clock(result, timeZone: timeZone)), nothing since, no pull request", owner ?? close)
+        case nil:
+            break
         }
+        guard let last else { return nil }
+        let pull = task.pullRequest
         let idle = now - last.time
         if let pull, isWaiting(pull, repositoryBase: task.repositoryBase) {
             guard idle >= unattendedAfter else { return nil }

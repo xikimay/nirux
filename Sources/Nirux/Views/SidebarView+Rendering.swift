@@ -48,7 +48,11 @@ extension SidebarView {
         let sleepers = groupedSleepers
         groupedSleeperIDs = Set(sleepers.map(\.id))
         let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
-        let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
+        var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
+        let finished = Self.finishedSplit(planned.tasks)
+        planned.tasks = finished.kept
+        let finishedCount = finished.finished.count { if case .workspace = $0 { true } else { false } }
+        let shownFinished = showsFinished ? finished.finished : []
         inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }
         let listedInactiveInfos = inactiveInfos.filter(listsWorkspace)
@@ -62,6 +66,7 @@ extension SidebarView {
                 pinnedInfos: leadInfos + residentInfos,
                 sleeperCount: sleepers.count,
                 planned: planned,
+                finished: finishedCount > 0 ? shownFinished : nil,
                 archivedHeight: inactiveInfos.isEmpty ? nil : archived,
                 onboardingHeight: onboardingCardHeight(listWidth: width),
                 width: width
@@ -70,7 +75,7 @@ extension SidebarView {
         }
         listWidth = fitted.width
         let (archivedHeight, contentH) = fitted.measured
-        let plannedInfos = (planned.lead + planned.tasks + planned.plan).compactMap { row in
+        let plannedInfos = (planned.lead + planned.tasks + planned.plan + shownFinished).compactMap { row in
             if case .workspace(let info) = row { info } else { nil }
         }
         // The lines with a character stand in one pane of glass, the sleepers' last.
@@ -125,6 +130,7 @@ extension SidebarView {
             builtPlanRows = Array(zip(planned.plan, rows.frames))
             yOffset = buildDoneYesterday(top: rows.bottomY)
         }
+        yOffset = buildFinished(shownFinished, count: finishedCount, top: yOffset)
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
             onboardingCard.frame.origin = NSPoint(
@@ -268,7 +274,7 @@ extension SidebarView {
     /// without an Archived row.
     private func expandedContentHeight(
         hasPicker: Bool, pinnedInfos: [WorkspaceInfo], sleeperCount: Int,
-        planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>),
+        planned: (plan: [PlanRow], tasks: [PlanRow], lead: [PlanRow], inFeature: Set<String>), finished: [PlanRow]?,
         archivedHeight: CGFloat?, onboardingHeight: CGFloat?, width: CGFloat
     ) -> CGFloat {
         typealias Metrics = SidebarExpandedMetrics
@@ -287,6 +293,7 @@ extension SidebarView {
         if !doneYesterday.isEmpty {
             height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(completedRows, width: width)
         }
+        if let finished { height += Metrics.navigatorRowHeight + Metrics.workspaceGap + planRowsHeight(finished, width: width) }
         if let onboardingHeight { height += Metrics.onboardingCardGap + onboardingHeight }
         if let archivedHeight { height += Metrics.archivedGap + archivedHeight + Metrics.archivedRowHeight }
         return height + Metrics.bottomPadding
@@ -675,6 +682,25 @@ extension SidebarView {
                                     press: { [weak self] in self?.toggleDoneYesterday() })
         row.control.setAccessibilityExpanded(showsDoneYesterday)
         return buildPlanRows(completedRows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
+    }
+
+    static let finishedTitle = "Finished"
+
+    /// The Finished row, then while unfolded its tasks (`finishedSplit`).
+    private func buildFinished(_ rows: [PlanRow], count: Int, top: CGFloat) -> CGFloat {
+        guard count > 0 else { return top }
+        typealias Metrics = SidebarExpandedMetrics
+        let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
+                           width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
+        let title = "\(Self.finishedTitle) · \(count)"
+        let row = buildNavigatorRow(
+            title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
+            color: Theme.Color.textSecondary, label: title,
+            tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
+            press: { [weak self] in self?.toggleFinished() }
+        )
+        row.control.setAccessibilityExpanded(showsFinished)
+        return buildPlanRows(rows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 
     private func buildArchivedRow(count: Int, frame: NSRect) {

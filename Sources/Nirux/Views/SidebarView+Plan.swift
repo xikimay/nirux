@@ -176,6 +176,21 @@ extension SidebarView {
         return Set((plan?.lines ?? []).filter { $0.kind == .feature && $0.id != open }.map(\.id))
     }
 
+    /// `rows`, the tasks in no feature, by family (a task, its sub-tasks and the lines under it): those listed under
+    /// Finished are families whose tasks are all over, none on screen, asking the user or working.
+    static func finishedSplit(_ rows: [PlanRow]) -> (kept: [PlanRow], finished: [PlanRow]) {
+        var families: [[PlanRow]] = []
+        for row in rows {
+            let startsFamily = if case .workspace(let info) = row { info.parentTitle == nil } else { false }
+            if startsFamily || families.isEmpty { families.append([row]) } else { families[families.count - 1].append(row) }
+        }
+        func isOver(_ family: [PlanRow]) -> Bool {
+            let infos = family.compactMap { row -> WorkspaceInfo? in if case .workspace(let info) = row { info } else { nil } }
+            return !infos.isEmpty && infos.allSatisfy { $0.finish != nil && !$0.isActive && !$0.asksUser && $0.cardState != .working }
+        }
+        return (families.filter { !isOver($0) }.flatMap { $0 }, families.filter(isOver).flatMap { $0 })
+    }
+
     /// A task's row the day plan hides under a folded feature, as last built.
     func isHiddenUnderFold(_ row: WorkspaceInfo) -> Bool {
         guard plan != nil, !row.isInactive, !row.isPinned else { return false }

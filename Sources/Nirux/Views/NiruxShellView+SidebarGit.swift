@@ -28,6 +28,7 @@ extension NiruxShellView {
         requestsState.seenHandedOff.formIntersection(requestsState.handedOff.values.map(\.question.questionID))
         let appIsActive = sideEffects.appIsActive()
         var readALast = false
+        let missions = Dictionary(grouping: MissionStore.shared.missions, by: \.childWorkspaceID)
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
@@ -71,6 +72,7 @@ extension NiruxShellView {
             var info = sidebarWorkspaceInfo(
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
+            info.finish = Self.finish(of: workspace, missions: missions[workspace.id] ?? [], now: now)
             if workspace.isLead {
                 let foreground = leadTerminal.flatMap { foregroundProcesses[ObjectIdentifier($0)] }
                 info.leadLaunchIssue = leadLaunchIssue(in: workspace, foreground: foreground, snapshot: snapshot)
@@ -218,6 +220,21 @@ extension NiruxShellView {
             waitingMessages: waitingMessages,
             id: col.id
         )
+    }
+
+    /// How a task's work ended, for the sidebar's Finished: the digest's closable task (`DailyPass.finish`), and a day
+    /// without activity, so a task merged or closed a moment ago keeps its row.
+    static func finish(of workspace: WorkspaceState, missions: [Mission], now: TimeInterval) -> DailyPass.Finish? {
+        guard !workspace.isLead, !workspace.isResident, !workspace.isInactive else { return nil }
+        let task = DailyPass.TaskActivity(
+            id: workspace.id, title: workspace.title, isFolderTask: workspace.isFolderTask, pullRequest: workspace.prInfo,
+            pullRequestReadAt: workspace.pullRequestReadAt, lastTurnAt: workspace.lastActivityAt, resultAt: DailyPass.resultAt(missions),
+            keptInTasksAt: workspace.keptInTasksAt
+        )
+        guard let finish = DailyPass.finish(of: task, now: now),
+              now - (task.lastActivity?.time ?? -.infinity) >= DailyPass.unattendedAfter
+        else { return nil }
+        return finish
     }
 
     /// A task's row, from its columns' facts.

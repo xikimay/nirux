@@ -237,6 +237,15 @@ to its original line. The Lead sees yesterday and recent history in
 `read_plan`. The daily pass lists yesterday’s completions and open lines
 carried over so the Lead can propose what to close. The user decides.
 
+## Finished
+
+The tasks in no feature whose work is over list under a folded “Finished · N” at the end of Tasks: the daily
+pass's closable tasks (a pull request merged or closed unmerged, a result sent a day ago), quiet for a day
+(`DailyPass.finish`). A task folds with its sub-tasks and the lines under it, only when all of them are over, and
+never while it is on screen, asks the user or works. Organize › Keep in Tasks takes one back
+(`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
+the list again.
+
 ## Pull requests
 
 1. The model (lane 1).

@@ -473,6 +473,9 @@ extension NiruxShellView {
             let restored = workspaces[workspaceIndex]
             didChange = workspaceStore.setWorkspaceInactive(at: workspaceIndex, false)
             if didChange { workspaceStore.selectWorkspace(id: restored.id) }
+        case .keepInTasks:
+            workspaces[workspaceIndex].keptInTasksAt = Date().timeIntervalSince1970
+            didChange = true
         case .markInactive:
             let archived = workspaces[workspaceIndex]
             didChange = workspaceStore.setWorkspaceInactive(at: workspaceIndex, true)

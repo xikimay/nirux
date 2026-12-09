@@ -140,6 +140,10 @@ along with the PR, so a pending or failed first read leaves its status unknown.
 - **quiet**: three days without activity, with an open pull request that
   isn't waiting, or with none.
 
+A task the user kept in Tasks (Organize › Keep in Tasks) is none of these
+until it moves again. The sidebar's Finished lists the closable tasks
+(`DailyPass.finish`) once a day passed without activity (plan.md).
+
 **Thresholds.** `DailyPass.unattendedAfter` = 1 day (waiting, finished).
 `DailyPass.quietAfter` = 3 days.
 
