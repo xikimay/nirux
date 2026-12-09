@@ -132,9 +132,11 @@ extension NiruxShellView {
     func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
         guard let journal = task.cloudJournal, let answers = journal.line.runner?.toGive, !answers.isEmpty,
               let pty = cloudAgent(in: task, snapshot: snapshot)?.column?.pty,
-              answers.contains(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }), pty.hasPromptDraft else { return nil }
+              let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }),
+              pty.cloudAnswerNeedsClick(at: pty.agentLastTurnEndedAt) else { return nil }
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
-                                headline: "Cloud answer waits for an empty prompt", tone: .needsYou)
+                                headline: "Answer from Nirux Cloud waits", detail: "Type it", tone: .needsYou,
+                                answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq))
     }
 
     /// What a task's Claude said at the end of a turn.
@@ -369,12 +371,21 @@ extension NiruxShellView {
         return [.init(name: Self.cloudTurnStop(endedAt))]
     }
 
+    func typeCloudAnswer(_ link: CloudAnswerLink) {
+        let snapshot = readsProcesses()
+        guard let task = cloudTask(holding: link.journal), showsInCloud(task) == true,
+              task.cloudJournal?.server == Self.currentCloudServer(),
+              case .foreground(_, let pty, let foreground)? = cloudAgent(in: task, snapshot: snapshot) else { return }
+        giveCloudAnswer(in: task, pty: pty, foreground: foreground, heartbeat: snapshot, clicked: link.sequence)
+    }
+
     /// The oldest answer to the turn end Claude waits at, typed once its
     /// prompt can take it: saved as given first, so that a relaunch never
     /// types it again.
-    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot) {
+    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: Int? = nil) {
         let endedAt = pty.agentLastTurnEndedAt
-        guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
+        guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
+              clicked == nil || clicked == answer.seq else { return }
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
               !TypedPromptSanitizer.readsAsCommand(typed), let input = TypedPromptSanitizer.terminalInput(for: typed)
         else {
@@ -383,7 +394,7 @@ extension NiruxShellView {
         }
         // A hook still in the queue may say Claude moved on.
         guard AgentHookCenter.shared.drain(), !sideEffects.sharesTerminalInput(heartbeat, foreground.instance),
-              pty.acceptsCloudAnswer(to: endedAt, foreground: foreground), let held = workspace.cloudJournal
+              pty.acceptsCloudAnswer(to: endedAt, foreground: foreground, clicked: clicked != nil), let held = workspace.cloudJournal
         else { return }
         // An editor can take the terminal after the heartbeat sampled it.
         let snapshot = readsProcesses()

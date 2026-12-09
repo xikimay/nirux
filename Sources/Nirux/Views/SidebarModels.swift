@@ -857,6 +857,20 @@ struct SidebarNavigation: Hashable {
     }
 }
 
+struct CloudAnswerLink: Hashable {
+    let journal: UUID
+    let sequence: Int
+
+    var url: String { "action:cloud-answer:\(journal):\(sequence)" }
+
+    static func parse(_ url: String) -> Self? {
+        let parts = url.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "action", parts[1] == "cloud-answer",
+              let journal = UUID(uuidString: String(parts[2])), let sequence = Int(parts[3]) else { return nil }
+        return Self(journal: journal, sequence: sequence)
+    }
+}
+
 /// Where a task Nirux Cloud holds, or that moves, stands
 /// (NiruxShellView+CloudHandoff): its row says it before anything else, and
 /// its worker's terminal says it whole (`CloudTaskOverlay`).
@@ -869,6 +883,7 @@ struct SidebarCloudLine: Hashable {
     /// What its agent does there, the step a move is at, or why it failed.
     var detail: String?
     var tone: SidebarStatusLine.Tone = .neutral
+    var answer: CloudAnswerLink?
     /// What a click does (Resume Here, Retry, Recheck, Restart Claude); nil
     /// while it moves.
     var action: String?

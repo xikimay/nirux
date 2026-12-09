@@ -26,6 +26,7 @@ struct SidebarStatusLine: Hashable {
         case resume(columnIndex: Int, columnID: UUID)
         /// "See changes": the task's whole diff in the editor.
         case seeChanges
+        case typeCloudAnswer(CloudAnswerLink)
     }
 
     let text: String
@@ -125,6 +126,7 @@ struct SidebarRowSummary: Hashable {
     /// two. A branch, a line that ends on a link ("Merged · Clean up") and
     /// a line its block repeats keep to one.
     func statusLineLimit(isSelected: Bool) -> Int {
+        if case .typeCloudAnswer = status.action { return 4 }
         if status.tone == .branch || status.linkText != nil || saidBelow != nil { return 1 }
         return isSelected || [.needsYou, .error, .blocked].contains(mark) ? 4 : 2
     }
@@ -155,6 +157,7 @@ extension WorkspaceInfo {
             return row(.blocked, waitingTask.line, .neutral)
         }
         if let cloud {
+            if let answer = cloud.answer { return row(cloud.mark, cloud.text, cloud.tone, .typeCloudAnswer(answer), linkText: cloud.detail) }
             return SidebarRowSummary(
                 mark: cloud.mark, status: SidebarStatusLine(text: cloud.text, tone: cloud.tone, detail: cloud.explanation), trailing: age
             )

@@ -10,8 +10,6 @@ final class PtySession: @unchecked Sendable {
     let terminalSession: InMemoryTerminalSession
     // Store fd in a sendable wrapper so closures can capture it
     private let state = PtyState()
-    @MainActor private var cloudPromptReadInFlight = false
-    @MainActor private(set) var cloudPromptReading: (input: TimeInterval, output: TimeInterval, redrawnAfter: TimeInterval?, empty: Bool)?
     /// Called when the shell reports a new working directory (via OSC 7)
     var onCwdChanged: ((String) -> Void)? {
         get { state.onCwdChanged }
@@ -232,31 +230,18 @@ final class PtySession: @unchecked Sendable {
         return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
     }
 
-    @MainActor func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess) -> Bool {
+    func cloudAnswerNeedsClick(at turn: TimeInterval) -> Bool {
+        hasPromptDraft || state.machine.cloudShortcut == .ended(turn)
+    }
+
+    func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess, clicked: Bool) -> Bool {
         state.recordPendingTerminalInput()
-        if acceptsQuickAnswer(to: turn, foreground: foreground) { return true }
-        let now = state.now.timeIntervalSince1970
-        guard !hasExited, state.machine.hasDraft, let shortcut = state.machine.promptShortcut,
-              state.machine.acceptsQuickAnswer(to: turn, foreground: foreground, now: now, verifyingPromptReturn: true)
-        else { return false }
-        let input = state.machine.lastInputAt
-        guard let reading = state.cloudPromptOutput.withLock({ $0 }) else { return false }
-        let output = reading.last
-        guard output > input, now - output >= AgentStatusMachine.quietBeforeQuickAnswer, terminalSession.pendingOutputByteCount == 0 else { return false }
-        if let read = cloudPromptReading, read.input == input, read.output == output { return read.empty }
-        guard !cloudPromptReadInFlight else { return false }
-        cloudPromptReadInFlight = true
-        // Leaving Vim can restore the old screen before Claude paints the edited prompt.
-        let redrawn = reading.paint > input || cloudPromptReading?.redrawnAfter == shortcut.at
-        let session = terminalSession
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let empty = TerminalScreenText.hasEmptyClaudePrompt(session)
-            DispatchQueue.main.async { [weak self] in
-                self?.cloudPromptReading = empty.map { (input, output, redrawn ? shortcut.at : nil, redrawn && $0) }
-                self?.cloudPromptReadInFlight = false
-            }
-        }
-        return false
+        readTranscriptPrompts()
+        guard !hasExited else { return false }
+        if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
+        return state.machine.cloudShortcut != .ended(turn) && state.machine.acceptsQuickAnswer(
+            to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
+        )
     }
 
     /// Types a prompt the user's click sends into this agent (see
@@ -924,9 +909,6 @@ final class PtySession: @unchecked Sendable {
         let dialogsBefore = state.machine.pendingDialogs.count
         let userPromptBefore = state.machine.lastPromptByUserAt
         let outcome = state.machine.apply(event, isUserFocused: isUserFocused)
-        if let shortcut = state.machine.promptShortcut, !state.machine.isCurrentTurnEnd(shortcut.turn) {
-            state.cloudPromptOutput.withLock { $0 = nil }
-        }
         noteUserPrompt(since: userPromptBefore)
         state.lifeSigns.note(awake: awakeClock(), wall: event.timestamp)
         if event.agentID == nil, !state.promptWatchers.isEmpty { state.settlePromptWatchers(on: event) }
@@ -1294,21 +1276,6 @@ private final class PtyState: @unchecked Sendable {
     var onLocalServerURL: ((LocalServerURL) -> Void)?
     var onProcessExit: (() -> Void)?
     var machine = AgentStatusMachine()
-    struct CloudPromptOutput {
-        var last: TimeInterval = 0
-        var paint: TimeInterval = 0
-        private var tail = Data()
-
-        mutating func receive(_ data: Data, at time: TimeInterval) {
-            let prefix = TerminalScreenText.claudePromptBytes
-            let overlap = prefix.count - 1
-            if data.range(of: prefix) != nil || (tail + data.prefix(overlap)).range(of: prefix) != nil { paint = time }
-            tail = (data.count >= overlap ? data : tail + data).suffix(overlap)
-            last = time
-        }
-    }
-
-    let cloudPromptOutput = OSAllocatedUnfairLock<CloudPromptOutput?>(initialState: nil)
     /// Read from the read queue too.
     private let clockLock = OSAllocatedUnfairLock<@Sendable () -> Date>(initialState: { Date() })
     var clock: @Sendable () -> Date {
@@ -1351,14 +1318,8 @@ private final class PtyState: @unchecked Sendable {
 
     func noteTypedInput(_ data: Data, byNirux: Bool = false) {
         guard data != Self.redrawNudge else { return }
-        notePromptKeys(data, byNirux: byNirux)
-        hasTypedInput = true
-    }
-
-    private func notePromptKeys(_ data: Data, byNirux: Bool = false) {
-        let before = machine.promptShortcut?.at
         machine.noteKeystroke(now: now, keys: data, byNirux: byNirux)
-        if machine.promptShortcut?.at != before { cloudPromptOutput.withLock { $0 = CloudPromptOutput() } }
+        hasTypedInput = true
     }
 
     private static let redrawNudge = Data([0x0C])
@@ -1390,7 +1351,7 @@ private final class PtyState: @unchecked Sendable {
         }
         for data in writes {
             if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
-                notePromptKeys(data)
+                machine.noteKeystroke(now: now, keys: data)
             } else {
                 machine.notePromptRecall(now: now)
             }
@@ -1412,7 +1373,6 @@ private final class PtyState: @unchecked Sendable {
 
     func markPtyStarted() {
         machine.reset()
-        cloudPromptOutput.withLock { $0 = nil }
         lifeSigns = AgentLifeSigns()
         transcriptPrompts = nil
         expirePromptWatchers()
@@ -1603,10 +1563,8 @@ private final class PtyState: @unchecked Sendable {
             }
             let bytes = UnsafeRawBufferPointer(rebasing: buffer[..<bytesRead])
             let data = Data(bytes)
-            let receivedAt = now
-            machine.noteRead(now: receivedAt)
+            machine.noteRead(now: now)
             session.receive(data)
-            cloudPromptOutput.withLock { $0?.receive(data, at: receivedAt.timeIntervalSince1970) }
             // Plain output holds no OSC: its first two bytes are looked for
             // before the chunk is decoded.
             if TranscriptSearch.contains(bytes, Self.oscStart), let str = String(bytes: data, encoding: .utf8) {

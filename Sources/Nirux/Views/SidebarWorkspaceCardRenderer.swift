@@ -762,6 +762,8 @@ final class SidebarWorkspaceCardRenderer {
             url = SidebarView.cleanupActionURL(workspaceIndex: workspace.index)
         case let .resume(columnIndex, columnID):
             url = SidebarView.resumeActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex, columnID: columnID)
+        case .typeCloudAnswer(let answer):
+            url = answer.url
         case .seeChanges:
             url = SidebarView.seeChangesActionURL(workspaceIndex: workspace.index)
         }
@@ -826,6 +828,8 @@ final class SidebarWorkspaceCardRenderer {
         case .cleanUp?:
             return "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
                 + "local branch and closing the workspaces open in it. The remote branch is kept."
+        case .typeCloudAnswer?:
+            return "Type the waiting answer at Claude’s prompt."
         case .seeChanges?:
             return "See changes: what this task changed since its branch left the base branch, committed or not, in the editor."
         case nil:

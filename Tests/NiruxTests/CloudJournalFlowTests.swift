@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Nirux
 
@@ -190,13 +191,10 @@ final class CloudJournalFlowTests: XCTestCase {
             let server = Self.server
             let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
             let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
-            shell.sideEffects.cloudTransport = { [weak shell] request in
+            shell.sideEffects.cloudTransport = { request in
                 try await MainActor.run {
                     let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
-                    if request.url?.path == "/tasks" {
-                        // The start succeeds with the old client. Its chained write still uses that client.
-                        shell?.sideEffects.cloudToken = { $0 == server ? new : nil }
-                    } else if request.httpMethod == "POST" {
+                    if request.url?.path != "/tasks", request.httpMethod == "POST" {
                         cloud.turnsTokensDown = id == old.clientID
                         if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
                     }
@@ -205,6 +203,7 @@ final class CloudJournalFlowTests: XCTestCase {
             }
             try show(task, true)
             sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
+            shell.sideEffects.cloudToken = { $0 == server ? new : nil }
             harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
             XCTAssertEqual(center.turnedDown[server]?.token, old)
             XCTAssertEqual(try center.tokens[server]?.answer.get(), old)
@@ -237,54 +236,104 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testCloudAnswerAfterClosingVimWithAnUnchangedPrompt() throws {
+    func testATypeItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let firstWait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
+            pty.sendRaw("first draft")
+            let first = cloud.answer("Old answer", to: firstWait)
+            waitForAnswer(first, in: task, harness)
+            let journal = try XCTUnwrap(task.cloudJournal).line.key
+            pty.sendRaw("\r")
+            try hook(.userPromptSubmit, of: column, in: shell)
+            let end = Date().timeIntervalSince1970
+            try hook(.stop, of: column, in: shell, saying: "Another question?", at: end)
+            let nextWait = NiruxShellView.cloudTurnStop(end)
+            sync(harness, until: "the new question opens") {
+                cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == nextWait }
+            }
+            pty.sendRaw("second draft")
+            let second = cloud.answer("New answer", to: nextWait)
+            waitForAnswer(second, in: task, harness)
+            harness.waitUntil("Claude ready for an explicit click") {
+                pty.acceptsCloudAnswer(to: end, foreground: claude, clicked: true)
+            }
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            shell.typeCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, second)
+            shell.typeCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
+            harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") }
+            XCTAssertFalse(worker.input.contains("Old answer"))
+        }
+    }
+
+    func testShortcutDuringATurnNeedsAClickEvenWithNoDraft() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            _ = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.permissionRequest, of: column, in: shell)
+            pty.sendRaw(Data([7]))
+            let end = Date().timeIntervalSince1970
+            try hook(.stop, of: column, in: shell, saying: "Continue?", at: end)
+            let name = NiruxShellView.cloudTurnStop(end)
+            sync(harness, until: "the turn with the shortcut opens its wait") {
+                cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == name }
+            }
+            let answer = cloud.answer("Explicit answer", to: name)
+            waitForAnswer(answer, in: task, harness)
+            harness.waitUntil("a clean prompt eligible for an ordinary quick answer") {
+                pty.acceptsQuickAnswer(to: end, foreground: claude)
+            }
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            shell.typeCloudAnswer(CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer))
+            harness.waitUntil("the click typed the answer") { worker.input.contains("Explicit answer") }
+        }
+    }
+
+    func testClosingVimWaitsForTypeIt() throws {
         try returningToPrompt(shortcut: 7)
     }
 
-    func testCloudAnswerAfterForegroundingAnUnchangedPrompt() throws {
+    func testForegroundingClaudeWaitsForTypeIt() throws {
         try returningToPrompt(shortcut: 26)
     }
 
-    func testAnEditedPromptShowsWhyTheCloudAnswerWaitsUntilCleared() throws {
-        try returningToPrompt(shortcut: 7, edit: "Save my draft")
-    }
-
-    func testAWhitespaceDraftHoldsTheCloudAnswerUntilCleared() throws {
-        try returningToPrompt(shortcut: 7, edit: " ")
-    }
-
-    func testLeavingVimWithOnlyTheOldEmptyScreenHoldsTheAnswerUntilRedrawn() throws {
-        try returningToPrompt(shortcut: 7, edit: "stale frame")
-    }
-
-    func testAnUnrecognizedPromptShowsWhyTheCloudAnswerWaitsForARedraw() throws {
-        try returningToPrompt(shortcut: 7, edit: "unknown frame")
-    }
-
-    func testAPreexistingDraftHoldsTheCloudAnswerUntilCleared() throws {
-        try returningToPrompt(shortcut: 7, initial: "Existing draft")
+    func testDraftsBeforeAndAfterVimWaitForTheClick() throws {
+        try returningToPrompt(shortcut: 7, initial: "Original draft", edit: "Edited draft")
     }
 
     private func returningToPrompt(shortcut: UInt8, initial: String = "", edit: String? = nil) throws {
         try withClaudeTask(workerCommand: promptCommand) { harness, task, cloud, worker in
-            let index = try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task })
-            harness.shell.switchToWorkspace(index)
+            let shell = harness.shell
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            shell.switchToWorkspace(index)
+            if !shell.isSidebarExpanded { shell.toggleSidebar() }
             let wait = try question(in: task, harness, cloud)
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
             let claude = try XCTUnwrap(column.lastForegroundAgent)
             let screen = { pty.terminalSession.readViewportText() ?? "" }
-            harness.waitUntil("Claude's empty prompt") { screen().contains("? for shortcuts") && !pty.hasPromptDraft }
             if !initial.isEmpty {
                 pty.sendRaw(initial)
-                harness.waitUntil("the original draft") { screen().contains("❯\u{A0}" + initial) && pty.hasPromptDraft }
+                harness.waitUntil("the original draft") { worker.input.contains(initial) && pty.hasPromptDraft }
             }
             let answer = cloud.answer("Renew it", to: wait)
             waitForAnswer(answer, in: task, harness)
+            let link = CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer)
             pty.sendRaw(Data([shortcut]))
             if shortcut == 7 {
-                harness.waitUntil("the editor shows its draft file") {
-                    ProcessSnapshot().tree(of: claude.instance.pid).contains { $0.name == "vim" } && screen().contains(".draft")
+                harness.waitUntil("Vim editing the draft with the terminal open") {
+                    let snapshot = ProcessSnapshot()
+                    return snapshot.tree(of: claude.instance.pid).contains { $0.name == "vim" }
+                        && screen().contains(".draft") && snapshot.sharesTerminalInput(claude.instance)
                 }
             } else {
                 harness.waitUntil("the shell has the terminal back") {
@@ -292,8 +341,7 @@ final class CloudJournalFlowTests: XCTestCase {
                     return snapshot.contains(claude.instance) && pty.foregroundInstance(snapshot: snapshot)?.pid == pty.shellPID
                 }
             }
-            harness.shell.updateSidebar()
-            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
             if shortcut == 26 {
                 pty.sendRaw("fg\r")
@@ -302,29 +350,43 @@ final class CloudJournalFlowTests: XCTestCase {
             } else {
                 pty.sendRaw(":q!\r")
             }
-            let expected = switch edit {
-            case "unknown frame": "Waiting for a redraw"
-            case "stale frame": "❯\u{A0} "
-            default: "❯\u{A0}" + (edit ?? initial)
+            harness.waitUntil("the returning worker could accept the click") {
+                let snapshot = ProcessSnapshot()
+                return pty.foregroundProcess(snapshot: snapshot) == claude && !snapshot.sharesTerminalInput(claude.instance)
+                    && screen().contains("prompt: " + (edit ?? initial))
+                    && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
             }
-            harness.waitUntil("Claude's prompt after returning") {
-                pty.foregroundProcess(snapshot: ProcessSnapshot()) == claude && screen().contains(expected)
-                    && !ProcessSnapshot().tree(of: claude.instance.pid).contains { $0.name == "vim" }
-            }
-            if edit != nil || !initial.isEmpty {
-                sync(harness, until: "the returned screen checked") {
-                    pty.cloudPromptReading != nil || worker.input.contains("Renew it")
-                }
-                let row = harness.shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: true, parentTitle: nil, snapshot: harness.shownReading())
-                XCTAssertTrue(row.rowSummary.status.text.contains("Cloud answer waits for an empty prompt"), row.rowSummary.status.text)
-                XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
-                XCTAssertFalse(worker.input.contains("Renew it"))
+            if edit != nil {
                 pty.sendRaw(Data([21]))
+                harness.waitUntil("the edited draft cleared") { screen().contains("prompt: ") && !screen().contains("Edited draft") }
             }
-            sync(harness, until: "the returning empty prompt receives the answer") { worker.input.contains("Renew it") }
-            sync(harness, until: "the answer closes its wait") {
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            XCTAssertFalse(worker.input.contains("Renew it"))
+            let sidebar = shell.sidebar
+            @MainActor func linkArea() -> SidebarHitArea? {
+                sidebar.hitAreas.first { area in
+                    if case .link(let url, _) = area.region { return url == link.url }
+                    return false
+                }
+            }
+            harness.waitUntil("the Type it link on the task row") {
+                shell.updateSidebar()
+                return linkArea() != nil && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
+            }
+            let row = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: true, parentTitle: nil, snapshot: harness.shownReading())
+            XCTAssertEqual(row.rowSummary.status.text, "Answer from Nirux Cloud waits · Type it")
+            XCTAssertEqual(row.rowSummary.status.linkText, "Type it")
+            let frame = try XCTUnwrap(linkArea()).frame
+            let point = sidebar.contentDocumentView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: try XCTUnwrap(sidebar.window).windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 0)))
+            sync(harness, until: "the click closes the wait by its answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
             }
+            shell.typeCloudAnswer(link)
+            XCTAssertEqual(worker.input.components(separatedBy: "Renew it").count, 2)
         }
     }
 
@@ -338,8 +400,7 @@ final class CloudJournalFlowTests: XCTestCase {
         my $file = "$ARGV[0].draft";
         my $draft = "";
         sub draw {
-            my $border = "─" x 24;
-            print "\e[2J\e[H", $draft eq "unknown frame" ? "❯\x{a0} \r\nWaiting for a redraw" : "$border\r\n❯\x{a0}$draft \r\n$border\r\n? for shortcuts";
+            print "\e[2J\e[Hprompt: $draft\r\nmain · 42%";
         }
         draw();
         while (sysread(STDIN, my $key, 1)) {
@@ -360,7 +421,7 @@ final class CloudJournalFlowTests: XCTestCase {
             } else {
                 $draft .= $key;
             }
-            draw() unless $draft eq "stale frame";
+            draw();
         }
         """#
         return "set +m; stty -icanon -echo -isig min 1 time 0; exec -a claude /usr/bin/perl -e "
@@ -438,6 +499,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
             }
             XCTAssertFalse(standIn.input.contains("Renew it"))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "task.status" && $0.fields["status"] as? String == "stopped" })
         }
     }
 

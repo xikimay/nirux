@@ -229,8 +229,11 @@ struct AgentStatusMachine {
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
-    /// A Cloud answer may verify the prompt Claude redraws after this shortcut.
-    private(set) var promptShortcut: (turn: TimeInterval, at: TimeInterval)?
+    enum ShortcutTurn: Equatable {
+        case running
+        case ended(TimeInterval)
+    }
+    private(set) var cloudShortcut: ShortcutTurn?
     /// The last of those that may have left text (`mayLeaveText`): an Enter
     /// or a move after it takes nothing away (one may accept an `@file`
     /// completion and send nothing).
@@ -552,6 +555,7 @@ struct AgentStatusMachine {
             askedQuestion = nil
             circling.reset()
             let opensConversation = lastPromptAt.map { $0 < conversationChangedAt } ?? true
+            cloudShortcut = nil
             lastPromptAt = now
             notePromptHook(
                 PromptHook(at: now, promptID: event.promptID, sessionID: event.sessionID, opensConversation: opensConversation),
@@ -681,6 +685,7 @@ struct AgentStatusMachine {
         askedQuestion = nil
         // Another conversation may run under other hooks.
         stopHooksKeepGoing = false
+        cloudShortcut = nil
         conversationChangedAt = event.timestamp
         if event.source == "clear" { lastPromptAt = event.timestamp }
         if event.source == "clear" || startedEmpty(event) { boxEmptiedAt = event.timestamp }
@@ -723,6 +728,7 @@ struct AgentStatusMachine {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
         askedQuestion = nil
+        if cloudShortcut == .running { cloudShortcut = .ended(now) }
         mainTurnEndedAt = now
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
@@ -898,12 +904,13 @@ struct AgentStatusMachine {
     /// hook's continuation runs its spinner before any hook says so).
     /// Anything else, and "yes" could land in a draft, a dialog or a later
     /// turn.
-    func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?, now: TimeInterval, verifyingPromptReturn: Bool = false) -> Bool {
-        guard let foreground, foreground.interactiveAgent == .claude, foreground.instance.startedAt <= turnEndedAt
-        else { return false }
-        let draftAllowsAnswer = !hasDraft || (verifyingPromptReturn && promptShortcut?.turn == turnEndedAt)
-        return isCurrentTurnEnd(turnEndedAt) && draftAllowsAnswer && pendingDialogs.isEmpty && !hookWorking
-            && now - lastReadAt >= Self.quietBeforeQuickAnswer
+    func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?, now: TimeInterval) -> Bool {
+        canAnswerTurn(turnEndedAt, foreground: foreground) && !hasDraft && now - lastReadAt >= Self.quietBeforeQuickAnswer
+    }
+
+    func canAnswerTurn(_ end: TimeInterval, foreground: ForegroundProcess?) -> Bool {
+        guard let foreground, foreground.interactiveAgent == .claude, foreground.instance.startedAt <= end else { return false }
+        return isCurrentTurnEnd(end) && pendingDialogs.isEmpty && !hookWorking
     }
 
     /// When the agent's last turn ended (Claude's main thread, or Codex's
@@ -1249,6 +1256,7 @@ struct AgentStatusMachine {
         let stopped = Set(pendingDialogs.filter { $0.agentID == nil || !waitsForKeys($0) })
         closeDialogs { stopped.contains($0) }
         endTurn()
+        if cloudShortcut == .running { cloudShortcut = .ended(now) }
         mainTurnEndedAt = now
         state = .idle
         return true
@@ -1509,8 +1517,8 @@ struct AgentStatusMachine {
             submitKeys = Array((submitKeys + [time]).suffix(Self.promptMemory))
             if byNirux { niruxSubmitKeys = Array((niruxSubmitKeys + [time]).suffix(Self.promptMemory)) }
         }
-        if let keys, Self.isPromptShortcut(keys), inFront == nil, lastForegroundName == "claude", isCurrentTurnEnd(lastTurnEndedAt) {
-            promptShortcut = (lastTurnEndedAt, time)
+        if let keys, Self.isPromptShortcut(keys), lastForegroundName == "claude" || hookAgent == .claude {
+            cloudShortcut = isCurrentTurnEnd(lastTurnEndedAt) && !hookTurnInFlight ? .ended(lastTurnEndedAt) : .running
         }
         if inFront == nil, !answersAgy, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
             lastDraftInputAt = time
@@ -1955,7 +1963,7 @@ struct AgentStatusMachine {
         hookTurnInFlight = false
         lastInputAt = 0
         lastUserInputAt = 0
-        promptShortcut = nil
+        cloudShortcut = nil
         lastDraftInputAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil
