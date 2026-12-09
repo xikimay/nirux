@@ -6,7 +6,8 @@ import NiruxCore
 /// between the two lets it go; Nirux types it into the other's prompt as it
 /// types a wake (`WorkspaceState.message`), then answer_agent's fields, or
 /// why none came, into the first's. Same space, Claude Code, one question
-/// at a time for each, and the one answering asks no one.
+/// at a time for each, and no chain: a turn a question or an answer started
+/// asks no one (`AgentTalkTurn`).
 extension NiruxShellView {
     // MARK: ask_agent, answer_agent
 
@@ -19,11 +20,11 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         guard caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent == .claude
         else { return refuse("Nirux carries questions between Claude Code agents only, for now.") }
-        if let toCaller = question(to: caller) {
-            return refuse(toCaller.waitsForUser
-                ? "Another agent's question to you waits for the user's Allow: an agent asked asks no one until it is over. Ask again later."
-                : "Another agent's question to you is open: an agent answering one asks no one. Ask again later.")
+        if caller.talkTurn?.isIn(agentUUID) == true {
+            return refuse("This turn began with another agent's question, or with what came of one of yours: such a turn asks no one, "
+                + "so questions never chain. A later turn, one the user, a wake or a look starts, may ask.")
         }
+        if asked(caller) != nil { return refuse("Another agent's question to you is open: an agent answering one asks no one. Ask again later.") }
         if let open = caller.asking {
             return refuse("Your question to “\(open.toName)” is still open: one at a time. What comes of it comes into your prompt.")
         }
@@ -51,7 +52,9 @@ extension NiruxShellView {
         if let other = otherAgentCLI(of: answerer, snapshot: snapshot) {
             return refuse("Nirux wakes Claude Code agents only, for now: “\(name)” runs \(other.productName).")
         }
-        if answerer.asking != nil || answerer.message != nil || question(to: answerer) != nil { return refuse("“\(name)” is busy with another question: ask again later.") }
+        if asked(answerer) != nil { return refuse("“\(name)” is busy with another agent's question: ask again later.") }
+        if answerer.message != nil { return refuse("“\(name)” has yet to read what came of its own question: ask again later.") }
+        if answerer.asking != nil { return refuse("“\(name)” waits on a question of its own: ask again later.") }
         let subject: String, fields: [AgentQuestion.Field]
         do {
             subject = try AgentQuestion.subject(arguments["subject"] as? String).get()
@@ -72,17 +75,19 @@ extension NiruxShellView {
         answer((allowed ? "Asked: Nirux wakes “\(name)” with your question."
             : "Your first question to “\(name)” waits on your row for the user's Allow.")
             + " What comes of it, its answer or why none came, Nirux types into your prompt; a question ends after \(hours) hours. "
-            + "End your turn now: don't wait or poll.", false)
+            + "Note in your notes what you wait for and why: it may come into a new conversation. End your turn now: don't wait or poll.", false)
     }
 
-    /// The going at `now` noted for `wake`, a question, didn't happen.
-    func takeBackWent(_ wake: AgentWake, at now: TimeInterval) {
+    /// The going at `now` noted for `wake`, a message to `task`, didn't happen.
+    func takeBackWent(_ wake: AgentWake, of task: WorkspaceState, at now: TimeInterval) {
+        guard wake.talk != nil else { return }
+        if task.talkTurn?.startedAt == now { task.talkTurn = nil }
+        defer { saveState() }
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && $0.wentAt == now }) == true
         else { return }
         asker.asking?.wentAt = nil
         asker.asking?.wentTo = nil
-        saveState()
     }
 
     /// The agent other than Claude Code that `task` runs, when it runs no Claude.
@@ -122,9 +127,16 @@ extension NiruxShellView {
         task.isResident && !task.isClosing && !task.isInactive && task.profileID == spaceID
     }
 
-    /// Another agent's question to `task`, allowed or not.
-    func question(to task: WorkspaceState) -> AgentQuestion? {
-        workspaces.lazy.compactMap(\.asking).first { $0.to == task.id }
+    /// Another agent's question to `task` the user let go, given or not
+    /// yet: one waiting for the Allow is its asker's alone.
+    func asked(_ task: WorkspaceState) -> AgentQuestion? {
+        workspaces.lazy.compactMap(\.asking).first { $0.to == task.id && !$0.waitsForUser }
+    }
+
+    /// Nothing of another question in `answerer`: it may take `question`.
+    private func isFree(_ answerer: WorkspaceState, for question: AgentQuestion) -> Bool {
+        answerer.message == nil && answerer.asking == nil
+            && !workspaces.contains { $0.asking.map { $0.id != question.id && $0.to == answerer.id && $0.wentAt != nil } == true }
     }
 
     /// The agent whose question `task` answers: typed into its prompt, and
@@ -133,15 +145,18 @@ extension NiruxShellView {
         workspaces.first { asker in !asker.isClosing && asker.asking.map { $0.to == task.id && $0.wentAt != nil } == true }
     }
 
-    /// `wake`, a question, went into `column`'s prompt at `now`; any
-    /// column when nil. Once: a later going of it changes nothing.
-    func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval) {
+    /// `wake`, a message, went into the prompt of `task`'s `column` (any
+    /// of its columns when nil) at `now`: the turn it starts asks no one;
+    /// a question's asker notes where it went, once.
+    func noteWent(_ wake: AgentWake, of task: WorkspaceState, into column: ColumnState?, at now: TimeInterval) {
+        guard wake.talk != nil else { return }
+        task.talkTurn = AgentTalkTurn(startedAt: now, agentUUID: column?.agentUUID)
+        defer { saveState() }
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && ($0.wentAt.map { $0 == now } ?? true) }) == true
         else { return }
         asker.asking?.wentAt = now
         asker.asking?.wentTo = column?.agentUUID
-        saveState()
     }
 
     /// The other agent of a message, by its name now; the name it had once it is gone.
@@ -172,9 +187,11 @@ extension NiruxShellView {
     }
 
     /// Questions past their deadline, or whose other side is no agent of
-    /// the space anymore, end; a copy whose asker let it go is dropped.
-    /// First in the check (`checkAgentWakes`), and once either side is
-    /// demoted or closed. Whether a question ended.
+    /// the space anymore, end; an allowed one its agent was busy for goes
+    /// once it is free; a copy whose asker let it go is dropped; an Allow
+    /// holds between two agents of one space only. First in the check
+    /// (`checkAgentWakes`), and once an agent is demoted, closed or moved.
+    /// Whether a question ended.
     @discardableResult
     func settleTalks(now: TimeInterval) -> Bool {
         var ended = false
@@ -201,12 +218,32 @@ extension NiruxShellView {
                 updateSidebar()
             }
         }
+        var snapshot: ProcessSnapshot?
+        for asker in workspaces where !asker.isClosing {
+            guard let question = asker.asking, !question.waitsForUser, question.wentAt == nil,
+                  let answerer = workspaces.first(where: { $0.id == question.to }), isFree(answerer, for: question) else { continue }
+            if snapshot == nil { snapshot = ProcessSnapshot() }
+            give(question, from: asker, to: answerer, at: now, snapshot: snapshot!)
+            updateSidebar()
+        }
+        for asker in workspaces where !asker.mayAsk.isEmpty {
+            let kept: Set<String> = asker.isResident
+                ? asker.mayAsk.filter { id in workspaces.contains { $0.id == id && $0.isResident && $0.profileID == asker.profileID } } : []
+            guard kept != asker.mayAsk else { continue }
+            asker.mayAsk = kept
+            saveState()
+        }
         return ended
     }
 
-    /// A turn of `column` in `task` ended at `endedAt`: one after the
-    /// question it took, still unanswered, tells its asker so.
-    func answerTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
+    /// A Claude turn of `column` in `task` ended at `endedAt`: the turn a
+    /// message started is over; one after the question it took, still
+    /// unanswered, tells its asker so.
+    func claudeTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
+        if let turn = task.talkTurn, turn.isIn(column.agentUUID), turn.startedAt < endedAt {
+            task.talkTurn = nil
+            saveState()
+        }
         guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,
               question.wentTo.map({ $0 == column.agentUUID }) ?? true else { return }
         endQuestion(of: asker, failed ? .turnFailed : .noAnswer)
@@ -230,9 +267,10 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         asker.mayAsk.insert(answerer.id)
         // Its 24 hours start again: the other's to answer.
-        (question.waitsForUser, question.askedAt) = (false, now)
+        (question.waitsForUser, question.allowedAt) = (false, now)
         asker.asking = question
-        give(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot())
+        // Busy, it goes once free (`settleTalks`).
+        if isFree(answerer, for: question) { give(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot()) }
         saveState()
         updateSidebar()
     }

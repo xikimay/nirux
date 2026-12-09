@@ -38,6 +38,8 @@ extension NiruxShellView {
         guard residentOffer(task) == .demote else { return }
         let (wake, watch, last, character, name) = (task.wake, task.watch, task.last, task.character, Self.bannerName(of: task))
         let asking = task.asking
+        // Its Allows, both ways: the demote drops them (`settleTalks`), Undo gives them back.
+        let allows = (own: task.mayAsk, by: Set(workspaces.filter { $0.mayAsk.contains(task.id) }.map(\.id)))
         let place = workspaces.firstIndex { $0 === task }.flatMap { workspaceStore.siblingGroup(of: $0)?.position }
         setResident(task, false)
         if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
@@ -47,6 +49,9 @@ extension NiruxShellView {
         presentUndo("“\(name)” is a task again" + dropped) { [weak self, weak task] in
             guard let self else { return }
             if let task, self.keepAgain(task, wake: wake, watch: watch, last: last, character: character, place: place) {
+                task.mayAsk = allows.own
+                for asker in self.workspaces where allows.by.contains(asker.id) { asker.mayAsk.insert(task.id) }
+                self.saveState()
                 // Kept again, its Claude still waits on the question: told it went.
                 if let asking {
                     task.message = .talk(.outcome(asking, .withdrawn), at: Date().timeIntervalSince1970, agentUUID: asking.agentUUID)

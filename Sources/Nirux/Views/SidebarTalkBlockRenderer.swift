@@ -15,8 +15,9 @@ struct SidebarTalkBlockRenderer {
     let width: CGFloat
     let top: CGFloat
 
-    /// Its lines, each its most lines and its hanging indent: the subject,
-    /// the fields, then the note.
+    /// Its lines, each its most lines and its hanging indent: the subject
+    /// and the fields whole (the user reads every word that crosses), then
+    /// the note.
     private static func lines(of consent: SidebarTalkConsent) -> [(text: NSAttributedString, maxLines: Int, indent: CGFloat)] {
         func headed(_ heading: String, _ words: String) -> NSAttributedString {
             let text = NSMutableAttributedString(string: heading + "\t", attributes: [
@@ -28,7 +29,7 @@ struct SidebarTalkBlockRenderer {
         let note = NSAttributedString(string: "Allow also lets its next questions to \(consent.answerer) go without this card.", attributes: [
             .font: Theme.Font.caption, .foregroundColor: Theme.Color.textTertiary,
         ])
-        return [(headed("About", consent.subject), 2, indent), (headed("Shares", consent.fields ?? "the subject alone"), 3, indent), (note, 2, 0)]
+        return [(headed("About", consent.subject), .max, indent), (headed("Shares", consent.fields ?? "the subject alone"), .max, indent), (note, 2, 0)]
     }
 
     /// Where the words start, past the widest heading.

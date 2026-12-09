@@ -385,6 +385,8 @@ extension NiruxShellView {
             if status == .needsAttention { signals.append(AttentionSignal.of(pty.agentAttentionReason)) }
         }
         if let notification = workspace.notification { signals.append(notification) }
+        // A kept agent's first question to another waits for the user's Allow on its card.
+        if workspace.asking?.waitsForUser == true { signals.append(.waiting) }
         return signals.max()
     }
 

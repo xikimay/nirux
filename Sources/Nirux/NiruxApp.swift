@@ -267,7 +267,7 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         }
         hooks.onTurnStatus = { [weak shellView] _ in shellView?.turnStatusChanged() }
         hooks.onClaudeTurnEnd = { [weak shellView] task, column, endedAt, failed in
-            shellView?.answerTurnEnded(in: task, column: column, at: endedAt, failed: failed)
+            shellView?.claudeTurnEnded(in: task, column: column, at: endedAt, failed: failed)
         }
         hooks.onTurnDone = { [weak shellView] resolution, endedAt in
             shellView?.agentTurnDone(in: resolution.column, endedAt: endedAt)

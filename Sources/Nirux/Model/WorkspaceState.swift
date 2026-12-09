@@ -152,6 +152,9 @@ final class WorkspaceState {
     /// first Allow between them, until they take it back. Kept across
     /// launches, kept or not.
     var mayAsk: Set<String> = []
+    /// The turn another agent's question, or what came of its own, started:
+    /// it asks no one (`AgentTalkTurn`).
+    var talkTurn: AgentTalkTurn?
     /// The one of the three that goes first.
     var nextWake: AgentWake? { .first(.first(wake, watch), message) }
     /// The first of the three due at `now`: one waiting to try again
