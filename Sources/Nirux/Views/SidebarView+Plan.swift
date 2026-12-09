@@ -177,8 +177,8 @@ extension SidebarView {
     }
 
     /// `rows`, the tasks in no feature, by family (a task, its sub-tasks and the lines under it): those listed under
-    /// Finished are families whose tasks are all over, none on screen, asking the user or working.
-    static func finishedSplit(_ rows: [PlanRow]) -> (kept: [PlanRow], finished: [PlanRow]) {
+    /// Finished are families whose tasks are all over, none asking the user or working, nor on screen while folded.
+    static func finishedSplit(_ rows: [PlanRow], isUnfolded: Bool) -> (kept: [PlanRow], finished: [PlanRow]) {
         var families: [[PlanRow]] = []
         for row in rows {
             let startsFamily = if case .workspace(let info) = row { info.parentTitle == nil } else { false }
@@ -186,7 +186,7 @@ extension SidebarView {
         }
         func isOver(_ family: [PlanRow]) -> Bool {
             let infos = family.compactMap { row -> WorkspaceInfo? in if case .workspace(let info) = row { info } else { nil } }
-            return !infos.isEmpty && infos.allSatisfy { $0.finish != nil && !$0.isActive && !$0.asksUser && $0.cardState != .working }
+            return !infos.isEmpty && infos.allSatisfy { $0.finish != nil && (isUnfolded || !$0.isActive) && !$0.asksUser && $0.cardState != .working }
         }
         return (families.filter { !isOver($0) }.flatMap { $0 }, families.filter(isOver).flatMap { $0 })
     }

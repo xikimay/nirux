@@ -1007,12 +1007,22 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(fourth.parentWorkspaceID)
 
             // Its pull request merged: Keep in Tasks once a day went by, and it stays out of Finished, saved.
-            shell.addWorkspace(title: "kept", cwd: harness.repo)
+            shell.addWorkspace(title: "kept", cwd: harness.worktree)
             let kept = try XCTUnwrap(shell.activeWorkspace)
-            @MainActor func finish() -> DailyPass.Finish? { shell.sidebar.lastInfos.first { $0.id == kept.id }?.finish }
-            kept.prInfo = try XCTUnwrap(PRDetect.pullRequestInfo(from: [
+            @MainActor func finish(of workspace: WorkspaceState = kept) -> DailyPass.Finish? {
+                shell.sidebar.lastInfos.first { $0.id == workspace.id }?.finish
+            }
+            let merged = try XCTUnwrap(PRDetect.pullRequestInfo(from: [
                 "number": 53, "state": "MERGED", "url": "https://github.com/acme/widgets/pull/53"
             ]))
+            // Not before any activity was read, nor on a plain checkout.
+            let checkout = try XCTUnwrap(shell.workspaces.first { $0.title == "after" })
+            (kept.prInfo, kept.lastActivityAt) = (merged, nil)
+            (checkout.prInfo, checkout.lastActivityAt) = (merged, Date().timeIntervalSince1970 - 2 * 86_400)
+            shell.updateSidebar()
+            XCTAssertNil(finish())
+            XCTAssertNil(finish(of: checkout))
+            checkout.prInfo = nil
             kept.lastActivityAt = Date().timeIntervalSince1970 - 2 * 3_600
             let keptOrganize = { try XCTUnwrap(try menu(for: kept).items.first { $0.title == "Organize" }?.submenu).items.map(\.title) }
             XCTAssertFalse(try keptOrganize().contains(SidebarView.keepInTasksTitle), "merged a moment ago")

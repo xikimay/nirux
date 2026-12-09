@@ -126,7 +126,8 @@ extension NiruxShellView {
     /// checkout, where worktrees an agent opens are tasks of their own, nor
     /// the Lead (its tasks are the space's list itself). Reads a file or
     /// two (see `taskLocation(of:)`): asked when a menu opens or a
-    /// workspace does, never on a sidebar refresh.
+    /// workspace does; on a sidebar refresh, only for one whose work is over
+    /// (`finish(of:missions:now:)`).
     static func isTask(_ workspace: WorkspaceState) -> Bool {
         !workspace.isLead && (workspace.isFolderTask || taskLocation(of: workspace) != nil)
     }

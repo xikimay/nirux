@@ -242,7 +242,8 @@ carried over so the Lead can propose what to close. The user decides.
 The tasks in no feature whose work is over list under a folded “Finished · N” at the end of Tasks: the daily
 pass's closable tasks (a pull request merged or closed unmerged, a result sent a day ago), quiet for a day
 (`DailyPass.finish`). A task folds with its sub-tasks and the lines under it, only when all of them are over, and
-never while it is on screen, asks the user or works. Organize › Keep in Tasks takes one back
+never while it asks the user or works, nor while it is on screen and Finished is folded. A plain checkout, no
+task, never folds. Organize › Keep in Tasks takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
 the list again.
 

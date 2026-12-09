@@ -51,7 +51,7 @@ extension SidebarView {
         groupedSleeperIDs = Set(sleepers.map(\.id))
         let residentInfos = self.residentInfos.filter { !groupedSleeperIDs.contains($0.id) }
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
-        let finished = Self.finishedSplit(planned.tasks)
+        let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
         finishedIDs = Set(finished.finished.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
         let finishedCount = finishedIDs.count

@@ -54,9 +54,15 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(row.accessibilityLabel(), "Finished · 3")
         XCTAssertEqual(row.isAccessibilityExpanded(), false)
 
+        // Unfolded, it lists the task on screen too.
         XCTAssertTrue(row.accessibilityPerformPress())
-        XCTAssertEqual(cardIndices(sidebar), [1, 2, 3, 6, 0, 4, 5])
+        XCTAssertEqual(cardIndices(sidebar), [1, 2, 3, 0, 4, 5, 6])
         XCTAssertEqual(finishedRow(sidebar)?.isAccessibilityExpanded(), true)
+        // The task chosen in it keeps its place.
+        let chosen = Array(tasks[0...3]) + [task("closed", index: 4, finish: .closedUnmerged(pullRequest: 2), isActive: true)]
+            + [tasks[5], task("on screen", index: 6, finish: merged)]
+        sidebar.update(profiles: spaces, workspaces: chosen)
+        XCTAssertEqual(cardIndices(sidebar), [1, 2, 3, 0, 4, 5, 6])
 
         let other = [profile("a", isActive: false), profile("b", isActive: true)]
         sidebar.update(profiles: other, workspaces: tasks)
@@ -65,7 +71,7 @@ final class SidebarFinishedTests: XCTestCase {
         // Nothing over: no Finished row, and the next one to finish comes folded.
         try XCTUnwrap(finishedRow(sidebar)).accessibilityPerformPress()
         let working = task("working", index: 0)
-        sidebar.update(profiles: other, workspaces: [working, task("on screen", index: 1, finish: merged, isActive: true)])
+        sidebar.update(profiles: other, workspaces: [working, task("on screen", index: 1, isActive: true)])
         XCTAssertEqual(cardIndices(sidebar), [0, 1])
         XCTAssertNil(finishedRow(sidebar))
         sidebar.update(profiles: other, workspaces: [working, task("merged", index: 1, finish: merged)])

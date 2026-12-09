@@ -232,8 +232,9 @@ extension NiruxShellView {
             pullRequestReadAt: workspace.pullRequestReadAt, lastTurnAt: workspace.lastActivityAt, resultAt: DailyPass.resultAt(missions),
             keptInTasksAt: workspace.keptInTasksAt
         )
-        guard let finish = DailyPass.finish(of: task, now: now),
-              now - (task.lastActivity?.time ?? -.infinity) >= DailyPass.unattendedAfter
+        // A task without any activity read yet is no quiet one; a plain checkout is no task (`isTask`, read last).
+        guard let finish = DailyPass.finish(of: task, now: now), let last = task.lastActivity,
+              now - last.time >= DailyPass.unattendedAfter, !missions.isEmpty || isTask(workspace)
         else { return nil }
         return finish
     }
