@@ -184,6 +184,12 @@ extension WorkspaceInfo {
             summary.focusColumn = waiting.index
             return summary
         }
+        // What a kept agent had asked before the relaunch, as a live question: opening it resumes its conversation.
+        if isResident, let resting = columns.first(where: { $0.deferredAgent?.asked != nil }), let asked = resting.deferredAgent?.asked {
+            var summary = row(.needsYou, "Needs you · \(asked)", .needsYou)
+            summary.focusColumn = resting.index
+            return summary
+        }
         if case .broken(let broken, let sentence)? = step {
             var summary = row(.error, sentence, .error)
             summary.focusColumn = broken.index
@@ -237,12 +243,6 @@ extension WorkspaceInfo {
                 ),
                 trailing: age
             )
-        }
-        // What a kept agent had asked before the relaunch still waits: opening it resumes its conversation.
-        if let resting = columns.first(where: { $0.deferredAgent?.asked != nil }), let asked = resting.deferredAgent?.asked {
-            var summary = row(.needsYou, "Needs you · \(asked)", .needsYou)
-            summary.focusColumn = resting.index
-            return summary
         }
         // A step for the user stops the agent, until its pull request merged or closed.
         if let current = currentPlanStep, current.isForUser, prInfo.map({ $0.state == .open }) ?? true {

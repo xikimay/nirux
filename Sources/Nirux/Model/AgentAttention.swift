@@ -67,6 +67,7 @@ enum AgentAttentionReason: Hashable, Sendable {
     var asked: String? {
         switch self {
         case .question(let text), .askedInReply(let text): AgentText.clean(text ?? "", maxLength: 300) ?? "a question"
+        case .permission: shortLabel
         default: nil
         }
     }

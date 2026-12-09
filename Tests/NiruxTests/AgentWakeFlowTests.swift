@@ -740,6 +740,37 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// A turn that ended before the relaunch, saved as waiting on the user
+    /// as a question is, holds nothing: its wake goes.
+    func testAFinishedTurnFromBeforeARelaunchHoldsNothing() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", lastStatus: .needsAttention)
+            shell.usageMonitor = Self.monitor(harness)
+            task.wake = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "renewal", agentUUID: column.agentUUID)
+            XCTAssertNotEqual(try row(of: task, in: shell).rowSummary.status.text, "Needs you · a question")
+            shell.checkAgentWakes()
+            XCTAssertEqual(harness.restoredAgentLaunches.count, 1, "its wake resumed it")
+        }
+    }
+
+    /// Resume All Sessions lets a cut turn go on, as Wake Now does, but not
+    /// while Nirux Cloud holds its task.
+    func testResumeAllLetsATurnTheQuitCutGoOn() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
+            shell.cloudMoves[task.id] = .init(direction: .returning, step: "Fetching")
+            XCTAssertFalse(shell.resumeAllDeferredAgents())
+            XCTAssertTrue(column.isAwaitingResume, "Nirux Cloud holds it")
+            shell.cloudMoves[task.id] = nil
+            XCTAssertTrue(shell.resumeAllDeferredAgents())
+            XCTAssertFalse(column.isAwaitingResume)
+            XCTAssertEqual(shell.pendingLeadNotices.map(\.text), ["[Nirux Mission] " + RelaunchResume.continueText])
+            XCTAssertEqual(task.wokeAt, [], "the user's press")
+        }
+    }
+
     /// Nirux quit in the middle of its turn: once the week's usage is read,
     /// its conversation resumes and it is told once to go on, counted in its
     /// day as a wake is.
@@ -756,6 +787,9 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             shell.checkAgentWakes(now: now)
             XCTAssertEqual(harness.restoredAgentLaunches, [], "the week's usage isn't read yet")
+            XCTAssertEqual(
+                harness.paletteCommands().first { $0.title == NiruxShellView.wakeNowTitle }?.subtitle, "Let “Health” go on now", "⌘P lets it go"
+            )
             shell.usageMonitor = Self.monitor(harness)
             shell.resumingTasks.insert(task.id)
             shell.checkAgentWakes(now: now)
@@ -858,16 +892,23 @@ final class AgentWakeFlowTests: XCTestCase {
             let shell = harness.shell
             let (task, column) = try pausedAgent(harness, session: "s1", cut: true)
             shell.cloudMoves[task.id] = .init(direction: .returning, step: "Fetching")
+            task.wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
             shell.wakeNow(task)
             XCTAssertFalse(shell.cutColumns(of: task).isEmpty, "Nirux Cloud holds it")
-            XCTAssertEqual(shell.toast?.message, "Nirux can't resume “Health” now: its task is on Nirux Cloud or switching CLI.")
+            XCTAssertEqual(
+                shell.toast?.message,
+                "Nirux can't resume “Health” now: its task is on Nirux Cloud or switching CLI, or its conversation couldn't start."
+            )
+            XCTAssertEqual(task.wake?.byUser, false, "the press was for the cut turn")
+            task.wake = nil
             shell.cloudMoves[task.id] = nil
             column.layoutWithHeader(width: 600, height: 400)
             let notice = ShellExitedOverlay.Content.notResumed(processName: "claude", summary: "claude session · last seen working", goesOn: true)
             XCTAssertEqual(column.deferredAgentOverlay?.content, notice)
             _ = try keptAgent(harness, in: task, session: "s1")
-            shell.checkAgentWakes(now: Date().timeIntervalSince1970)
             shell.wakeNow(task)
+            XCTAssertEqual(shell.toast?.message, "“Health” rests: another terminal runs its conversation.")
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970)
             XCTAssertTrue(column.isAwaitingResume)
             XCTAssertTrue(shell.cutColumns(of: task).isEmpty)
             XCTAssertEqual(column.deferredAgentOverlay?.content, .notResumed(processName: "claude", summary: "claude session · last seen working"))
@@ -1029,13 +1070,13 @@ final class AgentWakeFlowTests: XCTestCase {
     /// A kept task whose Claude waits to be resumed in conversation
     /// `session`, as after a relaunch.
     private func pausedAgent(
-        _ harness: UIFlowHarness, session: String, cut: Bool = false, asked: String? = nil
+        _ harness: UIFlowHarness, session: String, cut: Bool = false, asked: String? = nil, lastStatus: PersistedAgentStatus? = nil
     ) throws -> (WorkspaceState, ColumnState) {
         let task = try keptTask(harness)
         let agentUUID = UUID().uuidString
         task.addColumn(
             deferredAgent: DeferredAgentLaunch(
-                launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: cut ? .working : .idle, asked: asked,
+                launch: .claude(resume: .session(session), mode: .default), title: nil, lastStatus: lastStatus ?? (cut ? .working : .idle), asked: asked,
                 goesOn: cut
             ),
             agentUUID: agentUUID, cwd: task.cwd

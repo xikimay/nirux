@@ -359,10 +359,11 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertTrue(recorder.commands.contains(Self.resume(Self.sessionA)), "selected, it resumes")
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }
-        // Only a question is kept: a finished turn, a tool to allow or an error says nothing of it.
+        // Only a question or a dialog is kept: a finished turn or an error says nothing of it.
         XCTAssertEqual(AgentAttentionReason.askedInReply("Shall I renew it?").asked, "Shall I renew it?")
         XCTAssertEqual(AgentAttentionReason.question(nil).asked, "a question")
-        for other in [AgentAttentionReason.turnFinished, .permission(tool: "Bash", summary: "rm -rf build"), .message("Hello")] {
+        XCTAssertEqual(AgentAttentionReason.permission(tool: "Bash", summary: "ls").asked, "permission · Bash", "a dialog too")
+        for other in [AgentAttentionReason.turnFinished, .apiError(kind: "rate_limit", detail: nil), .message("Hello")] {
             XCTAssertNil(other.asked)
         }
     }

@@ -21,14 +21,15 @@ final class AgentWakeMotionTests: XCTestCase {
         line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
+        let working = ColumnInfo(
+            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
+            webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
+        )
         let columns = asks ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil,
             attentionReason: .askedInReply(question.text), turnQuestion: question, id: columnID
-        )] : works ? [ColumnInfo(
-            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
-            webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
-        )] : paused ? [{
+        )] : works && !paused ? [working] : paused ? [{
             // Its Claude restored and not resumed since the launch.
             var column = ColumnInfo(
                 index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
@@ -38,7 +39,7 @@ final class AgentWakeMotionTests: XCTestCase {
                 agent: .claude, summary: "claude --resume", columnID: columnID, asked: asked, choosesMode: choosesMode
             )
             return column
-        }()] : ended ? [ColumnInfo(
+        }()] + (works ? [working] : []) : ended ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
             terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
         )] : []
@@ -513,6 +514,10 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(asked.rowSummary.focusColumn, 0, "its row opens the column that asked")
         XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text, "Paused · Resume", "only its Resume, which asks its launch mode, starts it")
         XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused · Resume")
+        XCTAssertEqual(
+            row("kept", index: 0, works: true, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Needs you · Shall I renew it?",
+            "ranked with a live question"
+        )
     }
 
     /// The answer's press is a kept agent's: another task's button answers

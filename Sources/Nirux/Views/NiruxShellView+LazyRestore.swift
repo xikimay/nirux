@@ -146,10 +146,13 @@ extension NiruxShellView {
         }
     }
 
-    /// Resume All Sessions (palette, Workspaces menu). True when one started.
+    /// Resume All Sessions (palette, Workspaces menu): a cut turn goes on,
+    /// as the user's Wake Now lets it. True when one started.
     @discardableResult
     func resumeAllDeferredAgents() -> Bool {
-        resumeDeferredAgents { _, _ in true }
+        let now = Date().timeIntervalSince1970
+        let went = workspaces.reduce(false) { goOn($1, byUser: true, now: now) || $0 }
+        return resumeDeferredAgents { column, workspace in !cutColumns(of: workspace).contains { $0 === column } } || went
     }
 
     /// At launch: every deferred agent with "All at once"; after an unclean
@@ -167,20 +170,23 @@ extension NiruxShellView {
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
     ) -> Bool {
         let liveSessions = Self.liveSessionIDs(in: workspaces)
-        let waiting = (afterUncleanExit || workspaces.contains(where: \.isResident)) && store.ensureLoaded()
-            ? agentsWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
+        let pending = (afterUncleanExit || workspaces.contains(where: \.isResident)) && store.ensureLoaded()
+            ? deliveriesWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
+        let waiting = RelaunchResume.waitingAgents(pending)
+        let answered = RelaunchResume.waitingAgents(pending.filter { $0.event.kind == .response })
         var spaceResumes: [String: Bool] = [:]
-        var continuing: [LeadNotice] = []
+        var continuing: [(column: ColumnState, notice: LeadNotice)] = []
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             if workspace.isResident {
                 let deferred = column.deferredAgent
-                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too,
-                // its question read or not.
-                let messageWaits = deferred?.lastStatus != .needsAttention && deferred?.asked == nil
-                    && column.agentUUID.map(waiting.contains) == true
+                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too;
+                // one archived, or whose conversation Nirux can't name, rests.
+                // An answer to its own Mission question resumes one that asked the user too.
+                let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
+                    && deferred?.launch.sessionID != nil && !workspace.isInactive && column.agentUUID.map(waiting.contains) == true
                 // Its cut turn goes on with the message that resumes it.
                 if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
-                    continuing.append(notice)
+                    continuing.append((column, notice))
                 }
                 return messageWaits || (all && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
@@ -195,12 +201,14 @@ extension NiruxShellView {
             )
             let resumes = all || (resumesWork && RelaunchResume.resumes(candidate, messageWaitsFor: waiting))
             if resumes, resumesWork, RelaunchResume.continues(candidate), let notice = Self.continueNotice(for: column, in: workspace, now: now) {
-                continuing.append(notice)
+                continuing.append((column, notice))
             }
             return resumes
         }
-        pendingLeadNotices += continuing
-        if !continuing.isEmpty { typeLeadNotices() }
+        // Told once it resumed: one that couldn't rests, its cut turn still to go on.
+        let went = continuing.filter { !$0.column.isAwaitingResume }.map(\.notice)
+        pendingLeadNotices += went
+        if !went.isEmpty { typeLeadNotices() }
         return resumed
     }
 
@@ -215,7 +223,7 @@ extension NiruxShellView {
         return notice
     }
 
-    private func agentsWaitingAfterRelaunch(store: MissionStore, liveSessions: [String], now: TimeInterval) -> Set<String> {
+    private func deliveriesWaitingAfterRelaunch(store: MissionStore, liveSessions: [String], now: TimeInterval) -> [MissionStore.AcceptedEvent] {
         let handoffs = Self.currentMissionHandoffsEnabled()
         let pending = store.pendingPromptDeliveries(now: now, includingBlockingAnswers: true).filter { delivery in
             let mission = delivery.mission
@@ -225,7 +233,7 @@ extension NiruxShellView {
                   let launch = end.column?.deferredAgent?.launch, launch.agent == mission.childAgent else { return false }
             return launch.sessionID != nil && launch.openingElsewhere(liveSessions) == launch
         }
-        return RelaunchResume.waitingAgents(pending)
+        return pending
     }
 
     /// What a Mission message did to the agent it is for, one resting since
@@ -257,6 +265,8 @@ extension NiruxShellView {
         let workspace = end.workspace
         let rests = { (why: String) in RestingRecipient.rests(launch.agent, because: why) }
         if workspace.isInactive { return rests("its task is archived") }
+        // One that asked the user waits for them, but for the answer to its own Mission question.
+        if workspace.isResident, column.deferredAgent?.asked != nil, delivery.event.kind != .response { return rests("it waits on the user's answer") }
         guard workspace.isResident || SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch else {
             return rests("“Resume work after a relaunch” is off in its space")
         }
