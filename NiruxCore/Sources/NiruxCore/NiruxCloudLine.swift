@@ -29,8 +29,9 @@ extension NiruxCloud {
             case started(taskID: String)
             /// The server took the kept entry `key`.
             case wrote(UUID)
-            /// The server will never take the kept entry `key` (it answered
-            /// 400): the line goes on without it, and the journal lacks it.
+            /// The server will never take the kept entry `key`: it answered
+            /// 400, or another entry under the key (`keyTaken`). The line
+            /// goes on without it, and the journal lacks it.
             case refused(UUID)
             /// The task is no longer this Mac's (409), no longer on the server
             /// (the API's own 404), or never to be started there (a 400 on the
