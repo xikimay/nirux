@@ -154,7 +154,8 @@ final class WorkspaceState {
     var mayAsk: Set<String> = []
     /// The turn another agent's question, or what came of its own, started:
     /// it asks no one (`NiruxShellView.isTalkTurn`). Kept across launches,
-    /// a kept agent's only: a turn the quit cut goes on.
+    /// a kept agent's only, while its Claude's column is: a turn the quit
+    /// cut goes on.
     var talkTurn: AgentTalkTurn?
     /// The one of the three that goes first.
     var nextWake: AgentWake? { .first(.first(wake, watch), message) }
@@ -1910,7 +1911,8 @@ extension WorkspaceState {
 /// A turn another agent's message started in its Claude (`agentUUID`; any
 /// of its Claudes when nil): when it went, and the user's last key in its
 /// terminal then (`PtySession.lastUserInputAt`). Nil while its Claude
-/// launches, or after a relaunch: no key frees it, only its end.
+/// launches, when it went to no one Claude, or after a relaunch: no key
+/// frees it, only its end.
 struct AgentTalkTurn: Codable, Equatable {
     var startedAt: TimeInterval
     var agentUUID: String?

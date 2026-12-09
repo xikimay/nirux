@@ -127,14 +127,15 @@ extension NiruxShellView {
         task.isResident && !task.isClosing && !task.isInactive && task.profileID == spaceID
     }
 
-    /// The Claude launched on `wake` at `now` runs in `column`: what was
-    /// noted then is its own, unless its turn is already over.
-    func noteLaunched(_ wake: AgentWake, of task: WorkspaceState, in column: ColumnState, at now: TimeInterval) {
-        if task.talkTurn?.startedAt == now { noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column.pty?.lastUserInputAt) }
+    /// The Claude launched on `wake` at `now` runs in `column` (not found:
+    /// any of its task's): what was noted then is its own, unless its turn
+    /// is already over.
+    func noteLaunched(_ wake: AgentWake, of task: WorkspaceState, in column: ColumnState?, at now: TimeInterval) {
+        if task.talkTurn?.startedAt == now { noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column?.pty?.lastUserInputAt) }
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && $0.wentAt == now }) == true
         else { return }
-        asker.asking?.wentTo = column.agentUUID
+        asker.asking?.wentTo = column?.agentUUID
         saveState()
     }
 

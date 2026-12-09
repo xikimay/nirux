@@ -302,11 +302,7 @@ extension NiruxShellView {
             // In the worker's column, which may not be the one its wake was noted in.
             let snapshot = ProcessSnapshot()
             let column = self.taskWorker(task, snapshot: snapshot)
-            if failed {
-                self.takeBackWent(wake, of: task, at: now)
-            } else if let column {
-                self.noteLaunched(wake, of: task, in: column, at: now)
-            }
+            if failed { self.takeBackWent(wake, of: task, at: now) } else { self.noteLaunched(wake, of: task, in: column, at: now) }
             guard task[keyPath: wake.slot] == wake else { return }
             if !failed {
                 task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
