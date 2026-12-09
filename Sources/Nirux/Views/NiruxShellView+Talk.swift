@@ -98,7 +98,8 @@ extension NiruxShellView {
 
     func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
         // Its Claude's, which the question went to.
-        guard let asker = asker(answeredBy: caller), asker.asking?.wentTo.map({ $0 == agentUUID }) ?? true else {
+        guard let asker = asker(answeredBy: caller), Self.isAgent(caller, of: asker.profileID),
+              asker.asking?.wentTo.map({ $0 == agentUUID }) ?? true else {
             return answer("No question waits for your answer: it ended, or none was asked. Nothing was sent.", true)
         }
         switch AgentQuestion.fields(arguments["fields"], required: true) {
@@ -145,11 +146,15 @@ extension NiruxShellView {
 
     /// The other agent of a message, by its name now; the name it had once it is gone.
     func otherAgent(of talk: AgentWake.Talk) -> String {
-        let id = switch talk {
-        case .question(_, let from): from
-        case .outcome(let question, _): question.to
+        switch talk {
+        case .question(_, let from): workspaces.first { $0.id == from }.map(Self.bannerName) ?? "another agent"
+        case .outcome(let question, _): answererName(of: question)
         }
-        return workspaces.first { $0.id == id }.map(Self.bannerName) ?? (id == talk.question.to ? talk.question.toName : "another agent")
+    }
+
+    /// The agent `question` asks, by its name now.
+    func answererName(of question: AgentQuestion) -> String {
+        workspaces.first { $0.id == question.to }.map(Self.bannerName) ?? question.toName
     }
 
     /// `asker`'s question over: told once, as a wake goes; the other's
@@ -278,7 +283,7 @@ extension NiruxShellView {
     func talkPaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
         let withdraw = task.asking.map { question in
             Self.agentPaletteAction(
-                icon: .symbol("arrow.uturn.backward"), title: Self.withdrawQuestionTitle(to: question.toName),
+                icon: .symbol("arrow.uturn.backward"), title: Self.withdrawQuestionTitle(to: self.answererName(of: question)),
                 subtitle: "“\(Self.bannerName(of: task))” stops asking: \(question.subject)"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }

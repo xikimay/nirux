@@ -119,7 +119,7 @@ extension NiruxShellView {
         // A kept agent is never archived: closed, it is gone.
         case (let decision, true):
             var details: [String] = if case .confirm(let details) = decision { details } else { [] }
-            details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch, asking: workspace.asking)
+            details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch, asking: workspace.asking.map(answererName))
             guard confirmDestructiveClose(
                 message: "Close agent “\(workspace.title)”?", details: details, confirmTitle: Self.closeAgentConfirmTitle
             ) else { return }
@@ -242,10 +242,11 @@ extension NiruxShellView {
     static let closeAgentConfirmTitle = "Close Agent"
 
     /// What closing a kept agent drops, and what stays.
-    static func closedAgentDetails(wake: AgentWake?, watch: AgentWake?, asking: AgentQuestion? = nil) -> [String] {
+    /// `asking`: the agent its open question asks.
+    static func closedAgentDetails(wake: AgentWake?, watch: AgentWake?, asking: String? = nil) -> [String] {
         let dropped = wake.map { "Its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped." }
         let stops = watch.map { "It stops keeping an eye on “\($0.reason)”." }
-        let withdrawn = asking.map { "Its question to “\($0.toName)” is dropped." }
+        let withdrawn = asking.map { "Its question to “\($0)” is dropped." }
         return [dropped, stops, withdrawn, "Its conversations stay in Session History."].compactMap(\.self)
     }
 

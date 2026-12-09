@@ -296,7 +296,7 @@ final class AgentTalkFlowTests: XCTestCase {
 
             XCTAssertFalse(try ask("Taxes", "Last one", from: moving, harness).isError)
             shell.demoteResident(taxes.task)
-            try told("It ended unanswered: “Taxes” is no longer an agent of this space.")
+            try told("It ended unanswered: “Taxes” and you are no longer agents of one space.")
 
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertTrue(taxes.task.isResident)
@@ -318,6 +318,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertNil(taxes.task.message)
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertNil(moving.task.asking, "Undo keeps it again, not its question")
+            try told("the user withdrew your question to “Taxes” about: Moving boxes.")
             XCTAssertFalse(try ask("Taxes", "Moving boxes", from: moving, harness).isError)
             XCTAssertNotNil(taxes.task.message)
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
@@ -362,7 +363,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertFalse(try ask("Garden", "Seeds", from: moving, harness).isError)
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === garden.task }))
             XCTAssertNil(moving.task.asking)
-            harness.waitUntil("told") { moving.claude.input.contains("It ended unanswered: “Garden” is no longer an agent of this space.") }
+            harness.waitUntil("told") { moving.claude.input.contains("It ended unanswered: “Garden” and you are no longer agents of one space.") }
             try endTurn(of: moving, in: shell)
 
             moving.task.mayAsk = [taxes.task.id]

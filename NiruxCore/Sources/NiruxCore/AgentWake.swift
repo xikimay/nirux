@@ -405,7 +405,7 @@ extension AgentWake {
             }
             return "\(noted) your question to “\(other)” \(subject) Nirux ended it: no answer came in \(hours) hours." + unanswered
         case .outcome(_, .gone):
-            return "\(noted) your question to “\(other)” \(subject) It ended unanswered: “\(other)” is no longer an agent of this space."
+            return "\(noted) your question to “\(other)” \(subject) It ended unanswered: “\(other)” and you are no longer agents of one space."
                 + unanswered
         }
     }

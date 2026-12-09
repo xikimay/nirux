@@ -69,7 +69,7 @@ struct AgentQuestionTests {
             .noAnswer: "“Taxes” ended its turn without answering your question about: Deductible amounts. Don't guess its answer: tell the user "
                 + "what you needed, or ask them.",
             .expired: "your question to “Taxes” about: Deductible amounts. Nirux ended it: no answer came in 24 hours. Don't guess",
-            .gone: "about: Deductible amounts. It ended unanswered: “Taxes” is no longer an agent of this space. Don't guess",
+            .gone: "about: Deductible amounts. It ended unanswered: “Taxes” and you are no longer agents of one space. Don't guess",
             .turnFailed: "“Taxes”'s turn ended on an error before it answered your question about: Deductible amounts. Don't guess",        ]
         var waiting = question()
         waiting.waitsForUser = true

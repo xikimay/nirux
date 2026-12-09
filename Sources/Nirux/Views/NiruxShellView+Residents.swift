@@ -43,10 +43,18 @@ extension NiruxShellView {
         if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
         let dropped = (wake.map { " · its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped" } ?? "")
             + (watch == nil ? "" : " · it stops keeping an eye")
-            + (asking.map { " · its question to “\($0.toName)” is dropped" } ?? "")
+            + (asking.map { " · its question to “\(answererName(of: $0))” is dropped" } ?? "")
         presentUndo("“\(name)” is a task again" + dropped) { [weak self, weak task] in
             guard let self else { return }
-            if let task, self.keepAgain(task, wake: wake, watch: watch, last: last, character: character, place: place) { return }
+            if let task, self.keepAgain(task, wake: wake, watch: watch, last: last, character: character, place: place) {
+                // Kept again, its Claude still waits on the question: told it went.
+                if let asking {
+                    task.message = .talk(.outcome(asking, .withdrawn), at: Date().timeIntervalSince1970, agentUUID: asking.agentUUID)
+                    self.saveState()
+                    self.checkAgentWakes()
+                }
+                return
+            }
             self.showToast(Self.nothingUndone(name))
         }
     }

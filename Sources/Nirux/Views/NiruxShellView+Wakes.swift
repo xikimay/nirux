@@ -293,8 +293,9 @@ extension NiruxShellView {
         // Its Claude may answer before the launch is confirmed; the worker keeps its agent UUID.
         noteWent(wake, into: taskWorker(task, snapshot: ProcessSnapshot()), at: now)
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
-            guard let self, let task, task[keyPath: wake.slot] == wake else { return }
+            guard let self else { return }
             if failed { self.takeBackWent(wake, at: now) }
+            guard let task, task[keyPath: wake.slot] == wake else { return }
             if !failed {
                 task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
