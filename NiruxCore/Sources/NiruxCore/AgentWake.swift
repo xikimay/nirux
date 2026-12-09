@@ -394,6 +394,8 @@ extension AgentWake {
             return "\(noted) the user didn't let you ask “\(other)” your question \(subject)" + goOn
         case .outcome(_, .withdrawn):
             return "\(noted) the user withdrew your question to “\(other)” \(subject)" + goOn
+        case .outcome(_, .turnFailed):
+            return "\(noted) “\(other)”'s turn ended on an error before it answered your question \(subject)" + unanswered
         case .outcome(_, .noAnswer):
             return "\(noted) “\(other)” ended its turn without answering your question \(subject)" + unanswered
         case .outcome(let question, .expired):

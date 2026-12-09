@@ -202,7 +202,7 @@ extension NiruxShellView {
         wsToRemove.isClosing = true
         freezeThread(of: wsToRemove)
         // A question it asked, or was asked, ends with it.
-        settleTalks(now: Date().timeIntervalSince1970)
+        if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
         // Before its wait goes: a waiting task that never started gives its planned session back.
         if wsToRemove.isWaitingTask { unlinkPlanLine(of: wsToRemove) }
         closeMergeWaits(of: wsToRemove, now: Date().timeIntervalSince1970)

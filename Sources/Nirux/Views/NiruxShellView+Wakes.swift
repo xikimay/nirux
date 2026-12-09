@@ -274,11 +274,13 @@ extension NiruxShellView {
                 self.saveState()
                 self.updateSidebar()
             }
-            let what = wake.talk.map { talk in
-                if case .question = talk { return "the question of “\(self.otherAgent(of: talk))”" }
-                return "what came of its question"
-            } ?? "its wake"
-            self.reportUnsent(typed, what: what, for: task.title, telling: nil)
+            guard let talk = wake.talk else { return self.reportUnsent(typed, what: "its wake", for: task.title, telling: nil) }
+            let what = if case .question = talk { "The question of “\(self.otherAgent(of: talk))”" } else { "What came of its question" }
+            switch typed {
+            case .cut: self.showToast("\(what) was cut off in the prompt of “\(task.title)”: clear it there, and Nirux types it again.")
+            case .endedBeforeEnter: self.showToast("\(what) went into the prompt of “\(task.title)”, but its Claude ended before Enter: Nirux types it again.")
+            default: self.reportUnsent(typed, what: what.prefix(1).lowercased() + what.dropFirst(), for: task.title, telling: nil)
+            }
         }
         missionWaits.noteTyped(into: column, at: now)
     }
@@ -288,8 +290,8 @@ extension NiruxShellView {
     /// unless a Claude opened on it by then; Wake Now's says why and lets
     /// the wake wait for its time again.
     private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval) {
-        // Its Claude may answer before the launch is confirmed.
-        noteWent(wake, into: nil, at: now)
+        // Its Claude may answer before the launch is confirmed; the worker keeps its agent UUID.
+        noteWent(wake, into: taskWorker(task, snapshot: ProcessSnapshot()), at: now)
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task, task[keyPath: wake.slot] == wake else { return }
             if failed { self.takeBackWent(wake, at: now) }

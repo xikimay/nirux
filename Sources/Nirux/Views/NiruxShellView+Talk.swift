@@ -153,28 +153,39 @@ extension NiruxShellView {
     }
 
     /// `asker`'s question over: told once, as a wake goes; the other's
-    /// copy, not typed yet, goes at the check (`settleTalks`).
-    func endQuestion(of asker: WorkspaceState, _ outcome: AgentQuestion.Outcome, now: TimeInterval = Date().timeIntervalSince1970) {
+    /// copy, not typed yet, goes at the check (`settleTalks`), which the
+    /// check itself doesn't run again.
+    func endQuestion(
+        of asker: WorkspaceState, _ outcome: AgentQuestion.Outcome, now: TimeInterval = Date().timeIntervalSince1970, check: Bool = true
+    ) {
         guard let question = asker.asking else { return }
         asker.asking = nil
         if asker.isResident, !asker.isClosing { asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID) }
         saveState()
         updateSidebar()
-        checkAgentWakes(now: now)
+        if check { checkAgentWakes(now: now) }
     }
 
     /// Questions past their deadline, or whose other side is no agent of
     /// the space anymore, end; a copy whose asker let it go is dropped.
-    /// With the minute's check, and once either side is demoted or closed.
-    func settleTalks(now: TimeInterval) {
+    /// First in the check (`checkAgentWakes`), and once either side is
+    /// demoted or closed. Whether a question ended.
+    @discardableResult
+    func settleTalks(now: TimeInterval) -> Bool {
+        var ended = false
         for asker in workspaces where !asker.isClosing {
             guard let question = asker.asking else { continue }
             let answerer = workspaces.first { $0.id == question.to }
-            if !(answerer.map { Self.isAgent($0, of: asker.profileID) } ?? false) {
-                endQuestion(of: asker, .gone, now: now)
+            let outcome: AgentQuestion.Outcome? = if !(answerer.map { Self.isAgent($0, of: asker.profileID) } ?? false) {
+                .gone
             } else if question.isPast(now: now) {
-                endQuestion(of: asker, .expired, now: now)
+                .expired
+            } else {
+                nil
             }
+            guard let outcome else { continue }
+            endQuestion(of: asker, outcome, now: now, check: false)
+            ended = true
         }
         for task in workspaces {
             guard case .question(let question, let from)? = task.message?.talk else { continue }
@@ -185,14 +196,15 @@ extension NiruxShellView {
                 updateSidebar()
             }
         }
+        return ended
     }
 
     /// A turn of `column` in `task` ended at `endedAt`: one after the
     /// question it took, still unanswered, tells its asker so.
-    func answerTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval) {
+    func answerTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
         guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,
               question.wentTo.map({ $0 == column.agentUUID }) ?? true else { return }
-        endQuestion(of: asker, .noAnswer)
+        endQuestion(of: asker, failed ? .turnFailed : .noAnswer)
     }
 
     // MARK: The user's say

@@ -40,7 +40,7 @@ extension NiruxShellView {
         let asking = task.asking
         let place = workspaces.firstIndex { $0 === task }.flatMap { workspaceStore.siblingGroup(of: $0)?.position }
         setResident(task, false)
-        settleTalks(now: Date().timeIntervalSince1970)
+        if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
         let dropped = (wake.map { " · its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped" } ?? "")
             + (watch == nil ? "" : " · it stops keeping an eye")
             + (asking.map { " · its question to “\($0.toName)” is dropped" } ?? "")

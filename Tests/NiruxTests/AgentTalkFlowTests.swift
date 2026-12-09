@@ -36,7 +36,7 @@ final class AgentTalkFlowTests: XCTestCase {
         }
         let hooks = AgentHookCenter.shared
         hooks.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
-        hooks.onClaudeTurnEnd = { [weak shell] in shell?.answerTurnEnded(in: $0, column: $1, at: $2) }
+        hooks.onClaudeTurnEnd = { [weak shell] in shell?.answerTurnEnded(in: $0, column: $1, at: $2, failed: $3) }
         addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onClaudeTurnEnd) = (nil, nil) }
         return try terminal(running: agent, in: task, harness)
     }
@@ -342,14 +342,14 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(try answer([["name": "deductible", "value": "yes"]], from: other, harness).text,
                            "No question waits for your answer: it ended, or none was asked. Nothing was sent.")
             try endTurn(of: other, in: shell, at: goes + 1)
-            // A failed turn (an API error) declined nothing.
-            try endTurn(of: took, in: shell, at: goes + 2, failed: true)
             var settled = false
             DispatchQueue.main.async { settled = true }
-            harness.waitUntil("their turns' ends settled") { settled }
-            XCTAssertNotNil(moving.task.asking, "another Claude's turn, a failed turn")
-            try endTurn(of: took, in: shell, at: goes + 4)
+            harness.waitUntil("its turn's end settled") { settled }
+            XCTAssertNotNil(moving.task.asking, "another Claude's turn")
+            // An error ends its turn: said so, not that it didn't answer.
+            try endTurn(of: took, in: shell, at: goes + 2, failed: true)
             harness.waitUntil("its turn's end ends it") { moving.task.asking == nil }
+            harness.waitUntil("told") { moving.claude.input.contains("“Taxes”'s turn ended on an error before it answered your question") }
         }
     }
 

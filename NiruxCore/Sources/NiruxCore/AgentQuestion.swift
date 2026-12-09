@@ -25,6 +25,8 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
         case withdrawn
         /// The turn it opened ended with no answer.
         case noAnswer
+        /// That turn ended on an error (StopFailure).
+        case turnFailed
         /// Past `deadline`.
         case expired
         /// The agent asked is no agent of the space anymore.

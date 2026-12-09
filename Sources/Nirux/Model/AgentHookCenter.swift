@@ -64,8 +64,8 @@ final class AgentHookCenter {
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
     var onTurnStatus: ((WorkspaceState) -> Void)?
-    /// A Claude's main turn ended, not failed, in this column, at this time.
-    var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval) -> Void)?
+    /// A Claude's main turn ended in this column, at this time; failed: on an error.
+    var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval, Bool) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
     /// meanwhile (`AgentStatusMachine.awaitsAnyVerdict`), may take the
     /// messages waiting for it.
@@ -351,10 +351,9 @@ final class AgentHookCenter {
                 }
                 writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
             }
-            // Not inside the drain that applies it: what it ends may type a
-            // prompt. A failed turn (an API error) declined nothing.
-            let (workspace, column, endedAt) = (resolution.workspace, resolution.column, event.timestamp)
-            if event.name == .stop { DispatchQueue.main.async { [weak self] in self?.onClaudeTurnEnd?(workspace, column, endedAt) } }
+            // Not inside the drain that applies it: what it ends may type a prompt.
+            let (workspace, column, endedAt, failed) = (resolution.workspace, resolution.column, event.timestamp, event.name == .stopFailure)
+            DispatchQueue.main.async { [weak self] in self?.onClaudeTurnEnd?(workspace, column, endedAt, failed) }
         }
         return outcome
     }
