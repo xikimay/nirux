@@ -607,6 +607,26 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testTheClaudeUnderALauncherCanReceiveItsCloudAnswer() throws {
+        try withClaudeTask(workerCommand: { worker in
+            let child = "(" + worker.command() + "); exit $?"
+            return "exec -a claude /bin/zsh -fc " + NiruxShellView.shellQuotedArgument(child)
+        }) { harness, task, cloud, worker in
+            let column = try XCTUnwrap(task.columns.first)
+            let leader = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: harness.shownReading()))
+            func reader() -> ProcessInstance? {
+                ProcessSnapshot().tree(of: leader.instance.pid).first { $0.name == "cat" }?.process
+            }
+            harness.waitUntil("the launcher's terminal reader") { reader() != nil }
+            let child = try XCTUnwrap(reader())
+            XCTAssertNotEqual(child, leader.instance)
+            let wait = try question(in: task, harness, cloud, emitter: child)
+            XCTAssertEqual(task.cloudJournal?.questionOwner?.claude, child)
+            cloud.answer("Through the launcher", to: wait)
+            sync(harness, until: "the launcher's Claude reads the answer") { worker.input.contains("Through the launcher") }
+        }
+    }
+
     func testPeerDescriptorsAreReadOnlyForAnAnswerReadyToType() throws {
         try withClaudeTask { harness, task, cloud, worker in
             var checks = 0
@@ -881,7 +901,7 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     /// `task`'s Claude ends a turn asking something: its wait on the server.
-    private func question(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud) throws -> String {
+    private func question(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud, emitter: ProcessInstance? = nil) throws -> String {
         let shell = harness.shell
         try show(task, true)
         AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -892,10 +912,10 @@ final class CloudJournalFlowTests: XCTestCase {
 
         let column = try XCTUnwrap(task.columns.first)
         column.onAgentAttention = { _ in }
-        try hook(.sessionStart, of: column, in: shell)
-        try hook(.userPromptSubmit, of: column, in: shell)
+        try hook(.sessionStart, of: column, in: shell, emitter: emitter)
+        try hook(.userPromptSubmit, of: column, in: shell, emitter: emitter)
         let endedAt = Date().timeIntervalSince1970
-        try hook(.stop, of: column, in: shell, saying: "Shall I renew it?", at: endedAt)
+        try hook(.stop, of: column, in: shell, saying: "Shall I renew it?", at: endedAt, emitter: emitter)
         let wait = NiruxShellView.cloudTurnStop(endedAt)
         sync(harness, until: "its question on the server") { cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == wait } }
         return wait
@@ -914,12 +934,12 @@ final class CloudJournalFlowTests: XCTestCase {
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
     private func hook(
         _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
-        at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false
+        at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false, emitter: ProcessInstance? = nil
     ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
-            kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
+            kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: emitter ?? claude.instance,
             source: name == .sessionStart ? "startup" : nil, finalMessage: message, stopHookActive: continued, timestamp: timestamp
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(applied)])

@@ -93,8 +93,8 @@ struct AgentStatusMachine {
     private(set) var lastEventAt: TimeInterval = 0
     /// Codex's last turnComplete: output before it is the finished turn's.
     private var turnEndedAt: TimeInterval = 0
-    /// Claude's last main-thread turn end (Stop, StopFailure).
     private(set) var turnEmitter: ProcessInstance?
+    /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
     /// (a review gate). Nothing tells a Stop that such a hook is about to

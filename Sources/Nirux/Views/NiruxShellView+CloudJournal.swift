@@ -409,13 +409,13 @@ extension NiruxShellView {
             return
         }
         // A hook still in the queue may say Claude moved on.
-        guard AgentHookCenter.shared.drain(), !sideEffects.sharesTerminalInput(heartbeat, foreground.instance),
+        guard AgentHookCenter.shared.drain(), !sideEffects.sharesTerminalInput(heartbeat, owner.claude),
               pty.acceptsCloudAnswer(to: endedAt, foreground: foreground, clicked: clicked != nil), let held = workspace.cloudJournal
         else { return }
         // An editor can take the terminal after the heartbeat sampled it.
         let snapshot = readsProcesses()
         guard case .foreground(_, let current, let front)? = cloudAgent(in: workspace, snapshot: snapshot),
-              current === pty, front.instance == foreground.instance, !sideEffects.sharesTerminalInput(snapshot, foreground.instance) else { return }
+              current === pty, front.instance == foreground.instance, !sideEffects.sharesTerminalInput(snapshot, owner.claude) else { return }
         workspace.cloudJournal?.line = held.line.after(.agent(.gives(seq: answer.seq)))
         guard saveState(snapshot: snapshot) else {
             workspace.cloudJournal = held

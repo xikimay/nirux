@@ -187,8 +187,14 @@ final class ProcessSnapshot {
     func sharesTerminalInput(_ process: ProcessInstance) -> Bool {
         guard contains(process), let group = terminalForegroundProcessGroupMap[process.pid],
               let members = processGroupMap[group] else { return false }
+        var agent = Set([process.pid])
+        var child = process.pid
+        while child != group, let parent = members.first(where: { childrenMap[$0]?.contains(child) == true }),
+              agent.insert(parent).inserted {
+            child = parent
+        }
         return members.contains { peer in
-            peer != process.pid && OpenFiles.canReadTerminal(of: peer, device: terminalDevices[group]) != false
+            !agent.contains(peer) && OpenFiles.canReadTerminal(of: peer, device: terminalDevices[group]) != false
         }
     }
 
