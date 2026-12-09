@@ -92,7 +92,7 @@ extension ColumnState {
             return runInNewShell(launch.command)
         } else if now >= launch.deadline, let times {
             let multiplexer = pty.readsKeysAsTyped && pty.frontProgram.map(Self.multiplexers.contains) == true
-            if multiplexer || (pty.shellIsInFront && launch.command.utf8.count < PtySession.inputQueueBytes) {
+            if multiplexer || (pty.shellIsInFront && launch.command.utf8.count < PtySession.inputQueueBytes - 64) {
                 Self.launchLog.notice("launch typed with no prompt after \(launch.patience, privacy: .public) s")
                 type(&launch, into: pty, times: times, now: now)
             } else if !launch.toldLate {
