@@ -495,9 +495,6 @@ final class ColumnState {
         return view
     }
 
-    /// The login shell's arguments to run `command`, then stay as a shell.
-    /// The shell path is single-quoted — an unquoted path with spaces or
-    /// metacharacters would be word-split by the -c string.
     /// `command` run by an interactive login shell, after the user's
     /// startup files and their direnv hook (it runs before a prompt, and -c
     /// draws none); then `userShell` takes the terminal. A shell that takes

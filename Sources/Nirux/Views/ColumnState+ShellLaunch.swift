@@ -13,7 +13,7 @@ struct ShellLaunch {
     let id = UUID()
     let command: String
     /// The setup script run before the agent; Start again leaves it out
-    /// once the command began.
+    /// once it began.
     let setup: String?
     let agent: CodingAgent
     let shellGeneration: Int

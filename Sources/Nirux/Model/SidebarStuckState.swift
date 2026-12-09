@@ -85,7 +85,9 @@ enum SidebarStuckState: Hashable {
 
     /// Red when something broke, amber while a dialog waits.
     var isFailure: Bool {
-        if case .waiting = self { return false }
-        return true
+        switch self {
+        case .waiting, .waitsOnStartup: false
+        default: true
+        }
     }
 }

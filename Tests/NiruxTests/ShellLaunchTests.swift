@@ -186,12 +186,19 @@ final class ShellLaunchTests: XCTestCase {
         let pty = try XCTUnwrap(column.pty)
         let shellPID = try XCTUnwrap(pty.shellPID)
         pty.sendRaw("set +m; /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; sleep 30' &\n")
-        waitUntil("the helper runs") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "perl" } }
+        waitUntil("the helper runs on no terminal") {
+            let snapshot = ProcessSnapshot()
+            return snapshot.tree(of: shellPID).contains { $0.name == "perl" && snapshot.terminalDevice(of: $0.process.pid) == nil }
+        }
         XCTAssertTrue(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()))
         XCTAssertFalse(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot { _, _ in EPERM }))
         pty.sendRaw("sleep 30 &\n")
         waitUntil("the job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
         XCTAssertTrue(ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" })
+        pty.sendRaw("kill %1\n")
+        waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+        column.launch(agent, agent: .claude)
+        waitUntil("started again past the helper") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
     }
 
     /// The row of an agent that didn't start is red and offers Start again;
@@ -221,6 +228,7 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(didNotStart.cardActions, [.startAgain(columnIndex: 0, agent: .claude)])
         XCTAssertTrue(links(didNotStart).contains(SidebarView.startAgainActionURL(workspaceIndex: 0, columnIndex: 0)))
         let waits = info(.waitsOnStartup(agent: .claude))
+        XCTAssertFalse(SidebarStuckState.waitsOnStartup(agent: .claude).isFailure, "it waits on the user")
         XCTAssertEqual(waits.cardActions, [.showStartup(columnIndex: 0, agent: .claude)])
         XCTAssertTrue(links(waits).contains(SidebarView.showStartupActionURL(workspaceIndex: 0, columnIndex: 0)))
     }
