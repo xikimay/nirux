@@ -8,6 +8,12 @@ struct CloudJournal: Codable, Equatable {
     /// The task's title: the server starts it under the one it has then.
     var title: String
     var line: NiruxCloud.Line
+    struct QuestionOwner: Codable, Equatable {
+        let shellPID: pid_t
+        let claude: ProcessInstance
+    }
+    var questionOwner: QuestionOwner?
+
     /// When its task left the server's page.
     var retiredAt: Date?
 

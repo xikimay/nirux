@@ -190,12 +190,12 @@ final class CloudJournalFlowTests: XCTestCase {
             let server = Self.server
             let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
             let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
-            shell.sideEffects.cloudTransport = { request in
+            shell.sideEffects.cloudTransport = { [weak shell] request in
                 try await MainActor.run {
                     let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
                     if request.url?.path == "/tasks" {
                         // The start succeeds with the old client. Its chained write still uses that client.
-                        shell.sideEffects.cloudToken = { $0 == server ? new : nil }
+                        shell?.sideEffects.cloudToken = { $0 == server ? new : nil }
                     } else if request.httpMethod == "POST" {
                         cloud.turnsTokensDown = id == old.clientID
                         if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
@@ -403,10 +403,41 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.waitUntil("the second shell running") { task.columns.last?.pty?.shellPID != nil }
             let away = ProcessSnapshot(entries: terminal(shellPID, claude: claude, front: shellPID))
             harness.shell.syncCloudJournals(snapshot: away)
-            XCTAssertTrue(harness.shell.taskWorker(task, snapshot: away) === column)
+            XCTAssertNil(harness.shell.taskWorker(task, snapshot: away))
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
             cloud.answer("Renew it", to: wait)
             sync(harness, until: "the returning worker receives the answer") { worker.input.contains("Renew it") }
+        }
+    }
+
+    func testAnotherForegroundClaudeCannotTakeTheSuspendedWorkersQuestion() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            task.beginTask(at: task.cwd, mission: nil)
+            let wait = try question(in: task, harness, cloud)
+            let first = try XCTUnwrap(task.columns.first)
+            let claude = try XCTUnwrap(first.lastForegroundAgent)
+            let shellPID = try XCTUnwrap(first.pty?.shellPID)
+            task.addColumn()
+            let other = try XCTUnwrap(task.columns.last)
+            let second = try XCTUnwrap(other.pty)
+            harness.waitUntil("the second shell") { second.shellPID != nil }
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            second.sendShellLaunchCommand("(" + standIn.command() + ")")
+            harness.waitUntil("Claude in the second column") { second.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
+            let otherShell = try XCTUnwrap(second.shellPID)
+            let otherClaude = try XCTUnwrap(second.foregroundProcess(snapshot: ProcessSnapshot()))
+            let away = ProcessSnapshot(entries: terminal(shellPID, claude: claude, front: shellPID)
+                + terminal(otherShell, claude: otherClaude, front: otherClaude.instance.pid))
+            XCTAssertTrue(harness.shell.taskWorker(task, snapshot: away) === other)
+            harness.shell.syncCloudJournals(snapshot: away)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            let answer = cloud.answer("Renew it", to: wait)
+            sync(harness, until: "the original worker receives its answer") { worker.input.contains("Renew it") }
+            sync(harness, until: "A's answer closes A's wait") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+            }
+            XCTAssertFalse(standIn.input.contains("Renew it"))
         }
     }
 
