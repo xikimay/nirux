@@ -14,6 +14,7 @@ extension NiruxShellView {
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
+        cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
         let effectiveSettings = PersistedSettings.effective(persisted?.settings)
@@ -129,7 +130,7 @@ extension NiruxShellView {
             workspace.mergeWaits = waits
             workspace.cloudTask = persistedWS.cloudTask
             // Its keys drawn as it is read back, before anything it keeps.
-            workspace.cloudJournal = persistedWS.cloudJournal.map { CloudJournal(server: $0.server, line: $0.line.after(.launched(keys: UUID()))) }
+            workspace.cloudJournal = persistedWS.cloudJournal?.relaunched
             for persistedColumn in persistedWS.columns where !waiting {
                 restoreColumn(
                     persistedColumn,
@@ -496,7 +497,8 @@ extension NiruxShellView {
             activeWorkspaceID: activeWorkspace?.id,
             // Only when projects.json holds these spaces; see ProjectStore.
             projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
-            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups
+            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
+            retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
     }
 

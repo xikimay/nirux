@@ -348,6 +348,8 @@ struct PersistedState: Codable {
     var activeWorkspaceID: String?
     var projectsFileVersion: Int? // mirror/marker rules: see ProjectStore
     var pendingCloudCleanups: [CloudBranchCleanup]?
+    /// `CloudJournalCenter.retiring`.
+    var retiringCloudJournals: LossyArray<CloudJournal>?
 }
 
 struct PersistedSettings: Codable {

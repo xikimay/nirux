@@ -90,14 +90,44 @@ final class CloudJournalFlowTests: XCTestCase {
         try leavingThePage { harness, task, _ in try close(task, harness) }
     }
 
-    /// Its journal goes on once the server is back, the task gone.
-    func testATaskClosedWhileTheServerIsOutSaysSoLater() throws {
+    /// Its journal goes on once the server is back, after a relaunch.
+    func testATaskClosedWhileTheServerIsOutSaysSoAfterARelaunch() throws {
         try leavingThePage { harness, task, cloud in
-            harness.shell.cloudJournalCenter.retryDelay = 0
+            let center = harness.shell.cloudJournalCenter
+            center.retryDelay = 0
             cloud.isDown = true
             try close(task, harness)
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
+            harness.shell.saveState()
+            center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
             cloud.isDown = false
+        }
+    }
+
+    /// The task starts over at once on the server set; the old one hears it
+    /// stopped once it answers again.
+    func testAnotherServerShowsTheTaskThereAtOnce() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            shell.cloudJournalCenter.retryDelay = 0
+            let wait = try question(in: task, harness, cloud)
+            let other = URL(string: "https://other.example.com")!
+            let otherCloud = JournalCloud()
+            let token = NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "s3cr3t")
+            shell.sideEffects.cloudToken = { [Self.server, other].contains($0) ? token : nil }
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run { try (request.url?.host == other.host ? otherCloud : cloud).answer(request) }
+            }
+            cloud.isDown = true
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = other.absoluteString })
+            shell.cloudJournalCenter.server = nil
+            sync(harness, until: "its question on the server set") { otherCloud.entries.contains { $0.type == "wait.opened" } }
+            XCTAssertEqual(task.cloudJournal?.server, other)
+            cloud.isDown = false
+            sync(harness, until: "its question closed on the old one, Claude stopped there") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
+                    && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
         }
     }
 
