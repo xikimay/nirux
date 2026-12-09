@@ -8,6 +8,8 @@ struct ShellLaunch {
     struct Typed {
         /// `PtySession.lastInputAt`: a key after it is the user's.
         let inputAt: TimeInterval
+        /// The user typed before the line, their keys ahead of it.
+        let afterUserKeys: Bool
         /// `PtySession.shellTimes.children`: a program the shell ran since adds
         /// to it, the line's or its prompt's own worker.
         let childrenTime: UInt64
@@ -74,16 +76,17 @@ extension ColumnState {
             launch.deadline = now + launch.patience
         } else if var typed = launch.typed {
             if !pty.shellIsInFront || (times.map { $0.children != typed.childrenTime } ?? false) {
-                return Self.launchLog.info("launch ran")
+                return Self.launchLog.notice("launch ran")
             }
-            if pty.lastInputAt > typed.inputAt { return Self.launchLog.info("launch left to the user's keys") }
+            if pty.lastInputAt > typed.inputAt { return Self.launchLog.notice("launch left to the user's keys") }
             let works = times.map { $0.own != typed.shellTime } ?? false
             typed.shellTime = times?.own ?? typed.shellTime
             launch.typed = typed
             guard now < launch.deadline || (works && now < launch.lastChance) else {
+                if typed.afterUserKeys { return Self.launchLog.notice("launch left to the user's keys") }
                 // With job control off, what the line started shares the shell's group.
-                if let pid = pty.shellPID, ProcessSnapshot().tree(of: pid).contains(where: { $0.process.pid != pid }) {
-                    return Self.launchLog.info("launch ran: a program runs in its shell")
+                if let pid = pty.shellPID, ProcessSnapshot().tree(of: pid).contains(where: { $0.process.pid != pid && getpgid($0.process.pid) == pid }) {
+                    return Self.launchLog.notice("launch ran: a program runs in its shell")
                 }
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
                 return runInNewShell(launch.command)
@@ -91,7 +94,7 @@ extension ColumnState {
         } else if pty.shellReadsLine, let times {
             type(&launch, into: pty, times: times, now: now)
         } else if now >= launch.deadline, pty.lastInputAt > launch.inputAt {
-            return Self.launchLog.info("launch left to the user's keys")
+            return Self.launchLog.notice("launch left to the user's keys")
         } else if now >= launch.lastChance {
             Self.launchLog.notice("launch found no prompt: starting it as the shell's command")
             return runInNewShell(launch.command)
@@ -110,8 +113,11 @@ extension ColumnState {
     }
 
     private func type(_ launch: inout ShellLaunch, into pty: PtySession, times: (own: UInt64, children: UInt64), now: TimeInterval) {
+        let afterUserKeys = pty.lastInputAt > launch.inputAt
         pty.sendShellLaunchCommand(launch.command)
-        launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times.children, shellTime: times.own)
+        launch.typed = ShellLaunch.Typed(
+            inputAt: pty.lastInputAt, afterUserKeys: afterUserKeys, childrenTime: times.children, shellTime: times.own
+        )
         launch.deadline = now + launch.patience
         launch.lastChance = now + 12 * launch.patience
     }

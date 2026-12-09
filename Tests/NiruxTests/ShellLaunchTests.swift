@@ -173,6 +173,28 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
+    /// Keys typed before the prompt, the line typed after them, leave it to the user too.
+    func testKeysTypedBeforeThePromptLeaveItToTheUser() throws {
+        let column = try column(zsh: "sleep 1; bindkey -r '^M'; bindkey -r '^J'", bash: "sleep 1; bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
+        column.launchInShell(launch, patience: 2, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the shell started") { column.pty?.shellPID != nil }
+        column.pty?.sendRaw("y")
+        waitUntil("the line typed") { column.shellLaunch?.typed != nil }
+        waitUntil("the launch let go") { column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
+    /// A job of the startup in a group of its own (a prompt's helper) doesn't
+    /// count as the line running: the unrun line still runs in a new shell.
+    func testALaunchNotRunBesideABackgroundJobStillRuns() throws {
+        let column = try column(
+            zsh: "sleep 60 & bindkey -r '^M'; bindkey -r '^J'", bash: "set -m; sleep 60 & bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true
+        )
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 1)
+    }
+
     /// Keys typed after the line leave it to the user: nothing restarts their shell.
     func testKeysTypedAfterTheLaunchLeaveItToTheUser() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
