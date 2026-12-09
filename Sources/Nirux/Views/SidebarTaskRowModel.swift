@@ -232,7 +232,7 @@ extension WorkspaceInfo {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
-        // too. A kept agent rests as it did: Nirux resumes it when it is needed.
+        // too. A kept agent still at rest (it asked the user, its cut turn waits, or it can't start here) shows as it did.
         if let paused = columns.first(where: { $0.deferredAgent.map { !isResident || $0.choosesMode } == true }),
            let agent = paused.deferredAgent {
             return SidebarRowSummary(
