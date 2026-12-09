@@ -40,27 +40,32 @@ struct NiruxCloudLineTests {
         let line = Line(key: Self.start).after(.started(taskID: "task_7")).after(.agent(.waits(at: [.init(name: "w1")])))
         let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line))
         #expect(back.runner == nil && back.kept == line.kept && back.taskID == "task_7")
-        #expect(back.step == .write(line.kept[0]))
-        #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [], keys: Self.base(1))) == back, "what was kept goes first")
-        #expect(back.after(.agent(.waits(at: []))) == back, "the agent isn't taken before the journal is read")
-        #expect(back.after(.read([.init(seq: 1, data: .unread("task.created"))])) == back)
-        let early = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(back.after(.agent(.said("early")))))
-        let written = early.after(.wrote(line.kept[0].key))
+        #expect(back.step == .launch && back.after(.agent(.said("early"))) == back, "keys first")
+        let launched = back.after(.launched(keys: Self.base(1)))
+        #expect(launched.after(.launched(keys: Self.base(2))) == launched, "once")
+        #expect(launched.step == .write(line.kept[0]))
+        #expect(launched.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [])) == launched, "what was kept goes first")
+        #expect(launched.after(.agent(.waits(at: []))) == launched, "the agent isn't taken before the journal is read")
+        #expect(launched.after(.read([.init(seq: 1, data: .unread("task.created"))])) == launched)
+        let early = launched.after(.agent(.said("early")))
+        let said = try #require(early.kept.last)
+        #expect(early.kept.map(\.data) == [line.kept[0].data, .message(from: .agent, text: "early", answers: nil)], "what it says, kept at once")
+        #expect(said.key != line.kept[0].key, "a new run, keys of its own")
+        let written = early.after(.wrote(line.kept[0].key)).after(.wrote(said.key))
         #expect(written.step == .resume)
-        let journal: [NiruxCloud.Entry] = [.init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: .waitOpened("w1"))]
-        let resumed = written.after(.resumed(journal, at: [], keys: Self.base(1)))
-        #expect(resumed.kept.map(\.data) == [.message(from: .agent, text: "early", answers: nil), .waitClosed("w1", by: nil)],
-                "what it said meanwhile, kept once the journal is read")
+        let journal: [NiruxCloud.Entry] = [
+            .init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: .waitOpened("w1")), .init(seq: 3, data: said.data),
+        ]
+        let resumed = written.after(.resumed(journal, at: []))
+        #expect(resumed.kept.map(\.data) == [.waitClosed("w1", by: nil)])
         #expect(resumed.step == .write(resumed.kept[0]))
-        #expect(resumed.kept[0].key != line.kept[0].key, "a new run, keys of its own")
-        #expect(resumed.after(.resumed(journal, at: [], keys: Self.base(1))) == resumed)
+        #expect(resumed.after(.resumed(journal, at: [])) == resumed)
     }
 
     @Test func noSaveHoweverOldNamesAKeyAgain() throws {
-        let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
         let saved = try JSONEncoder().encode(Line(key: Self.start).after(.started(taskID: "task_7")))
         let runs = try (1...3).map { run in
-            try JSONDecoder().decode(Line.self, from: saved).after(.resumed([created], at: [], keys: Self.base(run))).after(.agent(.said("ok")))
+            try JSONDecoder().decode(Line.self, from: saved).after(.launched(keys: Self.base(run))).after(.agent(.said("ok")))
         }
         #expect(runs.allSatisfy { $0.kept.map(\.data) == [.message(from: .agent, text: "ok", answers: nil)] })
         let keys = runs.compactMap(\.kept.first?.key)
@@ -112,6 +117,9 @@ struct NiruxCloudLineTests {
         /// The request lost on its way (0), the answer lost on its way back (1), or both through.
         mutating func perform(_ outcome: Int) {
             switch line.step {
+            case .launch?:
+                launches += 1
+                tell(.launched(keys: NiruxCloudLineTests.base(launches)))
             case .start(let key)?:
                 if outcome >= 1 { server.add(.unread("task.created"), key: key) }
                 if outcome >= 2 { tell(.started(taskID: "task_7")) }
@@ -124,8 +132,7 @@ struct NiruxCloudLineTests {
                 if outcome >= 2 { tell(.wrote(kept.key)) }
             case .resume?:
                 guard outcome >= 2 else { return }
-                launches += 1
-                tell(.resumed(server.journal, at: asked, keys: NiruxCloudLineTests.base(launches)))
+                tell(.resumed(server.journal, at: asked))
                 for _ in 0..<(line.runner?.toGive.count ?? 0) { give(0, quitting: false) }
             case .read(let after)?:
                 if outcome >= 2 { tell(.read(Array(server.journal.dropFirst(after).prefix(3)))) }

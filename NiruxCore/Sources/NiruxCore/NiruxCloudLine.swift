@@ -15,6 +15,10 @@ extension NiruxCloud {
         }
 
         public enum Step: Equatable, Sendable {
+            /// Draw a new UUID the run's keys start from (`launched`): a line
+            /// read back takes one before anything else, so no save, however
+            /// old, names a key again.
+            case launch
             /// Start the task on the server (`startOnMac`) under the line's key.
             case start(key: UUID)
             /// Write the oldest entry kept (`append`).
@@ -26,24 +30,24 @@ extension NiruxCloud {
         }
 
         public enum Event: Equatable, Sendable {
+            case launched(keys: UUID)
             case started(taskID: String)
             /// The server took the kept entry `key`.
             case wrote(UUID)
             /// The server will never take the kept entry `key`: it answered
             /// 400, or another entry under the key (`keyTaken`). The line
-            /// goes on without it, and the journal lacks it.
+            /// goes on without it.
             case refused(UUID)
             /// The task is no longer this Mac's (409), no longer on the server
             /// (the API's own 404), or never to be started there (a 400 on the
             /// start).
             case lost
-            /// The whole journal, with the agent at `stops`, and a new UUID
-            /// the run's keys start from.
-            case resumed([Entry], at: [Runner.Stop], keys: UUID)
+            /// The whole journal, with the agent at `stops`.
+            case resumed([Entry], at: [Runner.Stop])
             case read([Entry])
             /// What the agent did. From a launch until the journal is read,
-            /// only what it says is kept for later: the caller says the stops,
-            /// the status and the session again, and gives nothing, as no
+            /// only what it says is kept: the caller says the stops, the
+            /// status and the session again, and gives nothing, as no
             /// `toGive` offers it.
             case agent(Runner.Event)
         }
@@ -53,13 +57,10 @@ extension NiruxCloud {
         public private(set) var kept: [Kept] = []
         /// This run's keys hold their number in the last four bytes: the
         /// line's key with one byte turned (never the start's) at first, the
-        /// base each resume brings after, so no save, however old, names a
-        /// key again.
-        private var run: UUID
-        /// Entries kept: numbers the next key.
+        /// one launched with after. Nil from a launch until then.
+        private var run: UUID?
+        /// Entries kept in this run.
         private var keptCount = 0
-        /// What the agent said before the journal was read at a launch.
-        private var unsaid: [String] = []
         /// Nil from a launch until the journal is read.
         public private(set) var runner: Runner? = Runner()
         public private(set) var isLost = false
@@ -72,6 +73,7 @@ extension NiruxCloud {
 
         public var step: Step? {
             guard !isLost else { return nil }
+            guard run != nil else { return .launch }
             guard taskID != nil else { return .start(key: key) }
             if let first = kept.first { return .write(first) }
             return runner.map { .read(after: $0.seen) } ?? .resume
@@ -81,6 +83,9 @@ extension NiruxCloud {
             guard !isLost else { return self }
             var next = self
             switch event {
+            case .launched(let keys):
+                guard run == nil else { return self }
+                next.run = keys
             case .started(let id):
                 guard taskID == nil else { return self }
                 next.taskID = id
@@ -90,18 +95,15 @@ extension NiruxCloud {
                 next.isLost = true
                 next.runner = nil
                 next.kept = []
-                next.unsaid = []
-            case .resumed(let journal, let stops, let keys):
+            case .resumed(let journal, let stops):
                 guard runner == nil, kept.isEmpty else { return self }
                 let (resumed, write) = Runner.resuming(journal, at: stops)
-                next.run = keys
                 next.runner = resumed
-                next.keep(unsaid.flatMap { resumed.after(.said($0)).write } + write)
-                next.unsaid = []
+                next.keep(write)
             case .read(let entries):
                 next.runner = runner.map { entries.reduce($0) { $0.after(.journal($1)).runner } }
             case .agent(.said(let text)) where runner == nil:
-                next.unsaid.append(text)
+                next.keep(Runner().after(.said(text)).write)
             case .agent(let event):
                 guard let (moved, write) = runner?.after(event) else { return self }
                 next.runner = moved
@@ -111,6 +113,7 @@ extension NiruxCloud {
         }
 
         private mutating func keep(_ entries: [EntryData]) {
+            guard let run else { return }
             kept += entries.enumerated().map { Kept(key: Self.key(run, keptCount + $0.offset), data: $0.element) }
             keptCount += entries.count
         }
@@ -134,17 +137,17 @@ extension NiruxCloud {
 }
 
 extension NiruxCloud.Line: Codable {
-    private enum CodingKeys: String, CodingKey { case key, taskID, kept, unsaid, isLost }
+    private enum CodingKeys: String, CodingKey { case key, taskID, kept, isLost }
 
-    /// A line read back has no runner: it keeps nothing until its resume.
+    /// A line read back launches anew: it draws its keys, and reads the
+    /// journal again.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         key = try container.decode(UUID.self, forKey: .key)
         taskID = try container.decodeIfPresent(String.self, forKey: .taskID)
         kept = try container.decode([Kept].self, forKey: .kept)
-        unsaid = try container.decodeIfPresent([String].self, forKey: .unsaid) ?? []
         isLost = try container.decodeIfPresent(Bool.self, forKey: .isLost) ?? false
-        run = Self.turned(key)
+        run = nil
         runner = nil
     }
 
@@ -153,7 +156,6 @@ extension NiruxCloud.Line: Codable {
         try container.encode(key, forKey: .key)
         try container.encodeIfPresent(taskID, forKey: .taskID)
         try container.encode(kept, forKey: .kept)
-        try container.encode(unsaid, forKey: .unsaid)
         try container.encode(isLost, forKey: .isLost)
     }
 }
