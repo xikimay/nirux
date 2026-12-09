@@ -69,6 +69,7 @@ struct AgentQuestionTests {
                 + "what you needed, or ask them.",
             .expired: "your question to “Taxes” about: Deductible amounts. Nirux ended it: no answer came in 24 hours. Don't guess",
             .gone: "about: Deductible amounts. It ended unanswered: “Taxes” is no longer an agent of this space. Don't guess",
+            .undelivered: "Nirux couldn't give “Taxes” your question about: Deductible amounts. Its prompt took only part of it, or its Claude ended before Enter. Don't guess",
         ]
         var waiting = question()
         waiting.waitsForUser = true

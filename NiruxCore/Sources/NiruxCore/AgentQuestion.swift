@@ -29,6 +29,9 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
         case expired
         /// The agent asked is no agent of the space anymore.
         case gone
+        /// Only its start reached the other's prompt, or its Claude ended
+        /// before Enter.
+        case undelivered
     }
 
     public var id: String

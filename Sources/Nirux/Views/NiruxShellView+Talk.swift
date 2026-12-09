@@ -106,6 +106,13 @@ extension NiruxShellView {
         workspaces.first { asker in !asker.isClosing && asker.asking.map { $0.to == task.id && $0.wentAt != nil } == true }
     }
 
+    /// `wake`, a question, can't be read whole: its asker is told so.
+    func notGiven(_ wake: AgentWake) {
+        guard case .question(let question, let from)? = wake.talk,
+              let asker = workspaces.first(where: { $0.id == from }), asker.asking?.id == question.id else { return }
+        endQuestion(of: asker, .undelivered)
+    }
+
     /// `wake`, a question, went into `column`'s prompt at `now`.
     func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval) {
         guard case .question(let question, let from)? = wake.talk,

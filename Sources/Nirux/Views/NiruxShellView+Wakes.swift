@@ -272,11 +272,11 @@ extension NiruxShellView {
                 self.saveState()
                 self.updateSidebar()
             }
-            let what = switch wake.talk {
-            case .question?: "the question of “\(self.otherAgent(of: wake.talk!))”"
-            case .outcome?: "what came of its question"
-            case nil: "its wake"
-            }
+            if [.cut, .endedBeforeEnter].contains(typed) { self.notGiven(wake) }
+            let what = wake.talk.map { talk in
+                if case .question = talk { return "the question of “\(self.otherAgent(of: talk))”" }
+                return "what came of its question"
+            } ?? "its wake"
             self.reportUnsent(typed, what: what, for: task.title, telling: nil)
         }
         missionWaits.noteTyped(into: column, at: now)
