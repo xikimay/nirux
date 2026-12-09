@@ -108,6 +108,7 @@ extension NiruxShellView {
         now: TimeInterval
     ) -> SidebarStuckState? {
         guard let pty = column.pty else { return nil }
+        if let launch = column.shellLaunch, launch.didNotStart { return .didNotStart(agent: launch.agent) }
         switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess) {
         case .waiting(let reason, let since)?:
             return .waiting(reason, duration: (now - since).shortDuration)
@@ -143,6 +144,15 @@ extension NiruxShellView {
             ? pty.resumeFailedTurn(snapshot: snapshot, now: Date().timeIntervalSince1970)
             : .notStopped
         if let refusal { showToast(Self.resumeRefusalText(refusal)) }
+    }
+
+    /// Start again clicked under an agent that didn't start: its launch runs
+    /// once more as its shell's command, if that is still what the row showed.
+    func startLaunchAgain(workspaceIndex: Int, columnIndex: Int) {
+        defer { updateSidebar() }
+        guard let (column, _) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
+              let launch = column.shellLaunch, launch.didNotStart else { return }
+        sideEffects.launchAgent(column, launch.command, launch.agent)
     }
 
     static let hooksStillComing = "Its agent's hooks are still coming in: click again in a moment."
@@ -294,9 +304,10 @@ extension NiruxShellView {
     }
 
     /// Resume Session on an agent that died mid-turn: its conversation
-    /// reopens with the flags it ran with, typed at the shell's own prompt
-    /// — nothing else may run in front of it, and the user has not typed
-    /// there since (typing dismisses the notice).
+    /// reopens with the flags it ran with, as the command of its shell
+    /// started again — only from the shell's own prompt, nothing else in
+    /// front of it, and the user has not typed there since (typing
+    /// dismisses the notice).
     func resumeExitedAgent(in workspace: WorkspaceState, column: ColumnState) {
         let snapshot = ProcessSnapshot()
         defer { updateSidebar(snapshot: snapshot) }
@@ -313,6 +324,6 @@ extension NiruxShellView {
             in: workspace, column: column
         )
         column.dismissAgentExit()
-        pty.sendRaw("\(command)\n")
+        sideEffects.launchAgent(column, command, .claude)
     }
 }

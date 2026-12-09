@@ -127,7 +127,7 @@ extension NiruxShellView {
         installTerminals.setObject(column, forKey: key)
         // Its agent starts as the install ends: its hooks are there first.
         if installer.agent != nil { writeHooksForFirstAgent() }
-        sideEffects.launchAgent(column, installer.command)
+        sideEffects.launchAgent(column, installer.command, installer.agent)
     }
 
     /// An installer's terminal runs its agent: Getting Started looks again.

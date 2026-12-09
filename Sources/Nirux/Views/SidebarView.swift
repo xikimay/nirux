@@ -44,6 +44,8 @@ final class SidebarView: NSView {
     /// Interrupt clicked under a silent turn: workspace, column, and the
     /// silence it aims at.
     var onAgentInterrupt: ((Int, Int, TimeInterval) -> Void)?
+    /// Start again under an agent that didn't start: workspace and column indices.
+    var onStartAgain: ((Int, Int) -> Void)?
     var onContextOffer: ((Int, Int, ContextOffer.Choice) -> Void)?
     var onBudgetChoice: ((String, BudgetChoice) -> Void)?
     /// Type it now clicked on a row of waiting Mission messages:
@@ -961,6 +963,8 @@ final class SidebarView: NSView {
                 if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.recoverLead(.launchIssue(issue)), index) }
             } else if let target = Self.missionQuestionTarget(url) {
                 onMissionQuestionClicked?(target.workspaceIndex, target.columnIndex, label)
+            } else if let target = Self.columnTarget(url, prefix: Self.startAgainActionPrefix) {
+                onStartAgain?(target.workspaceIndex, target.columnIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.diffActionPrefix) {
                 onDiffStatsClicked?(workspaceIndex)
             } else if let workspaceIndex = Self.actionWorkspaceIndex(url, prefix: Self.cleanupActionPrefix) {
@@ -1329,8 +1333,19 @@ final class SidebarView: NSView {
     }
 
     private static func missionQuestionTarget(_ value: String) -> (workspaceIndex: Int, columnIndex: Int)? {
-        guard value.hasPrefix(missionQuestionActionPrefix) else { return nil }
-        let parts = value.dropFirst(missionQuestionActionPrefix.count).split(separator: ":")
+        columnTarget(value, prefix: missionQuestionActionPrefix)
+    }
+
+    private static let startAgainActionPrefix = "action:start-again:"
+
+    /// A row's "… didn't start · Start again".
+    static func startAgainActionURL(workspaceIndex: Int, columnIndex: Int) -> String {
+        startAgainActionPrefix + "\(workspaceIndex):\(columnIndex)"
+    }
+
+    private static func columnTarget(_ value: String, prefix: String) -> (workspaceIndex: Int, columnIndex: Int)? {
+        guard value.hasPrefix(prefix) else { return nil }
+        let parts = value.dropFirst(prefix.count).split(separator: ":")
         guard parts.count == 2, let workspaceIndex = Int(parts[0]), let columnIndex = Int(parts[1]) else { return nil }
         return (workspaceIndex, columnIndex)
     }

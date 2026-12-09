@@ -52,9 +52,10 @@ struct ShellSideEffects {
     /// still in front for its Enter: tests end that agent there.
     var willPressEnter: @MainActor (_ pty: PtySession) -> Void = { _ in }
 
-    /// Types an agent's launch command into a new terminal column.
-    var launchAgent: @MainActor (_ column: ColumnState, _ command: String) -> Void = { column, command in
-        column.launchInShell(command, now: ProcessInfo.processInfo.systemUptime)
+    /// Runs an agent's launch command as a terminal column's shell's command
+    /// (`ColumnState.launch`); `agent`: the agent it starts, if any.
+    var launchAgent: @MainActor (_ column: ColumnState, _ command: String, _ agent: CodingAgent?) -> Void = { column, command, agent in
+        column.launch(command, agent: agent)
     }
 
     /// Ends a terminal's shell and starts it again running an agent's

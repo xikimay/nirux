@@ -101,7 +101,7 @@ extension MergeQueue {
         case .working: return "working"
         case .silent: return "silent"
         case .waiting(let reason), .waitingLong(let reason, _): return "waiting (\(reason.shortLabel))"
-        case .none, .idle, .exitedMidTurn, .stoppedOnError: return nil
+        case .none, .idle, .exitedMidTurn, .didNotStart, .stoppedOnError: return nil
         }
     }
 

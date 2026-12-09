@@ -1049,6 +1049,17 @@ final class SidebarWorkspaceCardRenderer {
             let label = wrappedActionLine(Self.nextText(text), maxLines: Metrics.nextStepMaxLines, top: top)
             label.toolTip = "Next: \(text)"
             append(label)
+        case let .startAgain(columnIndex, agent):
+            let title = "\(agent.rawValue) didn't start"
+            let label = NSTextField.sidebarLine(Self.actionText(title, link: "Start again"))
+            label.toolTip = SidebarStuckState.didNotStart(agent: agent).tooltip
+            label.setAccessibilityLabel(title + ", start again")
+            label.frame = NSRect(x: layout.indentX, y: top - Metrics.actionLineHeight,
+                                 width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight)
+            append(label)
+            hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
+                url: SidebarView.startAgainActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), label: label
+            )))
         case .leadRecovery(let issue):
             let label = NSTextField.sidebarLine(Self.actionText(issue.title, link: issue.action))
             label.toolTip = issue.title + " · " + issue.action

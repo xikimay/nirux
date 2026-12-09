@@ -167,6 +167,8 @@ final class ColumnState {
     /// The first shell start is on its way (or done): a column restored
     /// without its agent starts one only when the agent resumes.
     private(set) var isShellStartScheduled = false
+    /// What the scheduled shell runs as its command (`runAsShellCommand`).
+    private var scheduledCommand: String?
     private var shellExitedOverlay: ShellExitedOverlay?
     /// Nirux ends the shell to start it again (`restartTerminal`): its exit
     /// shows no "Session ended", and nothing else starts it meanwhile.
@@ -577,7 +579,12 @@ final class ColumnState {
             guard let pty, pty.shellPID == nil, !pty.hasExited else { return }
             pty.onInitialViewport = nil
             self?.onShellStarting?()
-            pty.start(shell: PtySession.defaultShell, args: args, cwd: cwd, cols: 80, rows: 24, environment: environment)
+            let command = self?.scheduledCommand
+            self?.scheduledCommand = nil
+            pty.start(
+                shell: PtySession.defaultShell, args: command.map(Self.commandShellArgs) ?? args, cwd: cwd, cols: 80, rows: 24,
+                environment: environment
+            )
         }
         if resuming {
             pty?.onInitialViewport = { start() }
@@ -601,6 +608,16 @@ final class ColumnState {
         ensureTerminalController()
         hideDeferredAgentNotice()
         return deferredAgent
+    }
+
+    /// Runs `command` as the command of this column's shell, as a restored
+    /// agent does: nothing is typed, and a shell takes the terminal after it.
+    /// A shell not started yet starts with it; a running one is hung up and
+    /// started again with it.
+    func runAsShellCommand(_ command: String) {
+        guard let pty, pty.shellPID == nil, !pty.hasExited else { return restartTerminal(running: command) { _ in true } }
+        guard isShellStartScheduled else { return startShell(command: command) }
+        scheduledCommand = command
     }
 
     /// Start the shell of a column created without one, running `command`

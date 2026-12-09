@@ -94,7 +94,7 @@ extension NiruxShellView {
                 worktreeBranch: worktreeBranch, setupScript: setupScript, codexMode: codexMode
             )
         } else if let setupScript, let column = workspace.columns.first {
-            sideEffects.launchAgent(column, setupCommand(setupScript, in: workspace, then: nil))
+            sideEffects.launchAgent(column, setupCommand(setupScript, in: workspace, then: nil), nil)
         }
 
         // Its first terminal comes in, in the middle of the window.
@@ -302,7 +302,7 @@ extension NiruxShellView {
             launch, in: workspace, column: col, launchDirectory: workspace.cwd, worktreeBranch: worktreeBranch,
             handoverPrompt: prompt
         )
-        sideEffects.launchAgent(col, setupScript.map { setupCommand($0, in: workspace, then: cmd) } ?? cmd)
+        sideEffects.launchAgent(col, setupScript.map { setupCommand($0, in: workspace, then: cmd) } ?? cmd, agent)
     }
 
     func freshAgentCommand(

@@ -35,12 +35,12 @@ final class LeadToolsFlowTests: XCTestCase {
                 try "sleep 1\n".write(toFile: harness.home + "/" + file, atomically: true, encoding: .utf8)
             }
             let claude = harness.root + "/claude"
-            try "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$PWD/.launch-arguments\"\nexec /bin/cat > /dev/null\n"
+            try "#!/bin/zsh\nprintf '%s\\0' \"$@\" > \"$PWD/.launch-arguments\"\nexec -a claude /bin/cat > /dev/null\n"
                 .write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
             let launch = ShellSideEffects().launchAgent
-            shell.sideEffects.launchAgent = { column, command in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "))
+            shell.sideEffects.launchAgent = { column, command, agent in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent)
             }
             let front = shell.activeWorkspace
             let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
@@ -57,8 +57,39 @@ final class LeadToolsFlowTests: XCTestCase {
                 let prompt = try XCTUnwrap(String(contentsOfFile: file, encoding: .utf8).split(separator: "\0").last)
                 XCTAssertTrue(prompt.hasPrefix("Read .claude-handover.md"), String(prompt))
                 XCTAssertTrue(prompt.utf8.count > PtySession.inputQueueBytes, "longer than line mode keeps of a line")
-                XCTAssertEqual(task.columns.first?.shellGeneration, 0, "typed into its first shell")
+                let column = try XCTUnwrap(task.columns.first)
+                harness.waitUntil("\(title)'s launch checked") { column.shellLaunch == nil }
+                XCTAssertEqual(column.shellGeneration, 0, "its first shell's command")
+                XCTAssertEqual(column.pty?.lastInputAt, 0, "nothing typed")
             }
+        }
+    }
+
+    /// A task whose agent doesn't start says so on its row and to the Lead;
+    /// Start again runs its launch once more.
+    func testATaskWhoseAgentDoesNotStartSaysSoAndStartsAgain() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let claude = harness.root + "/claude"
+            let launch = ShellSideEffects().launchAgent
+            shell.sideEffects.launchAgent = { column, command, agent in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent)
+            }
+            let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Fix the parser" })
+            let column = try XCTUnwrap(task.columns.first)
+            harness.waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+            let stuck = shell.sidebarStuckState(of: column, foregroundProcess: nil, snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+            XCTAssertEqual(stuck, .didNotStart(agent: .claude))
+            let list = try call(LeadTools.listTasks, lead: lead, in: harness)
+            XCTAssertTrue(list.text.contains("didn't start"), list.text)
+            try "#!/bin/zsh\nexec -a claude /bin/cat > /dev/null\n".write(toFile: claude, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
+            shell.startLaunchAgain(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: 0)
+            harness.waitUntil("the agent runs") { column.shellLaunch == nil }
+            XCTAssertEqual(column.shellGeneration, 1)
         }
     }
 

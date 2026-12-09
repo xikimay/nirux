@@ -153,10 +153,7 @@ final class PtySession: @unchecked Sendable {
     }
 
     /// When a key or paste last reached the terminal.
-    var lastInputAt: TimeInterval {
-        state.recordPendingTerminalInput()
-        return state.machine.lastInputAt
-    }
+    var lastInputAt: TimeInterval { state.machine.lastInputAt }
     /// The same, for what may sit in the prompt (scrolled arrows too).
     var lastDraftInputAt: TimeInterval { state.machine.lastDraftInputAt }
 
@@ -1083,43 +1080,6 @@ final class PtySession: @unchecked Sendable {
         var attributes = termios()
         guard state.ptyFd >= 0, tcgetattr(state.ptyFd, &attributes) == 0 else { return false }
         return attributes.c_lflag & tcflag_t(ICANON) == 0
-    }
-
-    /// The shell itself is in front: nothing it started, nor a program it
-    /// became (`exec tmux`).
-    var shellIsInFront: Bool {
-        guard state.ptyFd >= 0, let shellPID, tcgetpgrp(state.ptyFd) == shellPID else { return false }
-        return frontProgram.map(Self.isShell) == true
-    }
-
-    /// A shell Nirux knows, or the user's own (pwsh).
-    static func isShell(_ name: String) -> Bool {
-        Shell.isShell(name) || name == (defaultShell as NSString).lastPathComponent
-    }
-
-    /// The name of the program in front: the shell, or one it started or became.
-    var frontProgram: String? {
-        guard state.ptyFd >= 0 else { return nil }
-        var name = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
-        return proc_name(tcgetpgrp(state.ptyFd), &name, UInt32(name.count)) > 0 ? String(cString: name) : nil
-    }
-
-    /// A shell waits at its prompt, its line editor reading keys as typed: a
-    /// line typed now arrives whole. Before, in line mode, the terminal keeps
-    /// the first 1,024 bytes of a line and drops the rest, its Return with it.
-    /// It may be one the startup files opened (`fish` at the end of .zshrc).
-    var shellReadsLine: Bool { !hasExited && readsKeysAsTyped && frontProgram.map(Self.isShell) == true }
-
-    /// The shell's own processor time, which grows while it works (a line
-    /// editor taking in a long line), and how long its ended children ran,
-    /// which grows with each program it runs and waits for, however short.
-    var shellTimes: (own: UInt64, children: UInt64)? {
-        guard let shellPID else { return nil }
-        var usage = rusage_info_v2()
-        let read = withUnsafeMutablePointer(to: &usage) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(shellPID, RUSAGE_INFO_V2, $0) }
-        }
-        return read == 0 ? (usage.ri_user_time + usage.ri_system_time, usage.ri_child_elapsed_abstime) : nil
     }
 
     /// Force a SIGWINCH to the foreground process group so TUI apps redraw.
