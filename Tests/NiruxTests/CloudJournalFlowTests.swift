@@ -507,6 +507,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 unlink($file);
             } elsif ($key eq "\x1a") {
                 kill "STOP", $$;
+                system("stty", "-icanon", "-echo", "-isig", "min", "1", "time", "0") == 0 or die "stty";
             } elsif ($key eq "\x15") {
                 $draft = "";
             } else {
