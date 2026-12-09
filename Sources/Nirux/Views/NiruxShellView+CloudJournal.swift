@@ -267,7 +267,7 @@ extension NiruxShellView {
     func cloudJournalProblem() -> String? {
         let center = cloudJournalCenter
         guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
-        let saved = center.tokens[server]?.answer ?? Result(catching: { try sideEffects.cloudToken(server) })
+        let saved = Result(catching: { try sideEffects.cloudToken(server) })
         if case .success(let token) = saved {
             guard let token else { return "Settings › Nirux Cloud holds no token for this server." }
             if let down = center.turnedDown[server], down.token == token, down.until > Date() {

@@ -195,7 +195,7 @@ final class CloudJournalFlowTests: XCTestCase {
                     let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
                     if request.url?.path == "/tasks" {
                         // The start succeeds with the old client. Its chained write still uses that client.
-                        center.tokens[server] = (.success(new), Date())
+                        shell.sideEffects.cloudToken = { $0 == server ? new : nil }
                     } else if request.httpMethod == "POST" {
                         cloud.turnsTokensDown = id == old.clientID
                         if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
@@ -207,7 +207,10 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
             harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
             XCTAssertEqual(center.turnedDown[server]?.token, old)
-            XCTAssertNil(shell.cloudJournalProblem(), "Settings already holds the replacement")
+            XCTAssertEqual(try center.tokens[server]?.answer.get(), old)
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            XCTAssertTrue(try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel.isHidden, "Settings already holds the replacement")
+            center.tokens[server]?.readAt = .distantPast
             sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
         }
     }
