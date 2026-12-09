@@ -160,6 +160,19 @@ extension NiruxShellView {
         return taskWorker(task, snapshot: snapshot) ?? noted
     }
 
+    /// Where `wake` of `task` stands at `now`, as a row says it.
+    func wakeState(_ wake: AgentWake, of task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.State {
+        let column = wakeColumn(task, wake: wake, snapshot: snapshot)
+        // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
+        let atShell = column.map { column in
+            let foreground = column.pty?.foregroundProcess(snapshot: snapshot)
+            return column.pty?.hasExited == false && foreground != nil && column.taskAgentSelection(foreground: foreground) == nil
+                && column.deferredAgent == nil
+        } ?? false
+        let blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" }
+        return wake.state(now: now, hold: wakeHold(of: task, now: now), atShell: atShell, blocked: blocked)
+    }
+
     /// Its column as a wake reads it: nil while its task switches CLI or
     /// runs on Nirux Cloud, its terminal starts, or another agent runs
     /// there. Cold as the Lead's rule reads it (`ColdLead`).

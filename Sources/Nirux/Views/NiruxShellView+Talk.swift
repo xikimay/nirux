@@ -52,7 +52,7 @@ extension NiruxShellView {
             to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now, waitsForUser: !allowed
         )
         caller.asking = question
-        if allowed { answerer.message = .talk(.question(question, from: caller.id), at: now) }
+        if allowed { answerer.message = .talk(.question(question, from: caller.id), at: now + Self.listingLead) }
         saveState()
         updateSidebar()
         let hours = Int(AgentQuestion.deadline / 3_600)
@@ -60,8 +60,12 @@ extension NiruxShellView {
             : "Your first question to “\(name)” waits on your row for the user's Allow.")
             + " What comes of it, its answer or why none came, Nirux types into your prompt; a question ends after \(hours) hours. "
             + "End your turn now: don't wait or poll.", false)
-        if allowed { checkAgentWakes(now: now) }
     }
+
+    /// Its question waits this long before it goes: the other's Claude
+    /// lists answer_agent first, as Claude Code lists the tools again on
+    /// the Nirux MCP server's word (`NiruxMCPServer.watchListing`).
+    static let listingLead: TimeInterval = 5
 
     func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, answer: LeadAnswer) {
         guard let asker = asker(answeredBy: caller) else {
@@ -168,10 +172,9 @@ extension NiruxShellView {
         asker.mayAsk.insert(answerer.id)
         question.waitsForUser = false
         asker.asking = question
-        answerer.message = .talk(.question(question, from: asker.id), at: now)
+        answerer.message = .talk(.question(question, from: asker.id), at: now + Self.listingLead)
         saveState()
         updateSidebar()
-        checkAgentWakes(now: now)
     }
 
     /// The card's Not Now: this question ends; the next one asks again.
@@ -223,6 +226,21 @@ extension NiruxShellView {
             }
         }
         return [withdraw].compactMap { $0 } + stops
+    }
+
+    /// The asking agent's row: where its question stands, and the card
+    /// while it waits for the user's first Allow.
+    func talkRow(_ question: AgentQuestion, of asker: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> SidebarTalk {
+        let answerer = workspaces.first { $0.id == question.to }
+        let name = answerer.map(Self.bannerName) ?? question.toName
+        let delivery = answerer.flatMap { answerer in
+            answerer.message.flatMap { $0.talk?.question.id == question.id ? wakeState($0, of: answerer, now: now, snapshot: snapshot) : nil }
+        }
+        let consent = question.waitsForUser ? SidebarTalkConsent(
+            questionID: question.id, asker: Self.bannerName(of: asker), answerer: name, subject: question.subject,
+            fields: question.fields.isEmpty ? nil : AgentQuestion.words(question.fields)
+        ) : nil
+        return SidebarTalk(questionID: question.id, answerer: name, line: question.line(answerer: name, delivery: delivery), consent: consent)
     }
 
     /// The agents `asker` asks without the user's say.

@@ -267,19 +267,12 @@ extension NiruxShellView {
         info.hasOwnWake = workspace.wake != nil
         info.watch = workspace.watch?.watchLine
         info.wake = heldGoOn ?? workspace.nextWake.map { wake in
-            let hold = wakeHold(of: workspace, now: now)
-            let column = wakeColumn(workspace, wake: wake, snapshot: snapshot)
-            // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
-            let atShell = column.flatMap { column in
-                columns.first { $0.id == column.id }.map {
-                    column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
-                }
-            } ?? false
-            let blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" }
-            let state = wake.state(now: now, hold: hold, atShell: atShell, blocked: blocked)
+            let state = wakeState(wake, of: workspace, now: now, snapshot: snapshot)
             let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
             return SidebarWake(state: state, line: wake.line(state, when: when ?? "", other: wake.talk.map(otherAgent) ?? ""), when: when, at: wake.at)
         }
+        info.talk = workspace.asking.map { talkRow($0, of: workspace, now: now, snapshot: snapshot) }
+        info.allowedAsks = workspace.isResident ? allowed(by: workspace).map { SidebarAllowedAsk(id: $0.id, name: $0.title) } : []
         info.last = workspace.last.map { last in
             SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)
         }

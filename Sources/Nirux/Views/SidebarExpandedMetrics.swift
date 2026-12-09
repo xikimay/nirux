@@ -183,6 +183,7 @@ enum SidebarExpandedMetrics {
         case .resume(_, _, _, _, let resume): return resumeBlockHeight(for: resume)
         case .interrupt, .cloud, .wake: return buttonHeight
         case .contextOffer, .budget: return actionLineHeight + buttonHeight
+        case .talk: return SidebarTalkBlockRenderer.height
         case .turnQuestion(_, let question): return turnQuestionBlockHeight(for: question, width: width)
         case .missionRecommendation(_, let question): return SidebarMissionRecommendationBlockRenderer.height(of: question, width: width)
         case .dialog(_, let dialog): return dialogBlockHeight(for: dialog, width: width)

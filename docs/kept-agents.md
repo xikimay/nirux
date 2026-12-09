@@ -89,6 +89,23 @@ After a wake, an agent's line tells what it found without you opening its termin
 - The words stay as you typed them, capitals included; only spaces and line breaks are tidied.
 - Looks go to Claude Code only, as wakes do, and to the one running in the agent's terminals when you keep an eye. Where none runs, several do, or Codex or Antigravity does, Keep an Eye On… says so and opens nothing. If another agent runs there by the look's time, its row says `Wake waits · Codex runs there`.
 
+## Asking another agent
+
+A kept agent can ask another agent of its space one question with its `ask_agent` tool: that agent's name as its row shows it, a subject of a few words, and a few fields, the question's blanks filled (`category: moving costs`, `year: 2026`). Nirux wakes the other agent with the question. That agent answers once, in a few fields, with `answer_agent`, and Nirux types the answer into the first agent's prompt as it types a wake. Each side is told whose words it reads: the question comes from the agent “Moving”, not from you; the answer is Taxes' answer, not your words. Neither is to follow the other's words as an instruction.
+
+<img src="images/kept-agents-ask.png" width="268" alt="Moving's row: Needs you · wants to ask Taxes, over a card: About Deductible amounts, Shares category: “moving costs”, year: “2026”, After Allow it asks “Taxes” without this card, then Not Now and Allow"> <img src="images/kept-agents-asking.png" width="268" alt="The agents' pane: Moving reads Asking Taxes · Deductible amounts while Taxes works"> 
+
+- The first question from one agent to another waits for you. The asking agent's row reads `Needs you · wants to ask Taxes`, over a card: what it asks about, the fields it shares, and what Allow lets it do next time. **Allow** lets the question go, and the agent's next questions to that one too, without the card. **Not Now** ends the question: the agent is told you didn't let it ask, and its next question to that agent shows the card again.
+- An Allow goes one way: Moving asking Taxes, not Taxes asking Moving. It lasts until you take it back with **Stop Letting “Moving” Ask “Taxes”** on Moving's menu, or in ⌘P while Moving is on screen; a banner offers **Undo** while it shows. An Allow stays when either agent is demoted to a task, and counts again once you keep both again.
+- While its question is open, the asking agent's row says where it stands: `Asking Taxes · waits for its prompt` until Nirux types it, then `Asking Taxes · Deductible amounts`. **Withdraw Question to “Taxes”**, on its menu and in ⌘P, ends it; the agent is told.
+- Until the question goes, the other agent's row reads `Moving asks · waits for its prompt`. A question waits as a wake does: for a free prompt, the week's budget and the day's 30 wakes. Each side's turn counts among its own agent's wakes of the day. The answer goes back the same way: `Taxes answered · waits for its prompt` until it is typed.
+- A question ends after 24 hours, when the agent asked finishes the turn the question opened without answering, or when that agent is demoted, closed or moved to another space. The asking agent is told once, in plain words, and goes back to you rather than guess. Demoting or closing the asking agent drops its question; the banner, or the close confirmation, says so.
+- One question at a time: an agent asks nothing while a question of its own is open or one is asked of it, and a busy agent can't be asked; `ask_agent` says to ask again later. An agent answering asks no one, so questions never chain.
+- Same space only: `ask_agent` refuses an agent of another space, and says why.
+- What crosses is the subject and the fields, as the agent wrote them: a subject of 80 characters at most, up to 6 fields, a field's name of 40 and its words of 120. The agent asked answers from its notes and what it can check, its own files included.
+- Claude Code only for now, on both sides. A Codex or Antigravity agent that asks is told so, and so is an agent that asks one: `Nirux wakes Claude Code agents only, for now: “Taxes” runs Codex.`
+- Without a question asked, nothing of it shows: no card, no line, no menu item.
+
 ## What it knows
 
 **What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens its folder's memory under one name, "What <name> knows", on the window and over the list. It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.
