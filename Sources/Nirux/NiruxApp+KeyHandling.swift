@@ -234,6 +234,14 @@ extension NiruxApp {
         // Don't intercept when an overlay is active (picker, etc.)
         if shell.isOverlayActive { return event }
 
+        if let button = shell.sidebar.finishedCloseButton, event.window?.firstResponder === button {
+            if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                if !event.isARepeat { button.performClick(nil) }
+                return nil
+            }
+            return event
+        }
+
         guard let workspace = shell.activeWorkspaceForKeyIntercept,
               let col = workspace.columns[safe: workspace.focusedIndex]
         else { return event }

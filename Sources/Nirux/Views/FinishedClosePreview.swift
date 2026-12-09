@@ -6,6 +6,7 @@ final class FinishedClosePreview: NSObject {
         case resultSent = "Result sent"
         case merged = "Pull request merged"
         case closed = "Pull request closed without merging"
+        case unverified = "Finish not verified"
 
         init(_ finish: DailyPass.Finish) {
             switch finish {
@@ -24,15 +25,15 @@ final class FinishedClosePreview: NSObject {
         let holdsWork: Bool
         let refusal: String?
 
-        init?(_ info: WorkspaceInfo, agents: [WorkspaceClosePolicy.LiveAgent] = [], refusal: String? = nil) {
+        init?(_ info: WorkspaceInfo, agents: [WorkspaceClosePolicy.LiveAgent] = [], refusal: String? = nil, verified: Bool = true) {
             guard let finish = info.finish else { return nil }
             id = info.id
             title = info.title
-            group = Group(finish)
+            group = verified ? Group(finish) : .unverified
             holdsWork = info.workLeft != nil
             self.refusal = refusal
             let ends = agents.map { "\($0.agent.name) (\($0.statusDescription))" }
-            detail = [finish.reason, info.workLeft, ends.isEmpty ? nil : "ends " + ends.joined(separator: ", "), refusal]
+            detail = [verified ? finish.reason : nil, info.workLeft, ends.isEmpty ? nil : "ends " + ends.joined(separator: ", "), refusal]
                 .compactMap { $0 }.joined(separator: " · ")
         }
     }

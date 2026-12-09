@@ -158,7 +158,7 @@ final class SidebarFinishedTests: XCTestCase {
         sidebar.onCloseFinished = { presses += 1 }
         sidebar.update(profiles: [], workspaces: [task("open", index: 0), held])
         let row = try XCTUnwrap(finishedRow(sidebar))
-        let words = try XCTUnwrap(sidebar.finishedCloseLabel)
+        let words = try XCTUnwrap(sidebar.finishedCloseButton)
         let closes = { (point: NSPoint) in
             sidebar.hitAreas.first { $0.frame.contains(point) }.map { if case .finishedClose = $0.region { true } else { false } }
         }
@@ -166,6 +166,9 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(closes(NSPoint(x: row.frame.minX + 30, y: row.frame.midY)), false)
         XCTAssertEqual(row.accessibilityCustomActions()?.first?.handler?(), true)
         XCTAssertEqual(presses, 1)
+        XCTAssertFalse(words.refusesFirstResponder)
+        words.performClick(nil)
+        XCTAssertEqual(presses, 2)
     }
 
     /// Commits not pushed: none said without a remote, nor once the branch's upstream is gone.

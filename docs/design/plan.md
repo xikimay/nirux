@@ -256,9 +256,10 @@ Tasks; the strip of workspaces stacks them there too. Organize › Keep in Tasks
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
 the list again. The row’s Close… groups the tasks by how they finished. It checks their folders for local commits and
 uncommitted changes, including commits made after a pull request closed. Only tasks with no work left start checked.
-A disabled row explains what keeps it open, including unsaved edits, a conversation Nirux cannot resume, or a refusal
-from the Lead’s close checks. Confirming rechecks the selected tasks and closes them through Close Workspace,
-keeping their folders and branches.
+A disabled row explains what keeps it open, including unsaved edits, terminal drafts or jobs, browser state, a conversation Nirux
+cannot resume, or a refusal from the Lead’s close checks. When a saved or focused-column verdict needs verification,
+the preview looks up the pull request for the task’s own checkout. Confirming rechecks each selected task just before
+closing it through Close Workspace, keeping its folder and branch. A followed Mission ends when its child closes.
 
 ## Pull requests
 

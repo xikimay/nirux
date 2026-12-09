@@ -391,7 +391,7 @@ final class SidebarView: NSView {
     var planAddButton: SidebarBadgeView?
     var archivedRowHoverView: NSView?
     var finishedRowHoverView: NSView?
-    var finishedCloseLabel: NSTextField?
+    var finishedCloseButton: NSButton?
     var boardRowHoverView: NSView?
     var historyRowHoverView: NSView?
     var hoveredTarget: SidebarHoverTarget?

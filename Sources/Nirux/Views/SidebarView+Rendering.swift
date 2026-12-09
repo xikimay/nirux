@@ -342,7 +342,7 @@ extension SidebarView {
         planAddButton = nil
         archivedRowHoverView = nil
         finishedRowHoverView = nil
-        finishedCloseLabel = nil
+        finishedCloseButton = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
@@ -694,6 +694,8 @@ extension SidebarView {
     static let finishedTitle = "Finished"
     static let closeFinishedTitle = "Close…"
 
+    @objc private func pressFinishedClose() { onCloseFinished?() }
+
     /// The Finished row, then while unfolded its tasks (`finishedSplit`).
     private func buildFinished(_ rows: [PlanRow], count: Int, holdingWork: Int, top: CGFloat) -> CGFloat {
         guard count > 0 else { return top }
@@ -714,10 +716,18 @@ extension SidebarView {
             return self?.onCloseFinished != nil
         }])
         if let close = row.trailing {
-            hitAreas.insert(SidebarHitArea(frame: close.frame.insetBy(dx: -6, dy: -4), region: .finishedClose), at: rowArea)
+            let button = NSButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
+            button.isBordered = false
+            button.font = close.font
+            button.contentTintColor = Theme.Color.textSecondary
+            button.setAccessibilityLabel("Close finished tasks")
+            button.frame = close.frame.insetBy(dx: -6, dy: -4)
+            close.removeFromSuperview()
+            addExpandedView(button)
+            finishedCloseButton = button
+            hitAreas.insert(SidebarHitArea(frame: button.frame, region: .finishedClose), at: rowArea)
         }
         finishedRowHoverView = row.hover
-        finishedCloseLabel = row.trailing
         return buildPlanRows(rows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 

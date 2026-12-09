@@ -167,6 +167,22 @@ enum GitDetect {
         return (times.count, times.first)
     }
 
+    static func changedFiles(in context: GitContext, startFolder: String) -> [WorktreeCleanup.StatusEntry]? {
+        let root = context.identity.resolvedRepositoryRoot
+        guard let status = BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+            currentDirectoryURL: URL(fileURLWithPath: root), environment: readOnlyEnvironment, timeout: 5
+        ), status.terminationStatus == 0 else { return nil }
+        let folders = Set([relativeStartFolder(startFolder, in: root)].compactMap { $0 })
+        var changes: [WorktreeCleanup.StatusEntry] = []
+        WorktreeCleanup.scanStatus(status.standardOutput) { entry in
+            if !WorktreeCleanup.isDisposable(entry, startFolders: folders) { changes.append(entry) }
+            return true
+        }
+        return changes
+    }
+
     /// A closed or squash-merged PR's head was pushed even if its remote branch has been pruned.
     static func localCommitCount(at path: String, head: String, pushedHead: String?) -> Int? {
         var revisions = [head, "--not", "--remotes"]
