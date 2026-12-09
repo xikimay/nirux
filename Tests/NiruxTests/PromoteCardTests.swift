@@ -151,6 +151,8 @@ final class PromoteCardTests: XCTestCase {
                 XCTAssertEqual(show.beginTime, landsAt, accuracy: 0.001)
                 XCTAssertEqual(show.fromValue as? Int, 0)
                 XCTAssertEqual(show.fillMode, .backwards, "unseen until then")
+                let blink = try XCTUnwrap(face.eyeLayers.first?.eye.animation(forKey: AgentCharacterView.blinkKey))
+                XCTAssertGreaterThanOrEqual(blink.beginTime, landsAt, "then it blinks")
             }
 
             XCTAssertTrue(steps.durations.contains(NiruxShellView.flightDuration))
