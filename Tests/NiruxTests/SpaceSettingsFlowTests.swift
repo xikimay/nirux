@@ -467,6 +467,13 @@ final class SpaceSettingsFlowTests: XCTestCase {
                 XCTAssertEqual(store.load().defaults.prFollowUp, on ? nil : false, "on writes nothing")
                 XCTAssertEqual(shell.followsUpPullRequests(inSpace: space.id), on)
             }
+            XCTAssertEqual(pane.cloudSwitch.state, .off, "off by default")
+            for on in [true, false] {
+                pane.cloudSwitch.state = on ? .on : .off
+                pane.cloudSwitch.sendAction(pane.cloudSwitch.action, to: pane.cloudSwitch.target)
+                XCTAssertEqual(store.load().defaults.cloudJournal, on ? true : nil, "off writes nothing")
+                XCTAssertEqual(shell.showsTasksInCloud(inSpace: space.id), on)
+            }
             XCTAssertEqual(pane.manageSpacesSwitch.state, .off, "off outside General")
             for on in [true, false] {
                 pane.manageSpacesSwitch.state = on ? .on : .off

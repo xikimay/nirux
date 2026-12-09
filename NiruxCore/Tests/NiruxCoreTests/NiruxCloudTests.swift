@@ -20,6 +20,14 @@ struct NiruxCloudTests {
     }
 
     // A failed request reads as what to check, credential first.
+    @Test func aTaskTitleFitsWhatTheServerTakes() {
+        #expect(NiruxCloud.taskTitle(" Fix the tests ") == "Fix the tests")
+        #expect(NiruxCloud.taskTitle(" ") == "Untitled task")
+        let long = NiruxCloud.taskTitle(String(repeating: "a", count: 199) + "👍🏽 and more")
+        #expect(long == String(repeating: "a", count: 199), "never half a character")
+        #expect(NiruxCloud.taskTitle(String(repeating: "é", count: 300)).utf16.count == 200)
+    }
+
     @Test func aFailureSaysWhatToCheck() {
         let say = { NiruxCloud.diagnosis(of: $0, server: Self.server) }
         #expect(say(NiruxCloudClient.Failure.signInAsked).contains("Check the Client ID and the Client Secret"))

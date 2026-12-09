@@ -62,6 +62,16 @@ enum TypedPromptSanitizer {
         return String(result)
     }
 
+    /// Whether Claude Code would run `text` rather than read it: its first
+    /// visible character, folded (a full-width ！ is a !), starts a slash
+    /// command, a shell line, a task for the web or a memory.
+    static func readsAsCommand(_ text: String) -> Bool {
+        let visible = text.precomposedStringWithCompatibilityMapping.unicodeScalars.drop {
+            $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint || $0.properties.generalCategory == .format
+        }
+        return visible.first.map { "/!&#".unicodeScalars.contains($0) } ?? false
+    }
+
     static func terminalInput(for text: String) -> String? {
         bracketedPaste(for: text).map { $0 + "\r" }
     }
