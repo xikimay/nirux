@@ -70,7 +70,7 @@ final class PromoteCardTests: XCTestCase {
             XCTAssertEqual(
                 card.noteLabel.stringValue,
                 "It stays at the top of “\(space)” and remembers. Demote to Task undoes it.",
-                "no Claude Code runs there: nothing would wake it"
+                "no Claude Code runs there yet: no wake promised"
             )
             let drawn = shell.workspaceStore.drawnCharacter(of: moving)
             XCTAssertEqual(card.face.figure, .agent(drawn))
