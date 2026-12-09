@@ -7,8 +7,8 @@ import AppKit
 /// stayed a moment in the workspace on screen (its focus included), when
 /// the user clicks Resume on its column or its sidebar row, or with Resume
 /// All Agents. Settings can start them all with the window instead, as
-/// before. An agent the user keeps starts with the window
-/// (`resumeAfterLaunch`).
+/// before. An agent the user keeps starts with the window, but where
+/// `resumeAfterLaunch` leaves it at rest.
 extension NiruxShellView {
     static func currentAgentResumeOnLaunch() -> AgentResumeOnLaunch {
         Persistence.load()?.settings?.agentResumeOnLaunch ?? .defaultValue
@@ -171,7 +171,6 @@ extension NiruxShellView {
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
     ) -> Bool {
         let liveSessions = Self.liveSessionIDs(in: workspaces)
-        let snapshot = ProcessSnapshot()
         let pending = (afterUncleanExit || workspaces.contains(where: \.isResident)) && store.ensureLoaded()
             ? deliveriesWaitingAfterRelaunch(store: store, liveSessions: liveSessions, now: now) : []
         let waiting = RelaunchResume.waitingAgents(pending)
@@ -186,12 +185,6 @@ extension NiruxShellView {
                 let launch = deferred?.launch
                 let ownsConversation = launch.map { $0.sessionID != nil && $0.openingElsewhere(liveSessions) == $0 } == true
                 let resumable = ownsConversation && !workspace.isInactive && !cloudHolds(workspace)
-                // A Claude that a wake not held goes to within the hour starts at it, where the wake weighs whether
-                // its conversation went cold (`ColdLead`): started now, it would keep it warm for that hour.
-                let wakesSoon = launch?.agent == .claude && wakeHold(of: workspace, now: now) == nil
-                    && [workspace.wake, workspace.watch].compactMap { $0 }.contains {
-                        $0.isDue(now: now + UsageSummary.hourCacheLifetime) && wakeColumn(workspace, wake: $0, snapshot: snapshot) === column
-                    }
                 // An answer to its own Mission question resumes one that asked the user too.
                 let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
                     && resumable && column.agentUUID.map(waiting.contains) == true
@@ -200,8 +193,7 @@ extension NiruxShellView {
                     continuing.append((column, notice))
                 }
                 // One that waited on the user (its question or dialog kept) waits for them.
-                return messageWaits
-                    || ((all || (resumable && !wakesSoon)) && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
+                return messageWaits || ((all || resumable) && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch

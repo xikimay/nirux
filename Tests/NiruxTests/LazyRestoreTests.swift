@@ -24,7 +24,6 @@ final class LazyRestoreTests: XCTestCase {
     private static let sessionD = "6e5d4c3b-2a19-4f8e-a7d6-c5b4a3928170"
     private static let thread = "3c2b1a09-8f7e-4d6c-9b5a-493827160504"
     private static let sessionE = "2d4f6a8c-1b3e-4c5d-8e7f-90a1b2c3d4e5"
-    private static let sessionF = "7b6a5948-3726-4150-9e8d-7c6b5a493827"
 
     /// One per test: XCTest makes a test case instance per test method.
     private nonisolated let root = FileManager.default.temporaryDirectory
@@ -400,42 +399,6 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertEqual(shell.workspaces.first { $0.title == "rests" }?.wokeAt, [], "no wake counted")
             for title in ["asks", "fresh", "task"] {
                 XCTAssertTrue(try agent(title).isAwaitingResume, title)
-            }
-        }
-    }
-
-    /// A kept Claude that a wake goes to within the hour rests until it,
-    /// whose look weighs whether its conversation went cold: its wake or
-    /// its watch, unless held (the day's count reached). Its other Claude,
-    /// and a Codex, start.
-    func testAKeptClaudeRestsUntilAWakeWithinTheHour() throws {
-        let now = Date().timeIntervalSince1970
-        let (soon, later) = (now + UsageSummary.hourCacheLifetime - 60, now + UsageSummary.hourCacheLifetime + 60)
-        func kept(_ title: String, _ columns: [PersistedColumn], wake: TimeInterval? = nil, watch: TimeInterval? = nil) -> PersistedWorkspace {
-            var kept = workspace(title, columns)
-            kept.isResident = true
-            kept.wake = wake.map { AgentWake(at: $0, reason: "renewal", agentUUID: columns[0].agentUUID) }
-            kept.watch = watch.map { AgentWake(at: $0, reason: "checks") }
-            return kept
-        }
-        var held = kept("held", [Self.claude(Self.sessionB, status: .idle, cwd: root)], wake: soon)
-        held.wokeAt = Array(repeating: now, count: AgentWake.dailyCap)
-        let state = PersistedState(workspaces: [
-            workspace("shown", [Self.claude(nil, cwd: root, width: 1)]),
-            kept("wakes soon", [Self.claude(Self.sessionD, status: .idle, cwd: root)], wake: soon),
-            kept("wakes later", [Self.claude(Self.sessionE, status: .idle, cwd: root)], wake: later),
-            kept("watches soon", [Self.claude(Self.sessionA, status: .idle, cwd: root)], watch: soon),
-            held,
-            kept("codex", [Self.codex(Self.thread, cwd: root)], wake: soon),
-            kept("two", [Self.claude(Self.sessionC, status: .idle, cwd: root), Self.claude(Self.sessionF, status: .idle, cwd: root)], wake: soon)
-        ], activeWorkspaceIndex: 0)
-        try withRestoredShell(state) { shell, recorder in
-            XCTAssertEqual(
-                recorder.commands.filter { $0.contains("resume") }.sorted(),
-                [Self.resume(Self.sessionE), Self.resume(Self.sessionB), Self.resume(Self.sessionF), "command codex resume '\(Self.thread)'"].sorted()
-            )
-            for title in ["wakes soon", "watches soon", "two"] {
-                XCTAssertTrue(try XCTUnwrap(shell.workspaces.first { $0.title == title }?.columns.first).isAwaitingResume, title)
             }
         }
     }
