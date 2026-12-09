@@ -1910,7 +1910,7 @@ extension WorkspaceState {
 /// A turn another agent's message started in its Claude (`agentUUID`; any
 /// of its Claudes when nil): when it went, and the user's last key in its
 /// terminal then (`PtySession.lastUserInputAt`). Nil while its Claude
-/// launches or its prompt waits for the user's Enter: no key frees it.
+/// launches, or after a relaunch: no key frees it, only its end.
 struct AgentTalkTurn: Codable, Equatable {
     var startedAt: TimeInterval
     var agentUUID: String?

@@ -160,7 +160,9 @@ final class AgentTalkFlowTests: XCTestCase {
             // Nor does the turn its answer starts: no ping-pong.
             harness.waitUntil("the turn the answer starts") { moving.task.talkTurn != nil }
             XCTAssertTrue(try ask("Taxes", "More", from: moving, harness).text.hasPrefix(chain))
-            // A key in its terminal, the user's Esc, ends it: what follows is the user's.
+            try XCTUnwrap(moving.column?.pty).sendRaw(String(UnicodeScalar(UInt8(27))), typedByNirux: true)
+            XCTAssertTrue(shell.isTalkTurn(of: moving.task, agentUUID: moving.agentUUID), "a key of Nirux's own")
+            // A key of the user's in its terminal, Esc, ends it: what follows is the user's.
             try XCTUnwrap(moving.column?.pty).sendRaw(String(UnicodeScalar(UInt8(27))))
             harness.waitUntil("the key read") { !shell.isTalkTurn(of: moving.task, agentUUID: moving.agentUUID) }
             XCTAssertEqual(try ask("Moving", "More", from: moving, harness).text, "“Moving” is you: ask another agent. Nothing was asked.")
@@ -183,8 +185,8 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(restored(moving.task.id)?.asking, asking, "read back at launch")
             XCTAssertEqual(restored(moving.task.id)?.mayAsk, [taxes.task.id])
             XCTAssertEqual(restored(taxes.task.id)?.message, message)
-            XCTAssertEqual(restored(taxes.task.id)?.talkTurn, AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: 0),
-                           "a turn the quit cut asks no one, the user's keys in its new terminal counted afresh")
+            XCTAssertEqual(restored(taxes.task.id)?.talkTurn, AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: nil),
+                           "a turn the quit cut asks no one until it ends")
         }
     }
 

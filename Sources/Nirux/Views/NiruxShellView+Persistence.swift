@@ -104,9 +104,11 @@ extension NiruxShellView {
             (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
             (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
             workspace.mayAsk = Set(persistedWS.mayAsk ?? [])
-            // In a new terminal: the user's keys count from none.
-            workspace.talkTurn = workspace.isResident
-                ? persistedWS.talkTurn.map { AgentTalkTurn(startedAt: $0.startedAt, agentUUID: $0.agentUUID, inputAt: $0.inputAt.map { _ in 0 }) } : nil
+            // A turn the quit cut, of a Claude it keeps: only its end frees it.
+            workspace.talkTurn = workspace.isResident ? persistedWS.talkTurn.flatMap { turn in
+                persistedWS.columns.contains { $0.agentUUID != nil && $0.agentUUID == turn.agentUUID }
+                    ? AgentTalkTurn(startedAt: turn.startedAt, agentUUID: turn.agentUUID, inputAt: nil) : nil
+            } : nil
             workspace.character = workspace.isResident ? persistedWS.character : nil
             workspace.wokeAt = persistedWS.wokeAt ?? []
             workspace.last = workspace.isResident ? persistedWS.last : nil
