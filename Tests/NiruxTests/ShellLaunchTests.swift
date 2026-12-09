@@ -81,6 +81,25 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
+    /// A short line a question of the startup takes as its answer runs in a new shell.
+    func testAShortLineAQuestionTakesRunsInANewShell() throws {
+        let column = try column(zsh: "read -r answer", bash: "read -r answer", firstOnly: true)
+        column.launchInShell("/bin/echo ran > '\(home.path)/ran'", patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 1)
+    }
+
+    /// Keys the user types with no prompt in sight leave the launch to them:
+    /// nothing hangs up what they type into.
+    func testKeysTypedBeforeAnyPromptLeaveItToTheUser() throws {
+        let column = try column(zsh: "read -r answer", bash: "read -r answer")
+        column.launchInShell(launch, patience: 0.25, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the shell started") { column.pty?.shellPID != nil }
+        column.pty?.sendRaw("y")
+        waitUntil("the launch let go") { column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
     /// A shell reading its prompt in line mode gets a line short enough for it.
     func testAShellWithoutLineEditorGetsAShortLine() throws {
         let column = try column(zsh: "unsetopt zle", bash: "set +o emacs +o vi")
@@ -121,6 +140,18 @@ final class ShellLaunchTests: XCTestCase {
         waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 1)
         XCTAssertEqual(file("received"), "")
+    }
+
+    /// A line editor at work on the line forever still has a last chance: then the line runs in a new shell.
+    func testALineEditorForeverAtWorkHasALastChance() throws {
+        let column = try column(
+            zsh: "busy() { while :; do :; done }; zle -N busy; bindkey '^J' busy",
+            bash: "bind -x '\"\\C-j\": while :; do :; done'",
+            firstOnly: true
+        )
+        column.launchInShell(launch, patience: 0.25, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 1)
     }
 
     /// Keys typed after the line leave it to the user: nothing restarts their shell.

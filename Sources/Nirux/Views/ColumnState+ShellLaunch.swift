@@ -20,8 +20,11 @@ struct ShellLaunch {
     let shellGeneration: Int
     let patience: TimeInterval
     var deadline: TimeInterval
-    /// With no prompt by then, the launch runs as the command of a new shell.
+    /// With no prompt by then, the launch runs as the command of a new shell;
+    /// typed, a shell still at work on it has until then.
     var lastChance: TimeInterval
+    /// `PtySession.lastInputAt` when asked: a key after it is the user's.
+    let inputAt: TimeInterval
     var typed: Typed?
     var toldLate = false
 }
@@ -37,14 +40,15 @@ extension ColumnState {
     /// it goes to a multiplexer the startup left in front, or to the shell
     /// reading in line mode if short enough to arrive whole; else it waits for
     /// the prompt, looking once a second, up to 12 times `patience`. A line
-    /// that never went in, or that the shell doesn't run within `patience`
-    /// and the user doesn't take over, is run as the command of a new shell,
-    /// as Resume with… does. Patience counts from the shell's start; `now` is
-    /// `ProcessInfo.systemUptime`.
+    /// that never went in, or that the shell doesn't run within `patience`, is
+    /// run as the command of a new shell, as Resume with… does. Keys the user
+    /// types first leave it to them, but for a prompt it still finds. Patience
+    /// counts from the shell's start; `now` is `ProcessInfo.systemUptime`.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
         if shellLaunch != nil { Self.launchLog.notice("launch replaced before it ran") }
         let launch = ShellLaunch(
-            command: command, shellGeneration: shellGeneration, patience: patience, deadline: now + patience, lastChance: now + 12 * patience
+            command: command, shellGeneration: shellGeneration, patience: patience, deadline: now + patience,
+            lastChance: now + 12 * patience, inputAt: pty?.lastInputAt ?? 0
         )
         shellLaunch = launch
         followShellLaunch(launch)
@@ -59,10 +63,11 @@ extension ColumnState {
     private func advanceShellLaunch(_ id: UUID, now: TimeInterval) {
         guard var launch = shellLaunch, launch.id == id else { return }
         shellLaunch = nil
-        guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else { return }
+        guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else {
+            return Self.launchLog.notice("launch dropped: its terminal ended or restarted")
+        }
         if pty.shellPID == nil {
             launch.deadline = now + launch.patience
-            launch.lastChance = now + 12 * launch.patience
         } else if var typed = launch.typed {
             let times = pty.shellTimes
             if !pty.shellIsInFront || times?.children != typed.childrenTime { return Self.launchLog.info("launch ran") }
@@ -70,28 +75,36 @@ extension ColumnState {
             let works = times?.own != typed.shellTime
             typed.shellTime = times?.own ?? 0
             launch.typed = typed
-            guard now < launch.deadline || works else {
+            guard now < launch.deadline || (works && now < launch.lastChance) else {
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
                 return runInNewShell(launch.command)
             }
-        } else if pty.shellReadsLine, let times = pty.shellTimes {
-            pty.sendShellLaunchCommand(launch.command)
-            launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times.children, shellTime: times.own)
-            launch.deadline = now + launch.patience
+        } else if pty.shellReadsLine {
+            type(&launch, into: pty, now: now)
+        } else if now >= launch.deadline, pty.lastInputAt > launch.inputAt {
+            return Self.launchLog.info("launch left to the user's keys")
         } else if now >= launch.lastChance {
             Self.launchLog.notice("launch found no prompt: starting it as the shell's command")
             return runInNewShell(launch.command)
         } else if now >= launch.deadline {
             let multiplexer = pty.readsKeysAsTyped && pty.frontProgram.map(Self.multiplexers.contains) == true
             if multiplexer || (pty.shellIsInFront && launch.command.utf8.count < PtySession.inputQueueBytes) {
-                pty.sendShellLaunchCommand(launch.command)
-                return Self.launchLog.notice("launch typed with no prompt after \(launch.patience, privacy: .public) s")
+                Self.launchLog.notice("launch typed with no prompt after \(launch.patience, privacy: .public) s")
+                type(&launch, into: pty, now: now)
             }
             if !launch.toldLate { Self.launchLog.notice("launch waits: no prompt after \(launch.patience, privacy: .public) s") }
             launch.toldLate = true
         }
         shellLaunch = launch
         followShellLaunch(launch)
+    }
+
+    private func type(_ launch: inout ShellLaunch, into pty: PtySession, now: TimeInterval) {
+        let times = pty.shellTimes
+        pty.sendShellLaunchCommand(launch.command)
+        launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times?.children ?? 0, shellTime: times?.own ?? 0)
+        launch.deadline = now + launch.patience
+        launch.lastChance = now + 12 * launch.patience
     }
 
     /// A job that outlives the hang-up leaves the terminal ended, its overlay saying so.
