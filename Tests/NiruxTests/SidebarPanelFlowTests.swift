@@ -120,13 +120,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Focus Column", "Close Column", "",
                 "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
-                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, "New Sub-task…", "Organize", "",
+                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
                 "Rename Workspace", "View/Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
             ])
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
-            XCTAssertEqual(menus[2].items.prefix(4).map(\.title), ["Review Branch", "Clean Up Worktree…", "", "Organize"])
+            XCTAssertEqual(menus[2].items.prefix(5).map(\.title), ["Review Branch", "Clean Up Worktree…", "", NiruxShellView.promoteToAgentTitle, "Organize"])
         }
     }
 
@@ -519,11 +519,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(shell.mergedCleanupOffer(workspaceIndex: try index()), .available, "a task")
             XCTAssertTrue(try titles().contains(NiruxShellView.discardTitle), "a task")
 
-            shell.updateSidebar()
-            harness.perform(
-                [NiruxShellView.promoteToAgentTitle],
-                in: shell.sidebar.workspaceActionMenu(workspaceIndex: try index(), columnIndex: nil)
-            )
+            shell.requestResidentPromotion(of: parser)
             let card = try XCTUnwrap(shell.promoteCard)
             XCTAssertTrue(card.noteLabel.stringValue.hasSuffix(
                 " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder."
