@@ -31,7 +31,15 @@ To replace the token, type the new Client ID and Client Secret and click Connect
 
 - The Client ID and the Client Secret stay in your login Keychain, under "Nirux Cloud service token". Nirux never writes them to its settings, its logs, or an agent's environment. The fields never show them again; empty, Connect keeps the saved ones.
 - They go only to the server you set, with each request. Nirux doesn't follow redirects, so a token that Access refuses never reaches Access's sign-in page. It keeps no cookie or cache from an earlier answer either: each request gets in on its own token.
-- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task.
+- Connecting and testing send one request each, for the list of tasks. Nothing else is sent until you send a task, or turn on Show tasks in Nirux Cloud for a space (below).
+
+## Show the tasks of a space
+
+Space Settings › Defaults › **Show tasks in Nirux Cloud** (off by default) puts each Claude Code task of that space on the server while it runs on your Mac. The server's page then shows where Claude stands (working, needs you, idle, stopped), what Claude says at the end of each turn, and that turn's end as a question any screen can answer. Claude keeps running in its terminal here.
+
+An answer from another screen is typed at Claude's prompt once Claude waits there with nothing typed, once, even across a relaunch. A draft at the prompt holds it; a prompt you send first leaves that turn's end, and the answer is never typed. Nirux reads the server only while Claude waits at a turn's end: every 2 seconds at first, then every tenth of the time the question has waited, every 5 minutes at most.
+
+For each task, the server gets its title, Claude's status, its conversation ID, when each turn ends, and the turn's final message as Nirux reads it for turn-end alerts: at most 3,000 characters, and only from a Claude on the account Nirux's own `claude` uses. Never its files, its terminal, or the rest of the conversation. Not shown yet: tasks of other agents, and permission requests. A task sent online stops writing here; a task you close stays on the server as it last stood. A task the server no longer takes from this Mac (deleted there, or taken by another owner) isn't sent again. A server from before tasks ran on a Mac (protocol 1) shows none.
 
 ## The server's page
 

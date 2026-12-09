@@ -269,6 +269,9 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
         hooks.onTurnDone = { [weak shellView] resolution, endedAt in
             shellView?.agentTurnDone(in: resolution.column, endedAt: endedAt)
         }
+        hooks.onTurnSaid = { [weak shellView] resolution, words in
+            shellView?.cloudJournalSaid(words, by: resolution.column, in: resolution.workspace)
+        }
         hooks.resolver = { [weak shellView] uuid in
             shellView?.resolveAgentColumn(uuid: uuid)
         }

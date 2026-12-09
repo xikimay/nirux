@@ -128,6 +128,8 @@ extension NiruxShellView {
             }
             workspace.mergeWaits = waits
             workspace.cloudTask = persistedWS.cloudTask
+            // Its keys drawn as it is read back, before anything it keeps.
+            workspace.cloudJournal = persistedWS.cloudJournal.map { CloudJournal(server: $0.server, line: $0.line.after(.launched(keys: UUID()))) }
             for persistedColumn in persistedWS.columns where !waiting {
                 restoreColumn(
                     persistedColumn,
@@ -484,7 +486,8 @@ extension NiruxShellView {
                     usesChrome: workspace.usesChrome,
                     readOnly: workspace.readOnly,
                     effort: workspace.effort,
-                    cloudTask: workspace.cloudTask)
+                    cloudTask: workspace.cloudTask,
+                    cloudJournal: workspace.cloudJournal)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,

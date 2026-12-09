@@ -129,7 +129,23 @@ extension NiruxCloud {
                 for index in 0..<4 { bytes[12 + index] = UInt8(truncatingIfNeeded: n >> (24 - 8 * index)) }
             }
             return UUID(uuid: uuid)
-        }    }
+        }
+    }
+}
+
+extension NiruxCloud.Line.Event {
+    /// What a failed `step` tells the line; nil when the step is to be
+    /// performed again.
+    public init?(failing step: NiruxCloud.Line.Step, with error: Error) {
+        switch (error as? NiruxCloudClient.Failure, step) {
+        case (.answered(409, _)?, _), (.answered(404, _?)?, _), (.answered(400, _?)?, .start):
+            self = .lost
+        case (.answered(400, _?)?, .write(let kept)), (.keyTaken?, .write(let kept)):
+            self = .refused(kept.key)
+        default:
+            return nil
+        }
+    }
 }
 
 extension NiruxCloud.Line: Codable {

@@ -59,7 +59,13 @@ final class AgentHookCenter {
     var turnStatusWriter: (any TurnStatusWriter)?
     /// Something reads Claude turns' final messages. Not: they're dropped
     /// as they arrive.
-    var readsFinalMessages: Bool { turnEndClassifier != nil || turnStatusWriter != nil }
+    var readsFinalMessages: Bool { turnEndClassifier != nil || turnStatusWriter != nil || journalsFinalMessages }
+    /// A task shows in Nirux Cloud (NiruxShellView+CloudJournal): its
+    /// Claude's final messages go to `onTurnSaid`.
+    var journalsFinalMessages = false
+    /// A main-thread Claude turn end the column took, with its final
+    /// message, while `journalsFinalMessages`.
+    var onTurnSaid: ((Resolution, String) -> Void)?
     /// A turn end's status line settled on its task
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
@@ -319,8 +325,12 @@ final class AgentHookCenter {
         // The status line reads the message whether or not the classifier
         // does; the column reads it for the verdict only.
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
+        let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
         let outcome = pty.applyAgentHook(event, isUserFocused: resolution.isUserFocused)
+        if let said, event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
+            onTurnSaid?(resolution, said)
+        }
         for request in outcome.abandonedApprovals {
             release(request, agentUUID: event.agentUUID)
         }

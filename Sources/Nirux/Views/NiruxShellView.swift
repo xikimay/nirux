@@ -319,6 +319,7 @@ final class NiruxShellView: NSView {
     /// The CI failure triage's state (docs/design/ci-failure-triage.md).
     let ciTriageCenter = CITriageCenter()
     let prFollowUpCenter = PRFollowUpCenter()
+    let cloudJournalCenter = CloudJournalCenter()
 
     // Panel references (stored properties must live in main class declaration)
     var nameInputPanel: NameInputPanel?
@@ -702,6 +703,7 @@ final class NiruxShellView: NSView {
         refreshPinnedTaskThread()
         if heartbeatTick % 30 == 1 { retryCloudCleanups() }
         if heartbeatTick % 15 == 2 { refreshCloudStatuses() }
+        syncCloudJournals(snapshot: snapshot)
         // Save state every ~10s (every 5th tick)
         if heartbeatTick % 5 == 0 {
             saveState(snapshot: snapshot)

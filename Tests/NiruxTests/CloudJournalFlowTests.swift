@@ -1,0 +1,202 @@
+import XCTest
+@testable import Nirux
+
+/// A space with "Show tasks in Nirux Cloud" on keeps each Claude task's
+/// journal on the server: where its Claude stands, what it says at a turn's
+/// end, and that turn's end as a wait any screen answers, the answer typed
+/// at Claude's prompt. Off, nothing leaves the Mac.
+@MainActor
+final class CloudJournalFlowTests: XCTestCase {
+    private static let server = URL(string: "https://nirux.example.com")!
+
+    func testNothingLeavesTheMacUntilItsSpaceShowsItsTasks() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            XCTAssertEqual(cloud.requests, [], "off by default")
+            XCTAssertNil(task.cloudJournal)
+            XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
+
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let toggle = try XCTUnwrap(shell.spaceSettings).defaults.cloudSwitch
+            toggle.state = .on
+            toggle.sendAction(toggle.action, to: toggle.target)
+            sync(harness, until: "its status on the server") { cloud.entries.contains { $0.type == "task.status" } }
+            XCTAssertEqual(cloud.started.map(\.title), [task.title])
+            XCTAssertEqual(cloud.started.map(\.owner), ["mac"])
+            XCTAssertTrue(AgentHookCenter.shared.journalsFinalMessages)
+
+            harness.shell.saveState()
+            let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
+            XCTAssertEqual(saved.server, Self.server)
+            XCTAssertEqual(saved.line.taskID, cloud.started.first?.id, "a relaunch goes on with the same task")
+        }
+    }
+
+    func testAnAnswerFromAnyScreenIsTypedAtClaudesPrompt() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            XCTAssertEqual(cloud.entries.filter { $0.type == "message" }.map { $0.fields["text"] as? String }, ["Shall I renew it?"])
+
+            let answer = cloud.answer("Yes, renew it", to: wait)
+            sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
+            sync(harness, until: "its wait closed by that answer") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
+            }
+            for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            XCTAssertEqual(worker.input.components(separatedBy: "Yes, renew it").count, 2, "typed once")
+        }
+    }
+
+    /// The user's draft at Claude's prompt holds an answer; the prompt the
+    /// user then sends leaves that turn's end, its answer never delivered.
+    func testTheUsersDraftHoldsAnAnswerUntilClaudeMovesOn() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            pty.sendRaw("half a prompt")
+            harness.waitUntil("the draft") { pty.hasPromptDraft }
+            let answer = cloud.answer("Yes, renew it", to: wait)
+            sync(harness, until: "the answer read") { task.cloudJournal?.line.runner?.toGive.map(\.seq) == [answer] }
+            sync(harness, until: "a heartbeat with the answer read") { true }
+            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
+            sync(harness, until: "its wait closed, nothing delivered") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
+            }
+            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+        }
+    }
+
+    /// `task`'s Claude ends a turn asking something: its wait on the server.
+    private func question(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud) throws -> String {
+        let shell = harness.shell
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
+        var defaults = store.load().defaults
+        defaults.cloudJournal = true
+        XCTAssertNoThrow(try store.save(defaults).get())
+        AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+        AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words in
+            shell?.cloudJournalSaid(words, by: resolution.column, in: resolution.workspace)
+        }
+        addTeardownBlock { @MainActor in
+            AgentHookCenter.shared.resolver = nil
+            AgentHookCenter.shared.onTurnSaid = nil
+            AgentHookCenter.shared.journalsFinalMessages = false
+        }
+        sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
+
+        let column = try XCTUnwrap(task.columns.first)
+        column.onAgentAttention = { _ in }
+        try hook(.sessionStart, of: column, in: shell)
+        try hook(.userPromptSubmit, of: column, in: shell)
+        let endedAt = Date().timeIntervalSince1970
+        try hook(.stop, of: column, in: shell, saying: "Shall I renew it?", at: endedAt)
+        let wait = NiruxShellView.cloudTurnStop(endedAt)
+        sync(harness, until: "its question on the server") { cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == wait } }
+        return wait
+    }
+
+    /// Heartbeats until `done`: the rows read each agent's status, then
+    /// the journals sync.
+    private func sync(_ harness: UIFlowHarness, until what: String, _ done: @escaping @MainActor () -> Bool) {
+        harness.waitUntil(what) {
+            harness.shell.updateSidebar()
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            return done()
+        }
+    }
+
+    /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
+    private func hook(
+        _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
+        at timestamp: TimeInterval = Date().timeIntervalSince1970
+    ) throws {
+        let agentUUID = try XCTUnwrap(column.agentUUID)
+        let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
+        let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
+            kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
+            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: timestamp
+        ))
+        shell.applyAgentHookEvents([try XCTUnwrap(applied)])
+    }
+
+    /// A task whose worker is a stand-in Claude, on a state where
+    /// Settings › Nirux Cloud has `server`.
+    private func withClaudeTask(_ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
+        try UIFlowHarness.run { harness in
+            XCTAssertTrue(Persistence.updateSettings(liveLayout: harness.shell.persistedState()) { $0.cloudServer = Self.server.absoluteString })
+            let cloud = JournalCloud()
+            harness.shell.sideEffects.cloudToken = { $0 == Self.server ? NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "s3cr3t") : nil }
+            harness.shell.sideEffects.cloudTransport = { request in try await MainActor.run { try cloud.answer(request) } }
+
+            let lead = try harness.makeLead()
+            let worker = AgentStandIn()
+            defer { worker.remove() }
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review invoices", "repo": LeadTools.noRepository], lead: lead)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            harness.waitUntil("task shell") { pty.shellPID != nil }
+            pty.sendShellLaunchCommand("(\(worker.command(named: "claude")))")
+            harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            try body(harness, task, cloud, worker)
+        }
+    }
+}
+
+/// nirux-cloud's API for tasks a Mac runs, in memory: one key writes one
+/// entry.
+@MainActor
+private final class JournalCloud {
+    struct Entry {
+        let seq: Int
+        let type: String
+        let fields: [String: Any]
+    }
+
+    private(set) var started: [(id: String, title: String, owner: String)] = []
+    private(set) var entries: [Entry] = []
+    private(set) var requests: [String] = []
+    private var keys: [String: Int] = [:]
+
+    /// A screen answers `wait` with `text`; its number.
+    func answer(_ text: String, to wait: String) -> Int {
+        entries.append(Entry(seq: entries.count + 1, type: "message", fields: ["from": "user", "text": text, "answers": wait]))
+        return entries.count
+    }
+
+    func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        let url = try XCTUnwrap(request.url)
+        let method = request.httpMethod ?? "GET"
+        requests.append("\(method) \(url.path)")
+        let parts = url.path.split(separator: "/").map(String.init)
+        let body = try request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        func reply(_ object: Any, status: Int = 200) throws -> (Data, URLResponse) {
+            (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
+        switch (method, parts) {
+        case ("GET", ["protocol"]):
+            return try reply(["version": 2])
+        case ("POST", ["tasks"]):
+            let id = "task_1"
+            if started.isEmpty { started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "")) }
+            return try reply(["task": ["id": id]], status: 201)
+        case ("POST", ["tasks", "task_1", "journal"]):
+            let key = try XCTUnwrap(body?["key"] as? String)
+            if let seq = keys[key] { return try reply(json(entries[seq - 1])) }
+            let data = try XCTUnwrap(body?["data"] as? [String: Any])
+            entries.append(Entry(seq: entries.count + 1, type: try XCTUnwrap(data["type"] as? String), fields: data["data"] as? [String: Any] ?? [:]))
+            keys[key] = entries.count
+            return try reply(json(entries[entries.count - 1]))
+        case ("GET", ["tasks", "task_1", "journal"]):
+            let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
+            return try reply(entries.filter { $0.seq > after }.map(json))
+        default:
+            return try reply(["error": "not found"], status: 404)
+        }
+    }
+}
