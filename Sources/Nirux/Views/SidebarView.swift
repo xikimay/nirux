@@ -1056,6 +1056,7 @@ final class SidebarView: NSView {
 
         if let waiting = workspace?.waitingTask {
             menu.addClosureItem(title: "Start Now") { act(.startWaitingTask) }.isEnabled = waiting != .starting
+            // Never kept before it starts: only a refusal comes.
             if case .refused(let reason)? = residentOffer?(workspaceIndex) { addRefusedPromotion(reason, to: menu) }
             menu.addClosureItem(title: "Close Workspace") { act(.close) }.isEnabled = waiting != .starting
             return menu
@@ -1105,8 +1106,8 @@ final class SidebarView: NSView {
         if cleanup == .suggested { addWorktreeCleanupItem(to: menu, act: act) }
         if workspace?.isLead != true, offersLocalMerge?(workspaceIndex) == true {
             menu.addClosureItem(title: NiruxShellView.keepTitle) { act(.keepInProject) }
-            // Discarding ends the task: an agent closes with Close Agent….
-            if !isAgent { menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) } }
+            // Discarding cleans up: never where a kept agent works.
+            if cleanup != nil { menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) } }
         }
         menu.addItem(.separator())
         // The Lead stays on top of its space, and in it.

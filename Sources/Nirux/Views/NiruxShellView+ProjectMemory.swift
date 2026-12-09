@@ -15,7 +15,7 @@ extension NiruxShellView {
         let agent: String?
         /// Its CLI is Claude Code (`ProjectMemoryPanel.Model.agentNotes`).
         let agentNotes: Bool
-        /// And it works in a worktree (`ProjectMemoryPanel.Model.agentInRepository`).
+        /// The kept agent works in a worktree (`ProjectMemoryPanel.Model.agentInRepository`).
         let agentInRepository: Bool
     }
 
@@ -91,7 +91,7 @@ extension NiruxShellView {
             managed: sideEffects.claudeManagedSettings(),
             agent: workspace.flatMap { $0.isResident ? $0.title : nil },
             agentNotes: workspace.map { $0.isResident && runsClaude($0) } ?? false,
-            agentInRepository: workspace.map { $0.isResident && runsClaude($0) && !$0.isFolderTask } ?? false
+            agentInRepository: workspace.map { $0.isResident && !$0.isFolderTask } ?? false
         )
         // A read that hangs (a stalled network volume) never blocks the
         // next request; only the latest one shows.

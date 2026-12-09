@@ -492,7 +492,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let child = try named("Child")
             try named("Notes").isInactive = true
             XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "archived, its task may come back")
+            child.isInactive = true
+            XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "unarchiving it wouldn't change that")
             child.parentWorkspaceID = "a closed task"
+            XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.archivedResidentRefusal))
+            child.isInactive = false
             XCTAssertEqual(shell.residentOffer(child), .promote)
 
             let goneFolder = harness.root + "/repo.gone"
@@ -568,7 +572,12 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.addWorkspace(title: "Beside", cwd: folder, profileID: lead.space)
             let beside = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(beside.id) }, "nor a workspace beside it")
-            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === beside })))
+            let besideIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === beside })
+            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: besideIndex))
+            XCTAssertEqual(
+                shell.sidebar.workspaceActionMenu(workspaceIndex: besideIndex, columnIndex: nil).items.map(\.title)
+                    .filter([NiruxShellView.discardTitle, "Clean Up Worktree…"].contains), []
+            )
             let path = try XCTUnwrap(NiruxShellView.worktreeCleanupPath(forCwd: folder))
             XCTAssertEqual(
                 shell.worktreeCleanupCandidate(path: path).inUseProblems, ["“Parser”, an agent you keep, works in this folder: Demote to Task first."],
@@ -584,22 +593,14 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 [true, false], "the Board offers no Clean up there"
             )
 
-            // Only Claude Code keeps notes there: the repository's.
-            shell.showWhatItKnows(parser)
-            harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Parser" }
-            let panel = try XCTUnwrap(shell.projectMemoryPanel)
-            XCTAssertEqual(panel.noticeRow?.isHidden, true, "no Claude Code there")
-            let claude = AgentStandIn()
-            addTeardownBlock { claude.remove() }
-            parser.addColumn(command: claude.command(launchPrompt: nil), agentUUID: UUID().uuidString, cwd: parser.cwd)
-            let pty = try XCTUnwrap(parser.columns.last?.pty)
-            harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
+            // Its notes are its repository's, whatever runs in it now.
             shell.showWhatItKnows(parser)
             let repository = (harness.repo as NSString).lastPathComponent
             harness.waitUntil("the notice") {
-                panel.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
+                shell.projectMemoryPanel?.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
             }
-            XCTAssertEqual(panel.noticeRow?.isHidden, false)
+            XCTAssertEqual(shell.projectMemoryPanel?.model?.agent, "Parser")
+            XCTAssertEqual(shell.projectMemoryPanel?.noticeRow?.isHidden, false)
 
             // Keep in Project… merges its branch; the agent and its folder stay.
             var tools = shell.worktreeCleanupTools()

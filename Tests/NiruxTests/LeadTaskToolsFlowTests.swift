@@ -271,6 +271,50 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The user keeps the task as an agent while GitHub answers: the Lead's
+    /// close_task leaves it open, folder and all.
+    func testCloseTaskLeavesATaskKeptMeanwhile() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let merged = harness.root + "/repo.feat-merged"
+            try harness.mergedWorktree("feat/merged", in: merged, number: 7)
+            shell.addWorkspace(title: "Merged work", cwd: merged, profileID: lead.space)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Merged work" })
+            // gh answers once the gate opens.
+            var tools = shell.worktreeCleanupTools()
+            let (gate, gh, stub) = (harness.root + "/gate", harness.root + "/gated-gh", try XCTUnwrap(tools.ghPath))
+            addTeardownBlock { FileManager.default.createFile(atPath: gate, contents: nil) }
+            try "#!/bin/sh\nwhile [ ! -e '\(gate)' ]; do sleep 0.05; done\nexec '\(stub)' \"$@\"\n"
+                .write(toFile: gh, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
+            tools.ghPath = gh
+            let gated = tools
+            shell.worktreeCleanupTools = { gated }
+
+            final class Answer: @unchecked Sendable {
+                var value: (text: String, isError: Bool)?
+            }
+            let answer = Answer()
+            let request = LeadChannel.Request(
+                id: UUID().uuidString, tool: LeadTools.closeTask, arguments: #"{"task":"Merged work"}"#,
+                workspaceID: lead.workspace.id, agentUUID: lead.agentUUID, createdAt: Date().timeIntervalSince1970
+            )
+            shell.handleLeadRequest(request) { text, isError in answer.value = (text, isError) }
+            harness.waitUntil("GitHub asked") { !shell.worktreeCleanupsInFlight.isEmpty }
+            shell.setResident(task, true)
+            FileManager.default.createFile(atPath: gate, contents: nil)
+            harness.waitUntil("the answer") { answer.value != nil }
+            XCTAssertEqual(answer.value?.text, NiruxShellView.residentCloseRefusal("Merged work"))
+            XCTAssertEqual(answer.value?.isError, true)
+            XCTAssertTrue(shell.workspaces.contains { $0 === task && !$0.isClosing })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: merged))
+            XCTAssertTrue(shell.worktreeCleanupsInFlight.isEmpty)
+        }
+    }
+
     func testCloseTaskRefusesATaskHoldingAMessageForItsOwnMerge() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

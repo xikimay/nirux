@@ -34,13 +34,15 @@ extension NiruxShellView {
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isLead else { return nil }
         if workspace.isResident { return .demote }
-        if workspace.isInactive { return .refused(Self.archivedResidentRefusal) }
+        // What unarchiving wouldn't change comes first.
         if workspace.isWaitingTask { return .refused(Self.waitingResidentRefusal) }
         guard FileManager.default.fileExists(atPath: workspace.cwd) else { return .refused(Self.goneResidentRefusal) }
         guard Self.isTask(workspace) else { return .refused(Self.notTaskResidentRefusal) }
-        guard isSubtask(workspace) else { return .promote }
-        let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
-        return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
+        if isSubtask(workspace) {
+            let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
+            return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
+        }
+        return workspace.isInactive ? .refused(Self.archivedResidentRefusal) : .promote
     }
 
     func demoteResident(_ task: WorkspaceState) {

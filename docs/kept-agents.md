@@ -1,6 +1,6 @@
 # Agents you keep
 
-Any task but the Lead can be kept as an agent: one that looks after something for you over weeks. A task without a repository (a folder under `~/Nirux Tasks`) suits a health file, a move or a hobby; a code task (a worktree, a branch, a pull request) suits a part of a project you keep at. It keeps its folder, its branch, its pull request, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Nothing here shows until you keep a task, and it works with **Lead and team** off.
+Any task but the Lead can be kept as an agent: one that looks after something for you over weeks. A task without a repository (a folder under `~/Nirux Tasks`) suits a health file, a move or a hobby; a code task (a worktree, a branch, a pull request) suits a part of a project you keep at. It keeps its folder, its branch, its pull request, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Apart from **Promote to Agent…** on every task's menu and in ⌘P, nothing here shows until you keep a task, and it works with **Lead and team** off.
 
 ## Keeping a task
 
@@ -101,7 +101,7 @@ After a wake, an agent's line tells what it found without you opening its termin
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
 
-In a repository, Claude Code keeps one memory for all its checkouts: for a Claude Code agent there, the list says these are the repository's notes, which every task in it reads and adds to.
+In a repository, Claude Code keeps one memory for all its checkouts: for an agent in a worktree, the list says these are the repository's notes, which every task in it reads and adds to.
 
 Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.
 
