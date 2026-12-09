@@ -560,6 +560,40 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAReplacementClaudeInTheSameColumnCannotInheritTheQuestion() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let first = try XCTUnwrap(column.lastForegroundAgent)
+            let shellPID = try XCTUnwrap(pty.shellPID)
+            pty.sendRaw("draft")
+            waitForAnswer(cloud.answer("For the first Claude", to: wait), in: task, harness)
+            let link = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer)
+            let second = ForegroundProcess(instance: ProcessInstance(pid: 999_998, startedAt: Date().timeIntervalSince1970),
+                                           name: "claude", arguments: ["claude"])
+            let replacement = terminal(shellPID, claude: second, front: second.instance.pid)
+            let alone = ProcessSnapshot(entries: replacement)
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: alone), "the first Claude exited before the replacement reported")
+            let both = replacement + terminal(shellPID, claude: first, front: second.instance.pid).dropFirst()
+            shell.readsProcesses = { ProcessSnapshot(entries: both) }
+            let resolution = try XCTUnwrap(shell.resolveAgentColumn(uuid: try XCTUnwrap(column.agentUUID)))
+            let prior = try XCTUnwrap(task.cloudJournal).line
+            _ = AgentHookCenter.shared.apply(AgentHookEvent(kind: .claude, name: .stop, agentUUID: try XCTUnwrap(column.agentUUID),
+                sessionID: "replacement", emitterProcess: second.instance, finalMessage: "Only from the second Claude",
+                timestamp: Date().timeIntervalSince1970), to: resolution)
+            shell.syncCloudJournals(snapshot: shell.readsProcesses())
+            XCTAssertEqual(task.cloudJournal?.line, prior, "the second Claude cannot publish into the first one's journal")
+            shell.pasteCloudAnswer(link)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            XCTAssertFalse(worker.input.contains("For the first Claude"))
+            shell.readsProcesses = { ProcessSnapshot(entries: replacement) }
+            shell.syncCloudJournals(snapshot: alone)
+            XCTAssertFalse(task.cloudJournal?.line.runner?.waits.contains(wait) == true)
+        }
+    }
+
     func testPeerDescriptorsAreReadOnlyForAnAnswerReadyToType() throws {
         try withClaudeTask { harness, task, cloud, worker in
             var checks = 0

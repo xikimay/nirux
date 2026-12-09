@@ -108,14 +108,14 @@ extension NiruxShellView {
             var waitsSince: TimeInterval?
             switch agent {
             case .foreground(let column, let pty, let foreground):
-                let stops = cloudStops(of: pty, foreground: foreground)
+                let stops = cloudStops(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 for event in cloudAgentEvents(of: column, claude: pty, foreground: foreground, at: stops) {
                     line = line.after(.agent(event))
                 }
-                if !stops.isEmpty, let shellPID = pty.shellPID {
+                if !stops.isEmpty, let shellPID = pty.shellPID, let emitter = pty.agentTurnEmitter {
                     waitsSince = pty.agentLastTurnEndedAt
-                    owner = CloudJournal.QuestionOwner(shellPID: shellPID, claude: foreground.instance)
-                } else if owner?.claude != foreground.instance { owner = nil }
+                    owner = CloudJournal.QuestionOwner(shellPID: shellPID, claude: emitter, turnEndedAt: waitsSince)
+                }
             case .stopped:
                 owner = nil
                 line = line.after(.agent(.waits(at: []))).after(.agent(.status(.stopped)))
@@ -131,7 +131,9 @@ extension NiruxShellView {
 
     func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
         guard let journal = task.cloudJournal, let answers = journal.line.runner?.toGive, !answers.isEmpty,
-              let pty = cloudAgent(in: task, snapshot: snapshot)?.column?.pty,
+              let owner = journal.questionOwner, snapshot.contains(owner.claude),
+              let pty = cloudAgent(in: task, snapshot: snapshot)?.column?.pty, pty.agentTurnEmitter == owner.claude,
+              pty.isCurrentTurnEnd(pty.agentLastTurnEndedAt),
               let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }),
               pty.cloudAnswerNeedsClick else { return nil }
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
@@ -141,8 +143,10 @@ extension NiruxShellView {
 
     /// What a task's Claude said at the end of a turn.
     func cloudJournalSaid(_ words: String, by column: ColumnState, in workspace: WorkspaceState) {
+        let snapshot = readsProcesses()
         guard let line = workspace.cloudJournal?.line, showsInCloud(workspace) == true,
-              cloudAgent(in: workspace, snapshot: ProcessSnapshot())?.column === column
+              case .foreground(let worker, let pty, let foreground)? = cloudAgent(in: workspace, snapshot: snapshot),
+              worker === column, turnBelongsToForeground(pty, column: column, foreground: foreground, snapshot: snapshot)
         else { return }
         workspace.cloudJournal?.line = line.after(.agent(.said(words)))
     }
@@ -333,10 +337,12 @@ extension NiruxShellView {
 
     private func cloudAgent(in task: WorkspaceState, snapshot: ProcessSnapshot) -> CloudAgent? {
         guard !snapshot.isEmpty else { return nil }
-        if let journal = task.cloudJournal, let owner = journal.questionOwner, snapshot.contains(owner.claude) {
+        if let owner = task.cloudJournal?.questionOwner {
+            guard snapshot.contains(owner.claude) else { return .stopped }
             let column = task.columns.first { !$0.isClosing && $0.pty?.shellPID == owner.shellPID }
             guard let column, let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot),
-                  foreground.instance == owner.claude, foreground.interactiveAgent == .claude else { return .away(column) }
+                  pty.agentTurnEmitter == owner.claude, foreground.interactiveAgent == .claude,
+                  turnBelongsToForeground(pty, column: column, foreground: foreground, snapshot: snapshot) else { return .away(column) }
             return .foreground(column, pty, foreground)
         }
         guard task.missionID == nil || MissionStore.shared.ensureLoaded() else { return nil }
@@ -360,11 +366,20 @@ extension NiruxShellView {
         return [.waits(at: stops), .status(status)] + session
     }
 
+    private func turnBelongsToForeground(_ pty: PtySession, column: ColumnState, foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> Bool {
+        guard let emitter = pty.agentTurnEmitter else { return false }
+        if emitter == foreground.instance { return true }
+        return !column.claudeHooksFired(by: foreground.instance)
+            && snapshot.isProcess(emitter, childOf: foreground.instance.pid)
+            && snapshot.isProcess(emitter, inForegroundProcessGroupOf: pty.shellPID ?? 0)
+    }
+
     /// The turn end Claude waits at, quiet at its prompt; none while it
     /// works or a dialog is open.
-    private func cloudStops(of pty: PtySession, foreground: ForegroundProcess?) -> [NiruxCloud.Runner.Stop] {
+    private func cloudStops(of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, snapshot: ProcessSnapshot) -> [NiruxCloud.Runner.Stop] {
         let endedAt = pty.agentLastTurnEndedAt
-        guard endedAt > 0, pty.cachedAgentState != .working, pty.isCurrentTurnEnd(endedAt),
+        guard turnBelongsToForeground(pty, column: column, foreground: foreground, snapshot: snapshot),
+              endedAt > 0, pty.cachedAgentState != .working, pty.isCurrentTurnEnd(endedAt),
               pty.agentVisibleDialog(foreground: foreground) == nil
         else { return [] }
         return [.init(name: Self.cloudTurnStop(endedAt))]
@@ -383,7 +398,8 @@ extension NiruxShellView {
     /// types it again.
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: Int? = nil) {
         let endedAt = pty.agentLastTurnEndedAt
-        guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
+        guard let owner = workspace.cloudJournal?.questionOwner, owner.claude == pty.agentTurnEmitter,
+              let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
               clicked == nil || clicked == answer.seq else { return }
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
               !TypedPromptSanitizer.readsAsCommand(typed), let paste = TypedPromptSanitizer.bracketedPaste(for: typed)
@@ -397,7 +413,8 @@ extension NiruxShellView {
         else { return }
         // An editor can take the terminal after the heartbeat sampled it.
         let snapshot = readsProcesses()
-        guard pty.foregroundInstance(snapshot: snapshot) == foreground.instance, !sideEffects.sharesTerminalInput(snapshot, foreground.instance) else { return }
+        guard case .foreground(_, let current, let front)? = cloudAgent(in: workspace, snapshot: snapshot),
+              current === pty, front.instance == foreground.instance, !sideEffects.sharesTerminalInput(snapshot, foreground.instance) else { return }
         workspace.cloudJournal?.line = held.line.after(.agent(.gives(seq: answer.seq)))
         guard saveState(snapshot: snapshot) else {
             workspace.cloudJournal = held
@@ -467,7 +484,7 @@ extension NiruxShellView {
                 guard let agent = cloudAgent(in: task, snapshot: snapshot) else { return nil }
                 switch agent {
                 case .away: return nil
-                case .foreground(_, let pty, let foreground): stops = cloudStops(of: pty, foreground: foreground)
+                case .foreground(let column, let pty, let foreground): stops = cloudStops(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 case .stopped: break
                 }
             }

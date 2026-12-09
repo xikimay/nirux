@@ -193,6 +193,8 @@ final class PtySession: @unchecked Sendable {
         state.machine.dismissQuestion(askedAt: since)
     }
 
+    var agentTurnEmitter: ProcessInstance? { state.machine.turnEmitter }
+
     /// See `AgentStatusMachine.lastTurnEndedAt`.
     var agentLastTurnEndedAt: TimeInterval { state.machine.lastTurnEndedAt }
 

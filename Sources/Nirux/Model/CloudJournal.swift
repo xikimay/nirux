@@ -11,6 +11,7 @@ struct CloudJournal: Codable, Equatable {
     struct QuestionOwner: Codable, Equatable {
         let shellPID: pid_t
         let claude: ProcessInstance
+        var turnEndedAt: TimeInterval?
     }
     var questionOwner: QuestionOwner?
 

@@ -94,6 +94,7 @@ struct AgentStatusMachine {
     /// Codex's last turnComplete: output before it is the finished turn's.
     private var turnEndedAt: TimeInterval = 0
     /// Claude's last main-thread turn end (Stop, StopFailure).
+    private(set) var turnEmitter: ProcessInstance?
     private var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
     /// (a review gate). Nothing tells a Stop that such a hook is about to
@@ -551,6 +552,7 @@ struct AgentStatusMachine {
             askedQuestion = nil
             circling.reset()
             let opensConversation = lastPromptAt.map { $0 < conversationChangedAt } ?? true
+            turnEmitter = event.emitterProcess
             usedCloudShortcutThisTurn = false
             lastPromptAt = now
             notePromptHook(
@@ -724,6 +726,7 @@ struct AgentStatusMachine {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
         askedQuestion = nil
+        turnEmitter = event.emitterProcess
         mainTurnEndedAt = now
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
@@ -1919,6 +1922,7 @@ struct AgentStatusMachine {
         lastMainToolAt = 0
         interruptSentAt = 0
         turnEndedAt = 0
+        turnEmitter = nil
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true
