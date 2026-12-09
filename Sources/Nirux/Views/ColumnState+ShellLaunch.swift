@@ -13,8 +13,9 @@ struct ShellLaunch {
         /// `PtySession.shellTimes.children`: a program the shell ran since adds
         /// to it, the line's or its prompt's own worker.
         let childrenTime: UInt64
-        /// `PtySession.shellTimes.own` at the last look: grown, the shell still works on the line.
+        /// `PtySession.shellTimes.own`, read once a second: grown, the shell still works on the line.
         var shellTime: UInt64
+        var shellTimeAt: TimeInterval
     }
 
     let id = UUID()
@@ -80,7 +81,10 @@ extension ColumnState {
             }
             if pty.lastInputAt > typed.inputAt { return Self.launchLog.notice("launch left to the user's keys") }
             let works = times.map { $0.own != typed.shellTime } ?? false
-            typed.shellTime = times?.own ?? typed.shellTime
+            if now - typed.shellTimeAt >= 1, let times {
+                typed.shellTime = times.own
+                typed.shellTimeAt = now
+            }
             launch.typed = typed
             guard now < launch.deadline || (works && now < launch.lastChance) else {
                 if typed.afterUserKeys { return Self.launchLog.notice("launch left to the user's keys") }
@@ -116,7 +120,7 @@ extension ColumnState {
         let afterUserKeys = pty.lastInputAt > launch.inputAt
         pty.sendShellLaunchCommand(launch.command)
         launch.typed = ShellLaunch.Typed(
-            inputAt: pty.lastInputAt, afterUserKeys: afterUserKeys, childrenTime: times.children, shellTime: times.own
+            inputAt: pty.lastInputAt, afterUserKeys: afterUserKeys, childrenTime: times.children, shellTime: times.own, shellTimeAt: now
         )
         launch.deadline = now + launch.patience
         launch.lastChance = now + 12 * launch.patience

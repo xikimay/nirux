@@ -1089,7 +1089,12 @@ final class PtySession: @unchecked Sendable {
     /// became (`exec tmux`).
     var shellIsInFront: Bool {
         guard state.ptyFd >= 0, let shellPID, tcgetpgrp(state.ptyFd) == shellPID else { return false }
-        return frontProgram.map(Shell.isShell) == true
+        return frontProgram.map(Self.isShell) == true
+    }
+
+    /// A shell Nirux knows, or the user's own (pwsh).
+    static func isShell(_ name: String) -> Bool {
+        Shell.isShell(name) || name == (defaultShell as NSString).lastPathComponent
     }
 
     /// The name of the program in front: the shell, or one it started or became.
@@ -1103,7 +1108,7 @@ final class PtySession: @unchecked Sendable {
     /// line typed now arrives whole. Before, in line mode, the terminal keeps
     /// the first 1,024 bytes of a line and drops the rest, its Return with it.
     /// It may be one the startup files opened (`fish` at the end of .zshrc).
-    var shellReadsLine: Bool { !hasExited && readsKeysAsTyped && frontProgram.map(Shell.isShell) == true }
+    var shellReadsLine: Bool { !hasExited && readsKeysAsTyped && frontProgram.map(Self.isShell) == true }
 
     /// The shell's own processor time, which grows while it works (a line
     /// editor taking in a long line), and how long its ended children ran,
