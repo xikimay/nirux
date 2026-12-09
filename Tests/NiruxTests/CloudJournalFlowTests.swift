@@ -444,6 +444,7 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.waitUntil("the returning worker could accept the click") {
                 let snapshot = ProcessSnapshot()
                 return pty.foregroundProcess(snapshot: snapshot) == claude && !snapshot.sharesTerminalInput(claude.instance)
+                    && (shortcut != 26 || worker.input.contains("[resumed]"))
                     && screen().contains("prompt: " + (edit ?? initial))
                     && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
             }
@@ -508,6 +509,7 @@ final class CloudJournalFlowTests: XCTestCase {
             } elsif ($key eq "\x1a") {
                 kill "STOP", $$;
                 system("stty", "-icanon", "-echo", "-isig", "min", "1", "time", "0") == 0 or die "stty";
+                print $log "[resumed]";
             } elsif ($key eq "\x15") {
                 $draft = "";
             } else {
