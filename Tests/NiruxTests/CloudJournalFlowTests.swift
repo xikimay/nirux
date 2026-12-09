@@ -100,6 +100,12 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
             harness.shell.saveState()
             center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
+            center.clients = [:]
+            let token = harness.shell.sideEffects.cloudToken
+            harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
+            sync(harness, until: "a heartbeat while the Keychain can't answer") { true }
+            XCTAssertEqual(center.retiring.count, 1, "kept")
+            harness.shell.sideEffects.cloudToken = token
             cloud.isDown = false
         }
     }
@@ -119,6 +125,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 try await MainActor.run { try (request.url?.host == other.host ? otherCloud : cloud).answer(request) }
             }
             cloud.isDown = true
+            // As Settings › Nirux Cloud sets it.
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = other.absoluteString })
             shell.cloudJournalCenter.server = nil
             sync(harness, until: "its question on the server set") { otherCloud.entries.contains { $0.type == "wait.opened" } }

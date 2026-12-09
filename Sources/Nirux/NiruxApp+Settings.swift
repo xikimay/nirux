@@ -579,7 +579,10 @@ extension NiruxApp {
             keychain: cloudTokens,
             readServer: NiruxShellView.currentCloudServer,
             writeServer: { [weak self] server in
-                Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+                let saved = Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+                // Tasks shown in Nirux Cloud follow it at the next heartbeat.
+                self?.shell?.cloudJournalCenter.server = nil
+                return saved
             },
             listTasks: listCloudTasks,
             openPage: { [weak self] server in

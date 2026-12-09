@@ -57,11 +57,9 @@ extension NiruxShellView {
         let shown = workspaces.filter { !$0.isClosing && !cloudHolds($0) && showsTasksInCloud(inSpace: $0.profileID) }
         let shownIDs = Set(shown.map(\.id))
         let server = shown.isEmpty ? nil : cloudJournalServer(now: now)
-        // Another server set: the task starts over there.
+        // Another server set, or none: the task starts over there.
         for workspace in workspaces {
-            guard let journal = workspace.cloudJournal,
-                  !shownIDs.contains(workspace.id) || server.map({ $0 != journal.server }) == true
-            else { continue }
+            guard let journal = workspace.cloudJournal, !shownIDs.contains(workspace.id) || journal.server != server else { continue }
             retireCloudJournal(of: workspace)
         }
         settleRetiringCloudJournals(now: now)
@@ -108,7 +106,7 @@ extension NiruxShellView {
 
     /// Each journal retiring closes its open question unanswered and says
     /// its task stopped, once read back. It goes once nothing is left to
-    /// write, or no token writes it.
+    /// write, or Settings › Nirux Cloud holds no token to write it.
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
         center.retiring = center.retiring.compactMap { journal in
@@ -118,7 +116,8 @@ extension NiruxShellView {
             case .write?, .resume?: true
             case .start?, .read?, .launch?, nil: center.performing.contains(line.key.uuidString)
             }
-            guard hasLeft, cloudJournalClient(for: journal.server, now: now) != nil else { return nil }
+            let hasNoToken = cloudJournalClient(for: journal.server, now: now) == nil && center.clients[journal.server] != nil
+            guard hasLeft, !hasNoToken else { return nil }
             return CloudJournal(server: journal.server, line: line)
         }
         for journal in center.retiring {
@@ -160,18 +159,26 @@ extension NiruxShellView {
         NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: NiruxApp.currentTriageCIFailures())
     }
 
+    /// A state that can't be read keeps the server last read.
     private func cloudJournalServer(now: Date) -> URL? {
-        if let held = cloudJournalCenter.server, now.timeIntervalSince(held.readAt) < 60 { return held.url }
-        let url = Self.currentCloudServer()
-        cloudJournalCenter.server = (url, now)
+        let center = cloudJournalCenter
+        if let held = center.server, now.timeIntervalSince(held.readAt) < 60 { return held.url }
+        guard let state = Persistence.load() else { return center.server?.url }
+        let url = state.settings?.cloudServer.flatMap(NiruxCloud.serverURL)
+        center.server = (url, now)
         return url
     }
 
+    /// A Keychain that can't answer is asked again the next time.
     private func cloudJournalClient(for server: URL, now: Date) -> NiruxCloudClient? {
         if let held = cloudJournalCenter.clients[server], now.timeIntervalSince(held.readAt) < 60 { return held.client }
-        let client = (try? cloudClient(for: server)).flatMap { $0 }
-        cloudJournalCenter.clients[server] = (client, now)
-        return client
+        do {
+            let client = try cloudClient(for: server)
+            cloudJournalCenter.clients[server] = (client, now)
+            return client
+        } catch {
+            return nil
+        }
     }
 
     /// `isTask`, which reads files: a workspace that is none is asked
