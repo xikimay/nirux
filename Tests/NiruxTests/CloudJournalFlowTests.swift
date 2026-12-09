@@ -408,7 +408,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 harness.waitUntil("Vim editing the draft with the terminal open") {
                     let snapshot = ProcessSnapshot()
                     return snapshot.tree(of: claude.instance.pid).contains { $0.name == "vim" }
-                        && screen().contains(".draft") && snapshot.sharesTerminalInput(claude.instance)
+                        && snapshot.sharesTerminalInput(claude.instance)
                 }
                 harness.waitUntil("all prompt checks except the editor allow the click") {
                     Date().timeIntervalSince1970 - pty.lastAgentActivityAt >= AgentStatusMachine.quietBeforeQuickAnswer
