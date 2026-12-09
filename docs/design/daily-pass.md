@@ -99,7 +99,7 @@ closes or tells anything.
 Lead, archived or closing ones, and plain checkouts that aren't tasks (a
 worktree or a task folder). The Lead's own tasks always count.
 
-**Activity.** A task's last activity is the latest of these three. Each
+**Activity.** A task's last activity is the latest of these four. Each
 comes from a source Nirux already has:
 - a turn: `WorkspaceState.lastActivityAt`, the time of its last agent hook
   event that is work. It is saved with the workspace, and it is the age the
@@ -111,7 +111,9 @@ comes from a source Nirux already has:
   when the base isn't known. Read off the main thread beside the pass's
   GitHub reads;
 - a check run: the newest `startedAt` among its pull request's checks
-  (`PRInfo.checks`). A push starts them, and so does a rerun.
+  (`PRInfo.checks`). A push starts them, and so does a rerun;
+- a merge: its pull request's `mergedAt`, saved with the workspace
+  (`WorkspaceState.lastMergedAt`) for the reads before its pull request's.
 
 **Pull request state.** The sidebar's `prInfo`. It stops refreshing while
 Nirux is in the background, which is when the pass runs, so a pull request
@@ -139,6 +141,10 @@ along with the PR, so a pending or failed first read leaves its status unknown.
   one waits for its parent), with a day without activity;
 - **quiet**: three days without activity, with an open pull request that
   isn't waiting, or with none.
+
+A task the user kept in Tasks (Organize › Keep in Tasks) is none of these
+until it moves again. The sidebar's Finished lists the closable tasks
+(`DailyPass.finish`) once a day passed without activity (plan.md).
 
 **Thresholds.** `DailyPass.unattendedAfter` = 1 day (waiting, finished).
 `DailyPass.quietAfter` = 3 days.

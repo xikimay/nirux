@@ -128,6 +128,9 @@ extension NiruxShellView {
             workspace.lastActivityAt = persistedWS.lastActivityAt
             workspace.nextStep = persistedWS.nextStep
             workspace.budgetPassedAt = persistedWS.budgetPassedAt
+            workspace.keptInTasksAt = persistedWS.keptInTasksAt
+            workspace.lastFinish = persistedWS.lastFinish
+            workspace.lastMergedAt = persistedWS.lastMergedAt
             workspace.blocker = persistedWS.blocker
             workspace.nextStepIsFromLead = persistedWS.nextStepIsFromLead && persistedWS.nextStep != nil
             workspace.blockerIsFromLead = persistedWS.blockerIsFromLead && persistedWS.blocker != nil
@@ -472,6 +475,9 @@ extension NiruxShellView {
                     blocker: workspace.blocker,
                     nextStepIsFromLead: workspace.nextStepIsFromLead,
                     budgetPassedAt: workspace.budgetPassedAt,
+                    keptInTasksAt: workspace.keptInTasksAt,
+                    lastFinish: workspace.lastFinish,
+                    lastMergedAt: workspace.lastMergedAt,
                     blockerIsFromLead: workspace.blockerIsFromLead,
                     reviewRuns: workspace.reviewRuns.isEmpty ? nil : Dictionary(
                         uniqueKeysWithValues: workspace.reviewRuns.map { ($0.key.rawValue, $0.value) }

@@ -196,8 +196,10 @@ extension SidebarView {
             guard let line = plan.line(id), line.kind != .step else { return nil }
             return (.line(id), line.title)
         case .workspace(let index):
-            // An archived task keeps its own reorder.
-            guard let info = lastInfos.first(where: { $0.index == index }), !info.isPinned, !info.isNested, !info.isInactive else { return nil }
+            // An archived task keeps its own reorder; one under Finished doesn't move.
+            guard let info = lastInfos.first(where: { $0.index == index }), !info.isPinned, !info.isNested, !info.isInactive,
+                  !finishedIDs.contains(info.id)
+            else { return nil }
             return (.task(workspaceID: info.id), info.title)
         default:
             return nil

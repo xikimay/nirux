@@ -6,9 +6,11 @@ extension NiruxShellView {
     enum VDir { case up, down }
     enum SpaceDir { case previous, next }
 
-    var visibleWorkspaceIndices: [Int] { workspaceStore.visibleWorkspaceIndices }
+    /// The space's workspaces as the strip stacks them: as the sidebar lists them, the tasks under Finished at the
+    /// end of Tasks, folded or not.
+    var visibleWorkspaceIndices: [Int] { listedOrder(workspaceStore.visibleWorkspaceIndices, unfolded: true) }
 
-    var activeVisibleWorkspacePosition: Int? { workspaceStore.activeVisibleWorkspacePosition }
+    var activeVisibleWorkspacePosition: Int? { visibleWorkspaceIndices.firstIndex(of: activeWSIndex) }
 
     func addWorkspace(
         title: String? = nil,
@@ -126,7 +128,8 @@ extension NiruxShellView {
     /// checkout, where worktrees an agent opens are tasks of their own, nor
     /// the Lead (its tasks are the space's list itself). Reads a file or
     /// two (see `taskLocation(of:)`): asked when a menu opens or a
-    /// workspace does, never on a sidebar refresh.
+    /// workspace does; on a sidebar refresh, only for one whose work is over
+    /// (`finish(of:missions:leads:now:)`).
     static func isTask(_ workspace: WorkspaceState) -> Bool {
         !workspace.isLead && (workspace.isFolderTask || taskLocation(of: workspace) != nil)
     }
@@ -332,7 +335,7 @@ extension NiruxShellView {
     func focusWorkspace(_ dir: VDir) {
         let delta = dir == .up ? -1 : 1
         let before = activeWorkspace
-        guard workspaceStore.selectAdjacentWorkspace(delta: delta) != nil else { return }
+        guard workspaceStore.selectAdjacentWorkspace(delta: delta, drawn: drawnOrder) != nil else { return }
         // The card, if up, keeps through the relayout: its words change.
         workspaceSwitch.isAnnouncing = activeWorkspace !== before
         refreshAfterWorkspaceSelection(animated: true)
@@ -462,9 +465,9 @@ extension NiruxShellView {
             showRenamePanel(workspaceIndex: workspaceIndex)
             return
         case .moveUp:
-            didChange = workspaceStore.moveWorkspace(at: workspaceIndex, delta: -1)
+            didChange = moveAmongListed(workspaceIndex, delta: -1)
         case .moveDown:
-            didChange = workspaceStore.moveWorkspace(at: workspaceIndex, delta: 1)
+            didChange = moveAmongListed(workspaceIndex, delta: 1)
         case .moveOutOfParent:
             didChange = workspaceStore.moveOutOfParent(at: workspaceIndex)
         case .markActive:
@@ -473,6 +476,10 @@ extension NiruxShellView {
             let restored = workspaces[workspaceIndex]
             didChange = workspaceStore.setWorkspaceInactive(at: workspaceIndex, false)
             if didChange { workspaceStore.selectWorkspace(id: restored.id) }
+        case .keepInTasks:
+            workspaces[workspaceIndex].keptInTasksAt = Date().timeIntervalSince1970
+            workspaces[workspaceIndex].lastFinish = nil
+            didChange = true
         case .markInactive:
             let archived = workspaces[workspaceIndex]
             didChange = workspaceStore.setWorkspaceInactive(at: workspaceIndex, true)
@@ -583,6 +590,27 @@ extension NiruxShellView {
             refreshGitContextNow(for: restored)
             refreshPRInfo(for: [restored])
         }
+    }
+
+    /// `list`, the store's indices, as the sidebar draws them: the tasks under a folded Finished left out, an
+    /// unfolded one's after the other tasks, before the archived ones.
+    func drawnOrder(_ list: [Int]) -> [Int] { listedOrder(list, unfolded: sidebar.showsFinished) }
+
+    private func listedOrder(_ list: [Int], unfolded: Bool) -> [Int] {
+        let finished = sidebar.finishedIDs
+        guard !finished.isEmpty else { return list }
+        let isApart = { (index: Int) in finished.contains(self.workspaces[index].id) }
+        let others = list.filter { !isApart($0) }
+        guard unfolded else { return others }
+        let end = others.firstIndex { workspaces[$0].isInactive } ?? others.endIndex
+        return Array(others[..<end]) + list.filter(isApart) + Array(others[end...])
+    }
+
+    /// Finished lists its tasks apart: Move Up and Down step among the tasks of the list it is in.
+    private func moveAmongListed(_ workspaceIndex: Int, delta: Int) -> Bool {
+        let finished = sidebar.finishedIDs
+        let isFinished = finished.contains(workspaces[workspaceIndex].id)
+        return workspaceStore.moveWorkspace(at: workspaceIndex, delta: delta) { finished.contains($0.id) == isFinished }
     }
 
     /// Drop handler for sidebar drag-reorder: move the workspace to an

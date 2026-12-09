@@ -143,7 +143,7 @@ enum PRDetect {
             "number", "state", "headRefOid", "headRepositoryOwner",
             "headRepository", "isDraft", "statusCheckRollup",
             "reviewDecision", "mergeable", "mergeStateStatus", "url", "additions",
-            "deletions", "changedFiles", "baseRefName", "autoMergeRequest", "createdAt"
+            "deletions", "changedFiles", "baseRefName", "autoMergeRequest", "createdAt", "mergedAt"
         ].joined(separator: ",")
         let call = GitHub.CLI.Call(
             ["pr", "list", "--head", branch, "--state", state, "--json", fields, "--limit", String(limit)],
@@ -187,7 +187,8 @@ enum PRDetect {
             changedFiles: candidate["changedFiles"] as? Int,
             headRefOid: (candidate["headRefOid"] as? String)?.lowercased(),
             baseRefName: candidate["baseRefName"] as? String,
-            autoMerges: candidate["autoMergeRequest"] is [String: Any], createdAt: candidate["createdAt"] as? String
+            autoMerges: candidate["autoMergeRequest"] is [String: Any], createdAt: candidate["createdAt"] as? String,
+            mergedAt: (candidate["mergedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0)?.timeIntervalSince1970 }
         )
     }
 
