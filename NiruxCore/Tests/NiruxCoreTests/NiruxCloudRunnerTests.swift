@@ -2,19 +2,6 @@ import Foundation
 import NiruxCore
 import Testing
 
-/// The same walks on every run.
-private struct SplitMix: RandomNumberGenerator {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var mixed = state
-        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-        return mixed ^ (mixed >> 31)
-    }
-}
-
 struct NiruxCloudRunnerTests {
     typealias Runner = NiruxCloud.Runner
     typealias Data = NiruxCloud.EntryData
@@ -299,7 +286,7 @@ struct NiruxCloudRunnerTests {
     // Consumed as each answer is given; Truthful and EveryCommandSettles
     // once everything is written, read and given.
     @Test func onAnyRunTheJournalSaysWhatTheAgentGot() {
-        var random = SplitMix(state: 2026_12_08)
+        var random = SeededRandom(state: 2026_12_08)
         for _ in 0..<400 {
             var world = World()
             for _ in 0..<80 {
