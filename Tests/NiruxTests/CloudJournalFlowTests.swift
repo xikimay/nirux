@@ -144,15 +144,26 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.isDown = true
             try close(task, harness)
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
-            harness.shell.saveState()
+            harness.waitUntil("the offline request finished") { center.performing.isEmpty }
+            XCTAssertTrue(harness.shell.saveState())
             center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
             center.tokens[Self.server]?.readAt = .distantPast
             let token = harness.shell.sideEffects.cloudToken
             harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
-            sync(harness, until: "a heartbeat while the Keychain can't answer") { true }
+            sync(harness, until: "the failed Keychain read is cached") {
+                if case .failure? = center.tokens[Self.server]?.answer { return true }
+                return false
+            }
             XCTAssertEqual(center.retiring.count, 1, "kept")
-            harness.shell.sideEffects.cloudToken = token
+            var readsAfterRecovery = 0
+            harness.shell.sideEffects.cloudToken = { server in
+                readsAfterRecovery += 1
+                return try token(server)
+            }
             cloud.isDown = false
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(readsAfterRecovery, 0, "the failed read is held until the next refresh")
+            center.tokens[Self.server]?.readAt = .distantPast
         }
     }
 
