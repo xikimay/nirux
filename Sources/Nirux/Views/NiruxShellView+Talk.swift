@@ -130,7 +130,7 @@ extension NiruxShellView {
     /// The Claude launched on `wake` at `now` runs in `column`: what
     /// `noteWent` noted then is its own, unless its turn is already over.
     func noteLaunched(_ wake: AgentWake, of task: WorkspaceState, in column: ColumnState?, at now: TimeInterval) {
-        if task.talkTurn?.startedAt == now { task.talkTurn = (now, column?.agentUUID, column?.pty?.lastInputAt) }
+        if task.talkTurn?.startedAt == now { task.talkTurn = Self.talkTurn(at: now, in: column, inputAt: column?.pty?.lastUserInputAt) }
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && $0.wentAt == now }) == true
         else { return }
@@ -139,11 +139,16 @@ extension NiruxShellView {
     }
 
     /// Whether `agentUUID`'s turn in `task` is one another agent's message
-    /// started: none of its turns ended since, and no key went into its
-    /// terminal (the user's Esc or prompt).
+    /// started: none of its turns ended since, and the user typed nothing
+    /// in its terminal (Esc, a prompt).
     func isTalkTurn(of task: WorkspaceState, agentUUID: String) -> Bool {
         guard let turn = task.talkTurn, turn.agentUUID.map({ $0 == agentUUID }) ?? true else { return false }
-        return turn.inputAt.map { at in task.columns.first { $0.agentUUID == agentUUID }?.pty?.lastInputAt == at } ?? true
+        return turn.inputAt.map { at in task.columns.first { $0.agentUUID == agentUUID }?.pty?.lastUserInputAt == at } ?? true
+    }
+
+    /// A key counts only in the column of the Claude it went to.
+    private static func talkTurn(at now: TimeInterval, in column: ColumnState?, inputAt: TimeInterval?) -> AgentTalkTurn {
+        AgentTalkTurn(startedAt: now, agentUUID: column?.agentUUID, inputAt: column?.agentUUID == nil ? nil : inputAt)
     }
 
     /// Another agent's question to `task` the user let go, given or not
@@ -165,12 +170,12 @@ extension NiruxShellView {
     }
 
     /// `wake`, a message, went into the prompt of `task`'s `column` (any
-    /// of its columns when nil) at `now`, its terminal's last key then
-    /// `inputAt` (nil while its Claude launches): the turn it starts asks
+    /// of its columns when nil) at `now`, the user's last key in its
+    /// terminal then `inputAt` (`AgentTalkTurn`): the turn it starts asks
     /// no one; a question's asker notes where it went, once.
     func noteWent(_ wake: AgentWake, of task: WorkspaceState, into column: ColumnState?, at now: TimeInterval, inputAt: TimeInterval?) {
         guard wake.talk != nil else { return }
-        task.talkTurn = (now, column?.agentUUID, inputAt)
+        task.talkTurn = Self.talkTurn(at: now, in: column, inputAt: inputAt)
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && ($0.wentAt.map { $0 == now } ?? true) }) == true
         else { return }

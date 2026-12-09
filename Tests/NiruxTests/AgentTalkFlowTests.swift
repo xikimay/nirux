@@ -176,12 +176,15 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertTrue(again.text.hasPrefix("Asked: Nirux wakes “Taxes” with your question."), again.text)
             XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Receipts kept")
             let (asking, message) = (moving.task.asking, taxes.task.message)
+            taxes.task.talkTurn = AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: 5)
             shell.saveState()
             shell.restoreState()
             let restored = { (id: String) in shell.workspaces.first { $0.id == id } }
             XCTAssertEqual(restored(moving.task.id)?.asking, asking, "read back at launch")
             XCTAssertEqual(restored(moving.task.id)?.mayAsk, [taxes.task.id])
             XCTAssertEqual(restored(taxes.task.id)?.message, message)
+            XCTAssertEqual(restored(taxes.task.id)?.talkTurn, AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: 0),
+                           "a turn the quit cut asks no one, the user's keys in its new terminal counted afresh")
         }
     }
 

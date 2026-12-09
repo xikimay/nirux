@@ -152,12 +152,10 @@ final class WorkspaceState {
     /// first Allow between them, until they take it back. Kept across
     /// launches, kept or not.
     var mayAsk: Set<String> = []
-    /// The turn another agent's question, or what came of its own, started
-    /// in its Claude (`agentUUID`; any of its Claudes when nil): when it
-    /// went, and its terminal's last key then (any while its Claude
-    /// launches). It asks no one (`NiruxShellView.isTalkTurn`). In memory
-    /// only, as the turn.
-    var talkTurn: (startedAt: TimeInterval, agentUUID: String?, inputAt: TimeInterval?)?
+    /// The turn another agent's question, or what came of its own, started:
+    /// it asks no one (`NiruxShellView.isTalkTurn`). Kept across launches,
+    /// a kept agent's only: a turn the quit cut goes on.
+    var talkTurn: AgentTalkTurn?
     /// The one of the three that goes first.
     var nextWake: AgentWake? { .first(.first(wake, watch), message) }
     /// The first of the three due at `now`: one waiting to try again
@@ -1907,4 +1905,14 @@ extension WorkspaceState {
         let edges = widths.reduce(into: [columnInset]) { edges, width in edges.append(edges[edges.count - 1] + width + columnGap) }
         return edges.indices.min { abs(edges[$0] - x) < abs(edges[$1] - x) } ?? 0
     }
+}
+
+/// A turn another agent's message started in its Claude (`agentUUID`; any
+/// of its Claudes when nil): when it went, and the user's last key in its
+/// terminal then (`PtySession.lastUserInputAt`). Nil while its Claude
+/// launches or its prompt waits for the user's Enter: no key frees it.
+struct AgentTalkTurn: Codable, Equatable {
+    var startedAt: TimeInterval
+    var agentUUID: String?
+    var inputAt: TimeInterval?
 }
