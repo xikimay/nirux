@@ -370,6 +370,11 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
             harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about: Deductible amounts.") }
+            // Moved to another space, before the minute's check: it answers nothing.
+            let space = taxes.task.profileID
+            taxes.task.profileID = shell.workspaceStore.createProfile(named: "Home", select: false).id
+            XCTAssertTrue(try answer([["name": "deductible", "value": "yes"]], from: taxes, harness).isError)
+            taxes.task.profileID = space
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
             let answer = try answer([["name": "deductible", "value": "yes"]], from: taxes, harness)
             XCTAssertEqual(answer.text, "No question waits for your answer: it ended, or none was asked. Nothing was sent.")
