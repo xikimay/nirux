@@ -1085,11 +1085,8 @@ final class PtySession: @unchecked Sendable {
     /// The shell itself is in front: nothing it started, nor a program it
     /// became (`exec tmux`).
     var shellIsInFront: Bool {
-        guard state.ptyFd >= 0, let shellPID, tcgetpgrp(state.ptyFd) == shellPID, frontProgram.map(Shell.isShell) == true else { return false }
-        // A program bash's startup files run, before its job control, shares its group.
-        var group = [pid_t](repeating: 0, count: 8)
-        let bytes = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(shellPID), &group, Int32(group.count * MemoryLayout<pid_t>.size))
-        return group.prefix(max(0, Int(bytes)) / MemoryLayout<pid_t>.size).allSatisfy { $0 == shellPID || $0 == 0 }
+        guard state.ptyFd >= 0, let shellPID, tcgetpgrp(state.ptyFd) == shellPID else { return false }
+        return frontProgram.map(Shell.isShell) == true
     }
 
     /// The name of the program in front: the shell, or one it started or became.

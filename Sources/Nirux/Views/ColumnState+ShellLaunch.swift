@@ -43,7 +43,8 @@ extension ColumnState {
     /// that never went in, or that the shell doesn't run within `patience`, is
     /// run as the command of a new shell, as Resume with… does. Keys the user
     /// types first leave it to them, but for a prompt it still finds. Patience
-    /// counts from the shell's start; `now` is `ProcessInfo.systemUptime`.
+    /// counts from the shell's start, the last chance from the call; `now` is
+    /// `ProcessInfo.systemUptime`.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
         if shellLaunch != nil { Self.launchLog.notice("launch replaced before it ran") }
         let launch = ShellLaunch(
@@ -66,43 +67,46 @@ extension ColumnState {
         guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else {
             return Self.launchLog.notice("launch dropped: its terminal ended or restarted")
         }
+        let times = pty.shellTimes
         if pty.shellPID == nil {
+            guard now < launch.lastChance else { return Self.launchLog.notice("launch dropped: its shell never started") }
             launch.deadline = now + launch.patience
         } else if var typed = launch.typed {
-            let times = pty.shellTimes
-            if !pty.shellIsInFront || times?.children != typed.childrenTime { return Self.launchLog.info("launch ran") }
+            if !pty.shellIsInFront || (times.map { $0.children != typed.childrenTime } ?? false) {
+                return Self.launchLog.info("launch ran")
+            }
             if pty.lastInputAt > typed.inputAt { return Self.launchLog.info("launch left to the user's keys") }
-            let works = times?.own != typed.shellTime
-            typed.shellTime = times?.own ?? 0
+            let works = times.map { $0.own != typed.shellTime } ?? false
+            typed.shellTime = times?.own ?? typed.shellTime
             launch.typed = typed
             guard now < launch.deadline || (works && now < launch.lastChance) else {
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
                 return runInNewShell(launch.command)
             }
-        } else if pty.shellReadsLine {
-            type(&launch, into: pty, now: now)
+        } else if pty.shellReadsLine, let times {
+            type(&launch, into: pty, times: times, now: now)
         } else if now >= launch.deadline, pty.lastInputAt > launch.inputAt {
             return Self.launchLog.info("launch left to the user's keys")
         } else if now >= launch.lastChance {
             Self.launchLog.notice("launch found no prompt: starting it as the shell's command")
             return runInNewShell(launch.command)
-        } else if now >= launch.deadline {
+        } else if now >= launch.deadline, let times {
             let multiplexer = pty.readsKeysAsTyped && pty.frontProgram.map(Self.multiplexers.contains) == true
             if multiplexer || (pty.shellIsInFront && launch.command.utf8.count < PtySession.inputQueueBytes) {
                 Self.launchLog.notice("launch typed with no prompt after \(launch.patience, privacy: .public) s")
-                type(&launch, into: pty, now: now)
+                type(&launch, into: pty, times: times, now: now)
+            } else if !launch.toldLate {
+                Self.launchLog.notice("launch waits: no prompt after \(launch.patience, privacy: .public) s")
+                launch.toldLate = true
             }
-            if !launch.toldLate { Self.launchLog.notice("launch waits: no prompt after \(launch.patience, privacy: .public) s") }
-            launch.toldLate = true
         }
         shellLaunch = launch
         followShellLaunch(launch)
     }
 
-    private func type(_ launch: inout ShellLaunch, into pty: PtySession, now: TimeInterval) {
-        let times = pty.shellTimes
+    private func type(_ launch: inout ShellLaunch, into pty: PtySession, times: (own: UInt64, children: UInt64), now: TimeInterval) {
         pty.sendShellLaunchCommand(launch.command)
-        launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times?.children ?? 0, shellTime: times?.own ?? 0)
+        launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: times.children, shellTime: times.own)
         launch.deadline = now + launch.patience
         launch.lastChance = now + 12 * launch.patience
     }

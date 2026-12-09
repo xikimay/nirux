@@ -81,6 +81,16 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
+    /// A program the startup left reading lines never gets even a short line.
+    func testAShortLineNeverGoesToAProgramReadingLines() throws {
+        let program = "/bin/cat > \"$HOME/received\""
+        let column = try column(zsh: program, bash: "set -m; " + program, firstOnly: true)
+        column.launchInShell("/bin/echo ran > '\(home.path)/ran'", patience: 0.25, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 1)
+        XCTAssertEqual(file("received"), "")
+    }
+
     /// A short line a question of the startup takes as its answer runs in a new shell.
     func testAShortLineAQuestionTakesRunsInANewShell() throws {
         let column = try column(zsh: "read -r answer", bash: "read -r answer", firstOnly: true)
@@ -135,7 +145,7 @@ final class ShellLaunchTests: XCTestCase {
     /// gets the line: past the last chance, it runs in a new shell.
     func testAProgramInFrontOtherThanAMultiplexerDoesNotGetTheLine() throws {
         let program = "stty -icanon min 1 time 0; /bin/cat > \"$HOME/received\""
-        let column = try column(zsh: program, bash: program, firstOnly: true)
+        let column = try column(zsh: program, bash: "set -m; " + program, firstOnly: true)
         column.launchInShell(launch, patience: 0.25, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 1)
