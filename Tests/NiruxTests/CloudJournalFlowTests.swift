@@ -335,14 +335,20 @@ final class CloudJournalFlowTests: XCTestCase {
                     return snapshot.tree(of: claude.instance.pid).contains { $0.name == "vim" }
                         && screen().contains(".draft") && snapshot.sharesTerminalInput(claude.instance)
                 }
+                harness.waitUntil("all prompt checks except the editor allow the click") {
+                    Date().timeIntervalSince1970 - pty.lastAgentActivityAt >= AgentStatusMachine.quietBeforeQuickAnswer
+                        && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
+                }
             } else {
                 harness.waitUntil("the shell has the terminal back") {
                     let snapshot = ProcessSnapshot()
                     return snapshot.contains(claude.instance) && pty.foregroundInstance(snapshot: snapshot)?.pid == pty.shellPID
                 }
             }
-            shell.syncCloudJournals(snapshot: harness.shownReading())
-            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
+            shell.typeCloudAnswer(link)
+            guard task.cloudJournal?.line.runner?.toGive.first?.seq == answer else {
+                return XCTFail("the click delivered to Vim or the shell while Claude was away")
+            }
             if shortcut == 26 {
                 pty.sendRaw("fg\r")
             } else if let edit {
