@@ -18,7 +18,8 @@ extension NiruxShellView {
         }
         let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
         let card = PromoteCard(
-            name: task.title, purpose: task.purpose, space: space, character: workspaceStore.drawnCharacter(of: task), moves: agentLightsMayMove
+            name: task.title, purpose: task.purpose, space: space, character: workspaceStore.drawnCharacter(of: task),
+            mayMove: { [weak self] in self?.agentLightsMayMove == true }
         )
         card.another = { [weak self, weak task] shown in
             guard let self, let task else { return shown }

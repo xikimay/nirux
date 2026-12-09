@@ -127,6 +127,12 @@ final class PromoteCardTests: XCTestCase {
             let moving = try folderTask("Moving", in: harness)
             let card = try openCard(moving, in: harness)
             XCTAssertNotNil(card.face.body.animation(forKey: AgentCharacterView.arrivalKey), "it comes in on the card")
+            shell.sideEffects.reducesMotion = { true }
+            card.showAnother()
+            XCTAssertFalse(card.face.moves, "Reduce motion since it opened: the next face doesn't come in")
+            shell.sideEffects.reducesMotion = { false }
+            card.showAnother()
+            XCTAssertNotNil(card.face.body.animation(forKey: AgentCharacterView.arrivalKey))
             let from = try shown(card, in: harness)
             try XCTUnwrap(card.promoteButton).performClick(nil)
 

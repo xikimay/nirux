@@ -23,20 +23,21 @@ final class PromoteCard: NSObject {
     private let name: String
     private let purpose: String?
     private let space: String
-    private let moves: Bool
+    /// Whether its face may move now: asked at each one it shows.
+    private let mayMove: () -> Bool
     /// Another face than the one shown, none of the space's.
     var another: (AgentCharacter) -> AgentCharacter = { $0 }
     /// Promote pressed, the card closed: the face picked, and where it showed on screen.
     var onPromote: (AgentCharacter, NSRect?) -> Void = { _, _ in }
 
-    init(name: String, purpose: String?, space: String, character: AgentCharacter, moves: Bool) {
+    init(name: String, purpose: String?, space: String, character: AgentCharacter, mayMove: @escaping () -> Bool) {
         self.name = name
         let said = purpose?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.purpose = said.isEmpty ? nil : said
         self.space = space
         self.character = character
-        self.moves = moves
-        face = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: moves)
+        self.mayMove = mayMove
+        face = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: mayMove())
         super.init()
     }
 
@@ -51,7 +52,7 @@ final class PromoteCard: NSObject {
 
     @objc func showAnother() {
         character = another(character)
-        let next = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: moves)
+        let next = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: mayMove())
         next.frame = face.frame
         face.superview?.replaceSubview(face, with: next)
         face = next
@@ -95,6 +96,7 @@ final class PromoteCard: NSObject {
         titleLabel.stringValue = "Keep “\(name)” as an agent?"
         titleLabel.toolTip = titleLabel.stringValue
         sayLabel.stringValue = purpose.map { "“\($0)”" } ?? ""
+        sayLabel.toolTip = purpose
         noteLabel.stringValue = "It stays at the top of “\(space)” and remembers. It wakes when something is due. Demote to Task undoes it."
         let labels: [(NSTextField, NSFont, NSColor, Int)] = [
             (titleLabel, Theme.Font.title, Theme.Color.textPrimary, 2),
