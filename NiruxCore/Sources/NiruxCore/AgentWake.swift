@@ -429,7 +429,7 @@ extension AgentWake {
         case .waitsForClaude: "Wake is due · Claude is closed"
         case .held(.overBudget): "Needs you · over budget"
         case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
-        case .held(.mergeTrain): "Wake waits for the merge train"
+        case .held(.mergeTrain): "Waits for the merge train"
         case .failed(let why): "Wake failed · \(why)"
         case .blocked(let why): "Wake waits · \(why)"
         }

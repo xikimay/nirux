@@ -1,6 +1,6 @@
 # Agents you keep
 
-Any task but the Lead can be kept as an agent: one that looks after something for you over weeks. A task without a repository (a folder under `~/Nirux Tasks`) suits a health file, a move or a hobby; a code task (a worktree, a branch, a pull request) suits a part of a project you keep at. It keeps its folder, its branch, its pull request, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Apart from **Promote to Agent…** in every task's menu and in ⌘P (dimmed, with why, where it can't be kept, as on a repository's main checkout), nothing here shows until you keep a task, and it works with **Lead and team** off.
+Any task but the Lead can be kept as an agent: one that looks after something for you over weeks. A task without a repository (a folder under `~/Nirux Tasks`) suits a health file, a move or a hobby; a code task (a worktree, a branch, a pull request) suits a part of a project you keep at. It keeps its folder, its branch, its pull request, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Apart from **Promote to Agent…** in every task's menu and in ⌘P (dimmed, with why, where it can't be kept), nothing here shows until you keep a task, and it works with **Lead and team** off.
 
 ## Keeping a task
 
@@ -62,7 +62,7 @@ A kept agent can ask Nirux to wake it later with its `wake_me` tool: a date and 
 - With two Claudes in the task, the wake goes to the one that asked, or to the task's worker once that one's Claude is gone. A new conversation starts only in the task's worker terminal, so beside it a cold one wakes in its conversation.
 - If Nirux was closed or the Mac asleep at that time, or its prompt busy, the wake goes once, as soon as it can, and tells the agent it waited when that was more than 5 minutes.
 - Past the space's task budget, no wake goes. The row reads `Needs you · over budget`, in amber, until you press **Continue** under it or the week's spend falls back under the budget. Until Nirux has read the week's usage after it starts, no wake goes by itself.
-- While its pull request rides a running merge train (here, or in another Nirux), its wakes and looks wait for the train to end, and so does a turn the quit cut: a turn now could stop the train. The row reads `Wake waits for the merge train`, with no amber; the wake goes at the first minute after the train ends. **Wake Now** still sends it.
+- While its pull request rides a running merge train (here, or in another Nirux), its wakes and looks wait for the train to end, and so does a turn the quit cut: a turn now could stop the train. The row reads `Waits for the merge train`, with no amber; the wake goes at the first minute after the train ends. **Wake Now** still sends it.
 - Once its pull request has merged, its next wake or look tells it so, once, and that its next change starts on a new branch from the freshly fetched base, not on the merged branch.
 - A kept agent wakes by itself at most 30 times a day, counted from midnight where you are. Past that, the row reads `Needs you · 30 wakes today`, in amber, with **Continue** under it, which lets that wake go as Wake Now does; neither counts. Left alone, it goes after midnight and counts on that day. When the budget is passed too, the row says `over budget`: that hold is the wider one and outlasts midnight.
 - An agent whose conversation went cold as a Lead's does (an hour at rest with a heavy context) wakes in a new conversation, when the space starts a cold Lead afresh.
@@ -107,7 +107,7 @@ After a wake, an agent's line tells what it found without you opening its termin
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
 
-In a repository, Claude Code keeps one memory for all its checkouts: for an agent in a worktree, the list says these are the repository's notes, which every Claude Code task in it shares, which every task in it reads and adds to.
+In a repository, Claude Code keeps one memory for all its checkouts: for an agent in a worktree, the list says these are the repository's notes, which every Claude Code task in it reads and adds to.
 
 Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.
 

@@ -149,7 +149,7 @@ struct AgentWakeTests {
         #expect(wake.step(agent(hold: .mergeTrain), now: now) == .hold)
         #expect(wake.state(now: now, hold: .mergeTrain, atShell: true) == .held(.mergeTrain))
         #expect(wake.line(now: now, hold: .mergeTrain, atShell: false, timeZone: paris, locale: Locale(identifier: "en_US"))
-            == "Wake waits for the merge train")
+            == "Waits for the merge train")
         var pressed = wake
         pressed.byUser = true
         #expect(pressed.step(agent(hold: .mergeTrain), now: now) == .write(fresh: false, late: false))

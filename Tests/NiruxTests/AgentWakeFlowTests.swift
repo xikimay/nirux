@@ -1199,9 +1199,12 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.isSidebarExpanded = true
             shell.sidebar.isExpanded = true
             let held = try row(of: kept.task, in: shell)
-            XCTAssertEqual(held.rowSummary.status.text, "Wake waits for the merge train")
+            XCTAssertEqual(held.rowSummary.status.text, "Waits for the merge train")
             XCTAssertNotEqual(held.rowSummary.mark, .needsYou, "it ends by itself")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+            kept.task.prInfo = Self.pullRequest(.merged)
+            XCTAssertNil(shell.wakeHold(of: kept.task, now: now), "a merged pull request rides no train")
+            kept.task.prInfo = Self.pullRequest(.open)
 
             lock.release()
             released = true

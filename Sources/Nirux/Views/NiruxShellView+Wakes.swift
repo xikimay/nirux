@@ -138,10 +138,10 @@ extension NiruxShellView {
         cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
-    /// Why `task`'s wake would wait at `now`: its pull request's train
-    /// first, which ends by itself.
+    /// Why `task`'s wake would wait at `now`: its open pull request's
+    /// train first, which ends by itself.
     func wakeHold(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        if task.prInfo.map(mergeQueueHolds) == true { return .mergeTrain }
+        if let pullRequest = task.prInfo, pullRequest.state == .open, mergeQueueHolds(pullRequest) { return .mergeTrain }
         return AgentWake.hold(overBudget: isOverBudget(task), wokeAt: task.wokeAt, now: now, timeZone: .current)
     }
 
