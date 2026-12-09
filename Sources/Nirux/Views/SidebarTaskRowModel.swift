@@ -255,8 +255,10 @@ extension WorkspaceInfo {
         }
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
-        // Its question to another agent waits on the user, or on that agent.
-        if let talk {
+        // Its question to another agent waits on the user, or on that agent;
+        // a wake of its own that needs the user says so first.
+        let wakeNeedsYou = switch wake?.state { case .failed?, .held?: true; default: false }
+        if let talk, talk.consent != nil || !wakeNeedsYou {
             var summary = talk.consent == nil ? row(.idle, talk.line, .neutral) : row(.needsYou, talk.line, .needsYou)
             summary.saysWake = true
             return summary

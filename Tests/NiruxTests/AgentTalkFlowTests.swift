@@ -68,13 +68,13 @@ final class AgentTalkFlowTests: XCTestCase {
     }
 
     /// Its Claude's turn, the one Nirux typed, ends at `time`.
-    private func endTurn(of kept: Kept, in shell: NiruxShellView, at time: TimeInterval = Date().timeIntervalSince1970) throws {
+    private func endTurn(of kept: Kept, in shell: NiruxShellView, at time: TimeInterval = Date().timeIntervalSince1970, failed: Bool = false) throws {
         let column = try XCTUnwrap(kept.column)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
-        for name in [AgentHookEvent.Name.userPromptSubmit, .stop] {
+        for name in [AgentHookEvent.Name.userPromptSubmit, failed ? .stopFailure : .stop] {
             let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
                 kind: .claude, name: name, agentUUID: kept.agentUUID, sessionID: kept.agentUUID, emitterProcess: claude.instance,
-                timestamp: name == .stop ? time + 1 : time
+                timestamp: name == .userPromptSubmit ? time : time + 1
             ))
             shell.applyAgentHookEvents([try XCTUnwrap(applied)])
         }
@@ -136,6 +136,13 @@ final class AgentTalkFlowTests: XCTestCase {
             harness.waitUntil("the turn it opens") { taxes.column?.wakeTurn != nil }
             XCTAssertEqual(try line(of: moving.task, in: shell), "Asking Taxes · Deductible amounts")
             XCTAssertEqual(moving.task.asking?.wentAt, goes)
+            // A wake of its own that failed says so first.
+            let now = Date().timeIntervalSince1970
+            moving.task.wake = AgentWake(at: now - 60, reason: "Renew lease")
+            moving.task.wake?.failure = .init(at: now, why: "no network")
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.lastInfos.first { $0.id == moving.task.id }?.rowSummary.mark, .error)
+            moving.task.wake = nil
 
             XCTAssertEqual(try answer(answered, from: taxes, harness).text, "Sent to “Moving”: the question is over. Rest now.")
             XCTAssertNil(moving.task.asking)
@@ -335,11 +342,13 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(try answer([["name": "deductible", "value": "yes"]], from: other, harness).text,
                            "No question waits for your answer: it ended, or none was asked. Nothing was sent.")
             try endTurn(of: other, in: shell, at: goes + 1)
+            // A failed turn (an API error) declined nothing.
+            try endTurn(of: took, in: shell, at: goes + 2, failed: true)
             var settled = false
             DispatchQueue.main.async { settled = true }
-            harness.waitUntil("its turn's end settled") { settled }
-            XCTAssertNotNil(moving.task.asking, "another Claude's turn")
-            try endTurn(of: took, in: shell, at: goes + 2)
+            harness.waitUntil("their turns' ends settled") { settled }
+            XCTAssertNotNil(moving.task.asking, "another Claude's turn, a failed turn")
+            try endTurn(of: took, in: shell, at: goes + 4)
             harness.waitUntil("its turn's end ends it") { moving.task.asking == nil }
         }
     }

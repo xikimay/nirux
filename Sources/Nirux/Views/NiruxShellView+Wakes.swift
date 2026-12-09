@@ -263,9 +263,9 @@ extension NiruxShellView {
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
             let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
-            if typed != .left {
+            if !again {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
-                if !again { self.noteWent(wake, into: column, at: now) }
+                self.noteWent(wake, into: column, at: now)
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
@@ -292,6 +292,7 @@ extension NiruxShellView {
         noteWent(wake, into: nil, at: now)
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task, task[keyPath: wake.slot] == wake else { return }
+            if failed { self.takeBackWent(wake, at: now) }
             if !failed {
                 task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
@@ -301,6 +302,7 @@ extension NiruxShellView {
                 if let column, let claude = column.pty?.foregroundProcess(snapshot: snapshot), claude.interactiveAgent == .claude {
                     self.noteOpened(on: task, in: column, claude.instance)
                 }
+                self.noteWent(wake, into: column, at: now)
             } else if wake.byUser {
                 task[keyPath: wake.slot]?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
@@ -366,7 +368,8 @@ extension NiruxShellView {
         switch wake(task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) {
         case .wait?:
             showToast("“\(task.title)” wakes once it rests: it is working, or its prompt holds a draft, a dialog or a question.")
-        case nil:
+        // Another agent's message goes once the other's tools list its answer.
+        case nil where next.talk == nil || next.isDue(now: Date().timeIntervalSince1970):
             showToast("Nirux can't reach the Claude of “\(task.title)” now: it wakes once it can.")
         default:
             break
