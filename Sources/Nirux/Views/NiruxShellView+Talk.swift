@@ -56,7 +56,7 @@ extension NiruxShellView {
             to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now, waitsForUser: !allowed
         )
         caller.asking = question
-        if allowed { answerer.message = .talk(.question(question, from: caller.id), at: now + Self.listingLead) }
+        if allowed { answerer.message = asked(question, from: caller, to: answerer, at: now, snapshot: snapshot) }
         saveState()
         updateSidebar()
         let hours = Int(AgentQuestion.deadline / 3_600)
@@ -183,9 +183,20 @@ extension NiruxShellView {
         // Its 24 hours start again: the other's to answer.
         (question.waitsForUser, question.askedAt) = (false, now)
         asker.asking = question
-        answerer.message = .talk(.question(question, from: asker.id), at: now + Self.listingLead)
+        answerer.message = asked(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot())
         saveState()
         updateSidebar()
+    }
+
+    /// `question` on its way to `answerer`: to its first Claude, as a wake
+    /// goes to the Claude that noted it, else to its worker.
+    private func asked(
+        _ question: AgentQuestion, from asker: WorkspaceState, to answerer: WorkspaceState, at now: TimeInterval, snapshot: ProcessSnapshot
+    ) -> AgentWake {
+        .talk(
+            .question(question, from: asker.id), at: now + Self.listingLead,
+            agentUUID: claudeTerminals(of: answerer, snapshot: snapshot).first?.agentUUID
+        )
     }
 
     /// The card's Not Now: this question ends; the next one asks again.

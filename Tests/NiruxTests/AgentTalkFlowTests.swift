@@ -28,6 +28,20 @@ final class AgentTalkFlowTests: XCTestCase {
         shell.addWorkspace(title: name, cwd: folder, profileID: space, taskFolder: folder)
         let task = try XCTUnwrap(shell.workspaces.first { $0.title == name })
         XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), true))
+        if shell.usageMonitor == nil {
+            let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
+            monitor.report = UsageReport(sessions: [], now: Date().timeIntervalSince1970)
+            shell.usageMonitor = monitor
+        }
+        let hooks = AgentHookCenter.shared
+        hooks.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+        hooks.onClaudeTurnEnd = { [weak shell] in shell?.answerTurnEnded(in: $0, column: $1, at: $2) }
+        addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onClaudeTurnEnd) = (nil, nil) }
+        return try terminal(running: agent, in: task, harness)
+    }
+
+    /// `agent` in a new terminal of `task`; a Claude's first turn ended.
+    private func terminal(running agent: String = "claude", in task: WorkspaceState, _ harness: UIFlowHarness) throws -> Kept {
         let claude = AgentStandIn()
         addTeardownBlock { claude.remove() }
         let agentUUID = UUID().uuidString
@@ -49,15 +63,6 @@ final class AgentTalkFlowTests: XCTestCase {
                 _ = pty.applyAgentHook(event, isUserFocused: false)
             }
         }
-        if shell.usageMonitor == nil {
-            let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
-            monitor.report = UsageReport(sessions: [], now: Date().timeIntervalSince1970)
-            shell.usageMonitor = monitor
-        }
-        let hooks = AgentHookCenter.shared
-        hooks.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
-        hooks.onClaudeTurnEnd = { [weak shell] in shell?.answerTurnEnded(in: $0, column: $1, at: $2) }
-        addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onClaudeTurnEnd) = (nil, nil) }
         return Kept(task: task, agentUUID: agentUUID, claude: claude)
     }
 
@@ -290,6 +295,26 @@ final class AgentTalkFlowTests: XCTestCase {
             shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
             XCTAssertNil(taxes.task.message)
             harness.waitUntil("it closed") { !shell.workspaces.contains { $0 === moving.task } }
+        }
+    }
+
+    /// With two Claudes in the agent asked, only the end of a turn of the
+    /// one its question went to ends it unanswered.
+    func testOnlyTheTurnOfTheClaudeItWentToEndsIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let (moving, taxes) = (try kept("Moving", harness), try kept("Taxes", harness))
+            let second = try terminal(in: taxes.task, harness)
+            moving.task.mayAsk = [taxes.task.id]
+            XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
+            let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
+            shell.checkAgentWakes(now: goes)
+            harness.waitUntil("the question in a prompt") { [taxes, second].contains { $0.claude.input.contains("about: Deductible amounts.") } }
+            let (took, other) = taxes.claude.input.contains("about: Deductible amounts.") ? (taxes, second) : (second, taxes)
+            try endTurn(of: other, in: shell, at: goes + 1)
+            XCTAssertNotNil(moving.task.asking, "another Claude's turn")
+            try endTurn(of: took, in: shell, at: goes + 2)
+            XCTAssertNil(moving.task.asking)
         }
     }
 
