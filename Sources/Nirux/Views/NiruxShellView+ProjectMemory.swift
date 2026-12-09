@@ -404,7 +404,8 @@ extension NiruxShellView {
             location: location,
             knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks),
             agent: context.agent,
-            agentNotes: context.agentNotes
+            agentNotes: context.agentNotes,
+            agentInRepository: context.agent != nil && ProjectMemory.canonicalRoot(of: context.folder) != nil
         )
     }
 }

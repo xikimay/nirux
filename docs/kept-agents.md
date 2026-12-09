@@ -1,14 +1,18 @@
 # Agents you keep
 
-A task without a repository (a folder under `~/Nirux Tasks`) can be kept as an agent: one that looks after something for you over weeks, such as a health file, a move or a hobby. It keeps its folder, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Nothing here shows until you keep a task, and it works with **Lead and team** off.
+Any task but the Lead can be kept as an agent: one that looks after something for you over weeks. A task without a repository (a folder under `~/Nirux Tasks`) suits a health file, a move or a hobby; a code task (a worktree, a branch, a pull request) suits a part of a project you keep at. It keeps its folder, its branch, its pull request, its conversation and its terminal; its place in the sidebar, its wakes and how you read what it knows change. Nothing here shows until you keep a task, and it works with **Lead and team** off.
 
 ## Keeping a task
 
-**Promote to Agent…** on a task's row, or in ⌘P, opens a card: the character the task would get, the task's purpose in quotes when it has one, and what keeping it does (that it wakes when something is due, where Claude Code runs). **Another Face** shows another character, never one an agent of the space has while one is left. **Promote to Agent** (Return) keeps the task as an agent with the character shown, and **Cancel** (Escape) keeps nothing. A kept agent has that character and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake and what it keeps an eye on; a banner says so, with **Undo** while it shows (12 seconds): it comes back with them, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open: its menu shows the item dimmed and says why.
+**Promote to Agent…** on a task's row, or in ⌘P, opens a card: the character the task would get, the task's purpose in quotes when it has one, and what keeping it does (that it wakes when something is due, where Claude Code runs, and in a repository what happens to its pull request). **Another Face** shows another character, never one an agent of the space has while one is left. **Promote to Agent** (Return) keeps the task as an agent with the character shown, and **Cancel** (Escape) keeps nothing. A kept agent has that character and a line on top of its space, apart from the tasks. It is never archived: only you close it or move it to another space, and its folder stays when a conversation ends. **Demote to Task** makes it a task again and drops its wake and what it keeps an eye on; a banner says so, with **Undo** while it shows (12 seconds): it comes back with them, its place among the agents and its character. A banner you didn't cause, a workspace that opened in General by itself, waits for the Undo to go. A sub-task can't be kept while its task is open, an archived task until you unarchive it, nor a task that waits for a merge to start: its menu and ⌘P show the item dimmed and say why.
 
 <img src="images/kept-agents-promote-card.png" width="300" alt="The card: a glass pentagon, Another Face, Keep “Moving” as an agent?, its purpose in quotes, what keeping it does, Cancel and Promote to Agent">
 
 An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes and what it stops keeping an eye on, and its conversations stay in Session History.
+
+### A code task kept
+
+A task in a repository keeps its worktree, its branch and its pull request, and nothing about that pull request changes: it is reviewed, the Lead follows it up, it rides the merge queue and merges as a task's does, and where the repository has no GitHub, **Keep in Project…** merges its branch. Once it has merged, nothing closes the agent or cleans up its worktree: the Lead's `close_task` refuses it in words, **Clean Up Merged Worktrees…** leaves its folder out, and its menu offers neither **Clean Up Worktree…** nor **Discard Task…**. It goes on in its folder. A workspace open in the same worktree isn't cleaned up either: the clean-up says an agent you keep works there. To clean up its worktree, **Demote to Task** first.
 
 <img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
@@ -94,6 +98,8 @@ After a wake, an agent's line tells what it found without you opening its termin
 **What It Knows…** on a kept agent's row, or in ⌘P while it is on screen, opens its folder's memory under one name, "What <name> knows", on the window and over the list. It lists the notes its Claude keeps there (Claude Code's auto-memory for that folder), the space brief's rules, which apply to it too, and its folder's `CLAUDE.md` and `AGENTS.md`. As in [Space memory](spaces-and-tasks.md#space-memory), you can correct a note, delete it, add one or move it to the brief. The task on screen stays as it is.
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
+
+In a repository, Claude Code keeps one memory for all its checkouts: the list then says these are the repository's notes, which every task in it reads and adds to.
 
 Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.
 

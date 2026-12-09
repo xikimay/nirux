@@ -1104,7 +1104,8 @@ final class SidebarView: NSView {
         if cleanup == .suggested { addWorktreeCleanupItem(to: menu, act: act) }
         if workspace?.isLead != true, offersLocalMerge?(workspaceIndex) == true {
             menu.addClosureItem(title: NiruxShellView.keepTitle) { act(.keepInProject) }
-            menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) }
+            // Discarding ends the task: an agent closes with Close Agent….
+            if !isAgent { menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) } }
         }
         menu.addItem(.separator())
         // The Lead stays on top of its space, and in it.

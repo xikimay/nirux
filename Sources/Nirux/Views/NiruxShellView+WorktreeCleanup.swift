@@ -66,8 +66,15 @@ extension NiruxShellView {
     }
 
     /// What "Clean Up Worktree…" would clean up for this workspace. Never
-    /// a task without a repository: its folder is the user's, gone or not.
+    /// a kept agent: it goes on in its folder.
     func worktreeCleanupPath(workspaceIndex: Int) -> String? {
+        guard let workspace = workspaces[safe: workspaceIndex], !workspace.isResident else { return nil }
+        return worktreePath(workspaceIndex: workspaceIndex)
+    }
+
+    /// The worktree this workspace works in. Never a task without a
+    /// repository: its folder is the user's, gone or not.
+    func worktreePath(workspaceIndex: Int) -> String? {
         guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
         return Self.worktreeCleanupPath(forCwd: workspace.cwd)
     }
@@ -127,6 +134,7 @@ extension NiruxShellView {
             foreignAgents: foreignAgents,
             cloudTasks: members.filter { cloudHolds($0) }.map(\.title),
             leads: members.filter(\.isLead).map { lead in profiles.first { $0.id == lead.profileID }?.name ?? lead.title },
+            keptAgents: members.filter(\.isResident).map(\.title),
             unsavedEditors: unsavedEditors,
             inspection: nil,
             hasImportedWorkspace: members.contains(where: \.isImported)
@@ -135,12 +143,13 @@ extension NiruxShellView {
 
     /// One candidate per worktree, or missing folder, that a workspace in
     /// any space is open in, in sidebar order. Not the folder of a task
-    /// without a repository.
+    /// without a repository, nor a kept agent's.
     func worktreeCleanupCandidates() -> [WorktreeCleanupCandidate] {
         let snapshot = ProcessSnapshot()
         var candidates: [WorktreeCleanupCandidate] = []
         var covered: Set<String> = []
-        for workspace in workspaces where !workspace.isClosing && !workspace.isFolderTask && !workspace.isWaitingTask && !covered.contains(workspace.id) {
+        for workspace in workspaces where !workspace.isClosing && !workspace.isFolderTask && !workspace.isWaitingTask && !workspace.isResident
+            && !covered.contains(workspace.id) {
             guard let path = Self.worktreeCleanupPath(forCwd: workspace.cwd) else { continue }
             let candidate = worktreeCleanupCandidate(path: path, snapshot: snapshot)
             covered.formUnion(candidate.workspaceIDs)

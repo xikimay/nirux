@@ -122,10 +122,11 @@ final class WorkspaceState {
     /// Clean Up Merged Worktrees… proposes cleaning it. Kept across
     /// launches.
     var isImported = false
-    /// A task without a repository the user keeps as an agent (Promote to
-    /// Agent…): it stays above the tasks, under the Lead, and is never
-    /// archived, nor closed by the Lead or proposed by the daily pass. Its
-    /// folder, conversation and terminal stay as they were. "Resident" in
+    /// A task the user keeps as an agent (Promote to Agent…): it stays
+    /// above the tasks, under the Lead, and is never archived, nor closed
+    /// by the Lead or proposed by the daily pass, nor its worktree cleaned
+    /// up. Its folder, branch, pull request, conversation and terminal stay
+    /// as they were. "Resident" in
     /// code: "agent" names Claude Code or Codex, "profile" a space. Kept
     /// across launches.
     var isResident = false
