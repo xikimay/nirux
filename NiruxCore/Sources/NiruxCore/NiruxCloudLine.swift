@@ -140,7 +140,8 @@ extension NiruxCloud.Line.Event {
         switch (error as? NiruxCloudClient.Failure, step) {
         case (.answered(409, _)?, _), (.answered(404, _?)?, _), (.answered(400, _?)?, .start):
             self = .lost
-        case (.answered(400, _?)?, .write(let kept)), (.keyTaken?, .write(let kept)):
+        case (.answered(400, _)?, .write(let kept)), (.answered(413, _)?, .write(let kept)), (.answered(422, _)?, .write(let kept)),
+             (.keyTaken?, .write(let kept)):
             self = .refused(kept.key)
         default:
             return nil

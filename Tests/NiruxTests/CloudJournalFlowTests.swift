@@ -33,6 +33,18 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAServerFromBeforeMacTasksShowsNone() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            cloud.version = 1
+            try show(task, true)
+            sync(harness, until: "the server's protocol") { harness.shell.cloudJournalCenter.protocols[Self.server] == 1 }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertEqual(cloud.requests, ["GET /protocol"], "asked once")
+            XCTAssertNil(task.cloudJournal)
+            XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
+        }
+    }
+
     func testAnAnswerFromAnyScreenIsTypedAtClaudesPrompt() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let wait = try question(in: task, harness, cloud)
@@ -70,21 +82,50 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testTurningTheSwitchOffClosesItsQuestion() throws {
+        try leavingThePage { _, task in try show(task, false) }
+    }
+
+    func testClosingATaskClosesItsQuestion() throws {
+        try leavingThePage { harness, task in
+            harness.shell.closeWorkspace(at: try XCTUnwrap(harness.shell.workspaces.firstIndex { $0 === task }))
+            harness.waitUntil("the task gone") { !harness.shell.workspaces.contains { $0 === task } }
+        }
+    }
+
+    /// Once `leave` takes the task off the page, its question closes
+    /// unanswered, it shows as stopped, and nothing more is written or typed.
+    private func leavingThePage(_ leave: (UIFlowHarness, WorkspaceState) throws -> Void) throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            try leave(harness, task)
+            sync(harness, until: "its question closed unanswered, Claude stopped") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
+                    && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
+            let written = cloud.entries.count
+            cloud.answer("Yes, renew it", to: wait)
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertEqual(cloud.entries.count, written + 1, "nothing more written")
+            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+        }
+    }
+
+    /// Space Settings › Defaults, "Show tasks in Nirux Cloud", for `task`'s space.
+    private func show(_ task: WorkspaceState, _ on: Bool) throws {
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
+        var defaults = store.load().defaults
+        defaults.cloudJournal = on ? true : nil
+        XCTAssertNoThrow(try store.save(defaults).get())
+    }
+
     /// `task`'s Claude ends a turn asking something: its wait on the server.
     private func question(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud) throws -> String {
         let shell = harness.shell
-        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
-        var defaults = store.load().defaults
-        defaults.cloudJournal = true
-        XCTAssertNoThrow(try store.save(defaults).get())
+        try show(task, true)
         AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
         AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words in
             shell?.cloudJournalSaid(words, by: resolution.column, in: resolution.workspace)
-        }
-        addTeardownBlock { @MainActor in
-            AgentHookCenter.shared.resolver = nil
-            AgentHookCenter.shared.onTurnSaid = nil
-            AgentHookCenter.shared.journalsFinalMessages = false
         }
         sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
 
@@ -127,6 +168,11 @@ final class CloudJournalFlowTests: XCTestCase {
     /// Settings › Nirux Cloud has `server`.
     private func withClaudeTask(_ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
         try UIFlowHarness.run { harness in
+            addTeardownBlock { @MainActor in
+                AgentHookCenter.shared.resolver = nil
+                AgentHookCenter.shared.onTurnSaid = nil
+                AgentHookCenter.shared.journalsFinalMessages = false
+            }
             XCTAssertTrue(Persistence.updateSettings(liveLayout: harness.shell.persistedState()) { $0.cloudServer = Self.server.absoluteString })
             let cloud = JournalCloud()
             harness.shell.sideEffects.cloudToken = { $0 == Self.server ? NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "s3cr3t") : nil }
@@ -157,12 +203,14 @@ private final class JournalCloud {
         let fields: [String: Any]
     }
 
+    var version = 2
     private(set) var started: [(id: String, title: String, owner: String)] = []
     private(set) var entries: [Entry] = []
     private(set) var requests: [String] = []
     private var keys: [String: Int] = [:]
 
     /// A screen answers `wait` with `text`; its number.
+    @discardableResult
     func answer(_ text: String, to wait: String) -> Int {
         entries.append(Entry(seq: entries.count + 1, type: "message", fields: ["from": "user", "text": text, "answers": wait]))
         return entries.count
@@ -180,7 +228,7 @@ private final class JournalCloud {
         func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
         switch (method, parts) {
         case ("GET", ["protocol"]):
-            return try reply(["version": 2])
+            return try reply(["version": version])
         case ("POST", ["tasks"]):
             let id = "task_1"
             if started.isEmpty { started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "")) }

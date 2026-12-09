@@ -89,15 +89,20 @@ struct NiruxCloudLineTests {
         let write = Line.Step.write(kept)
         #expect(Line.Event(failing: write, with: Failure.answered(status: 400, reason: "text too long")) == .refused(kept.key))
         #expect(Line.Event(failing: write, with: Failure.keyTaken) == .refused(kept.key))
+        for status in [400, 413, 422] {
+            #expect(Line.Event(failing: write, with: Failure.answered(status: status, reason: nil)) == .refused(kept.key), "never taken: \(status)")
+        }
         #expect(Line.Event(failing: write, with: Failure.answered(status: 409, reason: "not the owner")) == .lost)
         #expect(Line.Event(failing: .read(after: 3), with: Failure.answered(status: 404, reason: "task not found")) == .lost)
         #expect(Line.Event(failing: .start(key: Self.start), with: Failure.answered(status: 400, reason: "bad title")) == .lost)
         let retried: [Error] = [
-            Failure.answered(status: 404, reason: nil), Failure.answered(status: 400, reason: nil), Failure.answered(status: 503, reason: nil),
+            Failure.answered(status: 404, reason: nil), Failure.answered(status: 401, reason: nil), Failure.answered(status: 429, reason: nil),
+            Failure.answered(status: 503, reason: nil),
             Failure.notHTTP, Failure.unreadable("no seq"), Failure.signInAsked, URLError(.timedOut),
         ]
         #expect(retried.allSatisfy { Line.Event(failing: write, with: $0) == nil }, "a step to perform again")
         #expect(Line.Event(failing: .resume, with: Failure.answered(status: 400, reason: "bad")) == nil)
+        #expect(Line.Event(failing: .start(key: Self.start), with: Failure.answered(status: 400, reason: nil)) == nil, "not the API's own answer")
     }
 
     /// The server's journal: each key writes once.

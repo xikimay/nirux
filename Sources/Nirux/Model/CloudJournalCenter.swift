@@ -14,9 +14,12 @@ struct CloudJournal: Codable, Equatable {
 final class CloudJournalCenter {
     /// Space Settings › Defaults, "Show tasks in Nirux Cloud", per space.
     var settings: [String: FileBackedValue<Bool>] = [:]
-    /// Settings › Nirux Cloud's server, and when it was read: reading it
-    /// reads the whole state file.
-    var server: (url: URL?, readAt: Date)?
+    /// Settings › Nirux Cloud's server and its client, and when they were
+    /// read: the server is in the state file, its token in the Keychain.
+    var link: (server: URL?, client: NiruxCloudClient?, readAt: Date)?
+    /// The workspaces shown at the last heartbeat: one that leaves the
+    /// list leaves the server's page.
+    var shown: Set<String> = []
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
     /// Workspaces whose step, or servers whose protocol, is on its way.
