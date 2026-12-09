@@ -63,8 +63,8 @@ extension NiruxCloud {
             /// conversation says.
             case waits(at: [Stop])
             /// Nirux gives the agent the answer numbered `seq`: words, once
-            /// what this writes is kept where a restart finds it, then
-            /// typed at the agent's prompt; a choice, once it reached the
+            /// the agent can take them, what this writes is kept where a
+            /// restart finds it, then typed at once at the agent's prompt; a choice, once it reached the
             /// agent. So a restart gives words again only if they were never
             /// typed, and a quit while a choice is on its way says it was
             /// not delivered.

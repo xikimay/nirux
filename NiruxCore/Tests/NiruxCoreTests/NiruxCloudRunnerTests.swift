@@ -3,7 +3,7 @@ import NiruxCore
 import Testing
 
 /// The same walks on every run.
-private struct SplitMix: RandomNumberGenerator {
+struct SplitMix: RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {
