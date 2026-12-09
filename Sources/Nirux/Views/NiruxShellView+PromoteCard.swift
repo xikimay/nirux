@@ -18,15 +18,20 @@ extension NiruxShellView {
         }
         let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
         let card = PromoteCard(
-            name: task.title, purpose: task.purpose, space: space, character: workspaceStore.drawnCharacter(of: task),
+            name: task.title, purpose: task.purpose, space: space, wakes: !claudeTerminals(of: task, snapshot: ProcessSnapshot()).isEmpty,
+            character: workspaceStore.drawnCharacter(of: task),
             mayMove: { [weak self] in self?.agentLightsMayMove == true }
         )
         card.another = { [weak self, weak task] shown in
             guard let self, let task else { return shown }
             return AgentCharacter.another(than: shown, from: task.title, apartFrom: self.workspaceStore.charactersTaken(beside: task))
         }
+        let name = task.title
         card.onPromote = { [weak self, weak task] character, shown in
-            guard let self, let task else { return }
+            guard let self else { return }
+            guard let task, !task.isClosing, self.workspaces.contains(where: { $0 === task }) else {
+                return self.showToast("“\(name)” was closed meanwhile. Nothing was promoted.")
+            }
             self.promote(task, as: character, from: shown)
         }
         promoteCard = card
@@ -45,6 +50,7 @@ extension NiruxShellView {
     /// From `card` to its row's place, while the row rises there. Only to a
     /// row in sight, while the sidebar's rows move.
     private func fly(_ character: AgentCharacter, of task: WorkspaceState, from card: NSRect) {
+        guard agentLightsMayMove else { return }
         let list = sidebar.contentScrollView.contentView
         guard let target = sidebar.characterViews[task.id], list.bounds.contains(target.convert(target.bounds, to: list)) else { return }
         let start = sidebar.clock()

@@ -4,9 +4,11 @@ import AppKit
 
 /// Promote to Agent… lifts the task's row out of the tasks to its place
 /// under the Lead's, on a birth's spring (SidebarView+Birth), the rows in
-/// between making room, while its character comes in
-/// (`AgentCharacterView.arrive`); Demote to Task puts it back the same way. The sidebar rebuilds every row on each change, so
-/// the motion is timed from the change: a rebuild in the middle carries on.
+/// between making room, while its character lands from the card
+/// (`AgentCharacterView.land`) or comes in on its row
+/// (`AgentCharacterView.arrive`); Demote to Task puts it back the same
+/// way. The sidebar rebuilds every row on each change, so the motion is
+/// timed from the change: a rebuild in the middle carries on.
 extension SidebarView {
     /// A row that just joined the pinned ones, or left them: when, and where
     /// every row was.

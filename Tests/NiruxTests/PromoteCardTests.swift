@@ -69,7 +69,8 @@ final class PromoteCardTests: XCTestCase {
             XCTAssertEqual(card.sayLabel.stringValue, "“The boxes, the movers and the change of address.”")
             XCTAssertEqual(
                 card.noteLabel.stringValue,
-                "It stays at the top of “\(space)” and remembers. It wakes when something is due. Demote to Task undoes it."
+                "It stays at the top of “\(space)” and remembers. Demote to Task undoes it.",
+                "no Claude Code runs there: nothing would wake it"
             )
             let drawn = shell.workspaceStore.drawnCharacter(of: moving)
             XCTAssertEqual(card.face.figure, .agent(drawn))
@@ -91,7 +92,8 @@ final class PromoteCardTests: XCTestCase {
     }
 
     /// Without a purpose it says nothing in quotes. Escape keeps nothing;
-    /// a face another agent took meanwhile isn't given twice.
+    /// a face another agent took meanwhile isn't given twice; a task closed
+    /// under the card isn't kept, and a toast says so.
     func testAFaceTakenMeanwhileIsDrawnAgain() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -112,6 +114,13 @@ final class PromoteCardTests: XCTestCase {
             XCTAssertTrue(notes.isResident)
             XCTAssertNotEqual(notes.character, shown, "the other agent's")
             XCTAssertEqual(notes.character, shell.workspaceStore.drawnCharacter(of: notes))
+
+            let closing = try folderTask("Closing", in: harness)
+            card = try openCard(closing, in: harness)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === closing }))
+            try XCTUnwrap(card.promoteButton).performClick(nil)
+            XCTAssertFalse(closing.isResident)
+            XCTAssertEqual(shell.toast?.message, "“Closing” was closed meanwhile. Nothing was promoted.")
         }
     }
 

@@ -38,6 +38,11 @@ struct AgentCharacterTests {
         }
         #expect(Set(faces).count == faces.count, "pressed again and again, new faces")
         #expect(AgentCharacter.another(than: drawn, from: "Moving", apartFrom: taken) == faces[1], "the same on every launch")
+        // Alone in its space, ten presses show the ten lights, and twelve the twelve shapes.
+        var alone = [AgentCharacter.drawn(from: "Notes", apartFrom: [])]
+        for _ in 1...12 { alone.append(AgentCharacter.another(than: alone[alone.count - 1], from: "Notes", apartFrom: [])) }
+        #expect(Set(alone.dropFirst().prefix(10).map(\.light)).count == 10)
+        #expect(Set(alone.dropFirst().map(\.shape)).count == 12)
         // Nine lights taken: the next face takes one of theirs rather than the light shown.
         let nine = kept((1...9).map { "Agent \($0)" })
         let shown = AgentCharacter.drawn(from: "Moving", apartFrom: nine)
