@@ -230,8 +230,8 @@ final class PtySession: @unchecked Sendable {
         return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
     }
 
-    func cloudAnswerNeedsClick(at turn: TimeInterval) -> Bool {
-        hasPromptDraft || state.machine.cloudShortcut == .ended(turn)
+    var cloudAnswerNeedsClick: Bool {
+        hasPromptDraft || state.machine.usedCloudShortcutThisTurn
     }
 
     func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess, clicked: Bool) -> Bool {
@@ -239,7 +239,7 @@ final class PtySession: @unchecked Sendable {
         readTranscriptPrompts()
         guard !hasExited else { return false }
         if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
-        return state.machine.cloudShortcut != .ended(turn) && state.machine.acceptsQuickAnswer(
+        return !state.machine.usedCloudShortcutThisTurn && state.machine.acceptsQuickAnswer(
             to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
         )
     }

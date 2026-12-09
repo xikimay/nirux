@@ -133,7 +133,7 @@ extension NiruxShellView {
         guard let journal = task.cloudJournal, let answers = journal.line.runner?.toGive, !answers.isEmpty,
               let pty = cloudAgent(in: task, snapshot: snapshot)?.column?.pty,
               let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }),
-              pty.cloudAnswerNeedsClick(at: pty.agentLastTurnEndedAt) else { return nil }
+              pty.cloudAnswerNeedsClick else { return nil }
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
                                 headline: "Answer from Nirux Cloud waits", detail: "Type it", tone: .needsYou,
                                 answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq))

@@ -320,8 +320,9 @@ final class CloudJournalFlowTests: XCTestCase {
             try hook(.userPromptSubmit, of: column, in: shell)
             try hook(.permissionRequest, of: column, in: shell)
             pty.sendRaw(Data([7]))
+            try hook(.stop, of: column, in: shell)
             let end = Date().timeIntervalSince1970
-            try hook(.stop, of: column, in: shell, saying: "Continue?", at: end)
+            try hook(.stop, of: column, in: shell, saying: "Continue?", at: end, continued: true)
             let name = NiruxShellView.cloudTurnStop(end)
             sync(harness, until: "the turn with the shortcut opens its wait") {
                 cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == name }
@@ -866,13 +867,13 @@ final class CloudJournalFlowTests: XCTestCase {
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
     private func hook(
         _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
-        at timestamp: TimeInterval = Date().timeIntervalSince1970
+        at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false
     ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: claude.instance,
-            source: name == .sessionStart ? "startup" : nil, finalMessage: message, timestamp: timestamp
+            source: name == .sessionStart ? "startup" : nil, finalMessage: message, stopHookActive: continued, timestamp: timestamp
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(applied)])
     }
