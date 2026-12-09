@@ -433,6 +433,10 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 shell.workspaceStore.visibleWorkspaceIndices(in: lead.space).map { shell.workspaces[$0].title }
             }
             XCTAssertFalse(try menu(lead.workspace).items.contains { $0.title == NiruxShellView.promoteToAgentTitle }, "the Lead")
+            let checkout = try XCTUnwrap(shell.workspaces.first { $0.cwd == harness.repo })
+            let noTask = try XCTUnwrap(try menu(checkout).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(noTask.isEnabled, "the main checkout")
+            XCTAssertEqual(noTask.toolTip, NiruxShellView.notTaskResidentRefusal)
             XCTAssertEqual(try menu(named("Work")).items.first { $0.title == NiruxShellView.promoteToAgentTitle }?.isEnabled, true, "a code task too")
             let dimmed = try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
             XCTAssertFalse(dimmed.isEnabled)
@@ -518,6 +522,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             )
             XCTAssertEqual(shell.mergedCleanupOffer(workspaceIndex: try index()), .available, "a task")
             XCTAssertTrue(try titles().contains(NiruxShellView.discardTitle), "a task")
+            @MainActor func row() throws -> SidebarRowSummary {
+                shell.updateSidebar()
+                return try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == parser.id }).rowSummary
+            }
+            XCTAssertEqual(try row().mark, .merged, "a task")
 
             shell.requestResidentPromotion(of: parser)
             let card = try XCTUnwrap(shell.promoteCard)
@@ -529,6 +538,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertTrue(parser.isResident)
             XCTAssertNil(shell.mergedCleanupOffer(workspaceIndex: try index()))
             XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: try index()))
+            XCTAssertEqual(try row().status.text, WorkspaceInfo.noWakeLine, "it goes on after its merge")
             let kept = try titles()
             XCTAssertEqual(kept.filter(["Review Branch", NiruxShellView.keepTitle].contains), ["Review Branch", NiruxShellView.keepTitle])
             XCTAssertEqual(kept.filter([NiruxShellView.discardTitle, "Clean Up Worktree…"].contains), [])
@@ -539,14 +549,32 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
 
             shell.addWorkspace(title: "Beside", cwd: folder, profileID: lead.space)
             let beside = try XCTUnwrap(shell.activeWorkspace)
-            let candidate = try XCTUnwrap(shell.worktreeCleanupCandidates().first { $0.workspaceIDs.contains(beside.id) })
-            XCTAssertEqual(candidate.inUseProblems, ["“Parser”, an agent you keep, works in this folder: Demote to Task first."])
+            XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(beside.id) }, "nor a workspace beside it")
+            let path = try XCTUnwrap(NiruxShellView.worktreeCleanupPath(forCwd: folder))
+            XCTAssertEqual(
+                shell.worktreeCleanupCandidate(path: path).inUseProblems, ["“Parser”, an agent you keep, works in this folder: Demote to Task first."],
+                "the Board's clean-up by path"
+            )
+            shell.requestCloseWorkspace(at: try index())
+            XCTAssertEqual(harness.alerts.last, "Close agent “Parser”?")
+            XCTAssertEqual(harness.alertDetails.last, "The git worktree stays on disk.\nIts conversations stay in Session History.")
+            XCTAssertTrue(shell.workspaces.contains { $0 === parser }, "cancelled")
 
+            // Only Claude Code keeps notes there: the repository's.
             shell.showWhatItKnows(parser)
             harness.waitUntil("its notes") { shell.projectMemoryPanel?.model?.agent == "Parser" }
             let panel = try XCTUnwrap(shell.projectMemoryPanel)
+            XCTAssertEqual(panel.noticeRow?.isHidden, true, "no Claude Code there")
+            let claude = AgentStandIn()
+            addTeardownBlock { claude.remove() }
+            parser.addColumn(command: claude.command(launchPrompt: nil), agentUUID: UUID().uuidString, cwd: parser.cwd)
+            let pty = try XCTUnwrap(parser.columns.last?.pty)
+            harness.waitUntil("its claude") { pty.runningAgent(snapshot: harness.shownReading()) == .claude }
+            shell.showWhatItKnows(parser)
             let repository = (harness.repo as NSString).lastPathComponent
-            XCTAssertEqual(panel.noticeLabel?.stringValue, "These are \(repository)’s notes: every task in it reads and adds to them.")
+            harness.waitUntil("the notice") {
+                panel.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
+            }
             XCTAssertEqual(panel.noticeRow?.isHidden, false)
         }
     }

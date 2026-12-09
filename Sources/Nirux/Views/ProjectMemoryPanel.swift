@@ -34,8 +34,8 @@ final class ProjectMemoryPanel: NSObject {
         var agent: String? = nil
         /// Its CLI is Claude Code, the one that notes what it learns there.
         var agentNotes = false
-        /// That agent works in a repository: Claude Code keeps one memory
-        /// for every checkout of it.
+        /// That agent's Claude Code works in a repository: it keeps one
+        /// memory for every checkout of it.
         var agentInRepository = false
 
         /// Above the list: what turns the memory off or moves it, else

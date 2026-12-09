@@ -25,8 +25,8 @@ final class PromoteCard: NSObject {
     private let space: String
     /// Its agent is Claude Code, which Nirux wakes.
     private let wakes: Bool
-    /// In a repository: its branch may have a pull request.
-    private let inRepository: Bool
+    /// In a worktree: its branch may have a pull request.
+    private let isCodeTask: Bool
     /// Whether its face may move now: asked at each one it shows.
     private let mayMove: () -> Bool
     /// Another face than the one shown, none of the space's.
@@ -35,7 +35,7 @@ final class PromoteCard: NSObject {
     var onPromote: (AgentCharacter, NSRect?) -> Void = { _, _ in }
 
     init(
-        name: String, purpose: String?, space: String, wakes: Bool, inRepository: Bool, character: AgentCharacter,
+        name: String, purpose: String?, space: String, wakes: Bool, isCodeTask: Bool, character: AgentCharacter,
         mayMove: @escaping () -> Bool
     ) {
         self.name = name
@@ -43,7 +43,7 @@ final class PromoteCard: NSObject {
         self.purpose = said.isEmpty ? nil : said
         self.space = space
         self.wakes = wakes
-        self.inRepository = inRepository
+        self.isCodeTask = isCodeTask
         self.character = character
         self.mayMove = mayMove
         face = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: mayMove())
@@ -108,7 +108,7 @@ final class PromoteCard: NSObject {
         sayLabel.toolTip = purpose
         noteLabel.stringValue = "It stays at the top of “\(space)” and remembers."
             + (wakes ? " It wakes when something is due." : "")
-            + (inRepository ? " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder." : "")
+            + (isCodeTask ? " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder." : "")
             + " Demote to Task undoes it."
         let labels: [(NSTextField, NSFont, NSColor, Int)] = [
             (titleLabel, Theme.Font.title, Theme.Color.textPrimary, 2),

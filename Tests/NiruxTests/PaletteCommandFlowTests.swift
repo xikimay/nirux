@@ -278,9 +278,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
     /// team off too: Promote to Agent… asks first, Demote to Task doesn't.
     func testPromoteToAgentCommands() throws {
         try UIFlowHarness.run { harness in
-            XCTAssertEqual(
-                harness.paletteCommands().first { $0.title == NiruxShellView.promoteToAgentTitle }?.isDimmed, false, "a workspace in a repository too"
-            )
+            let checkout = try XCTUnwrap(harness.paletteCommands().first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertTrue(checkout.isDimmed, "a main checkout is no task")
+            XCTAssertEqual(checkout.subtitle, NiruxShellView.notTaskResidentRefusal)
             let folder = harness.home + "/Nirux Tasks/Notes"
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             harness.shell.addWorkspace(title: "Notes", cwd: folder, taskFolder: folder)
