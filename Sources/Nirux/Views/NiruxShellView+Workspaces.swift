@@ -6,9 +6,11 @@ extension NiruxShellView {
     enum VDir { case up, down }
     enum SpaceDir { case previous, next }
 
-    var visibleWorkspaceIndices: [Int] { workspaceStore.visibleWorkspaceIndices }
+    /// The space's workspaces as the strip stacks them: as the sidebar lists them, the tasks under Finished at the
+    /// end of Tasks, folded or not.
+    var visibleWorkspaceIndices: [Int] { listedOrder(workspaceStore.visibleWorkspaceIndices, unfolded: true) }
 
-    var activeVisibleWorkspacePosition: Int? { workspaceStore.activeVisibleWorkspacePosition }
+    var activeVisibleWorkspacePosition: Int? { visibleWorkspaceIndices.firstIndex(of: activeWSIndex) }
 
     func addWorkspace(
         title: String? = nil,
@@ -127,7 +129,7 @@ extension NiruxShellView {
     /// the Lead (its tasks are the space's list itself). Reads a file or
     /// two (see `taskLocation(of:)`): asked when a menu opens or a
     /// workspace does; on a sidebar refresh, only for one whose work is over
-    /// (`finish(of:missions:now:)`).
+    /// (`finish(of:missions:leads:now:)`).
     static func isTask(_ workspace: WorkspaceState) -> Bool {
         !workspace.isLead && (workspace.isFolderTask || taskLocation(of: workspace) != nil)
     }
@@ -579,12 +581,14 @@ extension NiruxShellView {
 
     /// `list`, the store's indices, as the sidebar draws them: the tasks under a folded Finished left out, an
     /// unfolded one's after the other tasks, before the archived ones.
-    func drawnOrder(_ list: [Int]) -> [Int] {
+    func drawnOrder(_ list: [Int]) -> [Int] { listedOrder(list, unfolded: sidebar.showsFinished) }
+
+    private func listedOrder(_ list: [Int], unfolded: Bool) -> [Int] {
         let finished = sidebar.finishedIDs
         guard !finished.isEmpty else { return list }
         let isApart = { (index: Int) in finished.contains(self.workspaces[index].id) }
         let others = list.filter { !isApart($0) }
-        guard sidebar.showsFinished else { return others }
+        guard unfolded else { return others }
         let end = others.firstIndex { workspaces[$0].isInactive } ?? others.endIndex
         return Array(others[..<end]) + list.filter(isApart) + Array(others[end...])
     }

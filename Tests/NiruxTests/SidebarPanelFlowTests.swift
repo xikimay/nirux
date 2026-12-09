@@ -1006,8 +1006,9 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.perform(["Organize", SidebarView.moveOutTitle(parentTitle: "second")], in: try menu(for: fourth))
             XCTAssertNil(fourth.parentWorkspaceID)
 
-            // Its pull request merged: under Finished once a day went by since its last activity, the merge and a commit
-            // not pushed counted, its row saying what it holds. Kept through a launch; Keep in Tasks there, saved.
+            // Under Finished once a day went by since its last activity, its row saying what it holds: its result sent, a
+            // commit not pushed counted, then its pull request merged, the merge counted. Kept through a launch; Keep in
+            // Tasks there, saved.
             shell.isSidebarExpanded = true
             shell.sidebar.isExpanded = true
             shell.addWorkspace(title: "kept", cwd: harness.worktree)
@@ -1051,37 +1052,62 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             kept.lastActivityAt = now - 2 * 86_400
             try read(merged, for: kept)
             XCTAssertNil(info(keptID)?.finish, "merged an hour ago")
-            // A commit two days old that no remote has.
+            // Its result sent two days ago, no pull request, a commit of that day no remote has.
+            let sent = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: UUID().uuidString, parentAgentUUID: UUID().uuidString,
+                childWorkspaceID: keptID, childAgentUUID: UUID().uuidString, childAgentKind: "claude", branch: "feat/flow", reportsToTask: true
+            ), enabled: true))
+            let report = MissionEvent(
+                id: UUID().uuidString, missionID: sent.id, childWorkspaceID: keptID, childAgentUUID: sent.childAgentUUID,
+                kind: .completed, message: "Done", timestamp: now - 2 * 86_400
+            )
+            guard case .accepted = MissionStore.shared.process(report, enabled: true) else { return XCTFail("its result is carried") }
+            let isSent = { (finish: DailyPass.Finish?) in if case .resultSent? = finish { true } else { false } }
             try UIFlowHarness.git(["update-ref", "refs/remotes/origin/flow", "HEAD"], at: harness.worktree)
             try UIFlowHarness.git(
                 ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "left"],
                 at: harness.worktree, environment: ["GIT_COMMITTER_DATE": "@\(Int(now - 2 * 86_400))"]
             )
-            merged.mergedAt = now - 3 * 86_400
-            try read(merged, for: kept)
-            harness.waitUntil("the commit not pushed read") {
-                shell.updateSidebar()
-                return info(keptID)?.unpushedCommits == 1
+            @MainActor func readCommits(_ count: Int) throws {
+                try read(nil, for: kept)
+                harness.waitUntil("the commits read") {
+                    shell.updateSidebar()
+                    return kept.unpushed.landed != nil && kept.unpushed.landed == kept.unpushed.asked
+                }
+                XCTAssertEqual(kept.unpushed.count, count)
             }
-            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
+            try readCommits(1)
+            XCTAssertTrue(isSent(info(keptID)?.finish))
             XCTAssertEqual(info(keptID)?.rowSummary.status.text, "1 commit not pushed")
 
-            // Not with a commit an hour old, a held tell, or a question to the Lead waiting.
-            @MainActor func readUnpushed(_ count: Int) throws {
-                try read(merged, for: kept)
-                harness.waitUntil("\(count) commits not pushed read") {
-                    shell.updateSidebar()
-                    return kept.unpushed?.count == count
-                }
-            }
+            // A commit an hour old: no longer, once read; until then its verdict and its count hold.
             try UIFlowHarness.git(
                 ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "recent"],
                 at: harness.worktree, environment: ["GIT_COMMITTER_DATE": "@\(Int(now - 3_600))"]
             )
-            try readUnpushed(2)
+            try read(nil, for: kept)
+            XCTAssertTrue(isSent(info(keptID)?.finish), "held until its commits are read")
+            XCTAssertEqual(info(keptID)?.unpushedCommits, 1, "the last count until the new one")
+            try readCommits(2)
             XCTAssertNil(info(keptID)?.finish, "a commit an hour ago")
+            // As after a launch, its commits not read yet: its verdict holds, nothing jumps.
+            kept.unpushed = UnpushedCommits()
+            try read(nil, for: kept)
+            XCTAssertNil(info(keptID)?.finish, "held until its commits are read again")
+            try readCommits(2)
             try UIFlowHarness.git(["reset", "-q", "--hard", "HEAD~1"], at: harness.worktree)
-            try readUnpushed(1)
+            try readCommits(1)
+            XCTAssertTrue(isSent(info(keptID)?.finish))
+
+            // Pushed: read again with the next pull request read, it holds nothing.
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/flow", "HEAD"], at: harness.worktree)
+            try readCommits(0)
+            XCTAssertNil(info(keptID)?.workLeft)
+
+            // Merged three days ago: the merge counts, its commits don't. Not with a held tell, or a question to the
+            // Lead waiting.
+            merged.mergedAt = now - 3 * 86_400
+            try read(merged, for: kept)
             XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
             kept.mergeWaits = [MergeWait(
                 id: UUID().uuidString, awaited: .init(workspaceID: checkout.id, title: "after"), action: .tell(message: "Go on"), createdAt: now
@@ -1108,13 +1134,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             guard case .accepted = MissionStore.shared.process(answer, enabled: true) else { return XCTFail("its answer is carried") }
             shell.updateSidebar()
             XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
-            // Pushed: read again with its pull request, it holds nothing.
-            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/flow", "HEAD"], at: harness.worktree)
-            try read(merged, for: kept)
-            harness.waitUntil("the push read") {
-                shell.updateSidebar()
-                return info(keptID)?.workLeft == nil
-            }
+
+            // No turn recorded: its merge, saved, is its activity after a launch too.
+            kept.lastActivityAt = nil
+            shell.updateSidebar()
+            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
 
             // Read again at launch, its pull request not yet: the last verdict holds.
             shell.saveState()
@@ -1125,6 +1149,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(relaunched.prInfo)
             shell.updateSidebar()
             XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53), "the last verdict")
+            XCTAssertEqual(relaunched.lastMergedAt, now - 3 * 86_400)
             relaunched.lastActivityAt = now
             shell.updateSidebar()
             XCTAssertNil(info(keptID)?.finish, "a turn since")
@@ -1135,6 +1160,10 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.addWorkspace(title: "last", cwd: harness.repo)
             let last = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertEqual(shell.sidebar.finishedIDs, [keptID])
+            XCTAssertEqual(
+                shell.visibleWorkspaceIndices.last { !shell.workspaces[$0].isInactive }.map { shell.workspaces[$0].id }, keptID,
+                "the strip stacks it as drawn"
+            )
             let listed = { shell.visibleWorkspaceIndices.map { shell.workspaces[$0] }.filter { !$0.isInactive }.map(\.title) }
             let above = try XCTUnwrap(listed().dropLast(2).last)
             shell.focusWorkspace(.up)
@@ -1153,6 +1182,15 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 try XCTUnwrap(try menu(for: workspace).items.first { $0.title == "Organize" }?.submenu).items.map(\.title)
             }
             XCTAssertFalse(try organizeTitles(last).contains(SidebarView.keepInTasksTitle))
+            // Nor on screen while Finished is folded.
+            @MainActor func select(_ workspace: WorkspaceState) throws {
+                shell.workspaceStore.selectWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace }))
+                shell.updateSidebar()
+            }
+            try select(relaunched)
+            XCTAssertNotNil(info(keptID)?.finish)
+            XCTAssertFalse(try organizeTitles(relaunched).contains(SidebarView.keepInTasksTitle))
+            try select(last)
             shell.sidebar.toggleFinished()
             let drawn = shell.drawnOrder(shell.visibleWorkspaceIndices).map { shell.workspaces[$0] }.filter { !$0.isInactive && !$0.isClosing }.map(\.title)
             XCTAssertEqual(Array(drawn.suffix(3)), ["last", above, "kept"], "unfolded, at the end")

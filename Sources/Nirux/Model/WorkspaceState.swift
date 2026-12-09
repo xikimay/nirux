@@ -271,9 +271,10 @@ final class WorkspaceState {
     var keptInTasksAt: TimeInterval?
     /// Its last Finished verdict, saved: it holds until its pull request is read again (a launch), so no row jumps.
     var lastFinish: DailyPass.Finish?
-    /// What its branch holds that no remote has (`GitDetect.unpushedCommits`), read at a head and a pull request read: a
-    /// finished task's.
-    var unpushed: (readAt: (head: String, pullRequestReadAt: TimeInterval?), count: Int, newest: TimeInterval?)?
+    /// When its pull request merged, saved: its activity until the pull request is read again after a launch.
+    var lastMergedAt: TimeInterval?
+    /// What its branch holds that no remote has: a task with no pull request whose result was sent.
+    var unpushed = UnpushedCommits()
     var nextStep: String?
     var blocker: String?
     /// The Lead wrote `nextStep` (or `blocker`), not the user: its next
@@ -1896,4 +1897,19 @@ extension WorkspaceState {
         let edges = widths.reduce(into: [columnInset]) { edges, width in edges.append(edges[edges.count - 1] + width + columnGap) }
         return edges.indices.min { abs(edges[$0] - x) < abs(edges[$1] - x) } ?? 0
     }
+}
+
+/// A branch's commits no remote has (`GitDetect.unpushedCommits`): the last read that landed, kept until the next
+/// one lands.
+struct UnpushedCommits: Equatable {
+    /// What a read is read at: a push moves no head, so each pull request read reads again.
+    struct Read: Equatable {
+        let head: String
+        let pullRequestReadAt: TimeInterval?
+    }
+
+    var count = 0
+    var newest: TimeInterval?
+    var landed: Read?
+    var asked: Read?
 }

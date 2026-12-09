@@ -119,8 +119,8 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
     }
 
-    /// Commits not pushed: none said without a remote, and a merged head's are on the base.
-    func testCommitsNotPushedNeedARemoteAndLeaveOutTheMergedHead() throws {
+    /// Commits not pushed: none said without a remote, nor once the branch's upstream is gone.
+    func testCommitsNotPushedNeedARemoteAndTheirUpstream() throws {
         let repo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
         try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: repo) }
@@ -129,15 +129,18 @@ final class SidebarFinishedTests: XCTestCase {
                 ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", message], at: repo
             )
         }
-        _ = try UIFlowHarness.git(["init", "-q"], at: repo)
+        _ = try UIFlowHarness.git(["init", "-q", "-b", "main"], at: repo)
         try commit("first")
         XCTAssertNil(GitDetect.unpushedCommits(at: repo), "no remote")
         _ = try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
         try commit("second")
-        let merged = try UIFlowHarness.git(["rev-parse", "HEAD"], at: repo).trimmingCharacters(in: .whitespacesAndNewlines)
         try commit("third")
         XCTAssertEqual(GitDetect.unpushedCommits(at: repo)?.count, 2)
-        XCTAssertEqual(GitDetect.unpushedCommits(at: repo, excluding: merged)?.count, 1)
+        for setting in [
+            ["remote.origin.url", "/nonexistent"], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+            ["branch.main.remote", "origin"], ["branch.main.merge", "refs/heads/gone"]
+        ] { _ = try UIFlowHarness.git(["config"] + setting, at: repo) }
+        XCTAssertNil(GitDetect.unpushedCommits(at: repo), "its upstream is gone")
     }
 
     /// A session planned under a finished task keeps it in Tasks; without it, the task folds, and its row no longer

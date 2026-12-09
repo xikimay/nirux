@@ -147,17 +147,20 @@ enum GitDetect {
         return isDirty(status: status.standardOutput)
     }
 
-    /// The commits of HEAD no remote-tracking branch has, nor `excluding`: how many, and the newest's committer time.
-    /// Nil when git can't say, or the checkout knows no remote.
+    /// The commits of HEAD no remote-tracking branch has: how many, and the newest's committer time. Nil when git
+    /// can't say, the checkout knows no remote, or its branch's upstream is gone (merged and pruned: its commits may
+    /// be squashed on the base).
     static func unpushedCommits(
-        at path: String, excluding: String? = nil, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30
+        at path: String, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30
     ) -> (count: Int, newest: TimeInterval?)? {
         guard let remotes = gitOutput(arguments: ["for-each-ref", "--count=1", "refs/remotes"], at: path, gitPath: gitPath, timeout: timeout),
               remotes.terminationStatus == 0, !remotes.standardOutput.isEmpty,
-              let result = gitOutput(
-                  arguments: ["log", "--format=%ct", "HEAD", "--not", "--remotes"] + (excluding.map { [$0] } ?? []),
-                  at: path, gitPath: gitPath, timeout: timeout
+              let branches = gitOutput(
+                  arguments: ["for-each-ref", "--format=%(HEAD)%(upstream:track)", "refs/heads"], at: path, gitPath: gitPath, timeout: timeout
               ),
+              branches.terminationStatus == 0,
+              !branches.standardOutput.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("*") && $0.contains("[gone]") }),
+              let result = gitOutput(arguments: ["log", "--format=%ct", "HEAD", "--not", "--remotes"], at: path, gitPath: gitPath, timeout: timeout),
               result.terminationStatus == 0
         else { return nil }
         let times = result.standardOutput.split(whereSeparator: \.isNewline).compactMap { TimeInterval(String($0)) }

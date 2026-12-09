@@ -244,11 +244,15 @@ pass's closable tasks (a pull request merged or closed unmerged, a result sent a
 turn, a commit not pushed, a check run, the merge; `DailyPass.finish`), holding no tell and asking the Lead
 nothing. A task folds with its sub-tasks and the lines under it, only when all of them are over, and never while
 it asks the user, works, runs a program, is marked unread or has a session planned under it, nor while it is on
-screen and Finished is folded. A plain checkout folds only after one of the Lead's two-way Missions, as in the
-daily pass. Work left (commits not pushed, changes not committed, unsaved edits) doesn't hold a task out: its row
-says so, and the Finished row counts the tasks that hold some. Until its pull request is read again after a
-launch, a task keeps its last verdict (`WorkspaceState.lastFinish`). Next and Previous task, and the pick after
-a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of Tasks. Organize › Keep in Tasks, on a row under Finished, takes one back
+screen and Finished is folded. A plain checkout folds only after one of its space's Lead's two-way Missions, as in
+the daily pass. Work left (commits not pushed, changes not committed, unsaved edits) doesn't hold a task out: its
+row says so, and the Finished row counts the tasks that hold some. Commits not pushed count for a task with no
+pull request whose result was sent (a merged or closed one's are on GitHub), read again at each pull request read,
+none said without a remote or once the branch's upstream is gone; the last count stays until the next lands.
+Until its pull request and its commits are read (a launch, a new head), a task keeps its last verdict
+(`WorkspaceState.lastFinish`), and its saved merge (`lastMergedAt`) stands for its activity. Next and Previous
+task, and the pick after a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of
+Tasks; the strip of workspaces stacks them there too. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
 the list again.
 

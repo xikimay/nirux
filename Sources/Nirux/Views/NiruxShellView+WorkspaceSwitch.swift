@@ -219,13 +219,15 @@ extension NiruxShellView {
     /// agent): it lands where they look, often on a question the card
     /// would cover.
     func announceWorkspaceSwitch() {
+        // Its place among the tasks the sidebar shows.
+        let drawn = drawnOrder(workspaceStore.visibleWorkspaceIndices)
         guard agentLightsMayMove, let workspace = activeWorkspace,
-              let position = activeVisibleWorkspacePosition else {
+              let position = drawn.firstIndex(of: activeWSIndex) else {
             hideWorkspaceCard(animated: false)
             return
         }
         let info = sidebar.lastInfos.first { $0.id == workspace.id }
-        let names = visibleWorkspaceIndices.map { workspaces[$0].title }
+        let names = drawn.map { workspaces[$0].title }
         let content = WorkspaceNameCard.Content(
             workspaceID: workspace.id, name: workspace.title, state: info?.stateIcon ?? StateIcon(.idle),
             position: position, count: names.count, widestName: names.max { $0.count < $1.count } ?? workspace.title

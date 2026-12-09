@@ -60,6 +60,8 @@ extension DailyPass {
         var resultAt: TimeInterval?
         /// When the user kept it in Tasks (`WorkspaceState.keptInTasksAt`).
         var keptInTasksAt: TimeInterval?
+        /// When its pull request merged, as saved (`WorkspaceState.lastMergedAt`): until its pull request is read.
+        var mergedAt: TimeInterval?
 
         /// Kept in Tasks by the user, and nothing moved since: not finished, not forgotten.
         var isKept: Bool {
@@ -73,7 +75,7 @@ extension DailyPass {
 
         /// Its latest turn, commit, check run or merge, and which.
         var lastActivity: (time: TimeInterval, what: String)? {
-            [(lastTurnAt, "a turn"), (lastCommitAt, "a commit"), (lastCheckRunAt, "a check run"), (pullRequest?.mergedAt, "a merge")]
+            [(lastTurnAt, "a turn"), (lastCommitAt, "a commit"), (lastCheckRunAt, "a check run"), (pullRequest?.mergedAt ?? mergedAt, "a merge")]
                 .compactMap { time, what in time.map { ($0, what) } }
                 .max { $0.0 < $1.0 }
         }
