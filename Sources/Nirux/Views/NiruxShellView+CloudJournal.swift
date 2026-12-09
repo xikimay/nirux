@@ -66,7 +66,7 @@ extension NiruxShellView {
         settleRetiringCloudJournals(now: now)
         let client = server.flatMap { cloudJournalClient(for: $0, now: now) }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
-        journalFinalMessages(speaks)
+        journalFinalMessages(server.map { cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true } ?? false)
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
         for workspace in shown {
@@ -157,8 +157,8 @@ extension NiruxShellView {
         "turn-\(Int((endedAt * 1000).rounded()))"
     }
 
-    /// Hook receivers keep Claude's final messages while a task shows
-    /// (`TurnEndMarker`).
+    /// Hook receivers keep Claude's final messages while a space shows its
+    /// tasks on a server set, unless it speaks protocol 1 (`TurnEndMarker`).
     private func journalFinalMessages(_ journals: Bool) {
         let hooks = AgentHookCenter.shared
         guard hooks.journalsFinalMessages != journals else { return }
@@ -248,7 +248,10 @@ extension NiruxShellView {
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess?, snapshot: ProcessSnapshot) {
         let endedAt = pty.agentLastTurnEndedAt
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
-        guard case .text(let words) = answer.reply, let input = TypedPromptSanitizer.terminalInput(for: words) else {
+        // A slash command or a shell line would run, not answer.
+        guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
+              !typed.hasPrefix("/"), !typed.hasPrefix("!"), let input = TypedPromptSanitizer.terminalInput(for: typed)
+        else {
             if let line = workspace.cloudJournal?.line { workspace.cloudJournal?.line = line.after(.agent(.skips(seq: answer.seq))) }
             return
         }

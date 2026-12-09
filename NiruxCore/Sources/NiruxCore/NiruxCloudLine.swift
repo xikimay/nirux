@@ -35,8 +35,8 @@ extension NiruxCloud {
             /// The server took the kept entry `key`.
             case wrote(UUID)
             /// The server will never take the kept entry `key`: it answered
-            /// 400, or another entry under the key (`keyTaken`). The line
-            /// goes on without it.
+            /// 400 with its reason, 413 or 422, or holds another entry under
+            /// the key (`keyTaken`). The line goes on without it.
             case refused(UUID)
             /// The task is no longer this Mac's (409), no longer on the server
             /// (the API's own 404), or never to be started there (a 400 on the
@@ -140,7 +140,7 @@ extension NiruxCloud.Line.Event {
         switch (error as? NiruxCloudClient.Failure, step) {
         case (.answered(409, _)?, _), (.answered(404, _?)?, _), (.answered(400, _?)?, .start):
             self = .lost
-        case (.answered(400, _)?, .write(let kept)), (.answered(413, _)?, .write(let kept)), (.answered(422, _)?, .write(let kept)),
+        case (.answered(400, _?)?, .write(let kept)), (.answered(413, _)?, .write(let kept)), (.answered(422, _)?, .write(let kept)),
              (.keyTaken?, .write(let kept)):
             self = .refused(kept.key)
         default:
