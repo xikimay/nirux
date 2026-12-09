@@ -9,6 +9,11 @@ struct NiruxCloudLineTests {
     /// Its last four bytes say 0, as the first entry's would without the turned byte.
     private static let start = UUID(uuid: (0x0B, 0x8C, 0x5A, 0x0E, 0x6A, 0x0B, 0x4F, 0x0E, 0x9D, 0x53, 0x0C, 0x1D, 0x00, 0x00, 0x00, 0x00))
 
+    /// The `n`th launch's key base, as the app would draw it.
+    static func base(_ n: Int) -> UUID {
+        UUID(uuid: (UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n), 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0))
+    }
+
     @Test func aLineStartsOnceThenWritesEachEntryOnceInOrder() {
         var line = Line(key: Self.start)
         #expect(line.step == .start(key: Self.start))
@@ -36,26 +41,26 @@ struct NiruxCloudLineTests {
         let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line))
         #expect(back.runner == nil && back.kept == line.kept && back.taskID == "task_7")
         #expect(back.step == .write(line.kept[0]))
-        #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [])) == back, "what was kept goes first")
+        #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [], keys: Self.base(1))) == back, "what was kept goes first")
         #expect(back.after(.agent(.waits(at: []))) == back, "the agent isn't taken before the journal is read")
         #expect(back.after(.read([.init(seq: 1, data: .unread("task.created"))])) == back)
         let early = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(back.after(.agent(.said("early")))))
         let written = early.after(.wrote(line.kept[0].key))
         #expect(written.step == .resume)
         let journal: [NiruxCloud.Entry] = [.init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: .waitOpened("w1"))]
-        let resumed = written.after(.resumed(journal, at: []))
+        let resumed = written.after(.resumed(journal, at: [], keys: Self.base(1)))
         #expect(resumed.kept.map(\.data) == [.message(from: .agent, text: "early", answers: nil), .waitClosed("w1", by: nil)],
                 "what it said meanwhile, kept once the journal is read")
         #expect(resumed.step == .write(resumed.kept[0]))
         #expect(resumed.kept[0].key != line.kept[0].key, "a new run, keys of its own")
-        #expect(resumed.after(.resumed(journal, at: [])) == resumed)
+        #expect(resumed.after(.resumed(journal, at: [], keys: Self.base(1))) == resumed)
     }
 
     @Test func noSaveHoweverOldNamesAKeyAgain() throws {
         let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
         let saved = try JSONEncoder().encode(Line(key: Self.start).after(.started(taskID: "task_7")))
-        let runs = try (0..<3).map { _ in
-            try JSONDecoder().decode(Line.self, from: saved).after(.resumed([created], at: [])).after(.agent(.said("ok")))
+        let runs = try (1...3).map { run in
+            try JSONDecoder().decode(Line.self, from: saved).after(.resumed([created], at: [], keys: Self.base(run))).after(.agent(.said("ok")))
         }
         #expect(runs.allSatisfy { $0.kept.map(\.data) == [.message(from: .agent, text: "ok", answers: nil)] })
         let keys = runs.compactMap(\.kept.first?.key)
@@ -93,6 +98,7 @@ struct NiruxCloudLineTests {
         var got: [String: Int] = [:]
         var met = 0
         var everKept: [Line.Kept] = []
+        var launches = 0
 
         var asked: [NiruxCloud.Runner.Stop] {
             stops.map { .init(name: $0.name, permission: $0.permission ? .init(tool: "Bash", summary: "ls") : nil) }
@@ -118,7 +124,8 @@ struct NiruxCloudLineTests {
                 if outcome >= 2 { tell(.wrote(kept.key)) }
             case .resume?:
                 guard outcome >= 2 else { return }
-                tell(.resumed(server.journal, at: asked))
+                launches += 1
+                tell(.resumed(server.journal, at: asked, keys: NiruxCloudLineTests.base(launches)))
                 for _ in 0..<(line.runner?.toGive.count ?? 0) { give(0, quitting: false) }
             case .read(let after)?:
                 if outcome >= 2 { tell(.read(Array(server.journal.dropFirst(after).prefix(3)))) }

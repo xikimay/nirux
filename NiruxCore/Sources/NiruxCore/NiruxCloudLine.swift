@@ -36,8 +36,9 @@ extension NiruxCloud {
             /// (the API's own 404), or never to be started there (a 400 on the
             /// start).
             case lost
-            /// The whole journal, with the agent at `stops`.
-            case resumed([Entry], at: [Runner.Stop])
+            /// The whole journal, with the agent at `stops`, and a new UUID
+            /// the run's keys start from.
+            case resumed([Entry], at: [Runner.Stop], keys: UUID)
             case read([Entry])
             /// What the agent did. From a launch until the journal is read,
             /// only what it says is kept for later: the caller says the stops,
@@ -50,11 +51,11 @@ extension NiruxCloud {
         public private(set) var taskID: String?
         public private(set) var kept: [Kept] = []
         /// This run's keys hold their number in the last four bytes: the
-        /// line's key with one byte turned (never the start's) at first, one
-        /// drawn anew each time a saved line is read back, so no save,
-        /// however old, names a key again.
+        /// line's key with one byte turned (never the start's) at first, the
+        /// base each resume brings after, so no save, however old, names a
+        /// key again.
         private var run: UUID
-        /// Entries kept in this run.
+        /// Entries kept: numbers the next key.
         private var keptCount = 0
         /// What the agent said before the journal was read at a launch.
         private var unsaid: [String] = []
@@ -88,9 +89,10 @@ extension NiruxCloud {
                 next.runner = nil
                 next.kept = []
                 next.unsaid = []
-            case .resumed(let journal, let stops):
+            case .resumed(let journal, let stops, let keys):
                 guard runner == nil, kept.isEmpty else { return self }
                 let (resumed, write) = Runner.resuming(journal, at: stops)
+                next.run = keys
                 next.runner = resumed
                 next.keep(unsaid.flatMap { resumed.after(.said($0)).write } + write)
                 next.unsaid = []
@@ -132,8 +134,7 @@ extension NiruxCloud {
 extension NiruxCloud.Line: Codable {
     private enum CodingKeys: String, CodingKey { case key, taskID, kept, unsaid, isLost }
 
-    /// A line read back starts a new run: without its runner, as the journal
-    /// is read again, and under keys of its own.
+    /// A line read back has no runner: it keeps nothing until its resume.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         key = try container.decode(UUID.self, forKey: .key)
@@ -141,7 +142,7 @@ extension NiruxCloud.Line: Codable {
         kept = try container.decode([Kept].self, forKey: .kept)
         unsaid = try container.decodeIfPresent([String].self, forKey: .unsaid) ?? []
         isLost = try container.decodeIfPresent(Bool.self, forKey: .isLost) ?? false
-        run = UUID()
+        run = Self.turned(key)
         runner = nil
     }
 
