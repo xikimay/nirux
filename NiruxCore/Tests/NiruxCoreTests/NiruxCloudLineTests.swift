@@ -9,6 +9,9 @@ struct NiruxCloudLineTests {
     /// Its last four bytes say 0, as the first entry's would without the turned byte.
     private static let start = UUID(uuid: (0x0B, 0x8C, 0x5A, 0x0E, 0x6A, 0x0B, 0x4F, 0x0E, 0x9D, 0x53, 0x0C, 0x1D, 0x00, 0x00, 0x00, 0x00))
 
+    /// A line launched with the first key base.
+    static func line() -> Line { Line(key: start).after(.launched(keys: base(0))) }
+
     /// The `n`th launch's key base, as the app would draw it.
     static func base(_ n: Int) -> UUID {
         UUID(uuid: (UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n), 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0))
@@ -16,6 +19,8 @@ struct NiruxCloudLineTests {
 
     @Test func aLineStartsOnceThenWritesEachEntryOnceInOrder() {
         var line = Line(key: Self.start)
+        #expect(line.step == .launch && line.after(.agent(.said("early"))) == line, "keys first")
+        line = line.after(.launched(keys: Self.base(0)))
         #expect(line.step == .start(key: Self.start))
         line = line.after(.started(taskID: "task_7"))
         #expect(line.step == .read(after: 0), "nothing to write yet")
@@ -37,7 +42,7 @@ struct NiruxCloudLineTests {
     }
 
     @Test func aLaunchWritesWhatWasKeptThenReadsTheWholeJournal() throws {
-        let line = Line(key: Self.start).after(.started(taskID: "task_7")).after(.agent(.waits(at: [.init(name: "w1")])))
+        let line = Self.line().after(.started(taskID: "task_7")).after(.agent(.waits(at: [.init(name: "w1")])))
         let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line))
         #expect(back.runner == nil && back.kept == line.kept && back.taskID == "task_7")
         #expect(back.step == .launch && back.after(.agent(.said("early"))) == back, "keys first")
@@ -64,7 +69,7 @@ struct NiruxCloudLineTests {
     }
 
     @Test func noSaveHoweverOldNamesAKeyAgain() throws {
-        let saved = try JSONEncoder().encode(Line(key: Self.start).after(.started(taskID: "task_7")))
+        let saved = try JSONEncoder().encode(Self.line().after(.started(taskID: "task_7")))
         let back = try JSONDecoder().decode(Line.self, from: saved)
         #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [])) == back, "nothing before its keys")
         let runs = try (1...3).map { run in
@@ -74,7 +79,7 @@ struct NiruxCloudLineTests {
         let keys = runs.compactMap(\.kept.first?.key)
         #expect(Set(keys + [Self.start]).count == 4, "each launch from the same save, keys of its own")
         #expect(keys.allSatisfy { Array($0.uuidString)[14] == "4" && "89AB".contains(Array($0.uuidString)[19]) }, "a version 4 key")
-        let lost = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(Line(key: Self.start).after(.lost)))
+        let lost = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(Self.line().after(.lost)))
         #expect(lost.step == nil, "lost for good")
     }
 

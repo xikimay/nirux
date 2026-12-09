@@ -15,9 +15,9 @@ extension NiruxCloud {
         }
 
         public enum Step: Equatable, Sendable {
-            /// Draw a new UUID the run's keys start from (`launched`): a line
-            /// read back takes one before anything else, so no save, however
-            /// old, names a key again.
+            /// Draw a new UUID the run's keys start from (`launched`): a line,
+            /// new or read back, takes one before anything else, so no line,
+            /// however old its save, names a key again.
             case launch
             /// Start the task on the server (`startOnMac`) under the line's key.
             case start(key: UUID)
@@ -59,10 +59,9 @@ extension NiruxCloud {
         public let key: UUID
         public private(set) var taskID: String?
         public private(set) var kept: [Kept] = []
-        /// This run's keys hold their number in the last four bytes: the
-        /// line's key with one byte turned (never the start's) at first, the
-        /// one launched with after. Nil from a read-back until its launch:
-        /// the line takes nothing else meanwhile.
+        /// The UUID this run's keys start from, their number in its last
+        /// four bytes. Nil until the line launches: it takes nothing else
+        /// meanwhile.
         private var run: UUID?
         /// Entries kept in this run.
         private var keptCount = 0
@@ -73,7 +72,6 @@ extension NiruxCloud {
         /// `key`: a new UUID for each task.
         public init(key: UUID) {
             self.key = key
-            run = Self.turned(key)
         }
 
         public var step: Step? {
@@ -131,14 +129,7 @@ extension NiruxCloud {
                 for index in 0..<4 { bytes[12 + index] = UInt8(truncatingIfNeeded: n >> (24 - 8 * index)) }
             }
             return UUID(uuid: uuid)
-        }
-
-        static func turned(_ start: UUID) -> UUID {
-            var uuid = start.uuid
-            withUnsafeMutableBytes(of: &uuid) { $0[10] = ~$0[10] }
-            return UUID(uuid: uuid)
-        }
-    }
+        }    }
 }
 
 extension NiruxCloud.Line: Codable {

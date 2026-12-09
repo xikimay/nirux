@@ -60,9 +60,10 @@ public struct NiruxCloudClient: Sendable {
 
     /// Writes `data` in the journal of a task this Mac runs, once per
     /// `key`; the entry's number. A key writes one entry: the server
-    /// answers a key it knows with the entry it wrote then, `keyTaken`
-    /// when that is another one (the task's own start key included). The
-    /// server answers 409 once the task is no longer the Mac's.
+    /// answers a key it knows with the entry it wrote then, and this
+    /// throws `keyTaken` when that is another one (the task's own start
+    /// key included). The server answers 409 once the task is no longer
+    /// the Mac's.
     public func append(_ data: NiruxCloud.EntryData, to taskID: String, key: UUID) async throws -> Int {
         struct Written: Encodable {
             let key: String
