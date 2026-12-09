@@ -21,11 +21,11 @@ struct NiruxCloudLineTests {
         #expect(Set(kept.map(\.key) + [Self.start]).count == 3, "a key of its own each, never the start's")
         #expect(kept.allSatisfy { Array($0.key.uuidString)[14] == "4" && "89AB".contains(Array($0.key.uuidString)[19]) }, "a version 4 key")
         #expect(line.step == .write(kept[0]))
-        #expect(line.after(.wrote(kept[1].key, seq: 3)) == line, "in order")
-        line = line.after(.wrote(kept[0].key, seq: 2)).after(.wrote(kept[0].key, seq: 2))
+        #expect(line.after(.wrote(kept[1].key)) == line, "in order")
+        line = line.after(.wrote(kept[0].key)).after(.wrote(kept[0].key))
         #expect(line.step == .write(kept[1]), "once")
         #expect(line.after(.refused(kept[0].key)) == line, "only the entry being written")
-        #expect(line.after(.refused(kept[1].key)).step == .resume, "the server will never take it: read what it holds")
+        #expect(line.after(.refused(kept[1].key)).step == .read(after: 0), "the server will never take it: the line goes on")
         let lost = line.after(.lost)
         #expect(lost.step == nil && lost.kept.isEmpty && lost.runner == nil, "nothing more to write or give")
         #expect(lost.after(.agent(.said("more"))) == lost)
@@ -40,66 +40,29 @@ struct NiruxCloudLineTests {
         #expect(back.after(.agent(.waits(at: []))) == back, "the agent isn't taken before the journal is read")
         #expect(back.after(.read([.init(seq: 1, data: .unread("task.created"))])) == back)
         let early = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(back.after(.agent(.said("early")))))
-        let written = early.after(.wrote(line.kept[0].key, seq: 2))
+        let written = early.after(.wrote(line.kept[0].key))
         #expect(written.step == .resume)
         let journal: [NiruxCloud.Entry] = [.init(seq: 1, data: .unread("task.created")), .init(seq: 2, data: .waitOpened("w1"))]
         let resumed = written.after(.resumed(journal, at: []))
         #expect(resumed.kept.map(\.data) == [.message(from: .agent, text: "early", answers: nil), .waitClosed("w1", by: nil)],
                 "what it said meanwhile, kept once the journal is read")
         #expect(resumed.step == .write(resumed.kept[0]))
-        #expect(resumed.kept[0].key != line.kept[0].key, "keys go on where they were")
+        #expect(resumed.kept[0].key != line.kept[0].key, "a new run, keys of its own")
         #expect(resumed.after(.resumed(journal, at: [])) == resumed)
     }
 
-    @Test func anOlderSaveNeverReusesAKeyTheServerHolds() throws {
-        let saved = Line(key: Self.start).after(.started(taskID: "task_7"))
-        let later = saved.after(.agent(.said("one"))).after(.agent(.said("two")))
-        let journal: [NiruxCloud.Entry] = [.init(seq: 1, data: .unread("task.created"))]
-            + later.kept.enumerated().map { .init(seq: $0.offset + 2, data: $0.element.data) }
-        let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved))
-        let resumed = back.after(.resumed(journal, at: [])).after(.agent(.said("three")))
-        #expect(resumed.kept.map(\.data) == [.message(from: .agent, text: "three", answers: nil)])
-        #expect(Set(resumed.kept.map(\.key)).isDisjoint(with: later.kept.map(\.key)), "written before the crash, after the save")
-        let lost = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved.after(.lost)))
-        #expect(lost.step == nil, "lost for good")
-    }
-
-    @Test func aKeyTheServerGaveAnotherEntryIsLeftBehind() throws {
+    @Test func noSaveHoweverOldNamesAKeyAgain() throws {
         let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
-        let saved = Line(key: Self.start).after(.started(taskID: "task_7"))
-        var later = saved.after(.agent(.said("one")))
-        later = later.after(.refused(later.kept[0].key)).after(.resumed([created], at: [])).after(.agent(.said("two")))
-        later = later.after(.refused(later.kept[0].key)).after(.resumed([created], at: [])).after(.agent(.said("three")))
-        let three = try #require(later.kept.first)
-        let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved))
-            .after(.resumed([created, .init(seq: 2, data: three.data)], at: [])).after(.agent(.said("four")))
-        let four = try #require(back.kept.first)
-        #expect(four.key == three.key, "two refused entries took keys and no number")
-        let moved = back.after(.wrote(four.key, seq: 2))
-        let next = try #require(moved.kept.first, "an entry the line had read is another one")
-        #expect(moved.kept.count == 1 && next.data == four.data && next.key != four.key)
-        #expect(moved.step == .write(next))
-        #expect(Set(moved.after(.agent(.said("five"))).kept.map(\.key)).count == 2, "the next entry takes a key of its own")
-        #expect(moved.after(.wrote(four.key, seq: 2)) == moved, "only the entry being written")
-        let repeated = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved))
-            .after(.resumed([created, .init(seq: 2, data: three.data)], at: [])).after(.agent(.said("three")))
-        #expect(repeated.kept.map(\.key) == [three.key])
-        let past = repeated.after(.wrote(three.key, seq: 2))
-        let rekeyed = try #require(past.kept.first, "the same words under a key the server holds: an entry it had, not this one")
-        #expect(past.kept.count == 1 && rekeyed.data == three.data && rekeyed.key != three.key)
-        #expect(past.after(.wrote(rekeyed.key, seq: 3)).kept.isEmpty)
-    }
-
-    @Test func aStopTheServerWontOpenIsLeftOut() throws {
-        let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
-        for stop in [NiruxCloud.Runner.Stop(name: "w1"), .init(name: "r1", permission: .init(tool: "", summary: "ls"))] {
-            let asked = Line(key: Self.start).after(.started(taskID: "task_7")).after(.agent(.waits(at: [stop])))
-            let refused = asked.after(.refused(asked.kept[0].key)).after(.resumed([created], at: [stop]))
-            #expect(refused.kept.isEmpty && refused.step == .read(after: 1), "not asked again")
-            #expect(refused.after(.agent(.waits(at: [stop]))) == refused)
-            let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(refused))
-            #expect(back.after(.resumed([created], at: [stop])).kept.isEmpty, "nor after a launch")
+        let saved = try JSONEncoder().encode(Line(key: Self.start).after(.started(taskID: "task_7")))
+        let runs = try (0..<3).map { _ in
+            try JSONDecoder().decode(Line.self, from: saved).after(.resumed([created], at: [])).after(.agent(.said("ok")))
         }
+        #expect(runs.allSatisfy { $0.kept.map(\.data) == [.message(from: .agent, text: "ok", answers: nil)] })
+        let keys = runs.compactMap(\.kept.first?.key)
+        #expect(Set(keys + [Self.start]).count == 4, "each launch from the same save, keys of its own")
+        #expect(keys.allSatisfy { Array($0.uuidString)[14] == "4" && "89AB".contains(Array($0.uuidString)[19]) }, "a version 4 key")
+        let lost = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(Line(key: Self.start).after(.lost)))
+        #expect(lost.step == nil, "lost for good")
     }
 
     /// The server's journal: each key writes once.
@@ -152,7 +115,7 @@ struct NiruxCloudLineTests {
                     server.fromTheMac.append(server.journal.count + 1)
                     server.add(kept.data, key: kept.key)
                 }
-                if outcome >= 2, let entry = server.keys[kept.key] { tell(.wrote(kept.key, seq: entry.seq)) }
+                if outcome >= 2 { tell(.wrote(kept.key)) }
             case .resume?:
                 guard outcome >= 2 else { return }
                 tell(.resumed(server.journal, at: asked))
