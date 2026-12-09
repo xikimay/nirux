@@ -930,44 +930,63 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// The card's moves, in its Organize submenu: up and down the list, to
-    /// Archived and back, to another space.
-    /// Close… on the Finished row: Cancel closes nothing, Close the checked tasks.
+    /// Close… on the Finished row: Cancel closes nothing; Close the tasks checked and still under Finished.
     func testCloseClosesTheCheckedFinishedTasks() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.isSidebarExpanded = true
             shell.sidebar.isExpanded = true
-            shell.addWorkspace(title: "done", cwd: harness.worktree)
-            let done = try XCTUnwrap(shell.activeWorkspace)
+            let old = Date().timeIntervalSince1970 - 2 * 86_400
+            var finished: [WorkspaceState] = []
+            for title in ["done", "kept"] {
+                shell.addWorkspace(title: title, cwd: harness.worktree)
+                let task = try XCTUnwrap(shell.activeWorkspace)
+                task.lastFinish = .merged(pullRequest: 7)
+                finished.append(task)
+            }
+            let (done, kept) = (finished[0], finished[1])
             shell.addWorkspace(title: "next", cwd: harness.repo)
-            done.lastFinish = .merged(pullRequest: 7)
-            done.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
+            for task in finished { task.lastActivityAt = old }
             shell.updateSidebar()
-            XCTAssertEqual(shell.sidebar.finishedIDs, [done.id])
+            XCTAssertEqual(shell.sidebar.finishedIDs, [done.id, kept.id])
             let row = try XCTUnwrap(shell.sidebar.contentDocumentView.subviews.lazy.compactMap { $0 as? SidebarSectionToggleView }
                 .first { $0.accessibilityLabel()?.hasPrefix(SidebarView.finishedTitle) == true })
             let close = try XCTUnwrap(row.accessibilityCustomActions()?.first { $0.name == SidebarView.closeFinishedTitle })
             XCTAssertEqual(close.handler?(), true)
-            XCTAssertEqual(harness.alerts.last, "Close 1 finished task?")
+            XCTAssertEqual(harness.alerts.last, "Close finished tasks?")
             XCTAssertFalse(done.isClosing, "cancelled")
+
+            // The one unchecked stays.
+            var confirmTitles: [String?] = []
+            harness.whileAlertIsUp = { alert in
+                let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(kept.id)") } as? NSButton
+                confirmTitles.append(alert.buttons.last?.title)
+                box?.performClick(nil)
+                confirmTitles.append(alert.buttons.last?.title)
+            }
+            harness.alertResponses = [.alertSecondButtonReturn]
+            XCTAssertEqual(close.handler?(), true)
+            XCTAssertEqual(confirmTitles, ["Close 2 Tasks", "Close 1 Task"])
+            XCTAssertTrue(done.isClosing)
+            XCTAssertFalse(kept.isClosing)
+
             // Its agent took a turn while the preview was up: it stays.
             harness.alertResponses = [.alertSecondButtonReturn]
-            harness.whileAlertIsUp = {
-                done.lastActivityAt = Date().timeIntervalSince1970
+            harness.whileAlertIsUp = { _ in
+                kept.lastActivityAt = Date().timeIntervalSince1970
                 shell.updateSidebar()
             }
             XCTAssertEqual(close.handler?(), true)
-            XCTAssertFalse(done.isClosing, "it moved again")
-            harness.whileAlertIsUp = nil
-            done.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
-            shell.updateSidebar()
-            harness.alertResponses = [.alertSecondButtonReturn]
-            XCTAssertEqual(close.handler?(), true)
-            XCTAssertTrue(done.isClosing)
+            XCTAssertFalse(kept.isClosing, "it moved again")
         }
     }
 
+    private static func view(in root: NSView, identifier: String) -> NSView? {
+        root.identifier?.rawValue == identifier ? root : root.subviews.lazy.compactMap { view(in: $0, identifier: identifier) }.first
+    }
+
+    /// The card's moves, in its Organize submenu: up and down the list, to
+    /// Archived and back, to another space.
     func testOrganizeMenuItems() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

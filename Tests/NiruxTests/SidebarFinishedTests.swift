@@ -124,10 +124,26 @@ final class SidebarFinishedTests: XCTestCase {
     func testClosePreviewChecksOnlyTheTasksHoldingNoWork() throws {
         var held = task("held", index: 0, finish: .merged(pullRequest: 4))
         held.unpushedCommits = 2
-        let entries = FinishedClosePreview.entries([held, task("sent", index: 1, finish: .resultSent(at: 0)), task("open", index: 2)])
+        let entries = FinishedClosePreview.entries(
+            [held, task("sent", index: 1, finish: .resultSent(at: 0)), task("open", index: 2)],
+            agents: ["sent": [WorkspaceClosePolicy.LiveAgent(agent: .claude, status: .idle)]]
+        )
         XCTAssertEqual(entries.map(\.id), ["sent", "held"])
-        XCTAssertEqual(entries.map(\.detail), ["Result sent", "Merged #4 · 2 commits not pushed"])
-        XCTAssertEqual(FinishedClosePreview(entries: entries).checkedIDs, ["sent"])
+        XCTAssertEqual(entries.map(\.detail), ["Result sent · ends Claude (idle)", "Merged #4 · 2 commits not pushed"])
+        var counts: [Int] = []
+        let preview = FinishedClosePreview(entries: entries) { counts.append($0) }
+        XCTAssertEqual(preview.checkedIDs, ["sent"])
+        let heldBox = try XCTUnwrap(preview.view.subviews.lazy.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.held" } as? NSButton)
+        heldBox.performClick(nil)
+        XCTAssertEqual(counts, [2])
+        XCTAssertEqual(preview.checkedIDs, ["sent", "held"])
+
+        // A long list scrolls, its rows inside it.
+        let many = (0..<14).map { FinishedClosePreview.Entry(id: "\($0)", title: "Task \($0)", detail: "Merged #\($0)", holdsWork: false) }
+        let scroll = try XCTUnwrap(FinishedClosePreview(entries: many).view as? NSScrollView)
+        let list = try XCTUnwrap(scroll.documentView)
+        list.layoutSubtreeIfNeeded()
+        XCTAssertTrue(list.subviews.allSatisfy { $0.frame.maxX <= list.bounds.maxX }, "\(list.subviews.map(\.frame.maxX)) in \(list.bounds.maxX)")
 
         let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 800))
         sidebar.isExpanded = true

@@ -271,13 +271,15 @@ extension NiruxShellView {
         return confirmDestructiveClose(alert, confirmTitle: confirmTitle)
     }
 
-    func confirmDestructiveClose(_ alert: NSAlert, confirmTitle: String) -> Bool {
+    /// `prepare`: the confirm button, before the alert shows.
+    func confirmDestructiveClose(_ alert: NSAlert, confirmTitle: String, prepare: (NSButton) -> Void = { _ in }) -> Bool {
         let cancel = alert.addButton(withTitle: "Cancel")
         cancel.keyEquivalent = "\r"
         let confirm = alert.addButton(withTitle: confirmTitle)
         confirm.hasDestructiveAction = true
         confirm.keyEquivalent = "d"
         confirm.keyEquivalentModifierMask = .command
+        prepare(confirm)
         // A button holds one key equivalent and Cancel's is Return — route
         // Escape to it while the alert is up.
         let alertWindow = alert.window
