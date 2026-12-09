@@ -321,7 +321,7 @@ extension NiruxShellView {
         if let pty = column?.pty, let foreground = pty.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent == .claude {
             return snapshot.sharesTerminalInput(foreground.instance) ? .away : .foreground(pty, foreground)
         }
-        if let last = column?.lastForegroundAgent, last.interactiveAgent == .claude, snapshot.contains(last.instance) { return .away }
+        if column?.survivingForegroundAgent(in: snapshot) == .claude { return .away }
         return .stopped
     }
 

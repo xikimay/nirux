@@ -8,7 +8,9 @@ extension NiruxShellView {
             else { return nil }
             return terminals.first { $0.agentUUID == mission.childAgentUUID }
         }
-        let agents = terminals.filter { $0.runningOrDeferredAgent(snapshot: snapshot)?.isLaunchable == true }
+        let agents = terminals.filter {
+            ($0.runningOrDeferredAgent(snapshot: snapshot) ?? $0.survivingForegroundAgent(in: snapshot))?.isLaunchable == true
+        }
         if agents.count == 1 { return agents.first }
         return terminals.count == 1 ? terminals.first : nil
     }

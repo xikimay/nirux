@@ -258,6 +258,24 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testSuspendedWorkerKeepsItsQuestionBesideAnotherShellWithoutAMission() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            task.beginTask(at: task.cwd, mission: nil)
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
+            let shellPID = try XCTUnwrap(column.pty?.shellPID)
+            task.addColumn()
+            harness.waitUntil("the second shell running") { task.columns.last?.pty?.shellPID != nil }
+            let away = ProcessSnapshot(entries: terminal(shellPID, claude: claude, front: shellPID))
+            harness.shell.syncCloudJournals(snapshot: away)
+            XCTAssertTrue(harness.shell.taskWorker(task, snapshot: away) === column)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            cloud.answer("Renew it", to: wait)
+            sync(harness, until: "the returning worker receives the answer") { worker.input.contains("Renew it") }
+        }
+    }
+
     func testOnlyAPeerReadingTheTerminalHoldsAnAnswer() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
