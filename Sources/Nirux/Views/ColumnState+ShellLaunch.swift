@@ -8,8 +8,9 @@ struct ShellLaunch {
     let command: String
     let agent: CodingAgent
     let shellGeneration: Int
-    /// The shell went on to its own prompt without the agent: it didn't
-    /// start, or ended at once. The row says so, with Start again.
+    let startedAt = ProcessInfo.processInfo.systemUptime
+    /// The shell went on to its own prompt, or its terminal ended, without
+    /// the agent. The row says so, with Start again, until an agent runs there.
     var didNotStart = false
 }
 
@@ -25,8 +26,11 @@ extension ColumnState {
         if let shellLaunch { followShellLaunch(shellLaunch) }
     }
 
+    /// Four times a second, then once a second past its first seconds: a
+    /// startup can wait long on the user.
     private func followShellLaunch(_ launch: ShellLaunch) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkShellLaunch(launch.id) }
+        let delay = ProcessInfo.processInfo.systemUptime - launch.startedAt < 5 ? 0.25 : 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.checkShellLaunch(launch.id) }
     }
 
     private func checkShellLaunch(_ id: UUID) {
@@ -35,20 +39,22 @@ extension ColumnState {
             shellLaunch = nil
             return Self.launchLog.notice("launch ended with its terminal")
         }
-        guard !isRestartingShell, let shellPID = pty.shellPID else { return followShellLaunch(launch) }
-        guard !pty.hasExited else {
-            shellLaunch = nil
-            return Self.launchLog.notice("launch ended with its terminal")
+        guard !isRestartingShell else { return followShellLaunch(launch) }
+        if pty.hasExited {
+            if !launch.didNotStart { Self.launchLog.notice("launch didn't start: its terminal ended") }
+            shellLaunch?.didNotStart = true
+            return followShellLaunch(launch)
         }
+        guard let shellPID = pty.shellPID else { return followShellLaunch(launch) }
         if pty.runningAgent(snapshot: ProcessSnapshot()) != nil {
             shellLaunch = nil
             return Self.launchLog.notice("launch ran")
         }
         // `<command>; exec $SHELL -i -l`: past the command, the shell runs without -c.
         let arguments = ProcessSnapshot.arguments(of: shellPID, maxArgs: 8)
-        guard arguments.isEmpty || arguments.contains("-c") else {
+        if !launch.didNotStart, !arguments.isEmpty, !arguments.contains("-c") {
             shellLaunch?.didNotStart = true
-            return Self.launchLog.notice("launch didn't start: its shell is at its own prompt")
+            Self.launchLog.notice("launch didn't start: its shell is at its own prompt")
         }
         followShellLaunch(launch)
     }

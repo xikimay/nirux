@@ -25,8 +25,8 @@ final class LeadToolsFlowTests: XCTestCase {
     }
 
     /// Tasks the Lead starts at once, behind what the user does, in shells
-    /// slow to start: each agent gets its whole launch line, typed into its
-    /// first shell.
+    /// slow to start: each agent gets its whole launch, as its first shell's
+    /// command.
     func testTasksStartedAtOnceBehindSlowShellsEachGetTheirWholeLaunch() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -87,7 +87,15 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(list.text.contains("didn't start"), list.text)
             try "#!/bin/zsh\nexec -a claude /bin/cat > /dev/null\n".write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
-            shell.startLaunchAgain(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), columnIndex: 0)
+            let pty = try XCTUnwrap(column.pty)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            pty.sendRaw("sleep 30 &\n")
+            harness.waitUntil("a job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+            shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
+            XCTAssertEqual(column.shellGeneration, 0, "the user's job isn't ended")
+            pty.sendRaw("kill %1\n")
+            harness.waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+            shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
             harness.waitUntil("the agent runs") { column.shellLaunch == nil }
             XCTAssertEqual(column.shellGeneration, 1)
         }

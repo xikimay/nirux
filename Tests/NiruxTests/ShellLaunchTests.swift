@@ -71,6 +71,26 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 1)
     }
 
+    /// The row stops saying the agent didn't start once one runs there,
+    /// started by the user's hand.
+    func testALaunchThatDidNotStartClearsWhenAnAgentRuns() throws {
+        let column = try column()
+        column.launch("false && { \(agent); }", agent: .claude)
+        waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        column.pty?.sendRaw("\(agent)\n")
+        waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
+    /// A startup that ends the shell says the agent didn't start.
+    func testAStartupThatEndsTheShellSaysTheAgentDidNotStart() throws {
+        let column = try column(zsh: "exit", bash: "exit")
+        column.launch(agent, agent: .claude)
+        waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(column.pty?.hasExited, true)
+        XCTAssertEqual(file("ran"), "")
+    }
+
     /// When the agent exits, an interactive shell takes the terminal.
     func testAShellTakesTheTerminalWhenTheAgentExits() throws {
         let column = try column()

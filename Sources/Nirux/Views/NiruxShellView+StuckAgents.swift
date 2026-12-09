@@ -147,12 +147,24 @@ extension NiruxShellView {
     }
 
     /// Start again clicked under an agent that didn't start: its launch runs
-    /// once more as its shell's command, if that is still what the row showed.
+    /// once more as its shell's command, if that is still what the row showed
+    /// and nothing the shell started would end with it.
     func startLaunchAgain(workspaceIndex: Int, columnIndex: Int) {
-        defer { updateSidebar() }
-        guard let (column, _) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
+        let snapshot = ProcessSnapshot()
+        defer { updateSidebar(snapshot: snapshot) }
+        guard let (column, pty) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
               let launch = column.shellLaunch, launch.didNotStart else { return }
+        guard pty.hasExited || Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
         sideEffects.launchAgent(column, launch.command, launch.agent)
+    }
+
+    static let somethingElseRuns = "Something else runs in that terminal now"
+
+    /// The terminal's shell at its own prompt, with no program or job of its
+    /// own: starting it again ends nothing the user started.
+    static func shellIsAlone(_ pty: PtySession, snapshot: ProcessSnapshot) -> Bool {
+        guard let shellPID = pty.shellPID else { return false }
+        return snapshot.tree(of: shellPID).allSatisfy { $0.process.pid == shellPID }
     }
 
     static let hooksStillComing = "Its agent's hooks are still coming in: click again in a moment."
@@ -305,8 +317,8 @@ extension NiruxShellView {
 
     /// Resume Session on an agent that died mid-turn: its conversation
     /// reopens with the flags it ran with, as the command of its shell
-    /// started again — only from the shell's own prompt, nothing else in
-    /// front of it, and the user has not typed there since (typing
+    /// started again — only from the shell's own prompt, with no program or
+    /// job of its own, and the user has not typed there since (typing
     /// dismisses the notice).
     func resumeExitedAgent(in workspace: WorkspaceState, column: ColumnState) {
         let snapshot = ProcessSnapshot()
@@ -315,9 +327,7 @@ extension NiruxShellView {
         guard let exit = pty.agentMidTurnExit, exit.agent == .claude else {
             return showToast("There’s no Claude session to resume there")
         }
-        guard let shellPID = pty.shellPID, pty.foregroundInstance(snapshot: snapshot)?.pid == shellPID else {
-            return showToast("Something else runs in that terminal now")
-        }
+        guard Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
         let command = resumeLaunchCommand(
             .claude(resume: exit.sessionID.map { .session($0) } ?? .picker, mode: ClaudeLaunchMode.detect(arguments: exit.arguments) ?? .default,
                    model: AgentModels.launchModel(arguments: exit.arguments)),
