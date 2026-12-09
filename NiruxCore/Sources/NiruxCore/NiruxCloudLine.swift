@@ -33,6 +33,10 @@ extension NiruxCloud {
             /// 400): the line goes on without it and reads the journal again,
             /// which says what the server holds.
             case refused(UUID)
+            /// The server holds another entry under the kept entry `key`
+            /// (`keyTaken`): an older save named it again. The entry takes
+            /// the next key.
+            case taken(UUID)
             /// The task is no longer this Mac's (409), or no longer on the
             /// server (the API's own 404).
             case lost
@@ -81,6 +85,10 @@ extension NiruxCloud {
                 guard kept.first?.key == refused else { return self }
                 next.kept.removeFirst()
                 next.runner = nil
+            case .taken(let taken):
+                guard let first = kept.first, first.key == taken else { return self }
+                next.kept[0] = Kept(key: Self.key(key, keptCount), data: first.data)
+                next.keptCount += 1
             case .lost:
                 next.isLost = true
                 next.kept = []

@@ -62,6 +62,24 @@ struct NiruxCloudLineTests {
         #expect(lost.step == nil, "lost for good")
     }
 
+    @Test func aKeyTheServerGaveAnotherEntryIsLeftBehind() throws {
+        let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
+        let saved = Line(key: Self.start).after(.started(taskID: "task_7"))
+        var later = saved.after(.agent(.said("one")))
+        later = later.after(.refused(later.kept[0].key)).after(.resumed([created], at: [])).after(.agent(.said("two")))
+        later = later.after(.refused(later.kept[0].key)).after(.resumed([created], at: [])).after(.agent(.said("three")))
+        let three = try #require(later.kept.first)
+        let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(saved))
+            .after(.resumed([created, .init(seq: 2, data: three.data)], at: [])).after(.agent(.said("four")))
+        let four = try #require(back.kept.first)
+        #expect(four.key == three.key, "two refused entries took keys and no number")
+        let moved = back.after(.taken(four.key))
+        #expect(moved.kept.map(\.data) == [four.data] && moved.kept[0].key != four.key)
+        #expect(moved.step == .write(moved.kept[0]))
+        #expect(Set(moved.after(.agent(.said("five"))).kept.map(\.key)).count == 2, "the next entry takes a key of its own")
+        #expect(moved.after(.taken(four.key)) == moved, "only the entry being written")
+    }
+
     /// The server's journal: each key writes once.
     private struct Server {
         var journal: [NiruxCloud.Entry] = []
