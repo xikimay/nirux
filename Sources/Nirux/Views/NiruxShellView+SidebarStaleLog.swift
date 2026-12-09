@@ -193,7 +193,7 @@ extension NiruxShellView {
         let now = sidebar.clock()
         let state = sidebarStaleLog
         // What a refresh would list (see `updateSidebar`), and where.
-        let stored = visibleWorkspaceIndices.map { (id: workspaces[$0].id, archived: workspaces[$0].isInactive) }
+        let stored = workspaceStore.visibleWorkspaceIndices.map { (id: workspaces[$0].id, archived: workspaces[$0].isInactive) }
         let held = sidebar.lastInfos.map { (id: $0.id, archived: $0.isInactive) }
         return SidebarStaleLog.Facts(
             trigger: trigger, pointerIdle: pointerIdle,

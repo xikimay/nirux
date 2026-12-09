@@ -11,7 +11,8 @@ extension NiruxShellView {
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
         let now = date.timeIntervalSince1970
-        let visibleIndices = visibleWorkspaceIndices
+        // The store's order: the sidebar lists Finished apart itself, and drags count in this order.
+        let visibleIndices = workspaceStore.visibleWorkspaceIndices
         let parents = workspaceStore.activeParents(in: activeProfileID)
         let (foregroundProcesses, invalidatedSessionBinding) = followForegroundProcesses(snapshot: snapshot, now: now)
         let approvalHolds = releaseApprovalsNotHeld()
@@ -28,6 +29,8 @@ extension NiruxShellView {
         requestsState.seenHandedOff.formIntersection(requestsState.handedOff.values.map(\.question.questionID))
         let appIsActive = sideEffects.appIsActive()
         var readALast = false
+        let missions = Dictionary(grouping: MissionStore.shared.missions, by: \.childWorkspaceID)
+        let leads = Dictionary(workspaces.filter(\.isLead).map { ($0.id, $0.profileID) }) { first, _ in first }
         let built = visibleIndices.map { index in
             let workspace = workspaces[index]
             let isActive = index == activeWSIndex
@@ -71,6 +74,11 @@ extension NiruxShellView {
             var info = sidebarWorkspaceInfo(
                 at: index, columns: colInfos, isActive: isActive, parentTitle: parents[index].map { workspaces[$0].title }, snapshot: snapshot
             )
+            info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
+            if info.finish != nil {
+                info.unpushedCommits = Self.countsCommits(workspace) ? workspace.unpushed.count : 0
+                info.hasUncommittedChanges = workspace.gitContext?.identity.isDirty == true
+            }
             if workspace.isLead {
                 let foreground = leadTerminal.flatMap { foregroundProcesses[ObjectIdentifier($0)] }
                 info.leadLaunchIssue = leadLaunchIssue(in: workspace, foreground: foreground, snapshot: snapshot)
@@ -218,6 +226,69 @@ extension NiruxShellView {
             waitingMessages: waitingMessages,
             id: col.id
         )
+    }
+
+    /// How a task's work ended, for the sidebar's Finished: the digest's closable task (`DailyPass.finish`), quiet
+    /// for a day (a turn, a commit not pushed, a check run, the merge), holding no tell and asking the Lead nothing.
+    /// Until its pull request and its commits are read (a launch, a new head), the last verdict holds
+    /// (`WorkspaceState.lastFinish`). `leads`: each Lead's space, by its id.
+    func finish(of workspace: WorkspaceState, missions: [Mission], leads: [String: String], now: TimeInterval) -> DailyPass.Finish? {
+        guard !workspace.isLead, !workspace.isResident, !workspace.isInactive, !workspace.isClosing else { return nil }
+        let resultAt = DailyPass.resultAt(missions)
+        // Read for a task quiet for a day since its last turn whose result was sent.
+        let isQuietSinceItsTurn = workspace.lastActivityAt.map { now - $0 >= DailyPass.unattendedAfter } ?? true
+        let commits = Self.countsCommits(workspace) && resultAt != nil && isQuietSinceItsTurn
+            ? workspace.gitContext?.identity.head.map { UnpushedCommits.Read(head: $0, pullRequestReadAt: workspace.pullRequestReadAt) }
+            : nil
+        if let commits, workspace.unpushed.asked != commits { readUnpushedCommits(of: workspace, at: commits) }
+        let isRead = (workspace.isFolderTask || workspace.pullRequestReadAt != nil) && (commits == nil || workspace.unpushed.landed == commits)
+        let task = DailyPass.TaskActivity(
+            id: workspace.id, title: workspace.title, isFolderTask: workspace.isFolderTask, pullRequest: workspace.prInfo,
+            pullRequestReadAt: workspace.pullRequestReadAt, lastTurnAt: workspace.lastActivityAt,
+            lastCommitAt: commits == nil ? nil : workspace.unpushed.newest, resultAt: resultAt, keptInTasksAt: workspace.keptInTasksAt,
+            mergedAt: workspace.pullRequestReadAt == nil ? workspace.lastMergedAt : nil
+        )
+        let outcome = isRead ? DailyPass.finish(of: task, now: now) : workspace.lastFinish
+        let finish = outcome != nil && isQuiet(workspace, task, missions: missions, leads: leads, now: now) ? outcome : nil
+        if isRead, workspace.lastFinish != finish { workspace.lastFinish = finish }
+        return finish
+    }
+
+    /// Commits not pushed count for a task with no pull request, or not read yet whose last verdict was its result:
+    /// a merged or closed one's are on GitHub.
+    static func countsCommits(_ workspace: WorkspaceState) -> Bool {
+        guard workspace.pullRequestReadAt == nil else { return workspace.prInfo == nil }
+        if case .resultSent? = workspace.lastFinish { return true }
+        return false
+    }
+
+    private func isQuiet(
+        _ workspace: WorkspaceState, _ task: DailyPass.TaskActivity, missions: [Mission], leads: [String: String], now: TimeInterval
+    ) -> Bool {
+        // The daily pass's tasks: its space's Lead's two-way Missions', or a task's folder (`isTask`, read last).
+        let isLeads = missions.contains { mission in leads[mission.parentWorkspaceID] == workspace.profileID && mission.oneWay != true }
+        let asksTheLead = missions.contains {
+            MissionStore.shared.waitingQuestion(childWorkspaceID: workspace.id, childAgentUUID: $0.childAgentUUID) != nil
+        }
+        // No activity read yet is no quiet task.
+        guard let last = task.lastActivity else { return false }
+        return now - last.time >= DailyPass.unattendedAfter && workspace.mergeWaits.isEmpty && !asksTheLead
+            && (isLeads || Self.isTask(workspace))
+    }
+
+    /// Reads, off the main thread, what `workspace`'s branch holds that no remote has; the last count stays until then.
+    private func readUnpushedCommits(of workspace: WorkspaceState, at read: UnpushedCommits.Read) {
+        workspace.unpushed.asked = read
+        let folder = workspace.cwd
+        DispatchQueue.global(qos: .utility).async {
+            let commits = GitDetect.unpushedCommits(at: folder)
+            DispatchQueue.main.async { @MainActor [weak self, weak workspace] in
+                guard let workspace, workspace.unpushed.asked == read else { return }
+                // One that fails says nothing.
+                workspace.unpushed = UnpushedCommits(count: commits?.count ?? 0, newest: commits?.newest, landed: read, asked: read)
+                self?.scheduleMetadataRefresh()
+            }
+        }
     }
 
     /// A task's row, from its columns' facts.

@@ -105,7 +105,7 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .featureFold, .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:
             setHoverTarget(cardIndex(at: point).map { .workspaceCard($0) })

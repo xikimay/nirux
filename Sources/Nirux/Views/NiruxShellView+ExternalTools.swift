@@ -1072,8 +1072,8 @@ extension NiruxShellView {
         var edges: Set<EditorColumn.TextEdge> = []
         if adjacentColumnIndex(.left) != nil { edges.insert(.left) }
         if adjacentColumnIndex(.right) != nil { edges.insert(.right) }
-        if workspaceStore.adjacentWorkspaceIndex(delta: -1) != nil { edges.insert(.up) }
-        if workspaceStore.adjacentWorkspaceIndex(delta: 1) != nil { edges.insert(.down) }
+        if workspaceStore.adjacentWorkspaceIndex(delta: -1, drawn: drawnOrder) != nil { edges.insert(.up) }
+        if workspaceStore.adjacentWorkspaceIndex(delta: 1, drawn: drawnOrder) != nil { edges.insert(.down) }
         return edges
     }
 
