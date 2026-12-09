@@ -1126,7 +1126,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             kept.task.wake = AgentWake(at: now - 1_800, reason: "renewal")
             shell.checkAgentWakes(now: now)
-            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Nirux was closed, the Mac asleep or your wakes held then") }
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Your wake waited: it is ") }
             XCTAssertNil(kept.task.wake)
             shell.checkAgentWakes(now: now + 60)
             XCTAssertEqual(kept.claude.input.components(separatedBy: "[Nirux]").count, 2, "once")

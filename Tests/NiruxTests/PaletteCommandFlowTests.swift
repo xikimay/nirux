@@ -290,7 +290,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             }
             XCTAssertEqual(shown.tiffRepresentation, GlassFigure.agent(offered).image(side: 16).tiffRepresentation)
             harness.runPaletteCommand(NiruxShellView.promoteToAgentTitle)
-            XCTAssertEqual(harness.alerts, ["Keep “Notes” as an agent?"])
+            let card = try XCTUnwrap(harness.shell.promoteCard)
+            XCTAssertEqual(card.titleLabel.stringValue, "Keep “Notes” as an agent?")
+            XCTAssertEqual(card.face.figure, .agent(offered), "the one ⌘P showed")
+            try XCTUnwrap(card.promoteButton).performClick(nil)
             XCTAssertTrue(notes.isResident)
             XCTAssertEqual(notes.character, offered)
             let character = GlassFigure.agent(offered)
@@ -300,7 +303,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertFalse(notes.isResident)
             XCTAssertNil(notes.character)
             harness.waitUntil("no character left") { harness.shell.sidebar.shownCharacters.isEmpty }
-            XCTAssertEqual(harness.alerts.count, 1, "asks nothing")
+            XCTAssertEqual(harness.alerts, [], "asks nothing")
         }
     }
 

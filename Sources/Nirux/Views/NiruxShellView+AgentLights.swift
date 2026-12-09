@@ -100,6 +100,7 @@ extension NiruxShellView {
             stillUnderGlass()
             stillSpaceCrossing()
             stillSpacePlan()
+            stillPromotionFlight()
         }
         for workspace in workspaces {
             let isOnScreen = workspace === activeWorkspace

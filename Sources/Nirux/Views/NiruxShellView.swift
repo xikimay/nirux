@@ -310,6 +310,7 @@ final class NiruxShellView: NSView {
     /// The sheet that adds a rule to a space's brief (LearnedRuleSheet).
     var learnedRuleSheet: LearnedRuleSheet?
     var keepAnEyeSheet: KeepAnEyeSheet?
+    var promoteCard: PromoteCard?
     /// ⌘P's workspace rows and Next Waiting Task (⌘J).
     let quickSwitch = QuickSwitchState()
 

@@ -34,22 +34,6 @@ extension NiruxShellView {
         return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
     }
 
-    /// Promote to Agent, once the user confirms.
-    func requestResidentPromotion(of task: WorkspaceState) {
-        guard residentOffer(task) == .promote else { return }
-        let space = profiles.first { $0.id == task.profileID }?.name ?? task.profileID
-        let alert = NSAlert()
-        alert.messageText = "Keep “\(task.title)” as an agent?"
-        alert.informativeText = "Its row stays at the top of “\(space)”, apart from the tasks. It is never archived; only you close it or move it to another space. "
-            + "Same folder, same conversation, same terminal. Demote to Task undoes it."
-        alert.addButton(withTitle: "Promote to Agent")
-        alert.addButton(withTitle: "Cancel")
-        guard runModal(alert) == .alertFirstButtonReturn else { return }
-        // Read again: the task may have closed or moved under the modal.
-        guard residentOffer(task) == .promote else { return showToast("“\(task.title)” changed meanwhile. Nothing was promoted.") }
-        setResident(task, true)
-    }
-
     func demoteResident(_ task: WorkspaceState) {
         guard residentOffer(task) == .demote else { return }
         let (wake, watch, last, character, name) = (task.wake, task.watch, task.last, task.character, Self.bannerName(of: task))
@@ -72,11 +56,9 @@ extension NiruxShellView {
         _ task: WorkspaceState, wake: AgentWake?, watch: AgentWake?, last: AgentLast?, character: AgentCharacter?, place: Int?
     ) -> Bool {
         guard residentOffer(task) == .promote, let index = workspaces.firstIndex(where: { $0 === task }),
-              workspaceStore.setResident(at: index, true) else { return false }
+              workspaceStore.setResident(at: index, true, as: character) else { return false }
         if let place, let kept = workspaces.firstIndex(where: { $0 === task }) { workspaceStore.moveWorkspace(at: kept, toPosition: place) }
         (task.wake, task.watch, task.last) = (wake, watch, last)
-        let taken = workspaces.filter { $0 !== task && $0.profileID == task.profileID }.compactMap(\.character)
-        if let character, !taken.contains(character) { task.character = character }
         saveState()
         updateSidebar()
         return true
@@ -95,8 +77,8 @@ extension NiruxShellView {
         showProjectMemory(of: agent)
     }
 
-    private func setResident(_ task: WorkspaceState, _ isResident: Bool) {
-        guard let index = workspaces.firstIndex(where: { $0 === task }), workspaceStore.setResident(at: index, isResident) else { return }
+    func setResident(_ task: WorkspaceState, _ isResident: Bool, as picked: AgentCharacter? = nil) {
+        guard let index = workspaces.firstIndex(where: { $0 === task }), workspaceStore.setResident(at: index, isResident, as: picked) else { return }
         saveState()
         updateSidebar()
     }

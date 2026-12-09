@@ -23,15 +23,34 @@ public struct AgentCharacter: Codable, Hashable, Sendable {
     /// space's others) leaves apart: never one of theirs while one is left,
     /// a shape of its own while one is left, then a light of its own.
     public static func drawn(from name: String, apartFrom taken: [AgentCharacter]) -> AgentCharacter {
-        // FNV-1a: the same on every launch, as a name's character must be.
+        draws(from: name).min { $0.crowd(taken) < $1.crowd(taken) } ?? AgentCharacter(shape: .round, light: .coral)
+    }
+
+    /// Another Face: the next of the name's draws after `shown` that
+    /// `taken` leaves apart as `drawn` does, with neither its shape nor its
+    /// light while one is left.
+    public static func another(than shown: AgentCharacter, from name: String, apartFrom taken: [AgentCharacter]) -> AgentCharacter {
+        let all = draws(from: name)
+        let next = all.firstIndex(of: shown).map { all.startingAt(UInt64($0 + 1)) } ?? all
+        func key(_ character: AgentCharacter) -> (Int, Int, Int, Int, Int) {
+            let (isTaken, shapes, lights) = character.crowd(taken)
+            return (isTaken, shapes, lights, character.shape == shown.shape ? 1 : 0, character.light == shown.light ? 1 : 0)
+        }
+        return next.filter { $0 != shown }.min { key($0) < key($1) } ?? shown
+    }
+
+    /// Every character, from the name's own on: the same on every launch,
+    /// as a name's character must be (FNV-1a).
+    private static func draws(from name: String) -> [AgentCharacter] {
         let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
         let shapes = Shape.allCases.startingAt(hash % UInt64(Shape.allCases.count))
         let lights = Light.allCases.startingAt(hash / UInt64(Shape.allCases.count) % UInt64(Light.allCases.count))
-        let all = shapes.flatMap { shape in lights.map { AgentCharacter(shape: shape, light: $0) } }
-        func crowd(_ character: AgentCharacter) -> (Int, Int, Int) {
-            (taken.contains(character) ? 1 : 0, taken.count { $0.shape == character.shape }, taken.count { $0.light == character.light })
-        }
-        return all.min { crowd($0) < crowd($1) } ?? AgentCharacter(shape: .round, light: .coral)
+        return shapes.flatMap { shape in lights.map { AgentCharacter(shape: shape, light: $0) } }
+    }
+
+    /// How much it looks like `taken`: one of them, then their shapes, then their lights.
+    private func crowd(_ taken: [AgentCharacter]) -> (Int, Int, Int) {
+        (taken.contains(self) ? 1 : 0, taken.count { $0.shape == shape }, taken.count { $0.light == light })
     }
 }
 
