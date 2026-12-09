@@ -230,8 +230,7 @@ struct AgentWakeTests {
         #expect(wake.prompt(now: wake.at + 30, timeZone: paris)
             == "[Nirux] Dec 12 at 09:00. You asked to wake for: prescription renewal." + tail)
         #expect(wake.prompt(now: wake.at + 86_400, timeZone: paris)
-            == "[Nirux] You asked to wake on Dec 12 at 09:00 for: prescription renewal. Nirux was closed, the Mac asleep or your wakes held then: "
-                + "it is Dec 13 at 09:00 now." + tail)
+            == "[Nirux] You asked to wake on Dec 12 at 09:00 for: prescription renewal. Your wake waited: it is Dec 13 at 09:00 now." + tail)
         wake.byUser = true
         #expect(wake.prompt(now: now, timeZone: paris)
             == "[Nirux] The user wakes you now. You had asked to wake on Dec 12 at 09:00 for: prescription renewal." + tail)

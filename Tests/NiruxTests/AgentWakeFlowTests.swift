@@ -1126,7 +1126,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             kept.task.wake = AgentWake(at: now - 1_800, reason: "renewal")
             shell.checkAgentWakes(now: now)
-            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Nirux was closed, the Mac asleep or your wakes held then") }
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("Your wake waited: it is ") }
             XCTAssertNil(kept.task.wake)
             shell.checkAgentWakes(now: now + 60)
             XCTAssertEqual(kept.claude.input.components(separatedBy: "[Nirux]").count, 2, "once")
@@ -1292,6 +1292,20 @@ final class AgentWakeFlowTests: XCTestCase {
     }
 
     // MARK: Keep an Eye On…
+
+    /// Promote to Agent…'s card says it wakes when something is due only
+    /// where Claude Code runs: Nirux wakes no other agent.
+    func testThePromoteCardPromisesWakesWhereClaudeRuns() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            shell.demoteResident(kept.task)
+            shell.requestResidentPromotion(of: kept.task)
+            let card = try XCTUnwrap(shell.promoteCard)
+            XCTAssertTrue(card.noteLabel.stringValue.contains(" It wakes when something is due. "), card.noteLabel.stringValue)
+            card.cancel()
+        }
+    }
 
     /// Keep an Eye On… on its row: what and how often, in a sheet; its row
     /// then says it, asleep until the look. At its time the look is typed

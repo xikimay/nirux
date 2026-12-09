@@ -310,6 +310,7 @@ final class NiruxShellView: NSView {
     /// The sheet that adds a rule to a space's brief (LearnedRuleSheet).
     var learnedRuleSheet: LearnedRuleSheet?
     var keepAnEyeSheet: KeepAnEyeSheet?
+    var promoteCard: PromoteCard?
     /// ⌘P's workspace rows and Next Waiting Task (⌘J).
     let quickSwitch = QuickSwitchState()
 
@@ -471,6 +472,7 @@ final class NiruxShellView: NSView {
         addSubview(sidebar)
         wireSidebarResizeHandle()
         sidebar.onRailShownChange = { [weak self] in self?.railMayHaveChanged(animated: true) }
+        sidebar.onLandingsDropped = { [weak self] in self?.stillPromotionFlight() }
         addSubview(columnIndicator)
         addSubview(edgeGlowLeft)
         addSubview(edgeGlowRight)

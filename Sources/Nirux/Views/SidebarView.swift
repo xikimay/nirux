@@ -201,6 +201,9 @@ final class SidebarView: NSView {
     var onPlanFieldEnded: (() -> Void)?
     /// A to-do or a step of the user's, checked or unchecked by them.
     var onCheckPlanLine: ((String) -> Void)?
+    /// A face flying to its row has no row to land on any more: another
+    /// space, or the rail (`characterLands`).
+    var onLandingsDropped: (() -> Void)?
     /// One field, kept across renders, so the keyboard stays in it.
     lazy var planField: NSTextField = makePlanField()
     /// Each feature row's "+", lit while its row is hovered.

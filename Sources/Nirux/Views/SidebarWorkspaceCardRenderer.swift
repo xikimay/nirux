@@ -41,9 +41,9 @@ final class SidebarWorkspaceCardRenderer {
     /// merged, while the row still shows it (see SidebarView+Merge).
     private let readyAt: CFTimeInterval?
     private let mergedAt: CFTimeInterval?
-    /// When the task was kept as an agent, while its character still
-    /// arrives (see SidebarView+Residents).
-    private let promotedAt: CFTimeInterval?
+    /// How its character comes in, kept as an agent a moment ago (see
+    /// SidebarView+Residents).
+    private let arrival: SidebarView.CharacterArrival?
     /// What its character showed a moment ago, while the change still
     /// plays (see SidebarView+Characters).
     private let characterChange: SidebarView.CharacterChange?
@@ -73,7 +73,7 @@ final class SidebarWorkspaceCardRenderer {
     init(
         workspace: WorkspaceInfo, sidebarWidth: CGFloat, yOffset: CGFloat, animates: Bool = true,
         turnEndedAt: CFTimeInterval? = nil, readyAt: CFTimeInterval? = nil, mergedAt: CFTimeInterval? = nil,
-        promotedAt: CFTimeInterval? = nil, agentMoment: SidebarView.AgentMoment? = nil,
+        arrival: SidebarView.CharacterArrival? = nil, agentMoment: SidebarView.AgentMoment? = nil,
         characterChange: SidebarView.CharacterChange? = nil, glassPlace: GlassPlace? = nil, now: CFTimeInterval = CACurrentMediaTime(),
         date: Date = Date(), onCheckStep: ((String) -> Void)? = nil
     ) {
@@ -85,7 +85,7 @@ final class SidebarWorkspaceCardRenderer {
         self.turnEndedAt = turnEndedAt
         self.readyAt = readyAt
         self.mergedAt = mergedAt
-        self.promotedAt = promotedAt
+        self.arrival = arrival
         self.agentMoment = agentMoment
         self.characterChange = characterChange
         // A line laid out as the pane's is drawn as one, wherever it is built.
@@ -416,7 +416,11 @@ final class SidebarWorkspaceCardRenderer {
         let view = AgentCharacterView(figure, state: layout.characterState, side: side, showsZ: true, moves: animates)
         view.frame.origin = NSPoint(x: Metrics.glassCharacterCenterX - side / 2, y: centerY - side / 2)
         if let characterChange { view.play(from: characterChange.from, since: characterChange.at) }
-        if let promotedAt { view.arrive(since: promotedAt) }
+        switch arrival {
+        case .grows(let since)?: view.arrive(since: since)
+        case .lands(let at)?: view.land(at: at)
+        case nil: break
+        }
         append(view)
         character = view
     }

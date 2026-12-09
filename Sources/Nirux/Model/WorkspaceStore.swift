@@ -266,11 +266,12 @@ final class WorkspaceStore {
         return true
     }
 
-    /// Keeps a task as an agent, under the Lead, or lists it among the
-    /// tasks again (Promote to Agent…, Demote to Task). Never the Lead, nor
-    /// an archived task. False when nothing changes.
+    /// Keeps a task as an agent, under the Lead, with `picked` for its face
+    /// while no agent of its space has it, or lists it among the tasks
+    /// again (Promote to Agent…, Demote to Task). Never the Lead, nor an
+    /// archived task. False when nothing changes.
     @discardableResult
-    func setResident(at index: Int, _ isResident: Bool) -> Bool {
+    func setResident(at index: Int, _ isResident: Bool, as picked: AgentCharacter? = nil) -> Bool {
         guard workspaces.indices.contains(index), !workspaces[index].isLead, !workspaces[index].isInactive,
               workspaces[index].isResident != isResident else { return false }
         workspaces[index].isResident = isResident
@@ -282,7 +283,8 @@ final class WorkspaceStore {
                 $0.letDeferredAgentRest()
             }
         }
-        workspaces[index].character = isResident ? drawnCharacter(of: workspaces[index]) : nil
+        let free = picked.flatMap { charactersTaken(beside: workspaces[index]).contains($0) ? nil : $0 }
+        workspaces[index].character = isResident ? free ?? drawnCharacter(of: workspaces[index]) : nil
         keepTreeOrder(in: workspaces[index].profileID)
         return true
     }
@@ -305,10 +307,12 @@ final class WorkspaceStore {
 
     /// The character `resident` draws from its name, apart from its space's agents'.
     func drawnCharacter(of resident: WorkspaceState) -> AgentCharacter {
-        AgentCharacter.drawn(
-            from: resident.title,
-            apartFrom: workspaces.filter { $0.profileID == resident.profileID && $0 !== resident }.compactMap(\.character)
-        )
+        AgentCharacter.drawn(from: resident.title, apartFrom: charactersTaken(beside: resident))
+    }
+
+    /// The faces of the other agents of its space.
+    func charactersTaken(beside resident: WorkspaceState) -> [AgentCharacter] {
+        workspaces.filter { $0.profileID == resident.profileID && $0 !== resident }.compactMap(\.character)
     }
 
     /// A new space, in the color asked for or one no space uses. Its

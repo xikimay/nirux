@@ -441,21 +441,23 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let before = listed()
             XCTAssertEqual(before, [lead.workspace.title, "Work", "Notes", "Child"])
 
-            harness.alertResponses = [.alertSecondButtonReturn]
-            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
-            XCTAssertEqual(harness.alerts.last, "Keep “Notes” as an agent?")
-            XCTAssertFalse(notes.isResident, "cancelled")
-            let modal = shell.sideEffects.runModal
-            shell.sideEffects.runModal = { alert in
-                notes.isInactive = true
-                return modal(alert)
+            @MainActor func card() throws -> PromoteCard {
+                harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+                let card = try XCTUnwrap(shell.promoteCard)
+                XCTAssertTrue(card.isOpen)
+                XCTAssertEqual(card.titleLabel.stringValue, "Keep “Notes” as an agent?")
+                return card
             }
-            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
-            shell.sideEffects.runModal = modal
-            XCTAssertFalse(notes.isResident, "archived under the alert")
+            try card().cancel()
+            XCTAssertFalse(notes.isResident, "cancelled")
+            XCTAssertEqual(harness.alerts, [], "a card, no alert")
+            let archived = try card()
+            notes.isInactive = true
+            try XCTUnwrap(archived.promoteButton).performClick(nil)
+            XCTAssertFalse(notes.isResident, "archived under the card")
             XCTAssertEqual(shell.toast?.message, "“Notes” changed meanwhile. Nothing was promoted.")
             notes.isInactive = false
-            harness.perform([NiruxShellView.promoteToAgentTitle], in: try menu(notes))
+            try XCTUnwrap(try card().promoteButton).performClick(nil)
             XCTAssertTrue(notes.isResident)
             XCTAssertEqual(listed(), [lead.workspace.title, "Notes", "Work", "Child"])
             XCTAssertEqual(shell.sidebar.residentInfos.map(\.title), ["Notes"])

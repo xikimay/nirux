@@ -98,8 +98,8 @@ public struct AgentWake: Codable, Hashable, Sendable {
     public static let shortestRest: TimeInterval = 15 * 60
     public static let longestRest: TimeInterval = 366 * 86_400
     public static let maxReasonLength = 120
-    /// Written this long past its time, it was missed (Nirux closed, the
-    /// Mac asleep, the wake held): its line says so.
+    /// Written this long past its time, it waited (Nirux closed, the Mac
+    /// asleep, the wake held, a busy prompt): its prompt says so.
     public static let lateAfter: TimeInterval = 5 * 60
     public static let retryAfter: TimeInterval = 15 * 60
     /// The most wakes an agent takes by itself in a local day: past it, a
@@ -324,12 +324,13 @@ extension AgentWake {
     public func prompt(now: TimeInterval, timeZone: TimeZone) -> String {
         let noted = Self.stamp(at, timeZone: timeZone)
         let isLate = now - at >= Self.lateAfter
-        let missed = "Nirux was closed, the Mac asleep or your wakes held then: it is \(Self.stamp(now, timeZone: timeZone)) now."
+        // Behind a turn, a hold or a closed Nirux: it says it waited, not why.
+        let waited = "waited: it is \(Self.stamp(now, timeZone: timeZone)) now."
         guard let every else {
             let opening = if byUser {
                 "\(Self.userOpening) You had asked to wake on \(noted) \(subject)"
             } else if isLate {
-                "[Nirux] You asked to wake on \(noted) \(subject) \(missed)"
+                "[Nirux] You asked to wake on \(noted) \(subject) Your wake \(waited)"
             } else {
                 "[Nirux] \(noted). You asked to wake \(subject)"
             }
@@ -339,7 +340,7 @@ extension AgentWake {
         let opening = if byUser {
             "\(Self.userOpening) \(look) This look was noted for \(noted)."
         } else if isLate {
-            "[Nirux] \(look) Your look of \(noted) waited: it is \(Self.stamp(now, timeZone: timeZone)) now."
+            "[Nirux] \(look) Your look of \(noted) \(waited)"
         } else {
             "[Nirux] \(noted). \(look)"
         }

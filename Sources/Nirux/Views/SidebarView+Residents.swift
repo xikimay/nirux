@@ -4,9 +4,11 @@ import AppKit
 
 /// Promote to Agent… lifts the task's row out of the tasks to its place
 /// under the Lead's, on a birth's spring (SidebarView+Birth), the rows in
-/// between making room, while its character comes in
-/// (`AgentCharacterView.arrive`); Demote to Task puts it back the same way. The sidebar rebuilds every row on each change, so
-/// the motion is timed from the change: a rebuild in the middle carries on.
+/// between making room, while its character lands from the card
+/// (`AgentCharacterView.land`) or comes in on its row
+/// (`AgentCharacterView.arrive`); Demote to Task puts it back the same
+/// way. The sidebar rebuilds every row on each change, so the motion is
+/// timed from the change: a rebuild in the middle carries on.
 extension SidebarView {
     /// A row that just joined the pinned ones, or left them: when, and where
     /// every row was.
@@ -27,6 +29,16 @@ extension SidebarView {
         /// The folded rail's places (`IconRail.placeFrames`), while it shows.
         let railFrames: [String: NSRect]
         var playedOnRail = false
+        /// Flown in from Promote to Agent's card: its character lands then.
+        var landsAt: CFTimeInterval?
+    }
+
+    /// How a character kept a moment ago comes in on its row.
+    enum CharacterArrival: Equatable {
+        /// From small, since the keep (`AgentCharacterView.arrive`).
+        case grows(since: CFTimeInterval)
+        /// Unseen until the card's face lands (`AgentCharacterView.land`).
+        case lands(at: CFTimeInterval)
     }
 
     static let residentMoveKey = "residentMove"
@@ -41,9 +53,19 @@ extension SidebarView {
     /// crossing the list overshoots into the rows around its place.
     static let residentDamping: CGFloat = 26
 
-    /// When the task's row joined the pinned ones, while its character comes in.
-    func promotedAt(_ workspaceID: String) -> CFTimeInterval? {
-        residentMoves.last { $0.workspaceID == workspaceID && $0.promoted }?.startedAt
+    /// How its character comes in, while the task's row joins the pinned ones.
+    func characterArrival(_ workspaceID: String) -> CharacterArrival? {
+        guard let move = residentMoves.last(where: { $0.workspaceID == workspaceID && $0.promoted }) else { return nil }
+        return move.landsAt.map { .lands(at: $0) } ?? .grows(since: move.startedAt)
+    }
+
+    /// The card's face flies to the row: its own shows once it lands at
+    /// `time`. False when the row isn't joining the pinned ones.
+    func characterLands(_ workspaceID: String, at time: CFTimeInterval) -> Bool {
+        guard let index = residentMoves.lastIndex(where: { $0.workspaceID == workspaceID && $0.promoted }) else { return false }
+        residentMoves[index].landsAt = time
+        characterViews[workspaceID]?.land(at: time)
+        return true
     }
 
     /// Between two refreshes of the same space, before the rows are rebuilt:

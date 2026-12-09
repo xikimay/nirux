@@ -493,6 +493,15 @@ final class AgentCharacterView: NSView {
         if state.isAwake { blink(since: start + 0.52) }
     }
 
+    /// Flown in from Promote to Agent's card: unseen until it lands at
+    /// `time`, then it blinks.
+    func land(at time: CFTimeInterval) {
+        guard moves else { return }
+        body.removeAnimation(forKey: Self.arrivalKey)
+        body.add(Self.change("opacity", from: 0, to: 1, at: time, for: 0.06), forKey: Self.arrivalKey + ".show")
+        if state.isAwake { blink(since: time + 0.06) }
+    }
+
     /// Its eyes shut and open again.
     func blink(since start: CFTimeInterval, key: String = AgentCharacterView.blinkKey) {
         guard moves, state != .asleep else { return }
