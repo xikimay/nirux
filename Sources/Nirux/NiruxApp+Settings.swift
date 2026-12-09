@@ -581,7 +581,10 @@ extension NiruxApp {
             writeServer: { [weak self] server in
                 let saved = Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
                 // Tasks shown in Nirux Cloud follow it at the next heartbeat.
-                self?.shell?.cloudJournalCenter.server = nil
+                if saved, let center = self?.shell?.cloudJournalCenter {
+                    center.server = (server, Date())
+                    center.clients = [:]
+                }
                 return saved
             },
             listTasks: listCloudTasks,

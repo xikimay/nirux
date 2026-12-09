@@ -5,10 +5,12 @@ import NiruxCore
 struct CloudJournal: Codable, Equatable {
     /// Another server set in Settings starts a journal of its own there.
     let server: URL
+    /// The task's title: the server starts it under the one it has then.
+    var title: String
     var line: NiruxCloud.Line
 
     /// Read back from a last run: it launches anew.
     var relaunched: CloudJournal {
-        CloudJournal(server: server, line: line.after(.launched(keys: UUID())))
+        CloudJournal(server: server, title: title, line: line.after(.launched(keys: UUID())))
     }
 }

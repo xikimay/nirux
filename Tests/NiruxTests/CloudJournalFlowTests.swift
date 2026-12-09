@@ -100,13 +100,29 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
             harness.shell.saveState()
             center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
-            center.clients = [:]
+            center.clients[Self.server]?.readAt = .distantPast
             let token = harness.shell.sideEffects.cloudToken
             harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
             sync(harness, until: "a heartbeat while the Keychain can't answer") { true }
             XCTAssertEqual(center.retiring.count, 1, "kept")
             harness.shell.sideEffects.cloudToken = token
             cloud.isDown = false
+        }
+    }
+
+    /// A start whose answer was lost may have made the task: closed, it
+    /// still says it stopped there.
+    func testATaskWhoseStartWentUnansweredSaysItStopped() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            harness.shell.cloudJournalCenter.retryDelay = 0
+            cloud.losesStartAnswers = true
+            try show(task, true)
+            sync(harness, until: "the task made, its answer lost") { !cloud.started.isEmpty }
+            try close(task, harness)
+            cloud.losesStartAnswers = false
+            sync(harness, until: "Claude stopped there") {
+                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
         }
     }
 
@@ -264,6 +280,8 @@ private final class JournalCloud {
     var version = 2
     /// Out: each request fails as a lost connection does.
     var isDown = false
+    /// The task made, the answer to its start lost on the way.
+    var losesStartAnswers = false
     private(set) var missed = 0
     private(set) var started: [(id: String, title: String, owner: String)] = []
     private(set) var entries: [Entry] = []
@@ -297,6 +315,7 @@ private final class JournalCloud {
         case ("POST", ["tasks"]):
             let id = "task_1"
             if started.isEmpty { started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "")) }
+            if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):
             let key = try XCTUnwrap(body?["key"] as? String)

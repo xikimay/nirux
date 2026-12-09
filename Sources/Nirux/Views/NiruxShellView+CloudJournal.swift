@@ -56,7 +56,8 @@ extension NiruxShellView {
         let now = Date()
         let shown = workspaces.filter { !$0.isClosing && !cloudHolds($0) && showsTasksInCloud(inSpace: $0.profileID) }
         let shownIDs = Set(shown.map(\.id))
-        let server = shown.isEmpty ? nil : cloudJournalServer(now: now)
+        // Unknown while the state can't be read: nothing moves.
+        guard let server = shown.isEmpty ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there.
         for workspace in workspaces {
             guard let journal = workspace.cloudJournal, !shownIDs.contains(workspace.id) || journal.server != server else { continue }
@@ -80,7 +81,7 @@ extension NiruxShellView {
             for event in cloudAgentEvents(of: column, claude: claude, foreground: foreground, at: stops) {
                 line = line.after(.agent(event))
             }
-            workspace.cloudJournal = CloudJournal(server: server, line: line)
+            workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line)
             if let claude { giveCloudAnswer(in: workspace, pty: claude, foreground: foreground, snapshot: snapshot) }
             let waitsSince = stops.isEmpty ? nil : claude?.agentLastTurnEndedAt
             performCloudStep(of: line.key, client: client, waitsSince: waitsSince, now: now)
@@ -110,15 +111,22 @@ extension NiruxShellView {
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
         center.retiring = center.retiring.compactMap { journal in
-            var line = journal.line
-            for event in [NiruxCloud.Runner.Event.waits(at: []), .status(.stopped)] { line = line.after(.agent(event)) }
-            let hasLeft = switch line.step {
+            var journal = journal
+            for event in [NiruxCloud.Runner.Event.waits(at: []), .status(.stopped)] { journal.line = journal.line.after(.agent(event)) }
+            let id = journal.line.key.uuidString
+            let hasLeft = switch journal.line.step {
             case .write?, .resume?: true
-            case .start?, .read?, .launch?, nil: center.performing.contains(line.key.uuidString)
+            // A start that failed may have reached the server: it goes again.
+            case .start?: center.performing.contains(id) || center.retryAt[id] != nil
+            case .read?, .launch?, nil: center.performing.contains(id)
             }
             let hasNoToken = cloudJournalClient(for: journal.server, now: now) == nil && center.clients[journal.server] != nil
-            guard hasLeft, !hasNoToken else { return nil }
-            return CloudJournal(server: journal.server, line: line)
+            guard hasLeft, !hasNoToken else {
+                center.reads[id] = nil
+                center.retryAt[id] = nil
+                return nil
+            }
+            return journal
         }
         for journal in center.retiring {
             guard let client = cloudJournalClient(for: journal.server, now: now) else { continue }
@@ -159,11 +167,12 @@ extension NiruxShellView {
         NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: NiruxApp.currentTriageCIFailures())
     }
 
-    /// A state that can't be read keeps the server last read.
-    private func cloudJournalServer(now: Date) -> URL? {
+    /// A state that can't be read keeps the server last read: nil without
+    /// one.
+    private func cloudJournalServer(now: Date) -> URL?? {
         let center = cloudJournalCenter
         if let held = center.server, now.timeIntervalSince(held.readAt) < 60 { return held.url }
-        guard let state = Persistence.load() else { return center.server?.url }
+        guard let state = Persistence.load() else { return center.server.map(\.url) }
         let url = state.settings?.cloudServer.flatMap(NiruxCloud.serverURL)
         center.server = (url, now)
         return url
@@ -177,6 +186,7 @@ extension NiruxShellView {
             cloudJournalCenter.clients[server] = (client, now)
             return client
         } catch {
+            cloudJournalCenter.clients[server] = nil
             return nil
         }
     }
@@ -302,9 +312,8 @@ extension NiruxShellView {
         case .launch:
             return nil
         case .start:
-            // Retired before it started: it stays off the server.
-            guard let task = cloudTask(holding: key) else { return nil }
-            return .started(taskID: try await client.startOnMac(title: task.title, agent: .claude, workspace: .folder, key: key))
+            guard let title = cloudJournal(key)?.title else { return nil }
+            return .started(taskID: try await client.startOnMac(title: title, agent: .claude, workspace: .folder, key: key))
         case .write(let kept):
             _ = try await client.append(kept.data, to: taskID, key: kept.key)
             return .wrote(kept.key)
