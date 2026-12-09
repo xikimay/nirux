@@ -224,6 +224,8 @@ struct AgentStatusMachine {
     /// Every keystroke or paste, never reset by Claude's reminders: input
     /// that may have reached a shell an agent just left.
     private(set) var lastInputAt: TimeInterval = 0
+    /// The same, for the user's keys only: none Nirux typed itself.
+    private(set) var lastUserInputAt: TimeInterval = 0
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
@@ -1486,6 +1488,7 @@ struct AgentStatusMachine {
             }
         }
         lastInputAt = time
+        if !byNirux { lastUserInputAt = time }
         // So does Antigravity's, which it reports itself (OSC 7501 blocked),
         // while that agy is in front, until a key answers it.
         let answersAgy = lastForegroundName == CodingAgent.agy.rawValue && agyAnswering
@@ -1936,6 +1939,7 @@ struct AgentStatusMachine {
         recentPromptIDs = []
         hookTurnInFlight = false
         lastInputAt = 0
+        lastUserInputAt = 0
         lastDraftInputAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil

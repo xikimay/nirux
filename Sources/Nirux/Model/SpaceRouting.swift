@@ -11,6 +11,9 @@ struct FolderIdentity: Equatable, Sendable {
     /// The top of the checkout holding `path`, resolved; set with
     /// `commonDir`.
     let topLevel: String?
+    /// False when git couldn't start or ran past its time: a nil
+    /// `commonDir` then says nothing of a repository.
+    var gitAnswered = true
 
     /// The anchor of this folder's repository, else of the folder itself.
     var anchor: SpaceAnchor {
@@ -29,7 +32,11 @@ struct FolderIdentity: Equatable, Sendable {
     /// when the folder doesn't exist.
     static func identify(_ folder: String, timeout: TimeInterval) -> FolderIdentity? {
         guard let path = folder.realPath, NiruxURLRequest.directoryExists(path) else { return nil }
-        let paths = GitWorktree.absoluteGitPaths(["--git-common-dir", "--show-toplevel"], in: path, timeout: timeout)
+        let queries = ["--git-common-dir", "--show-toplevel"]
+        guard let answer = GitWorktree.gitAnswer(GitWorktree.absolutePathsArguments(queries), cwd: path, timeout: timeout) else {
+            return FolderIdentity(path: path, commonDir: nil, topLevel: nil, gitAnswered: false)
+        }
+        let paths = GitWorktree.absolutePaths(answer, count: queries.count)
         guard let commonDir = paths?[0].realPath, let topLevel = paths?[1].realPath else {
             return FolderIdentity(path: path, commonDir: nil, topLevel: nil)
         }

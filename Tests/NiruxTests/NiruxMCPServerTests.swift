@@ -165,8 +165,10 @@ final class NiruxMCPServerTests: XCTestCase {
         let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: "space", stateDirectory: task.stateDirectory))
         try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let state = task.stateDirectory.appendingPathComponent("state.json")
-        func keep(_ kept: Bool) throws {
-            try Data(#"{"workspaces": [{"id": "workspace", "profileID": "space"\#(kept ? #", "isResident": true"# : "")}]}"#.utf8).write(to: state, options: .atomic)
+        func keep(_ kept: Bool, asked: Bool = false) throws {
+            let asker = asked ? #", {"id": "asker", "isResident": true, "asking": {"to": "workspace", "waitsForUser": false}}"# : ""
+            try Data(#"{"workspaces": [{"id": "workspace", "profileID": "space"\#(kept ? #", "isResident": true"# : "")}\#(asker)]}"#.utf8)
+                .write(to: state, options: .atomic)
         }
         let initialize: [String: Any] = ["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [:]]
         func instructions() throws -> String { try XCTUnwrap(result(try send(initialize, context: task))?["instructions"] as? String) }
@@ -183,14 +185,16 @@ final class NiruxMCPServerTests: XCTestCase {
             try keep(false)
             XCTAssertFalse(try names().contains(ResidentTools.wakeMe))
             XCTAssertFalse(try instructions().contains(ResidentTools.instructions))
+            try keep(true, asked: true)
+            XCTAssertEqual(try names().filter(ResidentTools.names.contains), ResidentTools.names, "asked, team \(team)")
             try keep(true)
-            XCTAssertTrue(try names().contains(ResidentTools.wakeMe), "team \(team)")
+            XCTAssertEqual(try names().filter(ResidentTools.names.contains), [ResidentTools.wakeMe, ResidentTools.askAgent], "team \(team)")
             let text = try instructions()
             XCTAssertTrue(text.hasSuffix(ResidentTools.instructions), "team \(team)")
             XCTAssertLessThanOrEqual(text.count, 2048, "Claude Code cuts server instructions at 2,048 characters")
             XCTAssertNotEqual(answer(), NiruxMCPServer.teamOffAnswer(ResidentTools.wakeMe), "the app answers it")
         }
-        XCTAssertTrue(NiruxMCPServer.toolNames.contains(ResidentTools.wakeMe), "pre-allowed, as the other tools")
+        XCTAssertEqual(NiruxMCPServer.toolNames.filter(ResidentTools.names.contains), ResidentTools.names, "pre-allowed, as the other tools")
         let call = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": ResidentTools.wakeMe, "arguments": [:]]
         ])
@@ -199,7 +203,7 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
 
         let changes = OSAllocatedUnfairLock(initialState: [Bool]())
-        let watch = try XCTUnwrap(NiruxMCPServer.watchResidence(task) { kept in changes.withLock { $0.append(kept) } })
+        let watch = try XCTUnwrap(NiruxMCPServer.watchListing(task) { listing in changes.withLock { $0.append(listing.isResident) } })
         defer { watch.cancel() }
         // Saved again, the same: nothing to list again. A save may stir
         // the folder more than once: each change is told once.
@@ -210,6 +214,14 @@ final class NiruxMCPServerTests: XCTestCase {
         try keep(true)
         waitUntil("kept again") { changes.withLock { $0.last } == true }
         XCTAssertEqual(changes.withLock { $0 }, [false, true])
+        // Asked a question, then not anymore: answer_agent comes and goes.
+        let asked = OSAllocatedUnfairLock(initialState: [Bool]())
+        let listing = try XCTUnwrap(NiruxMCPServer.watchListing(task) { listing in asked.withLock { $0.append(listing.isAsked) } })
+        defer { listing.cancel() }
+        try keep(true, asked: true)
+        waitUntil("asked") { asked.withLock { $0.last } == true }
+        try keep(true)
+        waitUntil("answered") { asked.withLock { $0.last } == false }
     }
 
     /// The state folder stirs with every save, backup and Mission file:
@@ -220,7 +232,7 @@ final class NiruxMCPServerTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let state = folder.appendingPathComponent("state.json")
         try Data(#"{"workspaces": []}"#.utf8).write(to: state, options: .atomic)
-        var reading = ResidenceReading(file: state, isResident: false)
+        var reading = ListingReading(file: state, listing: false)
         var reads = 0
         func reread(_ resident: Bool) -> Bool? {
             reading.reread {

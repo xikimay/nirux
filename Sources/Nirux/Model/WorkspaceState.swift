@@ -141,12 +141,29 @@ final class WorkspaceState {
     /// each time it goes, beside its own. Kept across launches; a task let
     /// go loses it.
     var watch: AgentWake?
-    /// The one of the two that goes first.
-    var nextWake: AgentWake? { .first(wake, watch) }
-    /// The first of the two due at `now`: one waiting to try again after
-    /// a failure doesn't hold the other back.
+    /// A message of another agent of its space (`AgentWake.talk`), typed
+    /// as a wake is: a question to answer, or what came of its own
+    /// (NiruxShellView+Talk). Kept across launches; a task let go loses it.
+    var message: AgentWake?
+    /// The question it asked another agent of its space, until it ends.
+    /// Kept across launches; a task let go loses it.
+    var asking: AgentQuestion?
+    /// The agents it asks without the user's say, by workspace: the user's
+    /// first Allow between them, until they take it back. Kept across
+    /// launches, kept or not.
+    var mayAsk: Set<String> = []
+    /// The turn another agent's question, or what came of its own, started:
+    /// it asks no one (`NiruxShellView.isTalkTurn`). Kept across launches,
+    /// a kept agent's only, while its Claude's column is: a turn the quit
+    /// cut goes on.
+    var talkTurn: AgentTalkTurn?
+    /// The one of the three that goes first.
+    var nextWake: AgentWake? { .first(.first(wake, watch), message) }
+    /// The first of the three due at `now`: one waiting to try again
+    /// after a failure doesn't hold the others back.
     func dueWake(now: TimeInterval) -> AgentWake? {
-        .first(wake.flatMap { $0.isDue(now: now) ? $0 : nil }, watch.flatMap { $0.isDue(now: now) ? $0 : nil })
+        let due = { (wake: AgentWake?) in wake.flatMap { $0.isDue(now: now) ? $0 : nil } }
+        return .first(.first(due(wake), due(watch)), due(message))
     }
     /// What a resident's last wake found (`AgentLast`): its row's "Last"
     /// line, with a dot until the user opens it. Kept across launches; a
@@ -179,6 +196,9 @@ final class WorkspaceState {
     var isFolderTask: Bool { taskFolder != nil }
     /// Sent to Nirux Cloud, until it comes back (NiruxShellView+CloudHandoff).
     var cloudTask: CloudTask?
+    /// Its journal on Nirux Cloud, once its space showed it there
+    /// (NiruxShellView+CloudJournal).
+    var cloudJournal: CloudJournal?
     /// Its Claude sessions drive the user's Chrome (the ⌘N sheet's Use
     /// Chrome): every Claude launched here, fresh or resumed, gets it.
     var usesChrome = false

@@ -14,6 +14,7 @@ extension NiruxShellView {
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
+        cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
         let effectiveSettings = PersistedSettings.effective(persisted?.settings)
@@ -102,6 +103,13 @@ extension NiruxShellView {
             )
             workspace.isResident = persistedWS.isResident && !isLead
             (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
+            (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
+            workspace.mayAsk = Set(persistedWS.mayAsk ?? [])
+            // A turn the quit cut, of a Claude it keeps or any: only its end frees it.
+            workspace.talkTurn = workspace.isResident ? persistedWS.talkTurn.flatMap { turn in
+                turn.agentUUID == nil || persistedWS.columns.contains { $0.agentUUID == turn.agentUUID }
+                    ? AgentTalkTurn(startedAt: turn.startedAt, agentUUID: turn.agentUUID, inputAt: nil) : nil
+            } : nil
             workspace.character = workspace.isResident ? persistedWS.character : nil
             workspace.wokeAt = persistedWS.wokeAt ?? []
             workspace.last = workspace.isResident ? persistedWS.last : nil
@@ -128,6 +136,8 @@ extension NiruxShellView {
             }
             workspace.mergeWaits = waits
             workspace.cloudTask = persistedWS.cloudTask
+            // Its keys drawn as it is read back, before anything it keeps.
+            workspace.cloudJournal = persistedWS.cloudJournal?.relaunched
             for persistedColumn in persistedWS.columns where !waiting {
                 restoreColumn(
                     persistedColumn,
@@ -475,6 +485,10 @@ extension NiruxShellView {
                     wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
                     last: workspace.last,
                     watch: workspace.isResident ? workspace.watch : nil,
+                    message: workspace.isResident ? workspace.message : nil,
+                    asking: workspace.isResident ? workspace.asking : nil,
+                    mayAsk: workspace.mayAsk.isEmpty ? nil : workspace.mayAsk.sorted(),
+                    talkTurn: workspace.isResident ? workspace.talkTurn : nil,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,
@@ -484,7 +498,8 @@ extension NiruxShellView {
                     usesChrome: workspace.usesChrome,
                     readOnly: workspace.readOnly,
                     effort: workspace.effort,
-                    cloudTask: workspace.cloudTask)
+                    cloudTask: workspace.cloudTask,
+                    cloudJournal: workspace.cloudJournal)
             },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,
@@ -493,7 +508,8 @@ extension NiruxShellView {
             activeWorkspaceID: activeWorkspace?.id,
             // Only when projects.json holds these spaces; see ProjectStore.
             projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
-            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups
+            pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
+            retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
     }
 

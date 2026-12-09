@@ -81,6 +81,9 @@ struct SpaceDefaults: Equatable, Sendable {
     /// Space Settings › General, "Keep conversations" (`SpaceConversations`).
     /// Nil: on; only false turns it off.
     var keepsConversations: Bool?
+    /// Space Settings › Defaults, "Show tasks in Nirux Cloud"
+    /// (docs/nirux-cloud.md). Nil: off.
+    var cloudJournal: Bool?
 
     var keepsConversationCopies: Bool { keepsConversations ?? true }
 
@@ -101,6 +104,7 @@ struct SpaceDefaults: Equatable, Sendable {
     var splitsClaudeModels: Bool { claudeModelSplit ?? true }
     var plansTheDay: Bool { hasTeam && (dayPlan ?? false) }
     var servesKnowledge: Bool { knowledgeBricks ?? true }
+    var showsTasksInCloud: Bool { cloudJournal ?? false }
 
     /// About the 90th percentile of what a Nirux task spent in 7 days
     /// (the 2026-11-23 scan).
@@ -195,7 +199,8 @@ struct SpaceDefaults: Equatable, Sendable {
             (\.claudeTrustsRepositories, .claudeTrustsRepositories, false),
             (\.claudeDeniesIrreversible, .claudeDeniesIrreversible, true),
             (\.claudeSandbox, .claudeSandbox, true),
-            (\.keepsConversations, .keepsConversations, false)
+            (\.keepsConversations, .keepsConversations, false),
+            (\.cloudJournal, .cloudJournal, false)
         ]
     }
 
@@ -310,7 +315,7 @@ extension SpaceDefaults: Codable {
         case leadFreshStart, tasksManageSpaces, dayPlan, team
         case claudeModelSplit, taskBudget, knowledgeBricks
         case claudeTrustsRepositories, claudeDeniesIrreversible, claudeSandbox, claudeAllow, claudeEnvironment
-        case keepsConversations
+        case keepsConversations, cloudJournal
     }
 
     private struct StoredVariable: Codable {
@@ -351,6 +356,7 @@ extension SpaceDefaults: Codable {
         claudeAllow = ((try? container.decodeIfPresent([String].self, forKey: .claudeAllow)) ?? nil) ?? []
         claudeEnvironment = ((try? container.decodeIfPresent([String].self, forKey: .claudeEnvironment)) ?? nil) ?? []
         keepsConversations = (try? container.decodeIfPresent(Bool.self, forKey: .keepsConversations)) ?? nil
+        cloudJournal = (try? container.decodeIfPresent(Bool.self, forKey: .cloudJournal)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -388,5 +394,6 @@ extension SpaceDefaults: Codable {
         if !claudeAllow.isEmpty { try container.encode(claudeAllow, forKey: .claudeAllow) }
         if !claudeEnvironment.isEmpty { try container.encode(claudeEnvironment, forKey: .claudeEnvironment) }
         try container.encodeIfPresent(keepsConversations, forKey: .keepsConversations)
+        try container.encodeIfPresent(cloudJournal, forKey: .cloudJournal)
     }
 }
