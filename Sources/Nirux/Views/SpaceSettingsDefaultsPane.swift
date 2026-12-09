@@ -429,7 +429,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
             hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
                 + "Claude’s conversation ID, what Claude says at the end of a turn, and that turn’s end as a question any screen "
-                + "can answer. An answer is typed at Claude’s prompt once Claude waits there with nothing typed. Needs a server "
+                + "can answer. A clean prompt takes the answer automatically. After Ctrl-G or Ctrl-Z, or with a draft, click Paste it "
+                + "on the task row, then press Enter in Claude when ready. Needs a server "
                 + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Off by default.",
             note: cloudProblemLabel
         )

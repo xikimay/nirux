@@ -135,7 +135,7 @@ extension NiruxShellView {
               let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }),
               pty.cloudAnswerNeedsClick else { return nil }
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
-                                headline: "Answer from Nirux Cloud waits", detail: "Type it", tone: .needsYou,
+                                headline: "Answer from Nirux Cloud waits", detail: "Paste it", tone: .needsYou,
                                 answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq))
     }
 
@@ -370,7 +370,7 @@ extension NiruxShellView {
         return [.init(name: Self.cloudTurnStop(endedAt))]
     }
 
-    func typeCloudAnswer(_ link: CloudAnswerLink) {
+    func pasteCloudAnswer(_ link: CloudAnswerLink) {
         let snapshot = readsProcesses()
         guard let task = cloudTask(holding: link.journal), showsInCloud(task) == true,
               task.cloudJournal?.server == Self.currentCloudServer(),
@@ -386,7 +386,7 @@ extension NiruxShellView {
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
               clicked == nil || clicked == answer.seq else { return }
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
-              !TypedPromptSanitizer.readsAsCommand(typed), let input = TypedPromptSanitizer.terminalInput(for: typed)
+              !TypedPromptSanitizer.readsAsCommand(typed), let paste = TypedPromptSanitizer.bracketedPaste(for: typed)
         else {
             if let line = workspace.cloudJournal?.line { workspace.cloudJournal?.line = line.after(.agent(.skips(seq: answer.seq))) }
             return
@@ -403,7 +403,8 @@ extension NiruxShellView {
             workspace.cloudJournal = held
             return
         }
-        pty.typePromptFromUser(input)
+        if clicked != nil { pty.sendRaw(paste) }
+        else { pty.typePromptFromUser(paste + "\r") }
     }
 
     /// One request at a time per line. Writes follow each other at once.

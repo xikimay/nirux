@@ -275,7 +275,7 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testATypeItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {
+    func testAPasteItLinkOnlyGivesTheAnswerShownOnThatTurn() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
             let firstWait = try question(in: task, harness, cloud)
@@ -302,9 +302,9 @@ final class CloudJournalFlowTests: XCTestCase {
                     && pty.acceptsCloudAnswer(to: end, foreground: claude, clicked: true)
             }
             shell.syncCloudJournals(snapshot: harness.shownReading())
-            shell.typeCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
+            shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, second)
-            shell.typeCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
+            shell.pasteCloudAnswer(CloudAnswerLink(journal: journal, sequence: second))
             harness.waitUntil("the clicked answer typed") { worker.input.contains("New answer") }
             XCTAssertFalse(worker.input.contains("Old answer"))
         }
@@ -334,7 +334,7 @@ final class CloudJournalFlowTests: XCTestCase {
             }
             shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
-            shell.typeCloudAnswer(CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer))
+            shell.pasteCloudAnswer(CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer))
             harness.waitUntil("the click typed the answer") { worker.input.contains("Explicit answer") }
             pty.sendRaw("\r")
             try hook(.userPromptSubmit, of: column, in: shell)
@@ -349,11 +349,11 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    func testClosingVimWaitsForTypeIt() throws {
+    func testClosingVimWaitsForPasteIt() throws {
         try returningToPrompt(shortcut: 7)
     }
 
-    func testForegroundingClaudeWaitsForTypeIt() throws {
+    func testForegroundingClaudeWaitsForPasteIt() throws {
         try returningToPrompt(shortcut: 26)
     }
 
@@ -396,7 +396,7 @@ final class CloudJournalFlowTests: XCTestCase {
                     return snapshot.contains(claude.instance) && pty.foregroundInstance(snapshot: snapshot)?.pid == pty.shellPID
                 }
             }
-            shell.typeCloudAnswer(link)
+            shell.pasteCloudAnswer(link)
             guard task.cloudJournal?.line.runner?.toGive.first?.seq == answer else {
                 return XCTFail("the click delivered to Vim or the shell while Claude was away")
             }
@@ -413,10 +413,6 @@ final class CloudJournalFlowTests: XCTestCase {
                     && screen().contains("prompt: " + (edit ?? initial))
                     && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
             }
-            if edit != nil {
-                pty.sendRaw(Data([21]))
-                harness.waitUntil("the edited draft cleared") { screen().contains("prompt: ") && !screen().contains("Edited draft") }
-            }
             shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
             XCTAssertFalse(worker.input.contains("Renew it"))
@@ -427,22 +423,26 @@ final class CloudJournalFlowTests: XCTestCase {
                     return false
                 }
             }
-            harness.waitUntil("the Type it link on the task row") {
+            harness.waitUntil("the Paste it link on the task row") {
                 shell.updateSidebar()
                 return linkArea() != nil && pty.acceptsCloudAnswer(to: pty.agentLastTurnEndedAt, foreground: claude, clicked: true)
             }
             let row = shell.sidebarWorkspaceInfo(at: index, columns: [], isActive: true, parentTitle: nil, snapshot: harness.shownReading())
-            XCTAssertEqual(row.rowSummary.status.text, "Answer from Nirux Cloud waits · Type it")
-            XCTAssertEqual(row.rowSummary.status.linkText, "Type it")
+            XCTAssertEqual(row.rowSummary.status.text, "Answer from Nirux Cloud waits · Paste it")
+            XCTAssertEqual(row.rowSummary.status.linkText, "Paste it")
             let frame = try XCTUnwrap(linkArea()).frame
             let point = sidebar.contentDocumentView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            if edit != nil { pty.sendRaw(" added after the row appeared") }
             sidebar.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: try XCTUnwrap(sidebar.window).windowNumber,
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 0)))
             sync(harness, until: "the click closes the wait by its answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
             }
-            shell.typeCloudAnswer(link)
+            shell.pasteCloudAnswer(link)
+            pty.sendRaw("!")
+            harness.waitUntil("the worker saw the key following the paste") { worker.input.hasSuffix("!") }
+            XCTAssertTrue(worker.input.hasSuffix("\u{1B}[200~Renew it\u{1B}[201~!"))
             XCTAssertEqual(worker.input.components(separatedBy: "Renew it").count, 2)
         }
     }
