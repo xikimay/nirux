@@ -145,10 +145,13 @@ final class AgentTalkFlowTests: XCTestCase {
             let again = try ask("Taxes", "Receipts kept", from: moving, harness)
             XCTAssertTrue(again.text.hasPrefix("Asked: Nirux wakes “Taxes” with your question."), again.text)
             XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Receipts kept")
-            let saved = shell.persistedState().workspaces
-            XCTAssertEqual(saved.first { $0.id == moving.task.id }?.asking, moving.task.asking)
-            XCTAssertEqual(saved.first { $0.id == moving.task.id }?.mayAsk, [taxes.task.id])
-            XCTAssertEqual(saved.first { $0.id == taxes.task.id }?.message, taxes.task.message)
+            let (asking, message) = (moving.task.asking, taxes.task.message)
+            shell.saveState()
+            shell.restoreState()
+            let restored = { (id: String) in shell.workspaces.first { $0.id == id } }
+            XCTAssertEqual(restored(moving.task.id)?.asking, asking, "read back at launch")
+            XCTAssertEqual(restored(moving.task.id)?.mayAsk, [taxes.task.id])
+            XCTAssertEqual(restored(taxes.task.id)?.message, message)
         }
     }
 
@@ -207,8 +210,17 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertFalse(try ask("Taxes", "Receipts kept", from: moving, harness).isError)
             shell.allowQuestion(of: moving.task)
             XCTAssertNotNil(taxes.task.message)
-            shell.withdrawQuestion(of: moving.task)
+            // Its menu and ⌘P withdraw it.
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }), columnIndex: nil)
+            }
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
+            let withdraw = NiruxShellView.withdrawQuestionTitle(to: "Taxes")
+            XCTAssertTrue(harness.paletteCommandTitles().contains(withdraw))
+            harness.perform([withdraw], in: try menu())
             try told("the user withdrew your question to “Taxes” about: Receipts kept.")
+            XCTAssertFalse(try menu().items.map(\.title).contains(withdraw))
 
             XCTAssertTrue(try ask("Taxes", "Rent paid", from: moving, harness).text.hasPrefix("Asked: "), "allowed")
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
@@ -232,11 +244,27 @@ final class AgentTalkFlowTests: XCTestCase {
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertTrue(taxes.task.isResident)
             XCTAssertEqual(moving.task.mayAsk, [taxes.task.id], "an Allow outlives a demotion")
-            shell.stopLettingAsk(moving.task, answererID: taxes.task.id)
+            let stop = NiruxShellView.stopLettingAskTitle("Moving", "Taxes")
+            XCTAssertTrue(harness.paletteCommandTitles().contains(stop))
+            harness.perform([stop], in: try menu())
             XCTAssertEqual(moving.task.mayAsk, [])
+            XCTAssertFalse(try menu().items.map(\.title).contains(stop))
             XCTAssertEqual(shell.banner?.message, "“Moving” asks you before asking “Taxes”")
             try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
             XCTAssertEqual(moving.task.mayAsk, [taxes.task.id])
+
+            // Demoted or closed, the asker's question goes, and its copy with it.
+            XCTAssertFalse(try ask("Taxes", "Moving boxes", from: moving, harness).isError)
+            XCTAssertNotNil(taxes.task.message)
+            shell.demoteResident(moving.task)
+            XCTAssertEqual(shell.banner?.message, "“Moving” is a task again · its question to “Taxes” is dropped")
+            XCTAssertNil(taxes.task.message)
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertNil(moving.task.asking, "Undo keeps it again, not its question")
+            XCTAssertFalse(try ask("Taxes", "Moving boxes", from: moving, harness).isError)
+            XCTAssertNotNil(taxes.task.message)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === moving.task }))
+            XCTAssertNil(taxes.task.message)
         }
     }
 }
