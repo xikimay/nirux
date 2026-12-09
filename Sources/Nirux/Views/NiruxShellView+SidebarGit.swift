@@ -232,20 +232,25 @@ extension NiruxShellView {
     /// Until its pull request is read (a launch), the last verdict holds (`WorkspaceState.lastFinish`).
     func finish(of workspace: WorkspaceState, missions: [Mission], leadIDs: Set<String>, now: TimeInterval) -> DailyPass.Finish? {
         guard !workspace.isLead, !workspace.isResident, !workspace.isInactive, !workspace.isClosing else { return nil }
-        guard workspace.isFolderTask || workspace.pullRequestReadAt != nil else { return workspace.lastFinish }
-        let finish = quietFinish(of: workspace, missions: missions, leadIDs: leadIDs, now: now)
-        if workspace.lastFinish != finish { workspace.lastFinish = finish }
+        let isRead = workspace.isFolderTask || workspace.pullRequestReadAt != nil
+        let finish = quietFinish(of: workspace, missions: missions, leadIDs: leadIDs, isRead: isRead, now: now)
+        if isRead, workspace.lastFinish != finish { workspace.lastFinish = finish }
         return finish
     }
 
-    private func quietFinish(of workspace: WorkspaceState, missions: [Mission], leadIDs: Set<String>, now: TimeInterval) -> DailyPass.Finish? {
+    private func quietFinish(
+        of workspace: WorkspaceState, missions: [Mission], leadIDs: Set<String>, isRead: Bool, now: TimeInterval
+    ) -> DailyPass.Finish? {
         let task = DailyPass.TaskActivity(
             id: workspace.id, title: workspace.title, isFolderTask: workspace.isFolderTask, pullRequest: workspace.prInfo,
             pullRequestReadAt: workspace.pullRequestReadAt, lastTurnAt: workspace.lastActivityAt, lastCommitAt: workspace.unpushed?.newest,
             resultAt: DailyPass.resultAt(missions), keptInTasksAt: workspace.keptInTasksAt
         )
-        guard let finish = DailyPass.finish(of: task, now: now) else { return nil }
-        if let head = workspace.gitContext?.identity.head, workspace.unpushed?.head != head { readUnpushedCommits(of: workspace, head: head) }
+        guard let finish = isRead ? DailyPass.finish(of: task, now: now) : workspace.lastFinish else { return nil }
+        // Read again at each pull request read: a push moves no head.
+        if let head = workspace.gitContext?.identity.head, workspace.unpushed.map({ $0.readAt == (head, workspace.pullRequestReadAt) }) != true {
+            readUnpushedCommits(of: workspace, at: (head, workspace.pullRequestReadAt))
+        }
         // The daily pass's tasks: the Lead's two-way Missions', or a task's folder (`isTask`, read last).
         let isLeads = missions.contains { mission in leadIDs.contains(mission.parentWorkspaceID) && mission.oneWay != true }
         let asksTheLead = missions.contains {
@@ -259,15 +264,17 @@ extension NiruxShellView {
     }
 
     /// Reads, off the main thread, what `workspace`'s branch holds that no remote has.
-    private func readUnpushedCommits(of workspace: WorkspaceState, head: String) {
-        // Read once a head: one that fails says nothing.
-        workspace.unpushed = (head, 0, nil)
+    private func readUnpushedCommits(of workspace: WorkspaceState, at readAt: (head: String, pullRequestReadAt: TimeInterval?)) {
+        // A read that fails says nothing.
+        workspace.unpushed = (readAt, 0, nil)
         let folder = workspace.cwd
+        // A merged branch's commits are on the base, whatever happened to the branch.
+        let landed = workspace.prInfo?.headRefOid
         DispatchQueue.global(qos: .utility).async {
-            let read = GitDetect.unpushedCommits(at: folder)
+            let read = GitDetect.unpushedCommits(at: folder, excluding: landed)
             DispatchQueue.main.async { @MainActor [weak self, weak workspace] in
-                guard let workspace, let read, workspace.unpushed?.head == head else { return }
-                workspace.unpushed = (head, read.count, read.newest)
+                guard let workspace, let read, workspace.unpushed.map({ $0.readAt == readAt }) == true else { return }
+                workspace.unpushed = (readAt, read.count, read.newest)
                 self?.scheduleMetadataRefresh()
             }
         }

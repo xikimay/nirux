@@ -271,8 +271,9 @@ final class WorkspaceState {
     var keptInTasksAt: TimeInterval?
     /// Its last Finished verdict, saved: it holds until its pull request is read again (a launch), so no row jumps.
     var lastFinish: DailyPass.Finish?
-    /// What its branch holds that no remote has, read at `head` (`GitDetect.unpushedCommits`): a finished task's.
-    var unpushed: (head: String, count: Int, newest: TimeInterval?)?
+    /// What its branch holds that no remote has (`GitDetect.unpushedCommits`), read at a head and a pull request read: a
+    /// finished task's.
+    var unpushed: (readAt: (head: String, pullRequestReadAt: TimeInterval?), count: Int, newest: TimeInterval?)?
     var nextStep: String?
     var blocker: String?
     /// The Lead wrote `nextStep` (or `blocker`), not the user: its next

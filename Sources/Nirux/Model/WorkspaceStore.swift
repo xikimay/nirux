@@ -180,15 +180,16 @@ final class WorkspaceStore {
     /// space order `reconcileSelection` follows. Inactive workspaces are
     /// parked work: one takes over only when no active one is left, its own
     /// space's first. Workspaces with a close in flight don't count. `drawn`:
-    /// the list as the sidebar draws it.
+    /// the list as the sidebar draws it; the ones it leaves out come after.
     func fallbackIndexAfterClosingWorkspace(at index: Int, drawn: ([Int]) -> [Int] = { $0 }) -> Int? {
         guard workspaces.indices.contains(index) else { return nil }
         let isCandidate = { (candidate: Int) in candidate != index && self.isOpen(candidate) }
         let isActive = { (candidate: Int) in !self.workspaces[candidate].isInactive }
         let profileID = workspaces[index].profileID
-        let list = drawn(visibleWorkspaceIndices(in: profileID))
+        let visible = visibleWorkspaceIndices(in: profileID)
+        let list = drawn(visible)
         let position = list.firstIndex(of: index) ?? list.count
-        let neighbours = (Array(list[position...]) + list[..<position].reversed()).filter(isCandidate)
+        let neighbours = (Array(list[position...]) + list[..<position].reversed() + visible.filter { !list.contains($0) }).filter(isCandidate)
         if let neighbour = neighbours.first(where: isActive) { return neighbour }
         let otherSpaces = profiles.filter { $0.id != profileID }
             .flatMap { visibleWorkspaceIndices(in: $0.id) }

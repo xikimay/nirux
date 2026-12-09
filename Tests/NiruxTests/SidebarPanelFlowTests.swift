@@ -1108,6 +1108,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             guard case .accepted = MissionStore.shared.process(answer, enabled: true) else { return XCTFail("its answer is carried") }
             shell.updateSidebar()
             XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
+            // Pushed: read again with its pull request, it holds nothing.
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/flow", "HEAD"], at: harness.worktree)
+            try read(merged, for: kept)
+            harness.waitUntil("the push read") {
+                shell.updateSidebar()
+                return info(keptID)?.workLeft == nil
+            }
 
             // Read again at launch, its pull request not yet: the last verdict holds.
             shell.saveState()
@@ -1118,6 +1125,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertNil(relaunched.prInfo)
             shell.updateSidebar()
             XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53), "the last verdict")
+            relaunched.lastActivityAt = now
+            shell.updateSidebar()
+            XCTAssertNil(info(keptID)?.finish, "a turn since")
+            relaunched.lastActivityAt = now - 2 * 86_400
+            shell.updateSidebar()
 
             // Folded: the next task up is the one drawn above it, and Move Up steps past it.
             shell.addWorkspace(title: "last", cwd: harness.repo)

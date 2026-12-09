@@ -253,8 +253,6 @@ extension WorkspaceInfo {
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
         }
-        // Under Finished, what it still holds.
-        if let workLeft { return row(.idle, workLeft, .neutral) }
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
         // A kept agent at rest says its next wake, not its finished turn: it falls asleep on it.
@@ -273,6 +271,8 @@ extension WorkspaceInfo {
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
             return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
+        // Its work over, what it still holds.
+        if let workLeft { return row(.idle, workLeft, .neutral) }
         if let pullRequest { return pullRequest }
         // At rest with no wake noted, it never wakes by itself.
         if isResident { return row(.idle, Self.noWakeLine, .neutral) }

@@ -80,11 +80,12 @@ final class SidebarFinishedTests: XCTestCase {
     }
 
     private func column(
-        _ status: AgentStatus, process: String? = "claude", agent: String? = "Claude", asks: Bool = false, unsaved: Bool = false
+        _ status: AgentStatus, process: String? = "claude", agent: String? = "Claude", asks: Bool = false, unsaved: Bool = false,
+        reason: AgentAttentionReason? = nil
     ) -> ColumnInfo {
         var column = ColumnInfo(
             index: 0, processName: process, abbreviatedCwd: "~/app", isFocused: false, isWebView: false, webTitle: nil,
-            terminalTitle: nil, agentStatus: status, isEditor: unsaved, editorFileName: nil, attentionReason: asks ? .question("Which date?") : nil
+            terminalTitle: nil, agentStatus: status, isEditor: unsaved, editorFileName: nil, attentionReason: asks ? .question("Which date?") : reason
         )
         column.agentLabel = agent
         column.editorIsDirty = unsaved
@@ -112,6 +113,31 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(commits.rowSummary.status.text, "15 commits not pushed · changes not committed")
         XCTAssertEqual(unsaved.rowSummary.status.text, "unsaved edits")
         XCTAssertNil(task("done", index: 6, finish: merged).workLeft)
+        // A turn just ended says so first.
+        var turnEnded = task("turn", index: 7, finish: merged, columns: [column(.needsAttention, reason: .turnFinished)])
+        turnEnded.unpushedCommits = 1
+        XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
+    }
+
+    /// Commits not pushed: none said without a remote, and a merged head's are on the base.
+    func testCommitsNotPushedNeedARemoteAndLeaveOutTheMergedHead() throws {
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: repo) }
+        func commit(_ message: String) throws {
+            _ = try UIFlowHarness.git(
+                ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", message], at: repo
+            )
+        }
+        _ = try UIFlowHarness.git(["init", "-q"], at: repo)
+        try commit("first")
+        XCTAssertNil(GitDetect.unpushedCommits(at: repo), "no remote")
+        _ = try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: repo)
+        try commit("second")
+        let merged = try UIFlowHarness.git(["rev-parse", "HEAD"], at: repo).trimmingCharacters(in: .whitespacesAndNewlines)
+        try commit("third")
+        XCTAssertEqual(GitDetect.unpushedCommits(at: repo)?.count, 2)
+        XCTAssertEqual(GitDetect.unpushedCommits(at: repo, excluding: merged)?.count, 1)
     }
 
     /// A session planned under a finished task keeps it in Tasks; without it, the task folds, and its row no longer

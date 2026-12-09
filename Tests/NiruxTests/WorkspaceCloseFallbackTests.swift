@@ -34,6 +34,18 @@ final class WorkspaceCloseFallbackTests: XCTestCase {
         return store.fallbackIndexAfterClosingWorkspace(at: index).map { store.workspaces[$0].id }
     }
 
+    /// A task the sidebar leaves out (folded under Finished) takes over after the ones it draws, before another space's.
+    func testATaskLeftOutOfTheDrawnListComesAfterTheDrawnOnes() {
+        func fallback(closing id: String, in specs: [String]) -> String? {
+            let store = makeStore(specs)
+            let drawn = { (list: [Int]) in list.filter { store.workspaces[$0].id != "f" } }
+            let index = store.workspaces.firstIndex { $0.id == id }!
+            return store.fallbackIndexAfterClosingWorkspace(at: index, drawn: drawn).map { store.workspaces[$0].id }
+        }
+        XCTAssertEqual(fallback(closing: "x", in: ["x", "f", "y", "b:work"]), "y")
+        XCTAssertEqual(fallback(closing: "x", in: ["x", "f", "b:work"]), "f")
+    }
+
     func testTakesTheNextActiveCardThenThePreviousOne() {
         let store = makeStore(["a", "b", "c"])
         XCTAssertEqual(fallbackID(closing: "b", in: store), "c")

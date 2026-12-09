@@ -248,7 +248,7 @@ screen and Finished is folded. A plain checkout folds only after one of the Lead
 daily pass. Work left (commits not pushed, changes not committed, unsaved edits) doesn't hold a task out: its row
 says so, and the Finished row counts the tasks that hold some. Until its pull request is read again after a
 launch, a task keeps its last verdict (`WorkspaceState.lastFinish`). Next and Previous task, and the pick after
-a close, walk the list as drawn. Organize › Keep in Tasks, on a row under Finished, takes one back
+a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of Tasks. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
 the list again.
 
