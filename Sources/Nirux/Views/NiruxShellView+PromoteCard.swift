@@ -45,8 +45,7 @@ extension NiruxShellView {
     /// row in sight, while the sidebar's rows move.
     private func fly(_ character: AgentCharacter, of task: WorkspaceState, from card: NSRect) {
         let list = sidebar.contentScrollView.contentView
-        guard sidebar.isExpanded, let target = sidebar.characterViews[task.id], list.bounds.contains(target.convert(target.bounds, to: list))
-        else { return }
+        guard let target = sidebar.characterViews[task.id], list.bounds.contains(target.convert(target.bounds, to: list)) else { return }
         let start = sidebar.clock()
         guard sidebar.characterLands(task.id, at: start + Self.flightDuration) else { return }
         let row = target.convert(target.bounds, to: self)
