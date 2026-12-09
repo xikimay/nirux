@@ -1174,6 +1174,70 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    /// Its pull request rides a merge train, here one another Nirux runs:
+    /// its due wake waits, its row says so, and it goes once the train ends.
+    func testAWakeWaitsForItsPullRequestsMergeTrain() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let now = Date().timeIntervalSince1970
+            kept.task.prInfo = Self.pullRequest(.open)
+            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
+            let queue = shell.mergeQueue(projectID: kept.task.profileID, repository: MQ.widgets)
+            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
+            _ = engine.handle(.start, now: 0)
+            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
+            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+            var released = false
+            defer { if !released { lock.release() } }
+            queue.reloadSaved()
+            XCTAssertTrue(queue.runsElsewhere)
+
+            kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
+            XCTAssertEqual(shell.wake(kept.task, now: now, snapshot: ProcessSnapshot()), .hold)
+            XCTAssertNotNil(kept.task.wake)
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            let held = try row(of: kept.task, in: shell)
+            XCTAssertEqual(held.rowSummary.status.text, "Wake waits for the merge train")
+            XCTAssertNotEqual(held.rowSummary.mark, .needsYou, "it ends by itself")
+            XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
+
+            lock.release()
+            released = true
+            queue.reloadSaved()
+            XCTAssertFalse(queue.runsElsewhere)
+            shell.checkAgentWakes(now: now)
+            harness.waitUntil("the wake in its prompt") { kept.claude.input.contains("for: renewal.") }
+            XCTAssertNil(kept.task.wake)
+        }
+    }
+
+    /// Its pull request merged: its next wake tells it, once, to start its
+    /// next change on a new branch; kept across a relaunch.
+    func testItsNextWakeSaysItsPullRequestMergedOnce() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let now = Date().timeIntervalSince1970
+            kept.task.prInfo = Self.pullRequest(.merged)
+            kept.task.wake = AgentWake(at: now - 1, reason: "renewal")
+            shell.checkAgentWakes(now: now)
+            let note = "Your pull request #4 merged: start your next change on a new branch from the freshly fetched base, not on this one."
+            harness.waitUntil("the wake, then the note, in its prompt") { kept.claude.input.contains("wake_me. " + note) }
+            harness.waitUntil("told") { kept.task.mergeTold == 4 }
+            XCTAssertNil(shell.mergedNote(of: kept.task), "once")
+            XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == kept.task.id }?.mergeTold, 4)
+        }
+    }
+
+    private static func pullRequest(_ state: GitHub.PullRequestState) -> PRInfo {
+        PRInfo(
+            number: 4, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+            url: "https://github.com/\(MQ.widgets.ownerAndName)/pull/4", additions: nil, deletions: nil, changedFiles: nil
+        )
+    }
+
     /// Its day's last wake goes and counts; the next one waits, its prompt
     /// free or not.
     func testTheDaysLastWakeGoesAndTheNextWaits() throws {

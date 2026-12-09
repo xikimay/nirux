@@ -229,12 +229,15 @@ extension AgentWake {
         }
     }
 
-    /// Why a wake whose time came waits for the user.
+    /// Why a wake whose time came waits: for the user, or for a train.
     public enum Hold: Hashable, Sendable {
         /// Its task is past its space's week budget, not let pass.
         case overBudget
         /// Its agent woke by itself `dailyCap` times this local day.
         case dailyCap
+        /// Its pull request rides a running merge train, which a turn could
+        /// stop: over once the train is.
+        case mergeTrain
     }
 
     /// Why a wake by itself waits for the user at `now`, if it does.
@@ -274,8 +277,8 @@ extension AgentWake {
         case sleep
         /// Its last write failed a moment ago.
         case retryLater
-        /// Its time, held for the user (`Hold`): until they let it go, or
-        /// the week or the day moves on.
+        /// Its time, held (`Hold`): until the user lets it go, the week or
+        /// the day moves on, or the train ends.
         case hold
         /// Its time, its prompt not free: a draft, a dialog, a turn.
         case wait
@@ -409,7 +412,7 @@ extension AgentWake {
         if byUser { return .waking }
         // The day's Continue is Wake Now: at their shell, that line says
         // what it starts.
-        if atShell, hold != .overBudget { return .waitsForClaude }
+        if atShell, hold == nil || hold == .dailyCap { return .waitsForClaude }
         return hold.map(State.held) ?? .waking
     }
 
@@ -426,6 +429,7 @@ extension AgentWake {
         case .waitsForClaude: "Wake is due · Claude is closed"
         case .held(.overBudget): "Needs you · over budget"
         case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
+        case .held(.mergeTrain): "Wake waits for the merge train"
         case .failed(let why): "Wake failed · \(why)"
         case .blocked(let why): "Wake waits · \(why)"
         }

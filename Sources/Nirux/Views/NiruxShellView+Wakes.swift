@@ -40,6 +40,8 @@ extension NiruxShellView {
             var said = "Noted: Nirux wakes you on \(AgentWake.stamp(wake.at, timeZone: zone)) (\(zone.identifier)) for: \(wake.reason)."
             if let replaced { said += " It replaces your wake of \(AgentWake.stamp(replaced.at, timeZone: zone)): one at a time." }
             switch wakeHold(of: caller, now: wake.at) {
+            case .mergeTrain?:
+                said += " Your pull request rides a merge train now: if it still does then, the wake waits for the train to end."
             case .overBudget?:
                 said += " This task is past its space's week budget: the wake waits until the user lets it go on, or the week's spend falls."
             case .dailyCap?:
@@ -75,12 +77,14 @@ extension NiruxShellView {
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
         guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
+        let merged = mergedNote(of: task)
+        let prompt = { wake.prompt(now: now, timeZone: .current) + (merged.map { " " + $0.words } ?? "") }
         switch step {
         case .write(fresh: true, _):
-            startAfresh(task, for: wake, saying: wake.prompt(now: now, timeZone: .current), model: target.model, now: now)
+            startAfresh(task, for: wake, saying: prompt(), model: target.model, now: now, telling: merged?.number)
         case .write(fresh: false, _):
             guard let claude = target.foreground else { break }
-            type(wake, saying: wake.prompt(now: now, timeZone: .current), into: target.column, of: task, keepingInFront: claude.instance, now: now)
+            type(wake, saying: prompt(), into: target.column, of: task, keepingInFront: claude.instance, now: now, telling: merged?.number)
         case .resume:
             resumeDeferredAgent(target.column, in: task)
             updateSidebar()
@@ -134,9 +138,19 @@ extension NiruxShellView {
         cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
-    /// Why `task`'s wake would wait for the user at `now`.
+    /// Why `task`'s wake would wait at `now`: its pull request's train
+    /// first, which ends by itself.
     func wakeHold(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        AgentWake.hold(overBudget: isOverBudget(task), wokeAt: task.wokeAt, now: now, timeZone: .current)
+        if task.prInfo.map(mergeQueueHolds) == true { return .mergeTrain }
+        return AgentWake.hold(overBudget: isOverBudget(task), wokeAt: task.wokeAt, now: now, timeZone: .current)
+    }
+
+    /// Its pull request merged since it was last told: said once, after its
+    /// next wake's words, so its next change starts off the merged branch.
+    func mergedNote(of task: WorkspaceState) -> (number: Int, words: String)? {
+        guard let pullRequest = task.prInfo, pullRequest.state == .merged, task.mergeTold != pullRequest.number else { return nil }
+        return (pullRequest.number, "Your pull request #\(pullRequest.number) merged: start your next change on a new branch "
+            + "from the freshly fetched base, not on this one.")
     }
 
     private struct WakeTarget {
@@ -236,7 +250,7 @@ extension NiruxShellView {
     /// turn it starts is the wake's; held back, its row says that it woke.
     func type(
         _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, keepingInFront process: ProcessInstance,
-        now: TimeInterval
+        now: TimeInterval, telling merged: Int? = nil
     ) {
         guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else { return }
         let next = wake.again(after: now, timeZone: .current)
@@ -247,6 +261,7 @@ extension NiruxShellView {
             guard let self, let task else { return }
             if typed != .left {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                if let merged { task.mergeTold = merged }
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             } else if task.isResident, task[keyPath: wake.slot] == next {
@@ -263,12 +278,15 @@ extension NiruxShellView {
     /// stays on the wake, which tries again later (`AgentWake.retryAfter`)
     /// unless a Claude opened on it by then; Wake Now's says why and lets
     /// the wake wait for its time again.
-    private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval) {
+    private func startAfresh(
+        _ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval, telling merged: Int?
+    ) {
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task, task[keyPath: wake.slot] == wake else { return }
             if !failed {
                 task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                if let merged { task.mergeTold = merged }
                 // In the worker's column, which may not be the one its wake was noted in.
                 let snapshot = ProcessSnapshot()
                 if let column = self.taskWorker(task, snapshot: snapshot), let claude = column.pty?.foregroundProcess(snapshot: snapshot),

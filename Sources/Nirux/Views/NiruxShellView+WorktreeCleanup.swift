@@ -178,7 +178,8 @@ extension NiruxShellView {
     /// An agent the user keeps is open at `path` or below it: nothing
     /// offers to clean that folder up.
     func keptAgentWorks(in path: String) -> Bool {
-        worktreeMembers(path).contains(where: \.isResident)
+        let isInside = Self.containment(in: path)
+        return workspaces.contains { $0.isResident && !$0.isClosing && isInside($0.cwd) }
     }
 
     /// The workspaces open at `path` or below it.

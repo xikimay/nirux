@@ -403,13 +403,14 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// Promote to Agent… on a task without a repository asks first (a task
-    /// changed under the alert says so and stays as it was), then keeps its
-    /// row under the Lead's, across a relaunch, where nothing archives it;
-    /// its sub-task lists among the tasks. Demote to Task asks nothing and
-    /// lists it where it was. A task in a repository and the Lead don't
-    /// offer it; a sub-task shows it dimmed, saying why, while its task is
-    /// open, kept or archived: its task closed, it is a task like the others.
+    /// Promote to Agent… on a task asks first (a task changed under the
+    /// alert says so and stays as it was), then keeps its row under the
+    /// Lead's, across a relaunch, where nothing archives it; its sub-task
+    /// lists among the tasks. Demote to Task asks nothing and lists it where
+    /// it was. The Lead doesn't offer it; a workspace that is no task, an
+    /// archived task, one whose folder is gone, and a sub-task while its
+    /// task is open, kept or archived show it dimmed, saying why: its task
+    /// closed, a sub-task is a task like the others.
     func testPromoteToAgentMenuItems() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -597,7 +598,7 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.showWhatItKnows(parser)
             let repository = (harness.repo as NSString).lastPathComponent
             harness.waitUntil("the notice") {
-                shell.projectMemoryPanel?.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
+                shell.projectMemoryPanel?.noticeLabel?.stringValue == "These are \(repository)’s notes: every Claude Code task in it reads and adds to them."
             }
             XCTAssertEqual(shell.projectMemoryPanel?.model?.agent, "Parser")
             XCTAssertEqual(shell.projectMemoryPanel?.noticeRow?.isHidden, false)

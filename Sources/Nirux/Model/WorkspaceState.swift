@@ -162,6 +162,9 @@ final class WorkspaceState {
     /// `AgentWake.dailyCap` of them hold the next (`AgentWake.hold`).
     /// Kept across launches.
     var wokeAt: [TimeInterval] = []
+    /// The pull request whose merge its agent was told of with a wake
+    /// (`NiruxShellView.mergedNote`). Kept across launches.
+    var mergeTold: Int?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the

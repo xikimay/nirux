@@ -77,7 +77,14 @@ final class WaitingTaskFlowTests: XCTestCase {
             let promote = try XCTUnwrap(shell.sidebar.workspaceActionMenu(workspaceIndex: row.index, columnIndex: nil)
                 .item(withTitle: NiruxShellView.promoteToAgentTitle))
             XCTAssertFalse(promote.isEnabled)
-            XCTAssertEqual(promote.toolTip, NiruxShellView.waitingResidentRefusal)
+            XCTAssertEqual(promote.toolTip, "Not started: it starts once what it waits for merges.")
+            let index = try XCTUnwrap(task.mergeWaits.firstIndex { $0.pendingStart != nil })
+            let waiting = task.mergeWaits[index]
+            task.mergeWaits[index].startingBranch = "release/catalog"
+            XCTAssertEqual(shell.residentOffer(task), .refused("Starting: it can be kept once it has started."))
+            task.mergeWaits[index].failure = "No base branch of origin could be fetched"
+            XCTAssertEqual(shell.residentOffer(task), .refused("It didn't start: see why on its row."))
+            task.mergeWaits[index] = waiting
             XCTAssertTrue(try harness.callLeadTool(LeadTools.listTasks, lead: lead).text.contains(row.rowSummary.status.text))
             XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == task.id }?.columns.count, 0)
             shell.saveState()

@@ -259,7 +259,8 @@ extension WorkspaceInfo {
         if let wake {
             var summary = switch wake.state {
             case .failed: row(.error, wake.line, .error)
-            // Only the user lets a held wake go.
+            // A train ends by itself; only the user lets the other holds go.
+            case .held(.mergeTrain): row(.idle, wake.line, .neutral)
             case .held: row(.needsYou, wake.line, .needsYou)
             case .next, .waking, .waitsForClaude, .blocked: row(.idle, wake.line, .neutral)
             }

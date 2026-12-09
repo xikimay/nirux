@@ -41,7 +41,7 @@ final class ProjectMemoryPanel: NSObject {
         /// Above the list: what turns the memory off or moves it, else
         /// that a kept agent's notes are its repository's.
         var notice: String? {
-            location.notice ?? (agentInRepository ? "These are \(repository)’s notes: every task in it reads and adds to them." : nil)
+            location.notice ?? (agentInRepository ? "These are \(repository)’s notes: every Claude Code task in it reads and adds to them." : nil)
         }
     }
 

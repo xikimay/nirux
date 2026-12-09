@@ -23,7 +23,13 @@ extension NiruxShellView {
     static let subtaskResidentRefusal = "Its task waits for it: promote that task instead."
     static let subtaskOfAgentRefusal = "Its task, kept as an agent, waits for it."
     static let archivedResidentRefusal = "Archived: unarchive it first."
-    static let waitingResidentRefusal = "Not started: it starts once what it waits for merges."
+    static func waitingResidentRefusal(_ state: MergeWait.WaitingState) -> String {
+        switch state {
+        case .waits: "Not started: it starts once what it waits for merges."
+        case .starting: "Starting: it can be kept once it has started."
+        case .needsYou: "It didn't start: see why on its row."
+        }
+    }
     static let notTaskResidentRefusal = "Only a task can become an agent: start one with ⌘N."
     static let goneResidentRefusal = "Its folder is gone: nothing is left to keep."
     static let busyResidentRefusal = "A merge or clean-up of its folder is running."
@@ -39,7 +45,7 @@ extension NiruxShellView {
             return .refused(Self.busyResidentRefusal)
         }
         // What unarchiving wouldn't change comes first.
-        if workspace.isWaitingTask { return .refused(Self.waitingResidentRefusal) }
+        if let waiting = workspace.waitingStart?.waitingState { return .refused(Self.waitingResidentRefusal(waiting)) }
         guard FileManager.default.fileExists(atPath: workspace.cwd) else { return .refused(Self.goneResidentRefusal) }
         guard Self.isTask(workspace) else { return .refused(Self.notTaskResidentRefusal) }
         if isSubtask(workspace) {

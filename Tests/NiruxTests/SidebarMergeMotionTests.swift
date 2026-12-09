@@ -139,7 +139,7 @@ final class SidebarMergeMotionTests: XCTestCase {
     func testChecksPassingAndTheMergePlayOnce() throws {
         let clock = Clock()
         let kept = { (pr: PRInfo) -> WorkspaceInfo in
-            var kept = self.row("kept", index: 6, pr: pr)
+            var kept = self.row("kept", index: 8, pr: pr)
             kept.isResident = true
             return kept
         }

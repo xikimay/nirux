@@ -274,8 +274,9 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
         }
     }
 
-    /// Offered on the task on screen when it has no repository, with the
-    /// team off too: Promote to Agent… asks first, Demote to Task doesn't.
+    /// Offered on the task on screen, with the team off too, dimmed with why
+    /// where it can't be kept: Promote to Agent… asks first, Demote to Task
+    /// doesn't.
     func testPromoteToAgentCommands() throws {
         try UIFlowHarness.run { harness in
             let checkout = try XCTUnwrap(harness.paletteCommands().first { $0.title == NiruxShellView.promoteToAgentTitle })
