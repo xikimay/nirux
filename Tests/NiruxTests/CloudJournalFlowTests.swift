@@ -258,8 +258,9 @@ final class CloudJournalFlowTests: XCTestCase {
             pty.sendRaw("second draft")
             let second = cloud.answer("New answer", to: nextWait)
             waitForAnswer(second, in: task, harness)
-            harness.waitUntil("Claude ready for an explicit click") {
-                pty.acceptsCloudAnswer(to: end, foreground: claude, clicked: true)
+            harness.waitUntil("the only hold is the draft") {
+                Date().timeIntervalSince1970 - pty.lastAgentActivityAt >= AgentStatusMachine.quietBeforeQuickAnswer
+                    && pty.acceptsCloudAnswer(to: end, foreground: claude, clicked: true)
             }
             shell.syncCloudJournals(snapshot: harness.shownReading())
             shell.typeCloudAnswer(CloudAnswerLink(journal: journal, sequence: first))
@@ -295,6 +296,16 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, answer)
             shell.typeCloudAnswer(CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer))
             harness.waitUntil("the click typed the answer") { worker.input.contains("Explicit answer") }
+            pty.sendRaw("\r")
+            try hook(.userPromptSubmit, of: column, in: shell)
+            let nextEnd = Date().timeIntervalSince1970
+            try hook(.stop, of: column, in: shell, saying: "One more?", at: nextEnd)
+            let next = NiruxShellView.cloudTurnStop(nextEnd)
+            sync(harness, until: "the next turn opens its own wait") {
+                cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == next }
+            }
+            cloud.answer("Ordinary answer", to: next)
+            sync(harness, until: "the next clean turn receives its answer automatically") { worker.input.contains("Ordinary answer") }
         }
     }
 
