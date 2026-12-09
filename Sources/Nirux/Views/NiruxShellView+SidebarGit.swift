@@ -11,7 +11,8 @@ extension NiruxShellView {
         runCompactsAtTurnEnd(snapshot: snapshot)
         let processTableRead = !snapshot.isEmpty
         let now = date.timeIntervalSince1970
-        let visibleIndices = visibleWorkspaceIndices
+        // The store's order: the sidebar lists Finished apart itself, and drags count in this order.
+        let visibleIndices = workspaceStore.visibleWorkspaceIndices
         let parents = workspaceStore.activeParents(in: activeProfileID)
         let (foregroundProcesses, invalidatedSessionBinding) = followForegroundProcesses(snapshot: snapshot, now: now)
         let approvalHolds = releaseApprovalsNotHeld()
@@ -75,7 +76,7 @@ extension NiruxShellView {
             )
             info.finish = finish(of: workspace, missions: missions[workspace.id] ?? [], leads: leads, now: now)
             if info.finish != nil {
-                info.unpushedCommits = workspace.prInfo == nil ? workspace.unpushed.count : 0
+                info.unpushedCommits = Self.countsCommits(workspace) ? workspace.unpushed.count : 0
                 info.hasUncommittedChanges = workspace.gitContext?.identity.isDirty == true
             }
             if workspace.isLead {
@@ -233,10 +234,10 @@ extension NiruxShellView {
     /// (`WorkspaceState.lastFinish`). `leads`: each Lead's space, by its id.
     func finish(of workspace: WorkspaceState, missions: [Mission], leads: [String: String], now: TimeInterval) -> DailyPass.Finish? {
         guard !workspace.isLead, !workspace.isResident, !workspace.isInactive, !workspace.isClosing else { return nil }
-        if let merged = workspace.prInfo?.mergedAt, workspace.lastMergedAt != merged { workspace.lastMergedAt = merged }
         let resultAt = DailyPass.resultAt(missions)
-        // Commits count for a task with no pull request: a merged or closed one's are on GitHub.
-        let commits = workspace.prInfo == nil && resultAt != nil
+        // Read for a task quiet for a day since its last turn whose result was sent.
+        let isQuietSinceItsTurn = workspace.lastActivityAt.map { now - $0 >= DailyPass.unattendedAfter } ?? true
+        let commits = Self.countsCommits(workspace) && resultAt != nil && isQuietSinceItsTurn
             ? workspace.gitContext?.identity.head.map { UnpushedCommits.Read(head: $0, pullRequestReadAt: workspace.pullRequestReadAt) }
             : nil
         if let commits, workspace.unpushed.asked != commits { readUnpushedCommits(of: workspace, at: commits) }
@@ -251,6 +252,14 @@ extension NiruxShellView {
         let finish = outcome != nil && isQuiet(workspace, task, missions: missions, leads: leads, now: now) ? outcome : nil
         if isRead, workspace.lastFinish != finish { workspace.lastFinish = finish }
         return finish
+    }
+
+    /// Commits not pushed count for a task with no pull request, or not read yet whose last verdict was its result:
+    /// a merged or closed one's are on GitHub.
+    static func countsCommits(_ workspace: WorkspaceState) -> Bool {
+        guard workspace.pullRequestReadAt == nil else { return workspace.prInfo == nil }
+        if case .resultSent? = workspace.lastFinish { return true }
+        return false
     }
 
     private func isQuiet(

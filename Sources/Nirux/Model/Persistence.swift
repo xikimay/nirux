@@ -910,7 +910,7 @@ struct PersistedWorkspace: Codable {
         budgetPassedAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .budgetPassedAt)) ?? nil
         keptInTasksAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .keptInTasksAt)) ?? nil
         lastFinish = (try? container.decodeIfPresent(DailyPass.Finish.self, forKey: .lastFinish)) ?? nil
-        lastMergedAt = try container.decodeIfPresent(TimeInterval.self, forKey: .lastMergedAt)
+        lastMergedAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .lastMergedAt)) ?? nil
         blockerIsFromLead = (try? container.decodeIfPresent(Bool.self, forKey: .blockerIsFromLead)) ?? false
         // Only badges: a shape this build can't read never fails the state.
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil

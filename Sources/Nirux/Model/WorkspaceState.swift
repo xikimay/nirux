@@ -271,7 +271,8 @@ final class WorkspaceState {
     var keptInTasksAt: TimeInterval?
     /// Its last Finished verdict, saved: it holds until its pull request is read again (a launch), so no row jumps.
     var lastFinish: DailyPass.Finish?
-    /// When its pull request merged, saved: its activity until the pull request is read again after a launch.
+    /// When its pull request merged, as last read and saved: its activity until the pull request is read again after a
+    /// launch.
     var lastMergedAt: TimeInterval?
     /// What its branch holds that no remote has: a task with no pull request whose result was sent.
     var unpushed = UnpushedCommits()
@@ -629,6 +630,7 @@ extension WorkspaceState {
               !(context.identity.isDirty && Self.isTerminalPullRequest(info))
         else { return false }
         pullRequestReadAt = readStartedAt
+        if lastMergedAt != info?.mergedAt { lastMergedAt = info?.mergedAt }
         guard prInfo != info else { return false }
         prInfo = info
         return true
