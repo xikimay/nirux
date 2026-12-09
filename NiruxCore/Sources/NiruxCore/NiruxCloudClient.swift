@@ -60,10 +60,9 @@ public struct NiruxCloudClient: Sendable {
 
     /// Writes `data` in the journal of a task this Mac runs, once per
     /// `key`; the entry's number. A key writes one entry: the server
-    /// answers a key it knows with the entry it wrote then, which is
-    /// refused here when it is another one (the task's own start key
-    /// included). The server answers 409 once the task is no longer the
-    /// Mac's.
+    /// answers a key it knows with the entry it wrote then, which
+    /// `NiruxCloud.Line` tells from a new one by its number. The server
+    /// answers 409 once the task is no longer the Mac's.
     public func append(_ data: NiruxCloud.EntryData, to taskID: String, key: UUID) async throws -> Int {
         struct Written: Encodable {
             let key: String
@@ -73,7 +72,6 @@ public struct NiruxCloudClient: Sendable {
         let entry: NiruxCloud.Entry = try await send(
             "POST", "tasks/\(taskID)/journal", body: Written(key: key.uuidString.lowercased(), data: data)
         )
-        guard entry.data == data else { throw Failure.keyTaken }
         return entry.seq
     }
 
@@ -162,8 +160,6 @@ public struct NiruxCloudClient: Sendable {
         case unreadable(String)
         /// Something other than HTTP answered.
         case notHTTP
-        /// The key had already written another entry.
-        case keyTaken
 
         init(status: Int, location: String?, body: Data) {
             struct Reason: Decodable { let error: String }
@@ -185,7 +181,7 @@ public struct NiruxCloudClient: Sendable {
             switch self {
             case .signInAsked, .refused: true
             case .answered(let status, let reason): status == 400 && reason != nil
-            case .unreadable, .notHTTP, .keyTaken: false
+            case .unreadable, .notHTTP: false
             }
         }
 
@@ -217,8 +213,6 @@ public struct NiruxCloudClient: Sendable {
                 "The answer isn’t one of a nirux-cloud server (\(reason))."
             case .notHTTP:
                 "Nirux got no HTTP answer from the server."
-            case .keyTaken:
-                "The server holds another entry under this key."
             }
         }
     }
@@ -275,7 +269,7 @@ extension NiruxCloud {
                     + "server, check that its containers run (docker compose ps)."
             case .unreadable, .notHTTP:
                 return "\(name) answered, but not as a nirux-cloud server: check the address. " + (failure.errorDescription ?? "")
-            case .answered, .keyTaken:
+            case .answered:
                 return failure.errorDescription ?? ""
             }
         }

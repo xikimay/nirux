@@ -32,16 +32,13 @@ extension NiruxCloud {
             case started(taskID: String)
             /// The server took the kept entry `key` as entry `seq`. A number
             /// the line had read before keeping it is another entry under the
-            /// same key, as `taken`.
+            /// same key, which an older save named again: the entry takes the
+            /// next key.
             case wrote(UUID, seq: Int)
             /// The server will never take the kept entry `key` (it answered
             /// 400): the line goes on without it and reads the journal again,
             /// which says what the server holds.
             case refused(UUID)
-            /// The server holds another entry under the kept entry `key`
-            /// (`keyTaken`): an older save named it again. The entry takes
-            /// the next key.
-            case taken(UUID)
             /// The task is no longer this Mac's (409), no longer on the server
             /// (the API's own 404), or never to be started there (a 400 on the
             /// start).
@@ -87,23 +84,23 @@ extension NiruxCloud {
                 next.taskID = id
             case .wrote(let written, let seq):
                 guard let first = kept.first, first.key == written else { return self }
-                guard seq > first.seen else { return after(.taken(written)) }
+                guard seq > first.seen else {
+                    next.kept[0] = Kept(key: Self.key(key, keptCount), data: first.data, seen: first.seen)
+                    next.keptCount += 1
+                    return next
+                }
                 next.kept.removeFirst()
             case .refused(let refused):
                 guard kept.first?.key == refused else { return self }
                 next.kept.removeFirst()
                 next.runner = nil
-            case .taken(let taken):
-                guard let first = kept.first, first.key == taken else { return self }
-                next.kept[0] = Kept(key: Self.key(key, keptCount), data: first.data, seen: first.seen)
-                next.keptCount += 1
             case .lost:
                 next.isLost = true
                 next.runner = nil
                 next.kept = []
                 next.unsaid = []
             case .resumed(let journal, let stops):
-                guard runner == nil else { return self }
+                guard runner == nil, kept.isEmpty else { return self }
                 // Each entry the Mac wrote took a number: keys go on past them,
                 // whatever an older save says.
                 next.keptCount = max(keptCount, journal.last?.seq ?? 0)
