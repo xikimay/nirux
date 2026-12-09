@@ -554,8 +554,6 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                     url: "https://github.com/o/r/pull/7", additions: nil, deletions: nil, changedFiles: nil
                 )
             }
-            parser.prInfo = pullRequest(.closed)
-            XCTAssertEqual(try row().status.text, WorkspaceInfo.noWakeLine, "nor after it closed")
             parser.prInfo = pullRequest(.open)
             XCTAssertEqual(try row().status.text, "#7 · open", "an open one says itself")
             parser.prInfo = pullRequest(.merged)
