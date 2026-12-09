@@ -133,6 +133,14 @@ extension NiruxShellView {
         return .some(taskWorker(task, snapshot: snapshot))
     }
 
+    func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
+        guard let journal = task.cloudJournal, let answers = journal.line.runner?.toGive, !answers.isEmpty,
+              let pty = taskWorker(task, snapshot: snapshot)?.pty,
+              answers.contains(where: { $0.stop == Self.cloudTurnStop(pty.agentLastTurnEndedAt) }), pty.hasPromptDraft else { return nil }
+        return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
+                                headline: "Cloud answer waits for an empty prompt", tone: .needsYou)
+    }
+
     /// What a task's Claude said at the end of a turn.
     func cloudJournalSaid(_ words: String, by column: ColumnState, in workspace: WorkspaceState) {
         guard let line = workspace.cloudJournal?.line, showsInCloud(workspace) == true,
@@ -360,8 +368,8 @@ extension NiruxShellView {
             return
         }
         // A hook still in the queue may say Claude moved on.
-        guard AgentHookCenter.shared.drain(), pty.acceptsQuickAnswer(to: endedAt, foreground: foreground),
-              !sideEffects.sharesTerminalInput(heartbeat, foreground.instance), let held = workspace.cloudJournal
+        guard AgentHookCenter.shared.drain(), !sideEffects.sharesTerminalInput(heartbeat, foreground.instance),
+              pty.acceptsCloudAnswer(to: endedAt, foreground: foreground), let held = workspace.cloudJournal
         else { return }
         // An editor can take the terminal after the heartbeat sampled it.
         let snapshot = readsProcesses()

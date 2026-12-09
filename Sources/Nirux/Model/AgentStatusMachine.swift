@@ -229,6 +229,8 @@ struct AgentStatusMachine {
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
+    /// A Cloud answer may verify the prompt Claude redraws after this shortcut.
+    private(set) var promptShortcut: (turn: TimeInterval, at: TimeInterval)?
     /// The last of those that may have left text (`mayLeaveText`): an Enter
     /// or a move after it takes nothing away (one may accept an `@file`
     /// completion and send nothing).
@@ -896,10 +898,11 @@ struct AgentStatusMachine {
     /// hook's continuation runs its spinner before any hook says so).
     /// Anything else, and "yes" could land in a draft, a dialog or a later
     /// turn.
-    func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?, now: TimeInterval) -> Bool {
+    func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?, now: TimeInterval, verifyingPromptReturn: Bool = false) -> Bool {
         guard let foreground, foreground.interactiveAgent == .claude, foreground.instance.startedAt <= turnEndedAt
         else { return false }
-        return isCurrentTurnEnd(turnEndedAt) && !hasDraft && pendingDialogs.isEmpty && !hookWorking
+        let draftAllowsAnswer = !hasDraft || (verifyingPromptReturn && promptShortcut?.turn == turnEndedAt)
+        return isCurrentTurnEnd(turnEndedAt) && draftAllowsAnswer && pendingDialogs.isEmpty && !hookWorking
             && now - lastReadAt >= Self.quietBeforeQuickAnswer
     }
 
@@ -1297,9 +1300,18 @@ struct AgentStatusMachine {
     static func isCancelKey(_ keys: Data) -> Bool {
         guard keys.count <= 24 else { return false }
         if keys == Data([0x1B]) || keys == Data([0x03]) { return true }
-        guard let text = String(data: keys, encoding: .ascii), text.hasPrefix("\u{1B}["), let final = text.last,
+        return extendedKey(keys).map { ($0.code == 27 && $0.modifiers == 0) || ($0.code == 99 && $0.modifiers == 4) } ?? false
+    }
+
+    static func isPromptShortcut(_ keys: Data) -> Bool {
+        if keys.count == 1 { return keys.first == 7 || keys.first == 26 }
+        return extendedKey(keys).map { $0.modifiers == 4 && ($0.code == 103 || $0.code == 122) } ?? false
+    }
+
+    private static func extendedKey(_ keys: Data) -> (code: Int, modifiers: Int)? {
+        guard keys.count <= 24, keys.first == 0x1B, let text = String(data: keys, encoding: .ascii), text.hasPrefix("\u{1B}["), let final = text.last,
               final == "u" || final == "~"
-        else { return false }
+        else { return nil }
         // Each field, its sub-fields: "99;69:1" is [["99"], ["69", "1"]].
         let fields = text.dropFirst(2).dropLast().split(separator: ";", omittingEmptySubsequences: false)
             .map { $0.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) } }
@@ -1309,12 +1321,12 @@ struct AgentStatusMachine {
             mods = fields.count > 1 ? fields[1].first ?? nil : 1
             event = fields.count > 1 && fields[1].count > 1 ? fields[1][1] : 1
         } else {
-            guard fields.count == 3, fields[0].first == 27 else { return false }
+            guard fields.count == 3, fields[0].first == 27 else { return nil }
             (code, mods, event) = (fields[2].first ?? nil, fields[1].first ?? nil, 1)
         }
-        guard let code, let mods, mods >= 1, event != 3 else { return false }
+        guard let code, let mods, mods >= 1, event != 3 else { return nil }
         let held = (mods - 1) & ~(64 | 128)
-        return (code == 27 && held == 0) || (code == 99 && held == 4)
+        return (code, held)
     }
 
     /// Whether `dialog` waits for a key yet: none that answers it reached it
@@ -1496,6 +1508,9 @@ struct AgentStatusMachine {
         if inFront == nil, !answersAgy, keys.map(Self.sendsPrompt) ?? true {
             submitKeys = Array((submitKeys + [time]).suffix(Self.promptMemory))
             if byNirux { niruxSubmitKeys = Array((niruxSubmitKeys + [time]).suffix(Self.promptMemory)) }
+        }
+        if let keys, Self.isPromptShortcut(keys), inFront == nil, lastForegroundName == "claude", isCurrentTurnEnd(lastTurnEndedAt) {
+            promptShortcut = (lastTurnEndedAt, time)
         }
         if inFront == nil, !answersAgy, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
             lastDraftInputAt = time
@@ -1940,6 +1955,7 @@ struct AgentStatusMachine {
         hookTurnInFlight = false
         lastInputAt = 0
         lastUserInputAt = 0
+        promptShortcut = nil
         lastDraftInputAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil

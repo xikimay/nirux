@@ -28,7 +28,7 @@ enum TerminalScreenText {
     /// surface access shaped as expected.
     static func wholeScreen(_ session: InMemoryTerminalSession) -> String? {
         withSurface(session) { surface -> String? in
-            readWholeScreen(surface)
+            readScreen(surface, tag: GHOSTTY_POINT_SCREEN)
         } ?? nil
     }
 
@@ -55,10 +55,23 @@ enum TerminalScreenText {
         withSurface(session) { $0 }
     }
 
-    private static func readWholeScreen(_ surface: ghostty_surface_t) -> String? {
+    static let claudePromptPrefix = "❯\u{A0}"
+    static let claudePromptBytes = Data(claudePromptPrefix.utf8)
+
+    static func hasEmptyClaudePrompt(_ session: InMemoryTerminalSession) -> Bool? {
+        guard let rows = withSurface(session, { readScreen($0, tag: GHOSTTY_POINT_ACTIVE) }) ?? nil else { return nil }
+        var lines = rows.components(separatedBy: "\n")
+        while lines.last == "" { lines.removeLast() }
+        if let footer = lines.last?.trimmingCharacters(in: .whitespaces), footer == "? for shortcuts" || footer.hasPrefix("⏵⏵ ") { lines.removeLast() }
+        let box = lines.suffix(3)
+        guard box.count == 3, let border = box.first, border.count >= 8, border.allSatisfy({ $0 == "─" }) else { return false }
+        return box.dropFirst().first == claudePromptPrefix + " " && box.last == border
+    }
+
+    private static func readScreen(_ surface: ghostty_surface_t, tag: ghostty_point_tag_e) -> String? {
         let selection = ghostty_selection_s(
-            top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            top_left: ghostty_point_s(tag: tag, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: tag, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
             rectangle: false
         )
         var text = ghostty_text_s()
