@@ -148,14 +148,14 @@ extension NiruxShellView {
         let agent: AgentWake.Agent
     }
 
-    /// The column a wake goes to, and its row reads: of the one that noted
-    /// it and the task's worker, the first whose Claude runs or waits to
-    /// resume there; else the one that noted it, where Wake Now starts one.
+    /// The column a wake goes to, and its row reads: the one that noted it
+    /// while its Claude runs or waits to resume there, else the task's
+    /// worker.
     func wakeColumn(_ task: WorkspaceState, wake: AgentWake, snapshot: ProcessSnapshot) -> ColumnState? {
         let terminals = task.columns.filter { $0.pty != nil && !$0.isClosing }
         let noted = wake.agentUUID.flatMap { uuid in terminals.first { $0.agentUUID == uuid } }
-        let worker = taskWorker(task, snapshot: snapshot)
-        return [noted, worker].lazy.compactMap { $0 }.first { $0.runningOrDeferredAgent(snapshot: snapshot) == .claude } ?? noted ?? worker
+        if let noted, noted.runningOrDeferredAgent(snapshot: snapshot) == .claude { return noted }
+        return taskWorker(task, snapshot: snapshot) ?? noted
     }
 
     /// Its column as a wake reads it: nil while its task switches CLI or

@@ -1472,13 +1472,6 @@ final class AgentWakeFlowTests: XCTestCase {
             let ran = try XCTUnwrap(task.columns.last?.agentUUID)
             task.watch = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "new quotes", agentUUID: ran, every: .hour)
             XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Wake waits · Codex runs there")
-            // Its own terminal at its shell, Codex beside it: Wake Now starts Claude there.
-            harness.waitUntil("its shell in front") {
-                guard let pty = task.columns.first?.pty, let shellPID = pty.shellPID else { return false }
-                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
-            }
-            task.watch?.agentUUID = try XCTUnwrap(task.columns.first?.agentUUID)
-            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Wake is due · Claude is closed")
         }
     }
 

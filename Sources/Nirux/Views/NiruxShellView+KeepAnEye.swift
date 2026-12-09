@@ -52,6 +52,7 @@ extension NiruxShellView {
     /// Why no one Claude Code of `task` can take its looks.
     func noLookColumn(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> String {
         let name = Self.bannerName(of: task)
+        if snapshot.isEmpty { return "Nirux couldn't read the terminals of “\(name)”: try again." }
         if claudeTerminals(of: task, snapshot: snapshot).count > 1 {
             return "“\(name)” runs Claude Code in several terminals: close all but one, so its looks go to one."
         }
