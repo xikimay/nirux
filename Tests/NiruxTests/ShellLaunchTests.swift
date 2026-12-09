@@ -158,7 +158,20 @@ final class ShellLaunchTests: XCTestCase {
     /// the launch: the row says the agent didn't start.
     func testAStartupThatBecomesAnotherProgramSaysTheAgentDidNotStart() throws {
         let column = try column(startup: "exec /bin/cat > /dev/null")
+        let pty = try XCTUnwrap(column.pty)
+        var sampledBeforeExec = false
+        column.readsProcesses = {
+            guard let pid = pty.shellPID else { return ProcessSnapshot(entries: []) }
+            sampledBeforeExec = true
+            return ProcessSnapshot(entries: [
+                .init(pid: pid, parentPID: getpid(), processGroupID: pid, terminalForegroundProcessGroupID: pid,
+                      name: "Nirux", startedAt: 0, arguments: ["Nirux"], hasExecuted: false)
+            ])
+        }
         column.launch(agent, agent: .claude)
+        waitUntil("the launch sampled its forked child") { sampledBeforeExec }
+        XCTAssertEqual(column.shellLaunch?.didNotStart, false)
+        column.readsProcesses = { ProcessSnapshot() }
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
         XCTAssertEqual(file("ran"), "")
     }
@@ -198,20 +211,24 @@ final class ShellLaunchTests: XCTestCase {
         waitUntil("the shell is at its own prompt") { column.shellLaunch?.didNotStart == true }
         let pty = try XCTUnwrap(column.pty)
         let shellPID = try XCTUnwrap(pty.shellPID)
-        pty.sendRaw("set +m; /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; sleep 30' &\n")
-        waitUntil("the helper runs on no terminal") {
+        pty.sendRaw("set +m; /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; sleep 120' &\n")
+        func detachedHelper() -> ProcessInstance? {
             let snapshot = ProcessSnapshot()
-            return snapshot.tree(of: shellPID).contains { $0.name == "perl" && snapshot.terminalDevice(of: $0.process.pid) == nil }
+            return snapshot.tree(of: shellPID).first { $0.name == "perl" && snapshot.terminalDevice(of: $0.process.pid) == nil }?.process
         }
+        waitUntil("the helper runs on no terminal") { detachedHelper() != nil }
+        let helper = try XCTUnwrap(detachedHelper())
+        defer { if ProcessInstance.running(pid: helper.pid) == helper { kill(helper.pid, SIGTERM) } }
         XCTAssertTrue(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()))
         XCTAssertFalse(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot { _, _ in EPERM }))
-        pty.sendRaw("sleep 30 &\n")
+        pty.sendRaw("sleep 120 & shell_job=$!\n")
         waitUntil("the job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
         XCTAssertTrue(ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" })
-        pty.sendRaw("kill %1\n")
+        pty.sendRaw("kill \"$shell_job\"\n")
         waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
-        column.launch(agent, agent: .claude)
+        column.launch(agent, agent: .claude, waitingFor: .onTerminal)
         waitUntil("started again past the helper") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(ProcessInstance.running(pid: helper.pid), helper)
     }
 
     /// The row of an agent that didn't start is red and offers Start again;

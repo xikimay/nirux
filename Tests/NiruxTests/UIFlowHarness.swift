@@ -207,7 +207,7 @@ final class UIFlowHarness {
     }
 
     private func installDoubles() {
-        shell.sideEffects.launchAgent = { [weak self] _, command, _, setup in
+        shell.sideEffects.runAgentLaunch = { [weak self] _, command, _, setup, _ in
             self?.agentLaunches.append(setup.map { "\($0); \(command)" } ?? command)
         }
         shell.sideEffects.startRestoredAgent = { [weak self] _, command in

@@ -138,7 +138,7 @@ final class OnboardingChecklistViewTests: XCTestCase {
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
         shell.stopHeartbeat()
         var typed: [(ColumnState, String)] = []
-        shell.sideEffects.launchAgent = { column, command, _, _ in typed.append((column, command)) }
+        shell.sideEffects.runAgentLaunch = { column, command, _, _, _ in typed.append((column, command)) }
         var hooksWritten = 0
         shell.sideEffects.writeAgentHooks = {
             hooksWritten += 1

@@ -38,9 +38,9 @@ final class LeadToolsFlowTests: XCTestCase {
             try "#!/bin/zsh\nprintf '%s\\0' \"$@\" > \"$PWD/.launch-arguments\"\nexec -a claude /bin/cat > /dev/null\n"
                 .write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
-            let launch = ShellSideEffects().launchAgent
-            shell.sideEffects.launchAgent = { column, command, agent, setup in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup)
+            let launch = ShellSideEffects().runAgentLaunch
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
             }
             let front = shell.activeWorkspace
             let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
@@ -71,9 +71,11 @@ final class LeadToolsFlowTests: XCTestCase {
             let shell = harness.shell
             let lead = try makeLead(harness)
             let claude = harness.root + "/claude"
-            let launch = ShellSideEffects().launchAgent
-            shell.sideEffects.launchAgent = { column, command, agent, setup in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup)
+            let launch = ShellSideEffects().runAgentLaunch
+            var restartJobs: [ColumnState.RestartJobs] = []
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+                restartJobs.append(jobs)
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
             }
             let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
             XCTAssertFalse(started.isError, started.text)
@@ -107,6 +109,7 @@ final class LeadToolsFlowTests: XCTestCase {
             harness.waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
             shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
             harness.waitUntil("the agent runs") { column.shellLaunch == nil }
+            XCTAssertEqual(restartJobs, [.allDescendants, .onTerminal])
             XCTAssertEqual(column.shellGeneration, 1)
             XCTAssertFalse(shell.activeWorkspace === task)
             shell.showLaunchTerminal(workspaceIndex: index, columnIndex: 0)

@@ -632,8 +632,8 @@ final class ColumnState {
     /// agent does: nothing is typed, and a shell takes the terminal after it.
     /// A shell not started yet starts with it; a running one is hung up and
     /// started again with it.
-    func runAsShellCommand(_ command: String) {
-        guard let pty, pty.shellPID == nil, !pty.hasExited else { return restartTerminal(running: command) { _ in true } }
+    func runAsShellCommand(_ command: String, waitingFor jobs: RestartJobs) {
+        guard let pty, pty.shellPID == nil, !pty.hasExited else { return restartTerminal(running: command, waitingFor: jobs) { _ in true } }
         guard isShellStartScheduled else { return startShell(command: command) }
         scheduledCommand = command
     }
@@ -1037,14 +1037,23 @@ final class ColumnState {
         )
     }
 
+    enum RestartJobs {
+        case allDescendants, onTerminal
+    }
+
     /// A restored column starts directly. A live terminal waits for its
     /// shell and jobs to exit before the caller can authorize the new launch.
     func restartTerminal(
-        running command: String, canStop: @MainActor () -> Bool = { true }, starts: @escaping @MainActor @Sendable (_ stillRunning: [String]) -> Bool
+        running command: String, waitingFor jobs: RestartJobs = .allDescendants, canStop: @MainActor () -> Bool = { true },
+        starts: @escaping @MainActor @Sendable (_ stillRunning: [String]) -> Bool
     ) {
         guard !isRestartingShell, terminalSpec != nil else { return }
         let shellName = (PtySession.defaultShell as NSString).lastPathComponent
-        var processes = pty?.shellPID.map { ProcessSnapshot().tree(of: $0) } ?? []
+        var processes: [(process: ProcessInstance, name: String)] = pty?.shellPID.map { pid in
+            let snapshot = ProcessSnapshot()
+            if jobs == .onTerminal, let attached = snapshot.treeOnTerminal(of: pid) { return attached }
+            return snapshot.tree(of: pid)
+        } ?? []
         if let pid = pty?.shellPID, !processes.contains(where: { $0.process.pid == pid }),
            let shell = ProcessInstance.running(pid: pid) {
             processes.append((shell, shellName))

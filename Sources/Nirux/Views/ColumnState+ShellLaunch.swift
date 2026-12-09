@@ -52,12 +52,15 @@ extension ColumnState {
     /// Runs `setup` then `command` as this column's shell's command and
     /// follows `agent`, the agent it starts, until its process runs. Nil:
     /// a command that starts none (an installer, a setup script).
-    func launch(_ command: String, agent: CodingAgent?, setup: String? = nil, startupDeadline: TimeInterval = ShellLaunch.startupDeadline) {
+    func launch(
+        _ command: String, agent: CodingAgent?, setup: String? = nil,
+        waitingFor jobs: RestartJobs = .allDescendants, startupDeadline: TimeInterval = ShellLaunch.startupDeadline
+    ) {
         endShellLaunch(nil)
         let commands = [setup, command].compactMap { $0 }.joined(separator: "; ")
-        guard let agent else { return runAsShellCommand(commands) }
+        guard let agent else { return runAsShellCommand(commands, waitingFor: jobs) }
         let commandBegan = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
-        runAsShellCommand("true > '\(commandBegan.path.replacingOccurrences(of: "'", with: "'\\''"))'; " + commands)
+        runAsShellCommand("true > '\(commandBegan.path.replacingOccurrences(of: "'", with: "'\\''"))'; " + commands, waitingFor: jobs)
         let launch = ShellLaunch(
             command: command, setup: setup, agent: agent, shellGeneration: shellGeneration,
             startupDeadline: startupDeadline, commandBegan: commandBegan
@@ -95,15 +98,17 @@ extension ColumnState {
             return followShellLaunch(launch)
         }
         guard let shellPID = pty.shellPID else { return followShellLaunch(launch) }
+        let snapshot = readsProcesses()
+        guard snapshot.hasExecuted(shellPID) else { return followShellLaunch(launch) }
         let now = ProcessInfo.processInfo.systemUptime
-        if pty.runningAgent(snapshot: ProcessSnapshot()) != nil {
+        if pty.runningAgent(snapshot: snapshot) != nil {
             let since = launch.agentSince ?? now
             guard now - since < ShellLaunch.ranAfter else { return endShellLaunch("launch ran") }
             shellLaunch?.agentSince = since
         } else {
             shellLaunch?.agentSince = nil
             // `<command>; exec $SHELL -i -l`: past the command, the shell runs without -c.
-            let arguments = ProcessSnapshot.arguments(of: shellPID, maxArgs: 8)
+            let arguments = snapshot.resolvedArguments(of: shellPID, maxArgs: 8)
             if !arguments.isEmpty, !arguments.contains("-c") { markDidNotStart("its shell is at its own prompt") }
         }
         followShellLaunch(launch)

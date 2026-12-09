@@ -55,8 +55,12 @@ struct ShellSideEffects {
     /// Runs an agent's launch command as a terminal column's shell's command
     /// (`ColumnState.launch`); `agent`: the agent it starts, if any;
     /// `setup`: the setup script's line, run before it.
-    var launchAgent: @MainActor (_ column: ColumnState, _ command: String, _ agent: CodingAgent?, _ setup: String?) -> Void = {
-        column, command, agent, setup in column.launch(command, agent: agent, setup: setup)
+    var runAgentLaunch: @MainActor (ColumnState, String, CodingAgent?, String?, ColumnState.RestartJobs) -> Void = {
+        column, command, agent, setup, jobs in column.launch(command, agent: agent, setup: setup, waitingFor: jobs)
+    }
+
+    func launchAgent(_ column: ColumnState, _ command: String, _ agent: CodingAgent?, _ setup: String?, waitingFor jobs: ColumnState.RestartJobs = .allDescendants) {
+        runAgentLaunch(column, command, agent, setup, jobs)
     }
 
     /// Ends a terminal's shell and starts it again running an agent's
