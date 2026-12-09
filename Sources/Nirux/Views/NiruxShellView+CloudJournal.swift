@@ -13,9 +13,9 @@ final class CloudJournalCenter {
     /// Settings › Nirux Cloud's server, read again each minute: it is in
     /// the state file.
     var server: (url: URL?, readAt: Date)?
-    /// Each server's client, read again each minute: its token is in the
-    /// Keychain.
-    var clients: [URL: (client: NiruxCloudClient?, readAt: Date)] = [:]
+    /// Each server's client as the Keychain last answered, asked again
+    /// each minute: nil without a token.
+    var clients: [URL: (answer: Result<NiruxCloudClient?, Error>, readAt: Date)] = [:]
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
     /// Lines whose step, or servers whose protocol, is on its way.
@@ -110,28 +110,27 @@ extension NiruxShellView {
     /// write, or Settings › Nirux Cloud holds no token to write it.
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
+        var steps: [(key: UUID, client: NiruxCloudClient)] = []
         center.retiring = center.retiring.compactMap { journal in
             var journal = journal
             for event in [NiruxCloud.Runner.Event.waits(at: []), .status(.stopped)] { journal.line = journal.line.after(.agent(event)) }
             let id = journal.line.key.uuidString
             let hasLeft = switch journal.line.step {
-            case .write?, .resume?: true
-            // A start that failed may have reached the server: it goes again.
-            case .start?: center.performing.contains(id) || center.retryAt[id] != nil
+            // A start may have reached the server, its answer lost.
+            case .write?, .resume?, .start?: true
             case .read?, .launch?, nil: center.performing.contains(id)
             }
-            let hasNoToken = cloudJournalClient(for: journal.server, now: now) == nil && center.clients[journal.server] != nil
+            let client = cloudJournalClient(for: journal.server, now: now)
+            let hasNoToken = if case .success(nil)? = center.clients[journal.server]?.answer { true } else { false }
             guard hasLeft, !hasNoToken else {
                 center.reads[id] = nil
                 center.retryAt[id] = nil
                 return nil
             }
+            if let client { steps.append((journal.line.key, client)) }
             return journal
         }
-        for journal in center.retiring {
-            guard let client = cloudJournalClient(for: journal.server, now: now) else { continue }
-            performCloudStep(of: journal.line.key, client: client, waitsSince: nil, now: now)
-        }
+        for step in steps { performCloudStep(of: step.key, client: step.client, waitsSince: nil, now: now) }
     }
 
     /// The journal whose line is `key`: a task's, or one retiring.
@@ -178,17 +177,12 @@ extension NiruxShellView {
         return url
     }
 
-    /// A Keychain that can't answer is asked again the next time.
     private func cloudJournalClient(for server: URL, now: Date) -> NiruxCloudClient? {
-        if let held = cloudJournalCenter.clients[server], now.timeIntervalSince(held.readAt) < 60 { return held.client }
-        do {
-            let client = try cloudClient(for: server)
-            cloudJournalCenter.clients[server] = (client, now)
-            return client
-        } catch {
-            cloudJournalCenter.clients[server] = nil
-            return nil
+        let center = cloudJournalCenter
+        if center.clients[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
+            center.clients[server] = (Result { try cloudClient(for: server) }, now)
         }
+        return try? center.clients[server]?.answer.get()
     }
 
     /// `isTask`, which reads files: a workspace that is none is asked
