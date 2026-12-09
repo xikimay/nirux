@@ -71,10 +71,10 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(file("count"), "x\n")
     }
 
-    /// A program the shell's startup became (`exec tmux`), reading keys as
-    /// typed, gets the line once the patience is out, its shell left running.
-    func testAProgramTheStartupLeftInFrontGetsTheLine() throws {
-        let program = "stty -icanon min 1 time 0; exec /bin/cat > \"$HOME/received\""
+    /// A multiplexer the shell's startup became (`exec tmux`), reading keys
+    /// as typed, gets the line once the patience is out.
+    func testAMultiplexerTheStartupLeftInFrontGetsTheLine() throws {
+        let program = "cp /bin/cat \"$HOME/tmux\"; codesign -s - -f \"$HOME/tmux\" 2> /dev/null; stty -icanon min 1 time 0; exec \"$HOME/tmux\" > \"$HOME/received\""
         let column = try column(zsh: program, bash: program)
         column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the program got the line") { self.file("received") == self.launch + "\n" && column.shellLaunch == nil }
@@ -112,15 +112,15 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
-    /// A line not run in a shell that runs another program (a job its startup
-    /// left) is left to the user: hanging the shell up would end the job.
-    func testALaunchNotRunBesideAJobIsLeftToTheUser() throws {
-        let column = try column(zsh: "sleep 60 &!; bindkey -r '^M'; bindkey -r '^J'", bash: "sleep 60 & disown; bind -r '\\C-m'; bind -r '\\C-j'")
-        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
-        waitUntil("the line typed") { column.shellLaunch?.typed != nil }
-        waitUntil("the launch let go") { column.shellLaunch == nil }
-        XCTAssertEqual(column.shellGeneration, 0)
-        XCTAssertEqual(file("ran"), "")
+    /// A program in front that isn't a multiplexer (a picker, a pager) never
+    /// gets the line: past the last chance, it runs in a new shell.
+    func testAProgramInFrontOtherThanAMultiplexerDoesNotGetTheLine() throws {
+        let program = "stty -icanon min 1 time 0; /bin/cat > \"$HOME/received\""
+        let column = try column(zsh: program, bash: program, firstOnly: true)
+        column.launchInShell(launch, patience: 0.25, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 1)
+        XCTAssertEqual(file("received"), "")
     }
 
     /// Keys typed after the line leave it to the user: nothing restarts their shell.
