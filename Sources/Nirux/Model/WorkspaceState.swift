@@ -136,6 +136,18 @@ final class WorkspaceState {
     /// its reason into its prompt then (NiruxShellView+Wakes). Kept across
     /// launches; a task let go loses it.
     var wake: AgentWake?
+    /// What the user has a resident keep an eye on (Keep an Eye On…), as its
+    /// next look: a wake with a rhythm (`AgentWake.every`), noted again
+    /// each time it goes, beside its own. Kept across launches; a task let
+    /// go loses it.
+    var watch: AgentWake?
+    /// The one of the two that goes first.
+    var nextWake: AgentWake? { .first(wake, watch) }
+    /// The first of the two due at `now`: one waiting to try again after
+    /// a failure doesn't hold the other back.
+    func dueWake(now: TimeInterval) -> AgentWake? {
+        .first(wake.flatMap { $0.isDue(now: now) ? $0 : nil }, watch.flatMap { $0.isDue(now: now) ? $0 : nil })
+    }
     /// What a resident's last wake found (`AgentLast`): its row's "Last"
     /// line, with a dot until the user opens it. Kept across launches; a
     /// task let go loses it.

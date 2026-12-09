@@ -359,6 +359,53 @@ final class AgentGlassTests: XCTestCase {
         XCTAssertEqual(height(open), bare + 2 * lineHeight)
     }
 
+    /// What it keeps an eye on: a line of its open row, under its last
+    /// wake's, over its next look; hovering its closed line's name says it.
+    /// Coming on its open row, the rows under it follow.
+    func testWhatAnAgentKeepsAnEyeOnIsALineOfItsOpenRow() throws {
+        func labels(_ info: WorkspaceInfo) -> [NSTextField] {
+            SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 500).render().views.compactMap { $0 as? NSTextField }
+        }
+        func height(_ info: WorkspaceInfo) -> CGFloat { SidebarCardLayout(workspace: info, sidebarWidth: 260, now: Date()).height }
+        func color(_ label: NSTextField) -> NSColor? { label.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
+        let watch = "Keeps an eye on: quotes"
+
+        var open = row("Moving", index: 1, kept: .drop, asleepUntil: 12, selected: true)
+        let bare = height(open)
+        open.watch = watch
+        let line = try XCTUnwrap(labels(open).first { $0.stringValue == watch })
+        let next = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Next: ") })
+        XCTAssertEqual(line.frame.minY, next.frame.maxY, "over its next look")
+        XCTAssertEqual(color(line), Theme.Color.textSecondary)
+        XCTAssertEqual(height(open), bare + SidebarExpandedMetrics.statusRowHeight)
+        open.last = SidebarLast(line: "Last: today 9:02 · Both quotes are in", words: "Both quotes are in", isNew: false)
+        let last = try XCTUnwrap(labels(open).first { $0.stringValue.hasPrefix("Last: ") })
+        XCTAssertEqual(last.frame.minY, try XCTUnwrap(labels(open).first { $0.stringValue == watch }).frame.maxY, "under its last wake's")
+
+        var closed = row("Moving", index: 1, kept: .drop, asleepUntil: 12)
+        let one = height(closed)
+        closed.watch = watch
+        XCTAssertEqual(height(closed), one, "its line stays one line")
+        var waiting = row("Moving", index: 1, kept: .drop)
+        waiting.wake = SidebarWake(state: .waitsForClaude, line: "Wake is due · Claude is closed", when: nil, at: 12)
+        let unwatched = height(waiting)
+        waiting.watch = watch
+        XCTAssertEqual(height(waiting), unwatched, "open because its wake waits: its selected row only says it")
+        XCTAssertFalse(labels(waiting).contains { $0.stringValue == watch })
+        XCTAssertTrue(labels(closed).first { $0.stringValue == "Moving" }?.toolTip?.contains(watch) == true)
+
+        let sidebar = sidebar([row("Moving", index: 1, kept: .drop, asleepUntil: 12, selected: true)])
+        sidebar.animates = true
+        var watching = row("Moving", index: 1, kept: .drop, asleepUntil: 12, selected: true)
+        watching.watch = watch
+        sidebar.update(profiles: [], workspaces: space([watching]))
+        XCTAssertEqual(sidebar.agentMoments["Moving"]?.kind, .resized, "its next wake's line the same")
+        let other = self.sidebar([row("Moving", index: 1, kept: .drop, asleepUntil: 12)])
+        other.animates = true
+        other.update(profiles: [], workspaces: space([closed]))
+        XCTAssertNil(other.agentMoments["Moving"], "a closed line doesn't change")
+    }
+
     /// Kept, a task draws its character from its name, apart from its
     /// space's others; let go, it gives it back. One kept by a build before
     /// the characters gets its own.

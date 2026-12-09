@@ -174,11 +174,25 @@ struct SidebarCardLayout {
     let statusText: NSAttributedString
     /// Every word of a status line the row prints cut, for VoiceOver; nil on a line printed whole.
     let uncutStatus: String?
-    /// A kept agent's last wake, on its selected row: whole, or cut after a whole word past `lastLineLimit` lines.
-    let lastText: NSAttributedString?
-    let uncutLast: String?
-    let lastLineCount: Int
-    static let lastLineLimit = 2
+    /// A kept agent's selected row, over its status: its last wake, then what it keeps an eye on.
+    let agentLines: [AgentLine]
+
+    /// Whole, or cut after a whole word past `limit` lines.
+    struct AgentLine {
+        static let limit = 2
+        let text: NSAttributedString
+        let whole: String
+        let isCut: Bool
+        let lineCount: Int
+
+        @MainActor init(_ whole: NSAttributedString, width: CGFloat) {
+            let cut = SidebarWrappedText.cutAtWord(whole, width: width, lineHeight: Metrics.statusRowHeight, maxLines: Self.limit)
+            text = cut ?? whole
+            self.whole = whole.string
+            isCut = cut != nil
+            lineCount = SidebarWrappedText.lineCount(text, width: width, lineHeight: Metrics.statusRowHeight, maxLines: Self.limit)
+        }
+    }
     /// Its last wake's turn is over and its row wasn't opened since: a dot after its name.
     let showsNewDot: Bool
     let statusBelowStep: Bool
@@ -277,19 +291,11 @@ struct SidebarCardLayout {
             : nil
         statusText = cutStatus ?? wholeStatus
         uncutStatus = cutStatus == nil ? nil : wholeStatus.string
-        let wholeLast = (workspace.isActive ? workspace.last : nil).map {
-            NSAttributedString(string: $0.line, attributes: [
-                .font: Theme.Font.body, .foregroundColor: $0.words == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary
-            ])
+        let last = workspace.last.map { ($0.line, $0.words == nil ? Theme.Color.textSecondary : Theme.Color.textPrimary) }
+        let watch = workspace.watch.map { ($0, Theme.Color.textSecondary) }
+        agentLines = (workspace.isActive ? [last, watch] : []).compactMap { $0 }.map { line, color in
+            AgentLine(NSAttributedString(string: line, attributes: [.font: Theme.Font.body, .foregroundColor: color]), width: max(1, rowWidth))
         }
-        let cutLast = wholeLast.flatMap {
-            SidebarWrappedText.cutAtWord($0, width: max(1, rowWidth), lineHeight: Metrics.statusRowHeight, maxLines: Self.lastLineLimit)
-        }
-        lastText = cutLast ?? wholeLast
-        uncutLast = cutLast == nil ? nil : wholeLast?.string
-        lastLineCount = lastText.map {
-            SidebarWrappedText.lineCount($0, width: max(1, rowWidth), lineHeight: Metrics.statusRowHeight, maxLines: Self.lastLineLimit)
-        } ?? 0
         showsNewDot = workspace.last?.isNew == true && !workspace.isActive
         // A glass line with nothing to say under its name has no blank line there.
         statusLineCount = isClosed || (figure != nil && statusText.length == 0) ? 0
@@ -331,7 +337,8 @@ struct SidebarCardLayout {
             height = Metrics.glassLineHeight
         } else {
             var height = paddingY * 2 + Metrics.titleRowHeight + titleGap
-                + CGFloat(statusLineCount + lastLineCount + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0)) * Metrics.statusRowHeight
+                + CGFloat(statusLineCount + agentLines.reduce(0) { $0 + $1.lineCount } + (goal == nil ? 0 : 1) + (statusBelowStep ? 1 : 0))
+                * Metrics.statusRowHeight
             if planStepLines > 0 { height += Metrics.columnsGap + CGFloat(planStepLines) * SidebarPlanRowRenderer.stepHeight }
             let lineCount = CGFloat(max(rows.count, links.isEmpty ? 0 : 1))
             if lineCount > 0 {

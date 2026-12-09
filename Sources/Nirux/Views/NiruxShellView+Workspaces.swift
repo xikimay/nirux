@@ -530,6 +530,12 @@ extension NiruxShellView {
         case .cancelWake:
             cancelWake(of: workspaces[workspaceIndex])
             return
+        case .keepAnEye:
+            requestWatch(for: workspaces[workspaceIndex])
+            return
+        case .stopKeepingAnEye:
+            stopKeepingAnEye(workspaces[workspaceIndex])
+            return
         case .startWaitingTask:
             startWaitingTask(workspaces[workspaceIndex])
             return

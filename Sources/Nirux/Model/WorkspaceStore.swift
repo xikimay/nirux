@@ -274,9 +274,9 @@ final class WorkspaceStore {
         guard workspaces.indices.contains(index), !workspaces[index].isLead, !workspaces[index].isInactive,
               workspaces[index].isResident != isResident else { return false }
         workspaces[index].isResident = isResident
-        // A task let go has no wake nor last: nothing would show or take them.
+        // A task let go has no wake, watch nor last: nothing would show or take them.
         if !isResident {
-            (workspaces[index].wake, workspaces[index].last) = (nil, nil)
+            (workspaces[index].wake, workspaces[index].watch, workspaces[index].last) = (nil, nil, nil)
             workspaces[index].columns.forEach {
                 $0.wakeTurn = nil
                 $0.letDeferredAgentRest()

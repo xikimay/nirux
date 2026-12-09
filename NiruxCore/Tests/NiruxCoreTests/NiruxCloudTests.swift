@@ -30,6 +30,8 @@ struct NiruxCloudTests {
         #expect(say(NiruxCloudClient.Failure.answered(status: 530, reason: nil)).contains("the tunnel or the server is down"))
         #expect(say(NiruxCloudClient.Failure.answered(status: 409, reason: "not the owner")) == "The server answered 409: not the owner.")
         #expect(say(NiruxCloudClient.Failure.unreadable("no id")).hasPrefix("nirux.example.com answered, but not as a nirux-cloud server"))
+        #expect(say(NiruxCloudClient.Failure.keyTaken) == "The server holds another entry under this key.")
+        #expect(!NiruxCloudClient.Failure.keyTaken.saysTheTaskWasNotTaken)
         #expect(say(URLError(.cannotFindHost)) == "No server answers to nirux.example.com: check the address.")
         #expect(say(URLError(.timedOut)).contains("didn’t answer"))
         #expect(say(URLError(.notConnectedToInternet)) == "This Mac is offline.")
@@ -74,7 +76,7 @@ struct NiruxCloudTests {
             ["title": "Login", "agent": "codex", "workspace": ["kind": "folder"], "owner": "mac", "key": "0b8c5a0e-6a0b-4f0e-9d53-0c1d2e3f4a5b"],
             ["key": "5d0f1c2b-3a4e-4b6c-8d7e-9f0a1b2c3d4e", "from": "mac", "data": ["type": "wait.opened", "data": ["wait": "w1"]]],
         ] as [NSDictionary])
-        await #expect(throws: NiruxCloudClient.Failure.unreadable("the key had already written another entry")) {
+        await #expect(throws: NiruxCloudClient.Failure.keyTaken) {
             try await client.append(.waitOpened("w2"), to: "task_0000000007", key: entry)
         }
 

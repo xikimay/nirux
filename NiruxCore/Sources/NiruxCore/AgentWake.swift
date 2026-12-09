@@ -2,8 +2,9 @@ import Foundation
 import os
 
 /// A kept agent's next wake (wake_me): at `at`, Nirux types `reason` into
-/// its prompt. It notes one at a time; "every morning" is tomorrow
-/// morning noted again at each wake.
+/// its prompt. It notes one at a time. Beside it, a look its user asked
+/// for (Keep an Eye On…): a wake with a rhythm (`every`), which Nirux
+/// notes again each time it goes (`again`).
 public struct AgentWake: Codable, Hashable, Sendable {
     /// Epoch seconds.
     public var at: TimeInterval
@@ -16,6 +17,36 @@ public struct AgentWake: Codable, Hashable, Sendable {
     /// The last write that failed, and why: tried again
     /// `retryAfter` later, the row saying it meanwhile.
     public var failure: Failure?
+    /// A look: `reason` is what its agent keeps an eye on, this how often.
+    public var every: Rhythm?
+
+    /// How often a look comes back: three, no finer.
+    public enum Rhythm: String, Codable, CaseIterable, Sendable {
+        case morning, monday, hour
+
+        /// When a morning's and a Monday's look come.
+        public static let morningHour = 9
+
+        /// As a line ends on it: "every morning".
+        public var words: String {
+            switch self {
+            case .morning: "every morning"
+            case .monday: "every Monday"
+            case .hour: "every hour"
+            }
+        }
+
+        public var title: String { words.prefix(1).uppercased() + words.dropFirst() }
+
+        /// Its first time after `time`: 9:00, Monday's 9:00, the hour's start.
+        public func next(after time: TimeInterval, timeZone: TimeZone) -> TimeInterval {
+            var moment = DateComponents(minute: 0, second: 0)
+            if self != .hour { moment.hour = Self.morningHour }
+            if self == .monday { moment.weekday = 2 }
+            let next = AgentWake.calendar(in: timeZone).nextDate(after: Date(timeIntervalSince1970: time), matching: moment, matchingPolicy: .nextTime)
+            return next?.timeIntervalSince1970 ?? time + 86_400
+        }
+    }
 
     public struct Failure: Codable, Hashable, Sendable {
         public var at: TimeInterval
@@ -27,12 +58,40 @@ public struct AgentWake: Codable, Hashable, Sendable {
         }
     }
 
-    public init(at: TimeInterval, reason: String, agentUUID: String? = nil, byUser: Bool = false, failure: Failure? = nil) {
+    public init(
+        at: TimeInterval, reason: String, agentUUID: String? = nil, byUser: Bool = false, failure: Failure? = nil, every: Rhythm? = nil
+    ) {
         self.at = at
         self.reason = reason
         self.agentUUID = agentUUID
         self.byUser = byUser
         self.failure = failure
+        self.every = every
+    }
+
+    /// The look Keep an Eye On… notes: `what` at `every`'s first time after
+    /// `now`, for the Claude of `agentUUID`. Nil without `lookWords`.
+    public static func look(on what: String, every: Rhythm, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil) -> AgentWake? {
+        lookWords(what).map { AgentWake(at: every.next(after: now, timeZone: timeZone), reason: $0, agentUUID: agentUUID, every: every) }
+    }
+
+    /// What a look keeps an eye on: `what` cleaned as a reason is, when it
+    /// says something in no more than a reason's length.
+    public static func lookWords(_ what: String) -> String? {
+        AgentText.clean(what, maxLength: 4 * maxReasonLength).flatMap { $0.unicodeScalars.count <= maxReasonLength ? $0 : nil }
+    }
+
+    /// What takes its place once it went at `now`: nothing after a wake of
+    /// its agent's own; a look's next, a rest later at least, whoever sent it.
+    public func again(after now: TimeInterval, timeZone: TimeZone) -> AgentWake? {
+        every.map { AgentWake(at: $0.next(after: now + Self.shortestRest, timeZone: timeZone), reason: reason, agentUUID: agentUUID, every: $0) }
+    }
+
+    /// Of an agent's own wake and its look, the one that goes first: the
+    /// one the user sent, else the earlier.
+    public static func first(_ own: AgentWake?, _ look: AgentWake?) -> AgentWake? {
+        guard let own, let look else { return own ?? look }
+        return (look.byUser ? 0 : look.at) < (own.byUser ? 0 : own.at) ? look : own
     }
 
     /// A wake is a rest, not a timer.
@@ -189,9 +248,9 @@ extension AgentWake {
     }
 
     /// `wokeAt` once this wake went at `now`: with it, among its local
-    /// day's, unless the user sent it (Wake Now, Continue).
+    /// day's, unless the user sent it (Wake Now, Continue) or set it (a look).
     public func counted(in wokeAt: [TimeInterval], at now: TimeInterval, timeZone: TimeZone) -> [TimeInterval] {
-        byUser ? wokeAt : Self.sameDay(wokeAt, as: now, timeZone: timeZone) + [now]
+        byUser || every != nil ? wokeAt : Self.sameDay(wokeAt, as: now, timeZone: timeZone) + [now]
     }
 
     /// The same once a process launched with `arguments` proved to have
@@ -255,21 +314,37 @@ extension AgentWake {
     /// its prompt, whichever words, names its time and its reason.
     public func opens(_ arguments: [String], timeZone: TimeZone) -> Bool {
         let noted = Self.stamp(at, timeZone: timeZone)
-        return arguments.contains { $0.contains(noted) && $0.contains("for: \(reason).") }
+        return arguments.contains { $0.contains(noted) && $0.contains(subject) }
     }
+
+    /// What every prompt of it says it is for.
+    private var subject: String { every == nil ? "for: \(reason)." : "on: \(reason)." }
 
     /// What Nirux types into its prompt.
     public func prompt(now: TimeInterval, timeZone: TimeZone) -> String {
         let noted = Self.stamp(at, timeZone: timeZone)
-        let opening = if byUser {
-            "\(Self.userOpening) You had asked to wake on \(noted) for: \(reason)."
-        } else if now - at >= Self.lateAfter {
-            "[Nirux] You asked to wake on \(noted) for: \(reason). Nirux was closed, the Mac asleep or your wakes held then: "
-                + "it is \(Self.stamp(now, timeZone: timeZone)) now."
-        } else {
-            "[Nirux] \(noted). You asked to wake for: \(reason)."
+        let isLate = now - at >= Self.lateAfter
+        let missed = "Nirux was closed, the Mac asleep or your wakes held then: it is \(Self.stamp(now, timeZone: timeZone)) now."
+        guard let every else {
+            let opening = if byUser {
+                "\(Self.userOpening) You had asked to wake on \(noted) \(subject)"
+            } else if isLate {
+                "[Nirux] You asked to wake on \(noted) \(subject) \(missed)"
+            } else {
+                "[Nirux] \(noted). You asked to wake \(subject)"
+            }
+            return opening + " Read your notes, then end on a question if the user is needed, or note your next wake with wake_me."
         }
-        return opening + " Read your notes, then end on a question if the user is needed, or note your next wake with wake_me."
+        let look = "The user has you keep an eye, \(every.words), \(subject)"
+        let opening = if byUser {
+            "\(Self.userOpening) \(look) This look was noted for \(noted)."
+        } else if isLate {
+            "[Nirux] \(look) Your look of \(noted) waited: it is \(Self.stamp(now, timeZone: timeZone)) now."
+        } else {
+            "[Nirux] \(noted). \(look)"
+        }
+        return opening + " Read your notes, look, then say what is new since your last look, or that nothing is; end on a question if "
+            + "the user is needed. Nirux wakes you for it again: note no wake for it."
     }
 
     private static let userOpening = "[Nirux] The user wakes you now."
@@ -319,12 +394,15 @@ extension AgentWake {
         case waitsForClaude
         case held(Hold)
         case failed(why: String)
+        /// No Claude can take it: another agent runs in its terminal.
+        case blocked(why: String)
     }
 
     /// `atShell`: its terminal is at the user's shell or a program of
-    /// theirs.
-    public func state(now: TimeInterval, hold: Hold?, atShell: Bool) -> State {
+    /// theirs. `blocked`: why no Claude can take it.
+    public func state(now: TimeInterval, hold: Hold?, atShell: Bool, blocked: String? = nil) -> State {
         if !byUser, now < at { return .next }
+        if let blocked { return .blocked(why: blocked) }
         // At their shell nothing tries a failed wake again: Wake Now does.
         if let failure, !atShell { return .failed(why: failure.why) }
         if byUser { return .waking }
@@ -334,7 +412,7 @@ extension AgentWake {
         return hold.map(State.held) ?? .waking
     }
 
-    /// Its row's line: "Next: Dec 12 · prescription renewal".
+    /// Its row's line: "Next: Dec 12 · prescription renewal"; a look's ends on its rhythm.
     public func line(now: TimeInterval, hold: Hold?, atShell: Bool, timeZone: TimeZone, locale: Locale) -> String {
         line(state(now: now, hold: hold, atShell: atShell), when: when(now: now, timeZone: timeZone, locale: locale))
     }
@@ -342,13 +420,23 @@ extension AgentWake {
     /// `line` for a state and a day already read (`when`).
     public func line(_ state: State, when: @autoclosure () -> String) -> String {
         switch state {
-        case .next: "Next: \(when()) · \(reason)"
+        case .next: "Next: \(when()) · \(every?.words ?? reason)"
         case .waking: "Wake waits · prompt busy"
         case .waitsForClaude: "Wake is due · Claude is closed"
         case .held(.overBudget): "Needs you · over budget"
         case .held(.dailyCap): "Needs you · \(Self.dailyCap) wakes today"
         case .failed(let why): "Wake failed · \(why)"
+        case .blocked(let why): "Wake waits · \(why)"
         }
+    }
+
+    /// A look's own line on its agent's row, above the one that says when.
+    public var watchLine: String { "Keeps an eye on: \(reason)" }
+
+    /// A look's rhythm and time: "every morning at 9:00", "every hour from 15:00".
+    public func rhythm(timeZone: TimeZone, locale: Locale) -> String? {
+        let time = Self.when(at, now: at, timeZone: timeZone, locale: locale)
+        return every.map { "\($0.words) \($0 == .hour ? "from" : "at") \(time)" }
     }
 
     /// When, on its row: the time today, the weekday and time within the

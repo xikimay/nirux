@@ -101,7 +101,7 @@ extension NiruxShellView {
                 createDefaultColumn: false
             )
             workspace.isResident = persistedWS.isResident && !isLead
-            workspace.wake = workspace.isResident ? persistedWS.wake : nil
+            (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
             workspace.character = workspace.isResident ? persistedWS.character : nil
             workspace.wokeAt = persistedWS.wokeAt ?? []
             workspace.last = workspace.isResident ? persistedWS.last : nil
@@ -474,6 +474,7 @@ extension NiruxShellView {
                     character: workspace.isResident ? workspace.character : nil,
                     wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
                     last: workspace.last,
+                    watch: workspace.isResident ? workspace.watch : nil,
                     isLead: workspace.isLead,
                     leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
                     reportsToLead: workspace.reportsToLead,

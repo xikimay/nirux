@@ -3,7 +3,8 @@ import NiruxCore
 
 /// A kept agent's wake (`AgentWake`): wake_me notes it, the minute's
 /// check writes it into its Claude's prompt once due, its row offers Wake
-/// Now and Cancel Wake.
+/// Now and Cancel Wake. Its watch's look goes the same way, the first of
+/// the two (`WorkspaceState.nextWake`).
 extension NiruxShellView {
     // MARK: wake_me
 
@@ -61,7 +62,7 @@ extension NiruxShellView {
         let budgetKnown = usageMonitor?.report != nil
         if budgetKnown { for task in workspaces { goOn(task, now: now) } }
         let due = workspaces.filter { task in
-            task.isResident && task.wake.map { $0.isDue(now: now) && ($0.byUser || budgetKnown) } == true
+            task.isResident && task.dueWake(now: now).map { $0.byUser || budgetKnown } == true
         }
         guard !due.isEmpty else { return }
         let snapshot = snapshot()
@@ -72,7 +73,7 @@ extension NiruxShellView {
     /// Claude can't be read or reached now.
     @discardableResult
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
-        guard let wake = task.wake, wake.isDue(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
+        guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
         switch step {
         case .write(fresh: true, _):
@@ -84,7 +85,7 @@ extension NiruxShellView {
             resumeDeferredAgent(target.column, in: task)
             updateSidebar()
         case .spent:
-            task.wake = nil
+            task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
             task.wokeAt = wake.counted(in: task.wokeAt, openedWith: target.foreground?.arguments ?? [], at: now, timeZone: .current)
             if let claude = target.foreground { noteOpened(on: task, in: target.column, claude.instance) }
             saveState()
@@ -230,15 +231,16 @@ extension NiruxShellView {
     }
 
     /// Typed as a Mission's message is; the wake is spent once it starts,
-    /// back when none of it went in, else counted in its day: its Enter
-    /// went, the turn it starts is the wake's; held back, its row says that
-    /// it woke.
+    /// what follows it noted in its place (`AgentWake.again`): back when
+    /// none of it went in, else counted in its day: its Enter went, the
+    /// turn it starts is the wake's; held back, its row says that it woke.
     func type(
         _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, keepingInFront process: ProcessInstance,
         now: TimeInterval
     ) {
         guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else { return }
-        task.wake = nil
+        let next = wake.again(after: now, timeZone: .current)
+        task[keyPath: wake.slot] = next
         saveState()
         updateSidebar()
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
@@ -247,8 +249,8 @@ extension NiruxShellView {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
-            } else if task.isResident, task.wake == nil {
-                task.wake = wake
+            } else if task.isResident, task[keyPath: wake.slot] == next {
+                task[keyPath: wake.slot] = wake
                 self.saveState()
                 self.updateSidebar()
             }
@@ -263,9 +265,9 @@ extension NiruxShellView {
     /// the wake wait for its time again.
     private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval) {
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
-            guard let self, let task, task.wake == wake else { return }
+            guard let self, let task, task[keyPath: wake.slot] == wake else { return }
             if !failed {
-                task.wake = nil
+                task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 // In the worker's column, which may not be the one its wake was noted in.
                 let snapshot = ProcessSnapshot()
@@ -274,10 +276,10 @@ extension NiruxShellView {
                     self.noteOpened(on: task, in: column, claude.instance)
                 }
             } else if wake.byUser {
-                task.wake?.byUser = false
+                task[keyPath: wake.slot]?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
             } else {
-                task.wake?.failure = .init(at: Date().timeIntervalSince1970, why: message)
+                task[keyPath: wake.slot]?.failure = .init(at: Date().timeIntervalSince1970, why: message)
             }
             self.saveState()
             self.updateSidebar()
@@ -289,9 +291,11 @@ extension NiruxShellView {
     static let wakeNowTitle = "Wake Now"
     static let cancelWakeTitle = "Cancel Wake"
 
-    /// ⌘P's, for the kept agent in front while a wake is noted, or a turn
-    /// the quit cut is held.
+    /// ⌘P's, for the kept agent in front: Wake Now while a wake or a look
+    /// is noted, or a turn the quit cut waits; Cancel Wake for a wake of
+    /// its own.
     func wakePaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
+        let stamp = { (wake: AgentWake) in AgentWake.stamp(wake.at, timeZone: .current) }
         let wakeNow = { (subtitle: String) in
             Self.agentPaletteAction(icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: subtitle) { [weak self, weak task] in
                 guard let self, let task else { return }
@@ -300,21 +304,25 @@ extension NiruxShellView {
         }
         // A cut turn goes first (`wakeNow`).
         let letGo = cutColumns(of: task).isEmpty ? nil : wakeNow("Let “\(task.title)” go on now")
-        guard let wake = task.wake else { return letGo.map { [$0] } ?? [] }
-        let noted = AgentWake.stamp(wake.at, timeZone: .current)
-        return [
-            letGo ?? wakeNow("Wake “\(task.title)” now, not on \(noted)"),
+        let now = Date().timeIntervalSince1970
+        // A look goes now, and again on its rhythm.
+        let next = task.nextWake.map { wake in
+            wakeNow(wake.again(after: now, timeZone: .current).map { "“\(task.title)” looks now, then on \(stamp($0))" }
+                ?? "Wake “\(task.title)” now, not on \(stamp(wake))")
+        }
+        let cancel = task.wake.map { own in
             Self.agentPaletteAction(
-                icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)"
+                icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(stamp(own))"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.cancelWake(of: task)
             }
-        ]
+        }
+        return [letGo ?? next, cancel].compactMap { $0 }
     }
 
-    /// Its wake goes as soon as its prompt is free, whatever its time; a
-    /// turn the quit cut goes first, whatever holds it.
+    /// Its next wake goes as soon as its prompt is free, whatever its time;
+    /// a turn the quit cut goes first, whatever holds it.
     func wakeNow(_ task: WorkspaceState) {
         let cut = !cutColumns(of: task).isEmpty
         if goOn(task, byUser: true, now: Date().timeIntervalSince1970) { return }
@@ -324,8 +332,8 @@ extension NiruxShellView {
                 : "Nirux can't resume “\(task.title)” now: its task is on Nirux Cloud or switching CLI, or its conversation couldn't start.")
             return
         }
-        guard task.wake != nil else { return }
-        task.wake?.byUser = true
+        guard let next = task.nextWake else { return }
+        task[keyPath: next.slot]?.byUser = true
         saveState()
         updateSidebar()
         switch wake(task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) {
@@ -338,6 +346,7 @@ extension NiruxShellView {
         }
     }
 
+    /// Its own wake only: Stop Keeping an Eye ends its looks.
     func cancelWake(of task: WorkspaceState) {
         guard let wake = task.wake else { return }
         task.wake = nil
@@ -355,4 +364,9 @@ extension NiruxShellView {
             self.updateSidebar()
         }
     }
+}
+
+extension AgentWake {
+    /// Where its task notes it: a look in its watch, else its own wake.
+    @MainActor var slot: ReferenceWritableKeyPath<WorkspaceState, AgentWake?> { every == nil ? \.wake : \.watch }
 }

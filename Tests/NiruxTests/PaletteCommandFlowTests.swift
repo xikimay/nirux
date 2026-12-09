@@ -33,6 +33,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testPromoteToAgentCommands": [NiruxShellView.promoteToAgentTitle, NiruxShellView.demoteToTaskTitle],
             "testWakeCommands": [NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle],
             "testWhatItKnowsCommand": [NiruxShellView.whatItKnowsTitle],
+            "testKeepAnEyeCommands": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Sessions"],
             "testWorkspaceCommands": ["Rename Workspace", "Rename Agent", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
@@ -79,8 +80,13 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             // Wake Now and Cancel Wake while a wake is noted.
             try XCTUnwrap(harness.shell.activeWorkspace).wake = AgentWake(at: Date().timeIntervalSince1970 + 3_600, reason: "renewal")
             let waking = harness.paletteCommandTitles()
+            // Stop Keeping an Eye once it keeps an eye.
+            try XCTUnwrap(harness.shell.activeWorkspace).watch = AgentWake(
+                at: Date().timeIntervalSince1970 + 3_600, reason: "new quotes", every: .morning
+            )
+            let watching = harness.paletteCommandTitles()
             Self.commandCoverage.checkEveryItemIsCovered(
-                offered: Array(Set(titles + withLead + promotable + kept + waking)), testNames: UIFlowCoverage.testNames(of: Self.self)
+                offered: Array(Set(titles + withLead + promotable + kept + waking + watching)), testNames: UIFlowCoverage.testNames(of: Self.self)
             )
         }
     }
@@ -361,6 +367,35 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
         }
     }
 
+    /// Offered on the kept agent on screen: Keep an Eye On… opens its sheet,
+    /// which notes the look; once it keeps an eye, Stop Keeping an Eye in
+    /// its place drops it.
+    func testKeepAnEyeCommands() throws {
+        try UIFlowHarness.run { harness in
+            let folder = harness.home + "/Nirux Tasks/Health"
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Health", cwd: folder, taskFolder: folder)
+            let health = try XCTUnwrap(harness.shell.activeWorkspace)
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.keepAnEyeTitle), "not kept")
+            health.isResident = true
+            let claude = AgentStandIn()
+            addTeardownBlock { claude.remove() }
+            health.addColumn(command: claude.command(), agentUUID: UUID().uuidString, cwd: folder)
+            let claudePTY = try XCTUnwrap(health.columns.last?.pty)
+            harness.waitUntil("its claude") { claudePTY.runningAgent(snapshot: harness.shownReading()) == .claude }
+            harness.runPaletteCommand(NiruxShellView.keepAnEyeTitle)
+            let sheet = try XCTUnwrap(harness.shell.keepAnEyeSheet)
+            XCTAssertIdentical(harness.window.attachedSheet, sheet.window)
+            harness.type("new quotes", into: sheet.whatField)
+            try XCTUnwrap(sheet.keepButton).performClick(nil)
+            XCTAssertEqual(health.watch?.reason, "new quotes")
+            XCTAssertEqual(health.watch?.every, .morning, "the first rhythm, unless another is picked")
+            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.keepAnEyeTitle))
+            harness.runPaletteCommand(NiruxShellView.stopKeepingAnEyeTitle)
+            XCTAssertNil(health.watch)
+        }
+    }
+
     /// "agent" names what a kept agent's row offers, before any other command.
     func testAgentFindsAKeptAgentsCommands() throws {
         try UIFlowHarness.run { harness in
@@ -377,8 +412,8 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let commands = Set(harness.shell.commandPalette?.actions.map(\.title) ?? [])
             let found = palette.filteredActions.map(\.title).filter(commands.contains)
             let its = [
-                NiruxShellView.renameTitle(isAgent: true), NiruxShellView.whatItKnowsTitle, NiruxShellView.wakeNowTitle,
-                NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle
+                NiruxShellView.renameTitle(isAgent: true), NiruxShellView.whatItKnowsTitle, NiruxShellView.keepAnEyeTitle,
+                NiruxShellView.wakeNowTitle, NiruxShellView.cancelWakeTitle, NiruxShellView.demoteToTaskTitle
             ]
             XCTAssertEqual(Array(found.prefix(its.count)), its, "\(found)")
         }

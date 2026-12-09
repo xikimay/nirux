@@ -68,7 +68,7 @@ extension SidebarView {
             let (slept, sleeps) = (old.characterState(summary: before) == .asleep, info.characterState(summary: after) == .asleep)
             // A moment still playing carries on over a new line.
             let resized = agentMoments[info.id] == nil && ((before.saysWake || after.saysWake) && before.status.text != after.status.text
-                || SidebarCardLayout.isQuiet(old, summary: before) != SidebarCardLayout.isQuiet(info, summary: after))
+                || info.isActive && old.watch != info.watch || SidebarCardLayout.isQuiet(old, summary: before) != SidebarCardLayout.isQuiet(info, summary: after))
             let kind: AgentMoment.Kind? = asks != asked ? (asks ? .asked : .resized)
                 : sleeps != slept ? (sleeps ? .fellAsleep : .resized)
                 : resized ? .resized : nil
