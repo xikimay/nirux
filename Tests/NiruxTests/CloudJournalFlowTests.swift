@@ -336,7 +336,7 @@ final class CloudJournalFlowTests: XCTestCase {
         my $draft = "";
         sub draw {
             my $border = "─" x 24;
-            print "\e[2J\e[H", $draft eq "unknown frame" ? "Waiting for a redraw" : "$border\r\n❯\x{a0}$draft \r\n$border\r\n? for shortcuts";
+            print "\e[2J\e[H", $draft eq "unknown frame" ? "❯\x{a0} \r\nWaiting for a redraw" : "$border\r\n❯\x{a0}$draft \r\n$border\r\n? for shortcuts";
         }
         draw();
         while (sysread(STDIN, my $key, 1)) {
