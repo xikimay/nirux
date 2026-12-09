@@ -13,6 +13,8 @@ extension NiruxShellView {
     func handleTaskRequest(_ request: LeadChannel.Request, from caller: WorkspaceState, answer: @escaping LeadAnswer) {
         let arguments = request.argumentObject
         if request.tool == ResidentTools.wakeMe { return noteWake(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
+        if request.tool == ResidentTools.askAgent { return askAgent(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
+        if request.tool == ResidentTools.answerAgent { return answerAgent(arguments, from: caller, answer: answer) }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
         guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || managesSpaces else {
             return answer("Only a space's Lead can use \(request.tool).", true)

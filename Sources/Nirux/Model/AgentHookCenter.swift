@@ -64,6 +64,8 @@ final class AgentHookCenter {
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
     var onTurnStatus: ((WorkspaceState) -> Void)?
+    /// A kept agent's wake turn ended (`ColumnState.takeWakeTurn`).
+    var onWakeTurnEnd: ((WorkspaceState) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
     /// meanwhile (`AgentStatusMachine.awaitsAnyVerdict`), may take the
     /// messages waiting for it.
@@ -348,6 +350,7 @@ final class AgentHookCenter {
                 $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt && $0.claimedAt <= event.timestamp
             }
             writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
+            onWakeTurnEnd?(resolution.workspace)
         }
         return outcome
     }

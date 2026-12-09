@@ -1,0 +1,232 @@
+import AppKit
+import NiruxCore
+
+/// One kept agent asks another of its space one question (`AgentQuestion`):
+/// ask_agent notes it with the agent that asks; the user's first Allow
+/// between the two lets it go; Nirux types it into the other's prompt as it
+/// types a wake (`WorkspaceState.message`), then answer_agent's fields, or
+/// why none came, into the first's. Same space, Claude Code, one question
+/// at a time for each, and the one answering asks no one.
+extension NiruxShellView {
+    // MARK: ask_agent, answer_agent
+
+    func askAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
+        func refuse(_ why: String) { answer(why + " Nothing was asked.", true) }
+        guard caller.isResident else {
+            return refuse("Only a task the user keeps as an agent asks other agents: they keep it with Promote to Agent… on its row.")
+        }
+        guard !caller.startedOutsideNirux else { return refuse("This workspace was opened by a link from outside Nirux: its agents ask no one.") }
+        let snapshot = ProcessSnapshot()
+        guard caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent == .claude
+        else { return refuse("Nirux carries questions between Claude Code agents only, for now.") }
+        if isAsked(caller) { return refuse("Another agent's question to you is open: an agent answering one asks no one. Ask again later.") }
+        if let open = caller.asking {
+            return refuse("Your question to “\(open.toName)” is still open: one at a time. What comes of it comes into your prompt.")
+        }
+        if caller.message != nil { return refuse("Nirux has a message for you that waits for your prompt: end your turn to read it, then ask.") }
+        let to = AgentText.clean(arguments["to"] as? String ?? "", maxLength: 200) ?? ""
+        let named = workspaces.filter { $0.isResident && !$0.isClosing && !$0.isInactive && $0.title.caseInsensitiveCompare(to) == .orderedSame }
+        guard let answerer = named.first(where: { $0.profileID == caller.profileID }) else {
+            if !named.isEmpty { return refuse("“\(to)” is an agent of another space: an agent asks only the agents of its own space.") }
+            let others = agents(of: caller.profileID).filter { $0 !== caller }.map { "“\(Self.bannerName(of: $0))”" }
+            return refuse(others.isEmpty ? "No other agent is kept in this space."
+                : "No agent of this space is named “\(to)”. Its other agents: \(others.joined(separator: ", ")).")
+        }
+        let name = Self.bannerName(of: answerer)
+        guard answerer !== caller else { return refuse("“\(name)” is you: ask another agent.") }
+        let agents = answerer.columns.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
+        if let other = agents.first, !agents.contains(.claude) {
+            return refuse("Nirux wakes Claude Code agents only, for now: “\(name)” runs \(other.productName).")
+        }
+        if answerer.asking != nil || answerer.message != nil || isAsked(answerer) { return refuse("“\(name)” is busy with another question: ask again later.") }
+        let subject: String, fields: [AgentQuestion.Field]
+        do {
+            subject = try AgentQuestion.subject(arguments["subject"] as? String).get()
+            fields = try AgentQuestion.fields(arguments["fields"], required: false).get()
+        } catch {
+            return refuse((error as? AgentQuestion.Refusal)?.message ?? "Nirux couldn't read the question.")
+        }
+        let now = Date().timeIntervalSince1970
+        let allowed = caller.mayAsk.contains(answerer.id)
+        let question = AgentQuestion(
+            to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now, waitsForUser: !allowed
+        )
+        caller.asking = question
+        if allowed { answerer.message = .talk(.question(question, from: caller.id), at: now) }
+        saveState()
+        updateSidebar()
+        let hours = Int(AgentQuestion.deadline / 3_600)
+        answer((allowed ? "Asked: Nirux wakes “\(name)” with your question."
+            : "Your first question to “\(name)” waits on your row for the user's Allow.")
+            + " What comes of it, its answer or why none came, Nirux types into your prompt; a question ends after \(hours) hours. "
+            + "End your turn now: don't wait or poll.", false)
+        if allowed { checkAgentWakes(now: now) }
+    }
+
+    func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, answer: LeadAnswer) {
+        guard let asker = asker(answeredBy: caller) else {
+            return answer("No question waits for your answer: it ended, or none was asked. Nothing was sent.", true)
+        }
+        switch AgentQuestion.fields(arguments["fields"], required: true) {
+        case .failure(let refusal):
+            answer(refusal.message + " Nothing was sent.", true)
+        case .success(let fields):
+            endQuestion(of: asker, .answered(fields))
+            answer("Sent to “\(Self.bannerName(of: asker))”: the question is over. Rest now.", false)
+        }
+    }
+
+    // MARK: Where a question stands
+
+    /// The agents `spaceID` keeps, open.
+    func agents(of spaceID: String) -> [WorkspaceState] {
+        workspaces.filter { Self.isAgent($0, of: spaceID) }
+    }
+
+    static func isAgent(_ task: WorkspaceState, of spaceID: String) -> Bool {
+        task.isResident && !task.isClosing && !task.isInactive && task.profileID == spaceID
+    }
+
+    /// Another agent's question to `task` is open, allowed or not.
+    func isAsked(_ task: WorkspaceState) -> Bool {
+        workspaces.contains { $0.asking?.to == task.id }
+    }
+
+    /// The agent whose question `task` answers: allowed, typed into its prompt.
+    func asker(answeredBy task: WorkspaceState) -> WorkspaceState? {
+        workspaces.first { asker in
+            asker.asking.map { $0.to == task.id && !$0.waitsForUser && task.message?.talk?.question.id != $0.id } == true
+        }
+    }
+
+    /// The other agent of a message, by its name now; the name it had once it is gone.
+    func otherAgent(of talk: AgentWake.Talk) -> String {
+        let id = switch talk {
+        case .question(_, let from): from
+        case .outcome(let question, _): question.to
+        }
+        return workspaces.first { $0.id == id }.map(Self.bannerName) ?? (id == talk.question.to ? talk.question.toName : "another agent")
+    }
+
+    /// `asker`'s question over: told once, as a wake goes; the other's
+    /// copy goes with it while not typed yet.
+    func endQuestion(of asker: WorkspaceState, _ outcome: AgentQuestion.Outcome, now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let question = asker.asking else { return }
+        asker.asking = nil
+        if let answerer = workspaces.first(where: { $0.id == question.to }), answerer.message?.talk?.question.id == question.id {
+            answerer.message = nil
+        }
+        if asker.isResident, !asker.isClosing { asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID) }
+        saveState()
+        updateSidebar()
+        checkAgentWakes(now: now)
+    }
+
+    /// Questions past their deadline, or whose other side is no agent of
+    /// the space anymore, end; a copy whose asker let it go is dropped.
+    /// With the minute's check, and once either side is demoted or closed.
+    func settleTalks(now: TimeInterval) {
+        for asker in workspaces where !asker.isClosing {
+            guard let question = asker.asking else { continue }
+            let answerer = workspaces.first { $0.id == question.to }
+            if !(answerer.map { Self.isAgent($0, of: asker.profileID) } ?? false) {
+                endQuestion(of: asker, .gone, now: now)
+            } else if question.isPast(now: now) {
+                endQuestion(of: asker, .expired, now: now)
+            }
+        }
+        for task in workspaces {
+            guard case .question(let question, let from)? = task.message?.talk else { continue }
+            let asker = workspaces.first { $0.id == from }
+            if asker.map({ $0.isClosing || $0.asking?.id != question.id }) ?? true {
+                task.message = nil
+                saveState()
+                updateSidebar()
+            }
+        }
+    }
+
+    /// A wake's turn in `task` ended: one that took a question and never
+    /// answered tells its asker so.
+    func answerTurnEnded(in task: WorkspaceState) {
+        guard let asker = asker(answeredBy: task) else { return }
+        endQuestion(of: asker, .noAnswer)
+    }
+
+    // MARK: The user's say
+
+    static func withdrawQuestionTitle(to name: String) -> String { "Withdraw Question to “\(name)”" }
+    static func stopLettingAskTitle(_ asker: String, _ answerer: String) -> String { "Stop Letting “\(asker)” Ask “\(answerer)”" }
+
+    /// The card's Allow: this question goes, and the next ones from it to that agent.
+    func allowQuestion(of asker: WorkspaceState) {
+        guard var question = asker.asking, question.waitsForUser else { return }
+        guard let answerer = workspaces.first(where: { $0.id == question.to }), Self.isAgent(answerer, of: asker.profileID) else {
+            return endQuestion(of: asker, .gone)
+        }
+        let now = Date().timeIntervalSince1970
+        asker.mayAsk.insert(answerer.id)
+        question.waitsForUser = false
+        asker.asking = question
+        answerer.message = .talk(.question(question, from: asker.id), at: now)
+        saveState()
+        updateSidebar()
+        checkAgentWakes(now: now)
+    }
+
+    /// The card's Not Now: this question ends; the next one asks again.
+    func declineQuestion(of asker: WorkspaceState) {
+        guard asker.asking?.waitsForUser == true else { return }
+        endQuestion(of: asker, .notAllowed)
+    }
+
+    func withdrawQuestion(of asker: WorkspaceState) {
+        endQuestion(of: asker, .withdrawn)
+    }
+
+    /// `asker`'s next question to `answererID` waits for the user's Allow again.
+    func stopLettingAsk(_ asker: WorkspaceState, answererID: String) {
+        guard asker.mayAsk.remove(answererID) != nil else { return }
+        saveState()
+        updateSidebar()
+        let names = (Self.bannerName(of: asker), workspaces.first { $0.id == answererID }.map(Self.bannerName) ?? "another agent")
+        presentUndo("“\(names.0)” asks you before asking “\(names.1)”") { [weak self, weak asker] in
+            guard let self else { return }
+            guard let asker, asker.isResident, !asker.isClosing, self.workspaces.contains(where: { $0 === asker }),
+                  self.workspaces.contains(where: { $0.id == answererID && $0.isResident }) else {
+                return self.showToast(Self.nothingUndone(names.0))
+            }
+            asker.mayAsk.insert(answererID)
+            self.saveState()
+            self.updateSidebar()
+        }
+    }
+
+    /// ⌘P's, for the kept agent in front.
+    func talkPaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
+        let withdraw = task.asking.map { question in
+            Self.agentPaletteAction(
+                icon: .symbol("arrow.uturn.backward"), title: Self.withdrawQuestionTitle(to: question.toName),
+                subtitle: "“\(task.title)” stops asking: \(question.subject)"
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                self.withdrawQuestion(of: task)
+            }
+        }
+        let stops = allowed(by: task).map { answerer in
+            Self.agentPaletteAction(
+                icon: .symbol("hand.raised"), title: Self.stopLettingAskTitle(task.title, answerer.title),
+                subtitle: "Its next question to “\(answerer.title)” waits for your Allow"
+            ) { [weak self, weak task] in
+                guard let self, let task else { return }
+                self.stopLettingAsk(task, answererID: answerer.id)
+            }
+        }
+        return [withdraw].compactMap { $0 } + stops
+    }
+
+    /// The agents `asker` asks without the user's say.
+    func allowed(by asker: WorkspaceState) -> [WorkspaceState] {
+        agents(of: asker.profileID).filter { asker.mayAsk.contains($0.id) }
+    }
+}

@@ -119,7 +119,7 @@ extension NiruxShellView {
         // A kept agent is never archived: closed, it is gone.
         case (let decision, true):
             var details: [String] = if case .confirm(let details) = decision { details } else { [] }
-            details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch)
+            details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch, asking: workspace.asking)
             guard confirmDestructiveClose(
                 message: "Close agent “\(workspace.title)”?", details: details, confirmTitle: Self.closeAgentConfirmTitle
             ) else { return }
@@ -201,6 +201,8 @@ extension NiruxShellView {
         // quick second ⌘W neither counts nor selects it meanwhile.
         wsToRemove.isClosing = true
         freezeThread(of: wsToRemove)
+        // A question it asked, or was asked, ends with it.
+        settleTalks(now: Date().timeIntervalSince1970)
         // Before its wait goes: a waiting task that never started gives its planned session back.
         if wsToRemove.isWaitingTask { unlinkPlanLine(of: wsToRemove) }
         closeMergeWaits(of: wsToRemove, now: Date().timeIntervalSince1970)
@@ -240,10 +242,11 @@ extension NiruxShellView {
     static let closeAgentConfirmTitle = "Close Agent"
 
     /// What closing a kept agent drops, and what stays.
-    static func closedAgentDetails(wake: AgentWake?, watch: AgentWake?) -> [String] {
+    static func closedAgentDetails(wake: AgentWake?, watch: AgentWake?, asking: AgentQuestion? = nil) -> [String] {
         let dropped = wake.map { "Its wake on \(AgentWake.stamp($0.at, timeZone: .current)) is dropped." }
         let stops = watch.map { "It stops keeping an eye on “\($0.reason)”." }
-        return [dropped, stops, "Its conversations stay in Session History."].compactMap(\.self)
+        let withdrawn = asking.map { "Its question to “\($0.toName)” is dropped." }
+        return [dropped, stops, withdrawn, "Its conversations stay in Session History."].compactMap(\.self)
     }
 
     /// Return and Escape cancel; closing takes a click or ⌘D. The ⌘W that

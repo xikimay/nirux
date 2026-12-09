@@ -278,7 +278,7 @@ extension NiruxShellView {
             let blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" }
             let state = wake.state(now: now, hold: hold, atShell: atShell, blocked: blocked)
             let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
-            return SidebarWake(state: state, line: wake.line(state, when: when ?? ""), when: when, at: wake.at)
+            return SidebarWake(state: state, line: wake.line(state, when: when ?? "", other: wake.talk.map(otherAgent) ?? ""), when: when, at: wake.at)
         }
         info.last = workspace.last.map { last in
             SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)

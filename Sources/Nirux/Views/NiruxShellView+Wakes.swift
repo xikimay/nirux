@@ -59,6 +59,7 @@ extension NiruxShellView {
     /// itself before the first usage report tells the week budget; nor does
     /// a turn the quit cut (`goOn`).
     func checkAgentWakes(now: TimeInterval = Date().timeIntervalSince1970, snapshot: () -> ProcessSnapshot = { ProcessSnapshot() }) {
+        settleTalks(now: now)
         let budgetKnown = usageMonitor?.report != nil
         if budgetKnown { for task in workspaces { goOn(task, now: now) } }
         let due = workspaces.filter { task in
@@ -75,12 +76,13 @@ extension NiruxShellView {
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
         guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
+        let prompt = { wake.prompt(now: now, timeZone: .current, other: wake.talk.map(self.otherAgent) ?? "") }
         switch step {
         case .write(fresh: true, _):
-            startAfresh(task, for: wake, saying: wake.prompt(now: now, timeZone: .current), model: target.model, now: now)
+            startAfresh(task, for: wake, saying: prompt(), model: target.model, now: now)
         case .write(fresh: false, _):
             guard let claude = target.foreground else { break }
-            type(wake, saying: wake.prompt(now: now, timeZone: .current), into: target.column, of: task, keepingInFront: claude.instance, now: now)
+            type(wake, saying: prompt(), into: target.column, of: task, keepingInFront: claude.instance, now: now)
         case .resume:
             resumeDeferredAgent(target.column, in: task)
             updateSidebar()
@@ -224,8 +226,9 @@ extension NiruxShellView {
     /// so: the wake that went before it is over, and its row says that it woke.
     func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
         guard let wake = column.takeWakeTurn(endedAt: time, by: nil),
-              workspaces.first(where: { $0.columns.contains { $0 === column } })?.wakeTurnEnded(wokeAt: wake.wokeAt, nil) == true
-        else { return }
+              let task = workspaces.first(where: { $0.columns.contains { $0 === column } }) else { return }
+        answerTurnEnded(in: task)
+        guard task.wakeTurnEnded(wokeAt: wake.wokeAt, nil) else { return }
         saveState()
         updateSidebar()
     }
@@ -367,6 +370,9 @@ extension NiruxShellView {
 }
 
 extension AgentWake {
-    /// Where its task notes it: a look in its watch, else its own wake.
-    @MainActor var slot: ReferenceWritableKeyPath<WorkspaceState, AgentWake?> { every == nil ? \.wake : \.watch }
+    /// Where its task notes it: another agent's message in its message, a
+    /// look in its watch, else its own wake.
+    @MainActor var slot: ReferenceWritableKeyPath<WorkspaceState, AgentWake?> {
+        talk != nil ? \.message : every == nil ? \.wake : \.watch
+    }
 }
