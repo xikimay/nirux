@@ -184,6 +184,34 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testChainedWriteUsesTheOriginalTokenAfterTheCachedTokenChanges() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let old = try XCTUnwrap(try shell.sideEffects.cloudToken(server))
+            let new = NiruxCloud.ServiceToken(clientID: "maple.access", clientSecret: "replacement")
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let id = request.value(forHTTPHeaderField: "CF-Access-Client-Id")
+                    if request.url?.path == "/tasks" {
+                        // The start succeeds with the old client. Its chained write still uses that client.
+                        center.tokens[server] = (.success(new), Date())
+                    } else if request.httpMethod == "POST" {
+                        cloud.turnsTokensDown = id == old.clientID
+                        if !cloud.turnsTokensDown { XCTAssertEqual(id, new.clientID) }
+                    }
+                    return try cloud.answer(request)
+                }
+            }
+            try show(task, true)
+            sync(harness, until: "the task start is in flight") { center.performing.contains(task.cloudJournal?.line.key.uuidString ?? "") }
+            harness.waitUntil("the chained write refused") { center.turnedDown[server] != nil }
+            XCTAssertEqual(center.turnedDown[server]?.token, old)
+            sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
     func testARefusalBelongsToTheClientThatSentTheRequest() throws {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
