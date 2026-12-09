@@ -13,6 +13,12 @@ final class LeadSpaceToolsTests: XCTestCase {
         return path
     }
 
+    /// A HEAD made a FIFO back to a file: a later git won't block on it.
+    private func restoreHead(_ head: String) throws {
+        try FileManager.default.removeItem(atPath: head)
+        try "ref: refs/heads/main\n".write(toFile: head, atomically: true, encoding: .utf8)
+    }
+
     private func makePlainFolder(named name: String, in root: String) throws -> String {
         let path = root + "/" + name
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -177,8 +183,9 @@ final class LeadSpaceToolsTests: XCTestCase {
             shell.sideEffects.leadAnchorWait = 6
             let unnamed = try harness.callLeadTool(LeadTools.createSpace, ["name": "Silent", "anchors": [silent]], lead: lead)
             XCTAssertTrue(unnamed.isError, unnamed.text)
-            XCTAssertTrue(unnamed.text.contains("git didn't say in time"), unnamed.text)
+            XCTAssertTrue(unnamed.text.contains("git didn't answer whether"), unnamed.text)
             XCTAssertNil(shell.profiles.first { $0.name == "Silent" })
+            try restoreHead(head)
 
             // One git names after 6 s, as a runner's first git call can: still a repository.
             let slow = try makeGitRepo(named: "slow", in: harness.root)
@@ -192,14 +199,18 @@ final class LeadSpaceToolsTests: XCTestCase {
                 while Date() < end {
                     let pipe = open(slowHead, O_WRONLY | O_NONBLOCK)
                     guard pipe >= 0 else { usleep(10_000); continue }
+                    _ = fcntl(pipe, F_SETNOSIGPIPE, 1)
                     _ = "ref: refs/heads/main\n".withCString { write(pipe, $0, strlen($0)) }
                     close(pipe)
+                    // One line for each read of it.
+                    usleep(200_000)
                 }
             }
             shell.sideEffects.leadAnchorWait = 20
             let named = try harness.callLeadTool(LeadTools.createSpace, ["name": "Slow", "anchors": [slow]], lead: lead)
             XCTAssertFalse(named.isError, named.text)
             XCTAssertTrue(named.text.contains("with repository “slow”"), named.text)
+            try restoreHead(slowHead)
 
             // Past the call's wait, nothing is created.
             shell.sideEffects.leadAnchorWait = 0

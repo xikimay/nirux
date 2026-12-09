@@ -508,7 +508,7 @@ extension NiruxShellView {
             guard let identity = identities[folder] else { return .failure(SpaceRefusal(message: "No folder at \(folder).")) }
             // Unnamed, a repository would join as a folder another space's repository holds.
             guard identity.gitAnswered else {
-                return .failure(SpaceRefusal(message: "git didn't say in time whether \(folder) is in a repository: nothing changed. Call again."))
+                return .failure(SpaceRefusal(message: "git didn't answer whether \(folder) is in a repository: nothing changed. Call again."))
             }
             let anchor = identity.anchor
             // A repository holding the home folder would take in every folder under it too.
