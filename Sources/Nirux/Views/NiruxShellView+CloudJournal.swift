@@ -119,7 +119,8 @@ extension NiruxShellView {
             case .stopped:
                 owner = nil
                 line = line.after(.agent(.waits(at: []))).after(.agent(.status(.stopped)))
-            case .away: break
+            case .away(let column):
+                if line.runner?.waits.isEmpty == false { waitsSince = owner?.turnEndedAt ?? column?.pty?.agentLastTurnEndedAt }
             }
             workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line, questionOwner: owner)
             if case .foreground(_, let pty, let foreground) = agent {

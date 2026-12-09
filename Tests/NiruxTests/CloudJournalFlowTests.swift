@@ -376,9 +376,12 @@ final class CloudJournalFlowTests: XCTestCase {
                 pty.sendRaw(initial)
                 harness.waitUntil("the original draft") { worker.input.contains(initial) && pty.hasPromptDraft }
             }
-            let answer = cloud.answer("Renew it", to: wait)
-            waitForAnswer(answer, in: task, harness)
-            let link = CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer)
+            var received: Int?
+            if shortcut != 26 {
+                let seq = cloud.answer("Renew it", to: wait)
+                waitForAnswer(seq, in: task, harness)
+                received = seq
+            }
             pty.sendRaw(Data([shortcut]))
             if shortcut == 7 {
                 harness.waitUntil("Vim editing the draft with the terminal open") {
@@ -394,6 +397,16 @@ final class CloudJournalFlowTests: XCTestCase {
                 harness.waitUntil("the shell has the terminal back") {
                     let snapshot = ProcessSnapshot()
                     return snapshot.contains(claude.instance) && pty.foregroundInstance(snapshot: snapshot)?.pid == pty.shellPID
+                }
+            }
+            harness.waitUntil("the previous request finished") { shell.cloudJournalCenter.performing.isEmpty }
+            let answer = received ?? cloud.answer("Renew it", to: wait)
+            let link = CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: answer)
+            if shortcut == 26 {
+                harness.waitUntil("the answer appears on the row while Claude is suspended") {
+                    let snapshot = harness.shownReading()
+                    shell.syncCloudJournals(snapshot: snapshot)
+                    return shell.cloudAnswerWait(task, snapshot: snapshot)?.answer == link
                 }
             }
             shell.pasteCloudAnswer(link)
