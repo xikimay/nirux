@@ -45,6 +45,8 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     public var askedAt: TimeInterval
     /// Waits for the user's first Allow between the two.
     public var waitsForUser: Bool
+    /// When the user allowed it, if it waited for that.
+    public var allowedAt: TimeInterval?
     /// When Nirux typed it into the other's prompt, and into which of its
     /// columns, by its agent's UUID: a turn that ends there afterwards
     /// without an answer ends it.
@@ -73,7 +75,7 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     /// agent goes back to the user.
     public static let deadline: TimeInterval = 24 * 3_600
 
-    public func isPast(now: TimeInterval) -> Bool { now - askedAt >= Self.deadline }
+    public func isPast(now: TimeInterval) -> Bool { now - (allowedAt ?? askedAt) >= Self.deadline }
 }
 
 // MARK: - Reading it
@@ -103,19 +105,28 @@ extension AgentQuestion {
             case .longName(let name): "The field name “\(name)” is over \(AgentQuestion.maxNameLength) characters."
             case .sameName(let name): "Two fields are named “\(name)”."
             case .noValue(let name): "The field “\(name)” is empty."
-            case .longValue(let name): "The field “\(name)” is over \(AgentQuestion.maxValueLength) characters: a few words, your notes hold the rest."
+            case .longValue(let name): "The field “\(name)” is over \(AgentQuestion.maxValueLength) characters: a few words."
             }
         }
     }
 
-    /// ask_agent's subject, kept as one line of visible characters (`AgentText.clean`).
+    /// `text` as one line of visible characters (`AgentText.clean`), with
+    /// no quote mark or bracket of its own: quoted in a prompt, it can't
+    /// close its quotes or pass for Nirux's `[Nirux]`.
+    static func plain(_ text: String, maxLength: Int) -> String? {
+        let marks: [Character: Character] = ["\"": "'", "“": "'", "”": "'", "„": "'", "‟": "'", "«": "'", "»": "'", "‹": "'", "›": "'",
+                                             "＂": "'", "[": "(", "]": ")", "【": "(", "】": ")", "［": "(", "］": ")"]
+        return AgentText.clean(String(text.map { marks[$0] ?? $0 }), maxLength: maxLength)
+    }
+
+    /// ask_agent's subject, plain.
     public static func subject(_ text: String?) -> Result<String, Refusal> {
-        guard let words = AgentText.clean(text ?? "", maxLength: 4 * maxSubjectLength) else { return .failure(.noSubject) }
+        guard let words = plain(text ?? "", maxLength: 4 * maxSubjectLength) else { return .failure(.noSubject) }
         return words.unicodeScalars.count > maxSubjectLength ? .failure(.longSubject) : .success(words)
     }
 
     /// ask_agent's or answer_agent's fields, a list of {name, value}: each
-    /// cleaned as a subject is, at most `maxFields`; one at least where
+    /// plain, at most `maxFields`; one at least where
     /// `required` (an answer).
     public static func fields(_ value: Any?, required: Bool) -> Result<[Field], Refusal> {
         guard let value, !(value is NSNull) else { return required ? .failure(.noFields) : .success([]) }
@@ -126,30 +137,49 @@ extension AgentQuestion {
         for item in list {
             guard let object = item as? [String: Any], let rawName = object["name"] as? String, let rawValue = object["value"] as? String
             else { return .failure(.fieldsShape) }
-            guard let name = AgentText.clean(rawName, maxLength: 4 * maxNameLength) else { return .failure(.noName) }
+            guard let name = plain(rawName, maxLength: 4 * maxNameLength) else { return .failure(.noName) }
             guard name.unicodeScalars.count <= maxNameLength else { return .failure(.longName(String(name.prefix(maxNameLength)) + "…")) }
             guard !fields.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return .failure(.sameName(name)) }
-            guard let text = AgentText.clean(rawValue, maxLength: 4 * maxValueLength) else { return .failure(.noValue(name)) }
+            guard let text = plain(rawValue, maxLength: 4 * maxValueLength) else { return .failure(.noValue(name)) }
             guard text.unicodeScalars.count <= maxValueLength else { return .failure(.longValue(name)) }
             fields.append(Field(name: name, value: text))
         }
         return .success(fields)
     }
 
-    /// Fields as the prompts and the card say them: `category: “moving costs”, year: “2026”`.
+    /// Fields as the prompts and the card say them, each part quoted:
+    /// `“category”: “moving costs”, “year”: “2026”`.
     public static func words(_ fields: [Field]) -> String {
-        fields.map { "\($0.name): “\($0.value)”" }.joined(separator: ", ")
+        fields.map { "“\($0.name)”: “\($0.value)”" }.joined(separator: ", ")
     }
+}
+
+// MARK: - No chain
+
+/// A turn Nirux started with another agent's question, or with what came
+/// of an agent's own: it asks no one, so questions never chain.
+public struct AgentTalkTurn: Codable, Hashable, Sendable {
+    public var startedAt: TimeInterval
+    /// Its column, by its agent's UUID; any of its task's when nil.
+    public var agentUUID: String?
+
+    public init(startedAt: TimeInterval, agentUUID: String?) {
+        self.startedAt = startedAt
+        self.agentUUID = agentUUID
+    }
+
+    public func isIn(_ agentUUID: String?) -> Bool { self.agentUUID == nil || self.agentUUID == agentUUID }
 }
 
 // MARK: - Its row
 
 extension AgentQuestion {
-    /// The asking agent's line while it is open. `delivery`: where the
-    /// question stands on its way to `answerer`, nil once it went in.
+    /// The asking agent's line while it is open. `delivery`: where its
+    /// copy stands on its way to `answerer`; nil before Nirux gives it
+    /// one (`answerer` busy) and once it went in.
     public func line(answerer: String, delivery: AgentWake.State?) -> String {
         if waitsForUser { return "Needs you · wants to ask \(answerer)" }
-        guard let delivery else { return "Asking \(answerer) · \(subject)" }
+        guard let delivery else { return "Asking \(answerer) · " + (wentAt == nil ? "\(answerer) is busy" : subject) }
         let why = switch delivery {
         case .next, .waking: "waits for its prompt"
         case .waitsForClaude: "its Claude is closed"
