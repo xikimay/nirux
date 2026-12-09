@@ -243,6 +243,16 @@ final class SidebarView: NSView {
         showsDoneYesterday.toggle()
         renderNow()
     }
+
+    /// The tasks under Finished are listed: folded again in another space, or once none is left.
+    var showsFinished = false
+    /// The tasks under Finished, as last built: they don't drag, and Move Up and Down step among them alone.
+    var finishedIDs: Set<String> = []
+
+    func toggleFinished() {
+        showsFinished.toggle()
+        renderNow()
+    }
     /// Tasks listed in a feature: they drag in the plan (SidebarView+PlanDrag), not among the tasks in no feature.
     var inFeatureIDs: Set<String> = []
     var lastProfiles: [ProfileInfo] = []
@@ -504,6 +514,7 @@ final class SidebarView: NSView {
         let spacesChanged = profiles != lastProfiles
         // Before the rows change: what happened to them, in the same space.
         if spaceChanged {
+            showsFinished = false
             taskPreview.dismiss()
             // Another space's rows: what played for the last one stops.
             forgetRowMoments()
@@ -631,7 +642,7 @@ final class SidebarView: NSView {
     }
 
     /// A row draws turn ends: a task's full row in the list, not hidden
-    /// under a folded feature (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
+    /// under a folded feature or Finished (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
     private func showsTurnEnds(on row: WorkspaceInfo) -> Bool {
         listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row) && !isHiddenUnderFold(row)
     }
@@ -682,6 +693,7 @@ final class SidebarView: NSView {
             hasher.combine(featureFold)
             hasher.combine(doneYesterday)
             hasher.combine(showsDoneYesterday)
+            hasher.combine(showsFinished)
             hasher.combine(leadLinesInIsland)
             hasher.combine(planComposer)
         }
@@ -858,7 +870,7 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .featureFold, .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
@@ -934,6 +946,8 @@ final class SidebarView: NSView {
             toggleInactiveSection()
         case .doneYesterday:
             toggleDoneYesterday()
+        case .finishedToggle:
+            toggleFinished()
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
@@ -1196,6 +1210,7 @@ final class SidebarView: NSView {
     static let turnOffLeadTitle = "Turn Off Lead…"
     static let addRuleTitle = "Add a Rule to the Brief…"
     static let dismissQuestionTitle = "Dismiss Question"
+    static let keepInTasksTitle = "Keep in Tasks"
 
     /// "Move Out of “<task>”": a sub-task becomes a task of its own.
     static func moveOutTitle(parentTitle: String) -> String {
@@ -1217,6 +1232,9 @@ final class SidebarView: NSView {
         submenu.addItem(.separator())
         // Never archived; a closing one has no offer, but its row says.
         let isKept = workspace?.isResident ?? (residentOffer?(workspaceIndex) == .demote)
+        if let workspace, finishedIDs.contains(workspace.id) {
+            submenu.addClosureItem(title: Self.keepInTasksTitle) { act(.keepInTasks) }
+        }
         if workspace?.isInactive == true {
             submenu.addClosureItem(title: "Unarchive") { act(.markActive) }
         } else if !isKept {
@@ -1266,7 +1284,8 @@ final class SidebarView: NSView {
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
                  .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart,
+            case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .inert, .link, .catchUp,
+                 .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:
                 continue
             }

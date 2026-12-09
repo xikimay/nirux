@@ -280,6 +280,8 @@ extension WorkspaceInfo {
             guard gitBranch != nil else { return row(.idle, "Done", .neutral) }
             return row(.idle, "Done · See changes", .neutral, .seeChanges, linkText: "See changes")
         }
+        // Its work over, what it still holds.
+        if let workLeft { return row(.idle, workLeft, .neutral) }
         // A kept agent goes on after its pull request merged.
         if let pullRequest, !(isResident && pullRequest.mark == .merged) { return pullRequest }
         // At rest with no wake noted, it never wakes by itself.

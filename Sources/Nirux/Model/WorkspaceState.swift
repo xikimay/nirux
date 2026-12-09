@@ -291,6 +291,15 @@ final class WorkspaceState {
     private(set) var awaitedTurnStatus: TimeInterval?
     private(set) var settledTurnStatus: TimeInterval?
     var lastActivityAt: TimeInterval?
+    /// When the user chose Keep in Tasks: its row stays out of Finished until it moves again (`DailyPass.finish`).
+    var keptInTasksAt: TimeInterval?
+    /// Its last Finished verdict, saved: it holds until its pull request is read again (a launch), so no row jumps.
+    var lastFinish: DailyPass.Finish?
+    /// When its pull request merged, as last read and saved: its activity until the pull request is read again after a
+    /// launch.
+    var lastMergedAt: TimeInterval?
+    /// What its branch holds that no remote has: a task with no pull request whose result was sent.
+    var unpushed = UnpushedCommits()
     var nextStep: String?
     var blocker: String?
     /// The Lead wrote `nextStep` (or `blocker`), not the user: its next
@@ -645,6 +654,7 @@ extension WorkspaceState {
               !(context.identity.isDirty && Self.isTerminalPullRequest(info))
         else { return false }
         pullRequestReadAt = readStartedAt
+        if lastMergedAt != info?.mergedAt { lastMergedAt = info?.mergedAt }
         guard prInfo != info else { return false }
         prInfo = info
         return true
@@ -1913,4 +1923,19 @@ extension WorkspaceState {
         let edges = widths.reduce(into: [columnInset]) { edges, width in edges.append(edges[edges.count - 1] + width + columnGap) }
         return edges.indices.min { abs(edges[$0] - x) < abs(edges[$1] - x) } ?? 0
     }
+}
+
+/// A branch's commits no remote has (`GitDetect.unpushedCommits`): the last read that landed, kept until the next
+/// one lands.
+struct UnpushedCommits: Equatable {
+    /// What a read is read at: a push moves no head, so each pull request read reads again.
+    struct Read: Equatable {
+        let head: String
+        let pullRequestReadAt: TimeInterval?
+    }
+
+    var count = 0
+    var newest: TimeInterval?
+    var landed: Read?
+    var asked: Read?
 }

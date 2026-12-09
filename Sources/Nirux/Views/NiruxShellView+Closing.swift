@@ -218,7 +218,7 @@ extension NiruxShellView {
             window?.makeFirstResponder(nil)
         }
         if index == activeWSIndex,
-           let target = workspaceStore.fallbackIndexAfterClosingWorkspace(at: index) {
+           let target = workspaceStore.fallbackIndexAfterClosingWorkspace(at: index, drawn: drawnOrder) {
             let changesSpace = workspaces[target].profileID != activeProfileID
             workspaceStore.selectWorkspace(at: target)
             // As any switch: its badge, git context and headers. Another

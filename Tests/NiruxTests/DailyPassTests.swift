@@ -739,6 +739,30 @@ final class DailyPassTests: XCTestCase {
         XCTAssertTrue(forgotten([subtask])[0].hasSuffix("→ tell “Parent”, the task that started it"))
     }
 
+    /// Finished is the digest's closable: merged, closed unmerged, a result a day on. Kept in Tasks, a task is neither
+    /// finished nor forgotten until it moves again.
+    func testKeepInTasksHoldsAFinishedTaskUntilItMovesAgain() {
+        let merged = task("Glass", lastTurn: now - 2 * hour, pullRequest: pullRequest(.merged))
+        var result = task("Report", lastTurn: now - day - 10 * 60)
+        result.resultAt = now - day - 20 * 60
+        var fresh = task("Fresh", lastTurn: now - day + 5 * 60)
+        fresh.resultAt = now - day
+        XCTAssertEqual(DailyPass.finish(of: merged, now: now), .merged(pullRequest: 640))
+        XCTAssertEqual(DailyPass.finish(of: task("Dropped", lastTurn: nil, pullRequest: pullRequest(.closed)), now: now), .closedUnmerged(pullRequest: 640))
+        XCTAssertEqual(DailyPass.finish(of: result, now: now), .resultSent(at: now - day - 20 * 60))
+        XCTAssertNil(DailyPass.finish(of: fresh, now: now))
+        XCTAssertNil(DailyPass.finish(of: task("Open", lastTurn: now - 4 * day, pullRequest: pullRequest()), now: now))
+
+        var kept = [merged, result, task("Quiet", lastTurn: now - 4 * day)]
+        for index in kept.indices { kept[index].keptInTasksAt = now - hour }
+        XCTAssertEqual(kept.compactMap { DailyPass.finish(of: $0, now: now) }, [])
+        XCTAssertEqual(forgotten(kept), [])
+        // A turn after the user kept it: the merged one is finished again.
+        kept[0].lastTurnAt = now - 30 * 60
+        XCTAssertEqual(DailyPass.finish(of: kept[0], now: now), .merged(pullRequest: 640))
+        XCTAssertEqual(forgotten(kept).count, 1)
+    }
+
     /// Open, green (or no check at all), mergeable, no draft, no change
     /// asked, not merging by itself, on its repository's base branch (or a
     /// base nobody named), a day without activity: waiting. Anything short

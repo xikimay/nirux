@@ -176,8 +176,34 @@ extension SidebarView {
         return Set((plan?.lines ?? []).filter { $0.kind == .feature && $0.id != open }.map(\.id))
     }
 
-    /// A task's row the day plan hides under a folded feature, as last built.
+    /// `rows`, the tasks in no feature, by family (a task, its sub-tasks and the lines under it): those listed under
+    /// Finished are families whose tasks are all over, none asking the user, working, running a program or marked
+    /// unread, nor on screen while folded, with no line under them left to do.
+    static func finishedSplit(_ rows: [PlanRow], isUnfolded: Bool) -> (kept: [PlanRow], finished: [PlanRow]) {
+        var families: [[PlanRow]] = []
+        for row in rows {
+            let startsFamily = if case .workspace(let info) = row { info.parentTitle == nil } else { false }
+            if startsFamily || families.isEmpty { families.append([row]) } else { families[families.count - 1].append(row) }
+        }
+        func isOver(_ row: PlanRow) -> Bool {
+            switch row {
+            case .workspace(let info):
+                info.finish != nil && (isUnfolded || !info.isActive) && !info.asksUser && info.cardState != .working && !info.runsAProgram
+                    && info.notification == nil
+            case .plan(.line(let line, _)): line.isChecked
+            case .plan(.planned): false
+            case .plan, .composer: true
+            }
+        }
+        func isOver(_ family: [PlanRow]) -> Bool {
+            family.contains { if case .workspace = $0 { true } else { false } } && family.allSatisfy(isOver)
+        }
+        return (families.filter { !isOver($0) }.flatMap { $0 }, families.filter(isOver).flatMap { $0 })
+    }
+
+    /// A task's row hidden under a folded Finished, or under a folded feature of the day plan, as last built.
     func isHiddenUnderFold(_ row: WorkspaceInfo) -> Bool {
+        if finishedIDs.contains(row.id) { return !showsFinished }
         guard plan != nil, !row.isInactive, !row.isPinned else { return false }
         return !(builtPlanRows + builtTaskRows).contains { if case .workspace(let info) = $0.row { info.id == row.id } else { false } }
     }

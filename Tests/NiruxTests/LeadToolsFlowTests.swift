@@ -1365,6 +1365,13 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(again.contains("Listed last time too, nothing changed since:\n- “"), again)
             let read = try XCTUnwrap(DailyPassState.load(spaceID: lead.space).end)
             XCTAssertEqual(read, Date().timeIntervalSince1970, accuracy: 60)
+
+            // Kept in Tasks by the user: not listed until it moves again.
+            usersFix.keptInTasksAt = Date().timeIntervalSince1970
+            shell.dailyPassStates.removeValue(forKey: lead.space)
+            let kept = try call(LeadTools.dailyPass, lead: lead, in: harness).text
+            XCTAssertFalse(kept.contains("- “The user's fix” ·"), kept)
+            XCTAssertTrue(kept.contains("- “Export CSV” ·"), kept)
         }
     }
 
