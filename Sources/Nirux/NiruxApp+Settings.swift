@@ -598,6 +598,7 @@ extension NiruxApp {
             center.server = (server, Date())
             center.tokens = [:]
             center.turnedDown = [:]
+            center.protocolRequests = [:]
             center.protocols = [:]
             if let server { center.retryAt[server.absoluteString] = nil }
         }

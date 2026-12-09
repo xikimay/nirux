@@ -14,7 +14,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let shell = harness.shell
             for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
             XCTAssertTrue(shell.cloudJournalCenter.tokens.isEmpty, "off by default: no token read")
-            XCTAssertTrue(shell.cloudJournalCenter.performing.isEmpty, "nothing asked")
+            XCTAssertTrue(shell.cloudJournalCenter.performing.isEmpty && shell.cloudJournalCenter.protocolRequests.isEmpty, "nothing asked")
             XCTAssertNil(task.cloudJournal)
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
 
@@ -41,7 +41,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the server's protocol") { harness.shell.cloudJournalCenter.protocols[Self.server] == 1 }
             sync(harness, until: "a heartbeat after") { true }
             let center = harness.shell.cloudJournalCenter
-            XCTAssertTrue(center.performing.isEmpty, "not asked again")
+            XCTAssertTrue(center.protocolRequests.isEmpty, "not asked again")
             XCTAssertEqual(cloud.requests, ["GET /protocol"])
             XCTAssertNil(task.cloudJournal)
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
@@ -55,6 +55,31 @@ final class CloudJournalFlowTests: XCTestCase {
             app.noteCloudCheck(CloudCheck(server: Self.server, outcome: "Connected"))
             XCTAssertNil(center.protocols[Self.server])
             sync(harness, until: "the upgraded server receives the task") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testAProtocolReplyPredatingTestConnectionCannotDelayTheUpgrade() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let server = Self.server
+            let app = NiruxApp()
+            app.shell = shell
+            shell.sideEffects.cloudTransport = { request in
+                try await MainActor.run {
+                    let reply = try cloud.answer(request)
+                    if request.url?.path == "/protocol", cloud.version == 1 {
+                        cloud.version = 2
+                        app.noteCloudCheck(CloudCheck(server: server, outcome: "Connected"))
+                    }
+                    return reply
+                }
+            }
+            cloud.version = 1
+            try show(task, true)
+            sync(harness, until: "the task shown after the stale reply") { cloud.entries.contains { $0.type == "task.status" } }
+            XCTAssertEqual(center.protocols[server], 2)
+            XCTAssertNil(center.retryAt[server.absoluteString])
         }
     }
 

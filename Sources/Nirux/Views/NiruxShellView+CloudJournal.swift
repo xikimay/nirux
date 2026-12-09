@@ -21,7 +21,8 @@ final class CloudJournalCenter {
     var turnedDown: [URL: (token: NiruxCloud.ServiceToken, until: Date)] = [:]
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
-    /// Lines whose step, or servers whose protocol, is on its way.
+    var protocolRequests: [URL: UUID] = [:]
+    /// Lines whose step is on its way.
     var performing: Set<String> = []
     /// When a failed request may go again, per line or server.
     var retryAt: [String: Date] = [:]
@@ -39,6 +40,7 @@ final class CloudJournalCenter {
     func recheck(_ server: URL) {
         tokens[server] = nil
         turnedDown[server] = nil
+        protocolRequests[server] = nil
         protocols[server] = nil
         retryAt[server.absoluteString] = nil
     }
@@ -283,19 +285,23 @@ extension NiruxShellView {
     private func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
         let id = server.absoluteString
-        let isDue = !center.performing.contains(id) && center.retryAt[id].map { $0 <= now } ?? true
+        let isDue = center.protocolRequests[server] == nil && center.retryAt[id].map { $0 <= now } ?? true
         if let version = center.protocols[server], version >= 2 || !isDue { return version >= 2 }
         guard isDue else { return false }
-        center.performing.insert(id)
+        let request = UUID()
+        center.protocolRequests[server] = request
         Task {
-            defer { center.performing.remove(id) }
-            do {
-                let version = try await client.protocolVersion()
+            let reply: Result<Int, Error>
+            do { reply = .success(try await client.protocolVersion()) } catch { reply = .failure(error) }
+            guard center.protocolRequests[server] == request else { return }
+            center.protocolRequests[server] = nil
+            switch reply {
+            case .success(let version):
                 center.protocols[server] = version
                 guard version < 2 else { return }
                 Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown")
                 center.retryAt[id] = Date().addingTimeInterval(600)
-            } catch {
+            case .failure(let error):
                 if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
         }
