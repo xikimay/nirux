@@ -22,6 +22,7 @@ final class CloudJournalFlowTests: XCTestCase {
 
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
             let toggle = try XCTUnwrap(shell.spaceSettings).defaults.cloudSwitch
+            XCTAssertTrue(toggle.accessibilityHelp()?.contains("click Paste it") == true)
             toggle.state = .on
             toggle.sendAction(toggle.action, to: toggle.target)
             sync(harness, until: "its status on the server") { cloud.entries.contains { $0.type == "task.status" } }
