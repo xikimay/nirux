@@ -4,57 +4,71 @@ import os
 /// An agent's launch line typed into a column's shell, followed until the
 /// shell runs it.
 struct ShellLaunch {
+    /// What the shell was at when the line went in at its prompt.
+    struct Typed {
+        /// `PtySession.lastInputAt`: a key after it is the user's.
+        let inputAt: TimeInterval
+        /// `PtySession.shellChildrenTime`: a program the line ran adds to it.
+        let childrenTime: UInt64
+    }
+
     let command: String
     let shellGeneration: Int
-    /// How long each step may take: reaching the line editor, then running the line.
+    let requestedAt: TimeInterval
     let patience: TimeInterval
     var deadline: TimeInterval
-    /// `PtySession.lastInputAt` as Nirux last left it: a key after it is the user's.
-    var inputAt: TimeInterval
-    var isTyped = false
+    var typed: Typed?
+    var toldLate = false
 }
 
 extension ColumnState {
-    static let shellLaunchPatience: TimeInterval = 10
+    static let shellLaunchPatience: TimeInterval = 5
     static let launchLog = Logger(subsystem: "com.xikimay.nirux", category: "launch")
 
     /// Types `command` into this column's shell once its line editor reads
-    /// keys (`PtySession.shellReadsLine`). A shell that doesn't reach it, or
-    /// doesn't run the line, within `patience` is started again running
-    /// `command` itself, as Resume with… does. Keys the user types meanwhile
-    /// leave it to them.
+    /// keys (`PtySession.shellReadsLine`). Past `patience` with no prompt,
+    /// it goes to whatever is in front if it arrives whole there: a program
+    /// reading keys as typed (tmux, started by the shell's startup), or a line
+    /// short enough for line mode. A line typed at the prompt that the shell
+    /// doesn't run within `patience`, nor the user takes over, is run as the
+    /// command of a new shell, as Resume with… does.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
         shellLaunch = ShellLaunch(
-            command: command, shellGeneration: shellGeneration, patience: patience, deadline: now + patience,
-            inputAt: pty?.lastInputAt ?? 0
+            command: command, shellGeneration: shellGeneration, requestedAt: now, patience: patience, deadline: now + patience
         )
-        followShellLaunch()
+        followShellLaunch(requestedAt: now)
     }
 
-    private func followShellLaunch() {
+    private func followShellLaunch(requestedAt: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.advanceShellLaunch(now: Date().timeIntervalSince1970)
+            self?.advanceShellLaunch(requestedAt: requestedAt, now: Date().timeIntervalSince1970)
         }
     }
 
-    private func advanceShellLaunch(now: TimeInterval) {
-        guard var launch = shellLaunch else { return }
+    private func advanceShellLaunch(requestedAt: TimeInterval, now: TimeInterval) {
+        guard var launch = shellLaunch, launch.requestedAt == requestedAt else { return }
         shellLaunch = nil
         guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else { return }
-        guard pty.lastInputAt <= launch.inputAt else { return Self.launchLog.info("launch left to the user's keys") }
-        if launch.isTyped {
-            if !pty.shellIsInFront { return Self.launchLog.info("launch ran") }
-        } else if pty.shellReadsLine {
+        if let typed = launch.typed {
+            if !pty.shellIsInFront || pty.shellChildrenTime != typed.childrenTime { return Self.launchLog.info("launch ran") }
+            if pty.lastInputAt > typed.inputAt { return Self.launchLog.info("launch left to the user's keys") }
+            guard now < launch.deadline else {
+                Self.launchLog.notice("launch didn't run: starting it as the shell's command")
+                return restartTerminal(running: launch.command) { _ in true }
+            }
+        } else if pty.shellReadsLine, let childrenTime = pty.shellChildrenTime {
             pty.sendShellLaunchCommand(launch.command)
-            launch.isTyped = true
-            launch.inputAt = pty.lastInputAt
+            launch.typed = ShellLaunch.Typed(inputAt: pty.lastInputAt, childrenTime: childrenTime)
             launch.deadline = now + launch.patience
-        }
-        guard now < launch.deadline else {
-            Self.launchLog.notice("launch \(launch.isTyped ? "didn't run" : "found no prompt", privacy: .public): starting it as the shell's command")
-            return restartTerminal(running: launch.command) { _ in true }
+        } else if now >= launch.deadline {
+            if pty.readsKeysAsTyped || launch.command.utf8.count < PtySession.inputQueueBytes {
+                pty.sendShellLaunchCommand(launch.command)
+                return Self.launchLog.notice("launch typed with no prompt after \(launch.patience, privacy: .public) s")
+            }
+            if !launch.toldLate { Self.launchLog.notice("launch waits: no prompt after \(launch.patience, privacy: .public) s") }
+            launch.toldLate = true
         }
         shellLaunch = launch
-        followShellLaunch()
+        followShellLaunch(requestedAt: requestedAt)
     }
 }

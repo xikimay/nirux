@@ -1082,16 +1082,29 @@ final class PtySession: @unchecked Sendable {
         return attributes.c_lflag & tcflag_t(ICANON) == 0
     }
 
-    /// The shell itself is in front, nothing it started.
+    /// The shell itself is in front: nothing it started, nor a program it
+    /// became (`exec tmux`).
     var shellIsInFront: Bool {
-        guard state.ptyFd >= 0, let shellPID else { return false }
-        return tcgetpgrp(state.ptyFd) == shellPID
+        guard state.ptyFd >= 0, let shellPID, tcgetpgrp(state.ptyFd) == shellPID else { return false }
+        var name = [CChar](repeating: 0, count: 2 * Int(MAXCOMLEN) + 1)
+        return proc_name(shellPID, &name, UInt32(name.count)) > 0 && Shell.isShell(String(cString: name))
     }
 
     /// The shell waits at its prompt, its line editor reading keys as typed: a
     /// line typed now arrives whole. Before, in line mode, the terminal keeps
     /// the first 1,024 bytes of a line and drops the rest, its Return with it.
     var shellReadsLine: Bool { !hasExited && shellIsInFront && readsKeysAsTyped }
+
+    /// How long the shell's ended children ran: it grows with each program
+    /// the shell runs and waits for, however short.
+    var shellChildrenTime: UInt64? {
+        guard let shellPID else { return nil }
+        var usage = rusage_info_v2()
+        let read = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(shellPID, RUSAGE_INFO_V2, $0) }
+        }
+        return read == 0 ? usage.ri_child_elapsed_abstime : nil
+    }
 
     /// Force a SIGWINCH to the foreground process group so TUI apps redraw.
     /// Uses tcgetpgrp() to target the entire group (zsh + codex/claude/vim etc.)

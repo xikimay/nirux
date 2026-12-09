@@ -17,16 +17,21 @@ final class ShellLaunchTests: XCTestCase {
         try? FileManager.default.removeItem(at: home)
     }
 
-    private var ran: URL { home.appendingPathComponent("ran") }
-
-    /// Longer than the terminal's line mode keeps of a line: only its start
-    /// would arrive, without its Return. It stays in front until the shell hangs up.
-    private var launch: String {
-        ": \(String(repeating: "x", count: PtySession.inputQueueBytes + 200)); printf ran > '\(ran.path)'; /bin/cat > /dev/null"
+    private func file(_ name: String) -> String {
+        (try? String(contentsOf: home.appendingPathComponent(name), encoding: .utf8)) ?? ""
     }
 
+    /// Longer than the terminal's line mode keeps of a line: only its start
+    /// would arrive, without its Return. `then` runs after it.
+    private func longLine(then command: String) -> String {
+        ": \(String(repeating: "x", count: PtySession.inputQueueBytes + 200)); \(command)"
+    }
+
+    /// Writes "ran", then stays in front until the shell hangs up.
+    private var launch: String { longLine(then: "/bin/echo ran > '\(home.path)/ran'; /bin/cat > /dev/null") }
+
     /// A terminal whose shells run `zsh` (or `bash`) at their start; `firstOnly`: its first shell only.
-    private func column(zsh: String, bash: String, firstOnly: Bool = false) throws -> ColumnState {
+    private func column(zsh: String = "", bash: String = "", firstOnly: Bool = false) throws -> ColumnState {
         for (file, code) in [(".zshrc", zsh), (".bash_profile", bash)] {
             let startup = firstOnly ? "if [ ! -e \"$HOME/first\" ]; then : > \"$HOME/first\"; \(code); fi\n" : code + "\n"
             try startup.write(to: home.appendingPathComponent(file), atomically: true, encoding: .utf8)
@@ -36,44 +41,59 @@ final class ShellLaunchTests: XCTestCase {
         return column
     }
 
-    private func launch(in column: ColumnState, patience: TimeInterval = ColumnState.shellLaunchPatience) {
-        column.launchInShell(launch, patience: patience, now: Date().timeIntervalSince1970)
-    }
-
-    /// The shell's startup takes longer than the launch takes to come: the
-    /// line waits for its prompt, then goes in whole.
+    /// A shell slower to start than the launch's patience: the line waits for
+    /// its prompt, then goes in whole, and nothing restarts the shell.
     func testALongLaunchWaitsForTheShellsPrompt() throws {
-        let column = try column(zsh: "sleep 1", bash: "sleep 1")
-        launch(in: column)
-        waitUntil("the launch ran") { FileManager.default.fileExists(atPath: self.ran.path) && column.shellLaunch == nil }
+        let column = try column(zsh: "sleep 1.5", bash: "sleep 1.5")
+        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0, "typed into its first shell")
     }
 
-    /// A shell that never shows its prompt is started again, running the launch itself.
-    func testAShellWithNoPromptRunsTheLaunchAsItsCommand() throws {
-        let column = try column(zsh: "sleep 60", bash: "sleep 60", firstOnly: true)
-        launch(in: column, patience: 1)
-        waitUntil("the launch ran") { FileManager.default.fileExists(atPath: self.ran.path) }
-        XCTAssertEqual(column.shellGeneration, 1)
+    /// A line the shell ran and was done with between two looks counts as run: it never runs again.
+    func testAQuickLaunchRunsOnce() throws {
+        let column = try column()
+        column.launchInShell(longLine(then: "/bin/echo x >> '\(home.path)/count'"), patience: 0.5, now: Date().timeIntervalSince1970)
+        waitUntil("the launch ran") { self.file("count") == "x\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+        XCTAssertEqual(file("count"), "x\n")
     }
 
-    /// A line typed that the shell doesn't run (Return does nothing in it) is
-    /// run as the command of a new shell.
+    /// A program the shell's startup became (`exec tmux`), reading keys as
+    /// typed, gets the line once the patience is out, its shell left running.
+    func testAProgramTheStartupLeftInFrontGetsTheLine() throws {
+        let program = "stty -icanon min 1 time 0; exec /bin/cat > \"$HOME/received\""
+        let column = try column(zsh: program, bash: program)
+        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        waitUntil("the program got the line") { self.file("received") == self.launch + "\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
+    /// A shell reading its prompt in line mode gets a line short enough for it.
+    func testAShellWithoutLineEditorGetsAShortLine() throws {
+        let column = try column(zsh: "unsetopt zle", bash: "set +o emacs +o vi")
+        column.launchInShell("/bin/echo ran > '\(home.path)/ran'", patience: 0.5, now: Date().timeIntervalSince1970)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
+    /// A line typed at the prompt that the shell doesn't run (Return does
+    /// nothing in it) is run as the command of a new shell.
     func testALaunchTheShellDoesNotRunBecomesItsCommand() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
-        launch(in: column, patience: 1)
-        waitUntil("the launch ran") { FileManager.default.fileExists(atPath: self.ran.path) }
+        column.launchInShell(launch, patience: 1, now: Date().timeIntervalSince1970)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 1)
     }
 
     /// Keys typed after the line leave it to the user: nothing restarts their shell.
     func testKeysTypedAfterTheLaunchLeaveItToTheUser() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
-        launch(in: column, patience: 1)
-        waitUntil("the line typed") { column.shellLaunch?.isTyped == true }
+        column.launchInShell(launch, patience: 1, now: Date().timeIntervalSince1970)
+        waitUntil("the line typed") { column.shellLaunch?.typed != nil }
         column.pty?.sendRaw("y")
         waitUntil("the launch let go") { column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+        XCTAssertEqual(file("ran"), "")
     }
 }
