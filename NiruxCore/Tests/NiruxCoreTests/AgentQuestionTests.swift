@@ -70,6 +70,11 @@ struct AgentQuestionTests {
             .expired: "your question to “Taxes” about: Deductible amounts. Nirux ended it: no answer came in 24 hours. Don't guess",
             .gone: "about: Deductible amounts. It ended unanswered: “Taxes” is no longer an agent of this space. Don't guess",
         ]
+        var waiting = question()
+        waiting.waitsForUser = true
+        #expect(AgentWake.talk(.outcome(waiting, .expired), at: now).prompt(now: now, timeZone: paris, other: "Taxes").contains(
+            "your question to “Taxes” about: Deductible amounts. It waited 24 hours for the user's Allow: Nirux ended it. Go on without its answer"
+        ), "never asked: the other gave no answer it could give")
         for (outcome, words) in ends {
             let said = AgentWake.talk(.outcome(question(), outcome), at: now).prompt(now: now, timeZone: paris, other: "Taxes")
             #expect(said.hasPrefix("[Nirux] Dec 3 at 22:00, "), "\(outcome)")

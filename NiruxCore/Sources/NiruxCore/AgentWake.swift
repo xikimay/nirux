@@ -394,8 +394,11 @@ extension AgentWake {
             return "\(noted) the user withdrew your question to “\(other)” \(subject)" + goOn
         case .outcome(_, .noAnswer):
             return "\(noted) “\(other)” ended its turn without answering your question \(subject)" + unanswered
-        case .outcome(_, .expired):
+        case .outcome(let question, .expired):
             let hours = Int(AgentQuestion.deadline / 3_600)
+            if question.waitsForUser {
+                return "\(noted) your question to “\(other)” \(subject) It waited \(hours) hours for the user's Allow: Nirux ended it." + goOn
+            }
             return "\(noted) your question to “\(other)” \(subject) Nirux ended it: no answer came in \(hours) hours." + unanswered
         case .outcome(_, .gone):
             return "\(noted) your question to “\(other)” \(subject) It ended unanswered: “\(other)” is no longer an agent of this space."

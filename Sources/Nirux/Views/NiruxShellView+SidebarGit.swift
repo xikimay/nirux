@@ -272,7 +272,7 @@ extension NiruxShellView {
             return SidebarWake(state: state, line: wake.line(state, when: when ?? "", other: wake.talk.map(otherAgent) ?? ""), when: when, at: wake.at)
         }
         info.talk = workspace.asking.map { talkRow($0, of: workspace, now: now, snapshot: snapshot) }
-        info.allowedAsks = workspace.isResident ? allowed(by: workspace).map { SidebarAllowedAsk(id: $0.id, name: $0.title) } : []
+        info.allowedAsks = workspace.isResident ? allowed(by: workspace).map { SidebarAllowedAsk(id: $0.id, name: Self.bannerName(of: $0)) } : []
         info.last = workspace.last.map { last in
             SidebarLast(line: last.line(now: now, timeZone: .current, locale: .current), words: last.words, isNew: last.state == .unread)
         }

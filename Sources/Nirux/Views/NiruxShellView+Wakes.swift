@@ -90,6 +90,7 @@ extension NiruxShellView {
             task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
             task.wokeAt = wake.counted(in: task.wokeAt, openedWith: target.foreground?.arguments ?? [], at: now, timeZone: .current)
             if let claude = target.foreground { noteOpened(on: task, in: target.column, claude.instance) }
+            noteWent(wake, into: target.column, at: now)
             saveState()
             updateSidebar()
         case .sleep, .retryLater, .hold, .wait, .waitForClaude:
@@ -240,7 +241,7 @@ extension NiruxShellView {
     func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
         guard let wake = column.takeWakeTurn(endedAt: time, by: nil),
               let task = workspaces.first(where: { $0.columns.contains { $0 === column } }) else { return }
-        answerTurnEnded(in: task)
+        answerTurnEnded(in: task, column: column, at: time)
         guard task.wakeTurnEnded(wokeAt: wake.wokeAt, nil) else { return }
         saveState()
         updateSidebar()
@@ -263,6 +264,7 @@ extension NiruxShellView {
             guard let self, let task else { return }
             if typed != .left {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                self.noteWent(wake, into: column, at: now)
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             } else if task.isResident, task[keyPath: wake.slot] == next {
@@ -270,7 +272,12 @@ extension NiruxShellView {
                 self.saveState()
                 self.updateSidebar()
             }
-            self.reportUnsent(typed, what: "its wake", for: task.title, telling: nil)
+            let what = switch wake.talk {
+            case .question?: "the question of “\(self.otherAgent(of: wake.talk!))”"
+            case .outcome?: "what came of its question"
+            case nil: "its wake"
+            }
+            self.reportUnsent(typed, what: what, for: task.title, telling: nil)
         }
         missionWaits.noteTyped(into: column, at: now)
     }
@@ -290,6 +297,7 @@ extension NiruxShellView {
                 if let column = self.taskWorker(task, snapshot: snapshot), let claude = column.pty?.foregroundProcess(snapshot: snapshot),
                    claude.interactiveAgent == .claude {
                     self.noteOpened(on: task, in: column, claude.instance)
+                    self.noteWent(wake, into: column, at: now)
                 }
             } else if wake.byUser {
                 task[keyPath: wake.slot]?.byUser = false
@@ -321,9 +329,10 @@ extension NiruxShellView {
         // A cut turn goes first (`wakeNow`).
         let letGo = cutColumns(of: task).isEmpty ? nil : wakeNow("Let “\(task.title)” go on now")
         let now = Date().timeIntervalSince1970
-        // A look goes now, and again on its rhythm.
+        // A look goes now, and again on its rhythm; another agent's message goes now.
         let next = task.nextWake.map { wake in
-            wakeNow(wake.again(after: now, timeZone: .current).map { "“\(task.title)” looks now, then on \(stamp($0))" }
+            wakeNow(wake.talk.map { "Give “\(task.title)” its message from “\(otherAgent(of: $0))” now" }
+                ?? wake.again(after: now, timeZone: .current).map { "“\(task.title)” looks now, then on \(stamp($0))" }
                 ?? "Wake “\(task.title)” now, not on \(stamp(wake))")
         }
         let cancel = task.wake.map { own in

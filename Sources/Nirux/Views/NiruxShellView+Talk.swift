@@ -25,7 +25,11 @@ extension NiruxShellView {
         }
         if caller.message != nil { return refuse("Nirux has a message for you that waits for your prompt: end your turn to read it, then ask.") }
         let to = AgentText.clean(arguments["to"] as? String ?? "", maxLength: 200) ?? ""
-        let named = workspaces.filter { $0.isResident && !$0.isClosing && !$0.isInactive && $0.title.caseInsensitiveCompare(to) == .orderedSame }
+        // Its title, or the name its row shows.
+        let named = workspaces.filter { agent in
+            agent.isResident && !agent.isClosing && !agent.isInactive
+                && [agent.title, Self.bannerName(of: agent)].contains { $0.caseInsensitiveCompare(to) == .orderedSame }
+        }
         guard let answerer = named.first(where: { $0.profileID == caller.profileID }) else {
             if !named.isEmpty { return refuse("“\(to)” is an agent of another space: an agent asks only the agents of its own space.") }
             let others = agents(of: caller.profileID).filter { $0 !== caller }.map { "“\(Self.bannerName(of: $0))”" }
@@ -96,11 +100,19 @@ extension NiruxShellView {
         workspaces.contains { $0.asking?.to == task.id }
     }
 
-    /// The agent whose question `task` answers: allowed, typed into its prompt.
+    /// The agent whose question `task` answers: typed into its prompt, and
+    /// not closing.
     func asker(answeredBy task: WorkspaceState) -> WorkspaceState? {
-        workspaces.first { asker in
-            asker.asking.map { $0.to == task.id && !$0.waitsForUser && task.message?.talk?.question.id != $0.id } == true
-        }
+        workspaces.first { asker in !asker.isClosing && asker.asking.map { $0.to == task.id && $0.wentAt != nil } == true }
+    }
+
+    /// `wake`, a question, went into `column`'s prompt at `now`.
+    func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval) {
+        guard case .question(let question, let from)? = wake.talk,
+              let asker = workspaces.first(where: { $0.id == from }), asker.asking?.id == question.id else { return }
+        asker.asking?.wentAt = now
+        asker.asking?.wentTo = column?.agentUUID
+        saveState()
     }
 
     /// The other agent of a message, by its name now; the name it had once it is gone.
@@ -147,10 +159,11 @@ extension NiruxShellView {
         }
     }
 
-    /// A wake's turn in `task` ended: one that took a question and never
-    /// answered tells its asker so.
-    func answerTurnEnded(in task: WorkspaceState) {
-        guard let asker = asker(answeredBy: task) else { return }
+    /// A turn of `column` in `task` ended at `endedAt`: one after the
+    /// question it took, still unanswered, tells its asker so.
+    func answerTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval) {
+        guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,
+              question.wentTo.map({ $0 == column.agentUUID }) ?? true else { return }
         endQuestion(of: asker, .noAnswer)
     }
 
@@ -167,7 +180,8 @@ extension NiruxShellView {
         }
         let now = Date().timeIntervalSince1970
         asker.mayAsk.insert(answerer.id)
-        question.waitsForUser = false
+        // Its 24 hours start again: the other's to answer.
+        (question.waitsForUser, question.askedAt) = (false, now)
         asker.asking = question
         answerer.message = .talk(.question(question, from: asker.id), at: now + Self.listingLead)
         saveState()
@@ -215,8 +229,8 @@ extension NiruxShellView {
         }
         let stops = allowed(by: task).map { answerer in
             Self.agentPaletteAction(
-                icon: .symbol("hand.raised"), title: Self.stopLettingAskTitle(task.title, answerer.title),
-                subtitle: "Its next question to “\(answerer.title)” waits for your Allow"
+                icon: .symbol("hand.raised"), title: Self.stopLettingAskTitle(Self.bannerName(of: task), Self.bannerName(of: answerer)),
+                subtitle: "Its next question to “\(Self.bannerName(of: answerer))” waits for your Allow"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.stopLettingAsk(task, answererID: answerer.id)

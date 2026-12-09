@@ -43,6 +43,11 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     public var askedAt: TimeInterval
     /// Waits for the user's first Allow between the two.
     public var waitsForUser: Bool
+    /// When Nirux typed it into the other's prompt, and into which of its
+    /// columns, by its agent's UUID: a turn that ends there afterwards
+    /// without an answer ends it.
+    public var wentAt: TimeInterval?
+    public var wentTo: String?
 
     public init(
         id: String = UUID().uuidString, to: String, toName: String, agentUUID: String?, subject: String, fields: [Field],
@@ -62,7 +67,8 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     public static let maxNameLength = 40
     public static let maxValueLength = AgentWake.maxReasonLength
     public static let maxFields = 6
-    /// Open this long, it ends: its agent goes back to the user.
+    /// Open this long, from its asking or the user's Allow, it ends: its
+    /// agent goes back to the user.
     public static let deadline: TimeInterval = 24 * 3_600
 
     public func isPast(now: TimeInterval) -> Bool { now - askedAt >= Self.deadline }

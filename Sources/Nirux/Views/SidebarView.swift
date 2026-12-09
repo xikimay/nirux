@@ -1146,7 +1146,8 @@ final class SidebarView: NSView {
             }
             if let workspace, resident == .demote {
                 for allowed in workspace.allowedAsks {
-                    menu.addClosureItem(title: NiruxShellView.stopLettingAskTitle(workspace.title, allowed.name)) { act(.stopLettingAsk(allowed.id)) }
+                    let asker = NiruxURLRequest.displaySafe(workspace.title, limit: 40)
+                    menu.addClosureItem(title: NiruxShellView.stopLettingAskTitle(asker, allowed.name)) { act(.stopLettingAsk(allowed.id)) }
                 }
             }
             if resident == .demote {
