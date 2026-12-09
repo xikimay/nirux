@@ -4,7 +4,8 @@ import Foundation
 /// exit (an update's relaunch, a crash, a forced quit: never the user's
 /// Quit), in a space whose "Resume work after a relaunch" is on (Space
 /// Settings › Defaults): the Lead's, one last seen working, and one a
-/// Mission message waits for.
+/// Mission message waits for. An agent the user keeps is
+/// `NiruxShellView.resumeAfterLaunch`'s and `goOn`'s to weigh.
 /// The others wait for their column to show, for Resume, or for a Mission
 /// message that comes later (`resumeRestingRecipient`): an update
 /// relaunching at night left every task paused until morning.

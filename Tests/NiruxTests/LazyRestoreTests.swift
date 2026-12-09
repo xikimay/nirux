@@ -23,6 +23,7 @@ final class LazyRestoreTests: XCTestCase {
     private static let sessionC = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
     private static let sessionD = "6e5d4c3b-2a19-4f8e-a7d6-c5b4a3928170"
     private static let thread = "3c2b1a09-8f7e-4d6c-9b5a-493827160504"
+    private static let sessionE = "2d4f6a8c-1b3e-4c5d-8e7f-90a1b2c3d4e5"
 
     /// One per test: XCTest makes a test case instance per test method.
     private nonisolated let root = FileManager.default.temporaryDirectory
@@ -256,6 +257,117 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// An agent the user keeps has no Resume on its row. After their own
+    /// Quit too, one last seen working is the wake loop's, which lets its
+    /// turn go on once the week's usage is read, "All at once" or not; the
+    /// others rest until they are needed, and what one had asked comes back
+    /// for its row. A task waits for its Resume. In a space that leaves work
+    /// at rest after a relaunch, the one last seen working rests as the
+    /// others do.
+    func testAKeptAgentRestsThroughTheUsersQuit() throws {
+        func state(_ resumeOnLaunch: AgentResumeOnLaunch = .lazily) -> PersistedState {
+            var kept = workspace("kept", [Self.claude(Self.sessionA, status: .working, cwd: root), Self.claude(Self.sessionE, status: .working, cwd: root)])
+            kept.isResident = true
+            var asksWorking = Self.claude(UUID().uuidString, status: .working, cwd: root)
+            asksWorking.lastAgentQuestion = "Shall I renew it?"
+            var asks = workspace("asks", [asksWorking])
+            asks.isResident = true
+            var asking = Self.claude(Self.sessionB, status: .needsAttention, cwd: root)
+            asking.lastAgentQuestion = "Shall I renew it?"
+            var resting = workspace("resting", [asking])
+            resting.isResident = true
+            var fresh = workspace("fresh", [Self.claude(nil, status: .working, cwd: root)])
+            fresh.isResident = true
+            var unconfirmed = Self.codex(Self.sessionD, cwd: root)
+            (unconfirmed.codexLaunchMode, unconfirmed.lastAgentStatus) = (nil, .working)
+            var outside = workspace("outside", [unconfirmed])
+            (outside.isResident, outside.startedOutsideNirux) = (true, true)
+            var state = PersistedState(workspaces: [
+                workspace("shown", [Self.codex(Self.thread, cwd: root)]), kept, resting, fresh, outside, asks,
+                workspace("task", [Self.claude(Self.sessionC, status: .working, cwd: root)])
+            ], activeWorkspaceIndex: 0)
+            state.quitByUser = true
+            var settings = PersistedSettings()
+            settings.agentResumeOnLaunch = resumeOnLaunch
+            state.settings = settings
+            return state
+        }
+        func task(_ title: String, in shell: NiruxShellView) throws -> WorkspaceState {
+            try XCTUnwrap(shell.workspaces.first { $0.title == title })
+        }
+        func agent(_ title: String, in shell: NiruxShellView) throws -> ColumnState {
+            try XCTUnwrap(try task(title, in: shell).columns.first)
+        }
+        try withRestoredShell(state()) { shell, recorder in
+            XCTAssertEqual(recorder.commands, ["command codex resume '\(Self.thread)'"], "only the column on screen")
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+            let (kept, other) = (try task("kept", in: shell), try task("task", in: shell))
+            XCTAssertTrue(shell.cutColumns(of: kept).elementsEqual(kept.columns, by: ===), "both its Claudes")
+            XCTAssertTrue(shell.cutColumns(of: try task("asks", in: shell)).isEmpty, "a question waits for the user")
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: try XCTUnwrap(kept.columns.first), in: kept)?.tooltip,
+                           "Not resumed yet: claude session · last seen working. Resume starts it here.")
+            XCTAssertTrue(shell.cutColumns(of: other).isEmpty, "a task's waits for its Resume")
+            XCTAssertTrue(shell.cutColumns(of: try task("resting", in: shell)).isEmpty, "it waited for the user")
+            XCTAssertTrue(shell.cutColumns(of: try task("fresh", in: shell)).isEmpty, "no conversation to go on with")
+            XCTAssertTrue(shell.cutColumns(of: try task("outside", in: shell)).isEmpty, "its Codex mode is the user's to confirm")
+            // Selected, it still waits to be told: within a minute, once the week's usage is read.
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept }))
+            settle(shell)
+            let cut = try agent("kept", in: shell)
+            XCTAssertTrue(cut.isAwaitingResume)
+            XCTAssertEqual(recorder.commands.count, 1)
+            cut.layoutWithHeader(width: 600, height: 400)
+            XCTAssertEqual(cut.deferredAgentOverlay?.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.first,
+                           "Not resumed yet — click to resume", "showing it doesn't")
+            let asked = try agent("resting", in: shell)
+            XCTAssertEqual(asked.deferredAgent?.asked, "Shall I renew it?")
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: asked, in: try task("resting", in: shell))?.asked, "Shall I renew it?")
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: asked, in: try task("resting", in: shell))?.choosesMode, false)
+            XCTAssertEqual(shell.sidebarDeferredAgent(of: try agent("outside", in: shell), in: try task("outside", in: shell))?.choosesMode, true)
+            let saved = shell.persistedState().workspaces.first { $0.title == "resting" }
+            XCTAssertEqual(saved?.columns.first?.lastAgentQuestion, "Shall I renew it?", "kept until it resumes")
+            // Weighed when its column came back: a task kept since isn't told, nor an agent that is one no more.
+            @MainActor func keep(_ workspace: WorkspaceState, _ kept: Bool) throws {
+                XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace }), kept))
+            }
+            try keep(other, true)
+            XCTAssertTrue(shell.cutColumns(of: other).isEmpty)
+            try keep(kept, false)
+            XCTAssertTrue(shell.cutColumns(of: kept).isEmpty)
+            try keep(kept, true)
+            XCTAssertTrue(shell.cutColumns(of: kept).isEmpty, "let go since: nothing tells it to go on")
+            XCTAssertEqual(cut.deferredAgentOverlay?.content, cut.deferredAgent?.notice)
+            XCTAssertEqual(cut.deferredAgent?.goesOn, false)
+        }
+        try withRestoredShell(state(.allAtOnce)) { shell, _ in
+            XCTAssertTrue(try task("kept", in: shell).columns.allSatisfy(\.isAwaitingResume), "their turns go on as a wake does")
+            XCTAssertTrue(try agent("asks", in: shell).isAwaitingResume)
+            XCTAssertTrue(try agent("resting", in: shell).isAwaitingResume, "its question stays on its row")
+            XCTAssertFalse(try agent("fresh", in: shell).isAwaitingResume)
+            XCTAssertFalse(try agent("task", in: shell).isAwaitingResume)
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+        }
+        var off = SpaceDefaults()
+        off.resumeWorkOnRelaunch = false
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: WorkspaceProfile.defaultID, stateDirectory: URL(fileURLWithPath: root + "/state")))
+        guard case .success = store.save(off) else { return XCTFail("defaults not saved") }
+        try withRestoredShell(state()) { shell, recorder in
+            let kept = try task("kept", in: shell)
+            XCTAssertTrue(shell.cutColumns(of: kept).isEmpty)
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept }))
+            settle(shell)
+            XCTAssertTrue(recorder.commands.contains(Self.resume(Self.sessionA)), "selected, it resumes")
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+        }
+        // Only a question or a dialog is kept: a finished turn or an error says nothing of it.
+        XCTAssertEqual(AgentAttentionReason.askedInReply("Shall I renew it?").asked, "Shall I renew it?")
+        XCTAssertEqual(AgentAttentionReason.question(nil).asked, "a question")
+        XCTAssertEqual(AgentAttentionReason.permission(tool: "Bash", summary: "ls").asked, "permission · Bash", "a dialog too")
+        for other in [AgentAttentionReason.turnFinished, .apiError(kind: "rate_limit", detail: nil), .message("Hello")] {
+            XCTAssertNil(other.asked)
+        }
+    }
+
     /// After a relaunch (an update at night), the Lead and an agent last
     /// seen working start on their own, wherever they are; an idle one waits
     /// for its column. Those mid-turn are told once to go on, the Lead too.
@@ -267,12 +379,15 @@ final class LazyRestoreTests: XCTestCase {
             leadSpace.isLead = true
             leadSpace.leadAgentUUID = lead.agentUUID
             leadSpace.profileID = "side"
+            var kept = workspace("kept", [Self.claude(Self.sessionD, status: .working, cwd: root)])
+            kept.isResident = true
             var state = PersistedState(workspaces: [
                 workspace("shown", [Self.codex(Self.thread, cwd: root)]),
                 leadSpace,
                 workspace("tasks", [
                     Self.claude(Self.sessionB, status: .working, cwd: root), Self.claude(Self.sessionC, status: .idle, cwd: root)
-                ])
+                ]),
+                kept
             ], activeWorkspaceIndex: 0)
             state.workspaceProfiles = [WorkspaceProfile.defaultProfile, WorkspaceProfile(id: "side", name: "side", colorHex: "#E0AF68")]
             return state
@@ -281,6 +396,7 @@ final class LazyRestoreTests: XCTestCase {
             XCTAssertFalse(try column(shell, 1, 0).isAwaitingResume, "the Lead")
             XCTAssertFalse(try column(shell, 2, 0).isAwaitingResume, "last seen working")
             XCTAssertTrue(try column(shell, 2, 1).isAwaitingResume, "idle, nothing waits for it")
+            XCTAssertTrue(try column(shell, 3, 0).isAwaitingResume, "a kept agent's turn goes on as a wake does")
             let lead = "command claude --resume '\(Self.sessionA)' --permission-mode auto "
                 + "'--settings=\(ClaudeSpaceSettings.fileURL(spaceID: "side")?.path ?? "")'"
             XCTAssertEqual(Set(recorder.commands), [lead, Self.resume(Self.sessionB), "command codex resume '\(Self.thread)'"])

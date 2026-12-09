@@ -2,6 +2,13 @@ import AppKit
 
 // MARK: - Restored agent waiting to resume
 
+extension DeferredAgentLaunch {
+    /// What its column shows until it resumes.
+    var notice: ShellExitedOverlay.Content {
+        .notResumed(processName: launch.agent.rawValue, summary: summary, goesOn: goesOn)
+    }
+}
+
 extension ColumnState {
     func taskAgentSelection(foreground: ForegroundProcess?) -> TaskAgentSelection? {
         if let foreground, let agent = foreground.interactiveAgent {
@@ -22,9 +29,7 @@ extension ColumnState {
     /// Cover the terminal with what the column holds until its agent
     /// resumes. The terminal stays empty: no shell runs yet.
     func showDeferredAgentNotice(_ deferred: DeferredAgentLaunch) {
-        let overlay = ShellExitedOverlay(content: .notResumed(
-            processName: deferred.launch.agent.rawValue, summary: deferred.summary
-        ))
+        let overlay = ShellExitedOverlay(content: deferred.notice)
         overlay.onRestart = { [weak self] in self?.onResumeDeferredAgent?() }
         if let terminal = terminalView { overlay.frame = terminal.frame }
         view.addSubview(overlay)

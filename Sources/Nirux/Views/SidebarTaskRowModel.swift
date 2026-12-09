@@ -184,6 +184,12 @@ extension WorkspaceInfo {
             summary.focusColumn = waiting.index
             return summary
         }
+        // What a kept agent had asked before the relaunch, as a live question: opening it resumes its conversation.
+        if isResident, let resting = columns.first(where: { $0.deferredAgent?.asked != nil }), let asked = resting.deferredAgent?.asked {
+            var summary = row(.needsYou, "Needs you · \(asked)", .needsYou)
+            summary.focusColumn = resting.index
+            return summary
+        }
         if case .broken(let broken, let sentence)? = step {
             var summary = row(.error, sentence, .error)
             summary.focusColumn = broken.index
@@ -226,8 +232,9 @@ extension WorkspaceInfo {
             return row(.asking, SidebarWorkspaceCardRenderer.answeredText(answered), .neutral)
         }
         // A restored agent that hasn't resumed: selecting the row resumes it
-        // too. A kept agent asleep until a wake still ahead sleeps on.
-        if wake?.state != .next, let paused = columns.first(where: { $0.deferredAgent != nil }), let agent = paused.deferredAgent {
+        // too. A kept agent rests as it did: Nirux resumes it when it is needed.
+        if let paused = columns.first(where: { $0.deferredAgent.map { !isResident || $0.choosesMode } == true }),
+           let agent = paused.deferredAgent {
             return SidebarRowSummary(
                 mark: .idle,
                 status: SidebarStatusLine(

@@ -55,7 +55,7 @@ final class BoardLeadStatusTests: XCTestCase {
             let snapshot = ProcessSnapshot(entries: [])
             let columns = lead.columns.enumerated().map { index, column in
                 shell.sidebarColumnInfo(
-                    column, at: index, isUserFocused: false, agentStatus: column.pty?.cachedAgentState ?? .idle,
+                    column, at: index, in: lead, isUserFocused: false, agentStatus: column.pty?.cachedAgentState ?? .idle,
                     foregroundProcess: front[ObjectIdentifier(column)], approvalHold: nil, missionQuestion: nil,
                     showsDialog: false, snapshot: snapshot, now: time
                 )

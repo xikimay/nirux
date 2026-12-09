@@ -1131,9 +1131,9 @@ final class SidebarView: NSView {
             case nil:
                 break
             }
-            if workspace?.wake != nil {
+            if let wake = workspace?.wake {
                 menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) }
-                menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) }
+                if !wake.isCutTurn { menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) } }
             }
             if resident == .demote {
                 menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }

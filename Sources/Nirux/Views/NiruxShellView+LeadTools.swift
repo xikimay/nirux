@@ -539,12 +539,20 @@ extension NiruxShellView {
     /// says in red, working, idle.
     private func leadAgentState(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> String {
         let agents = agentReadings(of: workspace, snapshot: snapshot)
-        guard let first = agents.first else {
-            let deferred = workspace.columns.compactMap { $0.taskAgentSelection(foreground: nil)?.label }
-            return deferred.isEmpty ? "no agent running" : deferred.joined(separator: ", ") + " awaiting Resume"
-        }
         if let waiting = agents.first(where: \.needsUser) {
             return "\(waiting.name) · Needs you" + (waiting.dialog.map { " · \($0)" } ?? "")
+        }
+        // A kept agent's question from before the relaunch, said as a live one is.
+        if workspace.isResident, let asking = workspace.columns.first(where: { $0.deferredAgent?.asked != nil }),
+           let asked = asking.deferredAgent?.asked {
+            let name = asking.taskAgentSelection(foreground: nil)?.label ?? "Its agent"
+            return "\(name) · Needs you · \(asked) (at rest since Nirux restarted: a message waits for the user's answer)"
+        }
+        guard let first = agents.first else {
+            let deferred = workspace.columns.compactMap { $0.taskAgentSelection(foreground: nil)?.label }
+            let resumes = workspace.isResident && !workspace.columns.contains { needsCodexModeConfirmation($0, in: workspace) }
+            let rest = resumes ? " at rest since Nirux restarted (a message resumes it)" : " awaiting Resume"
+            return deferred.isEmpty ? "no agent running" : deferred.joined(separator: ", ") + rest
         }
         if let failed = agents.first(where: { $0.failure != nil }), let failure = failed.failure {
             return "\(failed.name) \(failure)"

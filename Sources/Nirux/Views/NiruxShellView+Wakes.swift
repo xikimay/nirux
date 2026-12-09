@@ -55,9 +55,11 @@ extension NiruxShellView {
 
     /// Each kept agent's wake that is due, written: once a minute, after a
     /// turn ends. Nothing is read while none is due, and none goes by
-    /// itself before the first usage report tells the week budget.
+    /// itself before the first usage report tells the week budget; nor does
+    /// a turn the quit cut (`goOn`).
     func checkAgentWakes(now: TimeInterval = Date().timeIntervalSince1970, snapshot: () -> ProcessSnapshot = { ProcessSnapshot() }) {
         let budgetKnown = usageMonitor?.report != nil
+        if budgetKnown { for task in workspaces { goOn(task, now: now) } }
         let due = workspaces.filter { task in
             task.isResident && task.wake.map { $0.isDue(now: now) && ($0.byUser || budgetKnown) } == true
         }
@@ -91,6 +93,44 @@ extension NiruxShellView {
             break
         }
         return step
+    }
+
+    /// Its cut turns go on as a wake goes: each conversation resumed and
+    /// told once (`RelaunchResume.continueText`), counted once in its day;
+    /// held as a wake is, until the user's press (`byUser`). One that can't
+    /// resume (another terminal runs its conversation) rests as a task's
+    /// does. False when none went.
+    @discardableResult
+    func goOn(_ task: WorkspaceState, byUser: Bool = false, now: TimeInterval) -> Bool {
+        let cut = cutColumns(of: task)
+        guard !cut.isEmpty, byUser || wakeHold(of: task, now: now) == nil, !resumingTasks.contains(task.id), !cloudHolds(task)
+        else { return false }
+        let liveSessions = Self.liveSessionIDs(in: workspaces)
+        var went = false
+        for column in cut {
+            guard let launch = column.deferredAgent?.launch, let notice = Self.continueNotice(for: column, in: task, now: now) else { continue }
+            guard launch.openingElsewhere(liveSessions) == launch else {
+                column.letDeferredAgentRest()
+                continue
+            }
+            // One that couldn't resume now tries again at the next check.
+            guard resumeDeferredAgent(column, in: task, liveSessions: liveSessions) else { continue }
+            pendingLeadNotices.append(notice)
+            went = true
+        }
+        if went {
+            task.wokeAt = AgentWake(at: now, reason: RelaunchResume.continueText, byUser: byUser)
+                .counted(in: task.wokeAt, at: now, timeZone: .current)
+            typeLeadNotices()
+            saveState()
+        }
+        updateSidebar()
+        return went
+    }
+
+    /// The hold on a turn the quit cut, while one holds it.
+    func heldGoOn(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
+        cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
     /// Why `task`'s wake would wait for the user at `now`.
@@ -130,6 +170,11 @@ extension NiruxShellView {
         let spaceAllows = { SpaceDefaultsStore.defaults(forSpace: task.profileID).leadStartsFreshWhenCold }
         if let paused = column.deferredAgent?.launch {
             guard paused.agent == .claude else { return nil }
+            // What it had asked the user stays on its row: the wake waits for its answer, as behind a live question.
+            if column.deferredAgent?.asked != nil {
+                let asking = AgentWake.Agent(terminal: .claude(promptFree: false, openedOnTheWake: false), hold: hold, startsFresh: false)
+                return WakeTarget(column: column, foreground: nil, model: paused.model, agent: asking)
+            }
             let cold = isWorker && ColdLead.startsFresh(
                 latest: latest, sessionID: paused.sessionID, runningSince: 0, now: now, spaceAllows: spaceAllows(), holdings: LeadHoldings()
             )
@@ -244,17 +289,21 @@ extension NiruxShellView {
     static let wakeNowTitle = "Wake Now"
     static let cancelWakeTitle = "Cancel Wake"
 
-    /// ⌘P's, for the kept agent in front while a wake is noted.
+    /// ⌘P's, for the kept agent in front while a wake is noted, or a turn
+    /// the quit cut is held.
     func wakePaletteActions(_ task: WorkspaceState) -> [PaletteAction] {
-        guard let wake = task.wake else { return [] }
-        let noted = AgentWake.stamp(wake.at, timeZone: .current)
-        return [
-            Self.agentPaletteAction(
-                icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: "Wake “\(task.title)” now, not on \(noted)"
-            ) { [weak self, weak task] in
+        let wakeNow = { (subtitle: String) in
+            Self.agentPaletteAction(icon: .symbol("sun.max"), title: Self.wakeNowTitle, subtitle: subtitle) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.wakeNow(task)
-            },
+            }
+        }
+        // A cut turn goes first (`wakeNow`).
+        let letGo = cutColumns(of: task).isEmpty ? nil : wakeNow("Let “\(task.title)” go on now")
+        guard let wake = task.wake else { return letGo.map { [$0] } ?? [] }
+        let noted = AgentWake.stamp(wake.at, timeZone: .current)
+        return [
+            letGo ?? wakeNow("Wake “\(task.title)” now, not on \(noted)"),
             Self.agentPaletteAction(
                 icon: .symbol("moon.zzz"), title: Self.cancelWakeTitle, subtitle: "“\(task.title)” won't wake on \(noted)"
             ) { [weak self, weak task] in
@@ -264,8 +313,17 @@ extension NiruxShellView {
         ]
     }
 
-    /// Its wake goes as soon as its prompt is free, whatever its time.
+    /// Its wake goes as soon as its prompt is free, whatever its time; a
+    /// turn the quit cut goes first, whatever holds it.
     func wakeNow(_ task: WorkspaceState) {
+        let cut = !cutColumns(of: task).isEmpty
+        if goOn(task, byUser: true, now: Date().timeIntervalSince1970) { return }
+        // The press was for the cut turn: the noted wake stays as it was.
+        if cut {
+            showToast(cutColumns(of: task).isEmpty ? "“\(task.title)” rests: another terminal runs its conversation."
+                : "Nirux can't resume “\(task.title)” now: its task is on Nirux Cloud or switching CLI, or its conversation couldn't start.")
+            return
+        }
         guard task.wake != nil else { return }
         task.wake?.byUser = true
         saveState()

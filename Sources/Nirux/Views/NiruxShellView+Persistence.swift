@@ -309,7 +309,12 @@ extension NiruxShellView {
                 launch: launch,
                 // Hand-edited state shows like a title Nirux saved.
                 title: DeferredAgentLaunch.sessionTitle(fromTerminalTitle: persistedColumn.lastAgentTitle),
-                lastStatus: persistedColumn.lastAgentStatus
+                lastStatus: persistedColumn.lastAgentStatus,
+                asked: persistedColumn.lastAgentQuestion,
+                // Where its space resumes work, and Resume can't open another conversation; a question waits for the user.
+                goesOn: workspace.isResident && persistedColumn.lastAgentStatus == .working && persistedColumn.lastAgentQuestion == nil
+                    && launch.sessionID != nil
+                    && SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
             ),
             agentUUID: persistedColumn.agentUUID ?? UUID().uuidString,
             cwd: Self.existingDirectory(persistedColumn.cwd)
@@ -607,7 +612,8 @@ extension NiruxShellView {
             grokSessionID: kind == .grok ? grokSessionID : nil,
             agentUUID: col.agentUUID,
             lastAgentTitle: isAgent ? DeferredAgentLaunch.sessionTitle(fromTerminalTitle: col.terminalTitle) : nil,
-            lastAgentStatus: isAgent ? col.pty.map { PersistedAgentStatus($0.cachedAgentState) } : nil
+            lastAgentStatus: isAgent ? col.pty.map { PersistedAgentStatus($0.cachedAgentState) } : nil,
+            lastAgentQuestion: isAgent ? (col.pty?.agentAskedQuestion(foreground: foregroundProcess) ?? col.pty?.agentAttentionReason)?.asked : nil
         )
     }
 
