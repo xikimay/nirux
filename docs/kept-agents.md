@@ -8,6 +8,8 @@ Any task but the Lead can be kept as an agent: one that looks after something fo
 
 <img src="images/kept-agents-promote-card.png" width="300" alt="The card: a glass pentagon, Another Face, Keep “Moving” as an agent?, its purpose in quotes, what keeping it does, Cancel and Promote to Agent">
 
+<img src="images/kept-agents-promote-refused.png" width="520" alt="⌘P: Promote to Agent… dimmed on a sub-task, saying why: its task waits for it, promote that task instead">
+
 An agent's menu has **Rename…** and **Close Agent…**. Closing one always asks first, since nothing archives it: the question names the wake that goes and what it stops keeping an eye on, and its conversations stay in Session History.
 
 ### A code task kept
@@ -15,6 +17,8 @@ An agent's menu has **Rename…** and **Close Agent…**. Closing one always ask
 A task in a repository keeps its worktree, its branch and its pull request, and nothing about that pull request changes: it is reviewed, the Lead follows it up, it rides the merge queue and merges as a task's does, and where the repository has no GitHub, **Keep in Project…** merges its branch. Once it has merged, nothing closes the agent or cleans up its worktree: the Lead's `close_task` refuses it in words, **Clean Up Merged Worktrees…** and the Board leave its folder out, and its menu offers neither **Clean Up Worktree…** nor **Discard Task…**. It goes on in its folder: its line no longer says the merge but its wake. A workspace open in the same worktree isn't cleaned up either. **Close Agent…** says its worktree stays on disk. To clean up its worktree, **Demote to Task** first.
 
 <img src="images/kept-agents-promote-code-card.png" width="300" alt="The card for a code task: Keep “Parser” as an agent?, its purpose in quotes, and that its branch’s pull request is reviewed, queued and merged as a task’s, and once merged nothing closes it or cleans up its folder">
+
+<img src="images/kept-agents-code-row.png" width="260" alt="Parser kept at the top of General: its purpose, its open pull request #42, its terminal">
 
 <img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
