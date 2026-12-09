@@ -53,9 +53,6 @@ final class PromoteCardTests: XCTestCase {
         shell.subviews.first { $0.identifier == NiruxShellView.promotionFlightID } as? AgentCharacterView
     }
 
-    /// The card shows the face the task would get, its purpose in quotes,
-    /// what keeping does; Another Face picks one no agent of the space has;
-    /// Promote keeps it with the face shown.
     /// Where GitHub merges a code task's branch, the card says its pull
     /// request goes on as a task's.
     func testACodeTasksCardSaysWhatComesOfItsPullRequest() throws {
@@ -72,6 +69,9 @@ final class PromoteCardTests: XCTestCase {
         }
     }
 
+    /// The card shows the face the task would get, its purpose in quotes,
+    /// what keeping does; Another Face picks one no agent of the space has;
+    /// Promote keeps it with the face shown.
     func testTheCardKeepsItWithTheFaceShown() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
