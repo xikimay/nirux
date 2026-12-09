@@ -829,7 +829,7 @@ final class SidebarWorkspaceCardRenderer {
             return "Clean Up Worktree…: checks, then asks before deleting this worktree’s folder and "
                 + "local branch and closing the workspaces open in it. The remote branch is kept."
         case .pasteCloudAnswer?:
-            return "Type the waiting answer at Claude’s prompt."
+            return "Paste the answer into Claude’s prompt. Press Enter in the terminal when ready."
         case .seeChanges?:
             return "See changes: what this task changed since its branch left the base branch, committed or not, in the editor."
         case nil:
