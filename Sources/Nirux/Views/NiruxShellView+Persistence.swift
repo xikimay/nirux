@@ -528,7 +528,7 @@ extension NiruxShellView {
         }
     }
 
-    private func persistedColumn(
+    func persistedColumn(
         _ col: ColumnState,
         in workspace: WorkspaceState,
         snapshot: ProcessSnapshot

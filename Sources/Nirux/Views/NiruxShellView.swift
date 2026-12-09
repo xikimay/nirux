@@ -8,6 +8,7 @@ final class NiruxShellView: NSView {
     /// The requests waiting for the user, the inbox and the callout (see
     /// NiruxShellView+Requests).
     let requestsState = RequestsState()
+    var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
     var sidebarFold = SidebarFold()
     /// Whether the sidebar is unfolded; set, the user's choice.

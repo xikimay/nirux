@@ -167,6 +167,18 @@ enum GitDetect {
         return (times.count, times.first)
     }
 
+    /// A closed or squash-merged PR's head was pushed even if its remote branch has been pruned.
+    static func localCommitCount(at path: String, head: String, pushedHead: String?) -> Int? {
+        var revisions = [head, "--not", "--remotes"]
+        if let pushedHead {
+            guard [40, 64].contains(pushedHead.count), pushedHead.allSatisfy(\.isHexDigit) else { return nil }
+            revisions.append(pushedHead)
+        }
+        guard let result = gitOutput(arguments: ["rev-list", "--count"] + revisions, at: path, gitPath: "/usr/bin/git", timeout: 5),
+              result.terminationStatus == 0 else { return nil }
+        return Int(result.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// The checkout's HEAD commit, lowercased, read now; nil when git can't
     /// say.
     static func head(at path: String, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30) -> String? {

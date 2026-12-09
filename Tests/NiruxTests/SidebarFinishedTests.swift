@@ -119,27 +119,34 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
     }
 
-    /// Close…'s preview: the tasks holding no work first and checked, the others unchecked with what they hold. The
-    /// Finished row's Close… takes a click on its words, and VoiceOver's action.
     func testClosePreviewChecksOnlyTheTasksHoldingNoWork() throws {
         var held = task("held", index: 0, finish: .merged(pullRequest: 4))
         held.unpushedCommits = 2
-        let entries = FinishedClosePreview.entries(
-            [held, task("sent", index: 1, finish: .resultSent(at: 0)), task("open", index: 2)],
-            agents: ["sent": [WorkspaceClosePolicy.LiveAgent(agent: .claude, status: .idle)]]
-        )
-        XCTAssertEqual(entries.map(\.id), ["sent", "held"])
-        XCTAssertEqual(entries.map(\.detail), ["Result sent · ends Claude (idle)", "Merged #4 · 2 commits not pushed"])
+        let entries = try [
+            XCTUnwrap(FinishedClosePreview.Entry(held)),
+            XCTUnwrap(FinishedClosePreview.Entry(task("sent", index: 1, finish: .resultSent(at: 0)),
+                agents: [WorkspaceClosePolicy.LiveAgent(agent: .claude, status: .idle)])),
+            XCTUnwrap(FinishedClosePreview.Entry(task("blocked", index: 2, finish: .closedUnmerged(pullRequest: 5)),
+                refusal: "The task is on screen."))
+        ]
+        XCTAssertEqual(entries.map(\.detail), [
+            "Merged #4 · 2 commits not pushed", "Result sent · ends Claude (idle)", "Closed unmerged #5 · The task is on screen."
+        ])
         var counts: [Int] = []
         let preview = FinishedClosePreview(entries: entries) { counts.append($0) }
         XCTAssertEqual(preview.checkedIDs, ["sent"])
+        XCTAssertEqual(preview.view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }, [
+            "Result sent", "Pull request merged", "Pull request closed without merging"
+        ])
+        let refused = try XCTUnwrap(preview.view.subviews.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.blocked" } as? NSButton)
+        XCTAssertFalse(refused.isEnabled)
         let heldBox = try XCTUnwrap(preview.view.subviews.lazy.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.held" } as? NSButton)
         heldBox.performClick(nil)
         XCTAssertEqual(counts, [2])
         XCTAssertEqual(preview.checkedIDs, ["sent", "held"])
 
         // A long list scrolls, its rows inside it.
-        let many = (0..<14).map { FinishedClosePreview.Entry(id: "\($0)", title: "Task \($0)", detail: "Merged #\($0)", holdsWork: false) }
+        let many = (0..<14).compactMap { FinishedClosePreview.Entry(task("task \($0)", index: $0, finish: .merged(pullRequest: $0))) }
         let scroll = try XCTUnwrap(FinishedClosePreview(entries: many).view as? NSScrollView)
         let list = try XCTUnwrap(scroll.documentView)
         list.layoutSubtreeIfNeeded()

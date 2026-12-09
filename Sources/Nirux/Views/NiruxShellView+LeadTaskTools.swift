@@ -261,7 +261,7 @@ extension NiruxShellView {
     }
 
     /// What GitHub and git said of a task's branch, for what only its end lets close.
-    private enum BranchMerge {
+    enum BranchMerge {
         /// Nothing asked: no branch to check (a folder task, a waiting one,
         /// no worktree), or nothing held that a merge would let go.
         case unasked
@@ -289,7 +289,7 @@ extension NiruxShellView {
 
     /// Why the Lead may not close `task` now, nil when it may: closing
     /// would end work, or drop what the user hasn't settled.
-    private func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> String? {
+    func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> String? {
         let title = MissionPromptText.quoted(task.title)
         guard !task.isStarting else { return "The task is starting. Try again once it opens." }
         guard workspaceStore.remainingWorkspaceCount > 1 else { return "Nirux needs one open workspace." }
