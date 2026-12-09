@@ -577,8 +577,6 @@ extension NiruxShellView {
         let status: AgentStatus
         /// What it waits on the user for, in a few words.
         let dialog: String?
-        /// The question its last turn ended on, in its words.
-        var question: String?
         /// What broke, when its row is red (see `leadFailure`): the turn
         /// stopped on an API error, went silent, or its agent exited mid-turn.
         let failure: String?
@@ -621,10 +619,7 @@ extension NiruxShellView {
             let finished = pty.agentAttentionReason == .turnFinished
             let status = pty.isQuietTurnEnd || quiet || (finished && activity.status != .working) ? AgentStatus.idle : activity.status
             let name = column.taskAgentSelection(foreground: foreground).flatMap { $0.model == nil ? nil : $0.label } ?? foreground.name
-            return AgentReading(
-                name: name, status: status, dialog: dialog, question: pty.agentQuestion(foreground: foreground)?.text, failure: failure,
-                isQuiet: quiet
-            )
+            return AgentReading(name: name, status: status, dialog: dialog, failure: failure, isQuiet: quiet)
         }
     }
 

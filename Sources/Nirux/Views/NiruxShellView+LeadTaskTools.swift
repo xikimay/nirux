@@ -475,13 +475,28 @@ extension NiruxShellView {
     /// What `task`'s agents wait on the user for, which closing it drops,
     /// each as close_task's answer names it.
     private func userWaits(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [String] {
-        let live = agentReadings(of: task, snapshot: snapshot).compactMap { reading -> String? in
-            if let question = reading.question { return "Its question to the user, “\(question)”, was dropped with it." }
-            guard reading.needsUser else { return nil }
-            return "What it waited on the user for (\(reading.dialog ?? "in its terminal")) was dropped with it."
+        let dropped = { (what: String) in "What it waited on the user for (\(what)) was dropped with it." }
+        let question = { (asked: String) in
+            "Its question to the user, “\(AgentText.clean(asked, maxLength: 200) ?? asked)”, was dropped with it."
         }
+        // As its agent's own state says, as leadCloseRefusal reads it.
+        let held = task.openColumns.compactMap { column -> String? in
+            guard let pty = column.pty, column.liveAgent(snapshot: snapshot) != nil else { return nil }
+            let foreground = pty.foregroundProcess(snapshot: snapshot)
+            let report = foreground?.interactiveAgent == nil ? nil : pty.programStatus(of: foreground)
+            let reason: AgentAttentionReason?
+            switch (pty.agentHold, report?.state) {
+            case (.waitsOnUser(let waited)?, _): reason = waited
+            case (_, .blocked?), (_, .error?): reason = report?.attentionReason
+            default: return nil
+            }
+            if case .askedInReply(let asked?)? = reason { return question(asked) }
+            return dropped(reason?.shortLabel ?? "in its terminal")
+        }
+        // What only its screen shows: a trust prompt, an agent without hooks.
+        let live = held.isEmpty ? agentReadings(of: task, snapshot: snapshot).compactMap(\.dialog).map(dropped) : held
         let paused = task.openColumns.compactMap(\.deferredAgent).filter { $0.lastStatus == .needsAttention }.map { paused in
-            "What it waited on the user for before Nirux restarted (\(paused.lastStatusText ?? "needs you")) was dropped with it."
+            paused.asked.map(question) ?? dropped("\(paused.lastStatusText ?? "needs you") before Nirux restarted")
         }
         return live + paused
     }

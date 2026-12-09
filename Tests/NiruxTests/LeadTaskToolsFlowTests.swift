@@ -227,7 +227,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let shell = harness.shell
             let lead = try harness.makeLead()
             shell.sideEffects.appIsActive = { false }
-            for title in ["Asks", "Answering", "Busy"] {
+            for title in ["Asks", "Answering", "Busy", "Paused"] {
                 shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space)
             }
             let named = { (title: String) in try XCTUnwrap(shell.workspaces.first { $0.title == title }) }
@@ -278,6 +278,19 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             harness.waitUntil("Asks closed") { asks.isClosing || !shell.workspaces.contains { $0 === asks } }
             XCTAssertFalse(try named("Answering").isClosing)
             XCTAssertFalse(try named("Busy").isClosing)
+
+            // Not resumed since a relaunch, its question saved with it.
+            let paused = try named("Paused")
+            shell.workspaceStore.selectWorkspace(id: lead.workspace.id)
+            paused.addColumn(
+                deferredAgent: DeferredAgentLaunch(
+                    launch: .claude(resume: .session("s2"), mode: .default), title: nil, lastStatus: .needsAttention, asked: "Shall I rebase it?"
+                ),
+                agentUUID: UUID().uuidString, cwd: harness.worktree
+            )
+            let restored = try close("Paused")
+            XCTAssertFalse(restored.isError, restored.text)
+            XCTAssertTrue(restored.text.hasSuffix(" Its question to the user, “Shall I rebase it?”, was dropped with it."), restored.text)
         }
     }
 
