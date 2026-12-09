@@ -234,6 +234,10 @@ extension NiruxApp {
         // Don't intercept when an overlay is active (picker, etc.)
         if shell.isOverlayActive { return event }
 
+        if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           let responder = event.window?.firstResponder as? NSView, responder.isDescendant(of: shell.sidebar) {
+            return event
+        }
         if let button = shell.sidebar.finishedCloseButton, event.window?.firstResponder === button {
             if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
                 if !event.isARepeat { button.performClick(nil) }

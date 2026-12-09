@@ -82,10 +82,17 @@ extension NiruxShellView {
         let work: FinishedWork
     }
 
+    static let closeFinishedTasksTitle = "Close Finished Tasks…"
+
     func closeFinishedTasks() {
-        guard !inspectingFinishedTasks, !sidebar.finishedIDs.isEmpty else { return }
+        guard !inspectingFinishedTasks else { return }
+        let finished = sidebar.finishedTaskIDsForClose
+        guard !finished.isEmpty else {
+            showToast("No finished tasks in this space.")
+            return
+        }
         inspectingFinishedTasks = true
-        inspectFinishedTasks(sidebar.finishedIDs) { [weak self] candidates in
+        inspectFinishedTasks(finished) { [weak self] candidates in
             guard let self else { return }
             let checked = self.confirmFinishedTasks(candidates.map(\.entry))
             guard !checked.isEmpty else {
@@ -134,8 +141,9 @@ extension NiruxShellView {
             guard let self, self.activeProfileID == space else { return done([]) }
             let snapshot = ProcessSnapshot()
             self.updateSidebar(snapshot: snapshot)
+            let finished = self.sidebar.finishedTaskIDsForClose
             let entries: [FinishedCandidate] = reads.compactMap { read in
-                guard self.sidebar.finishedIDs.contains(read.id),
+                guard finished.contains(read.id),
                       let task = self.workspaces.first(where: { $0.id == read.id && $0.cwd == read.repo.cwd && !$0.isClosing }),
                       var info = self.sidebar.lastInfos.first(where: { $0.id == read.id && $0.finish == read.repo.finish })
                 else { return nil }

@@ -67,7 +67,7 @@ final class FinishedClosePreview: NSObject {
                 box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 let detail = NSTextField(wrappingLabelWithString: entry.detail)
                 detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-                detail.textColor = entry.holdsWork ? .systemOrange : .secondaryLabelColor
+                detail.textColor = entry.holdsWork ? .niruxWarning : Theme.Color.textSecondary
                 detail.preferredMaxLayoutWidth = width - 48
                 box.setAccessibilityHelp(entry.detail)
                 detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

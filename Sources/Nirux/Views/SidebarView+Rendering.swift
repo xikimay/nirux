@@ -53,7 +53,7 @@ extension SidebarView {
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
-        finishedIDs = Set(finished.finished.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
+        finishedIDs = Self.workspaceIDs(in: finished.finished)
         let finishedCount = finishedIDs.count
         let holdingWork = finished.finished.count { row in if case .workspace(let info) = row { info.workLeft != nil } else { false } }
         if finishedCount == 0 { showsFinished = false }

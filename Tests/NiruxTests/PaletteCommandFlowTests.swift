@@ -36,6 +36,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             "testKeepAnEyeCommands": [NiruxShellView.keepAnEyeTitle, NiruxShellView.stopKeepingAnEyeTitle],
             "testProjectMemoryCommand": ["Space Memory…"],
             "testResumeAllAgentsCommand": ["Resume All Sessions"],
+            "testCloseFinishedTasksWithAnEmptyList": [NiruxShellView.closeFinishedTasksTitle],
             "testWorkspaceCommands": ["Rename Workspace", "Rename Agent", "Show/Hide Sidebar", "Show/Hide Archived", "Open Board"],
             "testWorktreeCommands": ["Open Worktree", "Clean Up Merged Worktrees…"],
             "testNewCommand": ["New…"],
@@ -1043,6 +1044,14 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === repoWorkspace }))
             XCTAssertTrue(bar.app.validateMenuItem(rename))
             XCTAssertEqual(rename.title, "Rename Workspace")
+        }
+    }
+
+    func testCloseFinishedTasksWithAnEmptyList() throws {
+        try UIFlowHarness.run { harness in
+            harness.runPaletteCommand(NiruxShellView.closeFinishedTasksTitle)
+            harness.waitUntil("the empty list notice") { harness.shell.toast?.message == "No finished tasks in this space." }
+            XCTAssertTrue(harness.alerts.isEmpty)
         }
     }
 

@@ -433,6 +433,28 @@ final class FinishedCloseFlowTests: XCTestCase {
         }
     }
 
+    func testPaletteAndWorkspacesMenuOpenTheFinishedPreview() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.addWorkspace(title: "Cedar", cwd: harness.worktree)
+            let task = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "Juniper", cwd: harness.repo)
+            try merged(task, at: harness.worktree)
+            task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
+            shell.updateSidebar()
+            harness.runPaletteCommand("Close Finished Tasks…")
+            harness.waitUntil("the palette opened the preview") { harness.alerts == ["Close finished tasks?"] }
+            let app = NiruxApp()
+            app.shell = shell
+            let menu = try XCTUnwrap(app.workspacesMenuItem().submenu)
+            let item = try XCTUnwrap(menu.item(withTitle: "Close Finished Tasks…"))
+            item.target = app
+            menu.performActionForItem(at: menu.index(of: item))
+            harness.waitUntil("the menu reopened the preview") { harness.alerts == Array(repeating: "Close finished tasks?", count: 2) }
+            XCTAssertFalse(task.isClosing)
+        }
+    }
+
     func testSpaceOnTheFocusedCloseButtonReachesThePreview() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -446,11 +468,21 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.updateSidebar()
             let button = try XCTUnwrap(shell.sidebar.finishedCloseButton)
             let window = harness.window
-            XCTAssertTrue(window.makeFirstResponder(button))
-            XCTAssertTrue(window.firstResponder === button)
             let app = NiruxApp()
             app.shell = shell
             app.mainWindow = window
+            let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+            let terminal = try XCTUnwrap(shell.activeWorkspace?.columns.first?.terminalView)
+            XCTAssertTrue(window.makeFirstResponder(terminal))
+            XCTAssertNil(app.routeMainWindowKey(tab), "Tab reaches the terminal for shell completion")
+            let previous = NSButton(title: "Previous", target: nil, action: nil)
+            shell.sidebar.addSubview(previous)
+            XCTAssertTrue(window.makeFirstResponder(previous))
+            XCTAssertTrue(app.routeMainWindowKey(tab) === tab, "AppKit traverses the sidebar controls")
+            XCTAssertTrue(window.makeFirstResponder(button))
+            XCTAssertTrue(window.firstResponder === button)
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
