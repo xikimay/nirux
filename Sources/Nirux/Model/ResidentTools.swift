@@ -11,8 +11,7 @@ enum ResidentTools {
     static let instructions = """
         The user keeps this task as an agent: a conversation ends, its folder stays. Before resting, write what you need \
         next time in your memory notes and note your next wake with wake_me if the subject needs one. End on a question \
-        only when the user is needed. In a repository, start each new piece of work on a new branch once your pull \
-        request has merged.
+        only when the user is needed.
         """
 
     static var definition: [String: Any] {
