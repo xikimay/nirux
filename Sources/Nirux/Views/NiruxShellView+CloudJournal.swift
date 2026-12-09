@@ -115,7 +115,7 @@ extension NiruxShellView {
                 if !stops.isEmpty, let shellPID = pty.shellPID {
                     waitsSince = pty.agentLastTurnEndedAt
                     owner = CloudJournal.QuestionOwner(shellPID: shellPID, claude: foreground.instance)
-                } else { owner = nil }
+                } else if owner?.claude != foreground.instance { owner = nil }
             case .stopped:
                 owner = nil
                 line = line.after(.agent(.waits(at: []))).after(.agent(.status(.stopped)))
@@ -333,8 +333,7 @@ extension NiruxShellView {
 
     private func cloudAgent(in task: WorkspaceState, snapshot: ProcessSnapshot) -> CloudAgent? {
         guard !snapshot.isEmpty else { return nil }
-        if let journal = task.cloudJournal, let owner = journal.questionOwner, snapshot.contains(owner.claude),
-           journal.line.runner.map({ !$0.waits.isEmpty || !$0.toGive.isEmpty }) ?? true {
+        if let journal = task.cloudJournal, let owner = journal.questionOwner, snapshot.contains(owner.claude) {
             let column = task.columns.first { !$0.isClosing && $0.pty?.shellPID == owner.shellPID }
             guard let column, let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot),
                   foreground.instance == owner.claude, foreground.interactiveAgent == .claude else { return .away(column) }
