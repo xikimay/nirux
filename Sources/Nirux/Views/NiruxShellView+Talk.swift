@@ -113,13 +113,10 @@ extension NiruxShellView {
     }
 
     /// `asker`'s question over: told once, as a wake goes; the other's
-    /// copy goes with it while not typed yet.
+    /// copy, not typed yet, goes at the check (`settleTalks`).
     func endQuestion(of asker: WorkspaceState, _ outcome: AgentQuestion.Outcome, now: TimeInterval = Date().timeIntervalSince1970) {
         guard let question = asker.asking else { return }
         asker.asking = nil
-        if let answerer = workspaces.first(where: { $0.id == question.to }), answerer.message?.talk?.question.id == question.id {
-            answerer.message = nil
-        }
         if asker.isResident, !asker.isClosing { asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID) }
         saveState()
         updateSidebar()
