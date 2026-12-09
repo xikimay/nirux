@@ -42,9 +42,10 @@ extension ColumnState {
     /// the prompt, looking once a second, up to 12 times `patience`. A line
     /// that never went in, or that the shell doesn't run within `patience`, is
     /// run as the command of a new shell, as Resume with… does. Keys the user
-    /// types first leave it to them, but for a prompt it still finds. Patience
-    /// counts from the shell's start, the last chance from the call; `now` is
-    /// `ProcessInfo.systemUptime`.
+    /// types first leave it to them, but for a prompt it still finds; a shell
+    /// with a program running in it counts as having run the line. Patience
+    /// counts from the shell's start, the last chance from the call, then from
+    /// the typing; `now` is `ProcessInfo.systemUptime`.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
         if shellLaunch != nil { Self.launchLog.notice("launch replaced before it ran") }
         let launch = ShellLaunch(
@@ -80,6 +81,10 @@ extension ColumnState {
             typed.shellTime = times?.own ?? typed.shellTime
             launch.typed = typed
             guard now < launch.deadline || (works && now < launch.lastChance) else {
+                // With job control off, what the line started shares the shell's group.
+                if let pid = pty.shellPID, ProcessSnapshot().tree(of: pid).contains(where: { $0.process.pid != pid }) {
+                    return Self.launchLog.info("launch ran: a program runs in its shell")
+                }
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
                 return runInNewShell(launch.command)
             }

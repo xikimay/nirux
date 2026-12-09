@@ -164,6 +164,15 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 1)
     }
 
+    /// With job control off, the program the line starts stays in the shell's
+    /// group: running past the patience, it is never hung up.
+    func testAProgramTheLineStartsWithoutJobControlKeepsRunning() throws {
+        let column = try column(zsh: "unsetopt monitor", bash: "set +m")
+        column.launchInShell(longLine(then: "echo ran > '\(home.path)/ran'; /bin/cat > /dev/null"), patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
     /// Keys typed after the line leave it to the user: nothing restarts their shell.
     func testKeysTypedAfterTheLaunchLeaveItToTheUser() throws {
         let column = try column(zsh: "bindkey -r '^M'; bindkey -r '^J'", bash: "bind -r '\\C-m'; bind -r '\\C-j'", firstOnly: true)
