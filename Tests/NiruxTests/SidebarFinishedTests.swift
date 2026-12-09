@@ -119,6 +119,32 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
     }
 
+    /// Close…'s preview: the tasks holding no work first and checked, the others unchecked with what they hold. The
+    /// Finished row's Close… takes a click on its words, and VoiceOver's action.
+    func testClosePreviewChecksOnlyTheTasksHoldingNoWork() throws {
+        var held = task("held", index: 0, finish: .merged(pullRequest: 4))
+        held.unpushedCommits = 2
+        let entries = FinishedClosePreview.entries([held, task("sent", index: 1, finish: .resultSent(at: 0)), task("open", index: 2)])
+        XCTAssertEqual(entries.map(\.id), ["sent", "held"])
+        XCTAssertEqual(entries.map(\.detail), ["Result sent", "Merged #4 · 2 commits not pushed"])
+        XCTAssertEqual(FinishedClosePreview(entries: entries).checkedIDs, ["sent"])
+
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 800))
+        sidebar.isExpanded = true
+        var presses = 0
+        sidebar.onCloseFinished = { presses += 1 }
+        sidebar.update(profiles: [], workspaces: [task("open", index: 0), held])
+        let row = try XCTUnwrap(finishedRow(sidebar))
+        let words = try XCTUnwrap(sidebar.finishedCloseLabel)
+        let closes = { (point: NSPoint) in
+            sidebar.hitAreas.first { $0.frame.contains(point) }.map { if case .finishedClose = $0.region { true } else { false } }
+        }
+        XCTAssertEqual(closes(NSPoint(x: words.frame.midX, y: words.frame.midY)), true)
+        XCTAssertEqual(closes(NSPoint(x: row.frame.minX + 30, y: row.frame.midY)), false)
+        XCTAssertEqual(row.accessibilityCustomActions()?.first?.handler?(), true)
+        XCTAssertEqual(presses, 1)
+    }
+
     /// Commits not pushed: none said without a remote, nor once the branch's upstream is gone.
     func testCommitsNotPushedNeedARemoteAndTheirUpstream() throws {
         let repo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path

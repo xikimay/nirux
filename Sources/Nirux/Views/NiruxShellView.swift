@@ -642,6 +642,7 @@ final class NiruxShellView: NSView {
         wireAppearance()
         wireSidebarStaleLog()
         sidebar.onCatchUpAction = { [weak self] action in self?.handleCatchUpAction(action) }
+        sidebar.onCloseFinished = { [weak self] in self?.closeFinishedTasks() }
         sidebar.onColumnClicked = { [weak self] wsIndex, colIndex in
             guard let self else { return }
             if self.activeWSIndex != wsIndex { self.switchToWorkspace(wsIndex) }

@@ -63,6 +63,8 @@ final class UIFlowHarness {
     private(set) var alertDetails: [String] = []
     /// Answers to the next alerts, in order; the first button once empty.
     var alertResponses: [NSApplication.ModalResponse] = []
+    /// Runs while an alert is up, before its answer: what changes meanwhile.
+    var whileAlertIsUp: (() -> Void)?
     /// Items to pick, in order, in the next alerts that show a pop-up menu.
     var alertMenuChoices: [Int] = []
     /// The items of every alert's pop-up menu, in order.
@@ -279,6 +281,7 @@ final class UIFlowHarness {
                 alertMenuTitles.append(menu.itemTitles)
                 if !alertMenuChoices.isEmpty { menu.selectItem(at: alertMenuChoices.removeFirst()) }
             }
+            whileAlertIsUp?()
             return alertResponses.isEmpty ? .alertFirstButtonReturn : alertResponses.removeFirst()
         }
     }

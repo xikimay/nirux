@@ -254,7 +254,9 @@ Until its pull request and its commits are read (a launch, a new head), a task k
 task, and the pick after a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of
 Tasks; the strip of workspaces stacks them there too. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
-the list again.
+the list again. The row's Close… lists its tasks in a preview (`FinishedClosePreview`): the ones holding no work
+first and checked, the others unchecked with what they hold. Close closes the checked ones still under Finished as
+Close Workspace does, their folders and branches kept.
 
 ## Pull requests
 

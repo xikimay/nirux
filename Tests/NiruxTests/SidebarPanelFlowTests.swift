@@ -932,6 +932,42 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
 
     /// The card's moves, in its Organize submenu: up and down the list, to
     /// Archived and back, to another space.
+    /// Close… on the Finished row: Cancel closes nothing, Close the checked tasks.
+    func testCloseClosesTheCheckedFinishedTasks() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            shell.addWorkspace(title: "done", cwd: harness.worktree)
+            let done = try XCTUnwrap(shell.activeWorkspace)
+            shell.addWorkspace(title: "next", cwd: harness.repo)
+            done.lastFinish = .merged(pullRequest: 7)
+            done.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
+            shell.updateSidebar()
+            XCTAssertEqual(shell.sidebar.finishedIDs, [done.id])
+            let row = try XCTUnwrap(shell.sidebar.contentDocumentView.subviews.lazy.compactMap { $0 as? SidebarSectionToggleView }
+                .first { $0.accessibilityLabel()?.hasPrefix(SidebarView.finishedTitle) == true })
+            let close = try XCTUnwrap(row.accessibilityCustomActions()?.first { $0.name == SidebarView.closeFinishedTitle })
+            XCTAssertEqual(close.handler?(), true)
+            XCTAssertEqual(harness.alerts.last, "Close 1 finished task?")
+            XCTAssertFalse(done.isClosing, "cancelled")
+            // Its agent took a turn while the preview was up: it stays.
+            harness.alertResponses = [.alertSecondButtonReturn]
+            harness.whileAlertIsUp = {
+                done.lastActivityAt = Date().timeIntervalSince1970
+                shell.updateSidebar()
+            }
+            XCTAssertEqual(close.handler?(), true)
+            XCTAssertFalse(done.isClosing, "it moved again")
+            harness.whileAlertIsUp = nil
+            done.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
+            shell.updateSidebar()
+            harness.alertResponses = [.alertSecondButtonReturn]
+            XCTAssertEqual(close.handler?(), true)
+            XCTAssertTrue(done.isClosing)
+        }
+    }
+
     func testOrganizeMenuItems() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

@@ -32,6 +32,11 @@ extension SidebarView {
         case .archivedToggle:
             archivedRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+        case .finishedToggle:
+            finishedRowHoverView?.layer?.backgroundColor =
+                on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
+        case .finishedClose:
+            finishedCloseLabel?.textColor = on ? Theme.Color.textPrimary : Theme.Color.textSecondary
         case .board:
             boardRowHoverView?.layer?.backgroundColor =
                 on ? Theme.Color.fillHover.cgColor : NSColor.clear.cgColor
@@ -64,6 +69,8 @@ extension SidebarView {
         case .featureFold(let id): return .feature(id, onPlus: false)
         case .planCompose(let id): return .feature(id, onPlus: true)
         case .archivedToggle: return .archivedToggle
+        case .finishedToggle: return .finishedToggle
+        case .finishedClose: return .finishedClose
         case .board: return .board
         case .history: return .history
         default: return nil
@@ -105,7 +112,8 @@ extension SidebarView {
         }
         guard let area else { return }
         switch area.region {
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+             .planCompose:
             setHoverTarget(Self.hoverTarget(of: area.region))
         case .planCheck:
             setHoverTarget(cardIndex(at: point).map { .workspaceCard($0) })

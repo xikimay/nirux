@@ -341,6 +341,8 @@ extension SidebarView {
         newTaskButton = nil
         planAddButton = nil
         archivedRowHoverView = nil
+        finishedRowHoverView = nil
+        finishedCloseLabel = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
@@ -690,6 +692,7 @@ extension SidebarView {
     }
 
     static let finishedTitle = "Finished"
+    static let closeFinishedTitle = "Close…"
 
     /// The Finished row, then while unfolded its tasks (`finishedSplit`).
     private func buildFinished(_ rows: [PlanRow], count: Int, holdingWork: Int, top: CGFloat) -> CGFloat {
@@ -698,13 +701,23 @@ extension SidebarView {
         let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
                            width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
         let title = "\(Self.finishedTitle) · \(count)" + (holdingWork > 0 ? " · \(holdingWork) with work left" : "")
+        let rowArea = hitAreas.count
         let row = buildNavigatorRow(
             title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
             color: Theme.Color.textSecondary, label: title,
             tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
-            press: { [weak self] in self?.toggleFinished() }
+            trailing: Self.closeFinishedTitle, press: { [weak self] in self?.toggleFinished() }
         )
         row.control.setAccessibilityExpanded(showsFinished)
+        row.control.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: Self.closeFinishedTitle) { [weak self] in
+            self?.onCloseFinished?()
+            return self?.onCloseFinished != nil
+        }])
+        if let close = row.trailing {
+            hitAreas.insert(SidebarHitArea(frame: close.frame.insetBy(dx: -6, dy: -4), region: .finishedClose), at: rowArea)
+        }
+        finishedRowHoverView = row.hover
+        finishedCloseLabel = row.trailing
         return buildPlanRows(rows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 
