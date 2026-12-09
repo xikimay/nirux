@@ -90,6 +90,18 @@ struct NiruxCloudLineTests {
         #expect(past.after(.wrote(rekeyed.key, seq: 3)).kept.isEmpty)
     }
 
+    @Test func aStopTheServerWontOpenIsLeftOut() throws {
+        let created = NiruxCloud.Entry(seq: 1, data: .unread("task.created"))
+        for stop in [NiruxCloud.Runner.Stop(name: "w1"), .init(name: "r1", permission: .init(tool: "", summary: "ls"))] {
+            let asked = Line(key: Self.start).after(.started(taskID: "task_7")).after(.agent(.waits(at: [stop])))
+            let refused = asked.after(.refused(asked.kept[0].key)).after(.resumed([created], at: [stop]))
+            #expect(refused.kept.isEmpty && refused.step == .read(after: 1), "not asked again")
+            #expect(refused.after(.agent(.waits(at: [stop]))) == refused)
+            let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(refused))
+            #expect(back.after(.resumed([created], at: [stop])).kept.isEmpty, "nor after a launch")
+        }
+    }
+
     /// The server's journal: each key writes once.
     private struct Server {
         var journal: [NiruxCloud.Entry] = []

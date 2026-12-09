@@ -60,6 +60,9 @@ extension NiruxCloud {
         private var keptCount = 0
         /// What the agent said before the journal was read at a launch.
         private var unsaid: [String] = []
+        /// Stops the server refused to open: the runner never hears of them
+        /// again.
+        private var unopenable: Set<String> = []
         /// Nil from a launch until the journal is read.
         public private(set) var runner: Runner? = Runner()
         public private(set) var isLost = false
@@ -91,9 +94,13 @@ extension NiruxCloud {
                 }
                 next.kept.removeFirst()
             case .refused(let refused):
-                guard kept.first?.key == refused else { return self }
+                guard let first = kept.first, first.key == refused else { return self }
                 next.kept.removeFirst()
                 next.runner = nil
+                switch first.data {
+                case .waitOpened(let name), .permissionRequested(wait: let name, _, _): next.unopenable.insert(name)
+                default: break
+                }
             case .lost:
                 next.isLost = true
                 next.runner = nil
@@ -101,10 +108,10 @@ extension NiruxCloud {
                 next.unsaid = []
             case .resumed(let journal, let stops):
                 guard runner == nil, kept.isEmpty else { return self }
-                // Each entry the Mac wrote took a number: keys go on past them,
-                // whatever an older save says.
+                // Keys go on past the journal's numbers; one an older save still
+                // names again, `seen` tells.
                 next.keptCount = max(keptCount, journal.last?.seq ?? 0)
-                let (resumed, write) = Runner.resuming(journal, at: stops)
+                let (resumed, write) = Runner.resuming(journal, at: stops.filter { !unopenable.contains($0.name) })
                 next.runner = resumed
                 next.keep(unsaid.flatMap { resumed.after(.said($0)).write } + write, seen: resumed.seen)
                 next.unsaid = []
@@ -113,11 +120,17 @@ extension NiruxCloud {
             case .agent(.said(let text)) where runner == nil:
                 next.unsaid.append(text)
             case .agent(let event):
-                guard let (moved, write) = runner?.after(event) else { return self }
+                guard let (moved, write) = runner?.after(opened(event)) else { return self }
                 next.runner = moved
                 next.keep(write, seen: moved.seen)
             }
             return next
+        }
+
+        /// `event`, without the stops the server refused to open.
+        private func opened(_ event: Runner.Event) -> Runner.Event {
+            guard case .waits(let stops) = event else { return event }
+            return .waits(at: stops.filter { !unopenable.contains($0.name) })
         }
 
         private mutating func keep(_ entries: [EntryData], seen: Int) {
@@ -140,7 +153,7 @@ extension NiruxCloud {
 }
 
 extension NiruxCloud.Line: Codable {
-    private enum CodingKeys: String, CodingKey { case key, taskID, kept, keptCount, unsaid, isLost }
+    private enum CodingKeys: String, CodingKey { case key, taskID, kept, keptCount, unsaid, unopenable, isLost }
 
     /// A line read back starts without its runner: the journal is read again.
     public init(from decoder: Decoder) throws {
@@ -150,6 +163,7 @@ extension NiruxCloud.Line: Codable {
         kept = try container.decode([Kept].self, forKey: .kept)
         keptCount = try container.decodeIfPresent(Int.self, forKey: .keptCount) ?? 0
         unsaid = try container.decodeIfPresent([String].self, forKey: .unsaid) ?? []
+        unopenable = try container.decodeIfPresent(Set<String>.self, forKey: .unopenable) ?? []
         isLost = try container.decodeIfPresent(Bool.self, forKey: .isLost) ?? false
         runner = nil
     }
@@ -161,6 +175,7 @@ extension NiruxCloud.Line: Codable {
         try container.encode(kept, forKey: .kept)
         try container.encode(keptCount, forKey: .keptCount)
         try container.encode(unsaid, forKey: .unsaid)
+        try container.encode(unopenable, forKey: .unopenable)
         try container.encode(isLost, forKey: .isLost)
     }
 }
