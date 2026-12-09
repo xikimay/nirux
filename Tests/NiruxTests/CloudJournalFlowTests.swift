@@ -171,6 +171,19 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    /// A switch whose file can't be read leaves the task as it is.
+    func testASwitchThatCantBeReadLeavesTheTaskAsItIs() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            _ = try question(in: task, harness, cloud)
+            let file = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID)).fileURL
+            try Data("{".utf8).write(to: file)
+            let written = cloud.entries.count
+            for _ in 0..<3 { sync(harness, until: "a heartbeat") { true } }
+            XCTAssertNotNil(task.cloudJournal)
+            XCTAssertEqual(cloud.entries.count, written, "nothing written")
+        }
+    }
+
     /// Once `leave` takes the task off the page, its question closes
     /// unanswered, it shows as stopped, and nothing more is written or typed.
     private func leavingThePage(_ leave: (UIFlowHarness, WorkspaceState, JournalCloud) throws -> Void) throws {

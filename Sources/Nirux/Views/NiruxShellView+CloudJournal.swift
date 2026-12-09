@@ -9,7 +9,7 @@ import os
 @MainActor
 final class CloudJournalCenter {
     /// Space Settings › Defaults, "Show tasks in Nirux Cloud", per space.
-    var settings: [String: FileBackedValue<Bool>] = [:]
+    var settings: [String: FileBackedValue<Bool?>] = [:]
     /// Settings › Nirux Cloud's server, read again each minute: it is in
     /// the state file.
     var server: (url: URL?, readAt: Date)?
@@ -41,26 +41,37 @@ final class CloudJournalCenter {
 extension NiruxShellView {
     static let cloudJournalLogger = Logger(subsystem: "com.xikimay.nirux", category: "cloudJournal")
 
-    /// Space Settings › Defaults, "Show tasks in Nirux Cloud".
-    func showsTasksInCloud(inSpace spaceID: String) -> Bool {
+    /// Space Settings › Defaults, "Show tasks in Nirux Cloud": nil while
+    /// its file can't be read.
+    func showsTasksInCloud(inSpace spaceID: String) -> Bool? {
         if let setting = cloudJournalCenter.settings[spaceID] { return setting.value }
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return SpaceDefaults().showsTasksInCloud }
-        let setting = FileBackedValue(url: store.fileURL, read: { _ in store.load().defaults.showsTasksInCloud }, write: { _, _ in })
+        let setting = FileBackedValue<Bool?>(url: store.fileURL, read: { _ in
+            let loaded = store.load()
+            return loaded.isRead ? loaded.defaults.showsTasksInCloud : nil
+        }, write: { _, _ in })
         cloudJournalCenter.settings[spaceID] = setting
         return setting.value
+    }
+
+    /// Whether `workspace` shows in Nirux Cloud: nil while its space's
+    /// switch can't be read.
+    private func showsInCloud(_ workspace: WorkspaceState) -> Bool? {
+        workspace.isClosing || cloudHolds(workspace) ? false : showsTasksInCloud(inSpace: workspace.profileID)
     }
 
     /// Each heartbeat, each task shown says where its agent stands, gives
     /// the answer it can give now, and performs its next step.
     func syncCloudJournals(snapshot: ProcessSnapshot) {
         let now = Date()
-        let shown = workspaces.filter { !$0.isClosing && !cloudHolds($0) && showsTasksInCloud(inSpace: $0.profileID) }
-        let shownIDs = Set(shown.map(\.id))
+        let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
         guard let server = shown.isEmpty ? .some(nil) : cloudJournalServer(now: now) else { return }
-        // Another server set, or none: the task starts over there.
+        // Another server set, or none: the task starts over there. A switch
+        // that can't be read leaves it as it is.
         for workspace in workspaces {
-            guard let journal = workspace.cloudJournal, !shownIDs.contains(workspace.id) || journal.server != server else { continue }
+            guard let journal = workspace.cloudJournal, let isShown = showsInCloud(workspace), !isShown || journal.server != server
+            else { continue }
             retireCloudJournal(of: workspace)
         }
         settleRetiringCloudJournals(now: now)
@@ -90,7 +101,7 @@ extension NiruxShellView {
 
     /// What a task's Claude said at the end of a turn.
     func cloudJournalSaid(_ words: String, by column: ColumnState, in workspace: WorkspaceState) {
-        guard let line = workspace.cloudJournal?.line, !cloudHolds(workspace), showsTasksInCloud(inSpace: workspace.profileID),
+        guard let line = workspace.cloudJournal?.line, showsInCloud(workspace) == true,
               taskWorker(workspace, snapshot: ProcessSnapshot()) === column
         else { return }
         workspace.cloudJournal?.line = line.after(.agent(.said(words)))
