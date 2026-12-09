@@ -1228,6 +1228,9 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("told") { kept.task.mergeTold == 4 }
             XCTAssertNil(shell.mergedNote(of: kept.task), "once")
             XCTAssertEqual(shell.persistedState().workspaces.first { $0.id == kept.task.id }?.mergeTold, 4)
+            shell.saveState()
+            shell.restoreState()
+            XCTAssertEqual(shell.workspaces.first { $0.id == kept.task.id }?.mergeTold, 4, "across a relaunch")
         }
     }
 
