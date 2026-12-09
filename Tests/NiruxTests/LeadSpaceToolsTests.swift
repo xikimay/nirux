@@ -169,6 +169,38 @@ final class LeadSpaceToolsTests: XCTestCase {
             XCTAssertTrue(homeRepository.isError, homeRepository.text)
             XCTAssertNil(shell.profiles.first { $0.name == "Home" })
 
+            // A repository git doesn't name in time never joins as a folder.
+            let silent = try makeGitRepo(named: "silent", in: harness.root)
+            let head = silent + "/.git/HEAD"
+            try FileManager.default.removeItem(atPath: head)
+            XCTAssertEqual(mkfifo(head, 0o644), 0, "git blocks opening it")
+            shell.sideEffects.leadAnchorWait = 6
+            let unnamed = try harness.callLeadTool(LeadTools.createSpace, ["name": "Silent", "anchors": [silent]], lead: lead)
+            XCTAssertTrue(unnamed.isError, unnamed.text)
+            XCTAssertTrue(unnamed.text.contains("git didn't say in time"), unnamed.text)
+            XCTAssertNil(shell.profiles.first { $0.name == "Silent" })
+
+            // One git names after 6 s, as a runner's first git call can: still a repository.
+            let slow = try makeGitRepo(named: "slow", in: harness.root)
+            let slowHead = slow + "/.git/HEAD"
+            try FileManager.default.removeItem(atPath: slowHead)
+            XCTAssertEqual(mkfifo(slowHead, 0o644), 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                // Each open of the FIFO by git reads the branch once; a write
+                // end opens only while git waits on it, until a bound.
+                let end = Date().addingTimeInterval(10)
+                while Date() < end {
+                    let pipe = open(slowHead, O_WRONLY | O_NONBLOCK)
+                    guard pipe >= 0 else { usleep(10_000); continue }
+                    _ = "ref: refs/heads/main\n".withCString { write(pipe, $0, strlen($0)) }
+                    close(pipe)
+                }
+            }
+            shell.sideEffects.leadAnchorWait = 20
+            let named = try harness.callLeadTool(LeadTools.createSpace, ["name": "Slow", "anchors": [slow]], lead: lead)
+            XCTAssertFalse(named.isError, named.text)
+            XCTAssertTrue(named.text.contains("with repository “slow”"), named.text)
+
             // Past the call's wait, nothing is created.
             shell.sideEffects.leadAnchorWait = 0
             let late = try harness.callLeadTool(LeadTools.createSpace, [
