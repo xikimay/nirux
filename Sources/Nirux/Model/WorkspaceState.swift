@@ -1907,14 +1907,3 @@ extension WorkspaceState {
         return edges.indices.min { abs(edges[$0] - x) < abs(edges[$1] - x) } ?? 0
     }
 }
-
-/// A turn another agent's message started in its Claude (`agentUUID`; any
-/// of its Claudes when nil): when it went, and the user's last key in its
-/// terminal then (`PtySession.lastUserInputAt`). Nil while its Claude
-/// launches, when it went to no one Claude, or after a relaunch: no key
-/// frees it, only its end.
-struct AgentTalkTurn: Codable, Equatable {
-    var startedAt: TimeInterval
-    var agentUUID: String?
-    var inputAt: TimeInterval?
-}
