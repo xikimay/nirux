@@ -41,6 +41,7 @@ struct NiruxCloudLineTests {
         let back = try JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line))
         #expect(back.runner == nil && back.kept == line.kept && back.taskID == "task_7")
         #expect(back.step == .launch && back.after(.agent(.said("early"))) == back, "keys first")
+        #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [])) == back, "nothing before them")
         let launched = back.after(.launched(keys: Self.base(1)))
         #expect(launched.after(.launched(keys: Self.base(2))) == launched, "once")
         #expect(launched.step == .write(line.kept[0]))
@@ -64,6 +65,8 @@ struct NiruxCloudLineTests {
 
     @Test func noSaveHoweverOldNamesAKeyAgain() throws {
         let saved = try JSONEncoder().encode(Line(key: Self.start).after(.started(taskID: "task_7")))
+        let back = try JSONDecoder().decode(Line.self, from: saved)
+        #expect(back.after(.resumed([.init(seq: 1, data: .unread("task.created"))], at: [])) == back, "nothing before its keys")
         let runs = try (1...3).map { run in
             try JSONDecoder().decode(Line.self, from: saved).after(.launched(keys: Self.base(run))).after(.agent(.said("ok")))
         }

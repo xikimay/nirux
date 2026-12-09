@@ -50,6 +50,10 @@ extension NiruxCloud {
             /// status and the session again, and gives nothing, as no
             /// `toGive` offers it.
             case agent(Runner.Event)
+
+            var launches: Bool {
+                if case .launched = self { true } else { false }
+            }
         }
 
         public let key: UUID
@@ -57,11 +61,12 @@ extension NiruxCloud {
         public private(set) var kept: [Kept] = []
         /// This run's keys hold their number in the last four bytes: the
         /// line's key with one byte turned (never the start's) at first, the
-        /// one launched with after. Nil from a launch until then.
+        /// one launched with after. Nil from a read-back until its launch:
+        /// the line takes nothing else meanwhile.
         private var run: UUID?
         /// Entries kept in this run.
         private var keptCount = 0
-        /// Nil from a launch until the journal is read.
+        /// Nil from a read-back until the journal is read.
         public private(set) var runner: Runner? = Runner()
         public private(set) var isLost = false
 
@@ -80,7 +85,7 @@ extension NiruxCloud {
         }
 
         public func after(_ event: Event) -> Line {
-            guard !isLost else { return self }
+            guard !isLost, run != nil || event.launches else { return self }
             var next = self
             switch event {
             case .launched(let keys):
