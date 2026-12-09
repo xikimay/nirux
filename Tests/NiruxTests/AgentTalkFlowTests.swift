@@ -135,6 +135,7 @@ final class AgentTalkFlowTests: XCTestCase {
             ), taxes.claude.input)
             harness.waitUntil("the turn it opens") { taxes.column?.wakeTurn != nil }
             XCTAssertEqual(try line(of: moving.task, in: shell), "Asking Taxes · Deductible amounts")
+            XCTAssertEqual(moving.task.asking?.wentAt, goes)
 
             XCTAssertEqual(try answer(answered, from: taxes, harness).text, "Sent to “Moving”: the question is over. Rest now.")
             XCTAssertNil(moving.task.asking)
@@ -207,6 +208,13 @@ final class AgentTalkFlowTests: XCTestCase {
             let asked = try ask(shown, "Deductible amounts", from: moving, harness)
             XCTAssertFalse(asked.isError, asked.text)
             XCTAssertEqual(moving.task.asking?.to, quarterly.id)
+
+            // An agent opened by a link from outside Nirux is never asked.
+            shell.addWorkspace(title: "Linked", cwd: harness.home, profileID: WorkspaceProfile.defaultID, startedOutsideNirux: true, taskFolder: harness.home)
+            let linked = try XCTUnwrap(shell.workspaces.first { $0.title == "Linked" })
+            XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === linked }), true))
+            XCTAssertEqual(try refusal("Linked", from: try kept("Notes", harness)),
+                           "“Linked” was opened by a link from outside Nirux: no agent asks it. Nothing was asked.")
 
             // Two agents of the space named alike: neither is guessed.
             let twin = try kept("Taxes", harness)

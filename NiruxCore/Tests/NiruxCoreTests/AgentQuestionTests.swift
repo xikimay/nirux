@@ -92,6 +92,9 @@ struct AgentQuestionTests {
         #expect(asked.step(AgentWake.Agent(terminal: .claude(promptFree: true, openedOnTheWake: false), hold: nil, startsFresh: false), now: now)
             == .write(fresh: false, late: false))
         #expect(asked.state(now: now - 5, hold: nil, atShell: false) == .waking, "never asleep, even before it goes")
+        var pressed = asked
+        pressed.byUser = true
+        #expect(!pressed.isDue(now: now - 1) && pressed.isDue(now: now), "Wake Now waits out the other's lead")
         #expect(asked.line(.waking, when: "", other: "Moving") == "Moving asks · waits for its prompt")
         #expect(asked.line(.waitsForClaude, when: "", other: "Moving") == "Moving asks · Claude is closed")
         #expect(asked.line(.blocked(why: "Codex runs there"), when: "", other: "Moving") == "Moving asks · Codex runs there")
@@ -112,7 +115,7 @@ struct AgentQuestionTests {
         var open = question()
         #expect(open.line(answerer: "Taxes", delivery: .waking) == "Asking Taxes · waits for its prompt")
         #expect(open.line(answerer: "Taxes", delivery: .waitsForClaude) == "Asking Taxes · its Claude is closed")
-        #expect(open.line(answerer: "Taxes", delivery: .held(.overBudget)) == "Asking Taxes · waits for you")
+        #expect(open.line(answerer: "Taxes", delivery: .held(.overBudget)) == "Asking Taxes · Taxes needs you", "the hold is the other's row's")
         #expect(open.line(answerer: "Taxes", delivery: .blocked(why: "Codex runs there")) == "Asking Taxes · Codex runs there")
         #expect(open.line(answerer: "Taxes", delivery: nil) == "Asking Taxes · Deductible amounts", "it went in: Taxes has it")
         open.waitsForUser = true

@@ -288,6 +288,8 @@ extension NiruxShellView {
     /// unless a Claude opened on it by then; Wake Now's says why and lets
     /// the wake wait for its time again.
     private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval) {
+        // Its Claude may answer before the launch is confirmed.
+        noteWent(wake, into: nil, at: now)
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task, task[keyPath: wake.slot] == wake else { return }
             if !failed {
@@ -299,7 +301,6 @@ extension NiruxShellView {
                 if let column, let claude = column.pty?.foregroundProcess(snapshot: snapshot), claude.interactiveAgent == .claude {
                     self.noteOpened(on: task, in: column, claude.instance)
                 }
-                self.noteWent(wake, into: column, at: now)
             } else if wake.byUser {
                 task[keyPath: wake.slot]?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)

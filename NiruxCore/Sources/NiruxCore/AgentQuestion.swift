@@ -151,7 +151,7 @@ extension AgentQuestion {
         let why = switch delivery {
         case .next, .waking: "waits for its prompt"
         case .waitsForClaude: "its Claude is closed"
-        case .held: "waits for you"
+        case .held: "\(answerer) needs you"
         case .failed: "its wake failed"
         case .blocked(let why): why
         }

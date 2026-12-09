@@ -46,6 +46,8 @@ extension NiruxShellView {
                 : "No agent of this space is named “\(to)”. Its other agents: \(others.joined(separator: ", ")).")
         }
         let name = Self.bannerName(of: answerer)
+        // What it reads and answers would come from words outside Nirux.
+        if answerer.startedOutsideNirux { return refuse("“\(name)” was opened by a link from outside Nirux: no agent asks it.") }
         let agents = answerer.columns.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
         if let other = agents.first, !agents.contains(.claude) {
             return refuse("Nirux wakes Claude Code agents only, for now: “\(name)” runs \(other.productName).")
@@ -64,7 +66,7 @@ extension NiruxShellView {
             to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now, waitsForUser: !allowed
         )
         caller.asking = question
-        if allowed { answerer.message = asked(question, from: caller, to: answerer, at: now, snapshot: snapshot) }
+        if allowed { give(question, from: caller, to: answerer, at: now, snapshot: snapshot) }
         saveState()
         updateSidebar()
         let hours = Int(AgentQuestion.deadline / 3_600)
@@ -115,10 +117,12 @@ extension NiruxShellView {
         workspaces.first { asker in !asker.isClosing && asker.asking.map { $0.to == task.id && $0.wentAt != nil } == true }
     }
 
-    /// `wake`, a question, went into `column`'s prompt at `now`.
+    /// `wake`, a question, went into `column`'s prompt at `now`; any
+    /// column when nil. Once: a later note of it changes nothing.
     func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval) {
         guard case .question(let question, let from)? = wake.talk,
-              let asker = workspaces.first(where: { $0.id == from }), asker.asking?.id == question.id else { return }
+              let asker = workspaces.first(where: { $0.id == from }), asker.asking.map({ $0.id == question.id && $0.wentAt == nil }) == true
+        else { return }
         asker.asking?.wentAt = now
         asker.asking?.wentTo = column?.agentUUID
         saveState()
@@ -192,20 +196,23 @@ extension NiruxShellView {
         // Its 24 hours start again: the other's to answer.
         (question.waitsForUser, question.askedAt) = (false, now)
         asker.asking = question
-        answerer.message = asked(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot())
+        give(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot())
         saveState()
         updateSidebar()
     }
 
     /// `question` on its way to `answerer`: to its first Claude, as a wake
     /// goes to the Claude that noted it, else to its worker.
-    private func asked(
+    private func give(
         _ question: AgentQuestion, from asker: WorkspaceState, to answerer: WorkspaceState, at now: TimeInterval, snapshot: ProcessSnapshot
-    ) -> AgentWake {
-        .talk(
+    ) {
+        answerer.message = .talk(
             .question(question, from: asker.id), at: now + Self.listingLead,
             agentUUID: claudeTerminals(of: answerer, snapshot: snapshot).first?.agentUUID
         )
+        // The minute's check may be far off.
+        guard dailyPassTimer != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.listingLead) { [weak self] in self?.checkAgentWakes() }
     }
 
     /// The card's Not Now: this question ends; the next one asks again.
@@ -241,7 +248,7 @@ extension NiruxShellView {
         let withdraw = task.asking.map { question in
             Self.agentPaletteAction(
                 icon: .symbol("arrow.uturn.backward"), title: Self.withdrawQuestionTitle(to: question.toName),
-                subtitle: "“\(task.title)” stops asking: \(question.subject)"
+                subtitle: "“\(Self.bannerName(of: task))” stops asking: \(question.subject)"
             ) { [weak self, weak task] in
                 guard let self, let task else { return }
                 self.withdrawQuestion(of: task)

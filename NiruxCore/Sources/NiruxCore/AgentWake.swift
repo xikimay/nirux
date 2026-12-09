@@ -316,7 +316,9 @@ extension AgentWake {
     /// Whether anything is read for it at `now`: its time came, and its
     /// last failure is `retryAfter` old; Wake Now's at once.
     public func isDue(now: TimeInterval) -> Bool {
-        byUser || (now >= at && (failure.map { now - $0.at >= Self.retryAfter } ?? true))
+        // Another agent's message waits out its lead (the other's tools), even for Wake Now.
+        if talk != nil, now < at { return false }
+        return byUser || (now >= at && (failure.map { now - $0.at >= Self.retryAfter } ?? true))
     }
 
     /// What Nirux does with the wake at `now`.
