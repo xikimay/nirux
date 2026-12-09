@@ -307,7 +307,10 @@ extension AgentWakeTests {
         let look = AgentWake(at: now, reason: "new quotes", every: .hour)
         #expect(look.state(now: now - 60, hold: nil, atShell: false, blocked: "Codex runs there") == .next)
         let blocked = look.state(now: now, hold: .dailyCap, atShell: true, blocked: "Codex runs there")
-        #expect(blocked == .blocked(why: "Codex runs there"))
+        #expect(blocked == .blocked(why: "Codex runs there"), "neither Continue nor Wake Now reaches it")
+        var tried = look
+        (tried.failure, tried.byUser) = (.init(at: now, why: "no Claude"), true)
+        #expect(tried.state(now: now, hold: nil, atShell: false, blocked: "Codex runs there") == blocked, "nor a retry")
         #expect(look.line(blocked, when: "") == "Wake waits · Codex runs there")
     }
 
