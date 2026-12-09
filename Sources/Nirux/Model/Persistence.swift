@@ -1009,6 +1009,8 @@ struct PersistedColumn: Codable {
     /// agent running: what the column says until its agent resumes.
     var lastAgentTitle: String?
     var lastAgentStatus: PersistedAgentStatus?
+    /// The question it asked the user then (`AgentAttentionReason.asked`).
+    var lastAgentQuestion: String?
 
     /// Non-optional accessor — missing or unknown `columnType` means terminal.
     var resolvedType: ColumnKind { columnType ?? .terminal }
@@ -1032,7 +1034,8 @@ struct PersistedColumn: Codable {
         boardProjectID: String? = nil,
         reviewBranch: String? = nil,
         lastAgentTitle: String? = nil,
-        lastAgentStatus: PersistedAgentStatus? = nil
+        lastAgentStatus: PersistedAgentStatus? = nil,
+        lastAgentQuestion: String? = nil
     ) {
         self.widthPreset = widthPreset
         self.cwd = cwd
@@ -1055,6 +1058,7 @@ struct PersistedColumn: Codable {
         self.reviewBranch = reviewBranch
         self.lastAgentTitle = lastAgentTitle
         self.lastAgentStatus = lastAgentStatus
+        self.lastAgentQuestion = lastAgentQuestion
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1073,6 +1077,7 @@ struct PersistedColumn: Codable {
         case reviewBranch
         case lastAgentTitle
         case lastAgentStatus
+        case lastAgentQuestion
         case claudeBypassPermissions // legacy
     }
 
@@ -1122,6 +1127,7 @@ struct PersistedColumn: Codable {
         reviewBranch = try? container.decodeIfPresent(String.self, forKey: .reviewBranch)
         lastAgentTitle = try? container.decodeIfPresent(String.self, forKey: .lastAgentTitle)
         lastAgentStatus = try? container.decodeIfPresent(PersistedAgentStatus.self, forKey: .lastAgentStatus)
+        lastAgentQuestion = try? container.decodeIfPresent(String.self, forKey: .lastAgentQuestion)
     }
 
     /// Custom encoder is required because `CodingKeys` carries the legacy
@@ -1151,6 +1157,7 @@ struct PersistedColumn: Codable {
         try container.encodeIfPresent(reviewBranch, forKey: .reviewBranch)
         try container.encodeIfPresent(lastAgentTitle, forKey: .lastAgentTitle)
         try container.encodeIfPresent(lastAgentStatus, forKey: .lastAgentStatus)
+        try container.encodeIfPresent(lastAgentQuestion, forKey: .lastAgentQuestion)
     }
 }
 

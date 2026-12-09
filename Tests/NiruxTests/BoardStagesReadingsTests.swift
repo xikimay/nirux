@@ -270,5 +270,12 @@ final class BoardStagesReadingsTests: XCTestCase {
         paused.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: restored)
         XCTAssertEqual(reading(row([column(0), paused])).resume, BoardStages.Resume(kind: .afterRelaunch, column: restored))
         XCTAssertEqual(reading(row([paused, gone])).resume?.kind, .afterExit)
+        var kept = row([column(0), paused])
+        kept.isResident = true
+        XCTAssertNil(reading(kept).resume, "Nirux resumes a kept agent when it is needed")
+        paused.deferredAgent?.choosesMode = true
+        var choosing = row([column(0), paused])
+        choosing.isResident = true
+        XCTAssertEqual(reading(choosing).resume, BoardStages.Resume(kind: .afterRelaunch, column: restored), "its launch mode is the user's")
     }
 }

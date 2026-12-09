@@ -236,8 +236,9 @@ final class ShellExitedOverlay: NSView {
         case shellExited
         case agentExited(processName: String)
         /// `summary`: the session's title and where it was (see
-        /// `DeferredAgentLaunch.summary`).
-        case notResumed(processName: String, summary: String)
+        /// `DeferredAgentLaunch.summary`). `goesOn`: showing its column
+        /// doesn't resume it (`DeferredAgentLaunch.goesOn`).
+        case notResumed(processName: String, summary: String, goesOn: Bool = false)
     }
 
     var onRestart: (() -> Void)?
@@ -293,8 +294,8 @@ final class ShellExitedOverlay: NSView {
             hint.stringValue = "It stopped without ending its session. Typing goes to the shell."
             restartButton.title = "Resume Session"
             dismissButton.isHidden = false
-        case .notResumed(let processName, let summary):
-            label.stringValue = "Not resumed yet — click or focus to resume"
+        case .notResumed(let processName, let summary, let goesOn):
+            label.stringValue = goesOn ? "Not resumed yet — click to resume" : "Not resumed yet — click or focus to resume"
             hint.stringValue = "\(processName) · \(summary)"
             restartButton.title = "Resume"
             dismissButton.isHidden = true

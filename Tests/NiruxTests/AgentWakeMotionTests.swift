@@ -17,25 +17,29 @@ final class AgentWakeMotionTests: XCTestCase {
 
     private func row(
         _ id: String, index: Int, kept: Bool = true, wake: AgentWake.State? = nil, asks: Bool = false, works: Bool = false,
-        selected: Bool = false, paused: Bool = false, ended: Bool = false, line: String = "Next: Dec 12 · renewal"
+        selected: Bool = false, paused: Bool = false, asked: String? = nil, choosesMode: Bool = false, ended: Bool = false,
+        line: String = "Next: Dec 12 · renewal"
     ) -> WorkspaceInfo {
         let question = SidebarTurnQuestion(text: "Shall I renew it?", turnEndedAt: 1_005, isYesNo: true, columnID: columnID)
+        let working = ColumnInfo(
+            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
+            webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
+        )
         let columns = asks ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
             webTitle: nil, terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil,
             attentionReason: .askedInReply(question.text), turnQuestion: question, id: columnID
-        )] : works ? [ColumnInfo(
-            index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false,
-            webTitle: nil, terminalTitle: nil, agentStatus: .working, isEditor: false, editorFileName: nil
-        )] : paused ? [{
+        )] : works && !paused ? [working] : paused ? [{
             // Its Claude restored and not resumed since the launch.
             var column = ColumnInfo(
                 index: 0, processName: nil, abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
                 terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil
             )
-            column.deferredAgent = SidebarDeferredAgent(agent: .claude, summary: "claude --resume", columnID: columnID)
+            column.deferredAgent = SidebarDeferredAgent(
+                agent: .claude, summary: "claude --resume", columnID: columnID, asked: asked, choosesMode: choosesMode
+            )
             return column
-        }()] : ended ? [ColumnInfo(
+        }()] + (works ? [working] : []) : ended ? [ColumnInfo(
             index: 1, processName: "claude", abbreviatedCwd: "~/Health", isFocused: false, isWebView: false, webTitle: nil,
             terminalTitle: nil, agentStatus: .needsAttention, isEditor: false, editorFileName: nil, attentionReason: .turnFinished
         )] : []
@@ -490,7 +494,8 @@ final class AgentWakeMotionTests: XCTestCase {
 
     /// Restored and not resumed since the launch, an agent whose wake is
     /// still ahead sleeps on: its wake on its one line, a place among the
-    /// sleepers. Its wake come, or kept with none, it says it is paused.
+    /// sleepers. Its wake come, or kept with none, it reads as it did too:
+    /// never paused, with nothing to press. What it had asked still waits.
     func testAnAgentAsleepSleepsThroughARelaunch() throws {
         let asleep = row("kept", index: 0, wake: .next, paused: true)
         XCTAssertEqual(asleep.rowSummary.status.text, "Next: Dec 12 · renewal")
@@ -498,11 +503,21 @@ final class AgentWakeMotionTests: XCTestCase {
         XCTAssertEqual(try height(of: "kept", in: sidebar([asleep], clock: Clock())), SidebarExpandedMetrics.glassLineHeight)
         let nine = sidebar((0..<9).map { row("a\($0)", index: $0, wake: .next, paused: true) }, clock: Clock())
         XCTAssertEqual(nine.groupedSleeperIDs.count, 9)
-        for wake: AgentWake.State? in [nil, .waking] {
+        for (wake, line) in [(AgentWake.State?.none, WorkspaceInfo.noWakeLine), (.waking, "Wake waits · prompt busy")] {
             let awake = row("kept", index: 0, wake: wake, paused: true)
-            XCTAssertEqual(awake.rowSummary.status.text, "Paused · Resume")
+            XCTAssertEqual(awake.rowSummary.status, SidebarStatusLine(text: line, tone: .neutral))
             XCTAssertNotEqual(awake.characterState, .asleep)
         }
+        let asked = row("kept", index: 0, wake: .next, paused: true, asked: "Shall I renew it?")
+        XCTAssertEqual(asked.rowSummary.status, SidebarStatusLine(text: "Needs you · Shall I renew it?", tone: .needsYou))
+        XCTAssertEqual(asked.characterState, .asking)
+        XCTAssertEqual(asked.rowSummary.focusColumn, 0, "its row opens the column that asked")
+        XCTAssertEqual(row("kept", index: 0, paused: true, choosesMode: true).rowSummary.status.text, "Paused · Resume", "only its Resume, which asks its launch mode, starts it")
+        XCTAssertEqual(row("task", index: 0, kept: false, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Paused · Resume")
+        XCTAssertEqual(
+            row("kept", index: 0, works: true, paused: true, asked: "Shall I renew it?").rowSummary.status.text, "Needs you · Shall I renew it?",
+            "ranked with a live question"
+        )
     }
 
     /// The answer's press is a kept agent's: another task's button answers

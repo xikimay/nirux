@@ -39,6 +39,11 @@ struct DeferredAgentLaunch: Equatable {
     /// The session's title the last time it ran here, if it had one.
     let title: String?
     let lastStatus: PersistedAgentStatus?
+    /// The question it had asked the user then, in its row's words.
+    var asked: String? = nil
+    /// Nirux's quit cut its turn, and Nirux tells it to go on once it may
+    /// (`NiruxShellView.goOn`): an agent the user keeps.
+    var goesOn = false
 
     /// Where the agent was the last time it ran here, nil when unknown.
     var lastStatusText: String? {

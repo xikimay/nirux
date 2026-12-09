@@ -583,6 +583,13 @@ final class ColumnState {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: start)
     }
 
+    /// Its agent rests as a task's does: nothing tells it to go on (`DeferredAgentLaunch.goesOn`).
+    func letDeferredAgentRest() {
+        guard deferredAgent?.goesOn == true else { return }
+        deferredAgent?.goesOn = false
+        if let notice = deferredAgent?.notice { deferredAgentOverlay?.configure(notice) }
+    }
+
     /// Take the agent this column waits to start: its notice goes and the
     /// column no longer waits. Nil when nothing waits.
     func takeDeferredAgent() -> DeferredAgentLaunch? {

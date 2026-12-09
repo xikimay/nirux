@@ -277,7 +277,10 @@ final class WorkspaceStore {
         // A task let go has no wake nor last: nothing would show or take them.
         if !isResident {
             (workspaces[index].wake, workspaces[index].last) = (nil, nil)
-            workspaces[index].columns.forEach { $0.wakeTurn = nil }
+            workspaces[index].columns.forEach {
+                $0.wakeTurn = nil
+                $0.letDeferredAgentRest()
+            }
         }
         workspaces[index].character = isResident ? drawnCharacter(of: workspaces[index]) : nil
         keepTreeOrder(in: workspaces[index].profileID)

@@ -55,7 +55,7 @@ extension NiruxShellView {
                     col.notifyAgentAttention(reason: reason)
                 }
                 var info = sidebarColumnInfo(
-                    col, at: colIndex, isUserFocused: isUserFocused, agentStatus: agentStatus, foregroundProcess: foregroundProcess,
+                    col, at: colIndex, in: workspace, isUserFocused: isUserFocused, agentStatus: agentStatus, foregroundProcess: foregroundProcess,
                     approvalHold: approvalHolds[ObjectIdentifier(col)], missionQuestion: missionQuestions[ObjectIdentifier(col)],
                     // The dialog the user is looking at needs no copy on
                     // its row: its one line, as for any dialog.
@@ -169,7 +169,7 @@ extension NiruxShellView {
     /// Board the last tick's. Reads only: what the user saw is the
     /// sidebar's to note.
     func sidebarColumnInfo(
-        _ col: ColumnState, at colIndex: Int, isUserFocused: Bool, agentStatus: AgentStatus,
+        _ col: ColumnState, at colIndex: Int, in workspace: WorkspaceState, isUserFocused: Bool, agentStatus: AgentStatus,
         foregroundProcess: ForegroundProcess?, approvalHold: PermissionApprovalHold?, missionQuestion: SidebarMissionQuestion?,
         showsDialog: Bool, snapshot: ProcessSnapshot, now: TimeInterval, waitingMessages: SidebarWaitingMessages? = nil
     ) -> ColumnInfo {
@@ -208,7 +208,7 @@ extension NiruxShellView {
             openDialog: activity?.codexChoice ?? dialog?.reason ?? asked.map { .askedInReply($0.text) }
                 ?? col.pty?.agentTrustPrompt(foreground: foregroundProcess).map { _ in AgentTrustPrompt.reason },
             stuck: sidebarStuckState(of: col, foregroundProcess: foregroundProcess, snapshot: snapshot, now: now),
-            deferredAgent: Self.sidebarDeferredAgent(of: col),
+            deferredAgent: sidebarDeferredAgent(of: col, in: workspace),
             missionQuestion: missionQuestion,
             circling: circlingHintEnabled ? col.pty?.agentCirclingHint : nil,
             quietFor: col.pty?.agentQuietFor?.shortDuration,
@@ -260,7 +260,14 @@ extension NiruxShellView {
         info.leadsAgents = workspace.isLead
             && workspaces.contains { $0.isResident && !$0.isInactive && $0.profileID == workspace.profileID }
         let now = Date().timeIntervalSince1970
-        info.wake = workspace.wake.map { wake in
+        // A turn the quit cut, held as a wake is, says so before its next wake.
+        let heldGoOn = heldGoOn(of: workspace, now: now).map { hold in
+            SidebarWake(
+                state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""),
+                isCutTurn: workspace.wake == nil
+            )
+        }
+        info.wake = heldGoOn ?? workspace.wake.map { wake in
             let hold = wakeHold(of: workspace, now: now)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
             let atShell = wakeColumn(workspace, wake: wake, snapshot: snapshot).flatMap { column in

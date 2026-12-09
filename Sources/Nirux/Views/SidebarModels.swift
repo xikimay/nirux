@@ -287,9 +287,15 @@ struct SidebarDeferredAgent: Hashable {
     let agent: CodingAgent
     let summary: String
     let columnID: UUID
+    /// `DeferredAgentLaunch.asked`.
+    var asked: String? = nil
+    /// A Codex opened by a link: only its Resume, which asks its launch mode, starts it.
+    var choosesMode = false
+    /// `DeferredAgentLaunch.goesOn`: showing its column doesn't resume it.
+    var goesOn = false
 
     var tooltip: String {
-        "Not resumed yet: \(summary). Resume starts it here; showing its column does too."
+        "Not resumed yet: \(summary). Resume starts it here" + (goesOn ? "." : "; showing its column does too.")
     }
 }
 
@@ -320,6 +326,8 @@ struct SidebarWake: Hashable {
     /// Asleep until then: the day its line says ("Dec 12"), and the moment.
     var when: String?
     var at: TimeInterval = 0
+    /// A turn Nirux's quit cut, held (`NiruxShellView.goOn`): no wake of its own to cancel.
+    var isCutTurn = false
 }
 
 /// A kept agent's last wake on its row (`AgentLast.line`).
