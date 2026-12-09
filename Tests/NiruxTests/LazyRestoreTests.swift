@@ -259,11 +259,10 @@ final class LazyRestoreTests: XCTestCase {
 
     /// An agent the user keeps has no Resume on its row. After their own
     /// Quit too, one last seen working is the wake loop's, which lets its
-    /// turn go on once the week's usage is read, "All at once" or not; the
-    /// others rest until they are needed, and what one had asked comes back
-    /// for its row. A task waits for its Resume. In a space that leaves work
-    /// at rest after a relaunch, the one last seen working rests as the
-    /// others do.
+    /// turn go on once the week's usage is read, "All at once" or not, and
+    /// what one had asked comes back for its row. A task waits for its
+    /// Resume. In a space that leaves work at rest after a relaunch, the one
+    /// last seen working starts at the launch as the others do, untold.
     func testAKeptAgentRestsThroughTheUsersQuit() throws {
         func state(_ resumeOnLaunch: AgentResumeOnLaunch = .lazily) -> PersistedState {
             var kept = workspace("kept", [Self.claude(Self.sessionA, status: .working, cwd: root), Self.claude(Self.sessionE, status: .working, cwd: root)])
@@ -354,10 +353,8 @@ final class LazyRestoreTests: XCTestCase {
         try withRestoredShell(state()) { shell, recorder in
             let kept = try task("kept", in: shell)
             XCTAssertTrue(shell.cutColumns(of: kept).isEmpty)
-            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === kept }))
-            settle(shell)
-            XCTAssertTrue(recorder.commands.contains(Self.resume(Self.sessionA)), "selected, it resumes")
-            XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
+            XCTAssertTrue(recorder.commands.contains(Self.resume(Self.sessionA)), "it starts at the launch as the others do")
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty, "untold")
         }
         // Only a question or a dialog is kept: a finished turn or an error says nothing of it.
         XCTAssertEqual(AgentAttentionReason.askedInReply("Shall I renew it?").asked, "Shall I renew it?")
@@ -368,10 +365,49 @@ final class LazyRestoreTests: XCTestCase {
         }
     }
 
+    /// A kept agent at rest starts in its conversation at the launch, after
+    /// the user's Quit too and whatever its space's switch, with nothing
+    /// typed and no wake counted. One that asked the user and one whose
+    /// conversation Nirux can't name rest, as a task's agent does.
+    func testAKeptAgentAtRestStartsAtLaunch() throws {
+        func kept(_ title: String, _ column: PersistedColumn) -> PersistedWorkspace {
+            var kept = workspace(title, [column])
+            kept.isResident = true
+            return kept
+        }
+        var asking = Self.claude(Self.sessionB, status: .needsAttention, cwd: root)
+        asking.lastAgentQuestion = "Shall I renew it?"
+        var state = PersistedState(workspaces: [
+            workspace("shown", [Self.codex(Self.thread, cwd: root)]),
+            kept("rests", Self.claude(Self.sessionA, status: .idle, cwd: root)),
+            kept("asks", asking),
+            kept("fresh", Self.claude(nil, status: .idle, cwd: root)),
+            workspace("task", [Self.claude(Self.sessionC, status: .idle, cwd: root)])
+        ], activeWorkspaceIndex: 0)
+        state.quitByUser = true
+        var off = SpaceDefaults()
+        off.resumeWorkOnRelaunch = false
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: WorkspaceProfile.defaultID, stateDirectory: URL(fileURLWithPath: root + "/state")))
+        guard case .success = store.save(off) else { return XCTFail("defaults not saved") }
+        try withRestoredShell(state) { shell, recorder in
+            @MainActor func agent(_ title: String) throws -> ColumnState {
+                try XCTUnwrap(shell.workspaces.first { $0.title == title }?.columns.first)
+            }
+            XCTAssertEqual(Set(recorder.commands), [Self.resume(Self.sessionA), "command codex resume '\(Self.thread)'"])
+            XCTAssertFalse(try agent("rests").isAwaitingResume)
+            XCTAssertTrue(shell.pendingLeadNotices.isEmpty, "nothing typed")
+            XCTAssertEqual(shell.workspaces.first { $0.title == "rests" }?.wokeAt, [], "no wake counted")
+            for title in ["asks", "fresh", "task"] {
+                XCTAssertTrue(try agent(title).isAwaitingResume, title)
+            }
+        }
+    }
+
     /// After a relaunch (an update at night), the Lead and an agent last
     /// seen working start on their own, wherever they are; an idle one waits
     /// for its column. Those mid-turn are told once to go on, the Lead too.
-    /// The space's switch off, they all wait, as before.
+    /// The space's switch off, they wait, as before, but the kept agent,
+    /// which starts untold.
     func testARelaunchResumesTheWorkThatWasGoingOn() throws {
         func state() -> PersistedState {
             let lead = Self.claude(Self.sessionA, status: .working, cwd: root, width: 1)
@@ -445,7 +481,8 @@ final class LazyRestoreTests: XCTestCase {
         try withRestoredShell(state()) { shell, recorder in
             XCTAssertTrue(try column(shell, 1, 0).isAwaitingResume)
             XCTAssertTrue(try column(shell, 2, 0).isAwaitingResume)
-            XCTAssertEqual(recorder.commands, ["command codex resume '\(Self.thread)'"], "only the column on screen")
+            XCTAssertEqual(Set(recorder.commands), ["command codex resume '\(Self.thread)'", Self.resume(Self.sessionD)],
+                           "the column on screen, and the kept agent as any kept one")
             XCTAssertTrue(shell.pendingLeadNotices.isEmpty)
         }
     }

@@ -160,11 +160,11 @@ extension NiruxShellView {
     /// switch is on, and, either way, those last seen mid-turn are told once
     /// to go on: a Lead notice for the resumed session, handed to its waiter
     /// hook, else typed once its prompt is free, never over a draft. An
-    /// agent the user keeps has no Resume on its row: after their Quit too,
-    /// a message that waits for it resumes it, whatever its space's switch,
-    /// but not one that waited on them, and, "All at once" or not, its cut
-    /// turn goes on as a wake does (`goOn`) and its question stays on its
-    /// row until they open it.
+    /// agent the user keeps starts in its conversation, after their Quit
+    /// too, whatever its space's switch, but not one that waited on them,
+    /// which a message that waits for it resumes only when it answers its
+    /// own question: its question stays on its row until they open it. Its
+    /// cut turn goes on as a wake does (`goOn`), "All at once" or not.
     @discardableResult
     func resumeAfterLaunch(
         all: Bool, afterUncleanExit: Bool, store: MissionStore = .shared, now: TimeInterval = Date().timeIntervalSince1970
@@ -179,16 +179,17 @@ extension NiruxShellView {
         let resumed = resumeDeferredAgents(liveSessions: liveSessions, store: store) { column, workspace in
             if workspace.isResident {
                 let deferred = column.deferredAgent
-                // As `RelaunchResume.resumes`: one that waited on the user waits for them, a message for it too;
-                // one archived, or whose conversation Nirux can't name, rests.
+                // One archived, or whose conversation Nirux can't name, rests.
+                let resumable = deferred?.launch.sessionID != nil && !workspace.isInactive
                 // An answer to its own Mission question resumes one that asked the user too.
                 let messageWaits = (deferred?.asked == nil || column.agentUUID.map(answered.contains) == true)
-                    && deferred?.launch.sessionID != nil && !workspace.isInactive && column.agentUUID.map(waiting.contains) == true
+                    && resumable && column.agentUUID.map(waiting.contains) == true
                 // Its cut turn goes on with the message that resumes it.
                 if messageWaits, deferred?.goesOn == true, let notice = Self.continueNotice(for: column, in: workspace, now: now) {
                     continuing.append((column, notice))
                 }
-                return messageWaits || (all && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
+                // As `RelaunchResume.resumes`: one that waited on the user waits for them.
+                return messageWaits || ((all || resumable) && deferred?.asked == nil && !cutColumns(of: workspace).contains { $0 === column })
             }
             let resumesWork = afterUncleanExit && (spaceResumes[workspace.profileID] ?? {
                 let value = SpaceDefaultsStore.defaults(forSpace: workspace.profileID).resumesWorkOnRelaunch
