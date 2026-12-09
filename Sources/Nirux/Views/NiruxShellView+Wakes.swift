@@ -78,7 +78,8 @@ extension NiruxShellView {
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
         guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
-        let merged = mergedNote(of: task)
+        // A message keeps its own words: the merge is said at a wake or a look.
+        let merged = wake.talk == nil ? mergedNote(of: task) : nil
         let prompt = {
             wake.prompt(now: now, timeZone: .current, other: wake.talk.map(self.otherAgent) ?? "") + (merged.map { " " + $0.words } ?? "")
         }
