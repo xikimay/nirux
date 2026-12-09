@@ -36,7 +36,7 @@ final class ShellLaunchTests: XCTestCase {
             let startup = firstOnly ? "if [ ! -e \"$HOME/first\" ]; then : > \"$HOME/first\"; \(code); fi\n" : code + "\n"
             try startup.write(to: home.appendingPathComponent(file), atomically: true, encoding: .utf8)
         }
-        let column = ColumnState(cwd: home.path, environment: ["HOME": home.path])
+        let column = ColumnState(cwd: home.path, environment: ["HOME": home.path, "ZDOTDIR": home.path])
         addTeardownBlock { @MainActor in column.pty?.hangUp() }
         return column
     }
@@ -193,6 +193,16 @@ final class ShellLaunchTests: XCTestCase {
         column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
         waitUntil("the launch ran") { self.file("ran") == "ran\n" }
         XCTAssertEqual(column.shellGeneration, 1)
+    }
+
+    /// A shell the startup opens without `exec` gets the line at its prompt.
+    func testAShellTheStartupOpensGetsTheLine() throws {
+        let column = try column(
+            zsh: "[ -z \"$INNER\" ] && INNER=1 /bin/zsh -i", bash: "INNER=1 /bin/bash -i"
+        )
+        column.launchInShell(launch, patience: 0.5, now: ProcessInfo.processInfo.systemUptime)
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
     }
 
     /// Keys typed after the line leave it to the user: nothing restarts their shell.

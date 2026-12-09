@@ -1099,10 +1099,11 @@ final class PtySession: @unchecked Sendable {
         return proc_name(tcgetpgrp(state.ptyFd), &name, UInt32(name.count)) > 0 ? String(cString: name) : nil
     }
 
-    /// The shell waits at its prompt, its line editor reading keys as typed: a
+    /// A shell waits at its prompt, its line editor reading keys as typed: a
     /// line typed now arrives whole. Before, in line mode, the terminal keeps
     /// the first 1,024 bytes of a line and drops the rest, its Return with it.
-    var shellReadsLine: Bool { !hasExited && shellIsInFront && readsKeysAsTyped }
+    /// It may be one the startup files opened (`fish` at the end of .zshrc).
+    var shellReadsLine: Bool { !hasExited && readsKeysAsTyped && frontProgram.map(Shell.isShell) == true }
 
     /// The shell's own processor time, which grows while it works (a line
     /// editor taking in a long line), and how long its ended children ran,
