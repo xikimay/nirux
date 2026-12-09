@@ -16,6 +16,7 @@ final class CloudJournalCenter {
     /// Each server's token as the Keychain last answered, asked again each
     /// minute: nil without one.
     var tokens: [URL: (answer: Result<NiruxCloud.ServiceToken?, Error>, readAt: Date)] = [:]
+    var tokenReads: [URL: Task<Void, Never>] = [:]
     /// The token Access turned down, per server: nothing goes there with it
     /// until `until`.
     var turnedDown: [URL: (token: NiruxCloud.ServiceToken, until: Date)] = [:]
@@ -38,6 +39,7 @@ final class CloudJournalCenter {
     var notTasks: [String: (cwd: String, at: Date)] = [:]
 
     func recheck(_ server: URL) {
+        tokenReads.removeValue(forKey: server)?.cancel()
         tokens[server] = nil
         turnedDown[server] = nil
         protocolRequests[server] = nil
@@ -242,7 +244,15 @@ extension NiruxShellView {
     private func cloudJournalClient(for server: URL, now: Date) -> NiruxCloudClient? {
         let center = cloudJournalCenter
         if center.tokens[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
-            center.tokens[server] = (Result { try sideEffects.cloudToken(server) }, now)
+            guard center.tokenReads[server] == nil else { return nil }
+            center.tokens[server] = nil
+            center.tokenReads[server] = Task { [read = sideEffects.cloudToken] in
+                let result = await Task.detached { Result { try read(server) } }.value
+                guard !Task.isCancelled else { return }
+                center.tokens[server] = (result, Date())
+                center.tokenReads[server] = nil
+            }
+            return nil
         }
         guard let token = try? center.tokens[server]?.answer.get() else { return nil }
         if let down = center.turnedDown[server] {

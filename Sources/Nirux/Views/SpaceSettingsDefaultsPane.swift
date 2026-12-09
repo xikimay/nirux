@@ -84,6 +84,15 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
         cloudSwitch.state = loaded.defaults.showsTasksInCloud ? .on : .off
+        refreshCloudProblem()
+        updateRemoveButton()
+        let banner = message ?? loaded.problem
+        bannerLabel.stringValue = banner?.asWarning ?? ""
+        bannerLabel.isHidden = banner == nil
+        showProblems()
+    }
+
+    func refreshCloudProblem() {
         cloudProblemRead?.cancel()
         cloudProblemRead = nil
         cloudProblemLabel.isHidden = true
@@ -96,11 +105,6 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
                 cloudProblemRead = nil
             }
         }
-        updateRemoveButton()
-        let banner = message ?? loaded.problem
-        bannerLabel.stringValue = banner?.asWarning ?? ""
-        bannerLabel.isHidden = banner == nil
-        showProblems()
     }
 
     // MARK: - Pop-ups

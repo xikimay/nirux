@@ -274,6 +274,47 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAServerChangeReplacesThePendingKeychainWarning() throws {
+        try withClaudeTask { harness, task, _, _ in
+            let shell = harness.shell
+            let next = URL(string: "https://spruce.example.com")!
+            try show(task, true)
+            let started = OSAllocatedUnfairLock(initialState: false)
+            let gate = DispatchSemaphore(value: 0)
+            defer { gate.signal() }
+            shell.sideEffects.cloudToken = { server in
+                if server == next { return nil }
+                started.withLock { $0 = true }
+                gate.wait()
+                throw CocoaError(.fileReadNoPermission)
+            }
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(shell.spaceSettings).defaults
+            harness.waitUntil("the old server's read started") { started.withLock { $0 } }
+            let app = NiruxApp()
+            app.shell = shell
+            XCTAssertTrue(app.writeCloudServer(next))
+            gate.signal()
+            harness.waitUntil("the new server's warning") { pane.cloudProblemRead == nil }
+            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains("holds no token"))
+        }
+    }
+
+    func testJournalHeartbeatsReadTheKeychainOffMain() throws {
+        try withClaudeTask { harness, task, _, _ in
+            let shell = harness.shell
+            let read = shell.sideEffects.cloudToken
+            let main = OSAllocatedUnfairLock(initialState: true)
+            shell.sideEffects.cloudToken = { server in
+                main.withLock { $0 = Thread.isMainThread }
+                return try read(server)
+            }
+            try show(task, true)
+            sync(harness, until: "the heartbeat cached the token") { shell.cloudJournalCenter.tokens[Self.server] != nil }
+            XCTAssertFalse(main.withLock { $0 })
+        }
+    }
+
     func testAProtocolRefusalBelongsToTheTokenSent() throws {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
@@ -289,8 +330,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 }
             }
             try show(task, true)
-            shell.syncCloudJournals(snapshot: harness.shownReading())
-            harness.waitUntil("the protocol refused") { center.turnedDown[server] != nil }
+            sync(harness, until: "the protocol refused") { center.turnedDown[server] != nil }
             XCTAssertEqual(center.turnedDown[server]?.token, old)
             sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
         }

@@ -596,12 +596,15 @@ extension NiruxApp {
         guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.cloudServer = server?.absoluteString }) else { return false }
         if let center = shell?.cloudJournalCenter {
             center.server = (server, Date())
+            center.tokenReads.values.forEach { $0.cancel() }
+            center.tokenReads = [:]
             center.tokens = [:]
             center.turnedDown = [:]
             center.protocolRequests = [:]
             center.protocols = [:]
             if let server { center.retryAt[server.absoluteString] = nil }
         }
+        if let settings = shell?.spaceSettings, settings.selectedTab == .defaults { settings.defaults.refreshCloudProblem() }
         return true
     }
 
