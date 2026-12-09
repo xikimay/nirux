@@ -625,9 +625,15 @@ final class CloudJournalFlowTests: XCTestCase {
             shell.pasteCloudAnswer(link)
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
             XCTAssertFalse(worker.input.contains("For the first Claude"))
+            shell.readsProcesses = { ProcessSnapshot() }
+            try hook(.stop, of: column, in: shell, saying: "First Claude returned")
+            shell.syncCloudJournals(snapshot: harness.shownReading())
             shell.readsProcesses = { ProcessSnapshot(entries: replacement) }
             shell.syncCloudJournals(snapshot: alone)
-            XCTAssertFalse(task.cloudJournal?.line.runner?.waits.contains(wait) == true)
+            let stopped = try XCTUnwrap(task.cloudJournal).line
+            XCTAssertEqual(stopped.runner?.waits, [])
+            shell.syncCloudJournals(snapshot: alone)
+            XCTAssertEqual(task.cloudJournal?.line, stopped, "a replacement cannot reopen the dead Claude's last stop")
         }
     }
 
