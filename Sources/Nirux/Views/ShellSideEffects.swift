@@ -52,16 +52,15 @@ struct ShellSideEffects {
     /// still in front for its Enter: tests end that agent there.
     var willPressEnter: @MainActor (_ pty: PtySession) -> Void = { _ in }
 
-    /// Types an agent's launch command into a new terminal column.
-    var launchAgent: @MainActor (_ column: ColumnState, _ command: String) -> Void = { column, command in
-        // After the column's shell has started (0.5 s, see ColumnState).
-        // Weak: a column closed meanwhile neither starts a shell nor gets
-        // the command.
-        let generation = column.shellGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak column] in
-            guard let column, column.shellGeneration == generation else { return }
-            column.pty?.sendShellLaunchCommand(command)
-        }
+    /// Runs an agent's launch command as a terminal column's shell's command
+    /// (`ColumnState.launch`); `agent`: the agent it starts, if any;
+    /// `setup`: the setup script's line, run before it.
+    var runAgentLaunch: @MainActor (ColumnState, String, CodingAgent?, String?, ColumnState.RestartJobs) -> Void = {
+        column, command, agent, setup, jobs in column.launch(command, agent: agent, setup: setup, waitingFor: jobs)
+    }
+
+    func launchAgent(_ column: ColumnState, _ command: String, _ agent: CodingAgent?, _ setup: String?, waitingFor jobs: ColumnState.RestartJobs = .allDescendants) {
+        runAgentLaunch(column, command, agent, setup, jobs)
     }
 
     /// Ends a terminal's shell and starts it again running an agent's

@@ -46,6 +46,7 @@ extension NiruxShellView {
         ) {
             column.notifyAgentAttention(reason: reason)
         }
+        if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
         let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)
@@ -108,6 +109,7 @@ extension NiruxShellView {
         now: TimeInterval
     ) -> SidebarStuckState? {
         guard let pty = column.pty else { return nil }
+        if let stuck = column.shellLaunch?.stuckState { return stuck }
         switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess) {
         case .waiting(let reason, let since)?:
             return .waiting(reason, duration: (now - since).shortDuration)
@@ -143,6 +145,37 @@ extension NiruxShellView {
             ? pty.resumeFailedTurn(snapshot: snapshot, now: Date().timeIntervalSince1970)
             : .notStopped
         if let refusal { showToast(Self.resumeRefusalText(refusal)) }
+    }
+
+    /// Start again clicked under an agent that didn't start: its launch runs
+    /// once more as its shell's command, if that is still what the row showed
+    /// and nothing the shell started would end with it.
+    func startLaunchAgain(workspaceIndex: Int, columnIndex: Int) {
+        let snapshot = ProcessSnapshot()
+        defer { updateSidebar(snapshot: snapshot) }
+        guard let (column, pty) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
+              let launch = column.shellLaunch, launch.didNotStart else { return }
+        guard pty.hasExited || Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
+        sideEffects.launchAgent(column, launch.command, launch.agent, launch.setupAgain, waitingFor: .onTerminal)
+    }
+
+    /// Show clicked under a launch still in its shell's startup files: its
+    /// terminal comes to the front, where the startup waits.
+    func showLaunchTerminal(workspaceIndex: Int, columnIndex: Int) {
+        guard let workspace = workspaces[safe: workspaceIndex], workspace.columns.indices.contains(columnIndex) else { return }
+        openWorkspace(id: workspace.id)
+        focusColumnByIndex(columnIndex)
+    }
+
+    static let somethingElseRuns = "Something else runs in that terminal now"
+
+    /// The terminal's shell at its own prompt, with no program or job on
+    /// its terminal: starting it again ends nothing the user started. A
+    /// prompt's helper on a terminal of its own (zsh-async's zpty worker)
+    /// doesn't count; an empty process-table read never says alone.
+    static func shellIsAlone(_ pty: PtySession, snapshot: ProcessSnapshot) -> Bool {
+        guard let shellPID = pty.shellPID else { return false }
+        return snapshot.treeOnTerminal(of: shellPID)?.count == 1
     }
 
     static let hooksStillComing = "Its agent's hooks are still coming in: click again in a moment."
@@ -294,9 +327,10 @@ extension NiruxShellView {
     }
 
     /// Resume Session on an agent that died mid-turn: its conversation
-    /// reopens with the flags it ran with, typed at the shell's own prompt
-    /// — nothing else may run in front of it, and the user has not typed
-    /// there since (typing dismisses the notice).
+    /// reopens with the flags it ran with, as the command of its shell
+    /// started again — only from the shell's own prompt, with no program or
+    /// job of its own, and the user has not typed there since (typing
+    /// dismisses the notice).
     func resumeExitedAgent(in workspace: WorkspaceState, column: ColumnState) {
         let snapshot = ProcessSnapshot()
         defer { updateSidebar(snapshot: snapshot) }
@@ -304,15 +338,13 @@ extension NiruxShellView {
         guard let exit = pty.agentMidTurnExit, exit.agent == .claude else {
             return showToast("There’s no Claude session to resume there")
         }
-        guard let shellPID = pty.shellPID, pty.foregroundInstance(snapshot: snapshot)?.pid == shellPID else {
-            return showToast("Something else runs in that terminal now")
-        }
+        guard Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
         let command = resumeLaunchCommand(
             .claude(resume: exit.sessionID.map { .session($0) } ?? .picker, mode: ClaudeLaunchMode.detect(arguments: exit.arguments) ?? .default,
                    model: AgentModels.launchModel(arguments: exit.arguments)),
             in: workspace, column: column
         )
         column.dismissAgentExit()
-        pty.sendRaw("\(command)\n")
+        sideEffects.launchAgent(column, command, .claude, nil)
     }
 }

@@ -163,15 +163,20 @@ final class ColumnState {
     var handedClaudeSessionID: String?
     var leadSafetyAtLaunch: ClaudeSpaceSettings.File?
     /// Spec needed to respawn the shell after it exits.
-    private var terminalSpec: (cwd: String, shellArgs: [String], environment: [String: String])?
+    private var terminalSpec: (cwd: String, shell: ShellLine, environment: [String: String])?
     /// The first shell start is on its way (or done): a column restored
     /// without its agent starts one only when the agent resumes.
     private(set) var isShellStartScheduled = false
+    /// What the scheduled shell runs as its command (`runAsShellCommand`).
+    private var scheduledCommand: String?
     private var shellExitedOverlay: ShellExitedOverlay?
     /// Nirux ends the shell to start it again (`restartTerminal`): its exit
     /// shows no "Session ended", and nothing else starts it meanwhile.
     private(set) var isRestartingShell = false
     private(set) var shellGeneration = 0
+    /// The agent launch this shell runs as its command, followed until the
+    /// agent runs (ColumnState+ShellLaunch.swift).
+    var shellLaunch: ShellLaunch?
     // A hung-up shell can exit before its jobs. Keep their identities
     // across retries, when a fresh process tree can no longer find them.
     private var restartProcesses: [ProcessInstance: String] = [:]
@@ -335,10 +340,16 @@ final class ColumnState {
     }
 
     convenience init(cwd: String, environment: [String: String] = [:]) {
-        self.init(cwd: cwd, shellArgs: Self.plainShellArgs, environment: environment)
+        self.init(cwd: cwd, shell: Self.plainShell, environment: environment)
     }
 
-    private static let plainShellArgs = ["-l"]
+    /// A program a terminal starts, and its arguments.
+    struct ShellLine: Equatable {
+        let program: String
+        let arguments: [String]
+    }
+
+    private static let plainShell = ShellLine(program: PtySession.defaultShell, arguments: ["-l"])
 
     /// Init for a terminal that runs a command immediately (e.g. claude --resume <id>).
     /// When the command exits, drops into an interactive shell.
@@ -346,14 +357,14 @@ final class ColumnState {
         // Match a normal terminal launch: interactive + login shell. This
         // ensures PATH/bootstrap logic from .zprofile/.zshrc is available
         // when Nirux restores command-backed columns after a Finder relaunch.
-        self.init(cwd: cwd, shellArgs: Self.commandShellArgs(command), environment: environment)
+        self.init(cwd: cwd, shell: Self.commandShell(command), environment: environment)
     }
 
     /// A restored agent column whose agent waits to resume: its terminal
     /// and notice come with its first layout, its shell starts with the
     /// agent's launch command later (`startDeferredAgent`).
     convenience init(cwd: String, deferredAgent: DeferredAgentLaunch, environment: [String: String] = [:]) {
-        self.init(cwd: cwd, shellArgs: nil, environment: environment)
+        self.init(cwd: cwd, shell: nil, environment: environment)
         self.deferredAgent = deferredAgent
     }
 
@@ -484,19 +495,34 @@ final class ColumnState {
         return view
     }
 
-    /// The login shell's arguments to run `command`, then stay as a shell.
-    /// The shell path is single-quoted — an unquoted path with spaces or
-    /// metacharacters would be word-split by the -c string.
-    private static func commandShellArgs(_ command: String) -> [String] {
-        let shell = PtySession.defaultShell
-        let quotedShell = "'" + shell.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return ["-i", "-l", "-c", "\(command); exec \(quotedShell) -i -l"]
+    /// `command` run by an interactive login shell, after the user's
+    /// startup files and their direnv hook (it runs before a prompt, and -c
+    /// draws none); then `userShell` takes the terminal. A shell that takes
+    /// `-l` only (`Shell.loginFlagOnly`) has zsh run the command.
+    static func commandShell(_ command: String, userShell: String = PtySession.defaultShell) -> ShellLine {
+        let loginFlagOnly = Shell.loginFlagOnly.contains((userShell as NSString).lastPathComponent)
+        let runner = loginFlagOnly ? "/bin/zsh" : userShell
+        let quotedShell = "'" + userShell.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return ShellLine(
+            program: runner,
+            arguments: ["-i", "-l", "-c", direnvHook(of: runner) + command + "; exec \(quotedShell)" + (loginFlagOnly ? " -l" : " -i -l")]
+        )
+    }
+
+    /// What runs direnv's prompt hook in `shell`, when the startup files
+    /// installed it.
+    private static func direnvHook(of shell: String) -> String {
+        switch (shell as NSString).lastPathComponent {
+        case "zsh", "bash": "typeset -f _direnv_hook >/dev/null && _direnv_hook; "
+        case "fish": "functions -q __direnv_export_eval && __direnv_export_eval; "
+        default: ""
+        }
     }
 
     /// Shared terminal init — pass extra shell args for command mode, nil
     /// to start no shell yet.
-    private init(cwd: String, shellArgs: [String]?, environment: [String: String]) {
-        terminalSpec = (cwd, shellArgs ?? [], environment)
+    private init(cwd: String, shell: ShellLine?, environment: [String: String]) {
+        terminalSpec = (cwd, shell ?? Self.plainShell, environment)
         agentUUID = environment["NIRUX_AGENT_UUID"]
         let dropView = Self.filled(DropTargetView())
         view = dropView
@@ -513,7 +539,7 @@ final class ColumnState {
             }
         }
 
-        if shellArgs != nil { ensureTerminalController() }
+        if shell != nil { ensureTerminalController() }
 
         // Forward cwd changes
         ptySession.onCwdChanged = { [weak self] path in
@@ -559,22 +585,24 @@ final class ColumnState {
         // Shell exit → show the restart overlay over the (still visible)
         // terminal. Scrollback survives a restart.
         ptySession.onProcessExit = { [weak self] in
-            self?.showShellExitedOverlay()
+            self?.shellExited()
         }
 
-        if let shellArgs { scheduleShellStart(cwd: cwd, args: shellArgs, environment: environment) }
+        if let shell { scheduleShellStart(cwd: cwd, shell: shell, environment: environment) }
     }
 
     /// A resumed agent starts once its terminal has a grid, by the deadline at the latest. A new
     /// column keeps its deadline while AppKit lays out the window and wires its callbacks. Weak:
     /// a column closed meanwhile forks no shell.
-    private func scheduleShellStart(cwd: String, args: [String], environment: [String: String], resuming: Bool = false) {
+    private func scheduleShellStart(cwd: String, shell: ShellLine, environment: [String: String], resuming: Bool = false) {
         isShellStartScheduled = true
         let start: @MainActor @Sendable () -> Void = { [weak self, weak pty] in
             guard let pty, pty.shellPID == nil, !pty.hasExited else { return }
             pty.onInitialViewport = nil
             self?.onShellStarting?()
-            pty.start(shell: PtySession.defaultShell, args: args, cwd: cwd, cols: 80, rows: 24, environment: environment)
+            let line = self?.scheduledCommand.map { Self.commandShell($0) } ?? shell
+            self?.scheduledCommand = nil
+            pty.start(shell: line.program, args: line.arguments, cwd: cwd, cols: 80, rows: 24, environment: environment)
         }
         if resuming {
             pty?.onInitialViewport = { start() }
@@ -600,14 +628,24 @@ final class ColumnState {
         return deferredAgent
     }
 
+    /// Runs `command` as the command of this column's shell, as a restored
+    /// agent does: nothing is typed, and a shell takes the terminal after it.
+    /// A shell not started yet starts with it; a running one is hung up and
+    /// started again with it.
+    func runAsShellCommand(_ command: String, waitingFor jobs: RestartJobs) {
+        guard let pty, pty.shellPID == nil, !pty.hasExited else { return restartTerminal(running: command, waitingFor: jobs) { _ in true } }
+        guard isShellStartScheduled else { return startShell(command: command) }
+        scheduledCommand = command
+    }
+
     /// Start the shell of a column created without one, running `command`
     /// like any agent column restored at launch. Once only.
     func startShell(command: String) {
         guard !isShellStartScheduled, let spec = terminalSpec else { return }
         ensureTerminalController()
-        let args = Self.commandShellArgs(command)
-        terminalSpec = (spec.cwd, args, spec.environment)
-        scheduleShellStart(cwd: spec.cwd, args: args, environment: spec.environment, resuming: true)
+        let shell = Self.commandShell(command)
+        terminalSpec = (spec.cwd, shell, spec.environment)
+        scheduleShellStart(cwd: spec.cwd, shell: shell, environment: spec.environment, resuming: true)
     }
 
     /// Where, and with what environment, the column's shell starts.
@@ -617,7 +655,7 @@ final class ColumnState {
     /// Directory and environment for the next shell in this terminal.
     func setLaunch(directory: String, environment: [String: String]) {
         guard let spec = terminalSpec else { return }
-        terminalSpec = (directory, spec.shellArgs, environment)
+        terminalSpec = (directory, spec.shell, environment)
     }
 
     /// WebView column
@@ -967,6 +1005,18 @@ final class ColumnState {
         shellExitedOverlay?.isHidden = false
     }
 
+    /// A launch's shell that ended before its agent ran (Ctrl-C in the
+    /// startup files) gives the terminal to the user's shell, as its
+    /// command would have; any other end shows "Session ended".
+    private func shellExited() {
+        guard let launch = shellLaunch, !launch.didNotStart, launch.shellGeneration == shellGeneration,
+              !isRestartingShell, !isClosing, let spec = terminalSpec
+        else { return showShellExitedOverlay() }
+        markDidNotStart("its shell ended")
+        terminalSpec = (spec.cwd, Self.plainShell, spec.environment)
+        restartShell()
+    }
+
     /// Respawn the shell with the original spec after it exited, or running
     /// `command` in its place. No-op while the shell is alive. The new shell
     /// starts at the last known grid size and the terminal surface keeps its
@@ -976,9 +1026,10 @@ final class ColumnState {
         ensureTerminalController()
         shellExitedOverlay?.isHidden = true
         let size = pty?.lastSize ?? (cols: 80, rows: 24)
+        let line = command.map { Self.commandShell($0) } ?? spec.shell
         pty?.start(
-            shell: PtySession.defaultShell,
-            args: command.map(Self.commandShellArgs) ?? spec.shellArgs,
+            shell: line.program,
+            args: line.arguments,
             cwd: spec.cwd,
             cols: size.cols > 0 ? size.cols : 80,
             rows: size.rows > 0 ? size.rows : 24,
@@ -986,14 +1037,23 @@ final class ColumnState {
         )
     }
 
+    enum RestartJobs {
+        case allDescendants, onTerminal
+    }
+
     /// A restored column starts directly. A live terminal waits for its
     /// shell and jobs to exit before the caller can authorize the new launch.
     func restartTerminal(
-        running command: String, canStop: @MainActor () -> Bool = { true }, starts: @escaping @MainActor @Sendable (_ stillRunning: [String]) -> Bool
+        running command: String, waitingFor jobs: RestartJobs = .allDescendants, canStop: @MainActor () -> Bool = { true },
+        starts: @escaping @MainActor @Sendable (_ stillRunning: [String]) -> Bool
     ) {
         guard !isRestartingShell, terminalSpec != nil else { return }
         let shellName = (PtySession.defaultShell as NSString).lastPathComponent
-        var processes = pty?.shellPID.map { ProcessSnapshot().tree(of: $0) } ?? []
+        var processes: [(process: ProcessInstance, name: String)] = pty?.shellPID.map { pid in
+            let snapshot = ProcessSnapshot()
+            if jobs == .onTerminal, let attached = snapshot.treeOnTerminal(of: pid) { return attached }
+            return snapshot.tree(of: pid)
+        } ?? []
         if let pid = pty?.shellPID, !processes.contains(where: { $0.process.pid == pid }),
            let shell = ProcessInstance.running(pid: pid) {
             processes.append((shell, shellName))
@@ -1001,7 +1061,7 @@ final class ColumnState {
         guard canStop(), let spec = terminalSpec else { return }
         shellGeneration += 1
         restoredColumn = nil
-        defer { terminalSpec = (spec.cwd, Self.plainShellArgs, spec.environment) }
+        defer { terminalSpec = (spec.cwd, Self.plainShell, spec.environment) }
         if takeDeferredAgent() != nil {
             if starts([]) { startShell(command: command) }
             return

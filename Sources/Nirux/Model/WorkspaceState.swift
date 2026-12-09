@@ -955,6 +955,8 @@ extension WorkspaceState {
                 if reason == .exitedMidTurn {
                     // The title is the shell's now.
                     processName = col?.pty?.agentMidTurnExit?.agent.rawValue ?? "Agent"
+                } else if reason == .didNotStart {
+                    processName = col?.shellLaunch?.agent.rawValue ?? "Agent"
                 } else if let col, let title = col.terminalTitle, !title.isEmpty, !Shell.isShell(title) {
                     processName = title
                 } else {
