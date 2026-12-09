@@ -21,7 +21,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsCodexMode: @MainActor () -> CodexLaunchMode = { .default }
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
         /// Why tasks shown in Nirux Cloud can't reach the server.
-        var cloudProblem: @MainActor () -> String? = { nil }
+        var cloudProblem: @MainActor () async -> String? = { nil }
     }
 
     static let width: CGFloat = 680
@@ -48,6 +48,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let problemsLabel = NSTextField(wrappingLabelWithString: "")
     let warningsLabel = NSTextField(wrappingLabelWithString: "")
     let bannerLabel = NSTextField(wrappingLabelWithString: "")
+    private(set) var cloudProblemRead: Task<Void, Never>?
     let cloudProblemLabel = NSTextField(wrappingLabelWithString: "")
 
     let spaceID: String
@@ -83,9 +84,18 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
         cloudSwitch.state = loaded.defaults.showsTasksInCloud ? .on : .off
-        let cloudProblem = loaded.defaults.showsTasksInCloud ? actions.cloudProblem() : nil
-        cloudProblemLabel.stringValue = cloudProblem?.asWarning ?? ""
-        cloudProblemLabel.isHidden = cloudProblem == nil
+        cloudProblemRead?.cancel()
+        cloudProblemRead = nil
+        cloudProblemLabel.isHidden = true
+        if loaded.defaults.showsTasksInCloud {
+            cloudProblemRead = Task { [weak self, read = actions.cloudProblem] in
+                let problem = await read()
+                guard let self, !Task.isCancelled else { return }
+                cloudProblemLabel.stringValue = problem?.asWarning ?? ""
+                cloudProblemLabel.isHidden = problem == nil
+                cloudProblemRead = nil
+            }
+        }
         updateRemoveButton()
         let banner = message ?? loaded.problem
         bannerLabel.stringValue = banner?.asWarning ?? ""

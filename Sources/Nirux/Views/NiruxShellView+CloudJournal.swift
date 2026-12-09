@@ -267,11 +267,14 @@ extension NiruxShellView {
 
     /// Why the tasks of a space that shows them can't reach the server, as
     /// last found.
-    func cloudJournalProblem() -> String? {
+    func cloudJournalProblem() async -> String? {
         let center = cloudJournalCenter
         guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
-        let saved = Result(catching: { try sideEffects.cloudToken(server) })
-        if case .success(let token) = saved {
+        let saved = await Task.detached { [read = sideEffects.cloudToken] in Result { try read(server) } }.value
+        switch saved {
+        case .failure(let error):
+            return "The Keychain didn’t give Nirux the server’s token: \(error.localizedDescription)"
+        case .success(let token):
             guard let token else { return "Settings › Nirux Cloud holds no token for this server." }
             if let down = center.turnedDown[server], down.token == token, down.until > Date() {
                 return "Nirux Cloud turned the token down: save a new one in Settings › Nirux Cloud."

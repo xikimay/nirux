@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import os
 @testable import Nirux
 
 /// A space with "Show tasks in Nirux Cloud" on keeps each Claude task's
@@ -8,7 +9,7 @@ import XCTest
 /// at Claude's prompt. Off, nothing leaves the Mac.
 @MainActor
 final class CloudJournalFlowTests: XCTestCase {
-    private static let server = URL(string: "https://nirux.example.com")!
+    nonisolated private static let server = URL(string: "https://nirux.example.com")!
 
     func testNothingLeavesTheMacUntilItsSpaceShowsItsTasks() throws {
         try withClaudeTask { harness, task, cloud, _ in
@@ -48,7 +49,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
             harness.shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
             let note = try XCTUnwrap(harness.shell.spaceSettings).defaults.cloudProblemLabel
-            XCTAssertTrue(note.stringValue.contains("update nirux-cloud"), note.stringValue)
+            harness.waitUntil("the protocol warning") { note.stringValue.contains("update nirux-cloud") }
 
             cloud.version = 2
             let app = NiruxApp()
@@ -155,14 +156,14 @@ final class CloudJournalFlowTests: XCTestCase {
                 return false
             }
             XCTAssertEqual(center.retiring.count, 1, "kept")
-            var readsAfterRecovery = 0
+            let readsAfterRecovery = OSAllocatedUnfairLock(initialState: 0)
             harness.shell.sideEffects.cloudToken = { server in
-                readsAfterRecovery += 1
+                readsAfterRecovery.withLock { $0 += 1 }
                 return try token(server)
             }
             cloud.isDown = false
             harness.shell.syncCloudJournals(snapshot: harness.shownReading())
-            XCTAssertEqual(readsAfterRecovery, 0, "the failed read is held until the next refresh")
+            XCTAssertEqual(readsAfterRecovery.withLock { $0 }, 0, "the failed read is held until the next refresh")
             center.tokens[Self.server]?.readAt = .distantPast
         }
     }
@@ -182,7 +183,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages dropped meanwhile")
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
             let note = try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel
-            XCTAssertFalse(note.isHidden)
+            harness.waitUntil("the refusal shown") { !note.isHidden }
             XCTAssertTrue(note.stringValue.contains("turned the token down"), note.stringValue)
 
             cloud.turnsTokensDown = false
@@ -247,9 +248,28 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(center.turnedDown[server]?.token, old)
             XCTAssertEqual(try center.tokens[server]?.answer.get(), old)
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
-            XCTAssertTrue(try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel.isHidden, "Settings already holds the replacement")
+            let defaults = try XCTUnwrap(shell.spaceSettings).defaults
+            harness.waitUntil("Settings read the replacement token") { defaults.cloudProblemRead == nil }
+            XCTAssertTrue(defaults.cloudProblemLabel.isHidden, "Settings already holds the replacement")
             center.tokens[server]?.readAt = .distantPast
             sync(harness, until: "the replacement token writes the status") { cloud.entries.contains { $0.type == "task.status" } }
+        }
+    }
+
+    func testSpaceSettingsReportsADeniedKeychainReadOffTheMainThread() throws {
+        try withClaudeTask { harness, task, _, _ in
+            try show(task, true)
+            let main = OSAllocatedUnfairLock(initialState: false)
+            harness.shell.sideEffects.cloudToken = { _ in
+                main.withLock { $0 = Thread.isMainThread }
+                throw CocoaError(.fileReadNoPermission)
+            }
+            harness.shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let pane = try XCTUnwrap(harness.shell.spaceSettings).defaults
+            harness.waitUntil("the token read completed") { pane.cloudProblemRead == nil }
+            XCTAssertFalse(main.withLock { $0 })
+            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
+            XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains(CocoaError(.fileReadNoPermission).localizedDescription))
         }
     }
 
