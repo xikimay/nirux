@@ -333,7 +333,7 @@ extension NiruxShellView {
     func focusWorkspace(_ dir: VDir) {
         let delta = dir == .up ? -1 : 1
         let before = activeWorkspace
-        guard workspaceStore.selectAdjacentWorkspace(delta: delta) != nil else { return }
+        guard workspaceStore.selectAdjacentWorkspace(delta: delta, drawn: drawnOrder) != nil else { return }
         // The card, if up, keeps through the relayout: its words change.
         workspaceSwitch.isAnnouncing = activeWorkspace !== before
         refreshAfterWorkspaceSelection(animated: true)
@@ -476,6 +476,7 @@ extension NiruxShellView {
             if didChange { workspaceStore.selectWorkspace(id: restored.id) }
         case .keepInTasks:
             workspaces[workspaceIndex].keptInTasksAt = Date().timeIntervalSince1970
+            workspaces[workspaceIndex].lastFinish = nil
             didChange = true
         case .markInactive:
             let archived = workspaces[workspaceIndex]
@@ -574,6 +575,18 @@ extension NiruxShellView {
             refreshGitContextNow(for: restored)
             refreshPRInfo(for: [restored])
         }
+    }
+
+    /// `list`, the store's indices, as the sidebar draws them: the tasks under a folded Finished left out, an
+    /// unfolded one's after the other tasks, before the archived ones.
+    func drawnOrder(_ list: [Int]) -> [Int] {
+        let finished = sidebar.finishedIDs
+        guard !finished.isEmpty else { return list }
+        let isApart = { (index: Int) in finished.contains(self.workspaces[index].id) }
+        let others = list.filter { !isApart($0) }
+        guard sidebar.showsFinished else { return others }
+        let end = others.firstIndex { workspaces[$0].isInactive } ?? others.endIndex
+        return Array(others[..<end]) + list.filter(isApart) + Array(others[end...])
     }
 
     /// Finished lists its tasks apart: Move Up and Down step among the tasks of the list it is in.

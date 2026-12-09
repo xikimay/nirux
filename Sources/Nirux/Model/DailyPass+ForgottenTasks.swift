@@ -71,9 +71,9 @@ extension DailyPass {
             pullRequest?.checks.compactMap { $0.startedAt.flatMap(time(fromISO:)) }.max()
         }
 
-        /// Its latest turn, commit or check run, and which.
+        /// Its latest turn, commit, check run or merge, and which.
         var lastActivity: (time: TimeInterval, what: String)? {
-            [(lastTurnAt, "a turn"), (lastCommitAt, "a commit"), (lastCheckRunAt, "a check run")]
+            [(lastTurnAt, "a turn"), (lastCommitAt, "a commit"), (lastCheckRunAt, "a check run"), (pullRequest?.mergedAt, "a merge")]
                 .compactMap { time, what in time.map { ($0, what) } }
                 .max { $0.0 < $1.0 }
         }
@@ -84,7 +84,7 @@ extension DailyPass {
     }
 
     /// How a task's work ended: what the digest calls closable and the sidebar folds under Finished.
-    enum Finish: Hashable, Sendable {
+    enum Finish: Hashable, Sendable, Codable {
         case merged(pullRequest: Int)
         case closedUnmerged(pullRequest: Int)
         case resultSent(at: TimeInterval)
@@ -154,7 +154,7 @@ extension DailyPass {
     }
 
     private static func forgotten(_ task: TaskActivity, now: TimeInterval, timeZone: TimeZone) -> ForgottenTask? {
-        // Kept by the user: what it waits on still opens the morning line.
+        // A kept agent (what it waits on still opens the morning line), or a task the user kept in Tasks.
         guard !task.isResident, !task.isKept else { return nil }
         let last = task.lastActivity
         func entry(_ kind: ForgottenTask.Kind, _ reason: String, _ move: String) -> ForgottenTask {

@@ -1006,45 +1006,151 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             harness.perform(["Organize", SidebarView.moveOutTitle(parentTitle: "second")], in: try menu(for: fourth))
             XCTAssertNil(fourth.parentWorkspaceID)
 
-            // Its pull request merged: Keep in Tasks once a day went by, and it stays out of Finished, saved.
-            shell.addWorkspace(title: "kept", cwd: harness.worktree)
-            let kept = try XCTUnwrap(shell.activeWorkspace)
-            @MainActor func finish(of workspace: WorkspaceState = kept) -> DailyPass.Finish? {
-                shell.sidebar.lastInfos.first { $0.id == workspace.id }?.finish
-            }
-            let merged = try XCTUnwrap(PRDetect.pullRequestInfo(from: [
-                "number": 53, "state": "MERGED", "url": "https://github.com/acme/widgets/pull/53"
-            ]))
-            // Not before any activity was read, nor on a plain checkout.
-            let checkout = try XCTUnwrap(shell.workspaces.first { $0.title == "after" })
-            (kept.prInfo, kept.lastActivityAt) = (merged, nil)
-            (checkout.prInfo, checkout.lastActivityAt) = (merged, Date().timeIntervalSince1970 - 2 * 86_400)
-            shell.updateSidebar()
-            XCTAssertNil(finish())
-            XCTAssertNil(finish(of: checkout))
-            checkout.prInfo = nil
-            kept.lastActivityAt = Date().timeIntervalSince1970 - 2 * 3_600
-            let keptOrganize = { try XCTUnwrap(try menu(for: kept).items.first { $0.title == "Organize" }?.submenu).items.map(\.title) }
-            XCTAssertFalse(try keptOrganize().contains(SidebarView.keepInTasksTitle), "merged a moment ago")
-            XCTAssertNil(finish())
-            kept.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
-            XCTAssertTrue(try keptOrganize().contains(SidebarView.keepInTasksTitle))
-            XCTAssertEqual(finish(), .merged(pullRequest: 53))
-            // Move Up steps past it, folded under Finished.
+            // Its pull request merged: under Finished once a day went by since its last activity, the merge and a commit
+            // not pushed counted, its row saying what it holds. Kept through a launch; Keep in Tasks there, saved.
             shell.isSidebarExpanded = true
             shell.sidebar.isExpanded = true
-            shell.addWorkspace(title: "last", cwd: harness.repo)
-            let last = try XCTUnwrap(shell.activeWorkspace)
-            let listed = { shell.visibleWorkspaceIndices.map { shell.workspaces[$0] }.filter { !$0.isInactive }.map(\.title) }
-            let above = try XCTUnwrap(listed().dropLast(2).last)
-            harness.perform(["Organize", "Move Up"], in: try menu(for: last))
-            XCTAssertEqual(Array(listed().suffix(3)), ["last", above, "kept"])
-            harness.perform(["Organize", SidebarView.keepInTasksTitle], in: try menu(for: kept))
-            XCTAssertNil(finish())
-            let keptAt = try XCTUnwrap(kept.keptInTasksAt)
+            shell.addWorkspace(title: "kept", cwd: harness.worktree)
+            let kept = try XCTUnwrap(shell.activeWorkspace)
+            let keptID = kept.id
+            @MainActor func info(_ id: String) -> WorkspaceInfo? { shell.sidebar.lastInfos.first { $0.id == id } }
+            @MainActor func read(_ pull: PRInfo?, for workspace: WorkspaceState) throws {
+                shell.refreshGitContextNow(for: workspace)
+                let head = GitDetect.head(at: workspace.cwd)
+                harness.waitUntil("its revision") { workspace.gitContext?.identity.head == head }
+                workspace.applyPullRequestInfo(pull, for: try XCTUnwrap(workspace.gitContext))
+                XCTAssertEqual(workspace.prInfo, pull)
+                shell.updateSidebar()
+            }
+            let now = Date().timeIntervalSince1970
+            var merged = try XCTUnwrap(PRDetect.pullRequestInfo(from: [
+                "number": 53, "state": "MERGED", "url": "https://github.com/acme/widgets/pull/53",
+                "mergedAt": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - 3_600))
+            ]))
+            XCTAssertEqual(try XCTUnwrap(merged.mergedAt), now - 3_600, accuracy: 1)
+            // Not before any activity was read, nor on a plain checkout, even one another agent's Mission sent a result.
+            let checkout = try XCTUnwrap(shell.workspaces.first { $0.title == "after" })
+            let told = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: UUID().uuidString, parentAgentUUID: UUID().uuidString,
+                childWorkspaceID: checkout.id, childAgentUUID: UUID().uuidString, childAgentKind: "claude", branch: "main", reportsToTask: true
+            ), enabled: true))
+            let result = MissionEvent(
+                id: UUID().uuidString, missionID: told.id, childWorkspaceID: checkout.id, childAgentUUID: told.childAgentUUID,
+                kind: .completed, message: "Done", timestamp: now - 2 * 86_400
+            )
+            let carried = MissionStore.shared.process(result, enabled: true)
+            guard case .accepted = carried else { return XCTFail("its result is carried: \(carried)") }
+            merged.mergedAt = nil
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
+            (kept.lastActivityAt, checkout.lastActivityAt) = (nil, now - 2 * 86_400 - 600)
+            try read(nil, for: checkout)
+            try read(merged, for: kept)
+            XCTAssertNil(info(keptID)?.finish, "no activity read yet")
+            XCTAssertNil(info(checkout.id)?.finish, "a plain checkout")
+            merged.mergedAt = now - 3_600
+            kept.lastActivityAt = now - 2 * 86_400
+            try read(merged, for: kept)
+            XCTAssertNil(info(keptID)?.finish, "merged an hour ago")
+            // A commit two days old that no remote has.
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/flow", "HEAD"], at: harness.worktree)
+            try UIFlowHarness.git(
+                ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "left"],
+                at: harness.worktree, environment: ["GIT_COMMITTER_DATE": "@\(Int(now - 2 * 86_400))"]
+            )
+            merged.mergedAt = now - 3 * 86_400
+            try read(merged, for: kept)
+            harness.waitUntil("the commit not pushed read") {
+                shell.updateSidebar()
+                return info(keptID)?.unpushedCommits == 1
+            }
+            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
+            XCTAssertEqual(info(keptID)?.rowSummary.status.text, "1 commit not pushed")
+
+            // Not with a commit an hour old, a held tell, or a question to the Lead waiting.
+            @MainActor func readUnpushed(_ count: Int) throws {
+                try read(merged, for: kept)
+                harness.waitUntil("\(count) commits not pushed read") {
+                    shell.updateSidebar()
+                    return kept.unpushed?.count == count
+                }
+            }
+            try UIFlowHarness.git(
+                ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "recent"],
+                at: harness.worktree, environment: ["GIT_COMMITTER_DATE": "@\(Int(now - 3_600))"]
+            )
+            try readUnpushed(2)
+            XCTAssertNil(info(keptID)?.finish, "a commit an hour ago")
+            try UIFlowHarness.git(["reset", "-q", "--hard", "HEAD~1"], at: harness.worktree)
+            try readUnpushed(1)
+            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
+            kept.mergeWaits = [MergeWait(
+                id: UUID().uuidString, awaited: .init(workspaceID: checkout.id, title: "after"), action: .tell(message: "Go on"), createdAt: now
+            )]
+            shell.updateSidebar()
+            XCTAssertNil(info(keptID)?.finish, "a held tell")
+            kept.mergeWaits = []
+            let asked = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: UUID().uuidString, parentAgentUUID: UUID().uuidString,
+                childWorkspaceID: keptID, childAgentUUID: UUID().uuidString, childAgentKind: "claude", branch: "feat/flow", reportsToTask: true
+            ), enabled: true))
+            let question = MissionEvent(
+                id: UUID().uuidString, missionID: asked.id, childWorkspaceID: keptID, childAgentUUID: asked.childAgentUUID,
+                kind: .question, message: "Which one?", timestamp: now
+            )
+            guard case .accepted = MissionStore.shared.process(question, enabled: true) else { return XCTFail("its question is carried") }
+            shell.updateSidebar()
+            XCTAssertNil(info(keptID)?.finish, "a question to the Lead")
+            let answer = MissionEvent(
+                id: UUID().uuidString, missionID: asked.id, childWorkspaceID: keptID, childAgentUUID: asked.childAgentUUID,
+                parentWorkspaceID: asked.parentWorkspaceID, parentAgentUUID: asked.parentAgentUUID,
+                kind: .response, message: "The first", inReplyTo: question.id, timestamp: now
+            )
+            guard case .accepted = MissionStore.shared.process(answer, enabled: true) else { return XCTFail("its answer is carried") }
+            shell.updateSidebar()
+            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53))
+
+            // Read again at launch, its pull request not yet: the last verdict holds.
             shell.saveState()
             shell.restoreState()
-            XCTAssertEqual(shell.workspaces.first { $0.id == kept.id }?.keptInTasksAt, keptAt, "read back at launch")
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            let relaunched = try XCTUnwrap(shell.workspaces.first { $0.id == keptID })
+            XCTAssertNil(relaunched.prInfo)
+            shell.updateSidebar()
+            XCTAssertEqual(info(keptID)?.finish, .merged(pullRequest: 53), "the last verdict")
+
+            // Folded: the next task up is the one drawn above it, and Move Up steps past it.
+            shell.addWorkspace(title: "last", cwd: harness.repo)
+            let last = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertEqual(shell.sidebar.finishedIDs, [keptID])
+            let listed = { shell.visibleWorkspaceIndices.map { shell.workspaces[$0] }.filter { !$0.isInactive }.map(\.title) }
+            let above = try XCTUnwrap(listed().dropLast(2).last)
+            shell.focusWorkspace(.up)
+            XCTAssertEqual(shell.activeWorkspace?.title, above)
+            shell.focusWorkspace(.down)
+            XCTAssertTrue(shell.activeWorkspace === last)
+            harness.perform(["Organize", "Move Up"], in: try menu(for: last))
+            XCTAssertEqual(Array(listed().suffix(3)), ["last", above, "kept"])
+            // Closing the last one drawn selects the one drawn above it.
+            shell.addWorkspace(title: "closing", cwd: harness.repo)
+            shell.closeWorkspace(at: try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "closing" }))
+            XCTAssertEqual(shell.activeWorkspace?.title, above)
+
+            // Keep in Tasks only under Finished.
+            let organizeTitles = { (workspace: WorkspaceState) in
+                try XCTUnwrap(try menu(for: workspace).items.first { $0.title == "Organize" }?.submenu).items.map(\.title)
+            }
+            XCTAssertFalse(try organizeTitles(last).contains(SidebarView.keepInTasksTitle))
+            shell.sidebar.toggleFinished()
+            let drawn = shell.drawnOrder(shell.visibleWorkspaceIndices).map { shell.workspaces[$0] }.filter { !$0.isInactive && !$0.isClosing }.map(\.title)
+            XCTAssertEqual(Array(drawn.suffix(3)), ["last", above, "kept"], "unfolded, at the end")
+            XCTAssertTrue(try organizeTitles(relaunched).contains(SidebarView.keepInTasksTitle))
+            harness.perform(["Organize", SidebarView.keepInTasksTitle], in: try menu(for: relaunched))
+            XCTAssertNil(info(keptID)?.finish)
+            let keptAt = try XCTUnwrap(relaunched.keptInTasksAt)
+            shell.saveState()
+            shell.restoreState()
+            XCTAssertEqual(shell.workspaces.first { $0.id == keptID }?.keptInTasksAt, keptAt, "read back at launch")
         }
     }
 

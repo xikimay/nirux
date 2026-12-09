@@ -253,6 +253,8 @@ extension WorkspaceInfo {
         if let blocker = blockerText {
             return row(.blocked, "Blocked · \(blocker)", .neutral)
         }
+        // Under Finished, what it still holds.
+        if let workLeft { return row(.idle, workLeft, .neutral) }
         let pullRequest = prInfo.flatMap { pullRequestRow($0, age: age) }
         if let pullRequest, [.readyToMerge, .checksRunning].contains(pullRequest.mark) { return pullRequest }
         // A kept agent at rest says its next wake, not its finished turn: it falls asleep on it.

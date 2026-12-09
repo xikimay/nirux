@@ -147,6 +147,18 @@ enum GitDetect {
         return isDirty(status: status.standardOutput)
     }
 
+    /// The commits of HEAD no remote-tracking branch has: how many, and the newest's committer time. Nil when git
+    /// can't say.
+    static func unpushedCommits(
+        at path: String, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30
+    ) -> (count: Int, newest: TimeInterval?)? {
+        guard let result = gitOutput(arguments: ["log", "--format=%ct", "HEAD", "--not", "--remotes"], at: path, gitPath: gitPath, timeout: timeout),
+              result.terminationStatus == 0
+        else { return nil }
+        let times = result.standardOutput.split(whereSeparator: \.isNewline).compactMap { TimeInterval(String($0)) }
+        return (times.count, times.first)
+    }
+
     /// The checkout's HEAD commit, lowercased, read now; nil when git can't
     /// say.
     static func head(at path: String, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30) -> String? {

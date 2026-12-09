@@ -480,8 +480,27 @@ struct WorkspaceInfo: Hashable {
     var cloud: SidebarCloudLine?
     /// Its line sits in a feature of the day plan (SidebarView+Plan).
     var inFeature = false
-    /// Its work is over (`NiruxShellView.finish(of:missions:now:)`): listed under Finished, at the end of Tasks.
+    /// Its work is over (`NiruxShellView.finish(of:missions:leadIDs:now:)`): listed under Finished, at the end of Tasks.
     var finish: DailyPass.Finish?
+    /// A finished task's commits no remote has, and its changes not committed.
+    var unpushedCommits = 0
+    var hasUncommittedChanges = false
+
+    /// What a finished task still holds, said on its row.
+    var workLeft: String? {
+        guard finish != nil else { return nil }
+        let parts = [
+            unpushedCommits > 0 ? "\(unpushedCommits) commit\(unpushedCommits == 1 ? "" : "s") not pushed" : nil,
+            hasUncommittedChanges ? "changes not committed" : nil,
+            columns.contains(where: \.editorIsDirty) ? "unsaved edits" : nil
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A program runs in one of its terminals: no shell at its prompt, no agent.
+    var runsAProgram: Bool {
+        columns.contains { column in column.agentLabel == nil && column.processName.map { !Shell.isShell($0) } == true }
+    }
     /// One line in the day plan's list: set where the list is built (SidebarView+Plan), when it fits (`fitsOnOneLine`).
     var showsPlanLine = false
     /// In no feature of a day plan that has some (SidebarView+Plan): on screen, its card offers Move to….

@@ -725,6 +725,8 @@ struct PersistedWorkspace: Codable {
     var budgetPassedAt: TimeInterval?
     /// See `WorkspaceState.keptInTasksAt`.
     var keptInTasksAt: TimeInterval?
+    /// See `WorkspaceState.lastFinish`. One this build can't read is dropped.
+    var lastFinish: DailyPass.Finish?
     /// `ReviewPass` raw values: a pass this build doesn't know is dropped
     /// on load, never a reason to fail the workspace.
     var reviewRuns: [String: ReviewRun]?
@@ -796,6 +798,7 @@ struct PersistedWorkspace: Codable {
         nextStepIsFromLead: Bool = false,
         budgetPassedAt: TimeInterval? = nil,
         keptInTasksAt: TimeInterval? = nil,
+        lastFinish: DailyPass.Finish? = nil,
         blockerIsFromLead: Bool = false,
         reviewRuns: [String: ReviewRun]? = nil,
         startedOutsideNirux: Bool = false,
@@ -840,6 +843,7 @@ struct PersistedWorkspace: Codable {
         self.nextStepIsFromLead = nextStepIsFromLead
         self.budgetPassedAt = budgetPassedAt
         self.keptInTasksAt = keptInTasksAt
+        self.lastFinish = lastFinish
         self.blockerIsFromLead = blockerIsFromLead
         self.reviewRuns = reviewRuns
         self.startedOutsideNirux = startedOutsideNirux
@@ -868,7 +872,7 @@ struct PersistedWorkspace: Codable {
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
         case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
         case isResident, wake, character, wokeAt, last, watch
-        case budgetPassedAt, keptInTasksAt
+        case budgetPassedAt, keptInTasksAt, lastFinish
         case leadAgentUUID
         case reportsToLead, reportsToTask
         case taskFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask
@@ -901,6 +905,7 @@ struct PersistedWorkspace: Codable {
         nextStepIsFromLead = (try? container.decodeIfPresent(Bool.self, forKey: .nextStepIsFromLead)) ?? false
         budgetPassedAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .budgetPassedAt)) ?? nil
         keptInTasksAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .keptInTasksAt)) ?? nil
+        lastFinish = (try? container.decodeIfPresent(DailyPass.Finish.self, forKey: .lastFinish)) ?? nil
         blockerIsFromLead = (try? container.decodeIfPresent(Bool.self, forKey: .blockerIsFromLead)) ?? false
         // Only badges: a shape this build can't read never fails the state.
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil
@@ -955,6 +960,7 @@ struct PersistedWorkspace: Codable {
         if nextStepIsFromLead { try container.encode(true, forKey: .nextStepIsFromLead) }
         try container.encodeIfPresent(budgetPassedAt, forKey: .budgetPassedAt)
         try container.encodeIfPresent(keptInTasksAt, forKey: .keptInTasksAt)
+        try container.encodeIfPresent(lastFinish, forKey: .lastFinish)
         if blockerIsFromLead { try container.encode(true, forKey: .blockerIsFromLead) }
         try container.encodeIfPresent(reviewRuns, forKey: .reviewRuns)
         if startedOutsideNirux { try container.encode(true, forKey: .startedOutsideNirux) }

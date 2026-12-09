@@ -68,13 +68,13 @@ extension SidebarView {
     }
 
     private func makeWorkspaceDrag(workspaceIndex: Int, rowFrame: NSRect, startPoint: NSPoint) -> SidebarWorkspaceDrag? {
-        // The pinned rows stay on top, a Mission child under its parent: a
-        // press on either is a click. A card drags among the cards with no
-        // parent.
+        // The pinned rows stay on top, a Mission child under its parent, a
+        // task under Finished at the end: a press on one is a click. A card
+        // drags among the cards with no parent.
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isPinned, !dragged.isNested,
               !listedApart.contains(dragged.id)
         else { return nil }
-        // With the day plan, a feature's tasks and their sub-tasks are listed in it and drag in the plan.
+        // A feature's tasks and their sub-tasks are listed in it and drag in the plan; Finished's don't drag.
         let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned }
         var inPlan = false
         let listed = section.filter { info in

@@ -55,6 +55,7 @@ extension SidebarView {
         planned.tasks = finished.kept
         finishedIDs = Set(finished.finished.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
         let finishedCount = finishedIDs.count
+        let holdingWork = finished.finished.count { row in if case .workspace(let info) = row { info.workLeft != nil } else { false } }
         if finishedCount == 0 { showsFinished = false }
         let shownFinished = showsFinished ? finished.finished : []
         inFeatureIDs = planned.inFeature
@@ -134,7 +135,7 @@ extension SidebarView {
             builtPlanRows = Array(zip(planned.plan, rows.frames))
             yOffset = buildDoneYesterday(top: rows.bottomY)
         }
-        yOffset = buildFinished(shownFinished, count: finishedCount, top: yOffset)
+        yOffset = buildFinished(shownFinished, count: finishedCount, holdingWork: holdingWork, top: yOffset)
         if let onboardingCard {
             yOffset -= SidebarExpandedMetrics.onboardingCardGap
             onboardingCard.frame.origin = NSPoint(
@@ -691,12 +692,12 @@ extension SidebarView {
     static let finishedTitle = "Finished"
 
     /// The Finished row, then while unfolded its tasks (`finishedSplit`).
-    private func buildFinished(_ rows: [PlanRow], count: Int, top: CGFloat) -> CGFloat {
+    private func buildFinished(_ rows: [PlanRow], count: Int, holdingWork: Int, top: CGFloat) -> CGFloat {
         guard count > 0 else { return top }
         typealias Metrics = SidebarExpandedMetrics
         let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
                            width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
-        let title = "\(Self.finishedTitle) · \(count)"
+        let title = "\(Self.finishedTitle) · \(count)" + (holdingWork > 0 ? " · \(holdingWork) with work left" : "")
         let row = buildNavigatorRow(
             title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
             color: Theme.Color.textSecondary, label: title,

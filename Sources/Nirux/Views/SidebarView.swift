@@ -246,7 +246,7 @@ final class SidebarView: NSView {
 
     /// The tasks under Finished are listed: folded again in another space, or once none is left.
     var showsFinished = false
-    /// The tasks under Finished, as last built: they don't drag or move among the others.
+    /// The tasks under Finished, as last built: they don't drag, and Move Up and Down step among them alone.
     var finishedIDs: Set<String> = []
 
     func toggleFinished() {
@@ -642,7 +642,7 @@ final class SidebarView: NSView {
     }
 
     /// A row draws turn ends: a task's full row in the list, not hidden
-    /// under a folded feature (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
+    /// under a folded feature or Finished (see `SidebarWorkspaceCardRenderer.showsTurnEnds`).
     private func showsTurnEnds(on row: WorkspaceInfo) -> Bool {
         listsWorkspace(row) && SidebarWorkspaceCardRenderer.showsTurnEnds(row) && !isHiddenUnderFold(row)
     }
@@ -1222,7 +1222,7 @@ final class SidebarView: NSView {
         submenu.addItem(.separator())
         // Never archived; a closing one has no offer, but its row says.
         let isKept = workspace?.isResident ?? (residentOffer?(workspaceIndex) == .demote)
-        if workspace?.finish != nil {
+        if let workspace, finishedIDs.contains(workspace.id) {
             submenu.addClosureItem(title: Self.keepInTasksTitle) { act(.keepInTasks) }
         }
         if workspace?.isInactive == true {

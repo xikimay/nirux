@@ -156,17 +156,17 @@ final class WorkspaceStore {
     }
 
     @discardableResult
-    func selectAdjacentWorkspace(delta: Int) -> Int? {
-        guard let index = adjacentWorkspaceIndex(delta: delta) else { return nil }
+    func selectAdjacentWorkspace(delta: Int, drawn: ([Int]) -> [Int] = { $0 }) -> Int? {
+        guard let index = adjacentWorkspaceIndex(delta: delta, drawn: drawn) else { return nil }
         selectWorkspace(at: index)
         return index
     }
 
     /// The workspace `selectAdjacentWorkspace` selects: the open visible
     /// one `delta` places from the selected one, or the first open visible
-    /// one when the selected one isn't.
-    func adjacentWorkspaceIndex(delta: Int) -> Int? {
-        let visible = visibleWorkspaceIndices.filter(isOpen)
+    /// one when the selected one isn't. `drawn`: the list as the sidebar draws it.
+    func adjacentWorkspaceIndex(delta: Int, drawn: ([Int]) -> [Int] = { $0 }) -> Int? {
+        let visible = drawn(visibleWorkspaceIndices).filter(isOpen)
         guard let current = visible.firstIndex(of: activeWorkspaceIndex) else { return visible.first }
         return visible.indices.contains(current + delta) ? visible[current + delta] : nil
     }
@@ -179,13 +179,14 @@ final class WorkspaceStore {
     /// else the top active card of the first space that has one, in the
     /// space order `reconcileSelection` follows. Inactive workspaces are
     /// parked work: one takes over only when no active one is left, its own
-    /// space's first. Workspaces with a close in flight don't count.
-    func fallbackIndexAfterClosingWorkspace(at index: Int) -> Int? {
+    /// space's first. Workspaces with a close in flight don't count. `drawn`:
+    /// the list as the sidebar draws it.
+    func fallbackIndexAfterClosingWorkspace(at index: Int, drawn: ([Int]) -> [Int] = { $0 }) -> Int? {
         guard workspaces.indices.contains(index) else { return nil }
         let isCandidate = { (candidate: Int) in candidate != index && self.isOpen(candidate) }
         let isActive = { (candidate: Int) in !self.workspaces[candidate].isInactive }
         let profileID = workspaces[index].profileID
-        let list = visibleWorkspaceIndices(in: profileID)
+        let list = drawn(visibleWorkspaceIndices(in: profileID))
         let position = list.firstIndex(of: index) ?? list.count
         let neighbours = (Array(list[position...]) + list[..<position].reversed()).filter(isCandidate)
         if let neighbour = neighbours.first(where: isActive) { return neighbour }
@@ -198,8 +199,8 @@ final class WorkspaceStore {
             ?? workspaces.indices.first(where: isCandidate)
     }
 
-    @discardableResult
     /// `isListedWith`: a neighbour the sidebar shows in the same list; the move steps past the others.
+    @discardableResult
     func moveWorkspace(at index: Int, delta: Int, isListedWith: (WorkspaceState) -> Bool = { _ in true }) -> Bool {
         guard delta != 0, let (candidates, position) = siblingGroup(of: index) else { return false }
         var newPosition = position + delta

@@ -240,10 +240,15 @@ carried over so the Lead can propose what to close. The user decides.
 ## Finished
 
 The tasks in no feature whose work is over list under a folded “Finished · N” at the end of Tasks: the daily
-pass's closable tasks (a pull request merged or closed unmerged, a result sent a day ago), quiet for a day
-(`DailyPass.finish`). A task folds with its sub-tasks and the lines under it, only when all of them are over, and
-never while it asks the user or works, nor while it is on screen and Finished is folded. A plain checkout, no
-task, never folds. Organize › Keep in Tasks takes one back
+pass's closable tasks (a pull request merged or closed unmerged, a result sent a day ago), quiet for a day (a
+turn, a commit not pushed, a check run, the merge; `DailyPass.finish`), holding no tell and asking the Lead
+nothing. A task folds with its sub-tasks and the lines under it, only when all of them are over, and never while
+it asks the user, works, runs a program, is marked unread or has a session planned under it, nor while it is on
+screen and Finished is folded. A plain checkout folds only after one of the Lead's two-way Missions, as in the
+daily pass. Work left (commits not pushed, changes not committed, unsaved edits) doesn't hold a task out: its row
+says so, and the Finished row counts the tasks that hold some. Until its pull request is read again after a
+launch, a task keeps its last verdict (`WorkspaceState.lastFinish`). Next and Previous task, and the pick after
+a close, walk the list as drawn. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
 the list again.
 
