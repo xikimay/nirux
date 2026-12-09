@@ -71,7 +71,8 @@ extension NiruxShellView {
         sideEffects.afterCommit(Self.flightDuration) { [weak flier] in flier?.removeFromSuperview() }
     }
 
-    /// Movement turned off: a face on its way is on its row at once.
+    /// Movement turned off, or its row gone (another space, the rail): a
+    /// face on its way goes at once.
     func stillPromotionFlight() {
         subviews.filter { $0.identifier == Self.promotionFlightID }.forEach { $0.removeFromSuperview() }
     }

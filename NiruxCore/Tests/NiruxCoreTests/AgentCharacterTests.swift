@@ -38,6 +38,11 @@ struct AgentCharacterTests {
         }
         #expect(Set(faces).count == faces.count, "pressed again and again, new faces")
         #expect(AgentCharacter.another(than: drawn, from: "Moving", apartFrom: taken) == faces[1], "the same on every launch")
+        // Nine lights taken: the next face takes one of theirs rather than the light shown.
+        let nine = kept((1...9).map { "Agent \($0)" })
+        let shown = AgentCharacter.drawn(from: "Moving", apartFrom: nine)
+        let other = AgentCharacter.another(than: shown, from: "Moving", apartFrom: nine)
+        #expect(other.shape != shown.shape && other.light != shown.light)
         let full = kept((0..<AgentCharacter.Shape.allCases.count * AgentCharacter.Light.allCases.count - 1).map { "Agent \($0)" })
         let last = AgentCharacter.drawn(from: "Moving", apartFrom: full)
         #expect(AgentCharacter.another(than: last, from: "Moving", apartFrom: full) != last, "one of theirs once none is left")

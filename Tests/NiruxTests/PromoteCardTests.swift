@@ -178,8 +178,8 @@ final class PromoteCardTests: XCTestCase {
 
     /// With Reduce motion, the rail folded or its row scrolled out of
     /// sight, nothing flies: the row takes its face at once (the card's
-    /// doesn't come in without motion). Movement turned off mid-flight
-    /// lands it at once.
+    /// doesn't come in without motion). Movement turned off or the rail
+    /// folded mid-flight ends it at once.
     func testNothingFliesWhereNothingMayMove() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -207,6 +207,13 @@ final class PromoteCardTests: XCTestCase {
             shell.applyAgentLights()
             XCTAssertNil(flier(in: shell), "on its row at once")
             XCTAssertNil(shell.sidebar.characterViews[late.id]?.body.animationKeys(), "shown at once")
+
+            mayMove(harness)
+            let folding = try folderTask("Folding", in: harness)
+            try XCTUnwrap(try openCard(folding, in: harness).promoteButton).performClick(nil)
+            XCTAssertNotNil(flier(in: shell))
+            shell.toggleSidebar()
+            XCTAssertNil(flier(in: shell), "folded: no row left to land on")
 
             mayMove(harness)
             harness.window.setContentSize(NSSize(width: 1200, height: 320))

@@ -26,15 +26,16 @@ public struct AgentCharacter: Codable, Hashable, Sendable {
         draws(from: name).min { $0.crowd(taken) < $1.crowd(taken) } ?? AgentCharacter(shape: .round, light: .coral)
     }
 
-    /// Another Face: the next of the name's draws after `shown` that
-    /// `taken` leaves apart as `drawn` does, with neither its shape nor its
-    /// light while one is left.
+    /// Another Face: among the name's draws after `shown`, the first that is
+    /// none of `taken`, then has neither the shape nor the light of
+    /// `shown`, then stands apart from `taken` as `drawn` does, each while
+    /// one is left.
     public static func another(than shown: AgentCharacter, from name: String, apartFrom taken: [AgentCharacter]) -> AgentCharacter {
         let all = draws(from: name)
         let next = all.firstIndex(of: shown).map { all.startingAt(UInt64($0 + 1)) } ?? all
         func key(_ character: AgentCharacter) -> (Int, Int, Int, Int, Int) {
             let (isTaken, shapes, lights) = character.crowd(taken)
-            return (isTaken, shapes, lights, character.shape == shown.shape ? 1 : 0, character.light == shown.light ? 1 : 0)
+            return (isTaken, character.shape == shown.shape ? 1 : 0, character.light == shown.light ? 1 : 0, shapes, lights)
         }
         return next.filter { $0 != shown }.min { key($0) < key($1) } ?? shown
     }

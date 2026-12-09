@@ -472,6 +472,7 @@ final class NiruxShellView: NSView {
         addSubview(sidebar)
         wireSidebarResizeHandle()
         sidebar.onRailShownChange = { [weak self] in self?.railMayHaveChanged(animated: true) }
+        sidebar.onLandingsDropped = { [weak self] in self?.stillPromotionFlight() }
         addSubview(columnIndicator)
         addSubview(edgeGlowLeft)
         addSubview(edgeGlowRight)

@@ -51,6 +51,7 @@ extension SidebarView {
     /// Another space comes on screen: nothing of the last one's plays on
     /// its rows.
     func forgetRowMoments() {
+        if residentMoves.contains(where: { $0.landsAt != nil }) { onLandingsDropped?() }
         readyAt = [:]
         mergedAt = [:]
         folds = []
