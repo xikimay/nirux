@@ -24,6 +24,44 @@ final class LeadToolsFlowTests: XCTestCase {
         try harness.callLeadTool(tool, arguments, lead: lead)
     }
 
+    /// Tasks the Lead starts at once, behind what the user does, in shells
+    /// slow to start: each agent gets its whole launch line, typed into its
+    /// first shell.
+    func testTasksStartedAtOnceBehindSlowShellsEachGetTheirWholeLaunch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            for file in [".zshrc", ".bash_profile"] {
+                try "sleep 1\n".write(toFile: harness.home + "/" + file, atomically: true, encoding: .utf8)
+            }
+            let claude = harness.root + "/claude"
+            try "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$PWD/.launch-arguments\"\nexec /bin/cat > /dev/null\n"
+                .write(toFile: claude, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
+            let launch = ShellSideEffects().launchAgent
+            shell.sideEffects.launchAgent = { column, command in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "))
+            }
+            let front = shell.activeWorkspace
+            let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
+            let answers = try callAtOnce(
+                LeadTools.startTask, titles.map { ["description": $0] }, from: lead.workspace, agentUUID: lead.agentUUID, in: harness
+            )
+            XCTAssertEqual(answers.filter(\.isError).map(\.text), [])
+            XCTAssertTrue(shell.activeWorkspace === front, "they start behind what the user does")
+            let end = "--mission completed --message \"...\".\0"
+            for title in titles {
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+                let file = task.cwd + "/.launch-arguments"
+                harness.waitUntil("\(title)'s agent started") { (try? String(contentsOfFile: file, encoding: .utf8))?.hasSuffix(end) == true }
+                let prompt = try XCTUnwrap(String(contentsOfFile: file, encoding: .utf8).split(separator: "\0").last)
+                XCTAssertTrue(prompt.hasPrefix("Read .claude-handover.md"), String(prompt))
+                XCTAssertTrue(prompt.utf8.count > PtySession.inputQueueBytes, "longer than line mode keeps of a line")
+                XCTAssertEqual(task.columns.first?.shellGeneration, 0, "typed into its first shell")
+            }
+        }
+    }
+
     func testTaskAndSubtaskLaunchWithTheChosenAgentAndModel() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

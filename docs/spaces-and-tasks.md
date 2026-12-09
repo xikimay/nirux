@@ -60,6 +60,8 @@ Describe the task, then pick the repository (in every space but General), the ag
 3. It writes a handover file in the worktree (`.claude-handover.md`, `.codex-handover.md` or `.agy-handover.md`) with your description and the template's text, and keeps that file out of git.
 4. It opens a workspace named after the task and launches the agent, told to read the handover file.
 
+Nirux types the agent's launch line into the task's shell once the shell shows its prompt, whether or not the task is on screen. A shell that shows no prompt within 10 seconds, or doesn't run the line, is started again running the agent itself, as **Resume with…** does. Keys you type in that terminal meanwhile leave the launch to you. Each outcome is written to the system log (`log show --info --predicate 'subsystem == "com.xikimay.nirux" AND category == "launch"'`).
+
 If the fetch fails, the sheet says why, and a second **Start** uses the branch as last fetched. A branch name that already exists, locally or on a remote, is refused, and the sheet stays open with the error.
 
 **Close** hides the sheet while a long checkout runs. The workspace opens when it is ready, and the sheet comes back if the checkout fails.

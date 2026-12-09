@@ -172,6 +172,9 @@ final class ColumnState {
     /// shows no "Session ended", and nothing else starts it meanwhile.
     private(set) var isRestartingShell = false
     private(set) var shellGeneration = 0
+    /// The agent launch Nirux types into this shell, until the shell runs it
+    /// (ColumnState+ShellLaunch.swift).
+    var shellLaunch: ShellLaunch?
     // A hung-up shell can exit before its jobs. Keep their identities
     // across retries, when a fresh process tree can no longer find them.
     private var restartProcesses: [ProcessInstance: String] = [:]

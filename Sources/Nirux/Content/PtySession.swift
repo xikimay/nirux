@@ -1082,6 +1082,17 @@ final class PtySession: @unchecked Sendable {
         return attributes.c_lflag & tcflag_t(ICANON) == 0
     }
 
+    /// The shell itself is in front, nothing it started.
+    var shellIsInFront: Bool {
+        guard state.ptyFd >= 0, let shellPID else { return false }
+        return tcgetpgrp(state.ptyFd) == shellPID
+    }
+
+    /// The shell waits at its prompt, its line editor reading keys as typed: a
+    /// line typed now arrives whole. Before, in line mode, the terminal keeps
+    /// the first 1,024 bytes of a line and drops the rest, its Return with it.
+    var shellReadsLine: Bool { !hasExited && shellIsInFront && readsKeysAsTyped }
+
     /// Force a SIGWINCH to the foreground process group so TUI apps redraw.
     /// Uses tcgetpgrp() to target the entire group (zsh + codex/claude/vim etc.)
     func forceRedraw() {
