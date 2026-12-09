@@ -344,11 +344,20 @@ enum GitWorktree {
     static func absoluteGitPaths(
         _ queries: [String], in directory: String, timeout: TimeInterval = defaultTimeout
     ) -> [String]? {
-        let result = gitRunFull(["rev-parse", "--path-format=absolute"] + queries, cwd: directory, timeout: timeout)
+        absolutePaths(gitRunFull(absolutePathsArguments(queries), cwd: directory, timeout: timeout), count: queries.count)
+    }
+
+    static func absolutePathsArguments(_ queries: [String]) -> [String] {
+        ["rev-parse", "--path-format=absolute"] + queries
+    }
+
+    /// The `count` paths of `absolutePathsArguments`' answer, nil unless
+    /// git gave them all.
+    static func absolutePaths(_ result: GitResult, count: Int) -> [String]? {
         let lines = result.stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard result.status == 0, lines.last == "" else { return nil }
         let paths = Array(lines.dropLast())
-        guard paths.count == queries.count, paths.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
+        guard paths.count == count, paths.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
         return paths
     }
 
@@ -371,6 +380,21 @@ enum GitWorktree {
         timeout: TimeInterval = defaultTimeout,
         environment: [String: String] = [:]
     ) -> GitResult {
+        gitAnswer(args, cwd: cwd, gitPath: gitPath, timeout: timeout, environment: environment) ?? GitResult(
+            status: 1,
+            stdout: "",
+            stderr: "git could not start or timed out after \(String(format: "%g", timeout))s"
+        )
+    }
+
+    /// `gitRunFull`, nil when git couldn't start or ran past `timeout`.
+    static func gitAnswer(
+        _ args: [String],
+        cwd: String,
+        gitPath: String = "/usr/bin/git",
+        timeout: TimeInterval = defaultTimeout,
+        environment: [String: String] = [:]
+    ) -> GitResult? {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
               isDirectory.boolValue
@@ -384,13 +408,7 @@ enum GitWorktree {
             environment: environment,
             timeout: timeout,
             captureStandardError: true
-        ) else {
-            return GitResult(
-                status: 1,
-                stdout: "",
-                stderr: "git could not start or timed out after \(String(format: "%g", timeout))s"
-            )
-        }
+        ) else { return nil }
         return GitResult(
             status: result.terminationStatus,
             stdout: String(data: result.standardOutput, encoding: .utf8) ?? "",

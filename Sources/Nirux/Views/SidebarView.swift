@@ -892,7 +892,7 @@ final class SidebarView: NSView {
              .deferredAgentResume(let workspaceIndex, _, _), .turnAnswer(let workspaceIndex, _, _, _),
              .missionAnswer(let workspaceIndex, _, _, _), .contextOffer(let workspaceIndex, _, _, _),
              .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-             .wakeOffer(let workspaceIndex, _):
+             .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
             clearHover()
             if let key = Self.armedButtonKey(for: area.region) {
                 setHoverTarget(.approvalButton(workspaceIndex: workspaceIndex, key: key))
@@ -989,7 +989,7 @@ final class SidebarView: NSView {
             workspaceActionMenu(workspaceIndex: workspaceIndex, columnIndex: nil)
                 .popUp(positioning: nil, at: point, in: self)
         case .permissionDecision, .agentResume, .agentInterrupt, .missionTypeNow, .deferredAgentResume, .turnAnswer, .missionAnswer,
-             .contextOffer, .budgetChoice, .cloudAction, .wakeOffer, .actionBlock, .inert:
+             .contextOffer, .budgetChoice, .cloudAction, .wakeOffer, .talkChoice, .actionBlock, .inert:
             break // buttons go through trackApprovalClick; the block is inert
         }
     }
@@ -1142,6 +1142,15 @@ final class SidebarView: NSView {
             }
             if workspace?.wake != nil { menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) } }
             if workspace?.hasOwnWake == true { menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) } }
+            if let talk = workspace?.talk {
+                menu.addClosureItem(title: NiruxShellView.withdrawQuestionTitle(to: talk.answerer)) { act(.withdrawQuestion(talk.questionID)) }
+            }
+            if let workspace, resident == .demote {
+                for allowed in workspace.allowedAsks {
+                    let asker = NiruxURLRequest.displaySafe(workspace.title, limit: 40)
+                    menu.addClosureItem(title: NiruxShellView.stopLettingAskTitle(asker, allowed.name)) { act(.stopLettingAsk(allowed.id)) }
+                }
+            }
             if resident == .demote {
                 menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
             }
@@ -1255,7 +1264,7 @@ final class SidebarView: NSView {
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: columnIndex)
             case .workspace(let workspaceIndex), .workspaceMenu(let workspaceIndex),
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
-                 .wakeOffer(let workspaceIndex, _):
+                 .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
             case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .inert, .link, .catchUp, .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:

@@ -328,6 +328,34 @@ struct SidebarWake: Hashable {
     var at: TimeInterval = 0
 }
 
+/// A kept agent's open question to another (`WorkspaceState.asking`), on its row.
+struct SidebarTalk: Hashable {
+    let questionID: String
+    /// The agent asked, by its name now.
+    let answerer: String
+    /// `AgentQuestion.line`.
+    let line: String
+    /// Waits for the user's first Allow between the two.
+    var consent: SidebarTalkConsent?
+}
+
+/// The card of a kept agent's first question to another: what goes, and
+/// what Allow lets go next time, over Not Now and Allow.
+struct SidebarTalkConsent: Hashable {
+    let questionID: String
+    let asker: String
+    let answerer: String
+    let subject: String
+    /// Its fields as the prompt says them; nil: the subject alone.
+    let fields: String?
+}
+
+/// An agent a kept agent asks without the user's say: Stop Letting… takes it back.
+struct SidebarAllowedAsk: Hashable {
+    let id: String
+    let name: String
+}
+
 /// A kept agent's last wake on its row (`AgentLast.line`).
 struct SidebarLast: Hashable {
     let line: String
@@ -428,6 +456,10 @@ struct WorkspaceInfo: Hashable {
     var watch: String?
     /// A kept agent's last wake (`WorkspaceState.last`), as its row says it.
     var last: SidebarLast?
+    /// Its open question to another agent (NiruxShellView+Talk).
+    var talk: SidebarTalk?
+    /// The agents it asks without the user's say.
+    var allowedAsks: [SidebarAllowedAsk] = []
     /// A kept agent's character (`WorkspaceState.character`).
     var character: AgentCharacter?
     /// The Lead of a space that keeps agents: it stands with them, as its star.
@@ -446,7 +478,7 @@ struct WorkspaceInfo: Hashable {
         case .working: return .working
         default: break
         }
-        guard let wake, summary.saysWake else { return .idle }
+        guard let wake, summary.saysWake, talk == nil else { return .idle }
         return wake.state == .next ? .asleep : .waking
     }
 
@@ -606,6 +638,8 @@ enum SidebarHitRegion {
     case cloudAction(workspaceIndex: Int, offer: SidebarCloudOffer)
     /// Continue or Wake Now under a kept agent whose due wake waits for the user (`SidebarWakeOffer`).
     case wakeOffer(workspaceIndex: Int, workspaceID: String)
+    /// Not Now or Allow on a kept agent's first question to another (`SidebarTalkConsent`).
+    case talkChoice(workspaceIndex: Int, questionID: String, allows: Bool)
     /// Type it now on the row of Mission messages waiting for a `claude`
     /// with no prompt yet, since the oldest was sent.
     case missionTypeNow(workspaceIndex: Int, columnIndex: Int, since: TimeInterval)
@@ -658,6 +692,9 @@ enum WorkspaceSidebarAction {
     case wakeNow, cancelWake
     /// What it keeps an eye on (NiruxShellView+KeepAnEye).
     case keepAnEye, stopKeepingAnEye
+    /// Its question to another agent, by its id; the agents it asks
+    /// without the user's say, by theirs (NiruxShellView+Talk).
+    case allowQuestion(String), declineQuestion(String), withdrawQuestion(String), stopLettingAsk(String)
     /// A finished turn's "Done · See changes".
     case seeChanges
     /// Nirux Cloud (NiruxShellView+CloudHandoff).
@@ -729,6 +766,11 @@ enum SidebarHoverTarget: Hashable {
     /// moves; another action (Retry after Resume Here) arms again.
     static func cloudButtonKey(offer: SidebarCloudOffer) -> String {
         "cloud|\(offer.workspaceID)|\(offer.action)"
+    }
+
+    /// Key of Not Now or Allow on a question's card: its question, wherever its row moves.
+    static func talkChoiceButtonKey(questionID: String, allows: Bool) -> String {
+        "talk|\(questionID)|\(allows ? "allow" : "not-now")"
     }
 
     /// Key of a due wake's button (`SidebarWakeOffer`): its task, wherever its row moves.

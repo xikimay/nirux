@@ -320,6 +320,7 @@ final class NiruxShellView: NSView {
     /// The CI failure triage's state (docs/design/ci-failure-triage.md).
     let ciTriageCenter = CITriageCenter()
     let prFollowUpCenter = PRFollowUpCenter()
+    let cloudJournalCenter = CloudJournalCenter()
 
     // Panel references (stored properties must live in main class declaration)
     var nameInputPanel: NameInputPanel?
@@ -455,7 +456,12 @@ final class NiruxShellView: NSView {
         terminalOpacity = settings?.terminalOpacity ?? 1
         super.init(frame: frame)
         // A Board shows its workspace's space, every way a workspace changes space.
-        workspaceStore.onWorkspacesChangedSpace = { [weak self] change in self?.boardsFollowTheirWorkspaces(change) }
+        workspaceStore.onWorkspacesChangedSpace = { [weak self] change in
+            guard let self else { return }
+            boardsFollowTheirWorkspaces(change)
+            // An agent's questions and Allows hold within one space.
+            if settleTalks(now: Date().timeIntervalSince1970) { checkAgentWakes() }
+        }
         workspaceStore.onProfileCreated = { [weak self] space in self?.changeSpaceDefaults(spaceID: space) { $0.team = false } }
         wantsLayer = true
         layer?.backgroundColor = Theme.Color.canvas.cgColor
@@ -704,6 +710,7 @@ final class NiruxShellView: NSView {
         refreshPinnedTaskThread()
         if heartbeatTick % 30 == 1 { retryCloudCleanups() }
         if heartbeatTick % 15 == 2 { refreshCloudStatuses() }
+        syncCloudJournals(snapshot: snapshot)
         // Save state every ~10s (every 5th tick)
         if heartbeatTick % 5 == 0 {
             saveState(snapshot: snapshot)

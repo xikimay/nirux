@@ -204,7 +204,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             typed.pty.sendRaw("half a prompt")
             try refusal("Typed", "text typed into its prompt and not sent")
             // Under a launcher, waiting on a permission: its hooks say so,
-            // no screen read does.
+            // no screen read does. The dialog goes with the task.
             let wrappedAgent = AgentStandIn()
             defer { wrappedAgent.remove() }
             let launcher = "stty -icanon min 1 time 0; exec -a node /bin/sh -c '(exec -a claude /bin/cat > \"\(wrappedAgent.received.path)\"); true'"
@@ -212,8 +212,85 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertEqual(wrapped.pty.foregroundProcess(snapshot: ProcessSnapshot())?.name, "node", "a launcher in front")
             wrapped.hook(.userPromptSubmit)
             wrapped.hook(.permissionRequest)
-            try refusal("Wrapped", "waits for the user")
-            XCTAssertEqual(shell.workspaces.filter { $0.profileID == lead.space && !$0.isClosing }.count, 8, "nothing closed")
+            let dropped = try harness.callLeadTool(LeadTools.closeTask, ["task": "Wrapped"], lead: lead)
+            XCTAssertFalse(dropped.isError, dropped.text)
+            XCTAssertTrue(dropped.text.contains("What it waited on the user for (permission · Bash) was dropped with it."), dropped.text)
+            XCTAssertEqual(shell.workspaces.filter { $0.profileID == lead.space && !$0.isClosing }.count, 7, "Wrapped alone closed")
+        }
+    }
+
+    /// A question its agent's turn ended on goes with the task, and the
+    /// answer names it; text the user typed at it, or a turn still
+    /// running, keeps it open.
+    func testCloseTaskDropsTheQuestionItsAgentAsked() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            shell.sideEffects.appIsActive = { false }
+            for title in ["Asks", "Answering", "Busy", "Paused"] {
+                shell.addWorkspace(title: title, cwd: harness.worktree, profileID: lead.space)
+            }
+            let named = { (title: String) in try XCTUnwrap(shell.workspaces.first { $0.title == title }) }
+            let close = { (task: String) in try harness.callLeadTool(LeadTools.closeTask, ["task": task], lead: lead) }
+            /// A stand-in whose turn ended on `question`, its verdict in.
+            @MainActor func asking(_ title: String, _ question: String, agent: AgentStandIn) throws -> PtySession {
+                let pty = try startAgent(agent.command(), in: try named(title), harness: harness).pty
+                let agentUUID = try XCTUnwrap(try named(title).columns.last?.agentUUID)
+                var turnEnd: TurnEndRequest?
+                for name in [AgentHookEvent.Name.userPromptSubmit, .stop] {
+                    turnEnd = pty.applyAgentHook(AgentHookEvent(
+                        kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID,
+                        finalMessage: name == .stop ? question : nil, timestamp: Date().timeIntervalSince1970
+                    ), isUserFocused: false).turnEnd
+                }
+                _ = pty.applyTurnEndVerdict(
+                    .asks(TurnEndQuestion(text: question, isYesNo: true)), for: try XCTUnwrap(turnEnd), isUserFocused: false
+                )
+                return pty
+            }
+
+            let busyAgent = AgentStandIn()
+            defer { busyAgent.remove() }
+            let busy = try startAgent(busyAgent.command(), in: try named("Busy"), harness: harness)
+            busy.hook(.userPromptSubmit)
+            let working = try close("Busy")
+            XCTAssertTrue(working.isError, working.text)
+            XCTAssertTrue(working.text.contains("agent is working"), working.text)
+
+            let answeringAgent = AgentStandIn()
+            defer { answeringAgent.remove() }
+            let answering = try asking("Answering", "Shall I push it?", agent: answeringAgent)
+            answering.sendRaw("yes, but")
+            harness.waitUntil("the user's draft") { answering.hasPromptDraft }
+            let typed = try close("Answering")
+            XCTAssertTrue(typed.isError, typed.text)
+            XCTAssertTrue(typed.text.contains("text typed into its prompt and not sent"), typed.text)
+
+            let asksAgent = AgentStandIn()
+            defer { asksAgent.remove() }
+            let asks = try named("Asks")
+            let pty = try asking("Asks", "Shall I merge it?", agent: asksAgent)
+            XCTAssertEqual(pty.agentHold, .waitsOnUser(.askedInReply("Shall I merge it?")))
+            let closed = try close("Asks")
+            XCTAssertFalse(closed.isError, closed.text)
+            XCTAssertTrue(closed.text.hasPrefix("Closed “Asks”"), closed.text)
+            XCTAssertTrue(closed.text.hasSuffix(" Its question to the user, “Shall I merge it?”, was dropped with it."), closed.text)
+            harness.waitUntil("Asks closed") { asks.isClosing || !shell.workspaces.contains { $0 === asks } }
+            XCTAssertFalse(try named("Answering").isClosing)
+            XCTAssertFalse(try named("Busy").isClosing)
+
+            // Not resumed since a relaunch, its question saved with it.
+            let paused = try named("Paused")
+            shell.workspaceStore.selectWorkspace(id: lead.workspace.id)
+            paused.addColumn(
+                deferredAgent: DeferredAgentLaunch(
+                    launch: .claude(resume: .session("s2"), mode: .default), title: nil, lastStatus: .needsAttention, asked: "Shall I rebase it?"
+                ),
+                agentUUID: UUID().uuidString, cwd: harness.worktree
+            )
+            let restored = try close("Paused")
+            XCTAssertFalse(restored.isError, restored.text)
+            XCTAssertTrue(restored.text.hasSuffix(" Its question to the user, “Shall I rebase it?”, was dropped with it."), restored.text)
         }
     }
 
@@ -391,10 +468,11 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let working = try close()
             XCTAssertTrue(working.isError, working.text)
             XCTAssertTrue(working.text.contains("agent is working"), working.text)
+            // Its dialog would go with it; the user's draft keeps it.
             report(.blocked, "permission")
             let waiting = try close()
             XCTAssertTrue(waiting.isError, waiting.text)
-            XCTAssertTrue(waiting.text.contains("waits for the user"), waiting.text)
+            XCTAssertTrue(waiting.text.contains("text typed into its prompt"), waiting.text)
 
             report(.done, nil)
             XCTAssertTrue(pty.hasPromptDraft)
