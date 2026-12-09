@@ -14,6 +14,8 @@ An agent's menu has **Rename…** and **Close Agent…**. Closing one always ask
 
 A task in a repository keeps its worktree, its branch and its pull request, and nothing about that pull request changes: it is reviewed, the Lead follows it up, it rides the merge queue and merges as a task's does, and where the repository has no GitHub, **Keep in Project…** merges its branch. Once it has merged, nothing closes the agent or cleans up its worktree: the Lead's `close_task` refuses it in words, **Clean Up Merged Worktrees…** leaves its folder out, and its menu offers neither **Clean Up Worktree…** nor **Discard Task…**. It goes on in its folder. A workspace open in the same worktree isn't cleaned up either: the clean-up says an agent you keep works there. To clean up its worktree, **Demote to Task** first.
 
+<img src="images/kept-agents-promote-code-card.png" width="300" alt="The card for a code task: Keep “Parser” as an agent?, its purpose in quotes, and that its branch’s pull request is reviewed, queued and merged as a task’s, and once merged nothing closes it or cleans up its folder">
+
 <img src="images/kept-agents-undo.png" width="640" alt="Two banners with Undo: “Moving” is a task again · its wake on Dec 12 at 09:00 is dropped, and “Moving” won’t wake on Dec 12 at 09:00">
 
 ## Its character and its line

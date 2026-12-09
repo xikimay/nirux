@@ -19,10 +19,11 @@ extension NiruxShellView {
         case demote
     }
 
-    static let subtaskResidentRefusal = "A sub-task can’t become an agent: its task waits for it. Promote its task instead."
-    static let subtaskOfAgentRefusal = "A sub-task can’t become an agent: its task, kept as an agent, waits for it."
-    static let archivedResidentRefusal = "An archived task can’t become an agent: unarchive it first."
-    static let waitingResidentRefusal = "A task that hasn’t started can’t become an agent: it starts once what it waits for merges."
+    /// Why it is dimmed, short enough to show whole in ⌘P.
+    static let subtaskResidentRefusal = "Its task waits for it: promote that task instead."
+    static let subtaskOfAgentRefusal = "Its task, kept as an agent, waits for it."
+    static let archivedResidentRefusal = "Archived: unarchive it first."
+    static let waitingResidentRefusal = "Not started: it starts once what it waits for merges."
 
     /// Nil: nothing to offer (the Lead, a closing one). A sub-task is
     /// refused while its task is open, kept or archived as it may be; its
