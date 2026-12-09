@@ -3,8 +3,11 @@ import Foundation
 /// Shell programs, as a process or a terminal title names them.
 enum Shell {
     static let names: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "tcsh", "csh", "nu", "xonsh", "elvish"]
-    /// The shells that take the `-i -l -c` Nirux starts commands with.
+    /// The shells a terminal opens with, as `$SHELL` names them.
     static let launchable: Set<String> = ["zsh", "bash", "sh", "dash", "ksh", "tcsh", "fish"]
+    /// Those that take `-l` only as their sole flag, never `-i -l -c`:
+    /// zsh runs the commands Nirux starts in their terminals.
+    static let loginFlagOnly: Set<String> = ["tcsh", "csh"]
 
     /// `name` is a shell's, a login shell's ("-zsh") included.
     static func isShell(_ name: String) -> Bool {

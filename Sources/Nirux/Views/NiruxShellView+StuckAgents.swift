@@ -46,6 +46,7 @@ extension NiruxShellView {
         ) {
             column.notifyAgentAttention(reason: reason)
         }
+        if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
         let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)
@@ -108,7 +109,7 @@ extension NiruxShellView {
         now: TimeInterval
     ) -> SidebarStuckState? {
         guard let pty = column.pty else { return nil }
-        if let launch = column.shellLaunch, launch.didNotStart { return .didNotStart(agent: launch.agent) }
+        if let stuck = column.shellLaunch?.stuckState { return stuck }
         switch pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess) {
         case .waiting(let reason, let since)?:
             return .waiting(reason, duration: (now - since).shortDuration)
@@ -155,16 +156,28 @@ extension NiruxShellView {
         guard let (column, pty) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
               let launch = column.shellLaunch, launch.didNotStart else { return }
         guard pty.hasExited || Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
-        sideEffects.launchAgent(column, launch.command, launch.agent)
+        sideEffects.launchAgent(column, launch.command, launch.agent, launch.setupAgain)
+    }
+
+    /// Show clicked under a launch still in its shell's startup files: its
+    /// terminal comes to the front, where the startup waits.
+    func showLaunchTerminal(workspaceIndex: Int, columnIndex: Int) {
+        guard let workspace = workspaces[safe: workspaceIndex], workspace.columns.indices.contains(columnIndex) else { return }
+        openWorkspace(id: workspace.id)
+        focusColumnByIndex(columnIndex)
     }
 
     static let somethingElseRuns = "Something else runs in that terminal now"
 
-    /// The terminal's shell at its own prompt, with no program or job of its
-    /// own: starting it again ends nothing the user started.
+    /// The terminal's shell at its own prompt, with no program or job on
+    /// its terminal: starting it again ends nothing the user started. A
+    /// prompt's helper on a terminal of its own (zsh-async's zpty worker)
+    /// doesn't count; an empty process-table read never says alone.
     static func shellIsAlone(_ pty: PtySession, snapshot: ProcessSnapshot) -> Bool {
-        guard let shellPID = pty.shellPID else { return false }
-        return snapshot.tree(of: shellPID).allSatisfy { $0.process.pid == shellPID }
+        guard let shellPID = pty.shellPID, let terminal = snapshot.terminalDevice(of: shellPID) else { return false }
+        return snapshot.tree(of: shellPID).allSatisfy {
+            $0.process.pid == shellPID || snapshot.terminalDevice(of: $0.process.pid) != terminal
+        }
     }
 
     static let hooksStillComing = "Its agent's hooks are still coming in: click again in a moment."
@@ -334,6 +347,6 @@ extension NiruxShellView {
             in: workspace, column: column
         )
         column.dismissAgentExit()
-        sideEffects.launchAgent(column, command, .claude)
+        sideEffects.launchAgent(column, command, .claude, nil)
     }
 }

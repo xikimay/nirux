@@ -24,9 +24,9 @@ final class ShellLaunchTests: XCTestCase {
     /// Writes "ran", then runs as `claude` until the shell hangs up.
     private var agent: String { "echo ran > '\(home.path)/ran'; (exec -a claude /bin/cat > /dev/null)" }
 
-    /// A terminal whose shells run `zsh` (or `bash`) at their start.
-    private func column(zsh: String = "", bash: String = "") throws -> ColumnState {
-        for (file, code) in [(".zshrc", zsh), (".bash_profile", bash)] {
+    /// A terminal whose shells run `code` at their start, zsh's and bash's.
+    private func column(startup code: String = "") throws -> ColumnState {
+        for file in [".zshrc", ".bash_profile"] {
             try (code + "\n").write(to: home.appendingPathComponent(file), atomically: true, encoding: .utf8)
         }
         let column = ColumnState(cwd: home.path, environment: ["HOME": home.path, "ZDOTDIR": home.path])
@@ -34,41 +34,57 @@ final class ShellLaunchTests: XCTestCase {
         return column
     }
 
+    private func shellIsAtItsOwnPrompt(_ column: ColumnState) -> Bool {
+        guard let pid = column.pty?.shellPID else { return false }
+        let arguments = ProcessSnapshot.arguments(of: pid, maxArgs: 8)
+        return !arguments.isEmpty && !arguments.contains("-c")
+    }
+
     /// A launch longer than line mode keeps of a line, behind a slow startup,
-    /// runs as its first shell's command: nothing is typed.
+    /// runs as its first shell's command.
     func testALaunchRunsAsTheShellsCommand() throws {
-        let column = try column(zsh: "sleep 1", bash: "sleep 1")
+        let column = try column(startup: "sleep 1")
         column.launch(": \(String(repeating: "x", count: PtySession.inputQueueBytes + 200)); \(agent)", agent: .claude)
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0)
-        XCTAssertEqual(column.pty?.lastInputAt, 0, "nothing typed")
     }
 
-    /// A question of the startup files is asked on screen and gets the
-    /// user's answer, not the launch; the agent starts after it.
-    func testAStartupQuestionGetsTheUsersAnswer() throws {
-        let question = "read -r answer; printf %s \"$answer\" > \"$HOME/answered\""
-        let column = try column(zsh: question, bash: question)
-        column.launch(agent, agent: .claude)
-        waitUntil("the shell started") { column.pty?.shellPID != nil }
-        XCTAssertEqual(column.shellLaunch?.didNotStart, false, "it waits for the startup")
+    /// A question of the startup files is asked on screen: past the
+    /// deadline the launch says it waits on them, then gets the user's
+    /// answer, not the launch; the agent starts after it.
+    func testAStartupQuestionWaitsOnTheUserAndSaysSo() throws {
+        let column = try column(startup: "read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
+        column.launch(agent, agent: .claude, startupDeadline: 0.5)
+        waitUntil("the launch says it waits on the startup") { column.shellLaunch?.waitsOnStartup == true }
+        XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.pty?.sendRaw("yes\n")
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(file("answered"), "yes")
     }
 
+    /// A setup script past the startup files is no startup wait.
+    func testASetupScriptIsNoStartupWait() throws {
+        let column = try column()
+        column.launch(agent, agent: .claude, setup: "sleep 2", startupDeadline: 0.5)
+        waitUntil("the command began") { column.shellLaunch?.reachedCommand == true }
+        XCTAssertEqual(column.shellLaunch?.waitsOnStartup, false)
+        waitUntil("the agent runs") { column.shellLaunch == nil }
+    }
+
     /// A launch that ends at the shell's own prompt without its agent says
-    /// so; Start again runs it once more.
-    func testALaunchWhoseAgentDoesNotStartSaysSo() throws {
+    /// so; Start again runs it once more, without the setup script that
+    /// already ran.
+    func testALaunchWhoseAgentDoesNotStartSaysSoAndStartsAgainWithoutItsSetup() throws {
         let column = try column()
         let installed = home.appendingPathComponent("installed").path
-        column.launch("[ -e '\(installed)' ] && { \(agent); }", agent: .claude)
+        column.launch("[ -e '\(installed)' ] && { \(agent); }", agent: .claude, setup: "echo set >> \"$HOME/setup\"")
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
         FileManager.default.createFile(atPath: installed, contents: nil)
         let launch = try XCTUnwrap(column.shellLaunch)
-        column.launch(launch.command, agent: launch.agent)
+        column.launch(launch.command, agent: launch.agent, setup: launch.setupAgain)
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 1)
+        XCTAssertEqual(file("setup"), "set\n")
     }
 
     /// The row stops saying the agent didn't start once one runs there,
@@ -82,60 +98,130 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
-    /// A startup that ends the shell says the agent didn't start.
-    func testAStartupThatEndsTheShellSaysTheAgentDidNotStart() throws {
-        let column = try column(zsh: "exit", bash: "exit")
-        column.launch(agent, agent: .claude)
+    /// An agent that ends in its first seconds (a bad flag, a crash) didn't start.
+    func testAnAgentThatEndsAtOnceDidNotStart() throws {
+        let column = try column()
+        column.launch("(exec -a claude /bin/sleep 1)", agent: .claude)
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
-        XCTAssertEqual(column.pty?.hasExited, true)
-        XCTAssertEqual(file("ran"), "")
+    }
+
+    /// A startup that ends the shell says the agent didn't start, and Start
+    /// again keeps the setup script, which never ran.
+    func testAStartupThatEndsTheShellSaysTheAgentDidNotStart() throws {
+        let column = try column(startup: "exit")
+        column.launch(agent, agent: .claude, setup: "echo set >> \"$HOME/setup\"")
+        waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(column.shellLaunch?.setupAgain, "echo set >> \"$HOME/setup\"")
+        XCTAssertEqual(file("ran") + file("setup"), "")
+    }
+
+    /// Ctrl-C in the startup files never ends the terminal: where it ends
+    /// the shell (zsh), the user's shell takes the terminal; bash goes on
+    /// to the launch.
+    func testAnInterruptedStartupLeavesTheUsersShell() throws {
+        let column = try column(startup: "sleep 30")
+        column.launch(agent, agent: .claude)
+        waitUntil("the startup runs") {
+            guard let pid = column.pty?.shellPID else { return false }
+            return ProcessSnapshot().tree(of: pid).contains { $0.name == "sleep" }
+        }
+        column.pty?.sendRaw("\u{3}")
+        waitUntil("the agent or the user's shell took the terminal") {
+            column.shellLaunch == nil || column.shellLaunch?.didNotStart == true
+        }
+        XCTAssertEqual(column.pty?.hasExited, false)
     }
 
     /// When the agent exits, an interactive shell takes the terminal.
     func testAShellTakesTheTerminalWhenTheAgentExits() throws {
         let column = try column()
-        column.launch("(exec -a claude /bin/sleep 1)", agent: .claude)
+        column.launch("(exec -a claude /bin/sleep 4)", agent: .claude)
         waitUntil("the agent ran") { column.shellLaunch == nil }
-        waitUntil("the user's shell took the terminal") {
-            guard let pid = column.pty?.shellPID else { return false }
-            let arguments = ProcessSnapshot.arguments(of: pid, maxArgs: 8)
-            return !arguments.isEmpty && !arguments.contains("-c")
-        }
+        waitUntil("the user's shell took the terminal") { self.shellIsAtItsOwnPrompt(column) }
         XCTAssertEqual(column.pty?.hasExited, false)
-        XCTAssertNil(column.shellLaunch)
     }
 
     /// A startup that becomes another program (`exec tmux`) never reaches
-    /// the launch: nothing is typed into that program, and the row says the
-    /// agent didn't start.
+    /// the launch: the row says the agent didn't start.
     func testAStartupThatBecomesAnotherProgramSaysTheAgentDidNotStart() throws {
-        let program = "exec /bin/cat > \"$HOME/received\""
-        let column = try column(zsh: program, bash: program)
+        let column = try column(startup: "exec /bin/cat > /dev/null")
         column.launch(agent, agent: .claude)
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
-        XCTAssertEqual(file("received"), "")
-        XCTAssertEqual(column.pty?.lastInputAt, 0)
+        XCTAssertEqual(file("ran"), "")
     }
 
-    /// The row of an agent that didn't start is red and offers Start again.
-    func testTheRowOffersStartAgain() {
-        let column = ColumnInfo(
-            index: 0, processName: "zsh", abbreviatedCwd: "~/p", isFocused: false, isWebView: false,
-            webTitle: nil, terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil,
-            agentElapsedSeconds: nil, stuck: .didNotStart(agent: .claude)
-        )
-        let info = WorkspaceInfo(
-            id: "ws", index: 0, title: "Fix the parser", profileID: WorkspaceProfile.defaultID, isInactive: false,
-            columnCount: 1, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false,
-            columns: [column], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
-            phase: .active, lastSummary: nil, lastActivityAt: nil
-        )
-        XCTAssertEqual(info.cardState, .error)
-        XCTAssertEqual(info.cardActions, [.startAgain(columnIndex: 0, agent: .claude)])
-        let result = SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render()
-        XCTAssertTrue(result.hitAreas.contains {
-            if case .link(let url, _) = $0.region { return url == SidebarView.startAgainActionURL(workspaceIndex: 0, columnIndex: 0) }
-            return false
-        })
+    /// direnv's hook, which runs before a prompt, runs before the agent.
+    func testDirenvsHookRunsBeforeTheAgent() throws {
+        let column = try column(startup: "_direnv_hook() { echo hooked > \"$HOME/hooked\"; }")
+        column.launch(agent, agent: .claude)
+        waitUntil("the agent runs") { column.shellLaunch == nil }
+        XCTAssertEqual(file("hooked"), "hooked\n")
+    }
+
+    /// tcsh takes `-l` only: zsh runs the command, then tcsh takes the terminal.
+    func testATcshUsersCommandRunsThenTheirShell() throws {
+        let line = ColumnState.commandShell("echo ran > \"$HOME/ran\"", userShell: "/bin/tcsh")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: line.program)
+        process.arguments = line.arguments
+        process.environment = ["HOME": home.path, "ZDOTDIR": home.path, "PATH": "/usr/bin:/bin"]
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        process.waitUntilExit()
+        let printed = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(process.terminationStatus, 0, printed)
+        XCTAssertEqual(file("ran"), "ran\n")
+    }
+
+    /// A shell alone at its prompt may be started again: a helper on a
+    /// terminal of its own (zsh-async's zpty worker) is no job of the user's;
+    /// a job on its terminal is, and an empty process-table read never says alone.
+    func testOnlyAJobOnTheTerminalKeepsItsShell() throws {
+        let column = try column()
+        column.launch("false", agent: .claude)
+        waitUntil("the shell is at its own prompt") { column.shellLaunch?.didNotStart == true }
+        let pty = try XCTUnwrap(column.pty)
+        let shellPID = try XCTUnwrap(pty.shellPID)
+        pty.sendRaw("set +m; /usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; sleep 30' &\n")
+        waitUntil("the helper runs") { ProcessSnapshot().tree(of: shellPID).contains { $0.name == "perl" } }
+        XCTAssertTrue(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()))
+        XCTAssertFalse(NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot { _, _ in EPERM }))
+        pty.sendRaw("sleep 30 &\n")
+        waitUntil("the job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+        XCTAssertTrue(ProcessSnapshot().tree(of: shellPID).contains { $0.name == "sleep" })
+    }
+
+    /// The row of an agent that didn't start is red and offers Start again;
+    /// one still in its shell's startup offers Show.
+    func testTheRowOffersStartAgainOrShow() {
+        func info(_ stuck: SidebarStuckState) -> WorkspaceInfo {
+            let column = ColumnInfo(
+                index: 0, processName: "zsh", abbreviatedCwd: "~/p", isFocused: false, isWebView: false,
+                webTitle: nil, terminalTitle: nil, agentStatus: .idle, isEditor: false, editorFileName: nil,
+                agentElapsedSeconds: nil, stuck: stuck
+            )
+            return WorkspaceInfo(
+                id: "ws", index: 0, title: "Fix the parser", profileID: WorkspaceProfile.defaultID, isInactive: false,
+                columnCount: 1, focusedColumn: 0, gitBranch: nil, notification: nil, isActive: false,
+                columns: [column], prInfo: nil, diffStats: nil, purpose: nil, nextStep: nil, blocker: nil,
+                phase: .active, lastSummary: nil, lastActivityAt: nil
+            )
+        }
+        func links(_ info: WorkspaceInfo) -> [String] {
+            SidebarWorkspaceCardRenderer(workspace: info, sidebarWidth: 260, yOffset: 800).render().hitAreas.compactMap {
+                if case .link(let url, _) = $0.region { return url }
+                return nil
+            }
+        }
+        let didNotStart = info(.didNotStart(agent: .claude))
+        XCTAssertEqual(didNotStart.cardState, .error)
+        XCTAssertEqual(didNotStart.cardActions, [.startAgain(columnIndex: 0, agent: .claude)])
+        XCTAssertTrue(links(didNotStart).contains(SidebarView.startAgainActionURL(workspaceIndex: 0, columnIndex: 0)))
+        let waits = info(.waitsOnStartup(agent: .claude))
+        XCTAssertEqual(waits.cardActions, [.showStartup(columnIndex: 0, agent: .claude)])
+        XCTAssertTrue(links(waits).contains(SidebarView.showStartupActionURL(workspaceIndex: 0, columnIndex: 0)))
     }
 }

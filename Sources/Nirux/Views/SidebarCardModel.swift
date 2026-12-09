@@ -113,6 +113,7 @@ extension AgentAttentionReason {
         case .askedInReply: return "asks"
         case .apiError: return "stopped"
         case .exitedMidTurn: return "exited"
+        case .didNotStart: return "didn't start"
         case .silent: return "silent"
         case .stillWaiting(let dialog, _): return dialog.chipLabel
         }
@@ -128,6 +129,7 @@ extension SidebarStuckState {
         case .stoppedOnError: return "stopped on an API error"
         case .exitedMidTurn: return "exited mid-turn"
         case .didNotStart: return "didn't start"
+        case .waitsOnStartup: return "waits on your shell's startup"
         case .silent(let duration, _, _): return "silent for \(duration)"
         }
     }
@@ -140,6 +142,7 @@ extension SidebarStuckState {
             return AgentAttentionReason.apiError(kind: kind, detail: detail).cleanDetailLine
         case .exitedMidTurn: return nil
         case .didNotStart: return "its terminal says why"
+        case .waitsOnStartup: return "answer it in its terminal"
         case .silent: return AgentAttentionReason.silentAdvice
         }
     }
@@ -152,6 +155,7 @@ extension SidebarStuckState {
         case .stoppedOnError: return "stopped"
         case .exitedMidTurn: return "exited"
         case .didNotStart: return "didn't start"
+        case .waitsOnStartup: return "starting"
         case .silent(let duration, _, _): return "silent \(duration)"
         }
     }
@@ -250,8 +254,10 @@ extension WorkspaceInfo {
             if case let .silent(_, since, true)? = column.stuck {
                 actions.append(.interrupt(columnIndex: column.index, since: since))
             }
-            if case let .didNotStart(agent)? = column.stuck {
-                actions.append(.startAgain(columnIndex: column.index, agent: agent))
+            switch column.stuck {
+            case .didNotStart(let agent)?: actions.append(.startAgain(columnIndex: column.index, agent: agent))
+            case .waitsOnStartup(let agent)?: actions.append(.showStartup(columnIndex: column.index, agent: agent))
+            default: break
             }
             // A Mission question and what it recommends come before a
             // turn's question block, which may ask it again.
@@ -324,6 +330,8 @@ enum SidebarCardAction: Hashable {
     case interrupt(columnIndex: Int, since: TimeInterval)
     /// Run once more the launch of an agent that didn't start.
     case startAgain(columnIndex: Int, agent: CodingAgent)
+    /// Bring forward the terminal of a launch still in its shell's startup files.
+    case showStartup(columnIndex: Int, agent: CodingAgent)
     /// "Clean up" a merged pull request's worktree, when the status line
     /// says something else.
     case cleanup(MergedCleanupOffer, pullRequest: Int)
@@ -384,7 +392,7 @@ enum SidebarCardAction: Hashable {
              .moveToFeature, .wake:
             return true
         case .missionQuestion(_, let question): return question.handOff == nil
-        case .approval, .resume, .interrupt, .startAgain, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation:
+        case .approval, .resume, .interrupt, .startAgain, .showStartup, .cleanup, .turnQuestion, .dialog, .waitingMessages, .missionRecommendation:
             return false
         }
     }

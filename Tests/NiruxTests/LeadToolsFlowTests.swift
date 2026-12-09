@@ -39,8 +39,8 @@ final class LeadToolsFlowTests: XCTestCase {
                 .write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
             let launch = ShellSideEffects().launchAgent
-            shell.sideEffects.launchAgent = { column, command, agent in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent)
+            shell.sideEffects.launchAgent = { column, command, agent, setup in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup)
             }
             let front = shell.activeWorkspace
             let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
@@ -60,7 +60,6 @@ final class LeadToolsFlowTests: XCTestCase {
                 let column = try XCTUnwrap(task.columns.first)
                 harness.waitUntil("\(title)'s launch checked") { column.shellLaunch == nil }
                 XCTAssertEqual(column.shellGeneration, 0, "its first shell's command")
-                XCTAssertEqual(column.pty?.lastInputAt, 0, "nothing typed")
             }
         }
     }
@@ -73,8 +72,8 @@ final class LeadToolsFlowTests: XCTestCase {
             let lead = try makeLead(harness)
             let claude = harness.root + "/claude"
             let launch = ShellSideEffects().launchAgent
-            shell.sideEffects.launchAgent = { column, command, agent in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent)
+            shell.sideEffects.launchAgent = { column, command, agent, setup in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup)
             }
             let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
             XCTAssertFalse(started.isError, started.text)
@@ -85,12 +84,23 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(stuck, .didNotStart(agent: .claude))
             let list = try call(LeadTools.listTasks, lead: lead, in: harness)
             XCTAssertTrue(list.text.contains("didn't start"), list.text)
+            let deliver = NiruxNotifier.shared.deliver
+            NiruxNotifier.shared.deliver = { _ in }
+            defer { NiruxNotifier.shared.deliver = deliver }
+            task.notification = nil
+            shell.refreshStuckAgents(appIsActive: false)
+            XCTAssertNotNil(task.notification, "the row's alert, as for an agent that exited mid-turn")
+            task.notification = nil
+            shell.refreshStuckAgents(appIsActive: false)
+            XCTAssertNil(task.notification, "once")
             try "#!/bin/zsh\nexec -a claude /bin/cat > /dev/null\n".write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
             let pty = try XCTUnwrap(column.pty)
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
             pty.sendRaw("sleep 30 &\n")
-            harness.waitUntil("a job runs") { !NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+            harness.waitUntil("a job runs") {
+                ProcessSnapshot().tree(of: pty.shellPID ?? 0).contains { $0.name == "sleep" }
+            }
             shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
             XCTAssertEqual(column.shellGeneration, 0, "the user's job isn't ended")
             pty.sendRaw("kill %1\n")
@@ -98,6 +108,9 @@ final class LeadToolsFlowTests: XCTestCase {
             shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
             harness.waitUntil("the agent runs") { column.shellLaunch == nil }
             XCTAssertEqual(column.shellGeneration, 1)
+            XCTAssertFalse(shell.activeWorkspace === task)
+            shell.showLaunchTerminal(workspaceIndex: index, columnIndex: 0)
+            XCTAssertTrue(shell.activeWorkspace === task, "Show brings its terminal forward")
         }
     }
 

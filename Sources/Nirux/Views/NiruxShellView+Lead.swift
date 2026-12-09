@@ -215,7 +215,7 @@ extension NiruxShellView {
             column.handedClaudeSessionID = agent == .claude ? sessionID : nil
             relayout(animated: false)
             column.recordLeadSafety(file: file)
-            sideEffects.launchAgent(column, command, agent)
+            sideEffects.launchAgent(column, command, agent, nil)
             return launched(true)
         }
         if !column.isAwaitingResume, let pty = column.pty, pty.shellPID == nil, !pty.hasExited {

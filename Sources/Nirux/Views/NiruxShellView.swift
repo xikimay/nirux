@@ -609,6 +609,9 @@ final class NiruxShellView: NSView {
         sidebar.onStartAgain = { [weak self] wsIndex, colIndex in
             self?.startLaunchAgain(workspaceIndex: wsIndex, columnIndex: colIndex)
         }
+        sidebar.onShowStartup = { [weak self] wsIndex, colIndex in
+            self?.showLaunchTerminal(workspaceIndex: wsIndex, columnIndex: colIndex)
+        }
         sidebar.onBudgetChoice = { [weak self] workspaceID, choice in
             self?.takeBudgetChoice(choice, workspaceID: workspaceID)
         }

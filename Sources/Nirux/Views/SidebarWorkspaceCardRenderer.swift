@@ -1050,16 +1050,15 @@ final class SidebarWorkspaceCardRenderer {
             label.toolTip = "Next: \(text)"
             append(label)
         case let .startAgain(columnIndex, agent):
-            let title = "\(agent.rawValue) didn't start"
-            let label = NSTextField.sidebarLine(Self.actionText(title, link: "Start again"))
-            label.toolTip = SidebarStuckState.didNotStart(agent: agent).tooltip
-            label.setAccessibilityLabel(title + ", start again")
-            label.frame = NSRect(x: layout.indentX, y: top - Metrics.actionLineHeight,
-                                 width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight)
-            append(label)
-            hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(
-                url: SidebarView.startAgainActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), label: label
-            )))
+            launchLine(
+                "\(agent.rawValue) didn't start", link: "Start again", tooltip: SidebarStuckState.didNotStart(agent: agent).tooltip,
+                url: SidebarView.startAgainActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), top: top
+            )
+        case let .showStartup(columnIndex, agent):
+            launchLine(
+                "\(agent.rawValue) waits on your shell's startup", link: "Show", tooltip: SidebarStuckState.waitsOnStartup(agent: agent).tooltip,
+                url: SidebarView.showStartupActionURL(workspaceIndex: workspace.index, columnIndex: columnIndex), top: top
+            )
         case .leadRecovery(let issue):
             let label = NSTextField.sidebarLine(Self.actionText(issue.title, link: issue.action))
             label.toolTip = issue.title + " · " + issue.action
@@ -1165,6 +1164,18 @@ final class SidebarWorkspaceCardRenderer {
             hint.frame = NSRect(x: x, y: y - 1, width: max(0, width), height: Metrics.actionLineHeight + 2)
             return hint
         })
+    }
+
+    /// "<title> · <link>" on one line of the action block, the whole line
+    /// clicking `url`.
+    private func launchLine(_ title: String, link: String, tooltip: String, url: String, top: CGFloat) {
+        let label = NSTextField.sidebarLine(Self.actionText(title, link: link))
+        label.toolTip = tooltip
+        label.setAccessibilityLabel(title + ", " + link.lowercased())
+        label.frame = NSRect(x: layout.indentX, y: top - Metrics.actionLineHeight,
+                             width: layout.contentMaxX - layout.indentX, height: Metrics.actionLineHeight)
+        append(label)
+        hitAreas.append(SidebarHitArea(frame: label.frame, region: .link(url: url, label: label)))
     }
 
     /// A line of the action block that wraps, under the title: as tall as

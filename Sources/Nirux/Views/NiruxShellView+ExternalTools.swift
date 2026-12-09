@@ -312,7 +312,7 @@ extension NiruxShellView {
         updateSidebar()
         if let col = workspace.columns[safe: workspace.focusedIndex] {
             let command = agentCommand(launch, in: workspace, column: col, launchDirectory: directory)
-            sideEffects.launchAgent(col, command, agent)
+            sideEffects.launchAgent(col, command, agent, nil)
         }
         focusActiveTerminal(in: window)
     }

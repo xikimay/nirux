@@ -12,6 +12,9 @@ enum SidebarStuckState: Hashable {
     /// Its launch ran as its shell's command, and the shell went on to its
     /// own prompt without the agent (`ShellLaunch.didNotStart`).
     case didNotStart(agent: CodingAgent)
+    /// Its launch is still in its shell's startup files past
+    /// `ShellLaunch.startupDeadline`: a question there, a passphrase.
+    case waitsOnStartup(agent: CodingAgent)
     /// A turn waits on the model with no sign of life, for how long, since
     /// when (`AgentSilence.since`: what Interrupt aims at), and whether
     /// Interrupt may press Esc there.
@@ -56,7 +59,7 @@ enum SidebarStuckState: Hashable {
     /// took its place in front.
     var agentName: String? {
         switch self {
-        case .exitedMidTurn(let agent), .didNotStart(let agent): return agent.rawValue
+        case .exitedMidTurn(let agent), .didNotStart(let agent), .waitsOnStartup(let agent): return agent.rawValue
         default: return nil
         }
     }
@@ -73,6 +76,8 @@ enum SidebarStuckState: Hashable {
             return "\(agent.rawValue) exited in the middle of a turn, without ending its session"
         case .didNotStart(let agent):
             return "\(agent.rawValue) didn't start: its terminal says why. Start again runs its launch once more"
+        case .waitsOnStartup(let agent):
+            return "\(agent.rawValue) starts once your shell's startup files are done: they wait in its terminal"
         case .silent(let duration, _, _):
             return "Claude has been silent for \(duration). \(AgentAttentionReason.silentAdvice)"
         }
