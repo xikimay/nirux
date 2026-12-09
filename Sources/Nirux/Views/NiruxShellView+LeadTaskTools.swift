@@ -104,6 +104,11 @@ extension NiruxShellView {
             worktreeCleanupsInFlight.remove(key)
             return answer("The task was closed or moved to another space meanwhile: nothing was cleaned up.", true)
         }
+        // Kept by the user while GitHub answered.
+        guard !task.isResident else {
+            worktreeCleanupsInFlight.remove(key)
+            return answer(Self.residentCloseRefusal(MissionPromptText.quoted(task.title)), true)
+        }
         // Its agent may have taken a prompt while GitHub answered.
         let snapshot = ProcessSnapshot()
         let branch: BranchMerge = switch inspection {

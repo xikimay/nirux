@@ -31,7 +31,8 @@ enum ResidentTools {
                 conversation if you rested over an hour with a heavy context, so write your notes first. One wake at a \
                 time: a new one replaces it. From 15 minutes to a year away. For "every morning", note tomorrow morning \
                 at each wake. It waits while the user types, a dialog is open or your last message asks them something, \
-                past the space's week budget, and past \(AgentWake.dailyCap) wakes of your own in a day.
+                while your pull request rides a merge train, past the space's week budget, and past \(AgentWake.dailyCap) \
+                wakes of your own in a day.
                 """,
             properties: [
                 "at": ["type": "string", "description": "Local date and time, 2026-12-12T09:00, or with an offset (2026-12-12T08:00:00Z)."],

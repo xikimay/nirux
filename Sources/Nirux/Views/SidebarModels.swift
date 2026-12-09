@@ -377,7 +377,7 @@ enum SidebarWakeOffer: Hashable {
         switch state {
         case .held(.dailyCap): self = .pastDailyCap
         case .waitsForClaude: self = .claudeClosed
-        case .next, .waking, .held(.overBudget), .failed, .blocked: return nil
+        case .next, .waking, .held(.overBudget), .held(.mergeTrain), .failed, .blocked: return nil
         }
     }
 

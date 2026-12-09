@@ -120,13 +120,13 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 "Focus Column", "Close Column", "",
                 "Review Branch", "Ask Agent Why CI Failed", "Rerun Failed CI Jobs…",
                 NiruxShellView.keepTitle, NiruxShellView.discardTitle, "",
-                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, "New Sub-task…", "Organize", "",
+                "Resume with…", "Effort", NiruxShellView.promoteToLeadTitle, NiruxShellView.promoteToAgentTitle, "New Sub-task…", "Organize", "",
                 "Rename Workspace", "View/Edit Context…", SidebarView.addRuleTitle, "",
                 "Clean Up Worktree…", "Close Workspace"
             ])
             // The folder is gone: Clean Up comes up among the state actions,
             // and it is no task to start a sub-task of.
-            XCTAssertEqual(menus[2].items.prefix(4).map(\.title), ["Review Branch", "Clean Up Worktree…", "", "Organize"])
+            XCTAssertEqual(menus[2].items.prefix(5).map(\.title), ["Review Branch", "Clean Up Worktree…", "", NiruxShellView.promoteToAgentTitle, "Organize"])
         }
     }
 
@@ -403,13 +403,14 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
         }
     }
 
-    /// Promote to Agent… on a task without a repository asks first (a task
-    /// changed under the alert says so and stays as it was), then keeps its
-    /// row under the Lead's, across a relaunch, where nothing archives it;
-    /// its sub-task lists among the tasks. Demote to Task asks nothing and
-    /// lists it where it was. A task in a repository and the Lead don't
-    /// offer it; a sub-task shows it dimmed, saying why, while its task is
-    /// open, kept or archived: its task closed, it is a task like the others.
+    /// Promote to Agent… on a task asks first (a task changed under the
+    /// alert says so and stays as it was), then keeps its row under the
+    /// Lead's, across a relaunch, where nothing archives it; its sub-task
+    /// lists among the tasks. Demote to Task asks nothing and lists it where
+    /// it was. The Lead doesn't offer it; a workspace that is no task, an
+    /// archived task, one whose folder is gone, and a sub-task while its
+    /// task is open, kept or archived show it dimmed, saying why: its task
+    /// closed, a sub-task is a task like the others.
     func testPromoteToAgentMenuItems() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -432,9 +433,12 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             @MainActor func listed() -> [String] {
                 shell.workspaceStore.visibleWorkspaceIndices(in: lead.space).map { shell.workspaces[$0].title }
             }
-            for other in [try named("Work"), lead.workspace] {
-                XCTAssertFalse(try menu(other).items.contains { $0.title == NiruxShellView.promoteToAgentTitle }, other.title)
-            }
+            XCTAssertFalse(try menu(lead.workspace).items.contains { $0.title == NiruxShellView.promoteToAgentTitle }, "the Lead")
+            let checkout = try XCTUnwrap(shell.workspaces.first { $0.cwd == harness.repo })
+            let noTask = try XCTUnwrap(try menu(checkout).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(noTask.isEnabled, "the main checkout")
+            XCTAssertEqual(noTask.toolTip, NiruxShellView.notTaskResidentRefusal)
+            XCTAssertEqual(try menu(named("Work")).items.first { $0.title == NiruxShellView.promoteToAgentTitle }?.isEnabled, true, "a code task too")
             let dimmed = try XCTUnwrap(try menu(named("Child")).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
             XCTAssertFalse(dimmed.isEnabled)
             XCTAssertEqual(dimmed.toolTip, NiruxShellView.subtaskResidentRefusal)
@@ -456,6 +460,9 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             try XCTUnwrap(archived.promoteButton).performClick(nil)
             XCTAssertFalse(notes.isResident, "archived under the card")
             XCTAssertEqual(shell.toast?.message, "“Notes” changed meanwhile. Nothing was promoted.")
+            let archivedItem = try XCTUnwrap(try menu(notes).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(archivedItem.isEnabled)
+            XCTAssertEqual(archivedItem.toolTip, NiruxShellView.archivedResidentRefusal)
             notes.isInactive = false
             try XCTUnwrap(try card().promoteButton).performClick(nil)
             XCTAssertTrue(notes.isResident)
@@ -486,8 +493,141 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             let child = try named("Child")
             try named("Notes").isInactive = true
             XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "archived, its task may come back")
+            child.isInactive = true
+            XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.subtaskResidentRefusal), "unarchiving it wouldn't change that")
             child.parentWorkspaceID = "a closed task"
+            XCTAssertEqual(shell.residentOffer(child), .refused(NiruxShellView.archivedResidentRefusal))
+            child.isInactive = false
             XCTAssertEqual(shell.residentOffer(child), .promote)
+
+            let goneFolder = harness.root + "/repo.gone"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/gone", goneFolder], at: harness.repo)
+            shell.addWorkspace(title: "Gone", cwd: goneFolder, profileID: lead.space)
+            let gone = try named("Gone")
+            try FileManager.default.removeItem(atPath: goneFolder)
+            let goneItem = try XCTUnwrap(try menu(gone).items.first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertFalse(goneItem.isEnabled)
+            XCTAssertEqual(goneItem.toolTip, NiruxShellView.goneResidentRefusal)
+        }
+    }
+
+    /// A code task kept: the card says what comes of its pull request. Its
+    /// review and merge stay as a task's; merged, nothing cleans up its
+    /// worktree or closes it, nor a workspace open beside it in its folder.
+    /// Its notes are its repository's, and What It Knows… says so.
+    func testKeptCodeTaskKeepsItsPullRequest() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            let folder = harness.root + "/repo.feat-kept"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/kept", folder], at: harness.repo)
+            shell.addWorkspace(title: "Parser", cwd: folder, profileID: lead.space)
+            let parser = try XCTUnwrap(shell.activeWorkspace)
+            shell.refreshGitContextNow(for: parser)
+            harness.waitUntil("its branch") { parser.gitBranch == "feat/kept" }
+            @MainActor func index() throws -> Int { try XCTUnwrap(shell.workspaces.firstIndex { $0 === parser }) }
+            @MainActor func titles() throws -> [String] {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try index(), columnIndex: nil).items.map(\.title)
+            }
+            parser.prInfo = PRInfo(
+                number: 7, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                url: "https://github.com/o/r/pull/7", additions: nil, deletions: nil, changedFiles: nil
+            )
+            XCTAssertEqual(shell.mergedCleanupOffer(workspaceIndex: try index()), .available, "a task")
+            XCTAssertTrue(try titles().contains(NiruxShellView.discardTitle), "a task")
+            @MainActor func row() throws -> SidebarRowSummary {
+                shell.updateSidebar()
+                return try XCTUnwrap(shell.sidebar.lastInfos.first { $0.id == parser.id }).rowSummary
+            }
+            XCTAssertEqual(try row().mark, .merged, "a task")
+
+            shell.requestResidentPromotion(of: parser)
+            let card = try XCTUnwrap(shell.promoteCard)
+            XCTAssertTrue(card.noteLabel.stringValue.hasSuffix(
+                " Keep in Project… merges its branch as a task’s; once merged, nothing closes it or cleans up its folder."
+                    + " Demote to Task undoes it."
+            ), "no GitHub here: \(card.noteLabel.stringValue)")
+            try XCTUnwrap(card.promoteButton).performClick(nil)
+            XCTAssertTrue(parser.isResident)
+            XCTAssertNil(shell.mergedCleanupOffer(workspaceIndex: try index()))
+            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: try index()))
+            XCTAssertEqual(try row().status.text, WorkspaceInfo.noWakeLine, "it goes on after its merge")
+            @MainActor func pullRequest(_ state: GitHub.PullRequestState) -> PRInfo {
+                PRInfo(
+                    number: 7, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                    url: "https://github.com/o/r/pull/7", additions: nil, deletions: nil, changedFiles: nil
+                )
+            }
+            parser.prInfo = pullRequest(.open)
+            XCTAssertEqual(try row().status.text, "#7 · open", "an open one says itself")
+            parser.prInfo = pullRequest(.merged)
+            let kept = try titles()
+            XCTAssertEqual(kept.filter(["Review Branch", NiruxShellView.keepTitle].contains), ["Review Branch", NiruxShellView.keepTitle])
+            XCTAssertEqual(kept.filter([NiruxShellView.discardTitle, "Clean Up Worktree…"].contains), [])
+            XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(parser.id) })
+            let close = try harness.callLeadTool(LeadTools.closeTask, ["task": "Parser"], lead: lead)
+            XCTAssertTrue(close.isError)
+            XCTAssertEqual(close.text, NiruxShellView.residentCloseRefusal("Parser"))
+
+            shell.addWorkspace(title: "Beside", cwd: folder, profileID: lead.space)
+            let beside = try XCTUnwrap(shell.activeWorkspace)
+            XCTAssertFalse(shell.worktreeCleanupCandidates().contains { $0.workspaceIDs.contains(beside.id) }, "nor a workspace beside it")
+            let besideIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === beside })
+            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: besideIndex))
+            XCTAssertEqual(
+                shell.sidebar.workspaceActionMenu(workspaceIndex: besideIndex, columnIndex: nil).items.map(\.title)
+                    .filter([NiruxShellView.discardTitle, "Clean Up Worktree…"].contains), []
+            )
+            let path = try XCTUnwrap(NiruxShellView.worktreeCleanupPath(forCwd: folder))
+            XCTAssertEqual(
+                shell.worktreeCleanupCandidate(path: path).inUseProblems, ["“Parser”, an agent you keep, works in this folder: Demote to Task first."],
+                "the Board's clean-up by path"
+            )
+            shell.requestCloseWorkspace(at: try index())
+            XCTAssertEqual(harness.alerts.last, "Close agent “Parser”?")
+            XCTAssertEqual(harness.alertDetails.last, "The git worktree stays on disk.\nIts conversations stay in Session History.")
+            XCTAssertTrue(shell.workspaces.contains { $0 === parser }, "cancelled")
+            let board = shell.makeProjectBoard(projectID: lead.space, offersSettings: false)
+            XCTAssertEqual(
+                shell.projectBoardWorkspaces([parser, beside], of: board, snapshot: ProcessSnapshot(), now: 0, foregroundProcesses: [:]).map(\.isResident),
+                [true, false], "the Board offers no Clean up there"
+            )
+
+            // Its notes are its repository's, whatever runs in it now.
+            shell.showWhatItKnows(parser)
+            let repository = (harness.repo as NSString).lastPathComponent
+            harness.waitUntil("the notice") {
+                shell.projectMemoryPanel?.noticeLabel?.stringValue == "These are \(repository)’s notes: every Claude Code task in it reads and adds to them."
+            }
+            XCTAssertEqual(shell.projectMemoryPanel?.model?.agent, "Parser")
+            XCTAssertEqual(shell.projectMemoryPanel?.noticeRow?.isHidden, false)
+
+            // Keep in Project… merges its branch; the agent and its folder stay.
+            var tools = shell.worktreeCleanupTools()
+            tools.environment = [
+                "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"
+            ]
+            let stubbed = tools
+            shell.worktreeCleanupTools = { stubbed }
+            try "kept\n".write(toFile: folder + "/kept.txt", atomically: true, encoding: .utf8)
+            try UIFlowHarness.git(["add", "kept.txt"], at: folder)
+            try UIFlowHarness.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "keep me"], at: folder)
+            try UIFlowHarness.git(["checkout", "--", "README.md"], at: harness.repo)
+            shell.keepInProject(parser)
+            harness.waitUntil("the merge") { shell.toast?.message == "Kept “Parser”: feat/kept is merged into main" }
+            XCTAssertTrue(parser.isResident)
+            XCTAssertTrue(shell.workspaces.contains { $0 === parser && !$0.isClosing })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/kept.txt"))
+
+            // Clean Up Merged Worktrees… lists the worktrees no workspace is open in, never its own.
+            let idle = harness.root + "/repo.idle"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "idle", idle], at: harness.repo)
+            shell.showWorktreeCleanupPanel()
+            let cleanup = try XCTUnwrap(shell.worktreeCleanupPanel)
+            harness.waitUntil("the worktrees no workspace is open in") { cleanup.contains(comparablePath: idle.comparablePath) }
+            XCTAssertFalse(cleanup.contains(comparablePath: folder.comparablePath))
         }
     }
 

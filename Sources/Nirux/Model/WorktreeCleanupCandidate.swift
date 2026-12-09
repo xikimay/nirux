@@ -28,6 +28,9 @@ struct WorktreeCleanupCandidate: Equatable {
     /// The spaces whose Lead is open in `workspaces`: a Lead closes only
     /// when turned off.
     var leads: [String] = []
+    /// The agents the user keeps open in `workspaces`: nothing cleans up
+    /// their folder.
+    var keptAgents: [String] = []
     /// Titles of the workspaces with an editor holding unsaved changes in
     /// `workspaces`, or to a file in the folder.
     var unsavedEditors: [String]
@@ -64,6 +67,9 @@ struct WorktreeCleanupCandidate: Equatable {
         }
         for space in leads {
             problems.append("The Lead of “\(space)” works in this folder: only turning it off in Space Settings › Lead closes it.")
+        }
+        for agent in keptAgents {
+            problems.append("“\(agent)”, an agent you keep, works in this folder: Demote to Task first.")
         }
         return problems
     }

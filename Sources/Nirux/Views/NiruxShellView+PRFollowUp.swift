@@ -333,7 +333,7 @@ extension NiruxShellView {
     /// A running merge queue holds a pull request while its entry isn't
     /// merged or stopped; a queue running in another Nirux holds every pull
     /// request of its repository.
-    private func mergeQueueHolds(_ pullRequest: PRInfo) -> Bool {
+    func mergeQueueHolds(_ pullRequest: PRInfo) -> Bool {
         guard let repository = GitHubRepository(pullRequestURL: pullRequest.url) else { return false }
         return mergeQueues.values.contains { queue in
             guard queue.queueRepository == repository else { return false }

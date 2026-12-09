@@ -1070,6 +1070,8 @@ final class SidebarView: NSView {
 
         if let waiting = workspace?.waitingTask {
             menu.addClosureItem(title: "Start Now") { act(.startWaitingTask) }.isEnabled = waiting != .starting
+            // Never kept before it starts: only a refusal comes.
+            if case .refused(let reason)? = residentOffer?(workspaceIndex) { addRefusedPromotion(reason, to: menu) }
             menu.addClosureItem(title: "Close Workspace") { act(.close) }.isEnabled = waiting != .starting
             return menu
         }
@@ -1118,7 +1120,8 @@ final class SidebarView: NSView {
         if cleanup == .suggested { addWorktreeCleanupItem(to: menu, act: act) }
         if workspace?.isLead != true, offersLocalMerge?(workspaceIndex) == true {
             menu.addClosureItem(title: NiruxShellView.keepTitle) { act(.keepInProject) }
-            menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) }
+            // Discarding cleans up: never where a kept agent works.
+            if cleanup != nil { menu.addClosureItem(title: NiruxShellView.discardTitle) { act(.discardTask) } }
         }
         menu.addItem(.separator())
         // The Lead stays on top of its space, and in it.
@@ -1140,9 +1143,7 @@ final class SidebarView: NSView {
             case .promote?:
                 menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) { act(.promoteToResident) }
             case .refused(let reason)?:
-                let item = menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) {}
-                item.isEnabled = false
-                item.toolTip = reason
+                addRefusedPromotion(reason, to: menu)
             case .demote?:
                 menu.addClosureItem(title: NiruxShellView.whatItKnowsTitle) { act(.whatItKnows) }
                 if workspace?.watch == nil {
@@ -1242,6 +1243,13 @@ final class SidebarView: NSView {
         let item = NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
+    }
+
+    /// Promote to Agent… dimmed, saying why.
+    private func addRefusedPromotion(_ reason: String, to menu: NSMenu) {
+        let item = menu.addClosureItem(title: NiruxShellView.promoteToAgentTitle) {}
+        item.isEnabled = false
+        item.toolTip = reason
     }
 
     /// Workspace count across every space — the sidebar only lists the

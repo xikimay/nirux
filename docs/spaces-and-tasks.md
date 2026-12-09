@@ -98,7 +98,7 @@ Claude Code, Codex and Antigravity ask whether to trust each new folder, and the
 
 ### Agents you keep
 
-A task without a repository can be kept as an agent with **Promote to Agent…**: its row stays on top, it can ask Nirux to wake it later, and **What It Knows…** opens its notes. See [Agents you keep](kept-agents.md).
+Any task but the Lead can be kept as an agent with **Promote to Agent…**: its row stays on top, it can ask Nirux to wake it later, and **What It Knows…** opens its notes. A code task keeps its branch and pull request, which merge as a task's; once merged, nothing closes it or cleans up its worktree. See [Agents you keep](kept-agents.md).
 
 ### Templates
 
