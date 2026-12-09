@@ -8,13 +8,14 @@ struct ShellLaunch {
     struct Typed {
         /// `PtySession.lastInputAt`: a key after it is the user's.
         let inputAt: TimeInterval
-        /// `PtySession.shellChildrenTime`: a program the line ran adds to it.
+        /// `PtySession.shellChildrenTime`: a program the shell ran since adds to
+        /// it, the line's or its prompt's own worker.
         let childrenTime: UInt64
     }
 
+    let id = UUID()
     let command: String
     let shellGeneration: Int
-    let requestedAt: TimeInterval
     let patience: TimeInterval
     var deadline: TimeInterval
     var typed: Typed?
@@ -29,24 +30,25 @@ extension ColumnState {
     /// keys (`PtySession.shellReadsLine`). Past `patience` with no prompt,
     /// it goes to whatever is in front if it arrives whole there: a program
     /// reading keys as typed (tmux, started by the shell's startup), or a line
-    /// short enough for line mode. A line typed at the prompt that the shell
-    /// doesn't run within `patience`, nor the user takes over, is run as the
-    /// command of a new shell, as Resume with… does.
+    /// short enough for line mode; else it waits for the prompt, looking once
+    /// a second. A line typed at the prompt that the shell doesn't run within
+    /// `patience`, nor the user takes over, is run as the command of a new
+    /// shell, as Resume with… does.
     func launchInShell(_ command: String, patience: TimeInterval = shellLaunchPatience, now: TimeInterval) {
-        shellLaunch = ShellLaunch(
-            command: command, shellGeneration: shellGeneration, requestedAt: now, patience: patience, deadline: now + patience
-        )
-        followShellLaunch(requestedAt: now)
+        if shellLaunch != nil { Self.launchLog.notice("launch replaced before it ran") }
+        let launch = ShellLaunch(command: command, shellGeneration: shellGeneration, patience: patience, deadline: now + patience)
+        shellLaunch = launch
+        followShellLaunch(launch)
     }
 
-    private func followShellLaunch(requestedAt: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.advanceShellLaunch(requestedAt: requestedAt, now: Date().timeIntervalSince1970)
+    private func followShellLaunch(_ launch: ShellLaunch) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (launch.toldLate ? 1 : 0.05)) { [weak self] in
+            self?.advanceShellLaunch(launch.id, now: Date().timeIntervalSince1970)
         }
     }
 
-    private func advanceShellLaunch(requestedAt: TimeInterval, now: TimeInterval) {
-        guard var launch = shellLaunch, launch.requestedAt == requestedAt else { return }
+    private func advanceShellLaunch(_ id: UUID, now: TimeInterval) {
+        guard var launch = shellLaunch, launch.id == id else { return }
         shellLaunch = nil
         guard launch.shellGeneration == shellGeneration, !isClosing, !isRestartingShell, let pty, !pty.hasExited else { return }
         if let typed = launch.typed {
@@ -54,7 +56,10 @@ extension ColumnState {
             if pty.lastInputAt > typed.inputAt { return Self.launchLog.info("launch left to the user's keys") }
             guard now < launch.deadline else {
                 Self.launchLog.notice("launch didn't run: starting it as the shell's command")
-                return restartTerminal(running: launch.command) { _ in true }
+                return restartTerminal(running: launch.command) { remaining in
+                    if !remaining.isEmpty { Self.launchLog.notice("launch not restarted: \(remaining, privacy: .public) outlived the shell") }
+                    return true
+                }
             }
         } else if pty.shellReadsLine, let childrenTime = pty.shellChildrenTime {
             pty.sendShellLaunchCommand(launch.command)
@@ -69,6 +74,6 @@ extension ColumnState {
             launch.toldLate = true
         }
         shellLaunch = launch
-        followShellLaunch(requestedAt: requestedAt)
+        followShellLaunch(launch)
     }
 }

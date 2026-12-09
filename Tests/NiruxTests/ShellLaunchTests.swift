@@ -50,6 +50,18 @@ final class ShellLaunchTests: XCTestCase {
         XCTAssertEqual(column.shellGeneration, 0, "typed into its first shell")
     }
 
+    /// A long line waits past its patience while the shell's startup waits on
+    /// a line-mode question, then goes in at the prompt that follows the answer.
+    func testALongLaunchWaitsOutAQuestionOfTheStartup() throws {
+        let column = try column(zsh: "read -r answer", bash: "read -r answer")
+        column.launchInShell(launch, patience: 0.5, now: Date().timeIntervalSince1970)
+        waitUntil("the launch waiting past its patience") { column.shellLaunch?.toldLate == true }
+        XCTAssertNil(column.shellLaunch?.typed)
+        column.pty?.sendRaw("yes\n")
+        waitUntil("the launch ran") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        XCTAssertEqual(column.shellGeneration, 0)
+    }
+
     /// A line the shell ran and was done with between two looks counts as run: it never runs again.
     func testAQuickLaunchRunsOnce() throws {
         let column = try column()
