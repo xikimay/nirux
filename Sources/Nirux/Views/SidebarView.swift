@@ -1128,13 +1128,16 @@ final class SidebarView: NSView {
                 item.toolTip = reason
             case .demote?:
                 menu.addClosureItem(title: NiruxShellView.whatItKnowsTitle) { act(.whatItKnows) }
+                if workspace?.watch == nil {
+                    menu.addClosureItem(title: NiruxShellView.keepAnEyeTitle) { act(.keepAnEye) }
+                } else {
+                    menu.addClosureItem(title: NiruxShellView.stopKeepingAnEyeTitle) { act(.stopKeepingAnEye) }
+                }
             case nil:
                 break
             }
-            if let wake = workspace?.wake {
-                menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) }
-                if !wake.isCutTurn { menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) } }
-            }
+            if workspace?.wake != nil { menu.addClosureItem(title: NiruxShellView.wakeNowTitle) { act(.wakeNow) } }
+            if workspace?.hasOwnWake == true { menu.addClosureItem(title: NiruxShellView.cancelWakeTitle) { act(.cancelWake) } }
             if resident == .demote {
                 menu.addClosureItem(title: NiruxShellView.demoteToTaskTitle) { act(.demoteResident) }
             }

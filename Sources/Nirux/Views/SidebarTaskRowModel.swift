@@ -261,7 +261,7 @@ extension WorkspaceInfo {
             case .failed: row(.error, wake.line, .error)
             // Only the user lets a held wake go.
             case .held: row(.needsYou, wake.line, .needsYou)
-            case .next, .waking, .waitsForClaude: row(.idle, wake.line, .neutral)
+            case .next, .waking, .waitsForClaude, .blocked: row(.idle, wake.line, .neutral)
             }
             summary.saysWake = true
             return summary

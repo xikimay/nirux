@@ -1290,6 +1290,221 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(harness.terminalRestarts, [])
         }
     }
+
+    // MARK: Keep an Eye On…
+
+    /// Keep an Eye On… on its row: what and how often, in a sheet; its row
+    /// then says it, asleep until the look. At its time the look is typed
+    /// as a wake is, before a later wake of its own, and the next look is
+    /// noted; a relaunch keeps it.
+    func testKeepAnEyeOnNotesALookThatComesBack() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            @MainActor func menu() throws -> NSMenu {
+                shell.updateSidebar()
+                return shell.sidebar.workspaceActionMenu(workspaceIndex: try row(of: kept.task, in: shell).index, columnIndex: nil)
+            }
+            harness.perform([NiruxShellView.keepAnEyeTitle], in: try menu())
+            let sheet = try XCTUnwrap(shell.keepAnEyeSheet)
+            XCTAssertIdentical(harness.window.attachedSheet, sheet.window)
+            XCTAssertEqual(sheet.titleLabel.stringValue, "What should “Health” keep an eye on?")
+            XCTAssertEqual(sheet.keepButton?.isEnabled, false, "nothing said yet")
+            harness.type(String(repeating: "a", count: AgentWake.maxReasonLength + 1), into: sheet.whatField)
+            XCTAssertEqual(sheet.keepButton?.isEnabled, false)
+            XCTAssertEqual(sheet.statusLabel.stringValue, "At most \(AgentWake.maxReasonLength) characters: it shows on its row.")
+            harness.type("new quotes", into: sheet.whatField)
+            XCTAssertEqual(sheet.statusLabel.stringValue, "")
+            sheet.rhythmControl.selectedSegment = 2
+            let before = Date().timeIntervalSince1970
+            try XCTUnwrap(sheet.keepButton).performClick(nil)
+            XCTAssertFalse(sheet.isOpen, sheet.statusLabel.stringValue)
+            let look = try XCTUnwrap(kept.task.watch)
+            XCTAssertEqual(look.reason, "new quotes")
+            XCTAssertEqual(look.every, .hour)
+            XCTAssertEqual(look.agentUUID, kept.agentUUID, "its Claude's")
+            XCTAssertTrue(look.at > before && look.at <= Date().timeIntervalSince1970 + 3_600, "the next hour")
+            XCTAssertEqual(Calendar.current.component(.minute, from: Date(timeIntervalSince1970: look.at)), 0)
+            let rhythm = try XCTUnwrap(look.rhythm(timeZone: .current, locale: .current))
+            XCTAssertEqual(shell.toast?.message, "“Health” keeps an eye on “new quotes”, \(rhythm).")
+            let asleep = try row(of: kept.task, in: shell)
+            XCTAssertEqual(asleep.watch, "Keeps an eye on: new quotes")
+            XCTAssertTrue(asleep.rowSummary.status.text.hasSuffix(" · every hour"), asleep.rowSummary.status.text)
+            XCTAssertEqual(asleep.characterState, .asleep)
+            let titles = try menu().items.map(\.title)
+            XCTAssertTrue(titles.contains(NiruxShellView.stopKeepingAnEyeTitle))
+            XCTAssertFalse(titles.contains(NiruxShellView.keepAnEyeTitle))
+            XCTAssertTrue(titles.contains(NiruxShellView.wakeNowTitle))
+            XCTAssertFalse(titles.contains(NiruxShellView.cancelWakeTitle), "no wake of its own to cancel")
+
+            kept.task.wake = AgentWake(at: look.at + 600, reason: "renewal")
+            XCTAssertTrue(try row(of: kept.task, in: shell).rowSummary.status.text.hasSuffix(" · every hour"), "the first of the two")
+            // Its own, earlier, failed and waits to try again: it holds back no look.
+            let own = AgentWake(at: look.at - 300, reason: "renewal", failure: .init(at: look.at - 60, why: "Nirux couldn’t confirm claude started."))
+            kept.task.wake = own
+            shell.checkAgentWakes(now: look.at - 60)
+            XCTAssertEqual(kept.task.watch, look, "not its time")
+            shell.checkAgentWakes(now: look.at)
+            harness.waitUntil("the look in its prompt") { kept.claude.input.contains("The user has you keep an eye, every hour, on: new quotes.") }
+            XCTAssertEqual(kept.task.watch, look.again(after: look.at, timeZone: .current), "the next one noted")
+            XCTAssertGreaterThan(kept.task.watch?.at ?? 0, look.at)
+            XCTAssertEqual(kept.task.wake, own, "its own waits to try again")
+            harness.waitUntil("the turn it starts is the look's") { kept.column?.wakeTurn?.wokeAt == look.at }
+            XCTAssertEqual(kept.task.wokeAt, [], "the user's: not counted")
+
+            let next = kept.task.watch
+            shell.saveState()
+            shell.restoreState()
+            XCTAssertEqual(try XCTUnwrap(shell.workspaces.first { $0.id == kept.task.id }).watch, next, "read back at launch")
+        }
+    }
+
+    /// A start Nirux took for failed did open on the look: it went, and
+    /// the next is noted.
+    func testAStartThatAnsweredLateTookItsLook() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let now = Date().timeIntervalSince1970
+            let look = AgentWake(
+                at: now - 20 * 60, reason: "new quotes", failure: .init(at: now - 16 * 60, why: "Nirux couldn’t confirm claude started."), every: .hour
+            )
+            let kept = try keptAgent(harness, launchPrompt: "Handover. " + look.prompt(now: now - 17 * 60, timeZone: .current))
+            kept.task.watch = look
+            shell.checkAgentWakes(now: now)
+            XCTAssertEqual(kept.task.watch, look.again(after: now, timeZone: .current), "the next one noted")
+            XCTAssertEqual(kept.task.wokeAt, [], "the user's: not counted")
+            XCTAssertFalse(kept.claude.input.contains("[Nirux]"), "not typed again")
+            XCTAssertEqual(harness.terminalRestarts, [], "nor started again")
+        }
+    }
+
+    /// Stop Keeping an Eye, and Demote to Task, drop its look with a banner
+    /// offering Undo, which notes it again unless another was noted since;
+    /// Cancel Wake drops its own wake only. Closing it says the look ends.
+    func testALookIsStoppedApartFromItsOwnWake() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let task = try keptTask(harness)
+            let now = Date().timeIntervalSince1970
+            let look = AgentWake(at: now + 3_600, reason: "new quotes", every: .morning)
+            (task.wake, task.watch) = (AgentWake(at: now + 7_200, reason: "renewal"), look)
+            shell.cancelWake(of: task)
+            XCTAssertNil(task.wake)
+            XCTAssertEqual(task.watch, look)
+            shell.dismissBanner()
+            // One look at a time, and only while it is kept: the sheet says why not.
+            XCTAssertEqual(shell.keepAnEye(task, on: "the garden", every: .hour, now: now), "“Health” keeps an eye on something already.")
+            XCTAssertEqual(task.watch, look)
+
+            shell.stopKeepingAnEye(task)
+            XCTAssertNil(task.watch)
+            XCTAssertEqual(shell.banner?.message, "“Health” stops keeping an eye")
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertEqual(task.watch, look)
+            shell.stopKeepingAnEye(task)
+            let newer = AgentWake(at: now + 60, reason: "the garden", every: .hour)
+            task.watch = newer
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertEqual(task.watch, newer)
+            XCTAssertEqual(shell.toast?.message, NiruxShellView.nothingUndone(task.title))
+
+            task.watch = look
+            shell.demoteResident(task)
+            XCTAssertNil(task.watch, "a task let go keeps an eye on nothing")
+            XCTAssertEqual(shell.banner?.message, "“Health” is a task again · it stops keeping an eye")
+            try XCTUnwrap(shell.banner).buttons[0].performClick(nil)
+            XCTAssertEqual(task.watch, look)
+            shell.demoteResident(task)
+            XCTAssertEqual(shell.keepAnEye(task, on: "the garden", every: .hour, now: now), "“Health” isn't kept anymore.")
+            XCTAssertNil(task.watch)
+            XCTAssertEqual(
+                NiruxShellView.closedAgentDetails(wake: nil, watch: look),
+                ["It stops keeping an eye on “new quotes”.", "Its conversations stay in Session History."]
+            )
+        }
+    }
+
+    /// Wake Now on a look, its terminal at its shell, starts Claude on it;
+    /// the next look stays at its rhythm.
+    func testWakeNowSendsALook() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let task = try keptTask(harness)
+            let look = try XCTUnwrap(AgentWake.look(on: "new quotes", every: .morning, now: Date().timeIntervalSince1970, timeZone: .current))
+            task.watch = look
+            let subtitle = try XCTUnwrap(shell.wakePaletteActions(task).first?.subtitle)
+            XCTAssertTrue(subtitle.hasPrefix("“Health” looks now, then on "), subtitle)
+            let claude = AgentStandIn()
+            defer { claude.remove() }
+            harness.restartedAgent = claude.command()
+            harness.waitUntil("its shell in front") {
+                guard let pty = task.columns.first?.pty, let shellPID = pty.shellPID else { return false }
+                return pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == shellPID
+            }
+            shell.wakeNow(task)
+            harness.waitUntil("claude started on it") {
+                harness.terminalRestarts.last?.contains("The user wakes you now. The user has you keep an eye, every morning, on: new quotes.") == true
+            }
+            harness.waitUntil("its next look noted") { task.watch.map { !$0.byUser && $0.at >= look.at } == true }
+            XCTAssertEqual(task.watch?.reason, "new quotes")
+        }
+    }
+
+    /// Its looks go as wakes do, to Claude Code only for now: at its shell
+    /// or on a Codex agent, Keep an Eye On… says so and opens nothing. A
+    /// look whose terminal runs Codex since says so on its row.
+    func testOnlyAClaudeAgentKeepsAnEye() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let task = try keptTask(harness)
+            shell.requestWatch(for: task)
+            XCTAssertNil(shell.keepAnEyeSheet)
+            XCTAssertEqual(shell.toast?.message, "Open Claude Code in “Health” first: its looks go to it.")
+            let codex = AgentStandIn()
+            addTeardownBlock { codex.remove() }
+            task.addColumn(command: codex.command(named: "codex"), agentUUID: UUID().uuidString, cwd: task.cwd)
+            let pty = try XCTUnwrap(task.columns.last?.pty)
+            harness.waitUntil("its codex") { pty.runningAgent(snapshot: harness.shownReading()) == .codex }
+            shell.requestWatch(for: task)
+            XCTAssertNil(shell.keepAnEyeSheet)
+            XCTAssertNil(harness.window.attachedSheet)
+            XCTAssertEqual(shell.toast?.message, "Nirux wakes Claude Code agents only, for now: “Health” runs Codex.")
+            let ran = try XCTUnwrap(task.columns.last?.agentUUID)
+            task.watch = AgentWake(at: Date().timeIntervalSince1970 - 60, reason: "new quotes", agentUUID: ran, every: .hour)
+            XCTAssertEqual(try row(of: task, in: shell).rowSummary.status.text, "Wake waits · Codex runs there")
+        }
+    }
+
+    /// Beside another agent's terminal, its looks go to its one Claude
+    /// Code; with two, Keep an Eye On… says why not.
+    func testALookGoesToItsOneClaude() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let kept = try keptAgent(harness)
+            let codex = AgentStandIn()
+            addTeardownBlock { codex.remove() }
+            kept.task.addColumn(command: codex.command(named: "codex"), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
+            let codexPTY = try XCTUnwrap(kept.task.columns.last?.pty)
+            harness.waitUntil("its codex") { codexPTY.runningAgent(snapshot: harness.shownReading()) == .codex }
+            XCTAssertNil(shell.keepAnEye(kept.task, on: "new quotes", every: .hour, now: Date().timeIntervalSince1970))
+            let look = try XCTUnwrap(kept.task.watch)
+            XCTAssertEqual(look.agentUUID, kept.agentUUID)
+            shell.checkAgentWakes(now: look.at)
+            harness.waitUntil("the look in its Claude's prompt") { kept.claude.input.contains("on: new quotes.") }
+            XCTAssertFalse(codex.input.contains("[Nirux]"), "nor in Codex's")
+
+            shell.stopKeepingAnEye(kept.task)
+            shell.dismissBanner()
+            let second = AgentStandIn()
+            addTeardownBlock { second.remove() }
+            kept.task.addColumn(command: second.command(), agentUUID: UUID().uuidString, cwd: kept.task.cwd)
+            let secondPTY = try XCTUnwrap(kept.task.columns.last?.pty)
+            harness.waitUntil("a second claude") { secondPTY.runningAgent(snapshot: harness.shownReading()) == .claude }
+            shell.requestWatch(for: kept.task)
+            XCTAssertNil(shell.keepAnEyeSheet)
+            XCTAssertEqual(shell.toast?.message, "“Health” runs Claude Code in several terminals: close all but one, so its looks go to one.")
+        }
+    }
 }
 
 /// Says what a wake found, and counts the runs that ask it.

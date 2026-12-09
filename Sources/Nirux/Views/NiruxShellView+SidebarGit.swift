@@ -262,20 +262,21 @@ extension NiruxShellView {
         let now = Date().timeIntervalSince1970
         // A turn the quit cut, held as a wake is, says so before its next wake.
         let heldGoOn = heldGoOn(of: workspace, now: now).map { hold in
-            SidebarWake(
-                state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""),
-                isCutTurn: workspace.wake == nil
-            )
+            SidebarWake(state: .held(hold), line: AgentWake(at: now, reason: RelaunchResume.continueText).line(.held(hold), when: ""))
         }
-        info.wake = heldGoOn ?? workspace.wake.map { wake in
+        info.hasOwnWake = workspace.wake != nil
+        info.watch = workspace.watch?.watchLine
+        info.wake = heldGoOn ?? workspace.nextWake.map { wake in
             let hold = wakeHold(of: workspace, now: now)
+            let column = wakeColumn(workspace, wake: wake, snapshot: snapshot)
             // Its column at the user's shell, or a program of theirs: no agent in front, none paused.
-            let atShell = wakeColumn(workspace, wake: wake, snapshot: snapshot).flatMap { column in
+            let atShell = column.flatMap { column in
                 columns.first { $0.id == column.id }.map {
                     column.pty?.hasExited == false && $0.processName != nil && $0.agentLabel == nil && $0.deferredAgent == nil
                 }
             } ?? false
-            let state = wake.state(now: now, hold: hold, atShell: atShell)
+            let blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0 == .claude ? nil : "\($0.productName) runs there" }
+            let state = wake.state(now: now, hold: hold, atShell: atShell, blocked: blocked)
             let when = state == .next ? wake.when(now: now, timeZone: .current, locale: .current) : nil
             return SidebarWake(state: state, line: wake.line(state, when: when ?? ""), when: when, at: wake.at)
         }
