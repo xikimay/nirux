@@ -13,7 +13,8 @@ final class CloudJournalFlowTests: XCTestCase {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
             for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
-            XCTAssertEqual(cloud.requests, [], "off by default")
+            XCTAssertTrue(shell.cloudJournalCenter.tokens.isEmpty, "off by default: no token read")
+            XCTAssertTrue(shell.cloudJournalCenter.performing.isEmpty, "nothing asked")
             XCTAssertNil(task.cloudJournal)
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
 
@@ -39,9 +40,18 @@ final class CloudJournalFlowTests: XCTestCase {
             try show(task, true)
             sync(harness, until: "the server's protocol") { harness.shell.cloudJournalCenter.protocols[Self.server] == 1 }
             sync(harness, until: "a heartbeat after") { true }
-            XCTAssertEqual(cloud.requests, ["GET /protocol"], "asked once")
+            let center = harness.shell.cloudJournalCenter
+            XCTAssertTrue(center.performing.isEmpty, "not asked again")
+            XCTAssertEqual(cloud.requests, ["GET /protocol"])
             XCTAssertNil(task.cloudJournal)
             XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages still dropped")
+            harness.shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let note = try XCTUnwrap(harness.shell.spaceSettings).defaults.cloudProblemLabel
+            XCTAssertTrue(note.stringValue.contains("update nirux-cloud"), note.stringValue)
+
+            cloud.version = 2
+            center.retryAt[Self.server.absoluteString] = .distantPast
+            sync(harness, until: "the task shown once the server is updated") { task.cloudJournal != nil }
         }
     }
 
@@ -53,9 +63,11 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.answer(" /clear", to: wait)
             cloud.answer("!rm -rf build", to: wait)
             cloud.answer("& fix the tests", to: wait)
+            cloud.answer("\u{FEFF}!rm -rf build", to: wait)
+            cloud.answer("＃ remember this", to: wait)
             let answer = cloud.answer("Yes, renew it", to: wait)
             sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
-            XCTAssertFalse(["/clear", "rm -rf", "fix the tests"].contains(where: worker.input.contains), "commands never typed: \(worker.input)")
+            XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.input.contains), "commands never typed: \(worker.input)")
             sync(harness, until: "its wait closed by that answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
             }
@@ -104,13 +116,78 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
             harness.shell.saveState()
             center.retiring = try XCTUnwrap(Persistence.load()?.retiringCloudJournals).elements.map(\.relaunched)
-            center.clients[Self.server]?.readAt = .distantPast
+            center.tokens[Self.server]?.readAt = .distantPast
             let token = harness.shell.sideEffects.cloudToken
             harness.shell.sideEffects.cloudToken = { _ in throw CocoaError(.fileReadUnknown) }
             sync(harness, until: "a heartbeat while the Keychain can't answer") { true }
             XCTAssertEqual(center.retiring.count, 1, "kept")
             harness.shell.sideEffects.cloudToken = token
             cloud.isDown = false
+        }
+    }
+
+    /// A token Access turns down stops the space's tasks and says so by the
+    /// switch; they go on once Settings holds another.
+    func testATokenTurnedDownWaitsForAnother() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            _ = try question(in: task, harness, cloud)
+            cloud.turnsTokensDown = true
+            try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
+            sync(harness, until: "the token turned down") { center.turnedDown[Self.server] != nil }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertTrue(center.performing.isEmpty, "nothing sent with it")
+            XCTAssertFalse(AgentHookCenter.shared.journalsFinalMessages, "final messages dropped meanwhile")
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let note = try XCTUnwrap(shell.spaceSettings).defaults.cloudProblemLabel
+            XCTAssertFalse(note.isHidden)
+            XCTAssertTrue(note.stringValue.contains("turned the token down"), note.stringValue)
+
+            cloud.turnsTokensDown = false
+            shell.sideEffects.cloudToken = { $0 == Self.server ? NiruxCloud.ServiceToken(clientID: "4f2e.access", clientSecret: "n3w") : nil }
+            center.tokens[Self.server]?.readAt = .distantPast
+            sync(harness, until: "Claude working on the server") {
+                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "working"
+            }
+            XCTAssertNil(center.turnedDown[Self.server])
+        }
+    }
+
+    /// An answer is typed only once saved as given: a save that fails holds it.
+    func testAnAnswerWaitsUntilItsGivingIsSaved() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let wait = try question(in: task, harness, cloud)
+            let state = Persistence.stateDirectory.path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: state)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state) }
+            let answer = cloud.answer("Yes, renew it", to: wait)
+            sync(harness, until: "the answer read") { task.cloudJournal?.line.runner?.toGive.map(\.seq) == [answer] }
+            sync(harness, until: "a heartbeat with the answer read") { true }
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.map(\.seq), [answer], "not given")
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state)
+            sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
+        }
+    }
+
+    /// An answer typed stays delivered after a relaunch before the server
+    /// heard of it: Claude, gone on, is never offered it again.
+    func testAnAnswerTypedStaysDeliveredAfterARelaunch() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            shell.cloudJournalCenter.retryDelay = 0
+            let wait = try question(in: task, harness, cloud)
+            cloud.takesNoWrites = true
+            let answer = cloud.answer("Yes, renew it", to: wait)
+            sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
+            try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
+            harness.waitUntil("its write failed") { shell.cloudJournalCenter.performing.isEmpty }
+            task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
+            cloud.takesNoWrites = false
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            harness.waitUntil("its journal read back") { task.cloudJournal?.line.runner != nil }
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.map(\.seq), [], "never offered again")
+            XCTAssertTrue(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }, "delivered")
         }
     }
 
@@ -176,11 +253,27 @@ final class CloudJournalFlowTests: XCTestCase {
         try withClaudeTask { harness, task, cloud, _ in
             _ = try question(in: task, harness, cloud)
             let file = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID)).fileURL
-            try Data("{".utf8).write(to: file)
-            let written = cloud.entries.count
-            for _ in 0..<3 { sync(harness, until: "a heartbeat") { true } }
-            XCTAssertNotNil(task.cloudJournal)
-            XCTAssertEqual(cloud.entries.count, written, "nothing written")
+            for contents in [#"{"cloudJournal": "on"}"#, "{"] {
+                try Data(contents.utf8).write(to: file)
+                for _ in 0..<3 { sync(harness, until: "a heartbeat") { true } }
+                XCTAssertNotNil(task.cloudJournal, contents)
+                XCTAssertTrue(harness.shell.cloudJournalCenter.retiring.isEmpty, "nothing retiring: \(contents)")
+            }
+        }
+    }
+
+    /// A journal its server can't take for a week goes.
+    func testAJournalRetiringForAWeekGoes() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let center = harness.shell.cloudJournalCenter
+            _ = try question(in: task, harness, cloud)
+            cloud.isDown = true
+            try close(task, harness)
+            sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
+            sync(harness, until: "a heartbeat after") { true }
+            XCTAssertEqual(center.retiring.count, 1, "kept while the server is out")
+            center.retiring[0].retiredAt?.addTimeInterval(-7 * 86_400)
+            sync(harness, until: "the journal gone") { center.retiring.isEmpty }
         }
     }
 
@@ -194,11 +287,12 @@ final class CloudJournalFlowTests: XCTestCase {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
                     && cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
             }
-            let written = cloud.entries.count
+            let center = harness.shell.cloudJournalCenter
+            sync(harness, until: "nothing left to retire") { center.retiring.isEmpty }
             cloud.answer("Yes, renew it", to: wait)
             sync(harness, until: "a heartbeat after") { true }
-            XCTAssertEqual(cloud.entries.count, written + 1, "nothing more written")
-            XCTAssertFalse(worker.input.contains("Yes, renew it"), worker.input)
+            XCTAssertNil(task.cloudJournal)
+            XCTAssertTrue(center.performing.isEmpty, "nothing read or written")
         }
     }
 
@@ -299,6 +393,10 @@ private final class JournalCloud {
     var isDown = false
     /// The task made, the answer to its start lost on the way.
     var losesStartAnswers = false
+    /// Access turns the token down: every request gets a bare 403.
+    var turnsTokensDown = false
+    /// Each journal write fails as a lost connection does.
+    var takesNoWrites = false
     private(set) var missed = 0
     private(set) var started: [(id: String, title: String, owner: String)] = []
     private(set) var entries: [Entry] = []
@@ -320,6 +418,7 @@ private final class JournalCloud {
         let url = try XCTUnwrap(request.url)
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(url.path)")
+        if turnsTokensDown { return (Data(), HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!) }
         let parts = url.path.split(separator: "/").map(String.init)
         let body = try request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         func reply(_ object: Any, status: Int = 200) throws -> (Data, URLResponse) {
@@ -335,6 +434,7 @@ private final class JournalCloud {
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):
+            if takesNoWrites { throw URLError(.networkConnectionLost) }
             let key = try XCTUnwrap(body?["key"] as? String)
             if let seq = keys[key] { return try reply(json(entries[seq - 1])) }
             let data = try XCTUnwrap(body?["data"] as? [String: Any])

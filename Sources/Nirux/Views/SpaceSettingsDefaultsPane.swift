@@ -20,6 +20,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsClaudeMode: @MainActor () -> ClaudeLaunchMode = { .default }
         var settingsCodexMode: @MainActor () -> CodexLaunchMode = { .default }
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
+        /// Why tasks shown in Nirux Cloud can't reach the server.
+        var cloudProblem: @MainActor () -> String? = { nil }
     }
 
     static let width: CGFloat = 680
@@ -46,6 +48,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let problemsLabel = NSTextField(wrappingLabelWithString: "")
     let warningsLabel = NSTextField(wrappingLabelWithString: "")
     let bannerLabel = NSTextField(wrappingLabelWithString: "")
+    let cloudProblemLabel = NSTextField(wrappingLabelWithString: "")
 
     let spaceID: String
     private(set) var loaded: SpaceDefaultsStore.Loaded
@@ -80,6 +83,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
         cloudSwitch.state = loaded.defaults.showsTasksInCloud ? .on : .off
+        let cloudProblem = loaded.defaults.showsTasksInCloud ? actions.cloudProblem() : nil
+        cloudProblemLabel.stringValue = cloudProblem?.asWarning ?? ""
+        cloudProblemLabel.isHidden = cloudProblem == nil
         updateRemoveButton()
         let banner = message ?? loaded.problem
         bannerLabel.stringValue = banner?.asWarning ?? ""
@@ -421,10 +427,11 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         )
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
-            hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its status, what Claude "
-                + "says at the end of a turn, and that turn’s end as a question any screen can answer. An answer is typed at "
-                + "Claude’s prompt once Claude waits there with nothing typed. Needs a server in Settings › Nirux Cloud. "
-                + "Off by default."
+            hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
+                + "Claude’s conversation ID, what Claude says at the end of a turn, and that turn’s end as a question any screen "
+                + "can answer. An answer is typed at Claude’s prompt once Claude waits there with nothing typed. Needs a server "
+                + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Off by default.",
+            note: cloudProblemLabel
         )
 
         let header = NSTextField(labelWithString: "Environment")
@@ -504,7 +511,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     }
 
     /// A switch, its title and its hint, which is also its help.
-    private func switchRow(_ toggle: NSSwitch, action: Selector, title: String, hint: String) -> NSStackView {
+    private func switchRow(_ toggle: NSSwitch, action: Selector, title: String, hint: String, note: NSTextField? = nil) -> NSStackView {
         toggle.target = self
         toggle.action = action
         toggle.setAccessibilityLabel(title)
@@ -515,7 +522,12 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         hintLabel.preferredMaxLayoutWidth = Self.contentWidth - 60
         hintLabel.widthAnchor.constraint(equalToConstant: Self.contentWidth - 60).isActive = true
         toggle.setAccessibilityHelp(hint)
-        let texts = NSStackView(views: [titleLabel, hintLabel])
+        if let note {
+            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            note.isSelectable = false
+            note.preferredMaxLayoutWidth = Self.contentWidth - 60
+        }
+        let texts = NSStackView(views: [titleLabel, hintLabel] + (note.map { [$0] } ?? []))
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 3

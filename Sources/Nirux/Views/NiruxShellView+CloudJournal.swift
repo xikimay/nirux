@@ -13,9 +13,12 @@ final class CloudJournalCenter {
     /// Settings › Nirux Cloud's server, read again each minute: it is in
     /// the state file.
     var server: (url: URL?, readAt: Date)?
-    /// Each server's client as the Keychain last answered, asked again
-    /// each minute: nil without a token.
-    var clients: [URL: (answer: Result<NiruxCloudClient?, Error>, readAt: Date)] = [:]
+    /// Each server's token as the Keychain last answered, asked again each
+    /// minute: nil without one.
+    var tokens: [URL: (answer: Result<NiruxCloud.ServiceToken?, Error>, readAt: Date)] = [:]
+    /// The token Access turned down, per server: nothing goes there with it
+    /// until `until`.
+    var turnedDown: [URL: (token: NiruxCloud.ServiceToken, until: Date)] = [:]
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
     /// Lines whose step, or servers whose protocol, is on its way.
@@ -48,7 +51,10 @@ extension NiruxShellView {
         guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return SpaceDefaults().showsTasksInCloud }
         let setting = FileBackedValue<Bool?>(url: store.fileURL, read: { _ in
             let loaded = store.load()
-            return loaded.isRead ? loaded.defaults.showsTasksInCloud : nil
+            let hasUnknownValue = if case .readOnly(.unknownSettings(let names)) = loaded.status {
+                names.contains(SpaceDefaults.CodingKeys.cloudJournal.rawValue)
+            } else { false }
+            return loaded.isRead && !hasUnknownValue ? loaded.defaults.showsTasksInCloud : nil
         }, write: { _, _ in })
         cloudJournalCenter.settings[spaceID] = setting
         return setting.value
@@ -77,12 +83,14 @@ extension NiruxShellView {
         settleRetiringCloudJournals(now: now)
         let client = server.flatMap { cloudJournalClient(for: $0, now: now) }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
-        journalFinalMessages(server.map { cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true } ?? false)
+        journalFinalMessages(server.map {
+            cloudJournalCenter.turnedDown[$0] == nil && cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true
+        } ?? false)
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
         for workspace in shown {
             // No worker (two agents, or its Mission gone): Claude stopped.
-            let column = taskWorker(workspace, snapshot: snapshot)
+            guard let column = readCloudWorker(of: workspace, snapshot: snapshot) else { continue }
             let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
             let claude = foreground?.interactiveAgent == .claude ? column?.pty : nil
             guard workspace.cloudJournal != nil || (claude != nil && isCloudTask(workspace, now: now)) else { continue }
@@ -99,6 +107,13 @@ extension NiruxShellView {
         }
     }
 
+    /// `task`'s worker; nil while the process table or the Mission ledger
+    /// can't be read, which would read as Claude gone.
+    private func readCloudWorker(of task: WorkspaceState, snapshot: ProcessSnapshot) -> ColumnState?? {
+        guard !snapshot.isEmpty, task.missionID == nil || MissionStore.shared.ensureLoaded() else { return nil }
+        return .some(taskWorker(task, snapshot: snapshot))
+    }
+
     /// What a task's Claude said at the end of a turn.
     func cloudJournalSaid(_ words: String, by column: ColumnState, in workspace: WorkspaceState) {
         guard let line = workspace.cloudJournal?.line, showsInCloud(workspace) == true,
@@ -111,14 +126,16 @@ extension NiruxShellView {
     /// switch off) or whose journal is on a server no longer set: its
     /// journal retires there.
     func retireCloudJournal(of workspace: WorkspaceState) {
-        guard let journal = workspace.cloudJournal else { return }
+        guard var journal = workspace.cloudJournal else { return }
         workspace.cloudJournal = nil
+        journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }
 
     /// Each journal retiring closes its open question unanswered and says
     /// its task stopped, once read back. It goes once nothing is left to
-    /// write, or Settings › Nirux Cloud holds no token to write it.
+    /// write, Settings › Nirux Cloud holds no token to write it, or a week
+    /// after it retired.
     private func settleRetiringCloudJournals(now: Date) {
         let center = cloudJournalCenter
         var steps: [(key: UUID, client: NiruxCloudClient)] = []
@@ -132,8 +149,10 @@ extension NiruxShellView {
             case .read?, .launch?, nil: center.performing.contains(id)
             }
             let client = cloudJournalClient(for: journal.server, now: now)
-            let hasNoToken = if case .success(nil)? = center.clients[journal.server]?.answer { true } else { false }
-            guard hasLeft, !hasNoToken else {
+            let hasNoToken = if case .success(nil)? = center.tokens[journal.server]?.answer { true } else { false }
+            let hasExpired = journal.retiredAt.map { now.timeIntervalSince($0) >= 7 * 86_400 } ?? false
+            guard hasLeft, !hasNoToken, !hasExpired else {
+                if hasLeft, hasExpired { Self.cloudJournalLogger.notice("a task's journal unwritten for a week: dropped") }
                 center.reads[id] = nil
                 center.retryAt[id] = nil
                 return nil
@@ -169,7 +188,8 @@ extension NiruxShellView {
     }
 
     /// Hook receivers keep Claude's final messages while a space shows its
-    /// tasks on a server set, unless it speaks protocol 1 (`TurnEndMarker`).
+    /// tasks on a server set, unless it speaks protocol 1 or turned the
+    /// token down (`TurnEndMarker`).
     private func journalFinalMessages(_ journals: Bool) {
         let hooks = AgentHookCenter.shared
         guard hooks.journalsFinalMessages != journals else { return }
@@ -188,12 +208,49 @@ extension NiruxShellView {
         return url
     }
 
+    /// None while Access turns the token down: ten minutes, or until
+    /// Settings holds another.
     private func cloudJournalClient(for server: URL, now: Date) -> NiruxCloudClient? {
         let center = cloudJournalCenter
-        if center.clients[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
-            center.clients[server] = (Result { try cloudClient(for: server) }, now)
+        if center.tokens[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
+            center.tokens[server] = (Result { try sideEffects.cloudToken(server) }, now)
         }
-        return try? center.clients[server]?.answer.get()
+        guard let token = cloudJournalToken(for: server) else { return nil }
+        if let down = center.turnedDown[server] {
+            guard down.token != token || down.until <= now else { return nil }
+            center.turnedDown[server] = nil
+        }
+        return NiruxCloudClient(server: server, token: token, transport: sideEffects.cloudTransport)
+    }
+
+    /// The token `cloudJournalClient` sends to `server`.
+    private func cloudJournalToken(for server: URL) -> NiruxCloud.ServiceToken? {
+        try? cloudJournalCenter.tokens[server]?.answer.get()
+    }
+
+    /// Whether `error` says Access turned `token` down, kept as the one
+    /// it turned down.
+    private func noteTurnedDown(_ error: Error, sentWith token: NiruxCloud.ServiceToken?, to server: URL) -> Bool {
+        switch error as? NiruxCloudClient.Failure {
+        case .refused?, .signInAsked?:
+            cloudJournalCenter.turnedDown[server] = token.map { ($0, Date().addingTimeInterval(600)) }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Why the tasks of a space that shows them can't reach the server, as
+    /// last found.
+    func cloudJournalProblem() -> String? {
+        let center = cloudJournalCenter
+        guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
+        if center.turnedDown[server] != nil { return "Nirux Cloud turned the token down: save a new one in Settings › Nirux Cloud." }
+        if case .success(nil) = center.tokens[server]?.answer ?? Result(catching: { try sideEffects.cloudToken(server) }) {
+            return "Settings › Nirux Cloud holds no token for this server."
+        }
+        if let version = center.protocols[server], version < 2 { return "This server can’t show tasks a Mac runs: update nirux-cloud." }
+        return nil
     }
 
     /// `isTask`, which reads files: a workspace that is none is asked
@@ -208,23 +265,28 @@ extension NiruxShellView {
         return isTask
     }
 
-    /// Whether `server` keeps tasks a Mac runs, once it said; asked once
-    /// per launch, and again a minute after it couldn't answer.
+    /// Whether `server` keeps tasks a Mac runs, once it said: asked once
+    /// per launch, again a minute after it couldn't answer, and every ten
+    /// minutes while it can't.
     private func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
-        if let version = center.protocols[server] { return version >= 2 }
         let id = server.absoluteString
-        guard !center.performing.contains(id), center.retryAt[id].map({ $0 <= now }) ?? true else { return false }
+        let isDue = !center.performing.contains(id) && center.retryAt[id].map { $0 <= now } ?? true
+        if let version = center.protocols[server], version >= 2 || !isDue { return version >= 2 }
+        guard isDue else { return false }
         center.performing.insert(id)
+        let token = cloudJournalToken(for: server)
         Task {
-            let version = try? await client.protocolVersion()
-            center.performing.remove(id)
-            guard let version else {
-                center.retryAt[id] = Date().addingTimeInterval(60)
-                return
+            defer { center.performing.remove(id) }
+            do {
+                let version = try await client.protocolVersion()
+                center.protocols[server] = version
+                guard version < 2 else { return }
+                Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown")
+                center.retryAt[id] = Date().addingTimeInterval(600)
+            } catch {
+                if !noteTurnedDown(error, sentWith: token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
-            center.protocols[server] = version
-            if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
         }
         return false
     }
@@ -259,9 +321,8 @@ extension NiruxShellView {
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess?, snapshot: ProcessSnapshot) {
         let endedAt = pty.agentLastTurnEndedAt
         guard let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return }
-        // A slash command, a shell line or a task for the web would run, not answer.
         guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
-              !["/", "!", "&"].contains(where: typed.hasPrefix), let input = TypedPromptSanitizer.terminalInput(for: typed)
+              !TypedPromptSanitizer.readsAsCommand(typed), let input = TypedPromptSanitizer.terminalInput(for: typed)
         else {
             if let line = workspace.cloudJournal?.line { workspace.cloudJournal?.line = line.after(.agent(.skips(seq: answer.seq))) }
             return
@@ -285,7 +346,7 @@ extension NiruxShellView {
     private func performCloudStep(of key: UUID, client: NiruxCloudClient, waitsSince: TimeInterval?, now: Date) {
         let center = cloudJournalCenter
         let id = key.uuidString
-        guard let step = cloudJournal(key)?.line.step, step != .launch, !center.performing.contains(id),
+        guard let server = cloudJournal(key)?.server, let step = cloudJournal(key)?.line.step, step != .launch, !center.performing.contains(id),
               center.retryAt[id].map({ $0 <= now }) ?? true
         else { return }
         if case .read = step {
@@ -295,13 +356,17 @@ extension NiruxShellView {
             center.reads[id] = (waitsSince, now.addingTimeInterval(min(max(waited / 10, 2), 300)))
         }
         center.performing.insert(id)
+        let token = cloudJournalToken(for: server)
         Task { [weak self] in
             let event: NiruxCloud.Line.Event?
             do {
                 event = try await self?.cloudEvent(of: step, on: key, client: client)
             } catch {
                 event = NiruxCloud.Line.Event(failing: step, with: error)
-                if event == nil { center.retryAt[id] = Date().addingTimeInterval(center.retryDelay) }
+                // A token turned down waits for another instead.
+                if event == nil, self?.noteTurnedDown(error, sentWith: token, to: server) == false {
+                    center.retryAt[id] = Date().addingTimeInterval(center.retryDelay)
+                }
                 Self.cloudJournalLogger.error("\(id, privacy: .public): step failed: \(error.localizedDescription, privacy: .public)")
             }
             center.performing.remove(id)
@@ -321,20 +386,23 @@ extension NiruxShellView {
             return nil
         case .start:
             guard let title = cloudJournal(key)?.title else { return nil }
-            return .started(taskID: try await client.startOnMac(title: title, agent: .claude, workspace: .folder, key: key))
+            return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(title), agent: .claude, workspace: .folder, key: key))
         case .write(let kept):
             _ = try await client.append(kept.data, to: taskID, key: kept.key)
             return .wrote(kept.key)
         case .read(let after):
             return .read(try await client.journal(taskID, after: after))
         case .resume:
-            let journal = try await client.wholeJournal(taskID)
             // A journal retiring waits at no stop.
-            let snapshot = ProcessSnapshot()
-            let column = cloudTask(holding: key).flatMap { taskWorker($0, snapshot: snapshot) }
-            let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
-            let claude = foreground?.interactiveAgent == .claude ? column?.pty : nil
-            return .resumed(journal, at: claude.map { cloudStops(of: $0, foreground: foreground) } ?? [])
+            var stops: [NiruxCloud.Runner.Stop] = []
+            if let task = cloudTask(holding: key) {
+                let snapshot = ProcessSnapshot()
+                guard let column = readCloudWorker(of: task, snapshot: snapshot) else { return nil }
+                let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
+                let claude = foreground?.interactiveAgent == .claude ? column?.pty : nil
+                stops = claude.map { cloudStops(of: $0, foreground: foreground) } ?? []
+            }
+            return .resumed(try await client.wholeJournal(taskID), at: stops)
         }
     }
 }

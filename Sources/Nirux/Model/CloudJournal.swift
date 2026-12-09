@@ -8,9 +8,13 @@ struct CloudJournal: Codable, Equatable {
     /// The task's title: the server starts it under the one it has then.
     var title: String
     var line: NiruxCloud.Line
+    /// When its task left the server's page.
+    var retiredAt: Date?
 
     /// Read back from a last run: it launches anew.
     var relaunched: CloudJournal {
-        CloudJournal(server: server, title: title, line: line.after(.launched(keys: UUID())))
+        var journal = self
+        journal.line = line.after(.launched(keys: UUID()))
+        return journal
     }
 }
