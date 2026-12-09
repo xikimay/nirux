@@ -30,6 +30,7 @@ struct AgentQuestionTests {
         #expect(fields == [.init(name: "category", value: "moving costs"), .init(name: "year", value: "2026")])
         #expect(AgentQuestion.words(fields) == "category: “moving costs”, year: “2026”")
         #expect(try AgentQuestion.fields(nil, required: false).get() == [], "a question may be its subject alone")
+        #expect(try AgentQuestion.fields(NSNull(), required: false).get() == [], "fields: null")
         #expect(refusal(nil, required: true) == .noFields, "an answer says something")
         #expect(refusal([Any](), required: true) == .noFields)
         #expect(refusal("deductible: yes") == .fieldsShape)
@@ -68,9 +69,7 @@ struct AgentQuestionTests {
             .noAnswer: "“Taxes” ended its turn without answering your question about: Deductible amounts. Don't guess its answer: tell the user "
                 + "what you needed, or ask them.",
             .expired: "your question to “Taxes” about: Deductible amounts. Nirux ended it: no answer came in 24 hours. Don't guess",
-            .gone: "about: Deductible amounts. It ended unanswered: “Taxes” is no longer an agent of this space. Don't guess",
-            .undelivered: "Nirux couldn't give “Taxes” your question about: Deductible amounts. Its prompt took only part of it, or its Claude ended before Enter. Don't guess",
-        ]
+            .gone: "about: Deductible amounts. It ended unanswered: “Taxes” is no longer an agent of this space. Don't guess",        ]
         var waiting = question()
         waiting.waitsForUser = true
         #expect(AgentWake.talk(.outcome(waiting, .expired), at: now).prompt(now: now, timeZone: paris, other: "Taxes").contains(

@@ -239,10 +239,9 @@ extension NiruxShellView {
     /// Nirux's Esc at `time` stopped the turn in `column`, and no Stop says
     /// so: the wake that went before it is over, and its row says that it woke.
     func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
-        guard let wake = column.takeWakeTurn(endedAt: time, by: nil),
-              let task = workspaces.first(where: { $0.columns.contains { $0 === column } }) else { return }
+        guard let task = workspaces.first(where: { $0.columns.contains { $0 === column } }) else { return }
         answerTurnEnded(in: task, column: column, at: time)
-        guard task.wakeTurnEnded(wokeAt: wake.wokeAt, nil) else { return }
+        guard let wake = column.takeWakeTurn(endedAt: time, by: nil), task.wakeTurnEnded(wokeAt: wake.wokeAt, nil) else { return }
         saveState()
         updateSidebar()
     }
@@ -262,17 +261,19 @@ extension NiruxShellView {
         updateSidebar()
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
+            // Another agent's message its agent can't have read whole goes again.
+            let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
             if typed != .left {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
-                self.noteWent(wake, into: column, at: now)
+                if !again { self.noteWent(wake, into: column, at: now) }
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
-            } else if task.isResident, task[keyPath: wake.slot] == next {
+            }
+            if again, task.isResident, task[keyPath: wake.slot] == next {
                 task[keyPath: wake.slot] = wake
                 self.saveState()
                 self.updateSidebar()
             }
-            if [.cut, .endedBeforeEnter].contains(typed) { self.notGiven(wake) }
             let what = wake.talk.map { talk in
                 if case .question = talk { return "the question of “\(self.otherAgent(of: talk))”" }
                 return "what came of its question"
@@ -294,11 +295,11 @@ extension NiruxShellView {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 // In the worker's column, which may not be the one its wake was noted in.
                 let snapshot = ProcessSnapshot()
-                if let column = self.taskWorker(task, snapshot: snapshot), let claude = column.pty?.foregroundProcess(snapshot: snapshot),
-                   claude.interactiveAgent == .claude {
+                let column = self.taskWorker(task, snapshot: snapshot)
+                if let column, let claude = column.pty?.foregroundProcess(snapshot: snapshot), claude.interactiveAgent == .claude {
                     self.noteOpened(on: task, in: column, claude.instance)
-                    self.noteWent(wake, into: column, at: now)
                 }
+                self.noteWent(wake, into: column, at: now)
             } else if wake.byUser {
                 task[keyPath: wake.slot]?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)

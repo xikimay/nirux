@@ -25,8 +25,9 @@ final class AgentTalkFlowTests: XCTestCase {
         let shell = harness.shell
         let folder = harness.home + "/Nirux Tasks/" + name
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let before = Set(shell.workspaces.map(\.id))
         shell.addWorkspace(title: name, cwd: folder, profileID: space, taskFolder: folder)
-        let task = try XCTUnwrap(shell.workspaces.first { $0.title == name })
+        let task = try XCTUnwrap(shell.workspaces.first { !before.contains($0.id) })
         XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), true))
         if shell.usageMonitor == nil {
             let monitor = UsageMonitor(sources: UsageSources(home: harness.home), catalog: { UsageCatalog() })
@@ -185,9 +186,12 @@ final class AgentTalkFlowTests: XCTestCase {
 
             XCTAssertFalse(try ask("Taxes", "Deductible amounts", from: moving, harness).isError)
             XCTAssertTrue(try refusal("Garden").hasPrefix("Your question to “Taxes” is still open: one at a time."))
-            XCTAssertEqual(try refusal("Moving", from: taxes),
-                           "Another agent's question to you is open: an agent answering one asks no one. Ask again later. Nothing was asked.")
+            XCTAssertEqual(try refusal("Garden", from: taxes), "Another agent's question to you waits for the user's Allow: "
+                           + "an agent asked asks no one until it is over. Ask again later. Nothing was asked.")
             XCTAssertEqual(try refusal("Taxes", from: garden), "“Taxes” is busy with another question: ask again later. Nothing was asked.")
+            shell.allowQuestion(of: moving.task)
+            XCTAssertEqual(try refusal("Garden", from: taxes),
+                           "Another agent's question to you is open: an agent answering one asks no one. Ask again later. Nothing was asked.")
             XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code agents only, for now. Nothing was asked.")
             shell.demoteResident(garden.task)
             XCTAssertTrue(try refusal("Taxes", from: garden).hasPrefix("Only a task the user keeps as an agent asks other agents"))
@@ -203,6 +207,15 @@ final class AgentTalkFlowTests: XCTestCase {
             let asked = try ask(shown, "Deductible amounts", from: moving, harness)
             XCTAssertFalse(asked.isError, asked.text)
             XCTAssertEqual(moving.task.asking?.to, quarterly.id)
+
+            // Two agents of the space named alike: neither is guessed.
+            let twin = try kept("Taxes", harness)
+            let tie = try ask("Taxes", "Forms", from: try kept("Rent", harness), harness)
+            XCTAssertEqual(tie.text, "More than one agent of this space is named “Taxes”: ask the user to rename one, then ask again. Nothing was asked.")
+            // Its own name, shared: the other is asked.
+            let other = try ask("Taxes", "Forms", from: twin, harness)
+            XCTAssertFalse(other.isError, other.text)
+            XCTAssertEqual(twin.task.asking?.to, taxes.task.id)
         }
     }
 
@@ -311,10 +324,15 @@ final class AgentTalkFlowTests: XCTestCase {
             shell.checkAgentWakes(now: goes)
             harness.waitUntil("the question in a prompt") { [taxes, second].contains { $0.claude.input.contains("about: Deductible amounts.") } }
             let (took, other) = taxes.claude.input.contains("about: Deductible amounts.") ? (taxes, second) : (second, taxes)
+            XCTAssertEqual(try answer([["name": "deductible", "value": "yes"]], from: other, harness).text,
+                           "No question waits for your answer: it ended, or none was asked. Nothing was sent.")
             try endTurn(of: other, in: shell, at: goes + 1)
+            var settled = false
+            DispatchQueue.main.async { settled = true }
+            harness.waitUntil("its turn's end settled") { settled }
             XCTAssertNotNil(moving.task.asking, "another Claude's turn")
             try endTurn(of: took, in: shell, at: goes + 2)
-            XCTAssertNil(moving.task.asking)
+            harness.waitUntil("its turn's end ends it") { moving.task.asking == nil }
         }
     }
 

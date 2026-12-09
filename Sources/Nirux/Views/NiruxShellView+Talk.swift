@@ -19,7 +19,11 @@ extension NiruxShellView {
         let snapshot = ProcessSnapshot()
         guard caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent == .claude
         else { return refuse("Nirux carries questions between Claude Code agents only, for now.") }
-        if isAsked(caller) { return refuse("Another agent's question to you is open: an agent answering one asks no one. Ask again later.") }
+        if let toCaller = question(to: caller) {
+            return refuse(toCaller.waitsForUser
+                ? "Another agent's question to you waits for the user's Allow: an agent asked asks no one until it is over. Ask again later."
+                : "Another agent's question to you is open: an agent answering one asks no one. Ask again later.")
+        }
         if let open = caller.asking {
             return refuse("Your question to “\(open.toName)” is still open: one at a time. What comes of it comes into your prompt.")
         }
@@ -30,19 +34,23 @@ extension NiruxShellView {
             agent.isResident && !agent.isClosing && !agent.isInactive
                 && [agent.title, Self.bannerName(of: agent)].contains { $0.caseInsensitiveCompare(to) == .orderedSame }
         }
-        guard let answerer = named.first(where: { $0.profileID == caller.profileID }) else {
+        let mine = named.filter { $0.profileID == caller.profileID && $0 !== caller }
+        if mine.count > 1 {
+            return refuse("More than one agent of this space is named “\(to)”: ask the user to rename one, then ask again.")
+        }
+        guard let answerer = mine.first else {
+            if named.contains(where: { $0 === caller }) { return refuse("“\(Self.bannerName(of: caller))” is you: ask another agent.") }
             if !named.isEmpty { return refuse("“\(to)” is an agent of another space: an agent asks only the agents of its own space.") }
             let others = agents(of: caller.profileID).filter { $0 !== caller }.map { "“\(Self.bannerName(of: $0))”" }
             return refuse(others.isEmpty ? "No other agent is kept in this space."
                 : "No agent of this space is named “\(to)”. Its other agents: \(others.joined(separator: ", ")).")
         }
         let name = Self.bannerName(of: answerer)
-        guard answerer !== caller else { return refuse("“\(name)” is you: ask another agent.") }
         let agents = answerer.columns.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
         if let other = agents.first, !agents.contains(.claude) {
             return refuse("Nirux wakes Claude Code agents only, for now: “\(name)” runs \(other.productName).")
         }
-        if answerer.asking != nil || answerer.message != nil || isAsked(answerer) { return refuse("“\(name)” is busy with another question: ask again later.") }
+        if answerer.asking != nil || answerer.message != nil || question(to: answerer) != nil { return refuse("“\(name)” is busy with another question: ask again later.") }
         let subject: String, fields: [AgentQuestion.Field]
         do {
             subject = try AgentQuestion.subject(arguments["subject"] as? String).get()
@@ -71,8 +79,9 @@ extension NiruxShellView {
     /// the Nirux MCP server's word (`NiruxMCPServer.watchListing`).
     static let listingLead: TimeInterval = 5
 
-    func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, answer: LeadAnswer) {
-        guard let asker = asker(answeredBy: caller) else {
+    func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
+        // Its Claude's, which the question went to.
+        guard let asker = asker(answeredBy: caller), asker.asking?.wentTo.map({ $0 == agentUUID }) ?? true else {
             return answer("No question waits for your answer: it ended, or none was asked. Nothing was sent.", true)
         }
         switch AgentQuestion.fields(arguments["fields"], required: true) {
@@ -95,22 +104,15 @@ extension NiruxShellView {
         task.isResident && !task.isClosing && !task.isInactive && task.profileID == spaceID
     }
 
-    /// Another agent's question to `task` is open, allowed or not.
-    func isAsked(_ task: WorkspaceState) -> Bool {
-        workspaces.contains { $0.asking?.to == task.id }
+    /// Another agent's question to `task`, allowed or not.
+    func question(to task: WorkspaceState) -> AgentQuestion? {
+        workspaces.lazy.compactMap(\.asking).first { $0.to == task.id }
     }
 
     /// The agent whose question `task` answers: typed into its prompt, and
     /// not closing.
     func asker(answeredBy task: WorkspaceState) -> WorkspaceState? {
         workspaces.first { asker in !asker.isClosing && asker.asking.map { $0.to == task.id && $0.wentAt != nil } == true }
-    }
-
-    /// `wake`, a question, can't be read whole: its asker is told so.
-    func notGiven(_ wake: AgentWake) {
-        guard case .question(let question, let from)? = wake.talk,
-              let asker = workspaces.first(where: { $0.id == from }), asker.asking?.id == question.id else { return }
-        endQuestion(of: asker, .undelivered)
     }
 
     /// `wake`, a question, went into `column`'s prompt at `now`.

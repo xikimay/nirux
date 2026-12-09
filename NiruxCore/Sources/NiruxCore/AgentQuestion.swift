@@ -29,9 +29,6 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
         case expired
         /// The agent asked is no agent of the space anymore.
         case gone
-        /// Only its start reached the other's prompt, or its Claude ended
-        /// before Enter.
-        case undelivered
     }
 
     public var id: String
@@ -119,7 +116,7 @@ extension AgentQuestion {
     /// cleaned as a subject is, at most `maxFields`; one at least where
     /// `required` (an answer).
     public static func fields(_ value: Any?, required: Bool) -> Result<[Field], Refusal> {
-        guard let value else { return required ? .failure(.noFields) : .success([]) }
+        guard let value, !(value is NSNull) else { return required ? .failure(.noFields) : .success([]) }
         guard let list = value as? [Any] else { return .failure(.fieldsShape) }
         if list.isEmpty, required { return .failure(.noFields) }
         guard list.count <= maxFields else { return .failure(.tooManyFields) }

@@ -351,7 +351,9 @@ final class AgentHookCenter {
                 }
                 writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
             }
-            onClaudeTurnEnd?(resolution.workspace, resolution.column, event.timestamp)
+            // Not inside the drain that applies it: what it ends may type a prompt.
+            let (workspace, column, endedAt) = (resolution.workspace, resolution.column, event.timestamp)
+            DispatchQueue.main.async { [weak self] in self?.onClaudeTurnEnd?(workspace, column, endedAt) }
         }
         return outcome
     }

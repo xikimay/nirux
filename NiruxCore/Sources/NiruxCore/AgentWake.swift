@@ -400,8 +400,6 @@ extension AgentWake {
                 return "\(noted) your question to “\(other)” \(subject) It waited \(hours) hours for the user's Allow: Nirux ended it." + goOn
             }
             return "\(noted) your question to “\(other)” \(subject) Nirux ended it: no answer came in \(hours) hours." + unanswered
-        case .outcome(_, .undelivered):
-            return "\(noted) Nirux couldn't give “\(other)” your question \(subject) Its prompt took only part of it, or its Claude ended before Enter." + unanswered
         case .outcome(_, .gone):
             return "\(noted) your question to “\(other)” \(subject) It ended unanswered: “\(other)” is no longer an agent of this space."
                 + unanswered
