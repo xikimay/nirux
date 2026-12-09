@@ -526,6 +526,10 @@ extension NiruxShellView {
             panel.setResult(kept.isEmpty ? .done("Workspace closed") : .skipped(Self.keptOpenText(kept)), for: candidate.path)
             runWorktreeCleanups(rest, in: panel, finished: finished)
         case .ready(let plan, _):
+            guard !keptAgentWorks(in: candidate.path) else {
+                panel.setResult(.skipped("Not run: an agent you keep works there"), for: candidate.path)
+                return runWorktreeCleanups(rest, in: panel, finished: finished)
+            }
             // A "Clean Up Worktree…" of the same folder may still be running.
             let key = candidate.path.comparablePath
             guard worktreeCleanupsInFlight.insert(key).inserted else {

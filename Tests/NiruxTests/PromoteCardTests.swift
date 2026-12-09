@@ -56,6 +56,22 @@ final class PromoteCardTests: XCTestCase {
     /// The card shows the face the task would get, its purpose in quotes,
     /// what keeping does; Another Face picks one no agent of the space has;
     /// Promote keeps it with the face shown.
+    /// Where GitHub merges a code task's branch, the card says its pull
+    /// request goes on as a task's.
+    func testACodeTasksCardSaysWhatComesOfItsPullRequest() throws {
+        try UIFlowHarness.run { harness in
+            let character = harness.shell.workspaceStore.drawnCharacter(of: try folderTask("Parser", in: harness))
+            let card = PromoteCard(
+                name: "Parser", purpose: nil, space: "Tools", wakes: false, landing: .pullRequest, character: character, mayMove: { false }
+            )
+            card.begin(on: harness.window)
+            defer { card.close() }
+            XCTAssertEqual(card.noteLabel.stringValue, "It stays at the top of “Tools” and remembers."
+                + " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder."
+                + " Demote to Task undoes it.")
+        }
+    }
+
     func testTheCardKeepsItWithTheFaceShown() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

@@ -544,9 +544,9 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             shell.requestResidentPromotion(of: parser)
             let card = try XCTUnwrap(shell.promoteCard)
             XCTAssertTrue(card.noteLabel.stringValue.hasSuffix(
-                " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder."
+                " Keep in Project… merges its branch as a task’s; once merged, nothing closes it or cleans up its folder."
                     + " Demote to Task undoes it."
-            ), card.noteLabel.stringValue)
+            ), "no GitHub here: \(card.noteLabel.stringValue)")
             try XCTUnwrap(card.promoteButton).performClick(nil)
             XCTAssertTrue(parser.isResident)
             XCTAssertNil(shell.mergedCleanupOffer(workspaceIndex: try index()))

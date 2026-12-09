@@ -304,6 +304,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             )
             shell.handleLeadRequest(request) { text, isError in answer.value = (text, isError) }
             harness.waitUntil("GitHub asked") { !shell.worktreeCleanupsInFlight.isEmpty }
+            XCTAssertEqual(shell.residentOffer(task), .refused(NiruxShellView.busyResidentRefusal))
             shell.setResident(task, true)
             FileManager.default.createFile(atPath: gate, contents: nil)
             harness.waitUntil("the answer") { answer.value != nil }

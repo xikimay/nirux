@@ -26,6 +26,7 @@ extension NiruxShellView {
     static let waitingResidentRefusal = "Not started: it starts once what it waits for merges."
     static let notTaskResidentRefusal = "Only a task can become an agent: start one with ⌘N."
     static let goneResidentRefusal = "Its folder is gone: nothing is left to keep."
+    static let busyResidentRefusal = "A merge or clean-up of its folder is running."
 
     /// Nil: nothing to offer (the Lead, a closing one). A workspace whose
     /// folder is gone or that is no task (a main checkout) is refused, and
@@ -34,6 +35,9 @@ extension NiruxShellView {
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
         guard !workspace.isClosing, !workspace.isLead else { return nil }
         if workspace.isResident { return .demote }
+        if let path = Self.worktreeCleanupPath(forCwd: workspace.cwd), worktreeCleanupsInFlight.contains(path.comparablePath) {
+            return .refused(Self.busyResidentRefusal)
+        }
         // What unarchiving wouldn't change comes first.
         if workspace.isWaitingTask { return .refused(Self.waitingResidentRefusal) }
         guard FileManager.default.fileExists(atPath: workspace.cwd) else { return .refused(Self.goneResidentRefusal) }

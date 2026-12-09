@@ -10,6 +10,13 @@ final class PromoteCard: NSObject {
     static let promoteTitle = "Promote to Agent"
     static let anotherTitle = "Another Face"
 
+    static func landingWords(_ landing: Landing) -> String {
+        switch landing {
+        case .pullRequest: "Its branch’s pull request is reviewed, queued and merged as a task’s"
+        case .keepInProject: "Keep in Project… merges its branch as a task’s"
+        }
+    }
+
     let titleLabel = NSTextField(wrappingLabelWithString: "")
     /// Its purpose, in quotes: what it says it keeps. Empty without one.
     let sayLabel = NSTextField(wrappingLabelWithString: "")
@@ -25,8 +32,11 @@ final class PromoteCard: NSObject {
     private let space: String
     /// Its agent is Claude Code, which Nirux wakes.
     private let wakes: Bool
-    /// In a worktree: its branch may have a pull request.
-    private let isCodeTask: Bool
+    /// How a code task's branch lands; nil for a folder task.
+    enum Landing {
+        case pullRequest, keepInProject
+    }
+    private let landing: Landing?
     /// Whether its face may move now: asked at each one it shows.
     private let mayMove: () -> Bool
     /// Another face than the one shown, none of the space's.
@@ -35,7 +45,7 @@ final class PromoteCard: NSObject {
     var onPromote: (AgentCharacter, NSRect?) -> Void = { _, _ in }
 
     init(
-        name: String, purpose: String?, space: String, wakes: Bool, isCodeTask: Bool, character: AgentCharacter,
+        name: String, purpose: String?, space: String, wakes: Bool, landing: Landing?, character: AgentCharacter,
         mayMove: @escaping () -> Bool
     ) {
         self.name = name
@@ -43,7 +53,7 @@ final class PromoteCard: NSObject {
         self.purpose = said.isEmpty ? nil : said
         self.space = space
         self.wakes = wakes
-        self.isCodeTask = isCodeTask
+        self.landing = landing
         self.character = character
         self.mayMove = mayMove
         face = AgentCharacterView(.agent(character), state: .idle, side: Self.faceSide, moves: mayMove())
@@ -108,7 +118,7 @@ final class PromoteCard: NSObject {
         sayLabel.toolTip = purpose
         noteLabel.stringValue = "It stays at the top of “\(space)” and remembers."
             + (wakes ? " It wakes when something is due." : "")
-            + (isCodeTask ? " Its branch’s pull request is reviewed, queued and merged as a task’s; once merged, nothing closes it or cleans up its folder." : "")
+            + (landing.map { " " + Self.landingWords($0) + "; once merged, nothing closes it or cleans up its folder." } ?? "")
             + " Demote to Task undoes it."
         let labels: [(NSTextField, NSFont, NSColor, Int)] = [
             (titleLabel, Theme.Font.title, Theme.Color.textPrimary, 2),
