@@ -65,6 +65,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let server = Self.server
             let app = NiruxApp()
             app.shell = shell
+            defer { app.shell = nil }
             shell.sideEffects.cloudTransport = { request in
                 try await MainActor.run {
                     let reply = try cloud.answer(request)
