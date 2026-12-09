@@ -193,6 +193,7 @@ extension SidebarView {
 
     /// A task's row the day plan hides under a folded feature, as last built.
     func isHiddenUnderFold(_ row: WorkspaceInfo) -> Bool {
+        if finishedIDs.contains(row.id) { return !showsFinished }
         guard plan != nil, !row.isInactive, !row.isPinned else { return false }
         return !(builtPlanRows + builtTaskRows).contains { if case .workspace(let info) = $0.row { info.id == row.id } else { false } }
     }

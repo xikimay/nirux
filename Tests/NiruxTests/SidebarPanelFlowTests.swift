@@ -1020,6 +1020,15 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             kept.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
             XCTAssertTrue(try keptOrganize().contains(SidebarView.keepInTasksTitle))
             XCTAssertEqual(finish(), .merged(pullRequest: 53))
+            // Move Up steps past it, folded under Finished.
+            shell.isSidebarExpanded = true
+            shell.sidebar.isExpanded = true
+            shell.addWorkspace(title: "last", cwd: harness.repo)
+            let last = try XCTUnwrap(shell.activeWorkspace)
+            let listed = { shell.visibleWorkspaceIndices.map { shell.workspaces[$0] }.filter { !$0.isInactive }.map(\.title) }
+            let above = try XCTUnwrap(listed().dropLast(2).last)
+            harness.perform(["Organize", "Move Up"], in: try menu(for: last))
+            XCTAssertEqual(Array(listed().suffix(3)), ["last", above, "kept"])
             harness.perform(["Organize", SidebarView.keepInTasksTitle], in: try menu(for: kept))
             XCTAssertNil(finish())
             let keptAt = try XCTUnwrap(kept.keptInTasksAt)

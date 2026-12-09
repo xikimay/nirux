@@ -72,13 +72,13 @@ extension SidebarView {
         // press on either is a click. A card drags among the cards with no
         // parent.
         guard let dragged = lastInfos.first(where: { $0.index == workspaceIndex }), !dragged.isPinned, !dragged.isNested,
-              !inFeatureIDs.contains(dragged.id)
+              !listedApart.contains(dragged.id)
         else { return nil }
         // With the day plan, a feature's tasks and their sub-tasks are listed in it and drag in the plan.
         let section = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned }
         var inPlan = false
         let listed = section.filter { info in
-            if !info.isNested { inPlan = inFeatureIDs.contains(info.id) }
+            if !info.isNested { inPlan = listedApart.contains(info.id) }
             return !inPlan
         }
         let group = listed.filter { !$0.isNested }
@@ -141,11 +141,15 @@ extension SidebarView {
         return y
     }
 
-    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, the features' included.
+    /// The tasks listed apart from those that drag among the cards: in a feature of the day plan, or under Finished.
+    var listedApart: Set<String> { inFeatureIDs.union(finishedIDs) }
+
+    /// A drop's place among the tasks that drag, as the store counts it: among all the tasks, those listed apart included.
     func storePosition(_ target: Int, draggedID: String) -> Int {
-        guard !inFeatureIDs.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
+        let apart = listedApart
+        guard !apart.isEmpty, let dragged = lastInfos.first(where: { $0.id == draggedID }) else { return target }
         let tasks = displayedWorkspaceInfos.filter { $0.isInactive == dragged.isInactive && !$0.isPinned && !$0.isNested }
-        let dragging = tasks.filter { !inFeatureIDs.contains($0.id) }
+        let dragging = tasks.filter { !apart.contains($0.id) }
         guard dragging.indices.contains(target) else { return target }
         return tasks.firstIndex { $0.id == dragging[target].id } ?? target
     }

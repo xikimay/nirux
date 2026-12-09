@@ -197,7 +197,7 @@ extension NiruxShellView {
                 waitsOnUser: waiting.map { $0.dialog ?? "in its terminal" },
                 question: question.map { DailyPass.TaskActivity.Question(id: $0.id, handedToUser: $0.handedToUserBecause != nil) },
                 pullRequest: task.prInfo, pullRequestReadAt: task.pullRequestReadAt, lastTurnAt: task.lastActivityAt,
-                resultAt: DailyPass.resultAt(own)
+                resultAt: DailyPass.resultAt(own), keptInTasksAt: task.keptInTasksAt
             )
             return (activity, task.cwd, repositoryAnchor(of: task, in: space)?.folder)
         }

@@ -462,9 +462,9 @@ extension NiruxShellView {
             showRenamePanel(workspaceIndex: workspaceIndex)
             return
         case .moveUp:
-            didChange = workspaceStore.moveWorkspace(at: workspaceIndex, delta: -1)
+            didChange = moveAmongListed(workspaceIndex, delta: -1)
         case .moveDown:
-            didChange = workspaceStore.moveWorkspace(at: workspaceIndex, delta: 1)
+            didChange = moveAmongListed(workspaceIndex, delta: 1)
         case .moveOutOfParent:
             didChange = workspaceStore.moveOutOfParent(at: workspaceIndex)
         case .markActive:
@@ -573,6 +573,13 @@ extension NiruxShellView {
             refreshGitContextNow(for: restored)
             refreshPRInfo(for: [restored])
         }
+    }
+
+    /// Finished lists its tasks apart: Move Up and Down step among the tasks of the list it is in.
+    private func moveAmongListed(_ workspaceIndex: Int, delta: Int) -> Bool {
+        let finished = sidebar.finishedIDs
+        let isFinished = finished.contains(workspaces[workspaceIndex].id)
+        return workspaceStore.moveWorkspace(at: workspaceIndex, delta: delta) { finished.contains($0.id) == isFinished }
     }
 
     /// Drop handler for sidebar drag-reorder: move the workspace to an

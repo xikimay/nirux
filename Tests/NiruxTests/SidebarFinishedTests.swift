@@ -58,12 +58,17 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(cardIndices(sidebar), [1, 2, 3, 6, 0, 4, 5])
         XCTAssertEqual(finishedRow(sidebar)?.isAccessibilityExpanded(), true)
 
-        sidebar.update(profiles: [profile("a", isActive: false), profile("b", isActive: true)], workspaces: tasks)
+        let other = [profile("a", isActive: false), profile("b", isActive: true)]
+        sidebar.update(profiles: other, workspaces: tasks)
         XCTAssertEqual(cardIndices(sidebar), [1, 2, 3, 6])
 
-        // Nothing over: no Finished row.
-        sidebar.update(profiles: spaces, workspaces: [task("working", index: 0), task("on screen", index: 1, finish: merged, isActive: true)])
+        // Nothing over: no Finished row, and the next one to finish comes folded.
+        try XCTUnwrap(finishedRow(sidebar)).accessibilityPerformPress()
+        let working = task("working", index: 0)
+        sidebar.update(profiles: other, workspaces: [working, task("on screen", index: 1, finish: merged, isActive: true)])
         XCTAssertEqual(cardIndices(sidebar), [0, 1])
         XCTAssertNil(finishedRow(sidebar))
+        sidebar.update(profiles: other, workspaces: [working, task("merged", index: 1, finish: merged)])
+        XCTAssertEqual(cardIndices(sidebar), [0])
     }
 }

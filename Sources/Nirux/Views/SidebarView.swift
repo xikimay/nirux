@@ -244,8 +244,10 @@ final class SidebarView: NSView {
         renderNow()
     }
 
-    /// The tasks under Finished are listed: folded again in another space.
+    /// The tasks under Finished are listed: folded again in another space, or once none is left.
     var showsFinished = false
+    /// The tasks under Finished, as last built: they don't drag or move among the others.
+    var finishedIDs: Set<String> = []
 
     func toggleFinished() {
         showsFinished.toggle()

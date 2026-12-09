@@ -223,9 +223,10 @@ extension NiruxShellView {
     }
 
     /// How a task's work ended, for the sidebar's Finished: the digest's closable task (`DailyPass.finish`), and a day
-    /// without activity, so a task merged or closed a moment ago keeps its row.
+    /// without activity, so a task merged or closed a moment ago keeps its row. From what a refresh reads: turns and
+    /// checks, not commits or GitHub's merged list.
     static func finish(of workspace: WorkspaceState, missions: [Mission], now: TimeInterval) -> DailyPass.Finish? {
-        guard !workspace.isLead, !workspace.isResident, !workspace.isInactive else { return nil }
+        guard !workspace.isLead, !workspace.isResident, !workspace.isInactive, !workspace.isClosing else { return nil }
         let task = DailyPass.TaskActivity(
             id: workspace.id, title: workspace.title, isFolderTask: workspace.isFolderTask, pullRequest: workspace.prInfo,
             pullRequestReadAt: workspace.pullRequestReadAt, lastTurnAt: workspace.lastActivityAt, resultAt: DailyPass.resultAt(missions),

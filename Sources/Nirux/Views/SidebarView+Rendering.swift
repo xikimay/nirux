@@ -32,6 +32,8 @@ extension SidebarView {
             scheduleBlink()
         }
         guard isExpanded else {
+            // The rail lists every task.
+            finishedIDs = []
             dropUnusedCards()
             // Kept across rebuilds, put back by the next expanded one.
             onboardingCardView?.removeFromSuperview()
@@ -51,7 +53,9 @@ extension SidebarView {
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks)
         planned.tasks = finished.kept
-        let finishedCount = finished.finished.count { if case .workspace = $0 { true } else { false } }
+        finishedIDs = Set(finished.finished.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
+        let finishedCount = finishedIDs.count
+        if finishedCount == 0 { showsFinished = false }
         let shownFinished = showsFinished ? finished.finished : []
         inFeatureIDs = planned.inFeature
         let inactiveInfos = displayedWorkspaceInfos.filter { $0.isInactive }

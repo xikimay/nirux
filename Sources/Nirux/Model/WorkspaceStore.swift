@@ -199,9 +199,11 @@ final class WorkspaceStore {
     }
 
     @discardableResult
-    func moveWorkspace(at index: Int, delta: Int) -> Bool {
+    /// `isListedWith`: a neighbour the sidebar shows in the same list; the move steps past the others.
+    func moveWorkspace(at index: Int, delta: Int, isListedWith: (WorkspaceState) -> Bool = { _ in true }) -> Bool {
         guard delta != 0, let (candidates, position) = siblingGroup(of: index) else { return false }
-        let newPosition = position + delta
+        var newPosition = position + delta
+        while candidates.indices.contains(newPosition), !isListedWith(workspaces[candidates[newPosition]]) { newPosition += delta.signum() }
         guard candidates.indices.contains(newPosition) else { return false }
 
         let workspace = workspaces[index]
