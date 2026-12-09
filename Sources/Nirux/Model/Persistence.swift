@@ -109,8 +109,8 @@ enum Persistence {
         struct Saved: Decodable {
             struct Workspace: Decodable {
                 struct Asking: Decodable {
-                    let to: String
-                    let waitsForUser: Bool
+                    let to: String?
+                    let waitsForUser: Bool?
                 }
                 let id: String?
                 let profileID: String?
@@ -125,7 +125,7 @@ enum Persistence {
         else { return nil }
         return SavedWorkspace(
             spaceID: workspace.profileID ?? WorkspaceProfile.defaultID, isResident: workspace.isResident ?? false,
-            isAsked: saved.workspaces.contains { $0.asking.map { $0.to == workspaceID && !$0.waitsForUser } == true }
+            isAsked: saved.workspaces.contains { $0.asking.map { $0.to == workspaceID && $0.waitsForUser == false } == true }
         )
     }
 

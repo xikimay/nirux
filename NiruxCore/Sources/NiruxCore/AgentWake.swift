@@ -455,7 +455,8 @@ extension AgentWake {
     /// `atShell`: its terminal is at the user's shell or a program of
     /// theirs. `blocked`: why no Claude can take it.
     public func state(now: TimeInterval, hold: Hold?, atShell: Bool, blocked: String? = nil) -> State {
-        if !byUser, now < at { return .next }
+        // A message is never asleep: it goes once its prompt is free.
+        if !byUser, talk == nil, now < at { return .next }
         if let blocked { return .blocked(why: blocked) }
         // At their shell nothing tries a failed wake again: Wake Now does.
         if let failure, !atShell { return .failed(why: failure.why) }

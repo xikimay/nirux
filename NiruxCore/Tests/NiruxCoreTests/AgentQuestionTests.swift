@@ -86,6 +86,7 @@ struct AgentQuestionTests {
         #expect(asked.counted(in: [], at: now, timeZone: paris) == [now])
         #expect(asked.step(AgentWake.Agent(terminal: .claude(promptFree: true, openedOnTheWake: false), hold: nil, startsFresh: false), now: now)
             == .write(fresh: false, late: false))
+        #expect(asked.state(now: now - 5, hold: nil, atShell: false) == .waking, "never asleep, even before it goes")
         #expect(asked.line(.waking, when: "", other: "Moving") == "Moving asks · waits for its prompt")
         #expect(asked.line(.waitsForClaude, when: "", other: "Moving") == "Moving asks · Claude is closed")
         #expect(asked.line(.blocked(why: "Codex runs there"), when: "", other: "Moving") == "Moving asks · Codex runs there")

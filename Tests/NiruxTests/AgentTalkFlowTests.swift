@@ -118,6 +118,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(moving.task.mayAsk, [taxes.task.id])
             XCTAssertEqual(try line(of: moving.task, in: shell), "Asking Taxes · waits for its prompt")
             XCTAssertEqual(try line(of: taxes.task, in: shell), "Moving asks · waits for its prompt")
+            XCTAssertEqual(shell.sidebar.lastInfos.first { $0.id == taxes.task.id }?.characterState, .waking, "never asleep on it")
             XCTAssertTrue(try answer(answered, from: taxes, harness).isError, "not in its prompt yet")
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
             shell.checkAgentWakes(now: goes)
