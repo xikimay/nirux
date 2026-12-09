@@ -61,7 +61,7 @@ extension NiruxShellView {
             ?? "Open Claude Code in “\(name)” first: its looks go to it."
     }
 
-    private func claudeTerminals(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [ColumnState] {
+    func claudeTerminals(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [ColumnState] {
         task.columns.filter { $0.pty != nil && !$0.isClosing && $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
     }
 

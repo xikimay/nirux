@@ -23,15 +23,47 @@ public struct AgentCharacter: Codable, Hashable, Sendable {
     /// space's others) leaves apart: never one of theirs while one is left,
     /// a shape of its own while one is left, then a light of its own.
     public static func drawn(from name: String, apartFrom taken: [AgentCharacter]) -> AgentCharacter {
-        // FNV-1a: the same on every launch, as a name's character must be.
-        let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
-        let shapes = Shape.allCases.startingAt(hash % UInt64(Shape.allCases.count))
-        let lights = Light.allCases.startingAt(hash / UInt64(Shape.allCases.count) % UInt64(Light.allCases.count))
-        let all = shapes.flatMap { shape in lights.map { AgentCharacter(shape: shape, light: $0) } }
-        func crowd(_ character: AgentCharacter) -> (Int, Int, Int) {
-            (taken.contains(character) ? 1 : 0, taken.count { $0.shape == character.shape }, taken.count { $0.light == character.light })
+        draws(from: name).min { $0.crowd(taken) < $1.crowd(taken) } ?? AgentCharacter(shape: .round, light: .coral)
+    }
+
+    /// Another Face: none of `taken`, then neither the shape nor the light of
+    /// `shown`, then apart from `taken` as `drawn` is, each while one is
+    /// left; of those, the nearest after `shown` in the name's shapes, then
+    /// its lights, so each press moves on in both.
+    public static func another(than shown: AgentCharacter, from name: String, apartFrom taken: [AgentCharacter]) -> AgentCharacter {
+        let (shapes, lights) = orders(from: name)
+        func after<T: Equatable>(_ order: [T], _ from: T, _ to: T) -> Int {
+            ((order.firstIndex(of: to) ?? 0) - (order.firstIndex(of: from) ?? 0) + order.count) % order.count
         }
-        return all.min { crowd($0) < crowd($1) } ?? AgentCharacter(shape: .round, light: .coral)
+        func key(_ character: AgentCharacter) -> [Int] {
+            let (isTaken, shapeCrowd, lightCrowd) = character.crowd(taken)
+            return [
+                isTaken, character.shape == shown.shape ? 1 : 0, character.light == shown.light ? 1 : 0, shapeCrowd, lightCrowd,
+                after(shapes, shown.shape, character.shape), after(lights, shown.light, character.light),
+            ]
+        }
+        return draws(from: name).filter { $0 != shown }.min { key($0).lexicographicallyPrecedes(key($1)) } ?? shown
+    }
+
+    /// Every character, from the name's own on: the same on every launch,
+    /// as a name's character must be.
+    private static func draws(from name: String) -> [AgentCharacter] {
+        let (shapes, lights) = orders(from: name)
+        return shapes.flatMap { shape in lights.map { AgentCharacter(shape: shape, light: $0) } }
+    }
+
+    /// The shapes and the lights, each from the name's own on (FNV-1a).
+    private static func orders(from name: String) -> (shapes: [Shape], lights: [Light]) {
+        let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return (
+            Shape.allCases.startingAt(hash % UInt64(Shape.allCases.count)),
+            Light.allCases.startingAt(hash / UInt64(Shape.allCases.count) % UInt64(Light.allCases.count))
+        )
+    }
+
+    /// How much it looks like `taken`: one of them, then their shapes, then their lights.
+    private func crowd(_ taken: [AgentCharacter]) -> (Int, Int, Int) {
+        (taken.contains(self) ? 1 : 0, taken.count { $0.shape == shape }, taken.count { $0.light == light })
     }
 }
 

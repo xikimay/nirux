@@ -872,7 +872,7 @@ extension SidebarView {
                 turnEndedAt: turnEndNotedAt[workspace.id],
                 readyAt: readyAt[workspace.id],
                 mergedAt: mergedAt[workspace.id],
-                promotedAt: promotedAt(workspace.id),
+                arrival: characterArrival(workspace.id),
                 agentMoment: agentMoments[workspace.id],
                 characterChange: characterChanges[workspace.id],
                 glassPlace: glassPlace,
