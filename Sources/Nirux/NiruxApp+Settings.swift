@@ -579,7 +579,15 @@ extension NiruxApp {
             keychain: cloudTokens,
             readServer: NiruxShellView.currentCloudServer,
             writeServer: { [weak self] server in
-                Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+                let saved = Persistence.updateSettings(liveLayout: self?.shell?.persistedState()) { $0.cloudServer = server?.absoluteString }
+                // Tasks shown in Nirux Cloud follow it at the next heartbeat.
+                if saved, let center = self?.shell?.cloudJournalCenter {
+                    center.server = (server, Date())
+                    center.tokens = [:]
+                    center.turnedDown = [:]
+                    center.protocols = [:]
+                }
+                return saved
             },
             listTasks: listCloudTasks,
             openPage: { [weak self] server in
@@ -587,7 +595,12 @@ extension NiruxApp {
             },
             tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
-            noteCheck: { [weak self] in self?.cloudCheck = $0 }
+            noteCheck: { [weak self] check in
+                self?.cloudCheck = check
+                // Tasks shown in Nirux Cloud try the token just checked at once.
+                self?.shell?.cloudJournalCenter.tokens[check.server] = nil
+                self?.shell?.cloudJournalCenter.turnedDown[check.server] = nil
+            }
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane

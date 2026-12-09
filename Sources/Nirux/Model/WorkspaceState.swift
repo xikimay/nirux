@@ -179,6 +179,9 @@ final class WorkspaceState {
     var isFolderTask: Bool { taskFolder != nil }
     /// Sent to Nirux Cloud, until it comes back (NiruxShellView+CloudHandoff).
     var cloudTask: CloudTask?
+    /// Its journal on Nirux Cloud, once its space showed it there
+    /// (NiruxShellView+CloudJournal).
+    var cloudJournal: CloudJournal?
     /// Its Claude sessions drive the user's Chrome (the ⌘N sheet's Use
     /// Chrome): every Claude launched here, fresh or resumed, gets it.
     var usesChrome = false

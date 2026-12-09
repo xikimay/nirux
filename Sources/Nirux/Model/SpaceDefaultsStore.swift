@@ -86,6 +86,15 @@ struct SpaceDefaultsStore: Sendable {
             return true
         }
 
+        /// Whether `defaults` says what the file does, or its absence: not
+        /// the values that stand in for a file that can't be read.
+        var isRead: Bool {
+            switch status {
+            case .missing, .loaded, .readOnly(.newerSchema), .readOnly(.unknownSettings): true
+            case .unreadable, .readOnly(.notARegularFile), .readOnly(.tooLarge): false
+            }
+        }
+
         /// Why the file is used only in part, or not at all.
         var problem: String? {
             switch status {
