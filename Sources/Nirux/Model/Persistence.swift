@@ -761,8 +761,6 @@ struct PersistedWorkspace: Codable {
     var asking: AgentQuestion?
     /// See `WorkspaceState.mayAsk`. Written only when it holds some.
     var mayAsk: [String]?
-    /// See `WorkspaceState.talkTurn`.
-    var talkTurn: AgentTalkTurn?
     /// See `WorkspaceState.isLead`. Written only when true: a build before
     /// the Lead restores it as a plain workspace.
     var isLead: Bool
@@ -825,7 +823,6 @@ struct PersistedWorkspace: Codable {
         message: AgentWake? = nil,
         asking: AgentQuestion? = nil,
         mayAsk: [String]? = nil,
-        talkTurn: AgentTalkTurn? = nil,
         isLead: Bool = false,
         leadAgentUUID: String? = nil,
         reportsToLead: Bool = false,
@@ -872,7 +869,6 @@ struct PersistedWorkspace: Codable {
         self.message = message
         self.asking = asking
         self.mayAsk = mayAsk
-        self.talkTurn = talkTurn
         self.isLead = isLead
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
@@ -889,7 +885,7 @@ struct PersistedWorkspace: Codable {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
         case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
-        case isResident, wake, character, wokeAt, last, watch, message, asking, mayAsk, talkTurn
+        case isResident, wake, character, wokeAt, last, watch, message, asking, mayAsk
         case budgetPassedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
@@ -937,7 +933,6 @@ struct PersistedWorkspace: Codable {
         message = (try? container.decodeIfPresent(AgentWake.self, forKey: .message)) ?? nil
         asking = (try? container.decodeIfPresent(AgentQuestion.self, forKey: .asking)) ?? nil
         mayAsk = (try? container.decodeIfPresent([String].self, forKey: .mayAsk)) ?? nil
-        talkTurn = (try? container.decodeIfPresent(AgentTalkTurn.self, forKey: .talkTurn)) ?? nil
         isLead = (try? container.decodeIfPresent(Bool.self, forKey: .isLead)) ?? false
         leadAgentUUID = (try? container.decodeIfPresent(String.self, forKey: .leadAgentUUID)) ?? nil
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
@@ -993,7 +988,6 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(message, forKey: .message)
         try container.encodeIfPresent(asking, forKey: .asking)
         try container.encodeIfPresent(mayAsk, forKey: .mayAsk)
-        try container.encodeIfPresent(talkTurn, forKey: .talkTurn)
         if isLead { try container.encode(true, forKey: .isLead) }
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }

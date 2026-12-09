@@ -154,23 +154,6 @@ extension AgentQuestion {
     }
 }
 
-// MARK: - No chain
-
-/// A turn Nirux started with another agent's question, or with what came
-/// of an agent's own: it asks no one, so questions never chain.
-public struct AgentTalkTurn: Codable, Hashable, Sendable {
-    public var startedAt: TimeInterval
-    /// Its column, by its agent's UUID; any of its task's when nil.
-    public var agentUUID: String?
-
-    public init(startedAt: TimeInterval, agentUUID: String?) {
-        self.startedAt = startedAt
-        self.agentUUID = agentUUID
-    }
-
-    public func isIn(_ agentUUID: String?) -> Bool { self.agentUUID == nil || self.agentUUID == agentUUID }
-}
-
 // MARK: - Its row
 
 extension AgentQuestion {

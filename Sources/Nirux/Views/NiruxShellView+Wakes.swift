@@ -90,7 +90,7 @@ extension NiruxShellView {
             task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
             task.wokeAt = wake.counted(in: task.wokeAt, openedWith: target.foreground?.arguments ?? [], at: now, timeZone: .current)
             if let claude = target.foreground { noteOpened(on: task, in: target.column, claude.instance) }
-            noteWent(wake, of: task, into: target.column, at: now)
+            noteWent(wake, of: task, into: target.column, at: now, inputAt: target.column.pty?.lastInputAt)
             saveState()
             updateSidebar()
         case .sleep, .retryLater, .hold, .wait, .waitForClaude:
@@ -265,7 +265,7 @@ extension NiruxShellView {
             let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
             if !again {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
-                self.noteWent(wake, of: task, into: column, at: now)
+                self.noteWent(wake, of: task, into: column, at: now, inputAt: column?.pty?.lastInputAt)
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
@@ -291,7 +291,7 @@ extension NiruxShellView {
     /// the wake wait for its time again.
     private func startAfresh(_ task: WorkspaceState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval) {
         // Its Claude may answer before the launch is confirmed; the worker keeps its agent UUID.
-        noteWent(wake, of: task, into: taskWorker(task, snapshot: ProcessSnapshot()), at: now)
+        noteWent(wake, of: task, into: taskWorker(task, snapshot: ProcessSnapshot()), at: now, inputAt: nil)
         resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
             guard let self, let task else { return }
             if failed { self.takeBackWent(wake, of: task, at: now) }
@@ -305,7 +305,7 @@ extension NiruxShellView {
                 if let column, let claude = column.pty?.foregroundProcess(snapshot: snapshot), claude.interactiveAgent == .claude {
                     self.noteOpened(on: task, in: column, claude.instance)
                 }
-                self.noteWent(wake, of: task, into: column, at: now)
+                self.noteLaunched(wake, of: task, in: column, at: now)
             } else if wake.byUser {
                 task[keyPath: wake.slot]?.byUser = false
                 self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)

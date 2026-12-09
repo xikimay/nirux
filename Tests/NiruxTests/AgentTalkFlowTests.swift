@@ -160,6 +160,10 @@ final class AgentTalkFlowTests: XCTestCase {
             // Nor does the turn its answer starts: no ping-pong.
             harness.waitUntil("the turn the answer starts") { moving.task.talkTurn != nil }
             XCTAssertTrue(try ask("Taxes", "More", from: moving, harness).text.hasPrefix(chain))
+            // A key in its terminal, the user's Esc, ends it: what follows is the user's.
+            try XCTUnwrap(moving.column?.pty).sendRaw(String(UnicodeScalar(UInt8(27))))
+            harness.waitUntil("the key read") { !shell.isTalkTurn(of: moving.task, agentUUID: moving.agentUUID) }
+            XCTAssertEqual(try ask("Moving", "More", from: moving, harness).text, "“Moving” is you: ask another agent. Nothing was asked.")
             XCTAssertTrue(try answer(answered, from: taxes, harness).isError, "once")
             try endTurn(of: taxes, in: harness, at: goes + 1)
             XCTAssertNil(taxes.column?.wakeTurn)

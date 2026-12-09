@@ -380,6 +380,8 @@ extension AgentWake {
 
     /// Whose words they are, never the user's, and what follows.
     private func prompt(_ talk: Talk, other: String, timeZone: TimeZone) -> String {
+        // A task's name may come from an agent too: it can't close its quotes either.
+        let other = AgentQuestion.plain(other, maxLength: 200) ?? other
         let noted = "[Nirux] \(Self.stamp(at, timeZone: timeZone)),"
         let goOn = " Go on without its answer, or ask the user; don't ask it again unless the user tells you to."
         let unanswered = " Don't guess its answer: tell the user what you needed, or ask them."
