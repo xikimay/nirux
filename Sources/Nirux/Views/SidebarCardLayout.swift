@@ -352,7 +352,8 @@ struct SidebarCardLayout {
     /// wake, if it has one, still ahead.
     static func isQuiet(_ workspace: WorkspaceInfo, summary: SidebarRowSummary) -> Bool {
         !workspace.isActive && workspace.cardActions.isEmpty && summary.status.action == nil
-            && [.idle, .finished, .working].contains(summary.mark) && (!summary.saysWake || workspace.wake?.state == .next)
+            && [.idle, .finished, .working].contains(summary.mark) && workspace.talk == nil
+            && (!summary.saysWake || workspace.wake?.state == .next)
     }
 
     /// Where the row's text starts: past its state mark, or its character.

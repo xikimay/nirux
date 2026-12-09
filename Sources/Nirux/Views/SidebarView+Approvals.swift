@@ -130,6 +130,8 @@ extension SidebarView {
             return SidebarHoverTarget.cloudButtonKey(offer: offer)
         case let .wakeOffer(_, workspaceID):
             return SidebarHoverTarget.wakeOfferButtonKey(workspaceID: workspaceID)
+        case let .talkChoice(_, questionID, allows):
+            return SidebarHoverTarget.talkChoiceButtonKey(questionID: questionID, allows: allows)
         case let .missionTypeNow(workspaceIndex, columnIndex, since):
             return SidebarHoverTarget.typeNowButtonKey(workspaceIndex: workspaceIndex, columnIndex: columnIndex, since: since)
         case let .deferredAgentResume(_, _, columnID):
@@ -247,6 +249,18 @@ extension SidebarView {
               case let .wakeOffer(_, pressedTask) = pressed,
               case let .wakeOffer(workspaceIndex, releasedTask)? = released, releasedTask == pressedTask else { return nil }
         return workspaceIndex
+    }
+
+    /// The row and question whose Not Now or Allow a click presses, if
+    /// any: the same rules, for the same question and button.
+    static func talkChoiceClick(
+        pressed: SidebarHitRegion, released: SidebarHitRegion?, clickCount: Int, armedAtPress: Bool, armedAtRelease: Bool
+    ) -> (workspaceIndex: Int, questionID: String, allows: Bool)? {
+        guard clickCount == 1, armedAtPress, armedAtRelease,
+              case let .talkChoice(_, pressedQuestion, pressedAllows) = pressed,
+              case let .talkChoice(workspaceIndex, releasedQuestion, releasedAllows)? = released,
+              releasedQuestion == pressedQuestion, releasedAllows == pressedAllows else { return nil }
+        return (workspaceIndex, releasedQuestion, releasedAllows)
     }
 
     /// The row whose Nirux Cloud button a click presses, if any: the same
@@ -432,6 +446,12 @@ extension SidebarView {
         ) {
             lastButtonActionAt = time
             onWorkspaceAction?(.wakeNow, workspaceIndex)
+        } else if let talk = Self.talkChoiceClick(
+            pressed: pressed, released: released, clickCount: clickCount,
+            armedAtPress: armedAtPress, armedAtRelease: armedAtRelease
+        ) {
+            lastButtonActionAt = time
+            onWorkspaceAction?(talk.allows ? .allowQuestion(talk.questionID) : .declineQuestion(talk.questionID), talk.workspaceIndex)
         } else if let typeNow = Self.typeNowClick(
             pressed: pressed, released: released, clickCount: clickCount,
             armedAtPress: armedAtPress, armedAtRelease: armedAtRelease

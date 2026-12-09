@@ -71,6 +71,8 @@ final class AgentHookCenter {
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
     var onTurnStatus: ((WorkspaceState) -> Void)?
+    /// A Claude's main turn ended in this column, at this time; failed: on an error.
+    var onClaudeTurnEnd: ((WorkspaceState, ColumnState, TimeInterval, Bool) -> Void)?
     /// A turn end got its verdict: its prompt, which Nirux leaves alone
     /// meanwhile (`AgentStatusMachine.awaitsAnyVerdict`), may take the
     /// messages waiting for it.
@@ -351,14 +353,18 @@ final class AgentHookCenter {
             resolution.workspace.forgetTurnStatus(turnEndedAt: event.timestamp)
         }
         // Failed or not, it ends the wake that went before it.
-        if event.kind == .claude, [.stop, .stopFailure].contains(event.name), event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp),
-           let wake = resolution.column.takeWakeTurn(endedAt: event.timestamp, by: event.emitterProcess) {
-            let itsWords = wake.isItsOwn ? statusMessage : nil
-            // A message its waiter hook took in meanwhile came with no key: its last words may answer that one.
-            let tookAMessage = itsWords != nil && MissionWaitHook.mailbox.claims().contains {
-                $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt && $0.claimedAt <= event.timestamp
+        if event.kind == .claude, [.stop, .stopFailure].contains(event.name), event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
+            if let wake = resolution.column.takeWakeTurn(endedAt: event.timestamp, by: event.emitterProcess) {
+                let itsWords = wake.isItsOwn ? statusMessage : nil
+                // A message its waiter hook took in meanwhile came with no key: its last words may answer that one.
+                let tookAMessage = itsWords != nil && MissionWaitHook.mailbox.claims().contains {
+                    $0.conversation == event.sessionID && $0.claimedAt >= wake.wokeAt && $0.claimedAt <= event.timestamp
+                }
+                writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
             }
-            writeLast(of: resolution.workspace, wokeAt: wake.wokeAt, saying: tookAMessage ? nil : itsWords)
+            // Not inside the drain that applies it: what it ends may type a prompt.
+            let (workspace, column, endedAt, failed) = (resolution.workspace, resolution.column, event.timestamp, event.name == .stopFailure)
+            DispatchQueue.main.async { [weak self] in self?.onClaudeTurnEnd?(workspace, column, endedAt, failed) }
         }
         return outcome
     }
