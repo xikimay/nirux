@@ -559,6 +559,11 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
             XCTAssertEqual(harness.alerts.last, "Close agent “Parser”?")
             XCTAssertEqual(harness.alertDetails.last, "The git worktree stays on disk.\nIts conversations stay in Session History.")
             XCTAssertTrue(shell.workspaces.contains { $0 === parser }, "cancelled")
+            let board = shell.makeProjectBoard(projectID: lead.space, offersSettings: false)
+            XCTAssertEqual(
+                shell.projectBoardWorkspaces([parser, beside], of: board, snapshot: ProcessSnapshot(), now: 0, foregroundProcesses: [:]).map(\.isResident),
+                [true, false], "the Board offers no Clean up there"
+            )
 
             // Only Claude Code keeps notes there: the repository's.
             shell.showWhatItKnows(parser)
@@ -576,6 +581,14 @@ final class SidebarPanelFlowTests: UIFlowTestCase {
                 panel.noticeLabel?.stringValue == "These are \(repository)’s notes: every task in it reads and adds to them."
             }
             XCTAssertEqual(panel.noticeRow?.isHidden, false)
+
+            // Clean Up Merged Worktrees… lists the worktrees no workspace is open in, never its own.
+            let idle = harness.root + "/repo.idle"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "idle", idle], at: harness.repo)
+            shell.showWorktreeCleanupPanel()
+            let cleanup = try XCTUnwrap(shell.worktreeCleanupPanel)
+            harness.waitUntil("the worktrees no workspace is open in") { cleanup.contains(comparablePath: idle.comparablePath) }
+            XCTAssertFalse(cleanup.contains(comparablePath: folder.comparablePath))
         }
     }
 
