@@ -145,6 +145,10 @@ final class CloudJournalFlowTests: XCTestCase {
         try leavingThePage { harness, task, cloud in
             let center = harness.shell.cloudJournalCenter
             center.retryDelay = 0
+            let wait = try XCTUnwrap(task.cloudJournal?.line.runner?.waits.first)
+            let seq = cloud.answer("Before closing", to: wait)
+            harness.shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .cancelled, written: 1), 0) }
+            sync(harness, until: "the task has a partial paste") { task.cloudJournal?.pendingPaste == seq }
             cloud.isDown = true
             try close(task, harness)
             sync(harness, until: "a try while the server is out") { cloud.missed > 0 }
@@ -159,6 +163,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 return false
             }
             XCTAssertEqual(center.retiring.count, 1, "kept")
+            XCTAssertNil(try XCTUnwrap(center.retiring.first).pendingPaste, "retirement clears a partial paste")
             let readsAfterRecovery = OSAllocatedUnfairLock(initialState: 0)
             harness.shell.sideEffects.cloudToken = { server in
                 readsAfterRecovery.withLock { $0 += 1 }
@@ -942,6 +947,66 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAPendingPasteKeepsItsQuestionThroughABackgroundDialog() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let uuid = try XCTUnwrap(column.agentUUID)
+            let resolution = try XCTUnwrap(shell.resolveAgentColumn(uuid: uuid))
+            let pty = try XCTUnwrap(column.pty)
+            let owner = try XCTUnwrap(pty.agentTurnEmitter)
+            let seq = cloud.answer("Original turn only", to: wait)
+            var attempts = 0
+            shell.sideEffects.pasteCloudAnswer = { _, _, _, done in
+                attempts += 1
+                done(.init(outcome: .cancelled, written: 1), 0)
+            }
+            sync(harness, until: "the first paste stopped partway") { attempts == 1 }
+            let retry = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer)
+            @MainActor func background(_ name: AgentHookEvent.Name) {
+                _ = AgentHookCenter.shared.apply(AgentHookEvent(kind: .claude, name: name, agentUUID: uuid, sessionID: uuid,
+                    emitterProcess: owner, toolName: "Read", toolKey: "notes", agentID: "reader", timestamp: Date().timeIntervalSince1970), to: resolution)
+            }
+            background(.permissionRequest)
+            XCTAssertTrue(pty.dialogWaitsForKeys)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.detail, "Finish the terminal dialog")
+            shell.pasteCloudAnswer(retry)
+            XCTAssertEqual(attempts, 1)
+            harness.waitUntil("journal writes settled before relaunch") { shell.cloudJournalCenter.performing.isEmpty }
+            XCTAssertTrue(shell.saveState())
+            task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
+            sync(harness, until: "the journal was read with the dialog still open") { task.cloudJournal?.line.runner != nil }
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            background(.postToolUse)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait], "the background tool ended while the main prompt was unconfirmed")
+            _ = AgentHookCenter.shared.apply(AgentHookEvent(kind: .claude, name: .notification, agentUUID: uuid, sessionID: uuid,
+                emitterProcess: owner, notificationType: "idle_prompt", timestamp: Date().timeIntervalSince1970), to: resolution)
+            sync(harness, until: "the original question offers its retry again") {
+                shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer == retry
+            }
+            try hook(.userPromptSubmit, of: column, in: shell)
+            try hook(.stop, of: column, in: shell, saying: "Another turn")
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            XCTAssertEqual(task.cloudJournal?.pendingPaste, seq)
+            let later = shell.cloudAnswerWait(task, snapshot: harness.shownReading())
+            XCTAssertNil(later?.answer)
+            XCTAssertEqual(later?.detail, "Waiting to confirm Claude’s turn")
+            shell.pasteCloudAnswer(retry)
+            XCTAssertEqual(attempts, 1, "the later turn cannot take the old retry")
+            let pid = try XCTUnwrap(pty.shellPID)
+            let gone = ProcessSnapshot(entries: [.init(pid: pid, parentPID: 1, processGroupID: pid, terminalForegroundProcessGroupID: pid,
+                                                       name: "zsh", startedAt: 1, arguments: ["zsh"])])
+            shell.syncCloudJournals(snapshot: gone)
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [])
+        }
+    }
+
     func testRelaunchAfterSavingAPasteRequiresPasteAgain() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
@@ -953,8 +1018,16 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the saved write is about to start") { starts == 1 }
             let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
             XCTAssertEqual(saved.pendingPaste, seq)
+            cloud.isDown = true
             task.cloudJournal = saved.relaunched
             shell.cloudJournalCenter.pasting.removeAll()
+            let key = saved.line.key.uuidString
+            sync(harness, until: "the offline journal read failed") { shell.cloudJournalCenter.retryAt[key] != nil }
+            let offline = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(offline.text, "Answer from Nirux Cloud may be partly pasted · waiting for Nirux Cloud")
+            XCTAssertNil(offline.answer)
+            cloud.isDown = false
+            shell.cloudJournalCenter.retryAt[key] = nil
             sync(harness, until: "the saved journal was read back") { task.cloudJournal?.line.runner != nil }
             shell.syncCloudJournals(snapshot: harness.shownReading())
             XCTAssertEqual(starts, 1)
