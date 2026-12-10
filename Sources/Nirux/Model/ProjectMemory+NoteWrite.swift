@@ -4,7 +4,7 @@ import Foundation
 extension ProjectMemory {
     enum NoteChange: Codable, Equatable {
         case expectedEdit(Data)
-        case written(AgentNoteSource.Revision)
+        case written(AgentNoteSource.Revision, filePath: String?)
     }
 
     static func noteChange(
@@ -34,7 +34,7 @@ extension ProjectMemory {
         if tool == "Write" {
             guard let written = input["content"] as? String, bytes.elementsEqual(written.utf8) else { return nil }
         }
-        return AgentNoteSource.Revision(file: file, bytes: bytes).map(NoteChange.written)
+        return AgentNoteSource.Revision(file: file, bytes: bytes).map { .written($0, filePath: resolved) }
     }
 
     private static func editedText(_ original: String, input: [String: Any]) -> String? {

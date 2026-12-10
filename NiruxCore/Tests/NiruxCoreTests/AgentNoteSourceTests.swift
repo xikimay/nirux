@@ -19,6 +19,31 @@ struct AgentNoteSourceTests {
         #expect(context(.question(question, from: "gone"), peer: nil) == nil)
     }
 
+    @Test func receiptsLoseDeletedNotesAndKeepTheNewestWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func note(_ name: String, at time: TimeInterval) throws -> AgentNoteSource.Revision {
+            let file = root.appendingPathComponent(name)
+            let bytes = Data(name.utf8)
+            try bytes.write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: time)], ofItemAtPath: file.path)
+            let revision = try #require(AgentNoteSource.Revision(file: file, bytes: bytes))
+            try AgentNoteSource(revision: revision, sessionID: "one", agentName: "Vale", context: nil, filePath: file.path).save(in: root)
+            return revision
+        }
+        let gone = try note("gone.md", at: 400)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("gone.md"))
+        let newest = try note("newest.md", at: 300)
+        let oldest = try note("oldest.md", at: 100)
+        let middle = try note("middle.md", at: 200)
+        #expect(AgentNoteSource.read(gone, in: root) == nil)
+        AgentNoteSource.prune(in: root, limit: 2)
+        #expect(AgentNoteSource.read(oldest, in: root) == nil)
+        #expect(AgentNoteSource.read(middle, in: root) != nil)
+        #expect(AgentNoteSource.read(newest, in: root) != nil)
+    }
+
     @Test func theSourceBelongsToOneRevisionAcrossReads() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let state = root.appendingPathComponent("state")

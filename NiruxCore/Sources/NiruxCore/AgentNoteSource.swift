@@ -28,7 +28,6 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
         }
     }
 
-    /// The hook queue carries a receipt for the file revision, never its path or text.
     public struct Revision: Codable, Equatable, Sendable {
         private let key: Data
         private let device: dev_t
@@ -60,17 +59,19 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
         }
     }
 
+    private let filePath: String?
     private var disputed = false
     public let revision: Revision
     public let sessionID: String
     public let agentName: String
     public let context: Context?
 
-    public init(revision: Revision, sessionID: String, agentName: String, context: Context?) {
+    public init(revision: Revision, sessionID: String, agentName: String, context: Context?, filePath: String? = nil) {
         self.revision = revision
         self.sessionID = sessionID
         self.agentName = agentName
         self.context = context
+        self.filePath = filePath
     }
 
     public func line(now: TimeInterval, timeZone: TimeZone, locale: Locale) -> String {
@@ -91,6 +92,25 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
             }
         }
         try PrivateFileWrite.write(JSONEncoder().encode(record), to: url)
+        Self.prune(in: state)
+    }
+
+    public static func prune(in state: URL, limit: Int = 500) {
+        let directory = state.appendingPathComponent("note-sources")
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                       options: .skipsHiddenFiles) else { return }
+        var kept: [(file: URL, written: TimeInterval)] = []
+        for file in files {
+            guard let source = stored(at: file) else { continue }
+            if let path = source.filePath, access(path, F_OK) != 0, errno == ENOENT || errno == ENOTDIR {
+                unlink(file.path)
+            } else {
+                kept.append((file, source.revision.modifiedAt))
+            }
+        }
+        for item in kept.sorted(by: { $0.written > $1.written }).dropFirst(max(0, limit)) {
+            unlink(item.file.path)
+        }
     }
 
     public static func read(_ revision: Revision, in state: URL) -> Self? {

@@ -116,7 +116,9 @@ final class AgentHookCenter {
         // - the FILE itself fires when a receiver appends to it — appends
         //   don't touch directory metadata, so a dir-only watcher would
         //   miss them entirely.
-        let dirPath = Persistence.stateDirectory.path
+        let state = Persistence.stateDirectory
+        noteWrites.async { AgentNoteSource.prune(in: state) }
+        let dirPath = state.path
         dirFd = open(dirPath, O_RDONLY | O_DIRECTORY)
         if dirFd >= 0 {
             let source = DispatchSource.makeFileSystemObjectSource(
@@ -322,14 +324,14 @@ final class AgentHookCenter {
     }
 
     private func recordNote(_ event: AgentHookEvent, in resolution: Resolution, process: ProcessInstance) {
-        guard case .written(let revision) = event.noteChange, let sessionID = event.sessionID,
+        guard case .written(let revision, let path) = event.noteChange, let sessionID = event.sessionID,
               event.workspaceID == resolution.workspace.id,
               event.agentID == nil, event.emitterProcess != nil,
               let pty = resolution.column.pty, let id = event.toolUseID, let call = pty.runningCall(id, sessionID: sessionID),
               call.tool == event.toolName, event.toolName == "Write" || revision.digest == call.expectedEdit,
               max(call.at, process.startedAt) <= revision.modifiedAt, revision.modifiedAt <= event.timestamp else { return }
         let context = resolution.column.noteTurn?.context(for: sessionID, at: call.at)
-        let source = AgentNoteSource(revision: revision, sessionID: sessionID, agentName: resolution.workspace.title, context: context)
+        let source = AgentNoteSource(revision: revision, sessionID: sessionID, agentName: resolution.workspace.title, context: context, filePath: path)
         let state = Persistence.stateDirectory
         noteWrites.async {
             do { try source.save(in: state) }

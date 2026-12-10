@@ -415,7 +415,7 @@ final class ProjectMemoryLocationTests: XCTestCase {
         let changes: [String: Any] = ["tool_name": "Edit", "tool_input": edit]
         let before = receipt(changes.merging(["hook_event_name": "PreToolUse"]) { _, new in new })
         try write(path, "Two pears and three apples.")
-        guard case .written(let after) = try XCTUnwrap(receipt(changes)) else { return XCTFail("No edit revision") }
+        guard case .written(let after, _) = try XCTUnwrap(receipt(changes)) else { return XCTFail("No edit revision") }
         XCTAssertEqual(before, .expectedEdit(after.digest))
         XCTAssertNotEqual(receipt(changes), revision)
         for outside in [home + "/notebook-else/fruit.md", home + "/notebook/MEMORY.md", home + "/notebook/team/fruit.md"] {
