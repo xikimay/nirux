@@ -340,6 +340,180 @@ final class AgentWakeFlowTests: XCTestCase {
         }
     }
 
+    private func noteHook(_ name: String, _ fields: [String: Any], session: String, from worker: Kept, in harness: UIFlowHarness) throws {
+        let process = try XCTUnwrap(worker.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+        let env = ["HOME": harness.home, "NIRUX_WORKSPACE_ID": worker.task.id, "NIRUX_AGENT_UUID": worker.agentUUID]
+        let payload = fields.merging(["hook_event_name": name, "session_id": session, "cwd": worker.task.cwd]) { _, new in new }
+        let event = try XCTUnwrap(AgentHookEvent(kind: .claude, payload: payload, env: env, now: Date().timeIntervalSince1970, emitterProcess: process))
+        harness.shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+    }
+
+    func testASharedNoteOpensTheOrdinaryTaskThatWroteIt() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let session = UUID().uuidString
+            let writer = try keptAgent(harness, session: session)
+            shell.demoteResident(writer.task)
+            XCTAssertFalse(writer.task.isResident)
+            let space = writer.task.profileID
+            let folder = writer.task.cwd
+            shell.addWorkspace(title: "Grove", cwd: folder, profileID: space, taskFolder: folder)
+            let viewerIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "Grove" })
+            XCTAssertTrue(shell.workspaceStore.setResident(at: viewerIndex, true))
+            let viewer = shell.workspaces[viewerIndex]
+            let directory = ProjectMemory.locate(folder: folder, home: harness.home, environment: [:]).directory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("shared.md")
+            let call: [String: Any] = ["tool_name": "Write", "tool_use_id": "fruit",
+                                       "tool_input": ["file_path": file.path, "content": "Fresh pears."]]
+            let center = AgentHookCenter.shared
+            center.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            defer { center.resolver = nil }
+            try noteHook("UserPromptSubmit", ["prompt": "Count the pears"], session: session, from: writer, in: harness)
+            try noteHook("PreToolUse", call, session: session, from: writer, in: harness)
+            try "Fresh pears.".write(to: file, atomically: true, encoding: .utf8)
+            try noteHook("PostToolUse", call, session: session, from: writer, in: harness)
+            let state = Persistence.stateDirectory
+            guard harness.waitUntil("the ordinary task’s receipt", {
+                ProjectMemory.read(directory: directory, noteSources: state)?.memories.first?.learned?.sessionID == session
+            }) else { return }
+            shell.showWhatItKnows(viewer)
+            harness.waitUntil("the shared note’s source") { shell.projectMemoryPanel?.preview?.conversationButton.isHidden == false }
+            let preview = try XCTUnwrap(shell.projectMemoryPanel?.preview)
+            XCTAssertTrue(preview.sourceLabel.stringValue.hasSuffix("in a conversation with “Health”"))
+            let claude = try XCTUnwrap(writer.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            XCTAssertEqual(kill(claude.pid, SIGSTOP), 0)
+            defer { kill(claude.pid, SIGCONT) }
+            harness.waitUntil("Claude suspended") { ProcessInstance.kernelEntry(pid: claude.pid)?.isStopped == true }
+            shell.switchToWorkspace(viewerIndex)
+            preview.conversationButton.performClick(nil)
+            harness.waitUntil("the ordinary task’s session") { shell.activeWorkspace === writer.task }
+            XCTAssertEqual(shell.toast?.message, "Claude is suspended in this terminal")
+            shell.showProjectMemory(of: writer.task)
+            harness.waitUntil("the ordinary memory preview and any pending resume") {
+                preview.sourceLabel.stringValue == "Source: Claude Code memory, shared.md" && shell.sessionResume.inFlight.isEmpty
+            }
+            XCTAssertTrue(harness.agentLaunches.isEmpty)
+            XCTAssertTrue(preview.conversationButton.isHidden)
+        }
+    }
+
+    func testANotesSourceFollowsItsWriteAndOpensItsSession() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let session = UUID().uuidString
+            let kept = try keptAgent(harness, session: session)
+            let column = try XCTUnwrap(kept.column)
+            let process = try XCTUnwrap(kept.pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
+            let env = ["HOME": harness.home, "NIRUX_WORKSPACE_ID": kept.task.id, "NIRUX_AGENT_UUID": kept.agentUUID]
+            let directory = ProjectMemory.locate(folder: kept.task.cwd, home: harness.home, environment: env).directory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("orchard.md")
+            let state = Persistence.stateDirectory
+            let center = AgentHookCenter.shared
+            center.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            defer { center.resolver = nil }
+
+            @MainActor func receive(_ name: String, _ fields: [String: Any]) throws {
+                try noteHook(name, fields, session: session, from: kept, in: harness)
+            }
+            func source(_ name: String = "orchard.md") -> AgentNoteSource? {
+                ProjectMemory.read(directory: directory, noteSources: state)?.memories.first { $0.fileName == name }?.learned
+            }
+            let now = Date().timeIntervalSince1970
+            let look = AgentWake(at: now, reason: "orchard deliveries", every: .morning)
+            kept.task.watch = look
+            shell.checkAgentWakes(now: now)
+            let prompt = look.prompt(now: now, timeZone: .current)
+            harness.waitUntil("the delivered look") { kept.claude.input.contains(prompt) }
+            try receive("UserPromptSubmit", ["prompt": prompt])
+            let earlier = directory.appendingPathComponent("prior.md")
+            try "From another turn.".write(to: earlier, atomically: true, encoding: .utf8)
+            let previous: [String: Any] = ["tool_use_id": "previous", "tool_name": "Write",
+                                           "tool_input": ["file_path": earlier.path, "content": "From another turn."]]
+            try receive("PreToolUse", previous)
+            try receive("PostToolUse", previous)
+            let contested = directory.appendingPathComponent("rival.md")
+            try "Red".write(to: contested, atomically: true, encoding: .utf8)
+            let contestedEdit: [String: Any] = ["tool_use_id": "colors", "tool_name": "Edit",
+                                                "tool_input": ["file_path": contested.path, "old_string": "Red", "new_string": "Tan"]]
+            try receive("PreToolUse", contestedEdit)
+            try "Ash".write(to: contested, atomically: true, encoding: .utf8)
+            try receive("PostToolUse", contestedEdit)
+            let original = "Three crates."
+            try receive("PreToolUse", ["tool_name": "Write", "tool_use_id": "crates"])
+            try original.write(to: file, atomically: true, encoding: .utf8)
+            try receive("PostToolUse", ["tool_name": "Write", "tool_use_id": "crates", "tool_input": ["file_path": file.path, "content": original]])
+            harness.waitUntil("the source of the written note") { source()?.sessionID == session }
+            XCTAssertEqual(source()?.context, .look("orchard deliveries"))
+            XCTAssertNil(source("rival.md"), "a concurrent writer left different bytes")
+            XCTAssertNil(source("prior.md"), "a write whose matching bytes predate its tool call has no receipt")
+
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("the note and its conversation") { shell.projectMemoryPanel?.preview?.conversationButton.isHidden == false }
+            let preview = try XCTUnwrap(shell.projectMemoryPanel?.preview)
+            XCTAssertTrue(preview.sourceLabel.stringValue.hasPrefix("Learned today "))
+            XCTAssertTrue(preview.sourceLabel.stringValue.hasSuffix("while keeping an eye on “orchard deliveries”"))
+            let other = try XCTUnwrap(shell.workspaces.first { $0 !== kept.task })
+            shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0 === other }))
+            preview.conversationButton.performClick(nil)
+            harness.waitUntil("the session that wrote the note") {
+                shell.activeWorkspace === kept.task && kept.task.columns[safe: kept.task.focusedIndex] === column
+            }
+
+            try receive("UserPromptSubmit", ["prompt": "Count them again"])
+            let edited = "Five crates."
+            let edit: [String: Any] = ["tool_name": "Edit", "tool_use_id": "recount",
+                                       "tool_input": ["file_path": file.path, "old_string": "Three", "new_string": "Five"]]
+            try receive("PreToolUse", edit)
+            try edited.write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertNil(source(), "the previous look does not explain an edit")
+            try receive("PostToolUse", edit)
+            harness.waitUntil("the edit's own conversation") { source()?.sessionID == session }
+            XCTAssertNil(source()?.context, "a later prompt cannot inherit the look")
+            XCTAssertEqual(source()?.agentName, kept.task.title)
+
+            let asked = AgentQuestion(id: "crates", to: other.id, toName: "Former name", agentUUID: kept.agentUUID,
+                                      subject: "Pears", fields: [], askedAt: now, waitsForUser: false)
+            let message = AgentWake.talk(.outcome(asked, .answered([.init(name: "crates", value: "eight")])), at: now)
+            let peer = NiruxShellView.bannerName(of: other)
+            let answer = message.prompt(now: now, timeZone: .current, other: peer)
+            shell.type(message, saying: answer, into: column, of: kept.task, keepingInFront: process, now: Date().timeIntervalSince1970)
+            harness.waitUntil("the other agent’s answer") { kept.claude.input.contains(answer) }
+            try receive("UserPromptSubmit", ["prompt": answer])
+            let reply = "Eight crates."
+            try receive("PreToolUse", ["tool_name": "Write", "tool_use_id": "answer"])
+            try reply.write(to: file, atomically: true, encoding: .utf8)
+            try receive("PostToolUse", ["tool_name": "Write", "tool_use_id": "answer", "tool_input": ["file_path": file.path, "content": reply]])
+            harness.waitUntil("the note learned from the answering agent") { source()?.context == .answer(peer) }
+
+            let resumed = UUID().uuidString
+            try noteHook("SessionStart", ["source": "resume"], session: resumed, from: kept, in: harness)
+            try noteHook("UserPromptSubmit", ["prompt": "Count apples"], session: resumed, from: kept, in: harness)
+            XCTAssertEqual(column.lastConfirmedClaudeSessionID(of: process), resumed)
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("the answer's note") { preview.sourceLabel.stringValue.contains("while following up on") }
+            preview.conversationButton.performClick(nil)
+            harness.waitUntil("the previous conversation resumes in its own column") {
+                harness.agentLaunches.contains { $0.hasPrefix("command claude --resume '\(session)'") }
+            }
+            XCTAssertFalse(kept.task.columns[safe: kept.task.focusedIndex] === column)
+
+            let empty = state.appendingPathComponent("empty-history")
+            shell.sessionLedger = AgentSessionLedger(stateDirectory: { empty })
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("the pruned conversation") { preview.sourceLabel.stringValue.hasSuffix("Conversation no longer in Session History") }
+            XCTAssertTrue(preview.sourceLabel.stringValue.contains("while following up on"))
+            XCTAssertTrue(preview.conversationButton.isHidden)
+
+            try "Written elsewhere.".write(to: file, atomically: true, encoding: .utf8)
+            shell.showWhatItKnows(kept.task)
+            harness.waitUntil("the changed note") { preview.textView.string == "Written elsewhere." }
+            XCTAssertEqual(preview.sourceLabel.stringValue, "Source unknown")
+            XCTAssertTrue(preview.conversationButton.isHidden)
+        }
+    }
+
     /// Another task's agent is told why it can't: only a kept one wakes.
     func testOnlyAKeptAgentNotesAWake() throws {
         try UIFlowHarness.run { harness in
@@ -1203,7 +1377,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotEqual(held.rowSummary.mark, .needsYou, "it ends by itself")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
             kept.task.prInfo = Self.pullRequest(.merged)
-            XCTAssertNil(shell.wakeHold(of: kept.task, now: now), "a merged pull request rides no train")
+            XCTAssertEqual(shell.wakeHold(of: kept.task, now: now), .mergeTrain, "the train can still be checking the merge")
             kept.task.prInfo = Self.pullRequest(.open)
 
             lock.release()

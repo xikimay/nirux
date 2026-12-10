@@ -264,6 +264,22 @@ final class MergeQueueLock: @unchecked Sendable {
         "\(repository.owner)+\(repository.name).lock"
     }
 
+    static func mayBeHeld(at url: URL) -> Bool {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return errno != ENOENT }
+        defer { close(descriptor) }
+        return flock(descriptor, LOCK_SH | LOCK_NB) != 0
+    }
+
+    static func anyMayBeHeld(in folder: URL) -> Bool {
+        do {
+            return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .contains { $0.pathExtension == "lock" && mayBeHeld(at: $0) }
+        } catch {
+            return (error as NSError).code != NSFileReadNoSuchFileError
+        }
+    }
+
     private init(url: URL, descriptor: Int32) {
         self.url = url
         self.descriptor = descriptor
