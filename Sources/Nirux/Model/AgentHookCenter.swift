@@ -98,6 +98,7 @@ final class AgentHookCenter {
     private var dirFd: Int32 = -1
     private var pendingDrain: DispatchWorkItem?
     private var started = false
+    private let noteWrites = DispatchQueue(label: "Nirux.AgentNoteSource.writes", qos: .utility)
     private let queue = QueueFile.Reader(name: "AgentHooks")
 
     /// Upper bound for one file a drain reads. If the app stays closed for
@@ -115,7 +116,9 @@ final class AgentHookCenter {
         // - the FILE itself fires when a receiver appends to it — appends
         //   don't touch directory metadata, so a dir-only watcher would
         //   miss them entirely.
-        let dirPath = Persistence.stateDirectory.path
+        let state = Persistence.stateDirectory
+        noteWrites.async { AgentNoteSource.prune(in: state) }
+        let dirPath = state.path
         dirFd = open(dirPath, O_RDONLY | O_DIRECTORY)
         if dirFd >= 0 {
             let source = DispatchSource.makeFileSystemObjectSource(
@@ -275,8 +278,10 @@ final class AgentHookCenter {
                     event, foregroundProcess: foregroundProcess, snapshot: processes
                 )
                 // `claude -p` has no conversation to come back to.
-                if isFromOwnClaude, foregroundProcess?.headlessAgent != .claude {
+                if isFromOwnClaude, let foregroundProcess, foregroundProcess.headlessAgent != .claude {
                     claudeSessionAgent = foregroundProcess
+                    resolution.column.noteTurn = resolution.column.noteTurn?.after(event, process: foregroundProcess.instance, inputAt: pty.lastInputAt)
+                    recordNote(event, in: resolution, process: foregroundProcess.instance)
                 }
                 if isFromOwnClaude, event.reportsAccount, let onNiruxAccount = event.onNiruxAccount, let foregroundProcess {
                     resolution.column.noteClaudeAccount(
@@ -318,6 +323,22 @@ final class AgentHookCenter {
         }
     }
 
+    private func recordNote(_ event: AgentHookEvent, in resolution: Resolution, process: ProcessInstance) {
+        guard case .written(let revision, let path) = event.noteChange, let sessionID = event.sessionID,
+              event.workspaceID == resolution.workspace.id,
+              event.agentID == nil, event.emitterProcess != nil,
+              let pty = resolution.column.pty, let id = event.toolUseID, let call = pty.runningCall(id, sessionID: sessionID),
+              call.tool == event.toolName, event.toolName == "Write" || revision.digest == call.expectedEdit,
+              max(call.at, process.startedAt) <= revision.modifiedAt, revision.modifiedAt <= event.timestamp else { return }
+        let context = resolution.column.noteTurn?.context(for: sessionID, at: call.at)
+        let source = AgentNoteSource(revision: revision, sessionID: sessionID, agentName: resolution.workspace.title, context: context, filePath: path)
+        let state = Persistence.stateDirectory
+        noteWrites.async {
+            do { try source.save(in: state) }
+            catch { NiruxDebugLog.log("Could not save a note’s source: \(error)") }
+        }
+    }
+
     /// `event`, admitted, applied to its column: the requests it closed
     /// released, the alert it fires, then what follows a turn end (its
     /// verdict, its status line).
@@ -330,6 +351,10 @@ final class AgentHookCenter {
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
         let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
+        if let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
+           event.emitterProcess == nil || owner.claude == event.emitterProcess {
+            resolution.workspace.cloudJournal?.questionOwner?.turnEndedAt = nil
+        }
         let outcome = pty.applyAgentHook(event, isUserFocused: resolution.isUserFocused)
         if let said, event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
             onTurnSaid?(resolution, said)

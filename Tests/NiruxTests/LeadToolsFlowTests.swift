@@ -86,9 +86,6 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(stuck, .didNotStart(agent: .claude))
             let list = try call(LeadTools.listTasks, lead: lead, in: harness)
             XCTAssertTrue(list.text.contains("didn't start"), list.text)
-            let deliver = NiruxNotifier.shared.deliver
-            NiruxNotifier.shared.deliver = { _ in }
-            defer { NiruxNotifier.shared.deliver = deliver }
             task.notification = nil
             shell.refreshStuckAgents(appIsActive: false)
             XCTAssertNotNil(task.notification, "the row's alert, as for an agent that exited mid-turn")
@@ -1733,11 +1730,11 @@ final class LeadToolsFlowTests: XCTestCase {
             )], now: now)
             shell.usageMonitor = monitor
             shell.taskBudgets = [lead.space: SpaceDefaults.defaultTaskBudget]
-            let pty = try XCTUnwrap(shell.taskWorker(task, snapshot: ProcessSnapshot())?.pty)
+            let originalColumn = try XCTUnwrap(shell.taskWorker(task, snapshot: ProcessSnapshot()))
+            let pty = try XCTUnwrap(originalColumn.pty)
             let worker = AgentStandIn(), fresh = AgentStandIn()
             defer { worker.remove(); fresh.remove() }
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command()))")
+            worker.launch(in: originalColumn)
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             harness.waitUntil("Fresh start at rest") {
                 shell.updateSidebar()
@@ -1801,8 +1798,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             let worker = AgentStandIn()
             defer { worker.remove() }
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command()))")
+            worker.launch(in: column)
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             var holdings: LeadHoldings? = LeadHoldings(isBusy: true)
             shell.claudeHoldings = { _, held, _ in held === column ? holdings : nil }

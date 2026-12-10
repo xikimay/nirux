@@ -176,6 +176,16 @@ extension SidebarView {
         return Set((plan?.lines ?? []).filter { $0.kind == .feature && $0.id != open }.map(\.id))
     }
 
+    var finishedTaskIDsForClose: Set<String> {
+        let planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
+        let split = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
+        return Self.workspaceIDs(in: split.finished)
+    }
+
+    static func workspaceIDs(in rows: [PlanRow]) -> Set<String> {
+        Set(rows.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
+    }
+
     /// `rows`, the tasks in no feature, by family (a task, its sub-tasks and the lines under it): those listed under
     /// Finished are families whose tasks are all over, none asking the user, working, running a program or marked
     /// unread, nor on screen while folded, with no line under them left to do.

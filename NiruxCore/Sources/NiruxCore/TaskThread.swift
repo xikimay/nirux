@@ -61,6 +61,7 @@ public enum TaskThread {
         public static let turnEnd = Kind("turnEnd")
         /// Its text names the task's pull requests, one per line.
         public static let closed = Kind("closed")
+        public static let reopened = Kind("reopened")
         // Recorded as they happen, and joined while their file still has them.
         public static let followUp = Kind("followUp")
         public static let ciFailure = Kind("ciFailure")
@@ -120,6 +121,10 @@ public enum TaskThread {
             var container = encoder.singleValueContainer()
             try container.encode(rawValue)
         }
+    }
+
+    public static func isClosed(_ events: [Event]) -> Bool {
+        events.last { $0.kind == .closed || $0.kind == .reopened }?.kind == .closed
     }
 
     public static func ordered(_ events: [Event]) -> [Event] {

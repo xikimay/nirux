@@ -3,6 +3,11 @@ import AppKit
 // MARK: - Agent that died mid-turn
 
 extension ColumnState {
+    func survivingForegroundAgent(in snapshot: ProcessSnapshot) -> CodingAgent? {
+        guard let lastForegroundAgent, snapshot.contains(lastForegroundAgent.instance) else { return nil }
+        return lastForegroundAgent.interactiveAgent
+    }
+
     /// Follow the agent in the foreground, to tell its exit from a suspend
     /// (Ctrl-Z keeps the process alive). Runs on every status refresh,
     /// before the status tick: the machine must still know whether a turn

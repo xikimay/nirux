@@ -74,7 +74,7 @@ enum PRDetect {
         branch: String,
         ghPath: String,
         context: GitContext,
-        timeout: TimeInterval = 30
+        timeout: TimeInterval = 30, finishedNumber: Int? = nil, includeDirtyHead: Bool = false
     ) -> FetchResult {
         guard let upstreamRepository = context.upstreamRepository else { return .failure }
         let cliContext = GitHubCLIContext(
@@ -102,7 +102,7 @@ enum PRDetect {
             else { return .failure }
         }
 
-        guard !context.identity.isDirty else {
+        guard includeDirtyHead || finishedNumber != nil || !context.identity.isDirty else {
             return .success(context: context, info: nil)
         }
         guard let head = context.identity.head else {
@@ -118,8 +118,9 @@ enum PRDetect {
         let matchingTerminalCandidates = terminalCandidates
             .filter {
                 guard let state = GitHub.PullRequestState($0["state"] as? String) else { return false }
-                return (state == .merged || state == .closed)
-                    && ($0["headRefOid"] as? String) == head
+                guard state == .merged || state == .closed else { return false }
+                if let finishedNumber { return $0["number"] as? Int == finishedNumber }
+                return ($0["headRefOid"] as? String) == head
             }
         guard matchingTerminalCandidates.allSatisfy({ repository(for: $0) != nil })
         else { return .failure }

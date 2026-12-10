@@ -14,15 +14,33 @@ enum OpenFiles {
         return Array(fds.prefix(Int(filled) / stride))
     }
 
+    /// A peer can open its controlling terminal by its device or through /dev/tty.
+    static func canReadTerminal(of pid: pid_t, device: dev_t?) -> Bool? {
+        guard let device, let fds = descriptors(of: pid) else { return nil }
+        for fd in fds where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            guard let info = vnode(fd, of: pid) else { return nil }
+            let stat = info.pvip.vip_vi.vi_stat
+            guard info.pfi.fi_openflags & UInt32(FREAD) != 0, stat.vst_mode & S_IFMT == S_IFCHR else { continue }
+            if stat.vst_rdev == UInt32(bitPattern: device) || path(of: info) == "/dev/tty" { return true }
+        }
+        return false
+    }
+
     /// The real paths of the files and folders `pid` holds open; nil as for
     /// `descriptors(of:)`. One closed meanwhile is left out.
     static func paths(of pid: pid_t) -> Set<String>? {
         guard let fds = descriptors(of: pid) else { return nil }
+        return Set(fds.filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) }.compactMap { vnode($0, of: pid).map(path) })
+    }
+
+    private static func vnode(_ fd: proc_fdinfo, of pid: pid_t) -> vnode_fdinfowithpath? {
+        var info = vnode_fdinfowithpath()
         let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
-        return Set(fds.filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) }.compactMap { fd in
-            var info = vnode_fdinfowithpath()
-            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { return nil }
-            return withUnsafeBytes(of: info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        })
+        guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { return nil }
+        return info
+    }
+
+    private static func path(of info: vnode_fdinfowithpath) -> String {
+        withUnsafeBytes(of: info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 }

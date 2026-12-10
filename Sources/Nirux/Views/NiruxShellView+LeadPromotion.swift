@@ -92,7 +92,7 @@ extension NiruxShellView {
             isStarting: column.isRestartingShell || (!column.isAwaitingResume && pty.shellPID == nil && !pty.hasExited),
             isAtRest: Self.isAtRest(column, pty: pty, foreground: foreground, snapshot: snapshot),
             hasDialog: pty.pendingAgentDialog != nil || foreground.map { pty.agentVisibleDialog(foreground: $0) != nil } == true,
-            hasDraft: pty.taskResumeDraft(foreground: foreground?.instance) != nil,
+            hasDraft: pty.taskResumeDraft != nil,
             otherProgram: foreground.flatMap { $0.interactiveAgent == nil && $0.instance.pid != pty.shellPID ? $0.name : nil }
         ))
     }
@@ -147,7 +147,7 @@ extension NiruxShellView {
         let notice = "printf '%s\\n' " + Self.shellQuotedArgument(Self.promotionNoticeLine)
         sideEffects.restartTaskTerminal(column, notice, { [weak self] in
             guard pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == foreground,
-                  pty.taskResumeDraft(foreground: foreground) == nil else {
+                  pty.taskResumeDraft == nil else {
                 self?.showToast("The task’s agent took input meanwhile. Nothing was promoted.")
                 return false
             }

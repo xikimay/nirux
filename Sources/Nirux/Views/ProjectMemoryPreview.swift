@@ -12,7 +12,9 @@ final class ProjectMemoryPreview: NSView {
     let titleLabel = NSTextField(labelWithString: "")
     let metaLabel = NSTextField(labelWithString: "")
     let descriptionLabel = NSTextField(wrappingLabelWithString: "")
-    let sourceLabel = NSTextField(labelWithString: "")
+    let sourceLabel = NSTextField(wrappingLabelWithString: "")
+    let conversationButton = NSButton(title: "Open the conversation", target: nil, action: nil)
+    private var onConversation: (@MainActor () -> Void)?
     let textView = NSTextView()
     private let scroll = NSScrollView()
     private let separator = NSView()
@@ -57,6 +59,14 @@ final class ProjectMemoryPreview: NSView {
         sourceLabel.font = Theme.Font.caption
         sourceLabel.textColor = Theme.Color.textTertiary
         sourceLabel.lineBreakMode = .byTruncatingMiddle
+        conversationButton.isBordered = false
+        conversationButton.font = Theme.Font.caption
+        conversationButton.contentTintColor = Theme.Color.accent
+        conversationButton.target = self
+        conversationButton.action = #selector(openConversation)
+        conversationButton.sizeToFit()
+        conversationButton.isHidden = true
+        addSubview(conversationButton)
         separator.wantsLayer = true
         separator.layer?.backgroundColor = Theme.Color.line.cgColor
         scopeControl.controlSize = .small
@@ -136,15 +146,27 @@ final class ProjectMemoryPreview: NSView {
             y -= Theme.Space.md
         }
         separator.frame = NSRect(x: inset, y: y, width: width, height: 1)
-        let bottom = sourceLabel.isHidden ? 0 : Self.sourceHeight
-        sourceLabel.frame = NSRect(x: inset, y: (Self.sourceHeight - 15) / 2, width: width, height: 15)
+        let hasConversation = !conversationButton.isHidden
+        let labelHeight = sourceLabel.lineBreakMode == .byWordWrapping
+            ? ceil(sourceLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 100)).height ?? 15) : 15
+        conversationButton.frame.origin = NSPoint(x: inset, y: Theme.Space.xs)
+        let labelY = hasConversation ? conversationButton.frame.maxY + Theme.Space.xs : (Self.sourceHeight - 15) / 2
+        sourceLabel.frame = NSRect(x: inset, y: labelY, width: width, height: labelHeight)
+        let bottom = sourceLabel.isHidden ? 0 : sourceLabel.frame.maxY + (Self.sourceHeight - 15) / 2
         scroll.frame = NSRect(x: 0, y: bottom, width: bounds.width, height: max(y - 1 - bottom, 0))
         textView.frame.size.width = scroll.contentSize.width
     }
 
     // MARK: - Showing
 
-    func show(_ entry: ProjectMemory.Entry, in knowledge: ProjectMemory.Knowledge, location: ProjectMemory.Location) {
+    @objc private func openConversation() {
+        onConversation?()
+    }
+
+    func show(
+        _ entry: ProjectMemory.Entry, in knowledge: ProjectMemory.Knowledge, location: ProjectMemory.Location,
+        showsNoteSource: Bool = false, openConversation: (@MainActor () -> Void)? = nil
+    ) {
         setHeaderHidden(false)
         endEditing()
         let movable: Bool
@@ -185,7 +207,19 @@ final class ProjectMemoryPreview: NSView {
             }
             description = memory.description
             body = Self.text(of: memory.body, in: contents)
-            sourceLabel.stringValue = "Source: Claude Code memory, \(memory.fileName)"
+            if showsNoteSource {
+                onConversation = openConversation
+                conversationButton.isHidden = openConversation == nil
+                sourceLabel.lineBreakMode = .byWordWrapping
+                if let source = memory.learned {
+                    let learned = source.line(now: Date().timeIntervalSince1970, timeZone: .current, locale: .current)
+                    sourceLabel.stringValue = openConversation == nil ? learned + "\nConversation no longer in Session History" : learned
+                } else {
+                    sourceLabel.stringValue = "Source unknown"
+                }
+            } else {
+                sourceLabel.stringValue = "Source: Claude Code memory, \(memory.fileName)"
+            }
             sourceLabel.toolTip = contents.directory.appendingPathComponent(memory.fileName).path
         case .missingFile(let line):
             meta.append("Its file is gone")
@@ -263,6 +297,8 @@ final class ProjectMemoryPreview: NSView {
     /// Shows `text` as written, Markdown marks and all, ready to change.
     func beginEditing(_ text: String) {
         isEditing = true
+        conversationButton.isHidden = true
+        needsLayout = true
         // No move halfway through an edit; the text shows it can change.
         scopeControl.isHidden = true
         textView.drawsBackground = true
@@ -401,6 +437,9 @@ final class ProjectMemoryPreview: NSView {
 
     private func setHeaderHidden(_ hidden: Bool) {
         [titleLabel, metaLabel, separator, sourceLabel].forEach { $0.isHidden = hidden }
+        onConversation = nil
+        conversationButton.isHidden = true
+        sourceLabel.lineBreakMode = .byTruncatingMiddle
         if hidden { descriptionLabel.isHidden = true }
     }
 

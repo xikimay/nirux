@@ -216,8 +216,18 @@ final class AgentSessionLedger {
     }
 
     func session(agent: CodingAgent, sessionID: String) -> AgentSessionRecord? {
+        locatedSession(agent: agent, sessionID: sessionID)?.record
+    }
+
+    func isSuspendedClaude(_ record: AgentSessionRecord) -> Bool {
+        guard record.agent == .claude, let process = openSessions[record.key]?.process,
+              let current = ProcessInstance.kernelEntry(pid: process.pid) else { return false }
+        return current.instance == process && current.isStopped
+    }
+
+    func locatedSession(agent: CodingAgent, sessionID: String) -> (spaceID: String, record: AgentSessionRecord)? {
         loadIfNeeded()
-        return locate(AgentSessionRecord.key(agent: agent.rawValue, sessionID: sessionID))?.record
+        return locate(AgentSessionRecord.key(agent: agent.rawValue, sessionID: sessionID))
     }
 
     nonisolated static func matching(_ records: [AgentSessionRecord], _ query: Query) -> [AgentSessionRecord] {

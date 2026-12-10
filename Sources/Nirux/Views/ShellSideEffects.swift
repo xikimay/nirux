@@ -2,8 +2,8 @@ import AppKit
 import GhosttyTerminal
 import NiruxCore
 
-/// What shell commands do outside Nirux's own window: type an agent's
-/// launch line into a terminal, write the agent skills into the home
+/// What shell commands do outside Nirux's own window: launch an agent
+/// through its shell, write the agent skills into the home
 /// folder, read browser cookies through the Keychain, wait on an app-modal
 /// alert, open a link, rerun CI jobs on GitHub. Tests swap members for
 /// doubles, so every palette command can run in CI without launching an
@@ -71,17 +71,36 @@ struct ShellSideEffects {
         column.restartTerminal(running: command, starts: starts)
     }
 
-    /// How Nirux Cloud's API is reached, and the token kept for a server.
+    var pasteCloudAnswer: (PtySession, String, ProcessInstance, @escaping @MainActor @Sendable (PtySession.PasteResult, TimeInterval) -> Void) -> Void = {
+        pty, paste, process, done in
+        pty.pasteInBackground(paste, keepingInFront: process, cancelled: { false }, done: done)
+    }
+    var sharesTerminalInput: (ProcessSnapshot, ProcessInstance) -> Bool = { $0.sharesTerminalInput($1) }
+    /// How Nirux Cloud's API is reached.
     var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
     /// The longest archive the server takes, in base64 (`NiruxCloud.maxArchiveLength`).
     var cloudArchiveLimit = NiruxCloud.maxArchiveLength
-    var cloudToken: @MainActor (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
+    var cloudToken: @Sendable (URL) throws -> NiruxCloud.ServiceToken? = { try CloudTokenKeychain().token(for: $0) }
 
     /// Task switches can still be refused when a draft arrives during handover.
     var restartTaskTerminal: @MainActor (
         _ column: ColumnState, _ command: String, _ canStop: @MainActor () -> Bool, _ starts: @escaping @MainActor @Sendable ([String]) -> Bool
     ) -> Void = { column, command, canStop, starts in
         column.restartTerminal(running: command, canStop: canStop, starts: starts)
+    }
+
+    var wallNow: @MainActor () -> Date = Date.init
+    var atWallTime: @MainActor (Date, @escaping @MainActor @Sendable () -> Void) -> Void = { date, action in
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), execute: action)
+    }
+    var checkFinishedUndo: @MainActor (NiruxShellView.ClosedFinishedTask, @escaping @MainActor @Sendable (String?, Bool, Set<String>) -> Void) -> Void = { task, done in
+        let (checkout, files) = (task.checkout, task.files)
+        NiruxShellView.waitForExit(task.processes) { running in
+            NiruxShellView.offMain({
+                let missing = Set(files.filter { $0.value.isMissing }.keys)
+                return (checkout.refusal(), missing)
+            }) { done($0.0, running.isEmpty, $0.1) }
+        }
     }
 
     /// Starts a restored agent column's shell with the agent's launch

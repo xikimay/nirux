@@ -13,6 +13,13 @@ final class SidebarBackgroundView: NSView {
 /// that click toggles instead of only bringing the window forward.
 final class SidebarSectionToggleView: NSView {
     var onPress: (() -> Void)?
+    var takesKeyboard = false
+    override var acceptsFirstResponder: Bool { takesKeyboard }
+    override var canBecomeKeyView: Bool { takesKeyboard && !isHiddenOrHasHiddenAncestor }
+    override func keyDown(with event: NSEvent) {
+        if takesKeyboard, event.keyCode == 49 || event.isReturn, !event.isARepeat { onPress?() }
+        else { super.keyDown(with: event) }
+    }
     var acceptsFirstClick = true
     var role: NSAccessibility.Role = .button
 
@@ -66,6 +73,7 @@ final class SidebarView: NSView {
     /// (workspaceIndex, columnIndex, column id).
     var onDeferredAgentResume: ((Int, Int, UUID) -> Void)?
     var onDiffStatsClicked: ((Int) -> Void)?
+    var onPasteCloudAnswer: ((CloudAnswerLink) -> Void)?
     /// A card's Mission question row: the workspace, the column, and the
     /// row's label to anchor the reply popover to.
     var onMissionQuestionClicked: ((Int, Int, NSView) -> Void)?
@@ -253,6 +261,9 @@ final class SidebarView: NSView {
     /// The tasks under Finished, as last built: they don't drag, and Move Up and Down step among them alone.
     var finishedIDs: Set<String> = []
 
+    /// Close… on the Finished row.
+    var onCloseFinished: (() -> Void)?
+
     func toggleFinished() {
         showsFinished.toggle()
         renderNow()
@@ -391,6 +402,9 @@ final class SidebarView: NSView {
     var newTaskButton: SidebarBadgeView?
     var planAddButton: SidebarBadgeView?
     var archivedRowHoverView: NSView?
+    var finishedRowHoverView: NSView?
+    var finishedDisclosure: SidebarSectionToggleView?
+    var finishedCloseButton: NSButton?
     var boardRowHoverView: NSView?
     var historyRowHoverView: NSView?
     var hoveredTarget: SidebarHoverTarget?
@@ -874,7 +888,8 @@ final class SidebarView: NSView {
                 applyUnderline(to: label)
                 hoveredLabel = label
             }
-        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .featureFold, .planCompose:
+        case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .featureFold,
+             .planCompose:
             clearHover()
             setHoverTarget(Self.hoverTarget(of: area.region))
             NSCursor.pointingHand.set()
@@ -952,6 +967,8 @@ final class SidebarView: NSView {
             toggleDoneYesterday()
         case .finishedToggle:
             toggleFinished()
+        case .finishedClose:
+            onCloseFinished?()
         case .featureFold(let id):
             toggleFeature(id)
         case .planStart(let id):
@@ -977,6 +994,8 @@ final class SidebarView: NSView {
             if let issue = LeadLaunchIssue.allCases.first(where: { url.hasPrefix(Self.leadRecoveryURL($0, workspaceID: "")) }) {
                 let id = String(url.dropFirst(Self.leadRecoveryURL(issue, workspaceID: "").count))
                 if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.recoverLead(.launchIssue(issue)), index) }
+            } else if let answer = CloudAnswerLink.parse(url) {
+                onPasteCloudAnswer?(answer)
             } else if let target = Self.missionQuestionTarget(url) {
                 onMissionQuestionClicked?(target.workspaceIndex, target.columnIndex, label)
             } else if let target = Self.columnTarget(url, prefix: Self.startAgainActionPrefix) {
@@ -1292,7 +1311,8 @@ final class SidebarView: NSView {
                  .actionBlock(let workspaceIndex), .budgetChoice(let workspaceIndex, _, _), .cloudAction(let workspaceIndex, _),
                  .wakeOffer(let workspaceIndex, _), .talkChoice(let workspaceIndex, _, _):
                 return MenuTarget(workspaceIndex: workspaceIndex, columnIndex: nil)
-            case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .inert, .link, .catchUp,
+            case .spacePicker, .newTask, .planAdd, .archivedToggle, .board, .history, .doneYesterday, .finishedToggle, .finishedClose, .inert,
+                 .link, .catchUp,
                  .featureFold, .planStart,
                  .planCheck, .planCompose, .planLine:
                 continue

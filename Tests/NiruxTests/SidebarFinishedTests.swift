@@ -119,6 +119,58 @@ final class SidebarFinishedTests: XCTestCase {
         XCTAssertEqual(turnEnded.rowSummary.status.text, "Done")
     }
 
+    func testClosePreviewChecksOnlyTheTasksHoldingNoWork() throws {
+        var held = task("held", index: 0, finish: .merged(pullRequest: 4))
+        held.unpushedCommits = 2
+        let entries = try [
+            XCTUnwrap(FinishedClosePreview.Entry(held)),
+            XCTUnwrap(FinishedClosePreview.Entry(task("sent", index: 1, finish: .resultSent(at: 0)),
+                agents: [WorkspaceClosePolicy.LiveAgent(agent: .claude, status: .idle)])),
+            XCTUnwrap(FinishedClosePreview.Entry(task("blocked", index: 2, finish: .closedUnmerged(pullRequest: 5)),
+                refusal: "The task is on screen."))
+        ]
+        XCTAssertEqual(entries.map(\.detail), [
+            "Merged #4 · 2 commits not pushed", "Result sent · ends Claude (idle)", "Closed unmerged #5 · The task is on screen."
+        ])
+        var counts: [Int] = []
+        let preview = FinishedClosePreview(entries: entries) { counts.append($0) }
+        XCTAssertEqual(preview.checkedIDs, ["sent"])
+        XCTAssertEqual(preview.view.subviews.compactMap { ($0 as? NSTextField)?.stringValue }, [
+            "Result sent", "Pull request merged", "Pull request closed without merging"
+        ])
+        let refused = try XCTUnwrap(preview.view.subviews.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.blocked" } as? NSButton)
+        XCTAssertFalse(refused.isEnabled)
+        let heldBox = try XCTUnwrap(preview.view.subviews.lazy.flatMap(\.subviews).first { $0.identifier?.rawValue == "nirux.finishedClose.held" } as? NSButton)
+        heldBox.performClick(nil)
+        XCTAssertEqual(counts, [2])
+        XCTAssertEqual(preview.checkedIDs, ["sent", "held"])
+
+        // A long list scrolls, its rows inside it.
+        let many = (0..<14).compactMap { FinishedClosePreview.Entry(task("task \($0)", index: $0, finish: .merged(pullRequest: $0))) }
+        let scroll = try XCTUnwrap(FinishedClosePreview(entries: many).view as? NSScrollView)
+        let list = try XCTUnwrap(scroll.documentView)
+        list.layoutSubtreeIfNeeded()
+        XCTAssertTrue(list.subviews.allSatisfy { $0.frame.maxX <= list.bounds.maxX }, "\(list.subviews.map(\.frame.maxX)) in \(list.bounds.maxX)")
+
+        let sidebar = SidebarView(frame: NSRect(x: 0, y: 0, width: 260, height: 800))
+        sidebar.isExpanded = true
+        var presses = 0
+        sidebar.onCloseFinished = { presses += 1 }
+        sidebar.update(profiles: [], workspaces: [task("open", index: 0), held])
+        let row = try XCTUnwrap(finishedRow(sidebar))
+        let words = try XCTUnwrap(sidebar.finishedCloseButton)
+        let closes = { (point: NSPoint) in
+            sidebar.hitAreas.first { $0.frame.contains(point) }.map { if case .finishedClose = $0.region { true } else { false } }
+        }
+        XCTAssertEqual(closes(NSPoint(x: words.frame.midX, y: words.frame.midY)), true)
+        XCTAssertEqual(closes(NSPoint(x: row.frame.minX + 30, y: row.frame.midY)), false)
+        XCTAssertEqual(row.accessibilityCustomActions()?.first?.handler?(), true)
+        XCTAssertEqual(presses, 1)
+        XCTAssertFalse(words.refusesFirstResponder)
+        words.performClick(nil)
+        XCTAssertEqual(presses, 2)
+    }
+
     /// Commits not pushed: none said without a remote, nor once the branch's upstream is gone.
     func testCommitsNotPushedNeedARemoteAndTheirUpstream() throws {
         let repo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path

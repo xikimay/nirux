@@ -19,6 +19,7 @@ final class ColumnState {
     private(set) var hasSurface = false
     var webViewColumn: WebViewColumn?
     var editorColumn: EditorColumn?
+    var noteTurn: AgentNoteTurn?
     /// A wake went into its Claude and the turn it started isn't over:
     /// when it went, and the last key its terminal had then
     /// (`PtySession.lastInputAt`). In memory only, as the turn.
@@ -638,12 +639,11 @@ final class ColumnState {
         scheduledCommand = command
     }
 
-    /// Start the shell of a column created without one, running `command`
-    /// like any agent column restored at launch. Once only.
-    func startShell(command: String) {
+    /// Start the shell of a column created without one.
+    func startShell(command: String? = nil) {
         guard !isShellStartScheduled, let spec = terminalSpec else { return }
         ensureTerminalController()
-        let shell = Self.commandShell(command)
+        let shell = command.map { Self.commandShell($0) } ?? Self.plainShell
         terminalSpec = (spec.cwd, shell, spec.environment)
         scheduleShellStart(cwd: spec.cwd, shell: shell, environment: spec.environment, resuming: true)
     }

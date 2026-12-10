@@ -1,5 +1,5 @@
 import Foundation
-import NiruxCore
+@testable import NiruxCore
 import Testing
 
 struct NiruxCloudLineTests {
@@ -149,16 +149,36 @@ struct NiruxCloudLineTests {
         var stops: [(name: String, permission: Bool)] = []
         var got: [String: Int] = [:]
         var met = 0
+        /// The runner's writes before the line has a chance to trim them.
         var everKept: [Line.Kept] = []
         var launches = 0
+        var entriesThisLaunch = 0
 
         var asked: [NiruxCloud.Runner.Stop] {
             stops.map { .init(name: $0.name, permission: $0.permission ? .init(tool: "Bash", summary: "ls") : nil) }
         }
 
         mutating func tell(_ event: Line.Event) {
+            let writes: [Data]
+            switch event {
+            case .agent(let event) where line.step != .launch:
+                if let runner = line.runner {
+                    writes = runner.after(event).write
+                } else if case .said = event {
+                    writes = NiruxCloud.Runner().after(event).write
+                } else {
+                    writes = []
+                }
+            case .resumed(let journal, let stops):
+                writes = NiruxCloud.Runner.resuming(journal, at: stops).write
+            default: writes = []
+            }
+            for data in writes {
+                let key = Line.key(NiruxCloudLineTests.base(launches), entriesThisLaunch)
+                everKept.append(.init(key: key, data: data))
+                entriesThisLaunch += 1
+            }
             line = line.after(event)
-            everKept += line.kept.filter { kept in !everKept.contains(kept) }
         }
 
         /// The request lost on its way (0), the answer lost on its way back (1), or both through.
@@ -166,6 +186,7 @@ struct NiruxCloudLineTests {
             switch line.step {
             case .launch?:
                 launches += 1
+                entriesThisLaunch = 0
                 tell(.launched(keys: NiruxCloudLineTests.base(launches)))
             case .start(let key)?:
                 if outcome >= 1 { server.add(.unread("task.created"), key: key) }
@@ -222,6 +243,35 @@ struct NiruxCloudLineTests {
             tell(.agent(.waits(at: asked)))
         }
 
+        func checkUnwrittenEntries() {
+            let unwritten = everKept.filter { server.keys[$0.key] == nil }.map(\.data)
+            let unanswered = Set(unwritten.compactMap { if case .waitClosed(let wait, nil) = $0 { wait } else { nil } })
+            let opens = Set(unwritten.compactMap { entry -> String? in
+                switch entry {
+                case .waitOpened(let wait), .permissionRequested(let wait, _, _): wait
+                default: nil
+                }
+            })
+            #expect(opens == unanswered)
+            var newestStatus: Data?
+            var newerMessages = 0
+            for entry in everKept.reversed() {
+                let written = server.keys[entry.key] != nil
+                switch entry.data {
+                case .status:
+                    #expect(written || newestStatus != nil)
+                    if newestStatus == nil { newestStatus = entry.data }
+                case .message:
+                    #expect(written || newerMessages >= Line.maxKeptMessages)
+                    newerMessages += 1
+                case .waitOpened, .permissionRequested, .waitClosed(_, nil): break
+                default: #expect(written)
+                }
+            }
+            let lastStatus = server.journal.last { if case .status = $0.data { true } else { false } }
+            #expect(lastStatus?.data == newestStatus)
+        }
+
         /// Nirux reads its line back: after a quit, the permissions are out of its reach.
         mutating func restart(quit: Bool) {
             guard let back = try? JSONDecoder().decode(Line.self, from: JSONEncoder().encode(line)) else {
@@ -241,13 +291,16 @@ struct NiruxCloudLineTests {
             var world = World()
             for _ in 0..<100 {
                 let pick = Int.random(in: 0..<60, using: &random)
-                switch Int.random(in: 0..<12, using: &random) {
+                switch Int.random(in: 0..<14, using: &random) {
                 case 0: world.stop(permission: false)
                 case 1: world.stop(permission: true)
                 case 2: world.leave(pick)
                 case 3: world.answerFromAScreen(pick)
                 case 4, 5: world.give(pick, quitting: pick % 4 == 0)
                 case 6: world.restart(quit: pick % 2 == 0)
+                case 7: world.tell(.agent(.status([.working, .idle, .needsYou][pick % 3])))
+                case 8:
+                    for _ in 0...pick % 8 { world.tell(.agent(.said("message \(world.everKept.count)"))) }
                 default: world.perform(pick % 3)
                 }
             }
@@ -259,6 +312,7 @@ struct NiruxCloudLineTests {
                 rounds += 1
             }
             #expect(rounds < 500, "everything written, read and given")
+            world.checkUnwrittenEntries()
             let written = world.everKept.filter { world.server.keys[$0.key] != nil }
             #expect(world.server.fromTheMac.map { world.server.journal[$0 - 1].data } == written.map(\.data), "each kept entry at most once, in order")
             let closes = world.server.journal.compactMap { if case .waitClosed(let wait, let by) = $0.data { (wait, by) } else { nil } }

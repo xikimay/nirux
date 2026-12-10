@@ -38,6 +38,7 @@ final class ProcessSnapshot {
 
     private var childrenMap: [pid_t: [pid_t]] = [:]
     private var processGroupMap: [pid_t: [pid_t]] = [:]
+    private var terminalDevices: [pid_t: dev_t] = [:]
     private var terminalForegroundProcessGroupMap: [pid_t: pid_t] = [:]
     private var commMap: [pid_t: String] = [:]
     private var terminalDeviceMap: [pid_t: dev_t] = [:]
@@ -76,6 +77,9 @@ final class ProcessSnapshot {
             let ppid = procs[i].kp_eproc.e_ppid
             let processGroupID = procs[i].kp_eproc.e_pgid
             let terminalForegroundProcessGroupID = procs[i].kp_eproc.e_tpgid
+            if terminalForegroundProcessGroupID > 0 {
+                terminalDevices[terminalForegroundProcessGroupID] = procs[i].kp_eproc.e_tdev
+            }
             let name = withUnsafePointer(to: &procs[i].kp_proc.p_comm) { ptr in
                 ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
                     String(cString: $0)
@@ -187,6 +191,22 @@ final class ProcessSnapshot {
         return groupedPID ?? childrenMap[shellPID]?.first ?? shellPID
     }
 
+    /// Ctrl-G can leave the editor in Claude's foreground group. Read each
+    /// peer's descriptors live. An unreadable peer holds input for this heartbeat.
+    func sharesTerminalInput(_ process: ProcessInstance) -> Bool {
+        guard contains(process), let group = terminalForegroundProcessGroupMap[process.pid],
+              let members = processGroupMap[group] else { return false }
+        var agent = Set([process.pid])
+        var child = process.pid
+        while child != group, let parent = members.first(where: { childrenMap[$0]?.contains(child) == true }),
+              agent.insert(parent).inserted {
+            child = parent
+        }
+        return members.contains { peer in
+            !agent.contains(peer) && OpenFiles.canReadTerminal(of: peer, device: terminalDevices[group]) != false
+        }
+    }
+
     /// This exact process (pid and start time) is still running.
     func contains(_ process: ProcessInstance) -> Bool {
         instanceMap[process.pid] == process
@@ -240,14 +260,14 @@ final class ProcessSnapshot {
     /// wrapper (npx, caffeinate) — everything that dies with the PTY.
     /// Breadth-first, so the shell's own jobs are checked before a big
     /// foreground build (make -j) can use up the `limit`.
-    func firstDescendantName(of rootPID: pid_t, limit: Int = 256, where matches: (String) -> Bool) -> String? {
+    func firstDescendantName(of rootPID: pid_t, excludingSubtree: pid_t? = nil, limit: Int = 256, where matches: (String) -> Bool) -> String? {
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
         while next < pending.count, visited.count < limit {
             let pid = pending[next]
             next += 1
-            guard visited.insert(pid).inserted else { continue }
+            guard pid != excludingSubtree, visited.insert(pid).inserted else { continue }
             let arguments = resolvedArguments(of: pid, maxArgs: 8)
             if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
             pending.append(contentsOf: childrenMap[pid] ?? [])
@@ -263,9 +283,7 @@ final class ProcessSnapshot {
     func descendantArguments(
         of rootPID: pid_t, named names: Set<String>, outsideForegroundJob: Bool = false, limit: Int = 256
     ) -> [[String]] {
-        let skipped = outsideForegroundJob
-            ? Set(terminalForegroundProcessGroupMap[rootPID].flatMap { processGroupMap[$0] } ?? [])
-            : []
+        let skipped = outsideForegroundJob ? foregroundJobPIDs(of: rootPID) : []
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
@@ -283,6 +301,10 @@ final class ProcessSnapshot {
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
         return found
+    }
+
+    private func foregroundJobPIDs(of shellPID: pid_t) -> Set<pid_t> {
+        Set(terminalForegroundProcessGroupMap[shellPID].flatMap { processGroupMap[$0] } ?? [])
     }
 
     func ownsEmitter(_ emitter: ProcessInstance, foreground: ForegroundProcess) -> Bool {

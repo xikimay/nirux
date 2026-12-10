@@ -18,6 +18,11 @@ extension NiruxApp {
         }
     }
 
+    static func terminalWithKeyboard(in workspace: WorkspaceState, window: NSWindow?) -> ColumnState? {
+        guard let responder = window?.firstResponder else { return nil }
+        return workspace.columns.first { !$0.isClosing && $0.terminalView === responder }
+    }
+
     /// The index of the column of `workspace` the click `event` landed on.
     private static func column(under event: NSEvent, in workspace: WorkspaceState?) -> Int? {
         guard let workspace, let contentView = event.window?.contentView,
@@ -234,9 +239,28 @@ extension NiruxApp {
         // Don't intercept when an overlay is active (picker, etc.)
         if shell.isOverlayActive { return event }
 
-        guard let workspace = shell.activeWorkspaceForKeyIntercept,
-              let col = workspace.columns[safe: workspace.focusedIndex]
-        else { return event }
+        if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           let window = event.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: shell.sidebar) {
+            if event.modifierFlags.contains(.shift) { window.selectPreviousKeyView(nil) }
+            else { window.selectNextKeyView(nil) }
+            return nil
+        }
+        let pressesControl = (event.keyCode == 49 || event.isReturn)
+            && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        if let toggle = event.window?.firstResponder as? SidebarSectionToggleView, toggle.takesKeyboard {
+            guard pressesControl else { return event }
+            if !event.isARepeat { toggle.keyDown(with: event) }
+            return nil
+        }
+        if let button = shell.sidebar.finishedCloseButton, event.window?.firstResponder === button {
+            guard pressesControl else { return event }
+            if !event.isARepeat { button.performClick(nil) }
+            return nil
+        }
+
+        guard let workspace = shell.activeWorkspaceForKeyIntercept else { return event }
+        let terminal = Self.terminalWithKeyboard(in: workspace, window: event.window)
+        guard let col = terminal ?? workspace.columns[safe: workspace.focusedIndex] else { return event }
 
         // Keys follow a find field while it has the focus,
         // even when the focused column changed without moving the
@@ -260,6 +284,7 @@ extension NiruxApp {
             guard event.modifierFlags.contains(.command) else { return nil }
             return Self.performMenuKeyEquivalent(event) ? nil : event
         }
+        guard col === terminal else { return event }
         Self.dismissAgentExitIfTyping(event, in: col)
 
         // Cmd+key: some go to PTY (Cmd+Backspace), rest to menu system

@@ -8,6 +8,7 @@ private let windowAnimationsKey = "NSAutomaticWindowAnimationsEnabled"
 /// as the bundle loads, before its first test (Tests/NiruxTestBootstrap).
 @_cdecl("NiruxTestBootstrapDidLoad")
 func testBundleDidLoad() {
+    XCTestObservationCenter.shared.addTestObserver(NativeNotificationIsolation())
     // With the display asleep (a locked Mac overnight), AppKit's window open
     // and close animations can stay stuck, each holding a GCD worker thread.
     // After about 70 of them GCD had no worker left: background work in the
@@ -44,6 +45,30 @@ func testBundleDidLoad() {
     room.forEach { setenv($0, "", 1) }
     room.reversed().forEach { unsetenv($0) }
     MainActor.assumeIsolated { ghosttyRuntime = TerminalAppearance.makeController() }
+}
+
+/// Direct shell fixtures and UIFlowHarness share the process notifier.
+private final class NativeNotificationIsolation: NSObject, XCTestObservation, Sendable {
+    @MainActor private var availabilityBeforeTest = false
+
+    func testCaseWillStart(_ testCase: XCTestCase) {
+        onMain {
+            self.availabilityBeforeTest = NiruxNotifier.shared.isAvailable
+            NiruxNotifier.shared.isAvailable = false
+        }
+    }
+
+    func testCaseDidFinish(_ testCase: XCTestCase) {
+        onMain { NiruxNotifier.shared.isAvailable = self.availabilityBeforeTest }
+    }
+
+    private func onMain(_ body: @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { body() }
+        } else {
+            DispatchQueue.main.sync { body() }
+        }
+    }
 }
 
 /// Keeps Ghostty's first terminal app, created at load (see above).

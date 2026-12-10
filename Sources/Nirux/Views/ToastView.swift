@@ -1,7 +1,7 @@
 import AppKit
 
 /// A short message at the bottom of the window: why an action did nothing
-/// or failed, where Nirux used to beep. One line, one at a time (the next
+/// or failed, where Nirux used to beep. One at a time (the next
 /// replaces it); it fades out by itself and never takes a click or the
 /// keyboard. Shown through `NSView.showToast`.
 final class ToastView: NSView {
@@ -20,7 +20,6 @@ final class ToastView: NSView {
 
     /// Above the column dots at the bottom of the viewport.
     static let bottomGap: CGFloat = 16
-    /// In and out: a fade and a small rise (a fade only with Reduce Motion).
     static let fadeDuration: TimeInterval = 0.18
     static let rise: CGFloat = 4
 
@@ -57,9 +56,13 @@ final class ToastView: NSView {
     // Never in the way of the columns under it.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ message: String, tone: Tone) {
+    func show(_ message: String, tone: Tone, wraps: Bool = false) {
         self.message = message
         self.tone = tone
+        label.cell?.usesSingleLineMode = !wraps
+        label.cell?.wraps = wraps
+        label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        label.maximumNumberOfLines = wraps ? 0 : 1
         label.stringValue = message
         setAccessibilityValue(message)
         let symbol = tone == .error ? "exclamationmark.triangle.fill" : "info.circle"
@@ -75,9 +78,15 @@ final class ToastView: NSView {
         let iconWidth = icon.image?.size.width ?? 0
         let content = iconWidth + Theme.Space.sm + ceil(label.fittingSize.width)
         let width = min(content + Theme.Space.md * 2, max(0, area.width - Theme.Space.md * 4))
+        var height = Style.height
+        if label.maximumNumberOfLines != 1 {
+            let textWidth = max(1, width - iconWidth - Theme.Space.sm - Theme.Space.md * 2)
+            let bounds = NSRect(x: 0, y: 0, width: textWidth, height: .greatestFiniteMagnitude)
+            height = max(height, ceil(label.cell?.cellSize(forBounds: bounds).height ?? 0) + Theme.Space.xs * 2)
+        }
         return NSRect(
             x: (area.midX - width / 2).rounded(), y: area.minY + Self.bottomGap,
-            width: width, height: Style.height
+            width: width, height: height
         )
     }
 
@@ -88,7 +97,7 @@ final class ToastView: NSView {
             x: Theme.Space.md, y: ((bounds.height - iconSize.height) / 2).rounded(),
             width: iconSize.width, height: iconSize.height
         )
-        let labelHeight = label.fittingSize.height
+        let labelHeight = label.maximumNumberOfLines == 1 ? label.fittingSize.height : bounds.height - Theme.Space.xs * 2
         let labelX = icon.frame.maxX + Theme.Space.sm
         label.frame = NSRect(
             x: labelX, y: ((bounds.height - labelHeight) / 2).rounded(),

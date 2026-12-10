@@ -78,6 +78,7 @@ extension TaskThread {
             case .blocker: label = "Blocker"
             case .turnEnd: label = "Turn ended"
             case .closed: label = "Task closed"
+            case .reopened: label = "Task reopened"
             case .followUp: label = "Follow-up"
             case .ciFailure: label = "CI failure"
             case .question: label = "Question"

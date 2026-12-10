@@ -71,6 +71,8 @@ struct AgentHookEvent: Codable, Equatable {
     /// Claude's `tool_use_id` on the events of one tool call (PreToolUse,
     /// PostToolUse*, PermissionDenied): what tells the calls still running.
     let toolUseID: String?
+    var notePromptDigest: String?
+    var noteChange: ProjectMemory.NoteChange?
     /// Subagent the event came from (Claude `agent_id`); nil on the main
     /// thread.
     let agentID: String?
@@ -172,6 +174,10 @@ struct AgentHookEvent: Codable, Equatable {
             guard let hookName = payload["hook_event_name"] as? String,
                   let name = Self.claudeName(hookName) else { return nil }
             self.name = name
+            noteChange = ProjectMemory.noteChange(payload, environment: env)
+            if name == .userPromptSubmit, let prompt = payload["prompt"] as? String, prompt.hasPrefix("[Nirux] ") {
+                notePromptDigest = CodexLaunch.promptDigest(prompt)
+            }
             sessionID = payload["session_id"] as? String
             let cwd = payload["cwd"] as? String
             self.cwd = cwd

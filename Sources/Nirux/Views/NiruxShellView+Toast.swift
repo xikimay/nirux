@@ -2,16 +2,14 @@ import AppKit
 
 // MARK: - Toast
 
-/// The window's one toast (see ToastView) and its one banner (see
-/// ActionBanner): above the columns, centered on the viewport, over the
-/// column dots.
+/// Notices stack above the column dots. A batch Undo stays available beside other actions.
 extension NiruxShellView {
     /// Long enough to read it; an error a little longer.
     static func toastDuration(for message: String, tone: ToastView.Tone) -> TimeInterval {
         min(6, 2.5 + Double(message.count) * 0.04) + (tone == .error ? 1 : 0)
     }
 
-    func presentToast(_ message: String, tone: ToastView.Tone, duration: TimeInterval? = nil) {
+    func presentToast(_ message: String, tone: ToastView.Tone, duration: TimeInterval? = nil, wraps: Bool = false) {
         toastGeneration += 1
         let generation = toastGeneration
         // A new one, one fading out or the same message again comes in;
@@ -19,7 +17,7 @@ extension NiruxShellView {
         let comesIn = toast == nil || toast?.alphaValue == 0 || toast?.message == message
         let toast = toast ?? ToastView()
         self.toast = toast
-        toast.show(message, tone: tone)
+        toast.show(message, tone: tone, wraps: wraps)
         // Above whatever was added since.
         addSubview(toast, positioned: .above, relativeTo: nil)
         layoutToast()
@@ -132,7 +130,7 @@ extension NiruxShellView {
             frames?.statusBar.maxY ?? (statusBar.isHidden ? 0 : statusBar.frame.maxY),
             frames?.indicator.maxY ?? columnIndicator.frame.maxY
         )
-        if let banner {
+        for banner in [finishedCloseUndo?.banner, banner].compactMap({ $0 }) {
             banner.frame = banner.frame(centeredIn: NSRect(x: viewportFrame.minX, y: bottom, width: viewportFrame.width, height: 0))
             banner.needsLayout = true
             bottom = banner.frame.maxY - ToastView.bottomGap / 2
@@ -142,23 +140,21 @@ extension NiruxShellView {
         toast.needsLayout = true
     }
 
-    /// Sets where it ends at once (alpha 1 or 0), then fades (and rises,
-    /// unless Reduce Motion is on) on its layer alone.
     private func animateToast(_ toast: ToastView, appearing: Bool) {
         toast.alphaValue = appearing ? 1 : 0
         guard let layer = toast.layer else { return }
+        guard animatesInterface, !sideEffects.reducesMotion() else {
+            layer.removeAnimation(forKey: "toast")
+            return
+        }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = appearing ? 0 : 1
         fade.toValue = appearing ? 1 : 0
-        var animations: [CAAnimation] = [fade]
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let rise = CABasicAnimation(keyPath: "transform.translation.y")
-            rise.fromValue = appearing ? -ToastView.rise : 0
-            rise.toValue = appearing ? 0 : ToastView.rise
-            animations.append(rise)
-        }
+        let rise = CABasicAnimation(keyPath: "transform.translation.y")
+        rise.fromValue = appearing ? -ToastView.rise : 0
+        rise.toValue = appearing ? 0 : ToastView.rise
         let group = CAAnimationGroup()
-        group.animations = animations
+        group.animations = [fade, rise]
         group.duration = ToastView.fadeDuration
         group.timingFunction = CAMediaTimingFunction(name: appearing ? .easeOut : .easeIn)
         layer.add(group, forKey: "toast")

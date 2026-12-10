@@ -48,7 +48,7 @@ final class UIFlowHarness {
     let shell: NiruxShellView
     let window: NSWindow
 
-    /// Launch lines typed into terminals, in order.
+    /// Shell commands requested for new agent launches, in order.
     private(set) var agentLaunches: [String] = []
     /// Launch lines of restored agents resuming, in order.
     private(set) var restoredAgentLaunches: [String] = []
@@ -63,6 +63,8 @@ final class UIFlowHarness {
     private(set) var alertDetails: [String] = []
     /// Answers to the next alerts, in order; the first button once empty.
     var alertResponses: [NSApplication.ModalResponse] = []
+    /// Runs while an alert is up, before its answer: what changes meanwhile.
+    var whileAlertIsUp: ((NSAlert) -> Void)?
     /// Items to pick, in order, in the next alerts that show a pop-up menu.
     var alertMenuChoices: [Int] = []
     /// The items of every alert's pop-up menu, in order.
@@ -279,6 +281,7 @@ final class UIFlowHarness {
                 alertMenuTitles.append(menu.itemTitles)
                 if !alertMenuChoices.isEmpty { menu.selectItem(at: alertMenuChoices.removeFirst()) }
             }
+            whileAlertIsUp?(alert)
             return alertResponses.isEmpty ? .alertFirstButtonReturn : alertResponses.removeFirst()
         }
     }
@@ -602,7 +605,10 @@ final class UIFlowHarness {
         let gh = root + "/gh"
         try """
         #!/bin/sh
-        for arg in "$@"; do case "$arg" in --head=*) branch="${arg#--head=}";; esac; done
+        while [ "$#" -gt 0 ]; do
+            case "$1" in --head=*) branch="${1#--head=}";; --head) shift; branch="$1";; esac
+            shift
+        done
         file="$(dirname "$0")/prs/$(printf '%s' "$branch" | tr '/' '-').json"
         if [ -f "$file" ]; then cat "$file"; else echo '[]'; fi
         """.write(toFile: gh, atomically: true, encoding: .utf8)

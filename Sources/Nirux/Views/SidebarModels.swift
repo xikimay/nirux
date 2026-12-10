@@ -626,6 +626,8 @@ enum SidebarHitRegion {
     case doneYesterday
     /// The Finished row, at the end of Tasks: folds and unfolds the tasks whose work is over.
     case finishedToggle
+    /// The Finished row's Close…: its tasks in a preview (NiruxShellView+FinishedClose).
+    case finishedClose
     /// A planned session's Start: the New sheet with it.
     case planStart(String)
     /// A to-do's box or a step of the user's: checks or unchecks it.
@@ -746,6 +748,8 @@ enum SidebarHoverTarget: Hashable {
     case newTask
     case planAdd
     case archivedToggle
+    case finishedToggle
+    case finishedClose
     case board
     case history
     case workspaceCard(Int)
@@ -757,7 +761,7 @@ enum SidebarHoverTarget: Hashable {
     /// whole card lit. Nil for targets outside the workspace list.
     var workspaceIndex: Int? {
         switch self {
-        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .board, .history: return nil
+        case .spacePicker, .feature, .newTask, .planAdd, .archivedToggle, .finishedToggle, .finishedClose, .board, .history: return nil
         case .workspaceCard(let index), .menuBadge(let index): return index
         case .columnRow(let workspaceIndex, _), .approvalButton(let workspaceIndex, _): return workspaceIndex
         }
@@ -882,6 +886,22 @@ struct SidebarNavigation: Hashable {
     }
 }
 
+struct CloudAnswerLink: Hashable {
+    let journal: UUID
+    let sequence: Int
+
+    var again = false
+
+    var url: String { "action:\(again ? "cloud-paste-again" : "cloud-answer"):\(journal):\(sequence)" }
+
+    static func parse(_ url: String) -> Self? {
+        let parts = url.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "action", ["cloud-answer", "cloud-paste-again"].contains(parts[1]),
+              let journal = UUID(uuidString: String(parts[2])), let sequence = Int(parts[3]) else { return nil }
+        return Self(journal: journal, sequence: sequence, again: parts[1] == "cloud-paste-again")
+    }
+}
+
 /// Where a task Nirux Cloud holds, or that moves, stands
 /// (NiruxShellView+CloudHandoff): its row says it before anything else, and
 /// its worker's terminal says it whole (`CloudTaskOverlay`).
@@ -894,6 +914,7 @@ struct SidebarCloudLine: Hashable {
     /// What its agent does there, the step a move is at, or why it failed.
     var detail: String?
     var tone: SidebarStatusLine.Tone = .neutral
+    var answer: CloudAnswerLink?
     /// What a click does (Resume Here, Retry, Recheck, Restart Claude); nil
     /// while it moves.
     var action: String?

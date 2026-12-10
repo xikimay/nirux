@@ -2,6 +2,10 @@ import AppKit
 
 // MARK: - Rendering
 
+private final class FinishedCloseButton: NSButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor && window != nil }
+}
+
 extension SidebarView {
 
     /// Main entry point for rebuilding the sidebar's content: the rail or
@@ -13,7 +17,13 @@ extension SidebarView {
             rebuildSkippedDuringDrag = true
             return
         }
-        defer { taskPreview.refresh() }
+        let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
+        let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
+        defer {
+            if disclosureHadFocus, let disclosure = finishedDisclosure { window?.makeFirstResponder(disclosure) }
+            if closeHadFocus, let button = finishedCloseButton { window?.makeFirstResponder(button) }
+            taskPreview.refresh()
+        }
         lastLayoutSize = bounds.size
         isRebuildAsked = false
         rebuildSkippedDuringDrag = false
@@ -53,7 +63,7 @@ extension SidebarView {
         var planned = planRows(activeTaskInfos, leadRow: !leadInfos.isEmpty)
         let finished = Self.finishedSplit(planned.tasks, isUnfolded: showsFinished)
         planned.tasks = finished.kept
-        finishedIDs = Set(finished.finished.compactMap { row in if case .workspace(let info) = row { info.id } else { nil } })
+        finishedIDs = Self.workspaceIDs(in: finished.finished)
         let finishedCount = finishedIDs.count
         let holdingWork = finished.finished.count { row in if case .workspace(let info) = row { info.workLeft != nil } else { false } }
         if finishedCount == 0 { showsFinished = false }
@@ -341,6 +351,9 @@ extension SidebarView {
         newTaskButton = nil
         planAddButton = nil
         archivedRowHoverView = nil
+        finishedRowHoverView = nil
+        finishedDisclosure = nil
+        finishedCloseButton = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
@@ -690,6 +703,9 @@ extension SidebarView {
     }
 
     static let finishedTitle = "Finished"
+    static let closeFinishedTitle = "Close…"
+
+    @objc private func pressFinishedClose() { onCloseFinished?() }
 
     /// The Finished row, then while unfolded its tasks (`finishedSplit`).
     private func buildFinished(_ rows: [PlanRow], count: Int, holdingWork: Int, top: CGFloat) -> CGFloat {
@@ -698,13 +714,34 @@ extension SidebarView {
         let frame = NSRect(x: Metrics.workspaceInsetX, y: top - Metrics.navigatorRowHeight,
                            width: listWidth - 2 * Metrics.workspaceInsetX, height: Metrics.navigatorRowHeight)
         let title = "\(Self.finishedTitle) · \(count)" + (holdingWork > 0 ? " · \(holdingWork) with work left" : "")
+        let rowArea = hitAreas.count
         let row = buildNavigatorRow(
             title: title, symbol: showsFinished ? "chevron.down" : "chevron.right", frame: frame, region: .finishedToggle,
             color: Theme.Color.textSecondary, label: title,
             tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
-            press: { [weak self] in self?.toggleFinished() }
+            trailing: Self.closeFinishedTitle, press: { [weak self] in self?.toggleFinished() }
         )
+        finishedDisclosure = row.control
         row.control.setAccessibilityExpanded(showsFinished)
+        row.control.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: Self.closeFinishedTitle) { [weak self] in
+            self?.onCloseFinished?()
+            return self?.onCloseFinished != nil
+        }])
+        if let close = row.trailing {
+            let button = FinishedCloseButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
+            button.isBordered = false
+            button.font = close.font
+            button.contentTintColor = Theme.Color.textSecondary
+            button.setAccessibilityLabel("Close finished tasks")
+            button.frame = close.frame.insetBy(dx: -6, dy: -4)
+            close.removeFromSuperview()
+            addExpandedView(button)
+            row.control.takesKeyboard = true
+            row.control.nextKeyView = button
+            finishedCloseButton = button
+            hitAreas.insert(SidebarHitArea(frame: button.frame, region: .finishedClose), at: rowArea)
+        }
+        finishedRowHoverView = row.hover
         return buildPlanRows(rows, yOffset: frame.minY - Metrics.workspaceGap).bottomY
     }
 

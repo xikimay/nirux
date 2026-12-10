@@ -8,6 +8,7 @@ final class NiruxShellView: NSView {
     /// The requests waiting for the user, the inbox and the callout (see
     /// NiruxShellView+Requests).
     let requestsState = RequestsState()
+    var inspectingFinishedTasks = false
     /// The user's choice and the window's width (see `SidebarFold`).
     var sidebarFold = SidebarFold()
     /// Whether the sidebar is unfolded; set, the user's choice.
@@ -392,6 +393,7 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    var finishedCloseUndo: FinishedCloseUndo?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
@@ -594,6 +596,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onOnboardingAction = { [weak self] action in self?.handleOnboardingAction(action) }
         wireEmptySpaceView()
+        sidebar.onPasteCloudAnswer = { [weak self] answer in self?.pasteCloudAnswer(answer) }
         sidebar.onMissionQuestionClicked = { [weak self] wsIndex, colIndex, anchor in
             self?.showMissionReplyPopover(workspaceIndex: wsIndex, columnIndex: colIndex, anchor: anchor)
         }
@@ -648,6 +651,7 @@ final class NiruxShellView: NSView {
         wireAppearance()
         wireSidebarStaleLog()
         sidebar.onCatchUpAction = { [weak self] action in self?.handleCatchUpAction(action) }
+        sidebar.onCloseFinished = { [weak self] in self?.closeFinishedTasks() }
         sidebar.onColumnClicked = { [weak self] wsIndex, colIndex in
             guard let self else { return }
             if self.activeWSIndex != wsIndex { self.switchToWorkspace(wsIndex) }
