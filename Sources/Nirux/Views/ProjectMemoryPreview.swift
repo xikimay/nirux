@@ -165,7 +165,7 @@ final class ProjectMemoryPreview: NSView {
 
     func show(
         _ entry: ProjectMemory.Entry, in knowledge: ProjectMemory.Knowledge, location: ProjectMemory.Location,
-        showsNoteSource: Bool = false, openConversation: (@MainActor () -> Void)? = nil
+        allowsMemory: Bool, showsNoteSource: Bool = false, openConversation: (@MainActor () -> Void)? = nil
     ) {
         setHeaderHidden(false)
         endEditing()
@@ -178,7 +178,7 @@ final class ProjectMemoryPreview: NSView {
         scopeControl.isHidden = !movable
         scopeControl.selectedSegment = entry.scope == .always ? 0 : 1
         // While Claude Code doesn't use its memory, nothing moves there.
-        scopeControl.setEnabled(location.disabledBy == nil || entry.scope == .whenRelevant, forSegment: 1)
+        scopeControl.setEnabled(allowsMemory || entry.scope == .whenRelevant, forSegment: 1)
         titleLabel.stringValue = entry.title
         titleLabel.toolTip = entry.title
         showBrickActions(nil, nil)

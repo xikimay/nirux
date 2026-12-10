@@ -51,7 +51,7 @@ extension NiruxShellView {
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
+        wakeWorker: ColumnState? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -67,6 +67,9 @@ extension NiruxShellView {
         }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         let current = column.runningOrDeferredAgent(snapshot: snapshot)
+        if let wakeWorker, wakeWorker !== column || (current != nil && current != choice.agent) {
+            return answer("The wake’s worker terminal changed.", true)
+        }
         if let refusal = Self.taskSwitchRefusal(
             current: current, choice: choice.agent, awaitingResume: column.isAwaitingResume, freshStart: freshStart, readOnly: task.readOnly
         ) {

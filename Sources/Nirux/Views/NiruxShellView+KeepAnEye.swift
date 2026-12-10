@@ -8,7 +8,7 @@ extension NiruxShellView {
     static let keepAnEyeTitle = "Keep an Eye On…"
     static let stopKeepingAnEyeTitle = "Stop Keeping an Eye"
 
-    /// Keep an Eye On…'s sheet, for an agent with one Claude Code to take its looks.
+    /// Keep an Eye On…'s sheet, for an agent with one terminal to take its looks.
     func requestWatch(for task: WorkspaceState) {
         guard residentOffer(task) == .demote, let window else { return }
         guard window.attachedSheet == nil, keepAnEyeSheet?.isOpen != true else {
@@ -31,8 +31,9 @@ extension NiruxShellView {
         guard residentOffer(task) == .demote, workspaces.contains(where: { $0 === task }) else { return "“\(name)” isn't kept anymore." }
         guard task.watch == nil else { return "“\(name)” keeps an eye on something already." }
         let snapshot = ProcessSnapshot()
-        guard let column = lookColumn(of: task, snapshot: snapshot) else { return noLookColumn(task, snapshot: snapshot) }
-        guard let look = AgentWake.look(on: what, every: every, now: now, timeZone: .current, agentUUID: column.agentUUID),
+        guard let column = lookColumn(of: task, snapshot: snapshot), let cli = column.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI
+        else { return noLookColumn(task, snapshot: snapshot) }
+        guard let look = AgentWake.look(on: what, every: every, now: now, timeZone: .current, agentUUID: column.agentUUID, cli: cli),
               let rhythm = look.rhythm(timeZone: .current, locale: .current)
         else { return "Say what it keeps an eye on in \(AgentWake.maxReasonLength) characters at most." }
         task.watch = look
@@ -42,27 +43,26 @@ extension NiruxShellView {
         return nil
     }
 
-    /// The one terminal of `task` that runs Claude Code, or waits to resume
-    /// it: its looks go there, as its own wakes go to the Claude that noted them.
+    /// A look belongs to one terminal, live or waiting to resume.
     func lookColumn(of task: WorkspaceState, snapshot: ProcessSnapshot) -> ColumnState? {
-        let claudes = claudeTerminals(of: task, snapshot: snapshot)
-        return claudes.count == 1 ? claudes.first : nil
+        let terminals = wakeTerminals(of: task, snapshot: snapshot)
+        return terminals.count == 1 ? terminals.first : nil
     }
 
-    /// Why no one Claude Code of `task` can take its looks.
+    /// Why the task cannot take a look.
     func noLookColumn(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> String {
         let name = Self.bannerName(of: task)
         if snapshot.isEmpty { return "Nirux couldn't read the terminals of “\(name)”: try again." }
-        if claudeTerminals(of: task, snapshot: snapshot).count > 1 {
-            return "“\(name)” runs Claude Code in several terminals: close all but one, so its looks go to one."
+        if wakeTerminals(of: task, snapshot: snapshot).count > 1 {
+            return "“\(name)” has several terminals that can take a look: close all but one, so its looks go to one."
         }
         let other = task.columns.lazy.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }.first
-        return other.map { "Nirux wakes Claude Code agents only, for now: “\(name)” runs \($0.productName)." }
-            ?? "Open Claude Code in “\(name)” first: its looks go to it."
+        return other.map { "Nirux cannot wake \($0.productName) in “\(name)”." }
+            ?? "Open Claude Code or Codex in “\(name)” first: its looks go to it."
     }
 
-    func claudeTerminals(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [ColumnState] {
-        task.columns.filter { $0.pty != nil && !$0.isClosing && $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
+    func wakeTerminals(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [ColumnState] {
+        task.columns.filter { $0.pty != nil && !$0.isClosing && $0.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI != nil }
     }
 
     func stopKeepingAnEye(_ task: WorkspaceState) {

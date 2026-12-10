@@ -5,7 +5,7 @@ import NiruxCore
 /// ask_agent notes it with the agent that asks; the user's first Allow
 /// between the two lets it go; Nirux types it into the other's prompt as it
 /// types a wake (`WorkspaceState.message`), then answer_agent's fields, or
-/// why none came, into the first's. Same space, Claude Code, one question
+/// why none came, into the first's. Same space, one question
 /// at a time for each, and no chain: a turn a question or an answer started
 /// asks no one (`isTalkTurn`).
 extension NiruxShellView {
@@ -18,8 +18,8 @@ extension NiruxShellView {
         }
         guard !caller.startedOutsideNirux else { return refuse("This workspace was opened by a link from outside Nirux: its agents ask no one.") }
         let snapshot = ProcessSnapshot()
-        guard caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent == .claude
-        else { return refuse("Nirux carries questions between Claude Code agents only, for now.") }
+        guard let askingCLI = caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent?.wakeCLI
+        else { return refuse("Nirux carries questions between Claude Code and Codex agents.") }
         if isTalkTurn(of: caller, agentUUID: agentUUID) {
             return refuse("This turn began with another agent's question, or with what came of one of yours: such a turn asks no one, "
                 + "so questions never chain. A later turn, one the user, a wake or a look starts, may ask.")
@@ -50,7 +50,7 @@ extension NiruxShellView {
         // What it reads and answers would come from words outside Nirux.
         if answerer.startedOutsideNirux { return refuse("“\(name)” was opened by a link from outside Nirux: no agent asks it.") }
         if let other = otherAgentCLI(of: answerer, snapshot: snapshot) {
-            return refuse("Nirux wakes Claude Code agents only, for now: “\(name)” runs \(other.productName).")
+            return refuse("Nirux cannot wake \(other.productName) in “\(name)”.")
         }
         if asked(answerer) != nil { return refuse("“\(name)” is busy with another agent's question: ask again later.") }
         if answerer.message != nil { return refuse("“\(name)” has yet to read what came of its own question: ask again later.") }
@@ -64,10 +64,11 @@ extension NiruxShellView {
         }
         let now = Date().timeIntervalSince1970
         let allowed = caller.mayAsk.contains(answerer.id)
-        let question = AgentQuestion(
+        var question = AgentQuestion(
             id: UUID().uuidString, to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now,
             waitsForUser: !allowed
         )
+        question.askingCLI = askingCLI
         caller.asking = question
         if allowed { give(question, from: caller, to: answerer, at: now, snapshot: snapshot) }
         saveState()
@@ -97,10 +98,10 @@ extension NiruxShellView {
         saveState()
     }
 
-    /// The agent other than Claude Code that `task` runs, when it runs no Claude.
+    /// The unsupported CLI to name when none of the task’s agents can wake.
     func otherAgentCLI(of task: WorkspaceState, snapshot: ProcessSnapshot) -> CodingAgent? {
         let agents = task.columns.filter { $0.pty != nil && !$0.isClosing }.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) }
-        return agents.contains(.claude) ? nil : agents.first
+        return agents.contains { $0.wakeCLI != nil } ? nil : agents.first
     }
 
     /// Its question waits this long before it goes: the other's Claude
@@ -109,7 +110,7 @@ extension NiruxShellView {
     static let listingLead: TimeInterval = 5
 
     func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
-        // Its Claude's, which the question went to.
+        // Only the terminal that received the question may answer.
         guard let asker = asker(answeredBy: caller), Self.isAgent(caller, of: asker.profileID),
               asker.asking?.wentTo.map({ $0 == agentUUID }) ?? true else {
             return answer("No question waits for your answer: it ended, or none was asked. Nothing was sent.", true)
@@ -213,7 +214,9 @@ extension NiruxShellView {
     ) {
         guard let question = asker.asking else { return }
         asker.asking = nil
-        if asker.isResident, !asker.isClosing { asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID) }
+        if asker.isResident, !asker.isClosing {
+            asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID, cli: question.askingCLI ?? .claude)
+        }
         saveState()
         updateSidebar()
         if check { checkAgentWakes(now: now) }
@@ -269,10 +272,10 @@ extension NiruxShellView {
         return ended
     }
 
-    /// A Claude turn of `column` in `task` ended at `endedAt`: the turn a
+    /// A turn of `column` in `task` ended at `endedAt`: the turn a
     /// message started is over; one after the question it took, still
     /// unanswered, tells its asker so.
-    func claudeTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
+    func agentTurnEnded(in task: WorkspaceState, column: ColumnState, at endedAt: TimeInterval, failed: Bool = false) {
         if let turn = task.talkTurn, turn.agentUUID.map({ $0 == column.agentUUID }) ?? true, turn.startedAt < endedAt { task.talkTurn = nil }
         guard let asker = asker(answeredBy: task), let question = asker.asking, let went = question.wentAt, went < endedAt,
               question.wentTo.map({ $0 == column.agentUUID }) ?? true else { return }
@@ -292,7 +295,7 @@ extension NiruxShellView {
         }
         if let other = otherAgentCLI(of: answerer, snapshot: ProcessSnapshot()) {
             return showToast("Nothing went: “\(Self.bannerName(of: answerer))” runs \(other.productName) now, and Nirux carries questions "
-                + "between Claude Code agents only.", tone: .error)
+                + "between Claude Code and Codex agents.", tone: .error)
         }
         let now = Date().timeIntervalSince1970
         asker.mayAsk.insert(answerer.id)
@@ -310,9 +313,10 @@ extension NiruxShellView {
     private func give(
         _ question: AgentQuestion, from asker: WorkspaceState, to answerer: WorkspaceState, at now: TimeInterval, snapshot: ProcessSnapshot
     ) {
+        let column = wakeTerminals(of: answerer, snapshot: snapshot).first
         answerer.message = .talk(
             .question(question, from: asker.id), at: now + Self.listingLead,
-            agentUUID: claudeTerminals(of: answerer, snapshot: snapshot).first?.agentUUID
+            agentUUID: column?.agentUUID, cli: column?.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI ?? .claude
         )
         // The minute's check may be far off.
         guard dailyPassTimer != nil else { return }

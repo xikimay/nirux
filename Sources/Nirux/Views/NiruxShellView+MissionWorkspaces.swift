@@ -487,31 +487,21 @@ extension NiruxShellView {
         _ text: String, id: String, in column: ColumnState, runningSince: TimeInterval, snapshot: ProcessSnapshot,
         now: TimeInterval, title: String, sender: NewTask.MissionParent?, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
     ) -> Bool {
-        guard missionWaits.tries[id, default: 0] < Self.missionTypingTries, !missionWaits.codexQueuing.contains(column.id),
-              column.codexMissionRefusal(runningSince: runningSince, snapshot: snapshot) == nil, let pty = column.pty,
-              let codex = pty.foregroundProcess(snapshot: snapshot), let thread = column.provenCodexSessionID(of: codex),
-              let command = CodexQueue.command(of: codex), let message = TypedPromptSanitizer.sanitize(text)
-        else { return false }
-        let columnID = column.id
+        guard missionWaits.tries[id, default: 0] < Self.missionTypingTries else { return false }
         let recipient = MissionPromptText.quoted(title)
-        missionWaits.codexQueuing.insert(columnID)
-        let request = CodexQueue.Request(
-            command: command, thread: thread, message: message, codexHome: ProcessSnapshot.environment(of: codex.instance.pid)["CODEX_HOME"]
-        )
-        sideEffects.queueCodexMessage(request) { [weak self] outcome in
+        return enqueueForCodex(text, in: column, runningSince: runningSince, snapshot: snapshot, now: now,
+                               stalled: { shell in
+            if let sender {
+                shell.tellProposer(sender, "Your message to “\(recipient)” is in its Codex's queue, but Codex hasn't started it yet: "
+                    + "it starts it once that conversation is idle. Don't send it again.")
+            }
+            shell.showToast("Codex in “\(recipient)” hasn't started the Mission message in its queue yet.")
+        }) { [weak self] outcome in
             guard let self else { return }
-            self.missionWaits.codexQueuing.remove(columnID)
             done(outcome)
             switch outcome {
             case .queued:
                 self.updateSidebar()
-                self.checkStarted(codex.instance, in: pty, since: now) { shell in
-                    if let sender {
-                        shell.tellProposer(sender, "Your message to “\(recipient)” is in its Codex's queue, but Codex hasn't started it yet: "
-                            + "it starts it once that conversation is idle. Don't send it again.")
-                    }
-                    shell.showToast("Codex in “\(recipient)” hasn't started the Mission message in its queue yet.")
-                }
             case .unconfirmed:
                 if let sender {
                     self.tellProposer(sender, "Your message to “\(recipient)” may be in its Codex's queue: Codex didn't answer within "
@@ -524,6 +514,31 @@ extension NiruxShellView {
                     "Codex didn't queue a Mission message: id=\(id.prefix(8), privacy: .public) why=\(why, privacy: .public)"
                 )
             }
+        }
+    }
+
+    @discardableResult
+    func enqueueForCodex(
+        _ text: String, in column: ColumnState, runningSince: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval,
+        stalled: @escaping @MainActor (NiruxShellView) -> Void,
+        sending: (CodexQueue.Request) -> Void = { _ in }, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
+    ) -> Bool {
+        guard !missionWaits.codexQueuing.contains(column.id),
+              column.codexMissionRefusal(runningSince: runningSince, snapshot: snapshot) == nil, let pty = column.pty,
+              let codex = pty.foregroundProcess(snapshot: snapshot), let thread = column.provenCodexSessionID(of: codex),
+              let command = CodexQueue.command(of: codex), let message = TypedPromptSanitizer.sanitize(text)
+        else { return false }
+        let columnID = column.id
+        missionWaits.codexQueuing.insert(columnID)
+        let request = CodexQueue.Request(
+            command: command, thread: thread, message: message, codexHome: ProcessSnapshot.environment(of: codex.instance.pid)["CODEX_HOME"]
+        )
+        sending(request)
+        sideEffects.queueCodexMessage(request) { [weak self] outcome in
+            guard let self else { return }
+            missionWaits.codexQueuing.remove(columnID)
+            done(outcome)
+            if outcome == .queued { checkStarted(codex.instance, in: pty, since: now, notice: stalled) }
         }
         missionWaits.noteTyped(into: column, at: now)
         return true

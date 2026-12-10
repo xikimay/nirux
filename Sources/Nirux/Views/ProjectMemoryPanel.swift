@@ -32,16 +32,18 @@ final class ProjectMemoryPanel: NSObject {
         /// A task kept as an agent, whose folder it reads (What It Knows…):
         /// the panel names it.
         var agent: String? = nil
-        /// Its CLI is Claude Code, the one that notes what it learns there.
-        var agentNotes = false
+        var agentCLI: CodingAgent?
         /// That agent works in a worktree: Claude Code keeps one memory for
         /// every checkout of the repository.
         var agentInRepository = false
 
+        var allowsMemory: Bool { location.disabledBy == nil && (agentCLI == nil || agentCLI == .claude) }
+
         /// Above the list: what turns the memory off or moves it, else
         /// that a kept agent's notes are its repository's.
         var notice: String? {
-            location.notice ?? (agentInRepository ? "These are \(repository)’s notes: every Claude Code task in it reads and adds to them." : nil)
+            if let agentCLI, agentCLI != .claude { return "\(agentCLI.productName) keeps no notes in Claude Code’s memory folder." }
+            return location.notice ?? (agentInRepository ? "These are \(repository)’s notes: every Claude Code task in it reads and adds to them." : nil)
         }
     }
 
@@ -278,7 +280,7 @@ final class ProjectMemoryPanel: NSObject {
         errorLabel?.stringValue = ""
         if let entry = selectedEntry {
             let sessionID = model.knowledge.memory(of: entry)?.learned?.sessionID
-            preview?.show(entry, in: model.knowledge, location: model.location, showsNoteSource: model.agent != nil,
+            preview?.show(entry, in: model.knowledge, location: model.location, allowsMemory: model.allowsMemory, showsNoteSource: model.agent != nil,
                           openConversation: sessionID.flatMap(actions.conversation))
         } else {
             preview?.showEmpty(Self.emptyText(model: model, filtered: isFiltered))
@@ -307,7 +309,7 @@ final class ProjectMemoryPanel: NSObject {
 
     static func emptyText(model: Model, filtered: Bool) -> String {
         guard model.knowledge.entries.isEmpty else { return filtered ? "Nothing matches." : "" }
-        if let agent = model.agent { return "\(agent) has no notes yet." + (model.agentNotes ? " It writes them as it works." : "") }
+        if let agent = model.agent { return "\(agent) has no notes yet." + (model.agentCLI == .claude ? " It writes them as it works." : "") }
         return "Agents know nothing about \(model.repository) yet.\n\n"
             + "The space brief’s rules (Space Settings › Brief) apply to every session; "
             + "Claude Code notes what it learns as its sessions work."
@@ -443,7 +445,7 @@ final class ProjectMemoryPanel: NSObject {
         let sheet = ProjectMemoryAddSheet()
         addSheet = sheet
         sheet.begin(
-            on: window, memoryFolder: model.location.directory, allowsMemory: model.location.disabledBy == nil, filledWith: item,
+            on: window, memoryFolder: model.location.directory, allowsMemory: model.allowsMemory, filledWith: item,
             noting: actions.noteSheet
         ) { [weak self] item in
             guard let self else { return }

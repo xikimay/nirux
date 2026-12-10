@@ -336,7 +336,7 @@ final class AgentGlassTests: XCTestCase {
 
         // Open because its wake waits, another row selected: the dot, as a closed line.
         var waiting = row("Moving", index: 1, kept: .drop)
-        waiting.wake = SidebarWake(state: .waitsForClaude, line: "Wake is due · Claude is closed", when: nil, at: 12)
+        waiting.wake = SidebarWake(state: .closed(.claude), line: "Wake is due · Claude is closed", when: nil, at: 12)
         let unread = height(waiting)
         XCTAssertGreaterThan(unread, closed)
         waiting.last = SidebarLast(line: line, words: "Both quotes are in", isNew: true)
@@ -387,7 +387,7 @@ final class AgentGlassTests: XCTestCase {
         closed.watch = watch
         XCTAssertEqual(height(closed), one, "its line stays one line")
         var waiting = row("Moving", index: 1, kept: .drop)
-        waiting.wake = SidebarWake(state: .waitsForClaude, line: "Wake is due · Claude is closed", when: nil, at: 12)
+        waiting.wake = SidebarWake(state: .closed(.claude), line: "Wake is due · Claude is closed", when: nil, at: 12)
         let unwatched = height(waiting)
         waiting.watch = watch
         XCTAssertEqual(height(waiting), unwatched, "open because its wake waits: its selected row only says it")

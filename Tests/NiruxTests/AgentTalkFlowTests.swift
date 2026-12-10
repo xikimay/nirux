@@ -36,7 +36,7 @@ final class AgentTalkFlowTests: XCTestCase {
         }
         let hooks = AgentHookCenter.shared
         hooks.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
-        hooks.onClaudeTurnEnd = { [weak shell] in shell?.claudeTurnEnded(in: $0, column: $1, at: $2, failed: $3) }
+        hooks.onClaudeTurnEnd = { [weak shell] in shell?.agentTurnEnded(in: $0, column: $1, at: $2, failed: $3) }
         addTeardownBlock { @MainActor in (AgentHookCenter.shared.resolver, AgentHookCenter.shared.onClaudeTurnEnd) = (nil, nil) }
         return try terminal(running: agent, in: task, harness)
     }
@@ -46,12 +46,12 @@ final class AgentTalkFlowTests: XCTestCase {
         let claude = AgentStandIn()
         addTeardownBlock { claude.remove() }
         let agentUUID = UUID().uuidString
-        task.addColumn(command: claude.command(named: agent), agentUUID: agentUUID, cwd: task.cwd)
+        task.addColumn(command: claude.command(named: agent, arguments: agent == "codex" ? ["resume", agentUUID] : []), agentUUID: agentUUID, cwd: task.cwd)
         let column = try XCTUnwrap(task.columns.first { $0.agentUUID == agentUUID })
         // A turn's end would post a system notification, which xctest can't.
         column.onAgentAttention = { _ in }
         let pty = try XCTUnwrap(column.pty)
-        harness.waitUntil("its \(agent)") { pty.runningAgent(snapshot: harness.shownReading()) == (agent == "claude" ? .claude : .codex) }
+        harness.waitUntil("its \(agent)") { pty.runningAgent(snapshot: harness.shownReading()) == (CodingAgent(rawValue: agent)) }
         if agent == "claude" {
             let snapshot = ProcessSnapshot()
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
@@ -354,12 +354,92 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    func testCodexPeerWakesUseTheAskingAndAnsweringThreads() throws {
+        try UIFlowHarness.run { harness in
+            struct Writer: TurnStatusWriter {
+                func status(of message: String, afterWake: Bool) async -> TurnStatus? {
+                    XCTFail("Codex replies must stay out of the Claude status writer")
+                    return .line("Unexpected summary")
+                }
+            }
+            let shell = harness.shell
+            let hooks = AgentHookCenter.shared
+            let previous = hooks.turnStatusWriter
+            hooks.turnStatusWriter = Writer()
+            defer { hooks.turnStatusWriter = previous }
+            let pine = try kept("Pine", harness, agent: "codex")
+            let elm = try kept("Elm", harness, agent: "codex")
+            let column = try XCTUnwrap(elm.column)
+            let pty = try XCTUnwrap(column.pty)
+            let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            pine.task.mayAsk = [elm.task.id]
+            var requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
+            for agent in [pine, elm] { agent.column?.pty?.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex)) }
+            let said = try ask("Elm", "Opening hours", from: pine, harness)
+            XCTAssertFalse(said.isError, said.text)
+            let now = Date().timeIntervalSince1970 + NiruxShellView.listingLead
+            shell.checkAgentWakes(now: now)
+            let question = try XCTUnwrap(requests.first)
+            XCTAssertEqual(question.thread, elm.agentUUID)
+            XCTAssertEqual(pine.task.asking?.wentTo, elm.agentUUID)
+            XCTAssertTrue(shell.isTalkTurn(of: elm.task, agentUUID: elm.agentUUID))
+            @MainActor func completed(_ thread: String, prompt: String) throws {
+                let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                    "type": "agent-turn-complete", "thread-id": thread, "input-messages": ["Earlier", prompt],
+                    "last-assistant-message": "The library opens at nine."
+                ], env: ["NIRUX_AGENT_UUID": elm.agentUUID], now: now + 1, emitterProcess: codex.instance))
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
+            try completed("different-thread", prompt: question.message)
+            try completed(elm.agentUUID, prompt: "Earlier")
+            XCTAssertNotNil(pine.task.asking)
+            XCTAssertNil(elm.task.last)
+            try completed(elm.agentUUID, prompt: question.message)
+            harness.waitUntil("Pine receives the unanswered outcome") { requests.count == 2 }
+            XCTAssertEqual(requests.last?.thread, pine.agentUUID)
+            XCTAssertTrue(requests.last?.message.contains("without answering") == true)
+            harness.waitUntil("the receipt for Elm’s completed wake") { elm.task.last != nil }
+            XCTAssertEqual(elm.task.last?.at, now)
+            XCTAssertNil(elm.task.last?.words)
+            XCTAssertNil(elm.task.talkTurn)
+            XCTAssertTrue(shell.isTalkTurn(of: pine.task, agentUUID: pine.agentUUID))
+        }
+    }
+
+    func testCodexCanAnswerBeforeTheQueueCommandReturns() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let pine = try kept("Pine", harness)
+            let elm = try kept("Elm", harness, agent: "codex")
+            let other = try terminal(in: elm.task, harness)
+            let column = try XCTUnwrap(elm.column)
+            column.pty?.onProgramStatus?(.init(state: .done, kind: nil, message: nil, agent: .codex))
+            var requests: [CodexQueue.Request] = []
+            var finish: (@MainActor @Sendable (CodexQueue.Outcome) -> Void)?
+            shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); finish = done }
+            XCTAssertFalse(try ask("Elm", "Opening hours", from: pine, harness).isError)
+            XCTAssertTrue(requests.isEmpty)
+            shell.allowQuestion(of: pine.task)
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
+            XCTAssertEqual(requests.map(\.thread), [elm.agentUUID])
+            let hours = [["name": "time", "value": "nine"]]
+            XCTAssertTrue(try answer(hours, from: other, harness).isError)
+            XCTAssertFalse(try answer(hours, from: elm, harness).isError)
+            try XCTUnwrap(finish)(.queued)
+            harness.waitUntil("Claude receives the answer") { pine.claude.input.contains("“time”: “nine”") }
+            XCTAssertNil(pine.task.asking)
+            XCTAssertNil(elm.task.message)
+            XCTAssertEqual(requests.count, 1)
+        }
+    }
+
     /// Each refusal says why, and asks nothing.
     func testWhatAskAgentRefusesItSaysWhy() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             let (moving, taxes, garden) = (try kept("Moving", harness), try kept("Taxes", harness), try kept("Garden", harness))
-            let books = try kept("Books", harness, agent: "codex")
+            let books = try kept("Books", harness, agent: "agy")
             let home = shell.workspaceStore.createProfile(named: "Home", select: false)
             _ = try kept("Kitchen", harness, in: home.id)
             shell.selectProfile(WorkspaceProfile.defaultID)
@@ -373,7 +453,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertTrue(nobody.hasPrefix("No agent of this space is named “Nobody”. Its other agents: “"), nobody)
             XCTAssertEqual(["Taxes", "Garden", "Books", "Moving", "Kitchen"].map { nobody.contains("“\($0)”") }, [true, true, true, false, false])
             XCTAssertEqual(try refusal("Moving"), "“Moving” is you: ask another agent. Nothing was asked.")
-            XCTAssertEqual(try refusal("Books"), "Nirux wakes Claude Code agents only, for now: “Books” runs Codex. Nothing was asked.")
+            XCTAssertEqual(try refusal("Books"), "Nirux cannot wake Antigravity in “Books”. Nothing was asked.")
             XCTAssertEqual(try refusal("Taxes", String(repeating: "a", count: 81)), "subject is over 80 characters: a few words. Nothing was asked.")
             XCTAssertNil(moving.task.asking)
 
@@ -398,7 +478,7 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertNil(taxes.task.message, "busy with Seeds")
             shell.withdrawQuestion(of: garden.task)
             XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Deductible amounts")
-            XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code agents only, for now. Nothing was asked.")
+            XCTAssertEqual(try ask("Taxes", "x", from: books, harness).text, "Nirux carries questions between Claude Code and Codex agents. Nothing was asked.")
             shell.demoteResident(garden.task)
             XCTAssertTrue(try refusal("Taxes", from: garden).hasPrefix("Only a task the user keeps as an agent asks other agents"))
 

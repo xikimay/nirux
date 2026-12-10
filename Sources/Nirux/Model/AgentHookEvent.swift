@@ -265,7 +265,9 @@ struct AgentHookEvent: Codable, Equatable {
             guard let type = payload["type"] as? String, type == "agent-turn-complete" else { return nil }
             name = .turnComplete
             sessionID = payload["thread-id"] as? String
-            soleInputDigest = (payload["input-messages"] as? [String]).flatMap { $0.count == 1 ? CodexLaunch.promptDigest($0[0]) : nil }
+            let inputs = payload["input-messages"] as? [String]
+            if let last = inputs?.last, last.hasPrefix("[Nirux] ") { notePromptDigest = CodexLaunch.promptDigest(last) }
+            soleInputDigest = inputs?.count == 1 ? inputs?.first.map(CodexLaunch.promptDigest) : nil
             cwd = payload["cwd"] as? String
             source = nil
             let message = payload["last-assistant-message"] as? String

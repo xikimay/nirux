@@ -303,7 +303,7 @@ extension ProjectMemory {
     /// brief at `brief`, the team's files of `folder`'s checkout, and the
     /// memory `location` finds. Call it off the main thread.
     static func knowledge(
-        folder: String, brief: URL?, location: Location, bricks: Bricks? = nil, followingSymlinks: Bool = true, noteSources: URL? = nil
+        folder: String, brief: URL?, location: Location?, bricks: Bricks? = nil, followingSymlinks: Bool = true, noteSources: URL? = nil
     ) -> Knowledge {
         let briefFile = brief.flatMap { url in
             SpaceBrief.readBrief(at: url, followingSymlinks: followingSymlinks).map {
@@ -317,7 +317,7 @@ extension ProjectMemory {
                 RuleFile(url: url, label: name, rules: rules(in: $0, blockCommentsOnly: true))
             }
         }
-        let memories = read(directory: location.directory, followingSymlinks: followingSymlinks, noteSources: noteSources)
+        let memories = location.flatMap { read(directory: $0.directory, followingSymlinks: followingSymlinks, noteSources: noteSources) }
         return Knowledge(brief: briefFile, teamFiles: teamFiles, memory: memories, bricks: bricks)
     }
 

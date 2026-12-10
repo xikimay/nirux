@@ -30,7 +30,6 @@ final class PromoteCard: NSObject {
     private let name: String
     private let purpose: String?
     private let space: String
-    /// Its agent is Claude Code, which Nirux wakes.
     private let wakes: Bool
     /// How a code task's branch lands; nil for a folder task.
     enum Landing {
