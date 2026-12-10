@@ -328,7 +328,7 @@ final class AgentHookCenter {
               let pty = resolution.column.pty, let id = event.toolUseID, let call = pty.runningCall(id, sessionID: sessionID),
               call.tool == event.toolName, event.toolName == "Write" || revision.digest == call.expectedEdit,
               max(call.at, process.startedAt) <= revision.modifiedAt, revision.modifiedAt <= event.timestamp else { return }
-        let context = resolution.column.noteTurn?.context(for: sessionID, at: call.at, inputAt: pty.lastInputAt)
+        let context = resolution.column.noteTurn?.context(for: sessionID, at: call.at)
         let source = AgentNoteSource(revision: revision, sessionID: sessionID, agentName: resolution.workspace.title, context: context)
         let state = Persistence.stateDirectory
         noteWrites.async {

@@ -7,7 +7,7 @@ enum AgentNoteTurn {
     }
 
     case expected(digest: String, context: AgentNoteSource.Context, at: TimeInterval, delivery: Delivery)
-    case running(sessionID: String, context: AgentNoteSource.Context, at: TimeInterval, inputAt: TimeInterval)
+    case running(sessionID: String, context: AgentNoteSource.Context, at: TimeInterval)
 
     init(_ prompt: String, context: AgentNoteSource.Context, at time: TimeInterval, delivery: Delivery) {
         self = .expected(digest: CodexLaunch.promptDigest(prompt), context: context, at: time, delivery: delivery)
@@ -16,7 +16,8 @@ enum AgentNoteTurn {
     func after(_ event: AgentHookEvent, process: ProcessInstance, inputAt: TimeInterval) -> Self? {
         guard event.agentID == nil else { return self }
         switch self {
-        case .running(_, _, let start, _):
+        case .running(_, _, let start):
+            if event.name == .sessionStart && event.source == "compact" { return self }
             let ends = [.userPromptSubmit, .sessionStart, .sessionEnd, .stop, .stopFailure].contains(event.name)
             return ends && event.timestamp >= start ? nil : self
         case let .expected(digest, context, sentAt, delivery):
@@ -28,13 +29,13 @@ enum AgentNoteTurn {
                 guard process.startedAt >= sentAt else { return self }
             }
             guard event.notePromptDigest == digest, let sessionID = event.sessionID else { return nil }
-            return .running(sessionID: sessionID, context: context, at: event.timestamp, inputAt: inputAt)
+            return .running(sessionID: sessionID, context: context, at: event.timestamp)
         }
     }
 
-    func context(for sessionID: String, at time: TimeInterval, inputAt: TimeInterval) -> AgentNoteSource.Context? {
-        guard case let .running(session, context, start, lastInput) = self,
-              session == sessionID, start <= time, lastInput == inputAt else { return nil }
+    func context(for sessionID: String, at time: TimeInterval) -> AgentNoteSource.Context? {
+        guard case let .running(session, context, start) = self,
+              session == sessionID, start <= time else { return nil }
         return context
     }
 }
