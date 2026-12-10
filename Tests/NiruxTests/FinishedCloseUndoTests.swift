@@ -76,7 +76,7 @@ extension FinishedCloseFlowTests {
                 .write(toFile: cli, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
             var launches: [String?] = []
-            shell.sideEffects.startRestoredAgent = { column, command in
+            shell.sideEffects.startRestoredAgent = { column, command, _ in
                 guard command.contains("command claude ") else { return XCTFail("expected the Claude resume command") }
                 launches.append(column.agentUUID)
                 column.startShell(command: command.replacingOccurrences(of: "command claude", with: NiruxShellView.shellQuotedArgument(cli)))
@@ -232,7 +232,7 @@ extension FinishedCloseFlowTests {
             confirmFinished(in: harness)
             let banner = try XCTUnwrap(shell.finishedCloseUndo?.banner)
             try FileManager.default.removeItem(atPath: transcript)
-            shell.sideEffects.startRestoredAgent = { _, _ in XCTFail("the missing session cannot be launched") }
+            shell.sideEffects.startRestoredAgent = { _, _, _ in XCTFail("the missing session cannot be launched") }
             banner.buttons.first?.performClick(nil)
             harness.waitUntil("the unavailable conversation reopened as a shell") {
                 shell.workspaces.first { $0 !== task && $0.id == task.id }?.columns.last?.pty?.childCwd?.comparablePath == harness.worktree.comparablePath
@@ -272,7 +272,7 @@ extension FinishedCloseFlowTests {
             confirmFinished(in: harness)
             let banner = try XCTUnwrap(shell.finishedCloseUndo?.banner)
             try FileManager.default.removeItem(at: rollout)
-            shell.sideEffects.startRestoredAgent = { _, _ in XCTFail("the missing rollout was launched") }
+            shell.sideEffects.startRestoredAgent = { _, _, _ in XCTFail("the missing rollout was launched") }
             banner.buttons.first?.performClick(nil)
             harness.waitUntil("the interrupted Codex restore opened a fresh terminal in its directory") {
                 shell.workspaces.first { $0 !== task && $0.id == task.id }?.columns.last?.pty?.childCwd?.comparablePath == task.cwd.comparablePath
