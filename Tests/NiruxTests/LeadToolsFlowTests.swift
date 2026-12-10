@@ -86,9 +86,6 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertEqual(stuck, .didNotStart(agent: .claude))
             let list = try call(LeadTools.listTasks, lead: lead, in: harness)
             XCTAssertTrue(list.text.contains("didn't start"), list.text)
-            let deliver = NiruxNotifier.shared.deliver
-            NiruxNotifier.shared.deliver = { _ in }
-            defer { NiruxNotifier.shared.deliver = deliver }
             task.notification = nil
             shell.refreshStuckAgents(appIsActive: false)
             XCTAssertNotNil(task.notification, "the row's alert, as for an agent that exited mid-turn")
