@@ -12,6 +12,23 @@ enum ResidentTools {
     static let answerAgent = "answer_agent"
     static let names = [wakeMe, askAgent, answerAgent]
 
+    static func argumentProblem(_ tool: String, _ arguments: [String: Any]) -> String? {
+        let allowed: Set<String>
+        switch tool {
+        case wakeMe: allowed = ["at", "reason"]
+        case askAgent: allowed = ["to", "subject", "fields"]
+        case answerAgent: allowed = ["fields"]
+        default: return nil
+        }
+        var unknown = Set(arguments.keys).subtracting(allowed)
+        if allowed.contains("fields"), let fields = arguments["fields"] as? [Any] {
+            for case let field as [String: Any] in fields {
+                unknown.formUnion(Set(field.keys).subtracting(["name", "value"]).map { "fields." + $0 })
+            }
+        }
+        return unknown.isEmpty ? nil : "Unknown arguments for \(tool): " + unknown.sorted().joined(separator: ", ") + "."
+    }
+
     static func definitions(answering: Bool) -> [[String: Any]] {
         [definition, askDefinition] + (answering ? [answerDefinition] : [])
     }
