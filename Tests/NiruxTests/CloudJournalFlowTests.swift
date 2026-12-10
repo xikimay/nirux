@@ -373,9 +373,9 @@ final class CloudJournalFlowTests: XCTestCase {
             let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review invoices", "repo": LeadTools.noRepository], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
-            let pty = try XCTUnwrap(task.columns.first?.pty)
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command(named: "claude")))")
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            worker.launch(in: column)
             harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             try body(harness, task, cloud, worker)
         }

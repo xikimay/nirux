@@ -48,7 +48,7 @@ final class UIFlowHarness {
     let shell: NiruxShellView
     let window: NSWindow
 
-    /// Launch lines typed into terminals, in order.
+    /// Shell commands requested for new agent launches, in order.
     private(set) var agentLaunches: [String] = []
     /// Launch lines of restored agents resuming, in order.
     private(set) var restoredAgentLaunches: [String] = []
