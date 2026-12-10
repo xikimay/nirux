@@ -596,6 +596,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onOnboardingAction = { [weak self] action in self?.handleOnboardingAction(action) }
         wireEmptySpaceView()
+        sidebar.onPasteCloudAnswer = { [weak self] answer in self?.pasteCloudAnswer(answer) }
         sidebar.onMissionQuestionClicked = { [weak self] wsIndex, colIndex, anchor in
             self?.showMissionReplyPopover(workspaceIndex: wsIndex, columnIndex: colIndex, anchor: anchor)
         }

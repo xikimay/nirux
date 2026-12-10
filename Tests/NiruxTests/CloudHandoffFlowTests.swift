@@ -8,7 +8,7 @@ import XCTest
 /// and conversation as they were.
 @MainActor
 final class CloudHandoffFlowTests: XCTestCase {
-    private static let server = URL(string: "https://nirux.example.com")!
+    nonisolated private static let server = URL(string: "https://nirux.example.com")!
 
     func testATaskGoesOnlineAndComesBack() throws {
         try withClaudeTask { harness, task, cloud, transcript, worker in

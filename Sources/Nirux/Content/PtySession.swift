@@ -197,6 +197,8 @@ final class PtySession: @unchecked Sendable {
         state.machine.dismissQuestion(askedAt: since)
     }
 
+    var agentTurnEmitter: ProcessInstance? { state.machine.turnEmitter }
+
     /// See `AgentStatusMachine.lastTurnEndedAt`.
     var agentLastTurnEndedAt: TimeInterval { state.machine.lastTurnEndedAt }
 
@@ -232,6 +234,20 @@ final class PtySession: @unchecked Sendable {
     func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?) -> Bool {
         readTranscriptPrompts()
         return !hasExited && state.machine.acceptsQuickAnswer(to: turnEndedAt, foreground: foreground, now: state.now.timeIntervalSince1970)
+    }
+
+    var cloudAnswerNeedsClick: Bool {
+        hasPromptDraft || state.machine.usedCloudShortcutThisTurn
+    }
+
+    func acceptsCloudAnswer(to turn: TimeInterval, foreground: ForegroundProcess, clicked: Bool) -> Bool {
+        state.recordPendingTerminalInput()
+        readTranscriptPrompts()
+        guard !hasExited else { return false }
+        if clicked { return state.machine.canAnswerTurn(turn, foreground: foreground) }
+        return !state.machine.usedCloudShortcutThisTurn && state.machine.acceptsQuickAnswer(
+            to: turn, foreground: foreground, now: state.now.timeIntervalSince1970
+        )
     }
 
     /// Types a prompt the user's click sends into this agent (see
@@ -554,6 +570,22 @@ final class PtySession: @unchecked Sendable {
             pasting.withLock { $0 -= 1 }
             done(result, typedAt)
         }
+    }
+
+    func submitPastedPrompt(keepingInFront process: ProcessInstance) {
+        // The prompt check applies now. A full input queue leaves Enter to the user.
+        guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return }
+        defer { close(fd) }
+        let group = getpgid(process.pid)
+        guard group > 0, tcgetpgrp(fd) == group else { return }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+        defer { _ = fcntl(fd, F_SETFL, flags) }
+        var enter: UInt8 = 13
+        guard write(fd, &enter, 1) == 1 else { return }
+        state.machine.notePromptFromUser()
+        state.noteTypedInput(Data([enter]))
+        state.machine.noteUserInput(now: state.now)
     }
 
     /// A long paste is still being written: anything typed now would land
@@ -1352,7 +1384,7 @@ private final class PtyState: @unchecked Sendable {
     /// noted on the main queue like every other; arrows from a wheel scroll
     /// count as what may be at the prompt.
     func noteTerminalWrite(_ data: Data) {
-        guard PtySession.isUserText(data) || AgentStatusMachine.isUpDownArrows(data) else { return }
+        guard PtySession.isUserText(data) || AgentStatusMachine.isUpDownArrows(data) || AgentStatusMachine.isPromptShortcut(data) else { return }
         pendingTerminalInput.withLock { $0.append(data) }
         if Thread.isMainThread {
             recordPendingTerminalInput()
@@ -1369,7 +1401,7 @@ private final class PtyState: @unchecked Sendable {
             return writes
         }
         for data in writes {
-            if PtySession.isUserText(data) {
+            if PtySession.isUserText(data) || AgentStatusMachine.isPromptShortcut(data) {
                 machine.noteKeystroke(now: now, keys: data)
             } else {
                 machine.notePromptRecall(now: now)
@@ -1574,6 +1606,7 @@ private final class PtyState: @unchecked Sendable {
         guard ptyFd >= 0 else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
             let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
+            if bytesRead < 0, errno == EAGAIN || errno == EINTR { return }
             guard bytesRead > 0 else {
                 // EOF — the child is gone; stop writes from hitting a closed fd.
                 ptyFd = -1
