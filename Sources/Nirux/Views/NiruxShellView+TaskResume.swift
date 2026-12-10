@@ -151,6 +151,10 @@ extension NiruxShellView {
                     finish("The task closed or Nirux couldn’t record the worker’s Mission. The replacement did not launch.", true)
                     return false
                 }
+                if let session, sessionLedger.codexSession(session, in: task.id) == nil {
+                    finish("The Codex thread no longer belongs to this task.", true)
+                    return false
+                }
                 // A quit during launch must restore the stopped terminal, never its previous worker.
                 saveState()
                 guard store.resumeWorker(workspaceID: id, agentUUID: uuid, missionID: task.missionID, as: choice.agent) else {

@@ -215,6 +215,13 @@ final class AgentSessionLedger {
         })
     }
 
+    func codexSession(_ id: String?, in workspaceID: String) -> AgentSessionRecord? {
+        guard let id, UUID(uuidString: id) != nil,
+              let record = session(agent: .codex, sessionID: id) ?? session(agent: .codex, sessionID: id.lowercased()),
+              record.workspaceID == workspaceID, record.agentUUID != nil else { return nil }
+        return record
+    }
+
     func session(agent: CodingAgent, sessionID: String) -> AgentSessionRecord? {
         locatedSession(agent: agent, sessionID: sessionID)?.record
     }

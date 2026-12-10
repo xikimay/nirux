@@ -18,12 +18,12 @@ final class AgentWakeFlowTests: XCTestCase {
 
     /// A task without a repository the user keeps as an agent, in its own
     /// folder.
-    private func keptTask(_ harness: UIFlowHarness) throws -> WorkspaceState {
+    private func keptTask(_ harness: UIFlowHarness, title: String = "Health") throws -> WorkspaceState {
         let shell = harness.shell
-        let folder = harness.home + "/Nirux Tasks/Health"
+        let folder = harness.home + "/Nirux Tasks/" + title
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        shell.addWorkspace(title: "Health", cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
-        let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Health" })
+        shell.addWorkspace(title: title, cwd: folder, profileID: WorkspaceProfile.defaultID, taskFolder: folder)
+        let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
         XCTAssertTrue(shell.workspaceStore.setResident(at: try XCTUnwrap(shell.workspaces.firstIndex { $0 === task }), true))
         return task
     }
@@ -1801,8 +1801,14 @@ final class AgentWakeFlowTests: XCTestCase {
             shell.checkAgentWakes(now: look.at)
             XCTAssertTrue(requests.isEmpty)
             report(.working)
-            _ = column.captureCodexSession(sessionID: "schedule", soleInputDigest: CodexLaunch.promptDigest("Read the schedule."),
+            let session = UUID().uuidString
+            _ = column.captureCodexSession(sessionID: session, soleInputDigest: CodexLaunch.promptDigest("Read the schedule."),
                                            emitterProcess: codex.instance, snapshot: ProcessSnapshot())
+            report(.idle)
+            shell.checkAgentWakes(now: look.at)
+            XCTAssertTrue(requests.isEmpty, "the running thread must also be recorded for this task")
+            harness.recordCodexThread(session, of: task, in: column)
+            report(.working)
             let beside = try keptAgent(harness, in: task)
             shell.checkAgentWakes(now: look.at)
             XCTAssertTrue(requests.isEmpty)
@@ -1827,7 +1833,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertTrue(requests.isEmpty)
             shell.wakeNow(task)
             let request = try XCTUnwrap(requests.first)
-            XCTAssertEqual(request.thread, "schedule")
+            XCTAssertEqual(request.thread, session)
             XCTAssertTrue(request.message.contains("The user wakes you now."))
             XCTAssertTrue(request.message.contains("on: the schedule."))
             XCTAssertEqual(task.watch?.cli, .codex)
@@ -1854,6 +1860,7 @@ final class AgentWakeFlowTests: XCTestCase {
             harness.waitUntil("resumed Codex") { pty.runningAgent(snapshot: harness.shownReading()) == .codex }
             pty.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
             let due = Date().timeIntervalSince1970 + 3600
+            harness.recordCodexThread(thread, of: task, in: column)
             let noted = try harness.callLeadTool(ResidentTools.wakeMe, ["at": local(due), "reason": "check cedar"], from: task, agentUUID: id, callerThreadID: thread)
             XCTAssertFalse(noted.isError, noted.text)
             XCTAssertEqual(task.wake?.cli, .codex)
@@ -1915,31 +1922,18 @@ final class AgentWakeFlowTests: XCTestCase {
             let due = Date().timeIntervalSince1970 + 3600
             let arguments = ["at": local(due), "reason": "check the schedule"]
             let unidentified = try harness.callLeadTool(ResidentTools.wakeMe, arguments, from: task, agentUUID: uuid)
-            XCTAssertFalse(unidentified.isError)
-            shell.checkAgentWakes(now: due)
-            XCTAssertTrue(requests.isEmpty)
-            XCTAssertEqual(shell.wakeState(try XCTUnwrap(task.wake), of: task, now: due, snapshot: ProcessSnapshot()),
-                           .blocked(why: "Codex did not identify the calling thread"))
-
-            let store = URL(fileURLWithPath: harness.root).appendingPathComponent("mcp")
-            let context = NiruxMCPServer.Context(workingDirectory: task.cwd, environment: [
-                "NIRUX_WORKSPACE_ID": task.id, "NIRUX_AGENT_UUID": uuid, "NIRUX_LAUNCH_ID": "test"
-            ], stateDirectory: store, claudeProjects: store)
-            let line = try JSONSerialization.data(withJSONObject: [
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": ["name": ResidentTools.wakeMe, "arguments": arguments, "_meta": ["threadId": caller]]
-            ])
-            DispatchQueue.global().async { _ = NiruxMCPServer.reply(to: line, context: context) }
-            var request: LeadChannel.Request?
-            harness.waitUntil("the wake_me request from the new thread") {
-                request = LeadChannel.takeRequests(stateDirectory: store).first
-                return request != nil
-            }
-            let received = try XCTUnwrap(request)
-            shell.handleLeadRequest(received) { text, failed in
-                LeadChannel.respond(.init(id: received.id, text: text, isError: failed), stateDirectory: store)
-                XCTAssertFalse(failed, text)
-            }
+            XCTAssertTrue(unidentified.isError)
+            XCTAssertNil(task.wake)
+            let foreign = try XCTUnwrap(shell.workspaces.first { $0 !== task })
+            let other = try XCTUnwrap(foreign.columns.first)
+            harness.recordCodexThread(caller, of: foreign, in: other)
+            let wrong = try harness.callLeadTool(ResidentTools.wakeMe, arguments, from: task, agentUUID: uuid, callerThreadID: caller)
+            XCTAssertTrue(wrong.isError)
+            XCTAssertTrue(wrong.text.contains("no record"))
+            XCTAssertNil(task.wake)
+            harness.recordCodexThread(caller, of: task, in: column)
+            let noted = try harness.callResidentMCPTool(ResidentTools.wakeMe, arguments, from: task, agentUUID: uuid, thread: caller)
+            XCTAssertFalse(noted.isError, noted.text)
             let wake = try XCTUnwrap(task.wake)
             XCTAssertEqual(wake.callerThread, .session(caller))
             shell.checkAgentWakes(now: due)
@@ -1947,6 +1941,16 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertEqual(task.wake, wake)
             XCTAssertEqual(shell.wakeState(wake, of: task, now: due, snapshot: ProcessSnapshot()),
                            .blocked(why: "resume the Codex thread that requested this wake"))
+
+            let resumed = AgentStandIn()
+            defer { resumed.remove() }
+            task.addColumn(command: resumed.command(named: "codex", arguments: ["resume", caller]), cwd: task.cwd)
+            let second = try XCTUnwrap(task.columns.last?.pty)
+            harness.waitUntil("the caller resumed beside the original terminal") { second.runningAgent(snapshot: harness.shownReading()) == .codex }
+            second.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
+            shell.checkAgentWakes(now: due)
+            XCTAssertEqual(requests.map(\.thread), [caller])
+            XCTAssertNil(task.wake)
         }
     }
 
@@ -1964,6 +1968,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             let look = AgentWake(at: now - 60, reason: "old schedule", agentUUID: uuid, every: .hour)
             task.watch = look
+            harness.recordCodexThread(thread, of: task, in: try XCTUnwrap(task.columns.last))
             task.wake = AgentWake(at: now, reason: "new schedule", agentUUID: uuid, cli: .codex)
             var requests: [CodexQueue.Request] = []
             shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
@@ -1990,11 +1995,109 @@ final class AgentWakeFlowTests: XCTestCase {
                                                               title: nil, lastStatus: .idle), agentUUID: id, cwd: task.cwd)
             let now = Date().timeIntervalSince1970
             shell.usageMonitor = Self.monitor(harness, [Self.conversation(session, of: task, context: 300_000, lastResponse: now - 7_200)])
+            harness.recordCodexThread(session, of: task, in: try XCTUnwrap(task.columns.last))
             task.wake = AgentWake(at: now, reason: "check cedar", agentUUID: id, cli: .codex)
             XCTAssertEqual(shell.wake(task, now: now, snapshot: ProcessSnapshot()), .resume)
             XCTAssertTrue(harness.restoredAgentLaunches.contains { $0.contains(session) })
             XCTAssertTrue(harness.terminalRestarts.isEmpty)
             XCTAssertNotNil(task.wake)
+        }
+    }
+
+    func testWakeNowQueuesAPeerQuestionAfterTheNewCodexThreadIsRecorded() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let asker = try keptTask(harness, title: "Pine")
+            let recipient = try keptTask(harness, title: "Elm")
+            let column = try XCTUnwrap(recipient.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("recipient shell") { pty.shellPID != nil && pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == pty.shellPID }
+            let now = Date().timeIntervalSince1970
+            var question = AgentQuestion(id: UUID().uuidString, to: recipient.id, toName: recipient.title, agentUUID: asker.columns.first?.agentUUID,
+                                         subject: "Library hours", fields: [], askedAt: now, waitsForUser: false)
+            question.recipientCLI = .codex
+            asker.asking = question
+            recipient.message = .talk(.question(question, from: asker.id), at: now, agentUUID: column.agentUUID, cli: .codex)
+            let thread = UUID().uuidString, agent = AgentStandIn()
+            defer { agent.remove() }
+            harness.restartedAgent = agent.command(named: "codex", arguments: ["resume", thread])
+            var requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
+            shell.wakeNow(recipient)
+            harness.waitUntil("Codex ready to receive its first question") {
+                column.pty?.runningAgent(snapshot: harness.shownReading()) == .codex && !shell.resumingTasks.contains(recipient.id)
+            }
+            XCTAssertFalse(try XCTUnwrap(harness.terminalRestarts.last).contains(question.subject))
+            column.pty?.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
+            shell.checkAgentWakes()
+            XCTAssertTrue(requests.isEmpty)
+            XCTAssertNil(asker.asking?.wentAt)
+            harness.recordCodexThread(thread, of: recipient, in: column)
+            shell.checkAgentWakes()
+            XCTAssertEqual(requests.map(\.thread), [thread])
+            XCTAssertTrue(requests.first?.message.contains(question.subject) == true)
+            XCTAssertEqual(asker.asking?.deliveredThreadID, thread)
+        }
+    }
+
+    func testAMissingAskingThreadKeepsItsReplyOutOfAFreshConversation() throws {
+        try UIFlowHarness.run { harness in
+            let task = try keptTask(harness)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("asker shell") { pty.shellPID != nil && pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == pty.shellPID }
+            let now = Date().timeIntervalSince1970, thread = UUID().uuidString
+            harness.recordCodexThread(thread, of: task, in: column)
+            var question = AgentQuestion(id: UUID().uuidString, to: "Elm", toName: "Elm", agentUUID: column.agentUUID,
+                                         subject: "Library hours", fields: [], askedAt: now, waitsForUser: false)
+            question.askingCLI = .codex
+            question.askingThreadID = thread
+            task.asking = question
+            harness.shell.endQuestion(of: task, .answered([.init(name: "hour", value: "nine")]), now: now, check: false)
+            harness.shell.wakeNow(task)
+            harness.waitUntil("the missing conversation was checked") { !harness.shell.resumingTasks.contains(task.id) }
+            XCTAssertEqual(task.message?.callerThread, .session(thread))
+            XCTAssertTrue(task.message?.failure?.why.contains("missing") == true)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    func testWakeNowLeavesAnUnverifiedSavedThreadAtTheShell() throws {
+        try UIFlowHarness.run { harness in
+            let task = try keptTask(harness)
+            let column = try XCTUnwrap(task.columns.first)
+            let other = try XCTUnwrap(harness.shell.workspaces.first { $0 !== task })
+            let otherColumn = try XCTUnwrap(other.columns.first)
+            let id = UUID().uuidString
+            harness.recordCodexThread(id, of: other, in: otherColumn)
+            task.wake = AgentWake(at: 1, reason: "check cedar", agentUUID: column.agentUUID, cli: .codex)
+            task.wake?.callerThread = .session(id)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("worker shell") { pty.shellPID != nil && pty.foregroundProcess(snapshot: harness.shownReading())?.instance.pid == pty.shellPID }
+            harness.shell.wakeNow(task)
+            let wake = try XCTUnwrap(task.wake)
+            XCTAssertEqual(harness.shell.wakeState(wake, of: task, now: 2, snapshot: ProcessSnapshot()), .blocked(why: "Codex thread is not recorded for this task"))
+            XCTAssertFalse(harness.shell.resumingTasks.contains(task.id))
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
+    func testResidentToolsNameUnknownArguments() throws {
+        try UIFlowHarness.run { harness in
+            let kept = try keptAgent(harness)
+            for (name, args, unknown) in [
+                (ResidentTools.wakeMe, ["at": local(Date().timeIntervalSince1970 + 3600), "reason": "check cedar", "to": "Elm"] as [String: Any], "to"),
+                (ResidentTools.askAgent, ["to": "Elm", "subject": "hours", "when": "today"], "when"),
+                (ResidentTools.answerAgent, ["fields": [["name": "hour", "value": "nine", "when": "today"]]], "fields.when")
+            ] {
+                let why = "Unknown arguments for \(name): \(unknown)."
+                XCTAssertEqual(LeadTools.problem(tool: name, arguments: args, subtask: true), why)
+                let result = try harness.callLeadTool(name, args, from: kept.task, agentUUID: kept.agentUUID)
+                XCTAssertTrue(result.isError)
+                XCTAssertEqual(result.text, why)
+            }
+            XCTAssertNil(kept.task.wake)
+            XCTAssertNil(kept.task.asking)
         }
     }
 
@@ -2056,6 +2159,7 @@ final class AgentWakeFlowTests: XCTestCase {
             }
             let now = Date().timeIntervalSince1970
             var wake = AgentWake(at: now, reason: "check cedar", agentUUID: column.agentUUID, cli: .codex)
+            if let thread { harness.recordCodexThread(thread, of: task, in: column) }
             wake.callerThread = thread.map(AgentWake.CallerThread.session)
             task.wake = wake
             XCTAssertEqual(shell.wake(task, now: now, snapshot: ProcessSnapshot()), .waitForAgent)

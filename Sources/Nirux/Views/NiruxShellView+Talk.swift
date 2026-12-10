@@ -11,14 +11,14 @@ import NiruxCore
 extension NiruxShellView {
     // MARK: ask_agent, answer_agent
 
-    func askAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
+    func askAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, cli: AgentWake.CLI?, thread: String?,
+                  snapshot: ProcessSnapshot, answer: LeadAnswer) {
         func refuse(_ why: String) { answer(why + " Nothing was asked.", true) }
         guard caller.isResident else {
             return refuse("Only a task the user keeps as an agent asks other agents: they keep it with Promote to Agent… on its row.")
         }
         guard !caller.startedOutsideNirux else { return refuse("This workspace was opened by a link from outside Nirux: its agents ask no one.") }
-        let snapshot = ProcessSnapshot()
-        guard let askingCLI = caller.columns.first(where: { $0.agentUUID == agentUUID })?.pty?.foregroundProcess(snapshot: snapshot)?.interactiveAgent?.wakeCLI
+        guard let askingCLI = cli
         else { return refuse("Nirux carries questions between Claude Code and Codex agents.") }
         if isTalkTurn(of: caller, agentUUID: agentUUID) {
             return refuse("This turn began with another agent's question, or with what came of one of yours: such a turn asks no one, "
@@ -70,6 +70,7 @@ extension NiruxShellView {
         )
         recordRecipient(of: &question, in: answerer, snapshot: snapshot)
         question.askingCLI = askingCLI
+        question.askingThreadID = thread
         caller.asking = question
         if allowed { give(question, from: caller, to: answerer, at: now) }
         saveState()
@@ -96,6 +97,7 @@ extension NiruxShellView {
         else { return }
         asker.asking?.wentAt = nil
         asker.asking?.wentTo = nil
+        asker.asking?.deliveredThreadID = nil
         saveState()
     }
 
@@ -110,11 +112,16 @@ extension NiruxShellView {
     /// the Nirux MCP server's word (`NiruxMCPServer.watchListing`).
     static let listingLead: TimeInterval = 5
 
-    func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
+    func answerAgent(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, cli: AgentWake.CLI?, thread: String?, answer: LeadAnswer) {
         // Only the terminal that received the question may answer.
         guard let asker = asker(answeredBy: caller), Self.isAgent(caller, of: asker.profileID),
               asker.asking?.wentTo.map({ $0 == agentUUID }) ?? true else {
             return answer("No question waits for your answer: it ended, or none was asked. Nothing was sent.", true)
+        }
+        if asker.asking?.recipientCLI == .codex || cli == .codex {
+            guard let thread, AgentWake.CallerThread.session(thread).matches(asker.asking?.deliveredThreadID) else {
+                return answer("Only the Codex thread that received the question can answer it. Nothing was sent.", true)
+            }
         }
         switch AgentQuestion.fields(arguments["fields"], required: true) {
         case .failure(let refusal):
@@ -185,11 +192,12 @@ extension NiruxShellView {
 
     /// `wake`, a question, went into `column`'s prompt at `now`; any
     /// column when nil. Once: a later going of it changes nothing.
-    func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval) {
+    func noteWent(_ wake: AgentWake, into column: ColumnState?, at now: TimeInterval, thread: String? = nil) {
         guard case .question(let question, let from)? = wake.talk, let asker = workspaces.first(where: { $0.id == from }),
               asker.asking.map({ $0.id == question.id && ($0.wentAt.map { $0 == now } ?? true) }) == true
         else { return }
         asker.asking?.wentAt = now
+        asker.asking?.deliveredThreadID = thread
         asker.asking?.wentTo = column?.agentUUID
         saveState()
     }
@@ -217,6 +225,7 @@ extension NiruxShellView {
         asker.asking = nil
         if asker.isResident, !asker.isClosing {
             asker.message = .talk(.outcome(question, outcome), at: now, agentUUID: question.agentUUID, cli: question.askingCLI ?? .claude)
+            if question.askingCLI == .codex { asker.message?.callerThread = question.askingThreadID.map(AgentWake.CallerThread.session) ?? .unknown }
         }
         saveState()
         updateSidebar()

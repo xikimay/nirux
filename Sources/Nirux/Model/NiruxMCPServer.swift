@@ -342,7 +342,7 @@ enum NiruxMCPServer {
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: name, arguments: json,
             workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
-            callerThreadID: name == ResidentTools.wakeMe ? callerThreadID.flatMap { UUID(uuidString: $0) == nil ? nil : $0 } : nil
+            callerThreadID: ResidentTools.names.contains(name) ? callerThreadID : nil
         )
         let take = context.leadTimeout ?? LeadTools.takeTimeout
         let work = context.leadTimeout ?? LeadTools.workTimeout(for: name)

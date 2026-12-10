@@ -64,6 +64,7 @@ final class AgentTalkFlowTests: XCTestCase {
                 _ = pty.applyAgentHook(event, isUserFocused: false)
             }
         }
+        if agent == "codex" { harness.recordCodexThread(agentUUID, of: task, in: column) }
         return Kept(task: task, agentUUID: agentUUID, claude: claude)
     }
 
@@ -89,11 +90,11 @@ final class AgentTalkFlowTests: XCTestCase {
     ) throws -> (text: String, isError: Bool) {
         var arguments: [String: Any] = ["to": to, "subject": subject]
         if let fields { arguments["fields"] = fields }
-        return try harness.callLeadTool(ResidentTools.askAgent, arguments, from: kept.task, agentUUID: kept.agentUUID)
+        return try harness.callLeadTool(ResidentTools.askAgent, arguments, from: kept.task, agentUUID: kept.agentUUID, callerThreadID: kept.agentUUID)
     }
 
     private func answer(_ fields: [[String: String]], from kept: Kept, _ harness: UIFlowHarness) throws -> (text: String, isError: Bool) {
-        try harness.callLeadTool(ResidentTools.answerAgent, ["fields": fields], from: kept.task, agentUUID: kept.agentUUID)
+        try harness.callLeadTool(ResidentTools.answerAgent, ["fields": fields], from: kept.task, agentUUID: kept.agentUUID, callerThreadID: kept.agentUUID)
     }
 
     private func line(of task: WorkspaceState, in shell: NiruxShellView) throws -> String {
@@ -425,6 +426,32 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    func testPeerOutcomeFollowsTheRecordedAskingThreadAfterNew() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let pine = try kept("Pine", harness, agent: "codex")
+            let elm = try kept("Elm", harness)
+            let column = try XCTUnwrap(pine.column)
+            let second = UUID().uuidString
+            let args = ["to": "Elm", "subject": "Opening hours"]
+            let refused = try harness.callResidentMCPTool(ResidentTools.askAgent, args, from: pine.task, agentUUID: pine.agentUUID, thread: second)
+            XCTAssertTrue(refused.isError)
+            XCTAssertNil(pine.task.asking)
+            harness.recordCodexThread(second, of: pine.task, in: column)
+            pine.task.mayAsk = [elm.task.id]
+            let allowed = try harness.callResidentMCPTool(ResidentTools.askAgent, args, from: pine.task, agentUUID: pine.agentUUID, thread: second)
+            XCTAssertFalse(allowed.isError, allowed.text)
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
+            harness.waitUntil("Elm gets the question") { pine.task.asking?.wentAt != nil }
+            var requests: [CodexQueue.Request] = []
+            shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); done(.queued) }
+            column.pty?.onProgramStatus?(.init(state: .idle, kind: nil, message: nil, agent: .codex))
+            XCTAssertFalse(try answer([["name": "hour", "value": "nine"]], from: elm, harness).isError)
+            XCTAssertTrue(requests.isEmpty)
+            XCTAssertEqual(pine.task.message?.callerThread, .session(second))
+        }
+    }
+
     func testCodexCanAnswerBeforeTheQueueCommandReturns() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -444,7 +471,13 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(requests.map(\.thread), [elm.agentUUID])
             let hours = [["name": "time", "value": "nine"]]
             XCTAssertTrue(try answer(hours, from: other, harness).isError)
-            XCTAssertFalse(try answer(hours, from: elm, harness).isError)
+            let second = UUID().uuidString
+            harness.recordCodexThread(second, of: elm.task, in: column)
+            let wrong = try harness.callLeadTool(ResidentTools.answerAgent, ["fields": hours], from: elm.task, agentUUID: elm.agentUUID, callerThreadID: second)
+            XCTAssertTrue(wrong.isError)
+            XCTAssertTrue(wrong.text.contains("thread that received"))
+            XCTAssertNotNil(pine.task.asking)
+            XCTAssertFalse(try harness.callResidentMCPTool(ResidentTools.answerAgent, ["fields": hours], from: elm.task, agentUUID: elm.agentUUID, thread: elm.agentUUID).isError)
             try XCTUnwrap(finish)(.queued)
             harness.waitUntil("Claude receives the answer") { pine.claude.input.contains("“time”: “nine”") }
             XCTAssertNil(pine.task.asking)

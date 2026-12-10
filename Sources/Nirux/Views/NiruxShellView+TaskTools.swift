@@ -12,9 +12,25 @@ import AppKit
 extension NiruxShellView {
     func handleTaskRequest(_ request: LeadChannel.Request, from caller: WorkspaceState, answer: @escaping LeadAnswer) {
         let arguments = request.argumentObject
-        if request.tool == ResidentTools.wakeMe { return noteWake(arguments, from: caller, agentUUID: request.agentUUID, callerThreadID: request.callerThreadID, answer: answer) }
-        if request.tool == ResidentTools.askAgent { return askAgent(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
-        if request.tool == ResidentTools.answerAgent { return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
+        if ResidentTools.names.contains(request.tool) {
+            if let problem = ResidentTools.argumentProblem(request.tool, arguments) { return answer(problem, true) }
+            let snapshot = ProcessSnapshot()
+            let column = caller.columns.first { $0.agentUUID == request.agentUUID }
+            let foreground = column?.pty?.foregroundProcess(snapshot: snapshot)
+            let cli = foreground?.interactiveAgent?.wakeCLI
+            let thread = cli == .codex ? sessionLedger.codexSession(request.callerThreadID, in: caller.id)?.sessionID : nil
+            if cli == .codex, thread == nil {
+                return answer("Nirux has no record of the calling Codex thread in this task. Finish a turn here before trying again.", true)
+            }
+            switch request.tool {
+            case ResidentTools.wakeMe:
+                return noteWake(arguments, from: caller, column: column, foreground: foreground, callerThreadID: thread, answer: answer)
+            case ResidentTools.askAgent:
+                return askAgent(arguments, from: caller, agentUUID: request.agentUUID, cli: cli, thread: thread, snapshot: snapshot, answer: answer)
+            default:
+                return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, cli: cli, thread: thread, answer: answer)
+            }
+        }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)
         guard TaskTools.names.contains(request.tool) || PlanTools.taskNames.contains(request.tool) || managesSpaces else {
             return answer("Only a space's Lead can use \(request.tool).", true)

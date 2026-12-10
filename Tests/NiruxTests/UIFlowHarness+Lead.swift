@@ -1,4 +1,5 @@
 import AppKit
+import os
 import XCTest
 @testable import Nirux
 
@@ -27,6 +28,46 @@ extension UIFlowHarness {
         shell.startLead(spaceID: space)
         let workspace = try XCTUnwrap(shell.leadWorkspace(inSpace: space))
         return Lead(space: space, workspace: workspace, agentUUID: try XCTUnwrap(workspace.columns.first?.agentUUID))
+    }
+
+    func callResidentMCPTool(
+        _ name: String, _ arguments: [String: Any], from workspace: WorkspaceState, agentUUID: String, thread: String
+    ) throws -> (text: String, isError: Bool) {
+        let store = URL(fileURLWithPath: root).appendingPathComponent("mcp")
+        let context = NiruxMCPServer.Context(workingDirectory: workspace.cwd, environment: [
+            "NIRUX_WORKSPACE_ID": workspace.id, "NIRUX_AGENT_UUID": agentUUID, "NIRUX_LAUNCH_ID": "test"
+        ], stateDirectory: store, claudeProjects: store)
+        let line = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": ["name": name, "arguments": arguments, "_meta": ["threadId": thread]]
+        ])
+        let reply = OSAllocatedUnfairLock(initialState: Data?.none)
+        DispatchQueue.global().async {
+            let data = NiruxMCPServer.reply(to: line, context: context)
+            reply.withLock { $0 = data }
+        }
+        waitUntil("the MCP reply to \(name)") {
+            for request in LeadChannel.takeRequests(stateDirectory: store) {
+                shell.handleLeadRequest(request) { text, failed in
+                    LeadChannel.respond(.init(id: request.id, text: text, isError: failed), stateDirectory: store)
+                }
+            }
+            return reply.withLock { $0 != nil }
+        }
+        let data = try XCTUnwrap(reply.withLock { $0 })
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let result = try XCTUnwrap(json["result"] as? [String: Any])
+        let content = try XCTUnwrap(result["content"] as? [[String: String]])
+        return (try XCTUnwrap(content.first?["text"]), try XCTUnwrap(result["isError"] as? Bool))
+    }
+
+    func recordCodexThread(_ id: String, of workspace: WorkspaceState, in column: ColumnState) {
+        shell.sessionLedger.record(AgentSessionObservation(
+            agent: .codex, sessionID: id, event: .turnComplete, source: nil, timestamp: Date().timeIntervalSince1970,
+            agentProcess: ProcessInstance(pid: 4242, startedAt: 1), name: nil, cwd: workspace.cwd,
+            transcriptPath: nil, checkout: nil, pullRequest: nil, workspaceID: workspace.id,
+            workspaceTitle: workspace.title, agentUUID: column.agentUUID, columnIndex: workspace.columns.firstIndex { $0 === column }
+        ), spaceID: workspace.profileID)
     }
 
     /// The answer to a request from `workspace`'s column, once it comes,
