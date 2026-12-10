@@ -85,6 +85,9 @@ final class SessionHistoryFlowTests: XCTestCase {
 
     func testStartAgainFocusesTheOtherColumnThatHoldsTheConversation() throws {
         try UIFlowHarness.run { harness in
+            let deliver = NiruxNotifier.shared.deliver
+            NiruxNotifier.shared.deliver = { _ in }
+            defer { NiruxNotifier.shared.deliver = deliver }
             let shell = harness.shell
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let session = Self.flowID
