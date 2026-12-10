@@ -453,10 +453,10 @@ final class AgentWakeMotionTests: XCTestCase {
         let waits = row("kept", index: 0, wake: .waking)
         XCTAssertEqual(waits.rowSummary.status, SidebarStatusLine(text: "Wake waits · prompt busy", tone: .neutral))
         XCTAssertEqual(waits.cardActions, [])
-        let closed = row("kept", index: 0, wake: .waitsForClaude)
+        let closed = row("kept", index: 0, wake: .closed(.claude))
         XCTAssertEqual(closed.rowSummary.status, SidebarStatusLine(text: "Wake is due · Claude is closed", tone: .neutral))
-        XCTAssertEqual(closed.cardActions, [.wake(.claudeClosed)])
-        XCTAssertEqual(SidebarWakeOffer.claudeClosed.button, NiruxShellView.wakeNowTitle)
+        XCTAssertEqual(closed.cardActions, [.wake(.closed(.claude))])
+        XCTAssertEqual(SidebarWakeOffer.closed(.claude).button, NiruxShellView.wakeNowTitle)
     }
 
     /// A kept agent at rest with no wake noted says so once its line is

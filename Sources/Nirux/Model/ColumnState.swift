@@ -23,10 +23,10 @@ final class ColumnState {
     /// A wake went into its Claude and the turn it started isn't over:
     /// when it went, and the last key its terminal had then
     /// (`PtySession.lastInputAt`). In memory only, as the turn.
-    var wakeTurn: (wokeAt: TimeInterval, inputAt: TimeInterval)?
+    var wakeTurn: (wokeAt: TimeInterval, inputAt: TimeInterval, codexPromptDigest: String?)?
 
-    func wakeWent(at now: TimeInterval) {
-        wakeTurn = (now, pty?.lastInputAt ?? 0)
+    func wakeWent(at now: TimeInterval, codexPrompt: String? = nil) {
+        wakeTurn = (now, pty?.lastInputAt ?? 0, codexPrompt.map(CodexLaunch.promptDigest))
     }
 
     /// The turn `claude` ended here at `time`: when the wake before it

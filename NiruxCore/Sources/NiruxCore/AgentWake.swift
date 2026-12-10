@@ -6,6 +6,28 @@ import os
 /// for (Keep an Eye On…): a wake with a rhythm (`every`), which Nirux
 /// notes again each time it goes (`again`).
 public struct AgentWake: Codable, Hashable, Sendable {
+    public enum CLI: String, Codable, Sendable {
+        case claude, codex
+
+        public var name: String { self == .claude ? "Claude" : "Codex" }
+    }
+
+    /// Wakes saved before Codex delivery belong to Claude.
+    private let recordedCLI: CLI?
+    public var cli: CLI { recordedCLI ?? .claude }
+
+    public enum CallerThread: Codable, Hashable, Sendable {
+        case unknown
+        case session(String)
+
+        public func matches(_ id: String?) -> Bool {
+            guard case .session(let expected) = self else { return false }
+            return id?.caseInsensitiveCompare(expected) == .orderedSame
+        }
+    }
+
+    public var callerThread: CallerThread?
+
     /// Epoch seconds.
     public var at: TimeInterval
     public var reason: String
@@ -75,7 +97,7 @@ public struct AgentWake: Codable, Hashable, Sendable {
     }
 
     public init(
-        at: TimeInterval, reason: String, agentUUID: String? = nil, byUser: Bool = false, failure: Failure? = nil, every: Rhythm? = nil,
+        at: TimeInterval, reason: String, agentUUID: String? = nil, cli: CLI = .claude, byUser: Bool = false, failure: Failure? = nil, every: Rhythm? = nil,
         talk: Talk? = nil
     ) {
         self.at = at
@@ -85,17 +107,18 @@ public struct AgentWake: Codable, Hashable, Sendable {
         self.failure = failure
         self.every = every
         self.talk = talk
+        recordedCLI = cli == .claude ? nil : cli
     }
 
     /// `talk` to type at `now`, into the column of `agentUUID`.
-    public static func talk(_ talk: Talk, at now: TimeInterval, agentUUID: String? = nil) -> AgentWake {
-        AgentWake(at: now, reason: talk.question.subject, agentUUID: agentUUID, talk: talk)
+    public static func talk(_ talk: Talk, at now: TimeInterval, agentUUID: String? = nil, cli: CLI = .claude) -> AgentWake {
+        AgentWake(at: now, reason: talk.question.subject, agentUUID: agentUUID, cli: cli, talk: talk)
     }
 
     /// The look Keep an Eye On… notes: `what` at `every`'s first time after
-    /// `now`, for the Claude of `agentUUID`. Nil without `lookWords`.
-    public static func look(on what: String, every: Rhythm, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil) -> AgentWake? {
-        lookWords(what).map { AgentWake(at: every.next(after: now, timeZone: timeZone), reason: $0, agentUUID: agentUUID, every: every) }
+    /// `now`, for the CLI of `agentUUID`. Nil without `lookWords`.
+    public static func look(on what: String, every: Rhythm, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil, cli: CLI = .claude) -> AgentWake? {
+        lookWords(what).map { AgentWake(at: every.next(after: now, timeZone: timeZone), reason: $0, agentUUID: agentUUID, cli: cli, every: every) }
     }
 
     /// What a look keeps an eye on: `what` cleaned as a reason is, when it
@@ -107,14 +130,19 @@ public struct AgentWake: Codable, Hashable, Sendable {
     /// What takes its place once it went at `now`: nothing after a wake of
     /// its agent's own; a look's next, a rest later at least, whoever sent it.
     public func again(after now: TimeInterval, timeZone: TimeZone) -> AgentWake? {
-        every.map { AgentWake(at: $0.next(after: now + Self.shortestRest, timeZone: timeZone), reason: reason, agentUUID: agentUUID, every: $0) }
+        every.map { AgentWake(at: $0.next(after: now + Self.shortestRest, timeZone: timeZone), reason: reason, agentUUID: agentUUID, cli: cli, every: $0) }
     }
 
     /// Of an agent's own wake and its look, the one that goes first: the
     /// one the user sent, else the earlier.
     public static func first(_ own: AgentWake?, _ look: AgentWake?) -> AgentWake? {
         guard let own, let look else { return own ?? look }
-        return (look.byUser ? 0 : look.at) < (own.byUser ? 0 : own.at) ? look : own
+        return look.precedes(own) ? look : own
+    }
+
+    public func precedes(_ other: AgentWake) -> Bool {
+        if byUser != other.byUser { return byUser }
+        return !byUser && at < other.at
     }
 
     /// A wake is a rest, not a timer.
@@ -170,7 +198,7 @@ extension AgentWake {
     /// `agentUUID`: a local time is in `timeZone`. The reason is kept
     /// as one line of visible characters (`AgentText.clean`).
     public static func noted(
-        at text: String, reason: String, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil
+        at text: String, reason: String, now: TimeInterval, timeZone: TimeZone, agentUUID: String? = nil, cli: CLI = .claude
     ) -> Result<AgentWake, Refusal> {
         let at: TimeInterval
         switch time(text, timeZone: timeZone) {
@@ -182,7 +210,7 @@ extension AgentWake {
         if at - now > longestRest { return .failure(.tooFar) }
         guard let words = AgentText.clean(reason, maxLength: 4 * maxReasonLength) else { return .failure(.noReason) }
         if words.unicodeScalars.count > maxReasonLength { return .failure(.longReason) }
-        return .success(AgentWake(at: at, reason: words, agentUUID: agentUUID))
+        return .success(AgentWake(at: at, reason: words, agentUUID: agentUUID, cli: cli))
     }
 
     /// A date and a time to the minute or the second, `T` or a space
@@ -225,11 +253,11 @@ extension AgentWake {
     /// The agent the wake is for, as Nirux reads it now.
     public struct Agent: Hashable, Sendable {
         public enum Terminal: Hashable, Sendable {
-            /// Its Claude runs. `promptFree`: its turn over, no draft,
+            /// Its CLI runs. `promptFree`: its turn over, no draft,
             /// dialog or question. `openedOnTheWake`: it started on this
             /// wake's words, from a start Nirux took for failed.
-            case claude(promptFree: Bool, openedOnTheWake: Bool)
-            /// Its Claude waits to be resumed (Nirux relaunched).
+            case running(promptFree: Bool, openedOnTheWake: Bool)
+            /// Its CLI waits to be resumed (Nirux relaunched).
             case paused
             /// Its terminal exited.
             case exited
@@ -305,8 +333,8 @@ extension AgentWake {
         case hold
         /// Its time, its prompt not free: a draft, a dialog, a turn.
         case wait
-        /// Its time, its terminal the user's: Wake Now starts Claude there.
-        case waitForClaude
+        /// Its time, its terminal the user's: Wake Now starts its CLI there.
+        case waitForAgent
         /// Resume its conversation: the wake goes in at its free prompt.
         case resume
         /// A start Nirux took for failed opened on it: it went in.
@@ -327,14 +355,14 @@ extension AgentWake {
     /// What Nirux does with the wake at `now`.
     public func step(_ agent: Agent, now: TimeInterval) -> Step {
         guard isDue(now: now) else { return now < at ? .sleep : .retryLater }
-        if case .claude(_, openedOnTheWake: true) = agent.terminal { return .spent }
+        if case .running(_, openedOnTheWake: true) = agent.terminal { return .spent }
         if !byUser, agent.hold != nil { return .hold }
         let late = !byUser && now - at >= Self.lateAfter
         switch agent.terminal {
-        case .claude(let promptFree, _): return promptFree ? .write(fresh: agent.startsFresh, late: late) : .wait
+        case .running(let promptFree, _): return promptFree ? .write(fresh: agent.startsFresh, late: late) : .wait
         case .paused: return agent.startsFresh ? .write(fresh: true, late: late) : .resume
         case .exited: return .write(fresh: true, late: late)
-        case .shell: return byUser ? .write(fresh: true, late: false) : .waitForClaude
+        case .shell: return byUser ? .write(fresh: true, late: false) : .waitForAgent
         }
     }
 
@@ -462,15 +490,15 @@ extension AgentWake {
         case next
         case waking
         /// Its terminal is the user's (`Agent.Terminal.shell`).
-        case waitsForClaude
+        case closed(CLI)
         case held(Hold)
         case failed(why: String)
-        /// No Claude can take it: another agent runs in its terminal.
+        /// Another CLI runs in the target terminal.
         case blocked(why: String)
     }
 
     /// `atShell`: its terminal is at the user's shell or a program of
-    /// theirs. `blocked`: why no Claude can take it.
+    /// theirs. `blocked`: why its CLI cannot take it.
     public func state(now: TimeInterval, hold: Hold?, atShell: Bool, blocked: String? = nil) -> State {
         // A message is never asleep: it goes once its prompt is free.
         if !byUser, talk == nil, now < at { return .next }
@@ -480,7 +508,7 @@ extension AgentWake {
         if byUser { return .waking }
         // The day's Continue is Wake Now: at their shell, that line says
         // what it starts.
-        if atShell, hold == nil || hold == .dailyCap { return .waitsForClaude }
+        if atShell, hold == nil || hold == .dailyCap { return .closed(cli) }
         return hold.map(State.held) ?? .waking
     }
 
@@ -502,7 +530,7 @@ extension AgentWake {
             return switch state {
             case .next: "Next: \(when()) · \(every?.words ?? reason)"
             case .waking, .held: "Wake waits · prompt busy"
-            case .waitsForClaude: "Wake is due · Claude is closed"
+            case .closed(let cli): "Wake is due · \(cli.name) is closed"
             case .failed(let why): "Wake failed · \(why)"
             case .blocked(let why): "Wake waits · \(why)"
             }
@@ -514,7 +542,7 @@ extension AgentWake {
         }
         return switch state {
         case .next, .waking, .held: "\(head) · waits for its prompt"
-        case .waitsForClaude: "\(head) · Claude is closed"
+        case .closed(let cli): "\(head) · \(cli.name) is closed"
         case .failed(let why): "\(head) · failed: \(why)"
         case .blocked(let why): "\(head) · \(why)"
         }

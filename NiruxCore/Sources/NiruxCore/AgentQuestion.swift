@@ -40,6 +40,11 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     public var toName: String
     /// The column that asked, by its agent's UUID: the answer goes there.
     public var agentUUID: String?
+    public var askingCLI: AgentWake.CLI?
+    public var askingThreadID: String?
+    public var deliveredThreadID: String?
+    public var recipientCLI: AgentWake.CLI?
+    public var recipientUUID: String?
     public var subject: String
     public var fields: [Field]
     public var askedAt: TimeInterval
@@ -165,7 +170,7 @@ extension AgentQuestion {
         guard let delivery else { return "Asking \(answerer) · " + (wentAt == nil ? "\(answerer) is busy" : subject) }
         let why = switch delivery {
         case .next, .waking: "waits for its prompt"
-        case .waitsForClaude: "its Claude is closed"
+        case .closed(let cli): "its \(cli.name) is closed"
         case .held: "\(answerer) needs you"
         case .failed: "its wake failed"
         case .blocked(let why): why

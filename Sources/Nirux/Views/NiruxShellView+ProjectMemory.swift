@@ -14,8 +14,7 @@ extension NiruxShellView {
         let managed: ProjectMemory.ManagedFolders
         /// The kept agent whose folder it is (What It Knows…).
         let agent: String?
-        /// Its CLI is Claude Code (`ProjectMemoryPanel.Model.agentNotes`).
-        let agentNotes: Bool
+        let agentCLI: CodingAgent?
         /// The kept agent works in a worktree (`ProjectMemoryPanel.Model.agentInRepository`).
         let agentInRepository: Bool
     }
@@ -83,6 +82,8 @@ extension NiruxShellView {
             )
             return
         }
+        let snapshot = ProcessSnapshot()
+        let agents = workspace.flatMap { $0.isResident ? $0.columns : nil }?.compactMap { $0.runningOrDeferredAgent(snapshot: snapshot) } ?? []
         let context = ProjectMemoryContext(
             folder: folder,
             brief: SpaceBrief.briefURL(spaceID: spaceID),
@@ -92,7 +93,7 @@ extension NiruxShellView {
             environment: ProcessInfo.processInfo.environment,
             managed: sideEffects.claudeManagedSettings(),
             agent: workspace.flatMap { $0.isResident ? $0.title : nil },
-            agentNotes: workspace.map { $0.isResident && runsClaude($0) } ?? false,
+            agentCLI: agents.contains(.claude) ? .claude : agents.first,
             agentInRepository: workspace.map { $0.isResident && !$0.isFolderTask } ?? false
         )
         // A read that hangs (a stalled network volume) never blocks the
@@ -103,12 +104,6 @@ extension NiruxShellView {
             guard let self, request == projectMemoryRequest else { return }
             presentProjectMemory(model, context: context, workspace: workspace, spaceID: spaceID)
         }
-    }
-
-    /// One of its terminals runs Claude Code, or waits to resume it.
-    private func runsClaude(_ task: WorkspaceState) -> Bool {
-        let snapshot = ProcessSnapshot()
-        return task.columns.contains { $0.runningOrDeferredAgent(snapshot: snapshot) == .claude }
     }
 
     /// The one What It Knows… named for the space's settings open, else as
@@ -412,15 +407,16 @@ extension NiruxShellView {
         let bricks = SpaceKnowledge.store(spaceID: context.spaceID).flatMap {
             ProjectMemory.Bricks.read($0, serves: SpaceDefaultsStore.defaults(forSpace: context.spaceID).servesKnowledge)
         }
+        let readsNotes = context.agentCLI == nil || context.agentCLI == .claude
         return ProjectMemoryPanel.Model(
             repository: URL(fileURLWithPath: location.projectRoot).lastPathComponent,
             location: location,
             knowledge: ProjectMemory.knowledge(
-                folder: context.folder, brief: context.brief, location: location, bricks: bricks,
+                folder: context.folder, brief: context.brief, location: readsNotes ? location : nil, bricks: bricks,
                 noteSources: context.noteSources
             ),
             agent: context.agent,
-            agentNotes: context.agentNotes,
+            agentCLI: context.agentCLI,
             agentInRepository: context.agentInRepository
         )
     }

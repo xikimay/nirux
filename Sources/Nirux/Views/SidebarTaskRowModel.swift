@@ -273,7 +273,7 @@ extension WorkspaceInfo {
             // A train ends by itself; only the user lets the other holds go.
             case .held(.mergeTrain): row(.idle, wake.line, .neutral)
             case .held: row(.needsYou, wake.line, .needsYou)
-            case .next, .waking, .waitsForClaude, .blocked: row(.idle, wake.line, .neutral)
+            case .next, .waking, .closed, .blocked: row(.idle, wake.line, .neutral)
             }
             summary.saysWake = true
             return summary
