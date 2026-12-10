@@ -44,7 +44,7 @@ extension NiruxShellView {
     struct FinishedCloseUndo {
         let tasks: [ClosedFinishedTask]
         let order: [String]
-        let deadline: TimeInterval
+        let deadline: Date
         let banner: ActionBanner
     }
 
@@ -65,11 +65,11 @@ extension NiruxShellView {
     func offerFinishedCloseUndo(_ tasks: [ClosedFinishedTask], order: [String]) {
         dismissFinishedCloseUndo()
         let panel = ActionBanner()
-        let duration: TimeInterval = 60
+        let deadline = sideEffects.wallNow().addingTimeInterval(60)
         let count = tasks.count
         let message = count == 1 ? "1 task closed" : "\(count) tasks closed"
         finishedCloseUndo = FinishedCloseUndo(tasks: tasks, order: order,
-            deadline: ProcessInfo.processInfo.systemUptime + duration, banner: panel)
+            deadline: deadline, banner: panel)
         panel.show(message, actions: [.init(title: Self.undoTitle) { [weak self, weak panel] _ in
             guard let self, let panel, self.finishedCloseUndo?.banner === panel else { return }
             self.undoFinishedClose()
@@ -82,7 +82,7 @@ extension NiruxShellView {
         layoutToast()
         NSAccessibility.post(element: window ?? panel, notification: .announcementRequested,
             userInfo: [.announcement: message + ". Undo available for one minute.", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        sideEffects.afterCommit(duration) { [weak self, weak panel] in
+        sideEffects.atWallTime(deadline) { [weak self, weak panel] in
             guard let self, let panel, self.finishedCloseUndo?.banner === panel else { return }
             self.dismissFinishedCloseUndo()
         }
@@ -99,13 +99,8 @@ extension NiruxShellView {
     private func undoFinishedClose() {
         guard let offer = finishedCloseUndo else { return }
         dismissFinishedCloseUndo()
-        guard ProcessInfo.processInfo.systemUptime < offer.deadline else { return }
-        let checkouts = offer.tasks.map(\.checkout)
-        Self.waitForExit(offer.tasks.flatMap(\.processes)) { [weak self] stillRunning in
-            Self.offMain({ checkouts.map { $0.refusal() } }) { [weak self] refusals in
-                self?.restoreFinishedTasks(offer, refusals: refusals, processesEnded: stillRunning.isEmpty)
-            }
-        }
+        guard sideEffects.wallNow() < offer.deadline else { return }
+        restoreFinishedTasks(offer.tasks[...], order: offer.order, resumed: [], notices: [])
     }
 
     func canReopenFinishedConversation(_ agent: CodingAgent, session: String) -> Bool {
@@ -113,68 +108,80 @@ extension NiruxShellView {
         return AgentSessionResume.hasTranscript(for: record)
     }
 
-    private func restoreFinishedTasks(_ offer: FinishedCloseUndo, refusals: [String?], processesEnded: Bool) {
+    private func restoreFinishedTasks(_ tasks: ArraySlice<ClosedFinishedTask>, order: [String], resumed: Set<String>, notices: [String]) {
+        guard let record = tasks.first else {
+            if !notices.isEmpty { presentToast(notices.joined(separator: "\n"), tone: .info, wraps: true) }
+            return
+        }
+        sideEffects.checkFinishedUndo(record) { [weak self] refusal, processesEnded in
+            guard let self else { return }
+            var notices = notices
+            var resumed = resumed
+            if let reason = record.checkout.sameFolder ? refusal : "its folder is gone or was replaced" {
+                notices.append("“\(NiruxURLRequest.displaySafe(record.saved.title))” stayed closed because \(reason).")
+            } else if let notice = self.restoreFinishedTask(record, order: order, processesEnded: processesEnded, resumed: &resumed),
+                      !notices.contains(notice) {
+                notices.append(notice)
+            }
+            self.restoreFinishedTasks(tasks.dropFirst(), order: order, resumed: resumed, notices: notices)
+        }
+    }
+
+    private func restoreFinishedTask(
+        _ record: ClosedFinishedTask, order: [String], processesEnded: Bool, resumed: inout Set<String>
+    ) -> String? {
+        var saved = record.saved
+        guard let id = saved.id, !workspaces.contains(where: { $0.id == id && !$0.isClosing }) else { return nil }
         var open = workspaces
-        let savedIDs = Set(offer.tasks.compactMap(\.saved.id))
-        open.removeAll { task in
-            guard task.isClosing, savedIDs.contains(task.id) else { return false }
-            task.containerView.removeFromSuperview()
-            return true
+        if let closing = open.firstIndex(where: { $0.id == id }) {
+            open.remove(at: closing).containerView.removeFromSuperview()
         }
         var claims = RestoreClaims()
         claims.boardSpaces = Set(open.filter { $0.columns.contains { $0.projectBoard != nil } }.map(\.profileID))
         claims.reviewWorktrees = open.flatMap { $0.columns.compactMap { $0.branchReview?.worktree } }
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
-        var resumed = Set<String>()
-        var restored: [WorkspaceState] = []
         var usedFreshTerminal = false
-        var notices: [String] = []
-        for (record, refusal) in zip(offer.tasks, refusals) {
-            if let reason = record.checkout.sameFolder ? refusal : "its folder is gone or was replaced" {
-                notices.append("“\(NiruxURLRequest.displaySafe(record.saved.title))” stayed closed because \(reason).")
-                continue
+        for index in saved.columns.indices {
+            guard let (agent, session) = saved.columns[index].finishedAgentSession else { continue }
+            if !processesEnded || HeldAgentSession.find(session, in: holders) != nil || !canReopenFinishedConversation(agent, session: session)
+                || !resumed.insert(session.lowercased()).inserted {
+                saved.columns[index].columnType = .terminal
+                usedFreshTerminal = true
             }
-            var saved = record.saved
-            guard let id = saved.id, !open.contains(where: { $0.id == id }) else { continue }
-            let stillRunning = !processesEnded && record.processes.contains { ProcessInstance.running(pid: $0.process.pid) == $0.process }
-            for index in saved.columns.indices {
-                guard let (agent, session) = saved.columns[index].finishedAgentSession else { continue }
-                if stillRunning || HeldAgentSession.find(session, in: holders) != nil || !canReopenFinishedConversation(agent, session: session)
-                    || !resumed.insert(session.lowercased()).inserted {
-                    saved.columns[index].columnType = .terminal
-                    usedFreshTerminal = true
-                }
-            }
-            let task = restoreWorkspace(saved, folder: (saved.cwd, false), profileID: workspaceStore.targetProfileID(for: saved.profileID),
-                isLead: false, missionChildParents: [:], missionHandoffs: Self.currentMissionHandoffsEnabled(), claims: &claims)
-            if let front = record.front, task.bringToFront(task.columns.count - 1) {
-                task.front?.rowWidthFraction = front.rowWidth
-                task.frontReturnIndex = front.returnIndex
-                task.frontPill = front.pill
-                task.setFrontShown(front.shown, duration: nil)
-                task.focusedIndex = saved.focusedColumnIndex
-            }
-            let following = Set(offer.order.drop { $0 != id }.dropFirst())
-            open.insert(task, at: open.firstIndex { following.contains($0.id) } ?? open.endIndex)
-            verticalStrip.addSubview(task.containerView)
-            restored.append(task)
         }
+        let task = restoreWorkspace(saved, folder: (saved.cwd, false), profileID: workspaceStore.targetProfileID(for: saved.profileID),
+            isLead: false, missionChildParents: [:], missionHandoffs: Self.currentMissionHandoffsEnabled(), claims: &claims)
+        if let front = record.front, task.bringToFront(task.columns.count - 1) {
+            task.front?.rowWidthFraction = front.rowWidth
+            task.frontReturnIndex = front.returnIndex
+            task.frontPill = front.pill
+            task.setFrontShown(front.shown, duration: nil)
+            task.focusedIndex = saved.focusedColumnIndex
+        }
+        let predecessors = order.prefix { $0 != id }
+        let successors = Set(order.dropFirst(predecessors.count + 1))
+        let position = open.firstIndex { successors.contains($0.id) }
+            ?? predecessors.reversed().lazy.compactMap { prior in open.firstIndex { $0.id == prior } }.first.map { $0 + 1 }
+            ?? 0
+        open.insert(task, at: position)
+        verticalStrip.addSubview(task.containerView)
         workspaceStore.replaceWorkspaces(open)
-        for task in restored {
-            for column in task.columns where column.deferredAgent != nil {
-                if !resumeDeferredAgent(column, in: task, explainResumeFailure: true), column.takeDeferredAgent() != nil {
-                    column.restoredColumn = nil
-                    column.startShell()
-                    usedFreshTerminal = true
-                }
+        if keepsThread(task) {
+            recordThread([.init(time: Date().timeIntervalSince1970, kind: .reopened)], of: task)
+        }
+        for column in task.columns where column.deferredAgent != nil {
+            if !resumeDeferredAgent(column, in: task, explainResumeFailure: true), column.takeDeferredAgent() != nil {
+                column.restoredColumn = nil
+                column.startShell()
+                usedFreshTerminal = true
             }
         }
         relayout(animated: false)
         updateSidebar()
         saveState()
-        if usedFreshTerminal { notices.append("A saved conversation was unavailable. Its column opened a fresh terminal.") }
-        if !notices.isEmpty { presentToast(notices.joined(separator: "\n"), tone: .info, wraps: true) }
+        return usedFreshTerminal ? "A saved conversation was unavailable. Its column opened a fresh terminal." : nil
     }
+
 }
 
 extension PersistedColumn {

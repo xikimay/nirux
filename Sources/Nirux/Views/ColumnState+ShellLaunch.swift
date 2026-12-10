@@ -28,6 +28,7 @@ struct ShellLaunch {
     /// the agent. The row says so, with Start again, until an agent runs there.
     var didNotStart = false
     var alerted = false
+    var onFailure: (@MainActor () -> Void)?
 
     /// Still in the shell's startup files past the deadline: a question
     /// there, a passphrase, `tmux attach`.
@@ -56,14 +57,26 @@ extension ColumnState {
         _ command: String, agent: CodingAgent?, setup: String? = nil,
         waitingFor jobs: RestartJobs = .allDescendants, startupDeadline: TimeInterval = ShellLaunch.startupDeadline
     ) {
+        guard let agent else {
+            endShellLaunch(nil)
+            return runAsShellCommand([setup, command].compactMap { $0 }.joined(separator: "; "), waitingFor: jobs)
+        }
+        startTrackedLaunch(command, agent: agent, setup: setup, startupDeadline: startupDeadline) {
+            runAsShellCommand($0, waitingFor: jobs)
+        }
+    }
+
+    func startTrackedLaunch(
+        _ command: String, agent: CodingAgent, setup: String? = nil, startupDeadline: TimeInterval = ShellLaunch.startupDeadline,
+        onFailure: (@MainActor () -> Void)? = nil, start: (String) -> Void
+    ) {
         endShellLaunch(nil)
         let commands = [setup, command].compactMap { $0 }.joined(separator: "; ")
-        guard let agent else { return runAsShellCommand(commands, waitingFor: jobs) }
         let commandBegan = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
-        runAsShellCommand("true > '\(commandBegan.path.replacingOccurrences(of: "'", with: "'\\''"))'; " + commands, waitingFor: jobs)
+        start("true > " + NiruxShellView.shellQuotedArgument(commandBegan.path) + "; " + commands)
         let launch = ShellLaunch(
             command: command, setup: setup, agent: agent, shellGeneration: shellGeneration,
-            startupDeadline: startupDeadline, commandBegan: commandBegan
+            startupDeadline: startupDeadline, commandBegan: commandBegan, onFailure: onFailure
         )
         shellLaunch = launch
         followShellLaunch(launch)
@@ -102,6 +115,11 @@ extension ColumnState {
         guard snapshot.hasExecuted(shellPID) else { return followShellLaunch(launch) }
         let now = ProcessInfo.processInfo.systemUptime
         if pty.runningAgent(snapshot: snapshot) != nil {
+            if launch.onFailure != nil, let foreground = pty.foregroundProcess(snapshot: snapshot),
+               foreground.interactiveAgent == launch.agent,
+               claudeHooksFired(by: foreground.instance) || pty.programStatus(of: foreground) != nil {
+                return endShellLaunch("agent reported its session")
+            }
             let since = launch.agentSince ?? now
             guard now - since < ShellLaunch.ranAfter else { return endShellLaunch("launch ran") }
             shellLaunch?.agentSince = since
@@ -116,6 +134,11 @@ extension ColumnState {
 
     func markDidNotStart(_ why: String) {
         guard shellLaunch?.didNotStart == false else { return }
+        if let onFailure = shellLaunch?.onFailure {
+            endShellLaunch(why)
+            onFailure()
+            return
+        }
         shellLaunch?.didNotStart = true
         Self.launchLog.notice("launch didn't start: \(why, privacy: .public)")
     }

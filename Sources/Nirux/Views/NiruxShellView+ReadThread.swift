@@ -70,7 +70,7 @@ extension NiruxShellView {
                 active ? TaskThread.Store.load(workspaceID: id, stateDirectory: directory) : TaskThread.Store.load(from: file)
             }
             guard active || TaskThread.canReadArchive(recorded) else { return nil as Value? }
-            if recorded.contains(where: { $0.kind == .closed }) {
+            if TaskThread.isClosed(recorded) {
                 return render(TaskThread.ordered(recorded), .init())
             }
             guard loaded else { return nil }

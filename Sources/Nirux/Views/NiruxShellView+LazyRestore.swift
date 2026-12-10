@@ -69,8 +69,13 @@ extension NiruxShellView {
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
         let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
-        let fallback = " || printf '%s\\n' 'The saved conversation could not be resumed. Opening a fresh terminal.'"
-        sideEffects.startRestoredAgent(column, explainResumeFailure ? command + fallback : command)
+        if explainResumeFailure {
+            column.startTrackedLaunch(command, agent: launch.agent, onFailure: { [weak self] in
+                self?.showToast("The saved conversation could not be resumed. Its column opened a fresh terminal.")
+            }) { sideEffects.startRestoredAgent(column, $0) }
+        } else {
+            sideEffects.startRestoredAgent(column, command)
+        }
         scheduleMetadataRefresh()
         return true
     }

@@ -470,7 +470,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.addWorkspace(title: "Reading", cwd: harness.worktree)
             try merged(checkout, at: harness.repo, in: harness)
             checkout.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
-            shell.updateSidebar()
+            waitForQuietFinished([checkout], in: harness)
             XCTAssertTrue(shell.sidebar.finishedIDs.contains(checkout.id))
             var previews = 0
             harness.whileAlertIsUp = { alert in

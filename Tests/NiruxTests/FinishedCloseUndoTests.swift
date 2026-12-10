@@ -68,15 +68,15 @@ extension FinishedCloseFlowTests {
             let order = shell.workspaces.map(\.id)
             let received = harness.root + "/resumed-arguments"
             let cli = harness.root + "/resume-cli"
-            try ("#!/bin/sh\npwd -P > " + NiruxShellView.shellQuotedArgument(received)
-                + "\nprintf '%s\\n' \"$@\" >> " + NiruxShellView.shellQuotedArgument(received))
+            try ("#!/bin/bash\npwd -P > " + NiruxShellView.shellQuotedArgument(received)
+                + "\nprintf '%s\\n' \"$@\" >> " + NiruxShellView.shellQuotedArgument(received) + "\n" + actor.command())
                 .write(toFile: cli, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
             var launches: [String?] = []
             shell.sideEffects.startRestoredAgent = { column, command in
-                guard command.hasPrefix("command claude ") else { return XCTFail("expected the Claude resume command") }
+                guard command.contains("command claude ") else { return XCTFail("expected the Claude resume command") }
                 launches.append(column.agentUUID)
-                column.startShell(command: NiruxShellView.shellQuotedArgument(cli) + String(command.dropFirst("command claude".count)))
+                column.startShell(command: command.replacingOccurrences(of: "command claude", with: NiruxShellView.shellQuotedArgument(cli)))
             }
             confirmFinished(in: harness)
             let offer = try XCTUnwrap(shell.finishedCloseUndo)
@@ -108,6 +108,17 @@ extension FinishedCloseFlowTests {
                 return arguments?.first?.comparablePath == harness.worktree.comparablePath
                     && arguments?.dropFirst().prefix(2).elementsEqual(["--resume", conversation]) == true
             }
+            let resumedColumn = try XCTUnwrap(cedar.columns.first { $0.agentUUID == uuid })
+            let resumedPTY = try XCTUnwrap(resumedColumn.pty)
+            harness.waitUntil("Claude ran and Nirux finished watching its launch") {
+                resumedPTY.runningAgent(snapshot: ProcessSnapshot()) == .claude && resumedColumn.shellLaunch == nil
+            }
+            let running = try XCTUnwrap(resumedPTY.foregroundProcess(snapshot: ProcessSnapshot()))
+            XCTAssertEqual(kill(running.instance.pid, SIGTERM), 0)
+            harness.waitUntil("the later agent exit gave the column back to its shell") {
+                resumedPTY.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
+            }
+            XCTAssertFalse(shell.toast?.message.contains("could not be resumed") == true)
             XCTAssertEqual(cedar.columns.map(\.agentUUID), first.columns.map(\.agentUUID))
             XCTAssertEqual(fern.columns.first?.agentUUID, secondColumn)
             XCTAssertEqual(fern.openRowColumns.last?.editorColumn?.activePath, secondFolder + "/README.md")
@@ -120,6 +131,47 @@ extension FinishedCloseFlowTests {
                 fern.columns.first?.pty?.childCwd?.comparablePath == harness.repo.comparablePath
             }
             XCTAssertEqual(shell.persistedState().workspaces.map(\.id), order.map(Optional.some))
+        }
+    }
+
+    func testUndoRestoresTheLastTaskBeforeNewTasksAndReopensItsThread() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
+            shell.addWorkspace(title: "Reading", cwd: harness.repo)
+            let first = try XCTUnwrap(shell.activeWorkspace)
+            let last = try finishedTask("Cedar", in: harness.worktree, harness: harness)
+            let space = try XCTUnwrap(shell.profiles.first { $0.id == last.profileID })
+            shell.focusWorkspace(id: first.id)
+            waitForQuietFinished([last], in: harness)
+            confirmFinished(in: harness)
+            let panel = try XCTUnwrap(shell.finishedCloseUndo?.banner)
+            @MainActor func readThread() -> String? {
+                var response: String?
+                shell.leadReadThread(["task": last.id], in: space) { text, _ in response = text }
+                harness.waitUntil("read_thread answered") { response != nil }
+                return response
+            }
+            harness.waitUntil("the closing task left the sidebar") { !shell.workspaces.contains { $0 === last } }
+            XCTAssertTrue(readThread()?.hasPrefix("Closed task") == true)
+            shell.addWorkspace(title: "New notes", cwd: harness.repo)
+            let newer = try XCTUnwrap(shell.activeWorkspace)
+            panel.buttons.first?.performClick(nil)
+            harness.waitUntil("Cedar returned to the sidebar") { shell.workspaces.contains { $0.id == last.id && $0 !== last } }
+            let ids = shell.workspaces.map(\.id)
+            XCTAssertLessThan(try XCTUnwrap(ids.firstIndex(of: last.id)), try XCTUnwrap(ids.firstIndex(of: newer.id)))
+            XCTAssertTrue(readThread()?.hasPrefix("Task ·") == true)
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.id == last.id })
+            let start = Date().timeIntervalSince1970 + 1
+            shell.recordThread([.init(time: start, kind: .checkRun, text: "Tests", until: start + 5)], of: restored)
+            let waits = TaskThread.Store.queue.sync {
+                DailyPass.readThreadWaits(spaceID: space.id, live: [.init(id: last.id, title: last.title, context: .init())],
+                    excluding: [], missions: [], findings: [.init(time: start, workspace: last.id, task: last.title, round: 1, findings: [])],
+                    window: .init(start: start - 1, end: start + 10), directory: Persistence.stateDirectory)
+            }
+            let later = try XCTUnwrap(waits.first { $0.workspaceID == last.id })
+            XCTAssertEqual(later.reviewRounds, 1)
+            XCTAssertEqual(later.ci, 5)
         }
     }
 
@@ -215,17 +267,15 @@ extension FinishedCloseFlowTests {
             _ = try addIdleClaude(actor, uuid: uuid, conversation: sessionID, to: task, harness: harness)
             task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
             shell.updateSidebar()
-            let output = harness.root + "/resume-output"
             shell.sideEffects.startRestoredAgent = { column, command in
-                guard command.hasPrefix("command claude ") else { return XCTFail("expected the Claude resume command") }
-                let rejected = "/usr/bin/false" + String(command.dropFirst("command claude".count))
-                column.startShell(command: "(" + rejected + ") | tee " + NiruxShellView.shellQuotedArgument(output))
+                guard command.contains("command claude ") else { return XCTFail("expected the Claude resume command") }
+                column.startShell(command: command.replacingOccurrences(of: "command claude", with: "/usr/bin/false"))
             }
             confirmFinished(in: harness)
             let banner = try XCTUnwrap(shell.finishedCloseUndo?.banner)
             banner.buttons.first?.performClick(nil)
-            harness.waitUntil("the CLI refusal produced one line in the reopened terminal") {
-                (try? String(contentsOfFile: output, encoding: .utf8)) == "The saved conversation could not be resumed. Opening a fresh terminal.\n"
+            harness.waitUntil("the failed launch explained the fresh terminal") {
+                shell.toast?.message == "The saved conversation could not be resumed. Its column opened a fresh terminal."
             }
             let restored = try XCTUnwrap(shell.workspaces.first { $0 !== task && $0.id == task.id })
             let pty = try XCTUnwrap(restored.columns.first { $0.agentUUID == uuid }?.pty)
@@ -241,11 +291,15 @@ extension FinishedCloseFlowTests {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
-            var endings: [@MainActor () -> Void] = []
-            let after = shell.sideEffects.afterCommit
-            shell.sideEffects.afterCommit = { duration, step in
-                if duration == 60 { endings.append(step) } else { after(duration, step) }
+            var now = Date()
+            shell.sideEffects.wallNow = { now }
+            var endings: [@MainActor @Sendable () -> Void] = []
+            shell.sideEffects.atWallTime = { deadline, step in
+                XCTAssertEqual(deadline, now.addingTimeInterval(60))
+                endings.append(step)
             }
+            var restoreChecks = 0
+            shell.sideEffects.checkFinishedUndo = { _, _ in restoreChecks += 1 }
             let first = try finishedTask("Cedar", in: harness.worktree, harness: harness)
             shell.addWorkspace(title: "Desk", cwd: harness.repo)
             waitForQuietFinished([first], in: harness)
@@ -273,7 +327,18 @@ extension FinishedCloseFlowTests {
             endings.last?()
             XCTAssertNil(current.superview)
             current.buttons.first?.performClick(nil)
-            XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && ($0.id == first.id || $0.id == second.id) })
+            XCTAssertEqual(restoreChecks, 0)
+            let third = try finishedTask("Elm", in: harness.worktree, harness: harness)
+            shell.addWorkspace(title: "New notes", cwd: harness.repo)
+            waitForQuietFinished([third], in: harness)
+            confirmFinished(in: harness)
+            let afterSleep = try XCTUnwrap(shell.finishedCloseUndo?.banner)
+            now = now.addingTimeInterval(3_600)
+            afterSleep.buttons.first?.performClick(nil)
+            XCTAssertNil(afterSleep.superview)
+            XCTAssertEqual(restoreChecks, 0)
+            let closed = [first.id, second.id, third.id]
+            XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && closed.contains($0.id) })
             XCTAssertNil(shell.finishedCloseUndo)
         }
     }
@@ -293,6 +358,15 @@ extension FinishedCloseFlowTests {
             waitForQuietFinished([cedar, missing, switched], in: harness)
             confirmFinished(in: harness)
             let panel = try XCTUnwrap(shell.finishedCloseUndo?.banner)
+            let check = shell.sideEffects.checkFinishedUndo
+            var checked: [String?] = []
+            shell.sideEffects.checkFinishedUndo = { [weak shell] record, done in
+                if !checked.isEmpty {
+                    XCTAssertTrue(shell?.workspaces.contains { $0 !== cedar && $0.id == cedar.id } == true)
+                }
+                checked.append(record.saved.id)
+                check(record, done)
+            }
             let moved = fir + "-moved"
             try FileManager.default.moveItem(atPath: fir, toPath: moved)
             try UIFlowHarness.git(["switch", "-q", "-c", "feat/other"], at: elm)
@@ -300,6 +374,7 @@ extension FinishedCloseFlowTests {
             harness.waitUntil("Cedar reopened and Undo explained both skipped tasks") {
                 shell.workspaces.contains { $0 !== cedar && $0.id == cedar.id } && shell.toast?.message.contains("stayed closed") == true
             }
+            XCTAssertEqual(checked, [cedar.id, missing.id, switched.id])
             XCTAssertNil(shell.finishedCloseUndo)
             XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && ($0.id == missing.id || $0.id == switched.id) })
             XCTAssertTrue(shell.toast?.message.contains("“Fir” stayed closed because its folder is gone") == true)

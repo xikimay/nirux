@@ -84,6 +84,17 @@ struct ShellSideEffects {
         column.restartTerminal(running: command, canStop: canStop, starts: starts)
     }
 
+    var wallNow: @MainActor () -> Date = Date.init
+    var atWallTime: @MainActor (Date, @escaping @MainActor @Sendable () -> Void) -> Void = { date, action in
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), execute: action)
+    }
+    var checkFinishedUndo: @MainActor (NiruxShellView.ClosedFinishedTask, @escaping @MainActor @Sendable (String?, Bool) -> Void) -> Void = { task, done in
+        let checkout = task.checkout
+        NiruxShellView.waitForExit(task.processes) { running in
+            NiruxShellView.offMain({ checkout.refusal() }) { done($0, running.isEmpty) }
+        }
+    }
+
     /// Starts a restored agent column's shell with the agent's launch
     /// command (see `DeferredAgentLaunch`).
     var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String) -> Void = { column, command in

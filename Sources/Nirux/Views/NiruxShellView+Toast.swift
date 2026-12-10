@@ -2,9 +2,7 @@ import AppKit
 
 // MARK: - Toast
 
-/// The window's one toast (see ToastView) and its one banner (see
-/// ActionBanner): above the columns, centered on the viewport, over the
-/// column dots.
+/// Notices stack above the column dots. A batch Undo stays available beside other actions.
 extension NiruxShellView {
     /// Long enough to read it; an error a little longer.
     static func toastDuration(for message: String, tone: ToastView.Tone) -> TimeInterval {
