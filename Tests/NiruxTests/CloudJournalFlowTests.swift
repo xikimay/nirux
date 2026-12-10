@@ -1085,6 +1085,22 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testADeletedCloudTaskClearsThePartialPaste() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            _ = try relaunchWithPartialPaste(in: task, harness, cloud)
+            XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.detail, "waiting for Nirux Cloud")
+            cloud.taskDeleted = true
+            sync(harness, until: "the server confirmed the journal was lost") { task.cloudJournal?.line.isLost == true }
+            var lost = try XCTUnwrap(task.cloudJournal)
+            XCTAssertNil(lost.line.step)
+            XCTAssertNil(lost.pendingPaste)
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            lost.pendingPaste = 1
+            XCTAssertNil(lost.relaunched.pendingPaste, "an older save can hold a marker on a lost journal")
+        }
+    }
+
     func testAnEditorTakingTheTerminalDuringTheSaveHoldsThePaste() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
@@ -1373,6 +1389,7 @@ private final class JournalCloud {
     var version = 2
     /// Out: each request fails as a lost connection does.
     var isDown = false
+    var taskDeleted = false
     /// The task made, the answer to its start lost on the way.
     var losesStartAnswers = false
     /// Access turns the token down: every request gets a bare 403.
@@ -1424,6 +1441,7 @@ private final class JournalCloud {
             keys[key] = entries.count
             return try reply(json(entries[entries.count - 1]))
         case ("GET", ["tasks", "task_1", "journal"]):
+            if taskDeleted { return try reply(["error": "task not found"], status: 404) }
             let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
             return try reply(entries.filter { $0.seq > after }.map(json))
         default:

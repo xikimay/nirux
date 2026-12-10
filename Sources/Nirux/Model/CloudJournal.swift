@@ -25,10 +25,15 @@ struct CloudJournal: Codable, Equatable {
         return !snapshot.contains(questionOwner.claude)
     }
 
+    mutating func apply(_ event: NiruxCloud.Line.Event) {
+        line = line.after(event)
+        if line.isLost { pendingPaste = nil }
+    }
+
     /// Read back from a last run: it launches anew.
     var relaunched: CloudJournal {
         var journal = self
-        journal.line = line.after(.launched(keys: UUID()))
+        journal.apply(.launched(keys: UUID()))
         return journal
     }
 }

@@ -540,7 +540,7 @@ extension NiruxShellView {
             }
             center.performing.remove(id)
             guard let self, let event, var journal = cloudJournal(key) else { return }
-            journal.line = journal.line.after(event)
+            journal.apply(event)
             updateCloudJournal(journal)
             switch journal.line.step {
             case .write?, .resume?, .start?: performCloudStep(of: key, client: client, waitsSince: waitsSince, now: Date())
