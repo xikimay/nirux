@@ -21,10 +21,11 @@ struct AgentNoteSourceTests {
 
     @Test func receiptsLoseDeletedNotesAndKeepTheNewestWrites() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let folder = root.appendingPathComponent("memory")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         func note(_ name: String, at time: TimeInterval) throws -> AgentNoteSource.Revision {
-            let file = root.appendingPathComponent(name)
+            let file = folder.appendingPathComponent(name)
             let bytes = Data(name.utf8)
             try bytes.write(to: file)
             try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: time)], ofItemAtPath: file.path)
@@ -33,11 +34,17 @@ struct AgentNoteSourceTests {
             return revision
         }
         let gone = try note("gone.md", at: 400)
-        try FileManager.default.removeItem(at: root.appendingPathComponent("gone.md"))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("gone.md"))
         let newest = try note("newest.md", at: 300)
         let oldest = try note("oldest.md", at: 100)
         let middle = try note("middle.md", at: 200)
         #expect(AgentNoteSource.read(gone, in: root) == nil)
+        let offline = root.appendingPathComponent("offline")
+        try FileManager.default.moveItem(at: folder, to: offline)
+        AgentNoteSource.prune(in: root)
+        try FileManager.default.moveItem(at: offline, to: folder)
+        let restored = try #require(AgentNoteSource.Revision(file: folder.appendingPathComponent("newest.md"), bytes: Data("newest.md".utf8)))
+        #expect(AgentNoteSource.read(restored, in: root)?.sessionID == "one")
         AgentNoteSource.prune(in: root, limit: 2)
         #expect(AgentNoteSource.read(oldest, in: root) == nil)
         #expect(AgentNoteSource.read(middle, in: root) != nil)

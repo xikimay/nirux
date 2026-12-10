@@ -101,7 +101,8 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
         for entry in PosixDirectory.list(directory.path) where entry.name.count == SHA256.byteCount * 2 && entry.name.allSatisfy(\.isHexDigit) {
             let file = directory.appendingPathComponent(entry.name)
             let source = stored(at: file)
-            if let path = source?.filePath, access(path, F_OK) != 0, errno == ENOENT || errno == ENOTDIR {
+            if let path = source?.filePath, access(path, F_OK) != 0, errno == ENOENT || errno == ENOTDIR,
+               FileStatus((path as NSString).deletingLastPathComponent)?.isFolder == true {
                 unlink(file.path)
             } else {
                 kept.append((file, source?.revision.modifiedAt ?? -.infinity))

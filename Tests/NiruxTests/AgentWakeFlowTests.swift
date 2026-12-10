@@ -389,9 +389,11 @@ final class AgentWakeFlowTests: XCTestCase {
             preview.conversationButton.performClick(nil)
             harness.waitUntil("the ordinary task’s session") { shell.activeWorkspace === writer.task }
             XCTAssertEqual(shell.toast?.message, "Claude is suspended in this terminal")
-            XCTAssertTrue(harness.agentLaunches.isEmpty)
             shell.showProjectMemory(of: writer.task)
-            harness.waitUntil("the ordinary memory preview") { preview.sourceLabel.stringValue == "Source: Claude Code memory, shared.md" }
+            harness.waitUntil("the ordinary memory preview and any pending resume") {
+                preview.sourceLabel.stringValue == "Source: Claude Code memory, shared.md" && shell.sessionResume.inFlight.isEmpty
+            }
+            XCTAssertTrue(harness.agentLaunches.isEmpty)
             XCTAssertTrue(preview.conversationButton.isHidden)
         }
     }
