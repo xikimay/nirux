@@ -481,6 +481,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 }
             }
             shell.pasteCloudAnswer(link)
+            harness.waitUntil("the click while Claude was away finished") { !pty.isPasting }
             guard task.cloudJournal?.line.runner?.toGive.first?.seq == answer else {
                 return XCTFail("the click delivered to Vim or the shell while Claude was away")
             }
@@ -673,6 +674,7 @@ final class CloudJournalFlowTests: XCTestCase {
             shell.syncCloudJournals(snapshot: shell.readsProcesses())
             XCTAssertEqual(task.cloudJournal?.line, prior, "the second Claude cannot publish into the first one's journal")
             shell.pasteCloudAnswer(link)
+            harness.waitUntil("the refused click finished") { !pty.isPasting }
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
             pty.sendRaw("first marker")
             harness.waitUntil("the worker read past the refused click") { worker.input.hasSuffix("first marker") }
@@ -924,6 +926,11 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.waitUntil("the worker read past the refused paste") { worker.input.hasSuffix("!") }
             XCTAssertFalse(worker.input.contains("After the editor"))
             shell.sideEffects.sharesTerminalInput = { $0.sharesTerminalInput($1) }
+            let writer = shell.sideEffects.pasteCloudAnswer
+            shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .closed, written: 0), 0) }
+            shell.pasteCloudAnswer(link)
+            XCTAssertNil(task.cloudJournal?.pendingPaste, "the terminal accepted zero bytes")
+            shell.sideEffects.pasteCloudAnswer = writer
             shell.pasteCloudAnswer(link)
             harness.waitUntil("the zero-byte refusal can be retried") { worker.input.contains("After the editor") }
         }
@@ -958,7 +965,9 @@ final class CloudJournalFlowTests: XCTestCase {
             task.cloudJournal?.line = line
             cloud.losesWaitCloses = true
             let answer = cloud.answer("Yes, renew it", to: wait)
-            sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
+            sync(harness, until: "the answer was typed and recorded") {
+                worker.input.contains("Yes, renew it") && task.cloudJournal?.line.runner?.toGive.isEmpty == true
+            }
             try hook(.userPromptSubmit, of: try XCTUnwrap(task.columns.first), in: shell)
             harness.waitUntil("its close lost") { shell.cloudJournalCenter.performing.isEmpty }
             task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
