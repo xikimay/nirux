@@ -269,6 +269,6 @@ extension NiruxShellView {
         )
         prepareSessionResume(launch, in: column)
         column.handedClaudeSessionID = launch.agent == .claude ? launch.sessionID : nil
-        sideEffects.launchAgent(column, command, launch.agent, nil)
+        sideEffects.launchAgent(column, command, launch.agent, nil, sessionID: launch.sessionID)
     }
 }

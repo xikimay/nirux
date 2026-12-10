@@ -331,7 +331,7 @@ enum DailyPass {
                 case .instruction: return [reading.instructionFact()].compactMap { $0 }
                 case .question, .completed: return reading.childMessageFacts()
                 case .response: return [reading.crossedAnswerFact()].compactMap { $0 }
-                case .acknowledged: return []
+                case .acknowledged, .didNotStart: return []
                 }
             }
         }.sorted { $0.sentAt < $1.sentAt }

@@ -12,6 +12,7 @@ struct ShellLaunch {
 
     let id = UUID()
     let command: String
+    let sessionID: String?
     /// The setup script run before the agent; Start again leaves it out
     /// once it began.
     let setup: String?
@@ -24,22 +25,34 @@ struct ShellLaunch {
     var reachedCommand = false
     /// Since when (system uptime) an agent runs there, without a break.
     var agentSince: TimeInterval?
-    /// The shell went on to its own prompt, or its terminal ended, without
-    /// the agent. The row says so, with Start again, until an agent runs there.
-    var didNotStart = false
+    /// Why the shell went on without the agent. The row says so, with Start
+    /// again, until an agent runs there.
+    var notStarted: NotStarted?
+    var didNotStart: Bool { notStarted != nil }
     var alerted = false
+
+    enum NotStarted: String {
+        case terminalEnded = "its terminal ended"
+        case shellEnded = "its shell ended"
+        case backAtPrompt = "its shell went back to its own prompt"
+    }
+
+    /// What the Lead that started its task hears (`MissionEvent.Kind.didNotStart`).
+    var notStartedNotice: String? {
+        notStarted.map { "\(agent.rawValue) didn't start: \($0.rawValue)" }
+    }
 
     /// Still in the shell's startup files past the deadline: a question
     /// there, a passphrase, `tmux attach`.
-    var waitsOnStartup: Bool {
+    func waitsOnStartup(at now: TimeInterval) -> Bool {
         !reachedCommand && !didNotStart && agentSince == nil
-            && ProcessInfo.processInfo.systemUptime - startedAt >= startupDeadline
+            && now - startedAt >= startupDeadline
     }
 
     /// What its row says, if anything.
     var stuckState: SidebarStuckState? {
         if didNotStart { return .didNotStart(agent: agent) }
-        return waitsOnStartup ? .waitsOnStartup(agent: agent) : nil
+        return waitsOnStartup(at: ProcessInfo.processInfo.systemUptime) ? .waitsOnStartup(agent: agent) : nil
     }
 
     /// The setup script for a launch once more.
@@ -53,7 +66,7 @@ extension ColumnState {
     /// follows `agent`, the agent it starts, until its process runs. Nil:
     /// a command that starts none (an installer, a setup script).
     func launch(
-        _ command: String, agent: CodingAgent?, setup: String? = nil,
+        _ command: String, agent: CodingAgent?, sessionID: String? = nil, setup: String? = nil,
         waitingFor jobs: RestartJobs = .allDescendants, startupDeadline: TimeInterval = ShellLaunch.startupDeadline
     ) {
         endShellLaunch(nil)
@@ -62,7 +75,7 @@ extension ColumnState {
         let commandBegan = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
         runAsShellCommand("true > " + NiruxShellView.shellQuotedArgument(commandBegan.path) + "; " + commands, waitingFor: jobs)
         let launch = ShellLaunch(
-            command: command, setup: setup, agent: agent, shellGeneration: shellGeneration,
+            command: command, sessionID: sessionID, setup: setup, agent: agent, shellGeneration: shellGeneration,
             startupDeadline: startupDeadline, commandBegan: commandBegan
         )
         shellLaunch = launch
@@ -84,7 +97,7 @@ extension ColumnState {
     }
 
     private func checkShellLaunch(_ id: UUID) {
-        guard let launch = shellLaunch, launch.id == id else { return }
+        guard let launch = shellLaunch, launch.id == id, !launch.didNotStart else { return }
         guard launch.shellGeneration == shellGeneration, !isClosing, let pty else {
             return endShellLaunch("launch ended with its terminal")
         }
@@ -94,30 +107,47 @@ extension ColumnState {
             shellLaunch?.reachedCommand = true
         }
         if pty.hasExited {
-            markDidNotStart("its terminal ended")
-            return followShellLaunch(launch)
+            return markDidNotStart(.terminalEnded)
         }
         guard let shellPID = pty.shellPID else { return followShellLaunch(launch) }
         let snapshot = readsProcesses()
         guard snapshot.hasExecuted(shellPID) else { return followShellLaunch(launch) }
         let now = ProcessInfo.processInfo.systemUptime
         if pty.runningAgent(snapshot: snapshot) != nil {
-            let since = launch.agentSince ?? now
-            guard now - since < ShellLaunch.ranAfter else { return endShellLaunch("launch ran") }
-            shellLaunch?.agentSince = since
+            noteLaunchedAgentRunning(at: now)
+            guard shellLaunch != nil else { return }
         } else {
             shellLaunch?.agentSince = nil
             // `<command>; exec $SHELL -i -l`: past the command, the shell runs without -c.
             let arguments = snapshot.resolvedArguments(of: shellPID, maxArgs: 8)
-            if !arguments.isEmpty, !arguments.contains("-c") { markDidNotStart("its shell is at its own prompt") }
+            if !arguments.isEmpty, !arguments.contains("-c") { return markDidNotStart(.backAtPrompt) }
         }
         followShellLaunch(launch)
     }
 
-    func markDidNotStart(_ why: String) {
+    /// A failed launch uses the sidebar’s shared process snapshot to recognize a manual start.
+    func refreshFailedLaunch(snapshot: ProcessSnapshot, now: TimeInterval) {
+        guard let launch = shellLaunch, launch.didNotStart else { return }
+        guard launch.shellGeneration == shellGeneration, !isClosing else { return endShellLaunch("launch ended with its terminal") }
+        if pty?.runningAgent(snapshot: snapshot) != nil {
+            noteLaunchedAgentRunning(at: now)
+        } else {
+            shellLaunch?.agentSince = nil
+        }
+    }
+
+    private func noteLaunchedAgentRunning(at now: TimeInterval) {
+        let since = shellLaunch?.agentSince ?? now
+        guard now - since < ShellLaunch.ranAfter else { return endShellLaunch("launch ran") }
+        shellLaunch?.agentSince = since
+    }
+
+    func markDidNotStart(_ why: ShellLaunch.NotStarted) {
         guard shellLaunch?.didNotStart == false else { return }
-        shellLaunch?.didNotStart = true
-        Self.launchLog.notice("launch didn't start: \(why, privacy: .public)")
+        shellLaunch?.agentSince = nil
+        shellLaunch?.notStarted = why
+        onLaunchFailure?(self)
+        Self.launchLog.notice("launch didn't start: \(why.rawValue, privacy: .public)")
     }
 
     private func endShellLaunch(_ outcome: String?) {

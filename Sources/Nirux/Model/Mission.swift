@@ -39,8 +39,15 @@ struct Mission: Codable, Equatable {
     /// types to the child, its turn-end questions are the parent's. Nil:
     /// the user started it (⌘N), or an older build's record.
     var startedByParent: Bool?
+    /// What Nirux itself tells the parent of its child: a launch that didn't
+    /// start (`MissionEvent.Kind.didNotStart`). Kept out of `events`, which
+    /// a build before them decodes with `Kind` closed. Nil: none.
+    var notices: [MissionEvent]?
 
     var childAgent: CodingAgent? { CodingAgent(rawValue: childAgentKind) }
+
+    /// Its events, its notices with them.
+    var allEvents: [MissionEvent] { events + (notices ?? []) }
 
     /// A restarted worker has no blocking ask to receive these answers.
     mutating func deliverOutstandingAnswersToPrompt() {
@@ -115,6 +122,11 @@ struct MissionEvent: Codable, Equatable {
         /// completion, from the child for a response. It updates the target
         /// event and is not retained as a user-visible Mission event.
         case acknowledged
+        /// Nirux → parent: its child's agent didn't start
+        /// (`ShellLaunch.notStarted`), once per launch. Only in
+        /// `Mission.notices`: in `events`, an older build, whose `Kind` is
+        /// closed, couldn't read its ledger at all.
+        case didNotStart
     }
 
     let id: String
@@ -440,7 +452,7 @@ final class MissionStore {
                 case .instruction:
                     guard event.childConsumedAt == nil, event.expiredAt == nil else { continue }
                     mission.events[index].expiredAt = now
-                case .response, .acknowledged:
+                case .response, .acknowledged, .didNotStart:
                     continue
                 }
             }
@@ -561,6 +573,10 @@ final class MissionStore {
 
         case .acknowledged:
             return processAcknowledgement(incoming, missionIndex: index)
+
+        case .didNotStart:
+            // Nirux records it itself (`noteDidNotStart`), never from the queue.
+            return .rejected
         }
 
         var event = MissionEvent(
@@ -781,7 +797,7 @@ final class MissionStore {
     /// also counts replies the previous worker's blocking ask didn't receive.
     func pendingPromptDeliveries(now: TimeInterval = Date().timeIntervalSince1970, includingBlockingAnswers: Bool = false) -> [AcceptedEvent] {
         missions.flatMap { mission in
-            mission.events.compactMap { event -> AcceptedEvent? in
+            mission.allEvents.compactMap { event -> AcceptedEvent? in
                 guard Self.isPendingDelivery(event, in: mission, now: now, includingBlockingAnswers: includingBlockingAnswers) else { return nil }
                 return AcceptedEvent(mission: mission, event: event)
             }
@@ -790,7 +806,7 @@ final class MissionStore {
 
     func pendingPromptDelivery(_ pending: AcceptedEvent, now: TimeInterval = Date().timeIntervalSince1970) -> AcceptedEvent? {
         guard let mission = missions.first(where: { $0.id == pending.mission.id }),
-              let event = mission.events.first(where: { $0.id == pending.event.id }),
+              let event = mission.allEvents.first(where: { $0.id == pending.event.id }),
               Self.isPendingDelivery(event, in: mission, now: now)
         else { return nil }
         return AcceptedEvent(mission: mission, event: event)
@@ -824,6 +840,8 @@ final class MissionStore {
         case .question, .completed:
             return event.parentTypedAt == nil && now - event.timestamp < MissionEventCLI.parentMessageLifetime
                 && awaitsParentReceipt(event, in: mission)
+        case .didNotStart:
+            return event.parentTypedAt == nil && now - event.timestamp < MissionEventCLI.parentMessageLifetime
         case .acknowledged:
             return false
         }
@@ -864,6 +882,7 @@ final class MissionStore {
     ) -> Bool {
         let eventID = delivery.event.id
         if delivery.event.kind == .instruction { return markInstructionTyped(eventID: eventID, at: timestamp) }
+        if delivery.event.kind == .didNotStart { return markNoticeTyped(eventID: eventID, missionID: delivery.mission.id, at: timestamp) }
         guard let missionIndex = missions.firstIndex(where: { $0.id == delivery.mission.id }),
               let eventIndex = missions[missionIndex].events.firstIndex(where: { $0.id == eventID })
         else { return false }
@@ -878,10 +897,45 @@ final class MissionStore {
             if delivery.event.kind == .completed, updated[missionIndex].events[eventIndex].parentConsumedAt == nil {
                 updated[missionIndex].events[eventIndex].parentConsumedAt = timestamp
             }
-        case .instruction, .acknowledged:
+        case .instruction, .acknowledged, .didNotStart:
             return false
         }
         return commit(updated)
+    }
+
+    private func markNoticeTyped(eventID: String, missionID: String, at timestamp: TimeInterval) -> Bool {
+        guard let missionIndex = missions.firstIndex(where: { $0.id == missionID }),
+              let noticeIndex = missions[missionIndex].notices?.firstIndex(where: { $0.id == eventID && $0.parentTypedAt == nil })
+        else { return false }
+        var updated = missions
+        updated[missionIndex].notices?[noticeIndex].parentTypedAt = timestamp
+        return commit(updated)
+    }
+
+    /// Tells the Lead that started the task of `childAgentUUID` in
+    /// `childWorkspaceID` that its launch `launchID` didn't start
+    /// (`message`), once: the notice's id is the launch's. Nil when there
+    /// is no such Mission, it holds the notice already, or the ledger isn't
+    /// written (the next pass tries again).
+    @discardableResult
+    func noteDidNotStart(
+        launchID: UUID, childWorkspaceID: String, childAgentUUID: String, message: String, at now: TimeInterval
+    ) -> AcceptedEvent? {
+        let id = launchID.uuidString
+        guard ensureLoaded(),
+              let index = missions.lastIndex(where: {
+                  $0.childWorkspaceID == childWorkspaceID && $0.childAgentUUID == childAgentUUID
+                      && $0.reportsToLead == true && $0.startedByParent == true
+              }),
+              missions[index].notices?.contains(where: { $0.id == id }) != true
+        else { return nil }
+        let notice = MissionEvent(
+            id: id, missionID: missions[index].id, childWorkspaceID: childWorkspaceID, childAgentUUID: childAgentUUID,
+            kind: .didNotStart, message: message, timestamp: now
+        )
+        var updated = missions
+        updated[index].notices = (missions[index].notices ?? []) + [notice]
+        return commit(updated) ? AcceptedEvent(mission: missions[index], event: notice) : nil
     }
 
     /// The oldest question this child asked that nobody answered yet, in an

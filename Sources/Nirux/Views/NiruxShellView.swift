@@ -746,6 +746,9 @@ final class NiruxShellView: NSView {
             if let workspace { self?.startWaitingTask(workspace) }
         }
         wireMetadataAndGitRefresh(workspace)
+        workspace.onLaunchFailure = { [weak self, weak workspace] column in
+            if let workspace { self?.recordLaunchFailure(of: column, in: workspace, now: Date().timeIntervalSince1970) }
+        }
         workspace.onUserPrompt = { [weak self, weak workspace] column, typedAt in
             guard let self, let workspace else { return }
             self.retireMissionQuestions(of: column, in: workspace, promptedAt: typedAt)

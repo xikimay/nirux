@@ -121,10 +121,8 @@ extension NiruxShellView {
             showToast(SessionHistory.message(.transcriptGone, agent: agent), tone: .error)
             return false
         }
-        let others = agentSessionHolders(snapshot: ProcessSnapshot()).filter { $0.columnID != column.id }
-        let recorded = record.flatMap(recordedColumn)
         guard !sessionResume.inFlight.contains(AgentSessionRecord.key(agent: agent.rawValue, sessionID: id)),
-              HeldAgentSession.find(id, in: others) == nil, recorded == nil || recorded?.columnID == column.id else {
+              otherHolder(of: id, agent: agent, outside: column, snapshot: ProcessSnapshot()) == nil else {
             showToast("Another column is holding or resuming this conversation.")
             return false
         }

@@ -130,7 +130,7 @@ extension TaskThread {
                 return [Event(time: event.timestamp, kind: .tell, by: by, text: event.message, detail: expired, ref: event.id)]
             case .completed:
                 return [Event(time: event.timestamp, kind: .result, by: .agent, text: event.message, ref: event.id, missionID: mission.id)]
-            case .acknowledged:
+            case .acknowledged, .didNotStart:
                 return []
             }
         }

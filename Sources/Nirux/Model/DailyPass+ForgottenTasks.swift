@@ -141,7 +141,7 @@ extension DailyPass {
             case .question: (event.timestamp, false)
             // When it was typed; one still on its way comes after anything.
             case .instruction: event.childConsumedAt.map { ($0, false) } ?? (event.expiredAt == nil ? (.infinity, false) : nil)
-            case .response, .acknowledged: nil
+            case .response, .acknowledged, .didNotStart: nil
             }
         }
         guard let last = times.max(by: { $0.0 < $1.0 }), last.1 else { return nil }

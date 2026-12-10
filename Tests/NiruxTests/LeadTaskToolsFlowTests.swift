@@ -1532,7 +1532,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             defer { standIn.remove() }
             final class Launches { var commands: [String] = [] }
             let launches = Launches()
-            shell.sideEffects.startRestoredAgent = { [weak column = paused.column] started, command in
+            shell.sideEffects.startRestoredAgent = { [weak column = paused.column] started, command, _ in
                 launches.commands.append(command)
                 if started === column { started.startShell(command: standIn.command()) }
             }
