@@ -1344,10 +1344,6 @@ final class CloudJournalFlowTests: XCTestCase {
     /// A task whose worker is a stand-in Claude, on a state where
     /// Settings › Nirux Cloud has `server`.
     private func withClaudeTask(beforeWorker: String = "", workerCommand: (AgentStandIn) -> String = { $0.command() }, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
-        let notifier = NiruxNotifier.shared
-        let deliver = notifier.deliver
-        notifier.deliver = { _ in }
-        defer { notifier.deliver = deliver }
         try UIFlowHarness.run { harness in
             addTeardownBlock { @MainActor in
                 AgentHookCenter.shared.resolver = nil
