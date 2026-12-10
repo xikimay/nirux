@@ -20,6 +20,11 @@ struct CloudJournal: Codable, Equatable {
     /// When its task left the server's page.
     var retiredAt: Date?
 
+    func ownerExited(in snapshot: ProcessSnapshot) -> Bool {
+        guard let questionOwner, !snapshot.isEmpty else { return false }
+        return !snapshot.contains(questionOwner.claude)
+    }
+
     /// Read back from a last run: it launches anew.
     var relaunched: CloudJournal {
         var journal = self

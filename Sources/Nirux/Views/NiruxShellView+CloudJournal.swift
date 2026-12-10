@@ -88,8 +88,11 @@ extension NiruxShellView {
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
         for workspace in workspaces {
-            guard let journal = workspace.cloudJournal, let isShown = showsInCloud(workspace), !isShown || journal.server != server
-            else { continue }
+            guard let journal = workspace.cloudJournal else { continue }
+            if journal.pendingPaste != nil, journal.ownerExited(in: snapshot) {
+                workspace.cloudJournal?.pendingPaste = nil
+            }
+            guard let isShown = showsInCloud(workspace), !isShown || journal.server != server else { continue }
             retireCloudJournal(of: workspace)
         }
         settleRetiringCloudJournals(now: now)
@@ -144,7 +147,7 @@ extension NiruxShellView {
     }
 
     func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
-        guard let journal = task.cloudJournal else { return nil }
+        guard let journal = task.cloudJournal, !journal.ownerExited(in: snapshot) else { return nil }
         if journal.pendingPaste != nil, journal.line.runner == nil {
             return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
                                     headline: "Answer from Nirux Cloud may be partly pasted", detail: "waiting for Nirux Cloud", tone: .needsYou)
@@ -155,7 +158,6 @@ extension NiruxShellView {
                              headline: "Answer from Nirux Cloud waits", detail: reason, tone: .needsYou)
         }
         guard !snapshot.isEmpty else { return waiting("Waiting to identify the terminal reader") }
-        guard snapshot.contains(owner.claude) else { return nil }
         guard let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
             return waiting("Waiting to confirm Claude’s turn")
         }

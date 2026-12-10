@@ -1045,6 +1045,46 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    private func relaunchWithPartialPaste(in task: WorkspaceState, _ harness: UIFlowHarness, _ cloud: JournalCloud) throws -> String {
+        let wait = try question(in: task, harness, cloud)
+        harness.shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .cancelled, written: 1), 0) }
+        let seq = cloud.answer("Check the amount", to: wait)
+        sync(harness, until: "the paste stopped partway") { task.cloudJournal?.pendingPaste == seq }
+        let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
+        XCTAssertEqual(saved.pendingPaste, seq)
+        task.cloudJournal = saved.relaunched
+        return wait
+    }
+
+    func testClaudeExitingAfterAnOfflineRelaunchClearsThePartialPaste() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let wait = try relaunchWithPartialPaste(in: task, harness, cloud)
+            let owner = try XCTUnwrap(task.cloudJournal?.questionOwner)
+            cloud.isDown = true
+            shell.cloudJournalCenter.recheck(Self.server)
+            sync(harness, until: "the offline protocol check has failed") {
+                shell.cloudJournalCenter.retryAt[Self.server.absoluteString] != nil
+            }
+            XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.detail, "waiting for Nirux Cloud")
+            XCTAssertEqual(kill(owner.claude.pid, SIGTERM), 0)
+            harness.waitUntil("the original Claude exited") { !ProcessSnapshot().contains(owner.claude) }
+            shell.syncCloudJournals(snapshot: ProcessSnapshot(entries: []))
+            XCTAssertNotNil(task.cloudJournal?.pendingPaste, "an unreadable process table cannot confirm an exit")
+            let snapshot = harness.shownReading()
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: snapshot), "the row reflects the exit before the heartbeat syncs the journal")
+            shell.syncCloudJournals(snapshot: snapshot)
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: snapshot))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            cloud.isDown = false
+            shell.cloudJournalCenter.recheck(Self.server)
+            sync(harness, until: "the original question closed unanswered after reconnection") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] == nil }
+            }
+        }
+    }
+
     func testAnEditorTakingTheTerminalDuringTheSaveHoldsThePaste() throws {
         try withClaudeTask { harness, task, cloud, worker in
             let shell = harness.shell
