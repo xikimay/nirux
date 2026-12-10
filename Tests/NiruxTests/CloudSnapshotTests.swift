@@ -251,6 +251,15 @@ final class CloudSnapshotTests: XCTestCase {
         XCTAssertEqual(CloudSnapshot.branch(title: "Fix the login page!", taskID: "1A2B3C4D-5E6F"), "nirux/online/fix-the-login-page-1a2b3c4d")
     }
 
+    func testTheServersPageNamesOriginAndTheBranchCheckedOut() throws {
+        XCTAssertEqual(CloudSnapshot.workspace(in: work), .folder, "a local origin the server can't clone")
+        try git(["remote", "set-url", "origin", "git@github.com:acme/web.git"], at: work)
+        try git(["checkout", "--quiet", "-b", "fix/login"], at: work)
+        XCTAssertEqual(CloudSnapshot.workspace(in: work), .repository(url: "https://github.com/acme/web.git", branch: "fix/login"))
+        try git(["checkout", "--quiet", "--detach"], at: work)
+        XCTAssertEqual(CloudSnapshot.workspace(in: work), .folder, "no branch to name")
+    }
+
     // MARK: - Through the server
 
     /// No origin, no GitHub: the task's folder goes with a `.git` made for

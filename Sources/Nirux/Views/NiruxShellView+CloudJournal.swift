@@ -103,6 +103,7 @@ extension NiruxShellView {
         } ?? false)
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
+        let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if workspace.cloudJournal == nil {
@@ -134,11 +135,12 @@ extension NiruxShellView {
             case .returned, .away:
                 if line.runner?.waits.isEmpty == false { waitsSince = owner?.turnEndedAt }
             }
+            if takesSpaces, let space = cloudSpace(of: workspace) { line = line.after(.agent(.space(space))) }
             if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
                Self.cloudPaste(for: answer) == nil {
                 line = line.after(.agent(.skips(seq: answer.seq)))
             }
-            workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line, questionOwner: owner, pendingPaste: pending)
+            workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line, questionOwner: owner, pendingPaste: pending, cwd: workspace.cwd)
             if case .foreground(_, let pty, let foreground) = agent {
                 giveCloudAnswer(in: workspace, pty: pty, foreground: foreground, heartbeat: snapshot)
             }
@@ -255,6 +257,13 @@ extension NiruxShellView {
         else if let index = cloudJournalCenter.retiring.firstIndex(where: { $0.line.key == key }) { cloudJournalCenter.retiring[index] = journal }
     }
 
+    /// `task`'s space as the server's page groups it, in the sidebar's order.
+    private func cloudSpace(of task: WorkspaceState) -> NiruxCloud.Space? {
+        profiles.firstIndex { $0.id == task.profileID }.map {
+            NiruxCloud.Space(id: profiles[$0].id, name: NiruxCloud.fitted(profiles[$0].name), order: $0)
+        }
+    }
+
     /// The stop of the turn end at `endedAt`.
     static func cloudTurnStop(_ endedAt: TimeInterval) -> String {
         "turn-\(Int((endedAt * 1000).rounded()))"
@@ -353,13 +362,14 @@ extension NiruxShellView {
 
     /// Whether `server` keeps tasks a Mac runs, once it said: asked once
     /// per launch, again a minute after it couldn't answer, and every ten
-    /// minutes while it can't.
+    /// minutes while it speaks less than `cloudProtocol`.
     private func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
         let id = server.absoluteString
         let isDue = center.protocolRequests[server] == nil && center.retryAt[id].map { $0 <= now } ?? true
-        if let version = center.protocols[server], version >= 2 || !isDue { return version >= 2 }
-        guard isDue else { return false }
+        let speaks = center.protocols[server].map { $0 >= 2 } ?? false
+        if let version = center.protocols[server], version >= Self.cloudProtocol || !isDue { return speaks }
+        guard isDue else { return speaks }
         let request = UUID()
         center.protocolRequests[server] = request
         Task {
@@ -370,15 +380,18 @@ extension NiruxShellView {
             switch reply {
             case .success(let version):
                 center.protocols[server] = version
-                guard version < 2 else { return }
-                Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown")
+                guard version < Self.cloudProtocol else { return }
+                if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
                 center.retryAt[id] = Date().addingTimeInterval(600)
             case .failure(let error):
                 if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
         }
-        return false
+        return speaks
     }
+
+    /// The newest protocol this Nirux writes: 3 takes spaces.
+    static let cloudProtocol = 3
 
     private enum CloudAgent {
         case foreground(ColumnState, PtySession, ForegroundProcess)
@@ -556,7 +569,9 @@ extension NiruxShellView {
             return nil
         case .start:
             guard let title = cloudJournal(key)?.title else { return nil }
-            return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(title), agent: .claude, workspace: .folder, key: key))
+            let cwd = cloudJournal(key)?.cwd
+            let workspace = try await Self.detached { cwd.map(CloudSnapshot.workspace(in:)) ?? .folder }
+            return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(title), agent: .claude, workspace: workspace, key: key))
         case .write(let kept):
             _ = try await client.append(kept.data, to: taskID, key: kept.key)
             return .wrote(kept.key)
