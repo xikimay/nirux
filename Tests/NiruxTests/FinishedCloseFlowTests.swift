@@ -775,6 +775,15 @@ final class FinishedCloseFlowTests: XCTestCase {
                 XCTAssertEqual(task.cwd, recorded)
                 XCTAssertTrue(task.mustVerifyMissionFolder)
                 waitForQuietFinished([task], in: harness)
+                let trace = harness.root + "/git-trace"
+                let previousTrace = ProcessInfo.processInfo.environment["GIT_TRACE"]
+                setenv("GIT_TRACE", trace, 1)
+                defer {
+                    if let previousTrace { setenv("GIT_TRACE", previousTrace, 1) } else { unsetenv("GIT_TRACE") }
+                }
+                _ = GitWorktree.list(repoRoot: harness.repo)
+                XCTAssertTrue(try String(contentsOfFile: trace, encoding: .utf8).contains("git worktree list"))
+                try Data().write(to: URL(fileURLWithPath: trace))
                 var visited = false
                 harness.whileAlertIsUp = { alert in
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(child)") } as? NSButton
@@ -787,6 +796,7 @@ final class FinishedCloseFlowTests: XCTestCase {
                 harness.waitUntil("the preview closed") { !shell.inspectingFinishedTasks }
                 harness.whileAlertIsUp = nil
                 XCTAssertTrue(visited)
+                XCTAssertFalse(try String(contentsOfFile: trace, encoding: .utf8).contains("git worktree list"))
                 XCTAssertFalse(FileManager.default.fileExists(atPath: lookedUp))
                 XCTAssertFalse(task.isClosing)
                 XCTAssertEqual(task.cwd, recorded)
@@ -884,6 +894,40 @@ final class FinishedCloseFlowTests: XCTestCase {
                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
             XCTAssertNil(app.routeMainWindowKey(event))
             harness.waitUntil("the keyboard opened the preview") { harness.alerts.last == "Close finished tasks?" }
+        }
+    }
+
+    func testRightClickedTerminalKeepsTheNewTerminalShortcutAndTheCanaryReportsFocus() throws {
+        try UIFlowHarness.run { harness in
+            try harness.withApp {
+                let app = try XCTUnwrap(NSApp.delegate as? NiruxApp)
+                let workspace = try XCTUnwrap(harness.shell.activeWorkspace)
+                harness.shell.addColumn()
+                let second = try XCTUnwrap(workspace.columns.last?.terminalView)
+                harness.shell.focusColumnByIndex(0)
+                let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: second.convert(.zero, to: nil),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: harness.window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                second.rightMouseDown(with: click)
+                XCTAssertTrue(harness.window.firstResponder === second)
+                XCTAssertEqual(workspace.focusedIndex, 0)
+                let before = workspace.columns.count
+                let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: harness.window.windowNumber,
+                    context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17))
+                XCTAssertNil(app.routeMainWindowKey(shortcut))
+                XCTAssertEqual(workspace.columns.count, before + 1)
+
+                harness.window.makeFirstResponder(nil)
+                let request = LeadChannel.Request(id: UUID().uuidString, tool: "text", arguments: #"{"text":"hello"}"#,
+                    workspaceID: workspace.id, agentUUID: UUID().uuidString, createdAt: Date().timeIntervalSince1970)
+                var refused: Bool?
+                app.performCanaryRequest(request) { text, isError in
+                    XCTAssertEqual(text, "Not sent: nothing in the main window has the keyboard.")
+                    refused = isError
+                }
+                XCTAssertEqual(refused, true)
+            }
         }
     }
 

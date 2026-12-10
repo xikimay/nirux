@@ -18,6 +18,11 @@ extension NiruxApp {
         }
     }
 
+    static func terminalWithKeyboard(in workspace: WorkspaceState, window: NSWindow?) -> ColumnState? {
+        guard let responder = window?.firstResponder else { return nil }
+        return workspace.columns.first { !$0.isClosing && $0.terminalView === responder }
+    }
+
     /// The index of the column of `workspace` the click `event` landed on.
     private static func column(under event: NSEvent, in workspace: WorkspaceState?) -> Int? {
         guard let workspace, let contentView = event.window?.contentView,
@@ -253,9 +258,9 @@ extension NiruxApp {
             return nil
         }
 
-        guard let workspace = shell.activeWorkspaceForKeyIntercept,
-              let col = workspace.columns[safe: workspace.focusedIndex]
-        else { return event }
+        guard let workspace = shell.activeWorkspaceForKeyIntercept else { return event }
+        let terminal = Self.terminalWithKeyboard(in: workspace, window: event.window)
+        guard let col = terminal ?? workspace.columns[safe: workspace.focusedIndex] else { return event }
 
         // Keys follow a find field while it has the focus,
         // even when the focused column changed without moving the
@@ -279,7 +284,7 @@ extension NiruxApp {
             guard event.modifierFlags.contains(.command) else { return nil }
             return Self.performMenuKeyEquivalent(event) ? nil : event
         }
-        guard let terminal = col.terminalView, event.window?.firstResponder === terminal else { return event }
+        guard col === terminal else { return event }
         Self.dismissAgentExitIfTyping(event, in: col)
 
         // Cmd+key: some go to PTY (Cmd+Backspace), rest to menu system
