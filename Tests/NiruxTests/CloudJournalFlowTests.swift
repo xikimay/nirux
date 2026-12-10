@@ -291,11 +291,19 @@ final class CloudJournalFlowTests: XCTestCase {
             shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
             let pane = try XCTUnwrap(shell.spaceSettings).defaults
             harness.waitUntil("the old server's read started") { started.withLock { $0 } }
+            let oldRead = try XCTUnwrap(pane.cloudProblemRead)
             let app = NiruxApp()
             app.shell = shell
             XCTAssertTrue(app.writeCloudServer(next))
-            gate.signal()
             harness.waitUntil("the new server's warning") { pane.cloudProblemRead == nil }
+            var oldFinished = false
+            Task {
+                await oldRead.value
+                oldFinished = true
+            }
+            gate.signal()
+            harness.waitUntil("the old server's warning task finished") { oldFinished }
+            XCTAssertFalse(pane.cloudProblemLabel.isHidden)
             XCTAssertTrue(pane.cloudProblemLabel.stringValue.contains("holds no token"))
         }
     }
@@ -938,8 +946,13 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertFalse(worker.input.contains("After the editor"))
             shell.sideEffects.sharesTerminalInput = { $0.sharesTerminalInput($1) }
             let writer = shell.sideEffects.pasteCloudAnswer
-            shell.sideEffects.pasteCloudAnswer = { _, _, _, done in done(.init(outcome: .closed, written: 0), 0) }
+            var refused = false
+            shell.sideEffects.pasteCloudAnswer = { _, _, _, done in
+                done(.init(outcome: .closed, written: 0), 0)
+                refused = true
+            }
             shell.pasteCloudAnswer(link)
+            XCTAssertTrue(refused, "the writer reported a zero-byte refusal")
             XCTAssertNil(task.cloudJournal?.pendingPaste, "the terminal accepted zero bytes")
             shell.sideEffects.pasteCloudAnswer = writer
             shell.pasteCloudAnswer(link)
