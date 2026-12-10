@@ -21,6 +21,8 @@ struct PRInfo: Hashable, Sendable {
     /// GitHub merges it once its checks pass.
     var autoMerges = false
     var createdAt: String?
+    /// When GitHub merged it, in seconds since 1970.
+    var mergedAt: TimeInterval?
 
     var failedCheckUrl: String? {
         checks.lazy.filter { $0.result == .failure }.compactMap(\.url).first

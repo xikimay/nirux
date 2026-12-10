@@ -1068,19 +1068,9 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
-    func sendShellLaunchCommand(_ command: String) {
-        let hadDraft = hasPromptDraft
-        sendRaw("\(command)\n")
-        state.machine.noteShellLaunchLine(afterDraft: hadDraft)
-    }
-
-    /// A launch line Nirux sent to an empty shell before the worker started
-    /// belongs to the shell. Any later draft belongs to the terminal.
-    func taskResumeDraft(foreground: ProcessInstance?) -> TimeInterval? {
+    var taskResumeDraft: TimeInterval? {
         guard !hasExited, hasPromptDraft else { return nil }
-        let draft = state.machine.lastDraftInputAt
-        if draft == state.machine.shellLaunchLineAt, let foreground, draft < foreground.startedAt { return nil }
-        return draft
+        return state.machine.lastDraftInputAt
     }
 
     /// Send raw bytes directly to the PTY, bypassing ghostty.
@@ -1181,6 +1171,18 @@ final class PtySession: @unchecked Sendable {
         let pid = forkpty(&fd, nil, nil, &ws)
 
         if pid == 0 {
+            // The new terminal inherits both Nirux's signal dispositions and the forking thread's mask.
+            signal(SIGINT, SIG_DFL)
+            signal(SIGQUIT, SIG_DFL)
+            signal(SIGTSTP, SIG_DFL)
+            signal(SIGTTIN, SIG_DFL)
+            signal(SIGTTOU, SIG_DFL)
+            signal(SIGCHLD, SIG_DFL)
+            signal(SIGPIPE, SIG_DFL)
+            var mask = sigset_t()
+            sigemptyset(&mask)
+            sigprocmask(SIG_SETMASK, &mask, nil)
+
             // Child: exec shell via execv (not execl which is unavailable in Swift 6)
             setenv("PATH", effectivePath, 1)
             setenv("TERM", "xterm-256color", 1)

@@ -56,7 +56,7 @@ final class TaskResumeFlowTests: XCTestCase {
     }
 
     private func startWorker(
-        _ worker: AgentStandIn, named agent: String, harness: UIFlowHarness, lead: UIFlowHarness.Lead
+        _ worker: AgentStandIn, named agent: CodingAgent, harness: UIFlowHarness, lead: UIFlowHarness.Lead
     ) throws -> (WorkspaceState, PtySession, ProcessInstance) {
         let title = "Review invoices"
         let started = try harness.callLeadTool(
@@ -64,10 +64,10 @@ final class TaskResumeFlowTests: XCTestCase {
         )
         XCTAssertFalse(started.isError, started.text)
         let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
-        let pty = try XCTUnwrap(task.columns.first?.pty)
-        harness.waitUntil("task shell") { pty.shellPID != nil }
-        pty.sendShellLaunchCommand("(\(worker.command(named: agent)))")
-        harness.waitUntil("original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent }
+        let column = try XCTUnwrap(task.columns.first)
+        let pty = try XCTUnwrap(column.pty)
+        worker.launch(in: column, as: agent)
+        harness.waitUntil("original worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
         let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
         return (task, pty, process)
     }
@@ -80,7 +80,7 @@ final class TaskResumeFlowTests: XCTestCase {
             let lead = try harness.makeLead(environment: grok.environment)
             let old = AgentStandIn()
             defer { old.remove() }
-            let (task, pty, process) = try startWorker(old, named: "claude", harness: harness, lead: lead)
+            let (task, pty, process) = try startWorker(old, named: .claude, harness: harness, lead: lead)
             let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == task.missionID })
             let sessionID = UUID().uuidString
             shell.sessionLedger.record(AgentSessionObservation(
@@ -129,7 +129,7 @@ final class TaskResumeFlowTests: XCTestCase {
                 old.remove()
                 replacement.remove()
             }
-            let (task, pty, process) = try startWorker(old, named: "claude", harness: harness, lead: lead)
+            let (task, pty, process) = try startWorker(old, named: .claude, harness: harness, lead: lead)
             let sessionID = UUID().uuidString
             let workerID = try XCTUnwrap(task.columns.first?.agentUUID)
             harness.shell.sessionLedger.record(AgentSessionObservation(
@@ -194,7 +194,7 @@ final class TaskResumeFlowTests: XCTestCase {
                 old.remove()
                 replacement.remove()
             }
-            let (task, pty, process) = try startWorker(old, named: "codex", harness: harness, lead: lead)
+            let (task, pty, process) = try startWorker(old, named: .codex, harness: harness, lead: lead)
             pty.sendRaw("Keep this")
             let refused = try harness.callLeadTool(LeadTools.resumeTask, ["task": task.title, "agent": "claude"], lead: lead)
             XCTAssertTrue(refused.isError, refused.text)
@@ -241,8 +241,7 @@ final class TaskResumeFlowTests: XCTestCase {
             task.nextStep = "Preserve the invoice format"
             let old = AgentStandIn()
             defer { old.remove() }
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(old.command()))")
+            old.launch(in: column)
             harness.waitUntil("old Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let original = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
             let pullRequest = try SidebarPanelFlowTests.redPullRequest()

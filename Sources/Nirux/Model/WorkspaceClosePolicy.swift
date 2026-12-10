@@ -6,6 +6,8 @@ import Foundation
 /// or idle at its prompt — is never killed without confirmation; a bare
 /// shell closes without ceremony.
 enum WorkspaceClosePolicy {
+    static let worktreeStays = "The git worktree stays on disk."
+
     /// An agent that closing would kill.
     struct LiveAgent: Equatable {
         var agent: CodingAgent
@@ -62,7 +64,7 @@ enum WorkspaceClosePolicy {
         }
         guard !details.isEmpty else { return .close }
         if context.isWorktreeBacked {
-            details.append("The git worktree stays on disk.")
+            details.append(worktreeStays)
         }
         return .confirm(details: details)
     }

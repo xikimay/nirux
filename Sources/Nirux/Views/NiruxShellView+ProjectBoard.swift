@@ -303,6 +303,7 @@ extension NiruxShellView {
                 folder: board.comparableFolder(workspace.cwd),
                 // Checked off the main thread when the worktrees are listed.
                 folderIsGone: !workspace.isWaitingTask && board.local?.missingFolders.contains(workspace.cwd) == true,
+                isResident: workspace.isResident,
                 isInactive: workspace.isInactive,
                 agent: .mostUrgent(workspace.openColumns.map { column in
                     projectBoardAgent(

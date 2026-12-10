@@ -74,6 +74,8 @@ extension ProjectBoard {
         /// The folder no longer exists (its worktree was removed): the
         /// workspace gets a row of its own, not the enclosing worktree's.
         var folderIsGone = false
+        /// Kept by the user as an agent: nothing cleans up its folder.
+        var isResident = false
         let isInactive: Bool
         /// Its most urgent agent column.
         let agent: Agent
@@ -83,11 +85,12 @@ extension ProjectBoard {
         let id: String
         let title: String
         let isInactive: Bool
+        var isResident = false
     }
 }
 
 extension ProjectBoard.Workspace {
-    var reference: ProjectBoard.WorkspaceRef { ProjectBoard.WorkspaceRef(id: id, title: title, isInactive: isInactive) }
+    var reference: ProjectBoard.WorkspaceRef { ProjectBoard.WorkspaceRef(id: id, title: title, isInactive: isInactive, isResident: isResident) }
 }
 
 // MARK: - Rows
@@ -141,9 +144,11 @@ extension ProjectBoard {
         }
 
         /// A linked worktree of the project, which the clean-up may delete,
-        /// or a folder already gone, whose workspaces it closes.
+        /// or a folder already gone, whose workspaces it closes. Never one
+        /// an agent the user keeps is open in.
         var canCleanUp: Bool {
-            folderIsGone || (worktreePath != nil && group != .main && group != .otherRepository)
+            !workspaces.contains(where: \.isResident)
+                && (folderIsGone || (worktreePath != nil && group != .main && group != .otherRepository))
         }
     }
 

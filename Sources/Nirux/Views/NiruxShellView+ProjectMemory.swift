@@ -15,6 +15,8 @@ extension NiruxShellView {
         let agent: String?
         /// Its CLI is Claude Code (`ProjectMemoryPanel.Model.agentNotes`).
         let agentNotes: Bool
+        /// The kept agent works in a worktree (`ProjectMemoryPanel.Model.agentInRepository`).
+        let agentInRepository: Bool
     }
 
     /// Which item to select once a write is read back.
@@ -88,7 +90,8 @@ extension NiruxShellView {
             environment: ProcessInfo.processInfo.environment,
             managed: sideEffects.claudeManagedSettings(),
             agent: workspace.flatMap { $0.isResident ? $0.title : nil },
-            agentNotes: workspace.map { $0.isResident && runsClaude($0) } ?? false
+            agentNotes: workspace.map { $0.isResident && runsClaude($0) } ?? false,
+            agentInRepository: workspace.map { $0.isResident && !$0.isFolderTask } ?? false
         )
         // A read that hangs (a stalled network volume) never blocks the
         // next request; only the latest one shows.
@@ -404,7 +407,8 @@ extension NiruxShellView {
             location: location,
             knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks),
             agent: context.agent,
-            agentNotes: context.agentNotes
+            agentNotes: context.agentNotes,
+            agentInRepository: context.agentInRepository
         )
     }
 }

@@ -274,11 +274,14 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
         }
     }
 
-    /// Offered on the task on screen when it has no repository, with the
-    /// team off too: Promote to Agent… asks first, Demote to Task doesn't.
+    /// Offered on the task on screen, with the team off too, dimmed with why
+    /// where it can't be kept: Promote to Agent… asks first, Demote to Task
+    /// doesn't.
     func testPromoteToAgentCommands() throws {
         try UIFlowHarness.run { harness in
-            XCTAssertFalse(harness.paletteCommandTitles().contains(NiruxShellView.promoteToAgentTitle), "a workspace in a repository")
+            let checkout = try XCTUnwrap(harness.paletteCommands().first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertTrue(checkout.isDimmed, "a main checkout is no task")
+            XCTAssertEqual(checkout.subtitle, NiruxShellView.notTaskResidentRefusal)
             let folder = harness.home + "/Nirux Tasks/Notes"
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             harness.shell.addWorkspace(title: "Notes", cwd: folder, taskFolder: folder)
@@ -304,6 +307,18 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertNil(notes.character)
             harness.waitUntil("no character left") { harness.shell.sidebar.shownCharacters.isEmpty }
             XCTAssertEqual(harness.alerts, [], "asks nothing")
+
+            // A sub-task, dimmed with why; nothing opens.
+            let childFolder = folder + "/Child"
+            try FileManager.default.createDirectory(atPath: childFolder, withIntermediateDirectories: true)
+            harness.shell.addWorkspace(title: "Child", cwd: childFolder, parentWorkspaceID: notes.id, taskFolder: childFolder)
+            let refused = try XCTUnwrap(harness.paletteCommands().first { $0.title == NiruxShellView.promoteToAgentTitle })
+            XCTAssertTrue(refused.isDimmed)
+            XCTAssertEqual(refused.subtitle, NiruxShellView.subtaskResidentRefusal)
+            harness.shell.promoteCard = nil
+            harness.runPaletteCommand(NiruxShellView.promoteToAgentTitle)
+            XCTAssertEqual(harness.shell.toast?.message, NiruxShellView.subtaskResidentRefusal)
+            XCTAssertNil(harness.shell.promoteCard)
         }
     }
 

@@ -190,6 +190,27 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    func testAQuestionLeavesTheMergeNoticeForTheAgentsOwnWake() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let moving = try kept("Moving", harness)
+            let taxes = try kept("Taxes", harness)
+            taxes.task.prInfo = PRInfo(
+                number: 4, state: .merged, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+                url: "https://github.com/acme/widgets/pull/4", additions: nil, deletions: nil, changedFiles: nil
+            )
+            let note = try XCTUnwrap(shell.mergedNote(of: taxes.task))
+            moving.task.mayAsk = [taxes.task.id]
+            XCTAssertFalse(try ask("Taxes", "Moving costs", from: moving, harness).isError)
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
+            harness.waitUntil("the question delivered") {
+                taxes.column?.wakeTurn != nil && taxes.claude.input.contains("about “Moving costs”")
+            }
+            XCTAssertFalse(taxes.claude.input.contains(note.words))
+            XCTAssertNil(taxes.task.mergeTold)
+        }
+    }
+
     /// Each refusal says why, and asks nothing.
     func testWhatAskAgentRefusesItSaysWhy() throws {
         try UIFlowHarness.run { harness in

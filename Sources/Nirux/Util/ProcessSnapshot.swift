@@ -31,6 +31,9 @@ final class ProcessSnapshot {
         let name: String
         let startedAt: TimeInterval
         let arguments: [String]
+        /// Its controlling terminal; `ProcessSnapshot.noTerminal` for none.
+        var terminalDevice: dev_t = ProcessSnapshot.noTerminal
+        var hasExecuted = true
     }
 
     private var childrenMap: [pid_t: [pid_t]] = [:]
@@ -38,7 +41,9 @@ final class ProcessSnapshot {
     private var terminalDevices: [pid_t: dev_t] = [:]
     private var terminalForegroundProcessGroupMap: [pid_t: pid_t] = [:]
     private var commMap: [pid_t: String] = [:]
+    private var terminalDeviceMap: [pid_t: dev_t] = [:]
     private var instanceMap: [pid_t: ProcessInstance] = [:]
+    private var forkedBeforeExec: Set<pid_t> = []
     private var capturedArguments: [pid_t: [String]]?
     /// When the reading began (system uptime): its table is no older.
     let takenAt = ProcessInfo.processInfo.systemUptime
@@ -89,7 +94,9 @@ final class ProcessSnapshot {
                 name: name,
                 startedAt: TimeInterval(startTime.tv_sec)
                     + TimeInterval(startTime.tv_usec) / 1_000_000,
-                arguments: []
+                arguments: [],
+                terminalDevice: procs[i].kp_eproc.e_tdev,
+                hasExecuted: procs[i].kp_proc.p_flag & P_EXEC != 0
             ))
         }
     }
@@ -134,7 +141,9 @@ final class ProcessSnapshot {
         processGroupMap[entry.processGroupID, default: []].append(entry.pid)
         terminalForegroundProcessGroupMap[entry.pid] = entry.terminalForegroundProcessGroupID
         commMap[entry.pid] = entry.name
+        terminalDeviceMap[entry.pid] = entry.terminalDevice
         instanceMap[entry.pid] = ProcessInstance(pid: entry.pid, startedAt: entry.startedAt)
+        if !entry.hasExecuted { forkedBeforeExec.insert(entry.pid) }
     }
 
     /// The first `maxArgs` arguments of `pid`, read (`read`: from the
@@ -203,6 +212,19 @@ final class ProcessSnapshot {
         instanceMap[process.pid] == process
     }
 
+    /// Before its first exec, a forked child still has its parent's arguments.
+    func hasExecuted(_ pid: pid_t) -> Bool {
+        instanceMap[pid] != nil && !forkedBeforeExec.contains(pid)
+    }
+
+    /// `pid`'s controlling terminal; nil for none, or a process not in the table.
+    func terminalDevice(of pid: pid_t) -> dev_t? {
+        terminalDeviceMap[pid].flatMap { $0 == Self.noTerminal ? nil : $0 }
+    }
+
+    /// The kernel's NODEV: a process without a controlling terminal.
+    static let noTerminal: dev_t = -1
+
     /// The process-table sysctl failed and captured nothing — a caller
     /// gating a destructive action must not read that as "no agent".
     var isEmpty: Bool { commMap.isEmpty }
@@ -225,6 +247,11 @@ final class ProcessSnapshot {
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
         return found
+    }
+
+    func treeOnTerminal(of shellPID: pid_t) -> [(process: ProcessInstance, name: String)]? {
+        guard let terminal = terminalDevice(of: shellPID) else { return nil }
+        return tree(of: shellPID).filter { terminalDevice(of: $0.process.pid) == terminal }
     }
 
     /// First process name among `rootPID`'s descendants (children,

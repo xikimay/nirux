@@ -103,4 +103,31 @@ final class WorktreeCleanupFlowTests: XCTestCase {
         harness.shell.worktreeCleanupTools = { wrapped }
         return ran
     }
+
+    /// Clean Up Merged Worktrees… runs its rows one after the other: a task
+    /// kept as an agent meanwhile is skipped when its row comes.
+    func testTheBulkCleanUpSkipsATaskKeptDuringTheRun() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let (first, second) = (harness.root + "/repo.feat-first", harness.root + "/repo.feat-second")
+            try harness.mergedWorktree("feat/first", in: first, number: 7)
+            try harness.mergedWorktree("feat/second", in: second, number: 8)
+            shell.addWorkspace(title: "First", cwd: first)
+            shell.addWorkspace(title: "Second", cwd: second)
+            let kept = try XCTUnwrap(shell.workspaces.first { $0.title == "Second" })
+            shell.showWorktreeCleanupPanel()
+            let panel = try XCTUnwrap(shell.worktreeCleanupPanel)
+            harness.waitUntil("both ready", timeout: .gitWork) { panel.candidates.filter(WorktreeCleanupPanel.isSelectable).count == 2 }
+
+            harness.alertResponses = [.alertSecondButtonReturn]
+            try XCTUnwrap(panel.onCleanUp)(panel.candidates.filter(WorktreeCleanupPanel.isSelectable))
+            shell.setResident(kept, true)
+            harness.waitUntil("the run", timeout: 120) { !panel.isRunning && !FileManager.default.fileExists(atPath: first) }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: second))
+            XCTAssertTrue(shell.workspaces.contains { $0 === kept && !$0.isClosing })
+        }
+    }
 }
+

@@ -113,6 +113,7 @@ extension NiruxShellView {
             workspace.character = workspace.isResident ? persistedWS.character : nil
             workspace.wokeAt = persistedWS.wokeAt ?? []
             workspace.last = workspace.isResident ? persistedWS.last : nil
+            workspace.mergeTold = workspace.isResident ? persistedWS.mergeTold : nil
             // A Lead, or a resident, is never parked.
             workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
             workspace.purpose = persistedWS.purpose
@@ -128,6 +129,9 @@ extension NiruxShellView {
             workspace.lastActivityAt = persistedWS.lastActivityAt
             workspace.nextStep = persistedWS.nextStep
             workspace.budgetPassedAt = persistedWS.budgetPassedAt
+            workspace.keptInTasksAt = persistedWS.keptInTasksAt
+            workspace.lastFinish = persistedWS.lastFinish
+            workspace.lastMergedAt = persistedWS.lastMergedAt
             workspace.blocker = persistedWS.blocker
             workspace.nextStepIsFromLead = persistedWS.nextStepIsFromLead && persistedWS.nextStep != nil
             workspace.blockerIsFromLead = persistedWS.blockerIsFromLead && persistedWS.blocker != nil
@@ -472,6 +476,9 @@ extension NiruxShellView {
                     blocker: workspace.blocker,
                     nextStepIsFromLead: workspace.nextStepIsFromLead,
                     budgetPassedAt: workspace.budgetPassedAt,
+                    keptInTasksAt: workspace.keptInTasksAt,
+                    lastFinish: workspace.lastFinish,
+                    lastMergedAt: workspace.lastMergedAt,
                     blockerIsFromLead: workspace.blockerIsFromLead,
                     reviewRuns: workspace.reviewRuns.isEmpty ? nil : Dictionary(
                         uniqueKeysWithValues: workspace.reviewRuns.map { ($0.key.rawValue, $0.value) }
@@ -485,6 +492,7 @@ extension NiruxShellView {
                     wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
                     last: workspace.last,
                     watch: workspace.isResident ? workspace.watch : nil,
+                    mergeTold: workspace.isResident ? workspace.mergeTold : nil,
                     message: workspace.isResident ? workspace.message : nil,
                     asking: workspace.isResident ? workspace.asking : nil,
                     mayAsk: workspace.mayAsk.isEmpty ? nil : workspace.mayAsk.sorted(),

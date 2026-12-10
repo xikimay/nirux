@@ -735,6 +735,12 @@ struct PersistedWorkspace: Codable {
     var blockerIsFromLead: Bool
     /// See `WorkspaceState.budgetPassedAt`.
     var budgetPassedAt: TimeInterval?
+    /// See `WorkspaceState.keptInTasksAt`.
+    var keptInTasksAt: TimeInterval?
+    /// See `WorkspaceState.lastFinish`. One this build can't read is dropped.
+    var lastFinish: DailyPass.Finish?
+    /// See `WorkspaceState.lastMergedAt`.
+    var lastMergedAt: TimeInterval?
     /// `ReviewPass` raw values: a pass this build doesn't know is dropped
     /// on load, never a reason to fail the workspace.
     var reviewRuns: [String: ReviewRun]?
@@ -757,6 +763,8 @@ struct PersistedWorkspace: Codable {
     var last: AgentLast?
     /// See `WorkspaceState.watch`. A resident's only.
     var watch: AgentWake?
+    /// See `WorkspaceState.mergeTold`. A resident's only.
+    var mergeTold: Int?
     /// See `WorkspaceState.message`. A resident's only.
     var message: AgentWake?
     /// See `WorkspaceState.asking`. A resident's only.
@@ -816,6 +824,9 @@ struct PersistedWorkspace: Codable {
         blocker: String? = nil,
         nextStepIsFromLead: Bool = false,
         budgetPassedAt: TimeInterval? = nil,
+        keptInTasksAt: TimeInterval? = nil,
+        lastFinish: DailyPass.Finish? = nil,
+        lastMergedAt: TimeInterval? = nil,
         blockerIsFromLead: Bool = false,
         reviewRuns: [String: ReviewRun]? = nil,
         startedOutsideNirux: Bool = false,
@@ -827,6 +838,7 @@ struct PersistedWorkspace: Codable {
         wokeAt: [TimeInterval]? = nil,
         last: AgentLast? = nil,
         watch: AgentWake? = nil,
+        mergeTold: Int? = nil,
         message: AgentWake? = nil,
         asking: AgentQuestion? = nil,
         mayAsk: [String]? = nil,
@@ -864,6 +876,9 @@ struct PersistedWorkspace: Codable {
         self.blocker = blocker
         self.nextStepIsFromLead = nextStepIsFromLead
         self.budgetPassedAt = budgetPassedAt
+        self.keptInTasksAt = keptInTasksAt
+        self.lastFinish = lastFinish
+        self.lastMergedAt = lastMergedAt
         self.blockerIsFromLead = blockerIsFromLead
         self.reviewRuns = reviewRuns
         self.startedOutsideNirux = startedOutsideNirux
@@ -875,6 +890,7 @@ struct PersistedWorkspace: Codable {
         self.wokeAt = wokeAt
         self.last = last
         self.watch = watch
+        self.mergeTold = mergeTold
         self.message = message
         self.asking = asking
         self.mayAsk = mayAsk
@@ -896,8 +912,8 @@ struct PersistedWorkspace: Codable {
         case id, title, cwd, columns, focusedColumnIndex, profileID, isInactive, missionID, parentWorkspaceID, parentIsSettled
         case purpose, phase, lastSummary, lastSummaryIsManual, lastSummaryIsStatus, lastActivityAt
         case nextStep, blocker, nextStepIsFromLead, blockerIsFromLead, reviewRuns, startedOutsideNirux, startedByAgent, isImported, isLead
-        case isResident, wake, character, wokeAt, last, watch, message, asking, mayAsk, talkTurn
-        case budgetPassedAt
+        case isResident, wake, character, wokeAt, last, watch, mergeTold, message, asking, mayAsk, talkTurn
+        case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
         case taskFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal
@@ -929,6 +945,9 @@ struct PersistedWorkspace: Codable {
         blocker = try container.decodeIfPresent(String.self, forKey: .blocker)
         nextStepIsFromLead = (try? container.decodeIfPresent(Bool.self, forKey: .nextStepIsFromLead)) ?? false
         budgetPassedAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .budgetPassedAt)) ?? nil
+        keptInTasksAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .keptInTasksAt)) ?? nil
+        lastFinish = (try? container.decodeIfPresent(DailyPass.Finish.self, forKey: .lastFinish)) ?? nil
+        lastMergedAt = (try? container.decodeIfPresent(TimeInterval.self, forKey: .lastMergedAt)) ?? nil
         blockerIsFromLead = (try? container.decodeIfPresent(Bool.self, forKey: .blockerIsFromLead)) ?? false
         // Only badges: a shape this build can't read never fails the state.
         reviewRuns = (try? container.decodeIfPresent([String: ReviewRun].self, forKey: .reviewRuns)) ?? nil
@@ -941,6 +960,7 @@ struct PersistedWorkspace: Codable {
         wokeAt = (try? container.decodeIfPresent([TimeInterval].self, forKey: .wokeAt)) ?? nil
         last = (try? container.decodeIfPresent(AgentLast.self, forKey: .last)) ?? nil
         watch = (try? container.decodeIfPresent(AgentWake.self, forKey: .watch)) ?? nil
+        mergeTold = (try? container.decodeIfPresent(Int.self, forKey: .mergeTold)) ?? nil
         message = (try? container.decodeIfPresent(AgentWake.self, forKey: .message)) ?? nil
         asking = (try? container.decodeIfPresent(AgentQuestion.self, forKey: .asking)) ?? nil
         mayAsk = (try? container.decodeIfPresent([String].self, forKey: .mayAsk)) ?? nil
@@ -987,6 +1007,9 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(blocker, forKey: .blocker)
         if nextStepIsFromLead { try container.encode(true, forKey: .nextStepIsFromLead) }
         try container.encodeIfPresent(budgetPassedAt, forKey: .budgetPassedAt)
+        try container.encodeIfPresent(keptInTasksAt, forKey: .keptInTasksAt)
+        try container.encodeIfPresent(lastFinish, forKey: .lastFinish)
+        try container.encodeIfPresent(lastMergedAt, forKey: .lastMergedAt)
         if blockerIsFromLead { try container.encode(true, forKey: .blockerIsFromLead) }
         try container.encodeIfPresent(reviewRuns, forKey: .reviewRuns)
         if startedOutsideNirux { try container.encode(true, forKey: .startedOutsideNirux) }
@@ -998,6 +1021,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(wokeAt, forKey: .wokeAt)
         try container.encodeIfPresent(last, forKey: .last)
         try container.encodeIfPresent(watch, forKey: .watch)
+        try container.encodeIfPresent(mergeTold, forKey: .mergeTold)
         try container.encodeIfPresent(message, forKey: .message)
         try container.encodeIfPresent(asking, forKey: .asking)
         try container.encodeIfPresent(mayAsk, forKey: .mayAsk)

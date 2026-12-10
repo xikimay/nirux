@@ -118,7 +118,8 @@ extension NiruxShellView {
             ) else { return }
         // A kept agent is never archived: closed, it is gone.
         case (let decision, true):
-            var details: [String] = if case .confirm(let details) = decision { details } else { [] }
+            var details: [String] = if case .confirm(let details) = decision { details }
+                else { context.isWorktreeBacked ? [WorkspaceClosePolicy.worktreeStays] : [] }
             details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch, asking: workspace.asking.map(answererName))
             guard confirmDestructiveClose(
                 message: "Close agent “\(workspace.title)”?", details: details, confirmTitle: Self.closeAgentConfirmTitle
@@ -217,7 +218,7 @@ extension NiruxShellView {
             window?.makeFirstResponder(nil)
         }
         if index == activeWSIndex,
-           let target = workspaceStore.fallbackIndexAfterClosingWorkspace(at: index) {
+           let target = workspaceStore.fallbackIndexAfterClosingWorkspace(at: index, drawn: drawnOrder) {
             let changesSpace = workspaces[target].profileID != activeProfileID
             workspaceStore.selectWorkspace(at: target)
             // As any switch: its badge, git context and headers. Another

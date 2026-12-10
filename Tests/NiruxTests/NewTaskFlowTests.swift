@@ -209,7 +209,7 @@ final class NewTaskFlowTests: UIFlowTestCase {
             let shell = harness.shell
             shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
             shell.sideEffects.taskExecutable = ShellSideEffects().taskExecutable
-            shell.sideEffects.launchAgent = ShellSideEffects().launchAgent
+            shell.sideEffects.runAgentLaunch = ShellSideEffects().runAgentLaunch
             let sheet = try openSheet(harness)
             select("Grok Build", in: sheet.agentPopup)
             describe("Check Grok handover", in: sheet)

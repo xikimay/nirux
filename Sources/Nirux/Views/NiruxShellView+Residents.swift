@@ -2,10 +2,10 @@ import AppKit
 
 // MARK: - Promote to Agent
 
-/// A task without a repository the user keeps (`WorkspaceState.isResident`):
-/// its row stays at the top of its space, under the Lead's, with a face.
-/// Nothing moves on disk: same folder, conversation and terminal. Demote to
-/// Task lists it among the tasks again.
+/// A task the user keeps (`WorkspaceState.isResident`): its row stays at
+/// the top of its space, under the Lead's, with a face. Nothing moves on
+/// disk: same folder, branch, pull request, conversation and terminal.
+/// Demote to Task lists it among the tasks again.
 extension NiruxShellView {
     static let promoteToAgentTitle = "Promote to Agent…"
     static let demoteToTaskTitle = "Demote to Task"
@@ -19,19 +19,40 @@ extension NiruxShellView {
         case demote
     }
 
-    static let subtaskResidentRefusal = "A sub-task can’t become an agent: its task waits for it. Promote its task instead."
-    static let subtaskOfAgentRefusal = "A sub-task can’t become an agent: its task, kept as an agent, waits for it."
+    /// Why it is dimmed, short enough to show whole in ⌘P.
+    static let subtaskResidentRefusal = "Its task waits for it: promote that task instead."
+    static let subtaskOfAgentRefusal = "Its task, kept as an agent, waits for it."
+    static let archivedResidentRefusal = "Archived: unarchive it first."
+    static func waitingResidentRefusal(_ state: MergeWait.WaitingState) -> String {
+        switch state {
+        case .waits: "Not started: it starts once what it waits for merges."
+        case .starting: "Starting: it can be kept once it has started."
+        case .needsYou: "It didn't start: see why on its row."
+        }
+    }
+    static let notTaskResidentRefusal = "Only a task can become an agent: start one with ⌘N."
+    static let goneResidentRefusal = "Its folder is gone: nothing is left to keep."
+    static let busyResidentRefusal = "A merge or clean-up of its folder is running."
 
-    /// Nil: nothing to offer (the Lead, a task in a repository, an archived
-    /// or closing one). A sub-task is refused while its task is open, kept or
-    /// archived as it may be; its task closed, it is a task like the others.
+    /// Nil: nothing to offer (the Lead, a closing one). A workspace whose
+    /// folder is gone or that is no task (a main checkout) is refused, and
+    /// a sub-task while its task is open, kept or archived as it may be;
+    /// its task closed, it is a task like the others.
     func residentOffer(_ workspace: WorkspaceState) -> ResidentOffer? {
-        guard !workspace.isClosing, !workspace.isInactive else { return nil }
+        guard !workspace.isClosing, !workspace.isLead else { return nil }
         if workspace.isResident { return .demote }
-        guard !workspace.isLead, workspace.isFolderTask else { return nil }
-        guard isSubtask(workspace) else { return .promote }
-        let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
-        return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
+        if let path = Self.worktreeCleanupPath(forCwd: workspace.cwd), worktreeCleanupsInFlight.contains(path.comparablePath) {
+            return .refused(Self.busyResidentRefusal)
+        }
+        // What unarchiving wouldn't change comes first.
+        if let waiting = workspace.waitingStart?.waitingState { return .refused(Self.waitingResidentRefusal(waiting)) }
+        guard FileManager.default.fileExists(atPath: workspace.cwd) else { return .refused(Self.goneResidentRefusal) }
+        guard Self.isTask(workspace) else { return .refused(Self.notTaskResidentRefusal) }
+        if isSubtask(workspace) {
+            let ofKept = workspaces.contains { $0.id == workspace.parentWorkspaceID && $0.isResident }
+            return .refused(ofKept ? Self.subtaskOfAgentRefusal : Self.subtaskResidentRefusal)
+        }
+        return workspace.isInactive ? .refused(Self.archivedResidentRefusal) : .promote
     }
 
     func demoteResident(_ task: WorkspaceState) {
@@ -85,9 +106,10 @@ extension NiruxShellView {
 
     static func nothingUndone(_ name: String) -> String { "“\(name)” changed meanwhile. Nothing was undone." }
 
-    /// Space Memory on its folder: the notes its Claude keeps there, where
-    /// the user corrects or deletes them, beside the space brief's rules
-    /// and the folder's own instructions.
+    /// Space Memory on its folder: the notes its Claude keeps there (in a
+    /// repository, every task's of it), where the user corrects or deletes
+    /// them, beside the space brief's rules and the folder's own
+    /// instructions.
     func showWhatItKnows(_ agent: WorkspaceState) {
         guard residentOffer(agent) == .demote else { return showToast("“\(agent.title)” isn’t kept as an agent any more.") }
         showProjectMemory(of: agent)
@@ -158,7 +180,13 @@ extension NiruxShellView {
                 self.demoteResident(task)
             }
             return [knows, watchPaletteAction(task)] + wakePaletteActions(task) + talkPaletteActions(task) + [demote]
-        case .refused?, nil:
+        case .refused(let reason)?:
+            var refused = PaletteAction(
+                icon: residentPaletteIcon(task), title: Self.promoteToAgentTitle, subtitle: reason, shortcut: nil
+            ) { [weak self] in self?.showToast(reason) }
+            refused.isDimmed = true
+            return [refused]
+        case nil:
             return []
         }
     }

@@ -48,7 +48,7 @@ final class UIFlowHarness {
     let shell: NiruxShellView
     let window: NSWindow
 
-    /// Launch lines typed into terminals, in order.
+    /// Shell commands requested for new agent launches, in order.
     private(set) var agentLaunches: [String] = []
     /// Launch lines of restored agents resuming, in order.
     private(set) var restoredAgentLaunches: [String] = []
@@ -207,8 +207,8 @@ final class UIFlowHarness {
     }
 
     private func installDoubles() {
-        shell.sideEffects.launchAgent = { [weak self] _, command in
-            self?.agentLaunches.append(command)
+        shell.sideEffects.runAgentLaunch = { [weak self] _, command, _, setup, _ in
+            self?.agentLaunches.append(setup.map { "\($0); \(command)" } ?? command)
         }
         shell.sideEffects.startRestoredAgent = { [weak self] _, command in
             self?.restoredAgentLaunches.append(command)

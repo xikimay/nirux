@@ -172,6 +172,29 @@ final class SidebarRowDragTests: XCTestCase {
         XCTAssertEqual(moved, [[0, 1]], "under the second row, where the last drag left it")
     }
 
+    /// A task folded under Finished is no drop target: a row dropped under the last one drawn goes after it too.
+    func testARowDragsPastATaskFoldedUnderFinished() throws {
+        var finished = row("b", index: 1)
+        finished.finish = .merged(pullRequest: 1)
+        let (sidebar, window) = sidebar([row("a", index: 0, active: true), finished, row("c", index: 2)])
+        defer { window.close() }
+        var moved: [[Int]] = []
+        sidebar.onWorkspaceReordered = { moved.append([$0, $1]) }
+        button(of: sidebar)
+        XCTAssertEqual(rowsDrawn(sidebar), ["a", "c"])
+
+        let start = try frame(ofRow: 0, in: sidebar).center
+        let underAll = NSPoint(x: start.x, y: try frame(ofRow: 2, in: sidebar).minY + 2)
+        post(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - 10), in: sidebar, window: window)
+        post(.leftMouseDragged, at: underAll, in: sidebar, window: window)
+        post(.leftMouseUp, at: underAll, in: sidebar, window: window)
+        let later = laterMouseUp(at: underAll, in: sidebar, window: window)
+        sidebar.mouseDown(with: try mouse(.leftMouseDown, at: start, in: sidebar, window: window))
+
+        XCTAssertFalse(later.wasNeeded)
+        XCTAssertEqual(moved, [[0, 2]])
+    }
+
     /// Events posted to the app move no button: a drag whose button reads
     /// up all along isn't taken for lost while it keeps moving.
     func testADragThatKeepsMovingIsNotLost() throws {

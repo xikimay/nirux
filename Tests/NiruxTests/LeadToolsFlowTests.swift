@@ -24,6 +24,99 @@ final class LeadToolsFlowTests: XCTestCase {
         try harness.callLeadTool(tool, arguments, lead: lead)
     }
 
+    /// Tasks the Lead starts at once, behind what the user does, in shells
+    /// slow to start: each agent gets its whole launch, as its first shell's
+    /// command.
+    func testTasksStartedAtOnceBehindSlowShellsEachGetTheirWholeLaunch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            for file in [".zshrc", ".bash_profile"] {
+                try "sleep 1\n".write(toFile: harness.home + "/" + file, atomically: true, encoding: .utf8)
+            }
+            let claude = harness.root + "/claude"
+            try "#!/bin/zsh\nprintf '%s\\0' \"$@\" > \"$PWD/.launch-arguments\"\nexec -a claude /bin/cat > /dev/null\n"
+                .write(toFile: claude, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
+            let launch = ShellSideEffects().runAgentLaunch
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+            }
+            let front = shell.activeWorkspace
+            let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
+            let answers = try callAtOnce(
+                LeadTools.startTask, titles.map { ["description": $0] }, from: lead.workspace, agentUUID: lead.agentUUID, in: harness
+            )
+            XCTAssertEqual(answers.filter(\.isError).map(\.text), [])
+            XCTAssertTrue(shell.activeWorkspace === front, "they start behind what the user does")
+            let end = "--mission completed --message \"...\".\0"
+            for title in titles {
+                let task = try XCTUnwrap(shell.workspaces.first { $0.title == title })
+                let file = task.cwd + "/.launch-arguments"
+                harness.waitUntil("\(title)'s agent started") { (try? String(contentsOfFile: file, encoding: .utf8))?.hasSuffix(end) == true }
+                let prompt = try XCTUnwrap(String(contentsOfFile: file, encoding: .utf8).split(separator: "\0").last)
+                XCTAssertTrue(prompt.hasPrefix("Read .claude-handover.md"), String(prompt))
+                XCTAssertTrue(prompt.utf8.count > PtySession.inputQueueBytes, "longer than line mode keeps of a line")
+                let column = try XCTUnwrap(task.columns.first)
+                harness.waitUntil("\(title)'s launch checked") { column.shellLaunch == nil }
+                XCTAssertEqual(column.shellGeneration, 0, "its first shell's command")
+            }
+        }
+    }
+
+    /// A task whose agent doesn't start says so on its row and to the Lead;
+    /// Start again runs its launch once more.
+    func testATaskWhoseAgentDoesNotStartSaysSoAndStartsAgain() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let claude = harness.root + "/claude"
+            let launch = ShellSideEffects().runAgentLaunch
+            var restartJobs: [ColumnState.RestartJobs] = []
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+                restartJobs.append(jobs)
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+            }
+            let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Fix the parser" })
+            let column = try XCTUnwrap(task.columns.first)
+            harness.waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+            let stuck = shell.sidebarStuckState(of: column, foregroundProcess: nil, snapshot: ProcessSnapshot(), now: Date().timeIntervalSince1970)
+            XCTAssertEqual(stuck, .didNotStart(agent: .claude))
+            let list = try call(LeadTools.listTasks, lead: lead, in: harness)
+            XCTAssertTrue(list.text.contains("didn't start"), list.text)
+            let deliver = NiruxNotifier.shared.deliver
+            NiruxNotifier.shared.deliver = { _ in }
+            defer { NiruxNotifier.shared.deliver = deliver }
+            task.notification = nil
+            shell.refreshStuckAgents(appIsActive: false)
+            XCTAssertNotNil(task.notification, "the row's alert, as for an agent that exited mid-turn")
+            task.notification = nil
+            shell.refreshStuckAgents(appIsActive: false)
+            XCTAssertNil(task.notification, "once")
+            try "#!/bin/zsh\nexec -a claude /bin/cat > /dev/null\n".write(toFile: claude, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
+            let pty = try XCTUnwrap(column.pty)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            pty.sendRaw("sleep 30 &\n")
+            harness.waitUntil("a job runs") {
+                ProcessSnapshot().tree(of: pty.shellPID ?? 0).contains { $0.name == "sleep" }
+            }
+            shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
+            XCTAssertEqual(column.shellGeneration, 0, "the user's job isn't ended")
+            pty.sendRaw("kill %1\n")
+            harness.waitUntil("the job ended") { NiruxShellView.shellIsAlone(pty, snapshot: ProcessSnapshot()) }
+            shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
+            harness.waitUntil("the agent runs") { column.shellLaunch == nil }
+            XCTAssertEqual(restartJobs, [.allDescendants, .onTerminal])
+            XCTAssertEqual(column.shellGeneration, 1)
+            XCTAssertFalse(shell.activeWorkspace === task)
+            shell.showLaunchTerminal(workspaceIndex: index, columnIndex: 0)
+            XCTAssertTrue(shell.activeWorkspace === task, "Show brings its terminal forward")
+        }
+    }
+
     func testTaskAndSubtaskLaunchWithTheChosenAgentAndModel() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -1365,6 +1458,13 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertTrue(again.contains("Listed last time too, nothing changed since:\n- “"), again)
             let read = try XCTUnwrap(DailyPassState.load(spaceID: lead.space).end)
             XCTAssertEqual(read, Date().timeIntervalSince1970, accuracy: 60)
+
+            // Kept in Tasks by the user: not listed until it moves again.
+            usersFix.keptInTasksAt = Date().timeIntervalSince1970
+            shell.dailyPassStates.removeValue(forKey: lead.space)
+            let kept = try call(LeadTools.dailyPass, lead: lead, in: harness).text
+            XCTAssertFalse(kept.contains("- “The user's fix” ·"), kept)
+            XCTAssertTrue(kept.contains("- “Export CSV” ·"), kept)
         }
     }
 
@@ -1550,11 +1650,11 @@ final class LeadToolsFlowTests: XCTestCase {
             )], now: now)
             shell.usageMonitor = monitor
             shell.taskBudgets = [lead.space: SpaceDefaults.defaultTaskBudget]
-            let pty = try XCTUnwrap(shell.taskWorker(task, snapshot: ProcessSnapshot())?.pty)
+            let originalColumn = try XCTUnwrap(shell.taskWorker(task, snapshot: ProcessSnapshot()))
+            let pty = try XCTUnwrap(originalColumn.pty)
             let worker = AgentStandIn(), fresh = AgentStandIn()
             defer { worker.remove(); fresh.remove() }
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command()))")
+            worker.launch(in: originalColumn)
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             harness.waitUntil("Fresh start at rest") {
                 shell.updateSidebar()
@@ -1618,8 +1718,7 @@ final class LeadToolsFlowTests: XCTestCase {
             let pty = try XCTUnwrap(column.pty)
             let worker = AgentStandIn()
             defer { worker.remove() }
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command()))")
+            worker.launch(in: column)
             harness.waitUntil("its Claude worker") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             var holdings: LeadHoldings? = LeadHoldings(isBusy: true)
             shell.claudeHoldings = { _, held, _ in held === column ? holdings : nil }

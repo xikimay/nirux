@@ -6,7 +6,7 @@ import Foundation
 /// One per anchor of a space, edited in Space Settings › General, kept in
 /// `<state dir>/projects/<space id>/setup/`, never in the repository.
 ///
-/// Nirux types it before the agent command in the new worktree's terminal
+/// Nirux runs it before the agent command in the new worktree's terminal
 /// (`command(script:…)`), only in worktrees it made for the user (New
 /// Task…, the worktree skill, New Worktree), and once per worktree
 /// (`claimFirstRun`): a request that reuses a worktree an agent works in
@@ -49,7 +49,7 @@ enum SpaceSetupScript {
     }
 
     /// A line that isn't blank or a comment: a script without one does
-    /// nothing, so it isn't typed.
+    /// nothing, so it doesn't run.
     static func hasCommands(_ text: String) -> Bool {
         text.split(whereSeparator: \.isNewline).contains { line in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -112,7 +112,7 @@ enum SpaceSetupScript {
         return true
     }
 
-    /// The line typed into a new worktree's terminal:
+    /// The line a new worktree's terminal runs:
     /// `/bin/sh -e '<script>' </dev/null || '<Nirux>' --hook codex
     /// --setup-failed '<workspace id>'; <agent command>`, every shell Nirux
     /// supports reading it the same way (`;` runs the agent whatever the
@@ -140,7 +140,7 @@ enum SpaceSetupScript {
 }
 
 /// `Nirux --hook codex --setup-failed <workspace id>`, run by the line a
-/// setup script fails in (see SpaceSetupScript): tells the Nirux that typed
+/// setup script fails in (see SpaceSetupScript): tells the Nirux that ran
 /// it, through a distributed notification naming its state directory, so
 /// another Nirux (a debug build with its own state) ignores it.
 enum SetupFailureSignal {

@@ -646,10 +646,9 @@ final class CloudJournalFlowTests: XCTestCase {
             task.addColumn()
             let other = try XCTUnwrap(task.columns.last)
             let second = try XCTUnwrap(other.pty)
-            harness.waitUntil("the second shell") { second.shellPID != nil }
             let standIn = AgentStandIn()
             defer { standIn.remove() }
-            second.sendShellLaunchCommand("(" + standIn.command() + ")")
+            standIn.launch(in: other)
             harness.waitUntil("Claude in the second column") { second.foregroundProcess(snapshot: ProcessSnapshot())?.name == "claude" }
             let otherShell = try XCTUnwrap(second.shellPID)
             let otherClaude = try XCTUnwrap(second.foregroundProcess(snapshot: ProcessSnapshot()))
@@ -1306,9 +1305,10 @@ final class CloudJournalFlowTests: XCTestCase {
             let started = try harness.callLeadTool(LeadTools.startTask, ["description": "Review invoices", "repo": LeadTools.noRepository], lead: lead)
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
-            let pty = try XCTUnwrap(task.columns.first?.pty)
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(beforeWorker)\n\(workerCommand(worker)))")
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            // fg must run in the shell that owns the suspended job.
+            column.launch("(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin", agent: .claude)
             harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             try body(harness, task, cloud, worker)
         }
