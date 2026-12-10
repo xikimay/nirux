@@ -54,6 +54,20 @@ public enum NiruxCloud {
         }
     }
 
+    /// A space as the server's page groups tasks under it: `order` is its
+    /// place in the sidebar (packages/protocol's Space).
+    public struct Space: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let order: Int
+
+        public init(id: String, name: String, order: Int) {
+            self.id = id
+            self.name = name
+            self.order = order
+        }
+    }
+
     /// The longest `Session.archive` the server takes, in base64 characters
     /// (packages/protocol's maxArchiveLength): it refuses more with 400.
     public static let maxArchiveLength = 32 * 1024 * 1024
@@ -124,11 +138,18 @@ public enum NiruxCloud {
     /// `title` as a server takes a task's: 1 to 200 UTF-16 units, cut
     /// between characters.
     public static func taskTitle(_ title: String) -> String {
+        let cut = fitted(title)
+        return cut.isEmpty ? "Untitled task" : cut
+    }
+
+    /// `text` trimmed and cut between characters to the 200 UTF-16 units a
+    /// server takes in a title or a space's name.
+    public static func fitted(_ text: String) -> String {
         var cut = ""
-        for character in title.trimmingCharacters(in: .whitespacesAndNewlines) {
+        for character in text.trimmingCharacters(in: .whitespacesAndNewlines) {
             guard cut.utf16.count + character.utf16.count <= 200 else { break }
             cut.append(character)
         }
-        return cut.isEmpty ? "Untitled task" : cut
+        return cut
     }
 }

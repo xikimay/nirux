@@ -7,8 +7,8 @@ extension NiruxCloud {
     /// them. The caller keeps the line with its workspace, performs `step`
     /// and tells the line what came of it; a step that fails is performed
     /// again unless `Event(failing:with:)` says otherwise. While it can't
-    /// write, it keeps its newest status and messages and the waits still
-    /// open.
+    /// write, it keeps its newest status and space, its messages and the
+    /// waits still open.
     public struct Line: Equatable, Sendable {
         /// An entry kept to write, under the key that writes it once.
         public struct Kept: Codable, Equatable, Sendable {
@@ -49,7 +49,7 @@ extension NiruxCloud {
             case read([Entry])
             /// What the agent did. From a launch until the journal is read,
             /// only what it says is kept: the caller says the stops, the
-            /// status and the session again, and gives nothing, as no
+            /// status, the session and the space again, and gives nothing, as no
             /// `toGive` offers it.
             case agent(Runner.Event)
 
@@ -127,17 +127,19 @@ extension NiruxCloud {
         }
 
         /// `kept` behind its first entry, which may be on its way: its
-        /// newest status only, its newest `maxKeptMessages` messages, and
+        /// newest status and space only, its newest `maxKeptMessages` messages, and
         /// no wait both opened and closed unanswered there.
         static func trimmed(_ kept: [Kept]) -> [Kept] {
             guard let first = kept.first else { return [] }
             let rest = Array(kept.dropFirst())
             let newestStatus = rest.lastIndex { $0.data.isStatus }
+            let newestSpace = rest.lastIndex { $0.data.isSpace }
             let oldMessages = Set(rest.indices.filter { rest[$0].data.isMessage }.dropLast(maxKeptMessages))
             let unseenWaits = Set(rest.compactMap(\.data.opensWait)).intersection(rest.compactMap(\.data.closesUnanswered))
             return [first] + rest.indices.filter { index in
                 let data = rest[index].data
                 if data.isStatus { return index == newestStatus }
+                if data.isSpace { return index == newestSpace }
                 if let wait = data.opensWait ?? data.closesUnanswered { return !unseenWaits.contains(wait) }
                 return !oldMessages.contains(index)
             }.map { rest[$0] }
@@ -158,6 +160,10 @@ extension NiruxCloud {
 private extension NiruxCloud.EntryData {
     var isStatus: Bool {
         if case .status = self { true } else { false }
+    }
+
+    var isSpace: Bool {
+        if case .space = self { true } else { false }
     }
 
     var isMessage: Bool {

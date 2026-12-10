@@ -79,6 +79,7 @@ extension NiruxCloud {
             /// The agent wrote `text` to the user.
             case said(String)
             case session(String)
+            case space(Space)
         }
 
         private struct Wait: Equatable, Sendable {
@@ -114,6 +115,7 @@ extension NiruxCloud {
         private var owed: [Answer] = []
         private var status: String?
         private var session: String?
+        private var space: Space?
 
         public init() {}
 
@@ -140,6 +142,7 @@ extension NiruxCloud {
             runner.seen = journal.last?.seq ?? 0
             runner.status = journal.compactMap { if case .status(let status) = $0.data { status } else { nil } }.last
             runner.session = journal.compactMap { if case .session(let id) = $0.data { id } else { nil } }.last
+            runner.space = journal.compactMap { if case .space(let space) = $0.data { space } else { nil } }.last
             runner.closed = Set(journal.compactMap { if case .waitClosed(let wait, _) = $0.data { wait } else { nil } })
             runner.open = openWaits(journal).map { name in
                 let asksPermission = journal.contains { if case .permissionRequested(name, _, _) = $0.data { true } else { false } }
@@ -196,6 +199,10 @@ extension NiruxCloud {
                 guard id != session else { return (self, []) }
                 next.session = id
                 return (next, [.session(id)])
+            case .space(let space):
+                guard space != self.space else { return (self, []) }
+                next.space = space
+                return (next, [.space(space)])
             }
         }
     }

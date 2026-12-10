@@ -8,6 +8,7 @@ struct NiruxCloudRunnerTests {
     typealias Entry = NiruxCloud.Entry
 
     private static let bash = Runner.Permission(tool: "Bash", summary: "ls")
+    private static let nirux = NiruxCloud.Space(id: "sp1", name: "Nirux", order: 2)
 
     private static func numbered(_ written: [Data]) -> [Entry] {
         written.enumerated().map { Entry(seq: $0.offset + 1, data: $0.element) }
@@ -30,13 +31,15 @@ struct NiruxCloudRunnerTests {
         {"taskId":"task_0000000007","seq":7,"at":"2026-12-08T10:00:06.000Z","type":"wait.closed","data":{"wait":"r1"}},
         {"taskId":"task_0000000007","seq":8,"at":"2026-12-08T10:00:07.000Z","type":"task.status","data":{"status":"working"}},
         {"taskId":"task_0000000007","seq":9,"at":"2026-12-08T10:00:08.000Z","type":"agent.session","data":{"id":"s1"}},
-        {"taskId":"task_0000000007","seq":10,"at":"2026-12-08T10:00:09.000Z","type":"message","data":{"from":"agent","text":"Done."}}]
+        {"taskId":"task_0000000007","seq":10,"at":"2026-12-08T10:00:09.000Z","type":"message","data":{"from":"agent","text":"Done."}},
+        {"taskId":"task_0000000007","seq":11,"at":"2026-12-08T10:00:10.000Z","type":"task.space","data":{"space":{"id":"sp1","name":"Nirux","order":2}}}]
         """.utf8)
         let journal = try JSONDecoder().decode([Entry].self, from: written)
         let read: [Data] = [
             .unread("task.created"), .waitOpened("w1"), .message(from: .user, text: "yes", answers: "w1"), .waitClosed("w1", by: 3),
             .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .permissionAnswered(wait: "r1", allow: false),
             .waitClosed("r1", by: nil), .status("working"), .session("s1"), .message(from: .agent, text: "Done.", answers: nil),
+            .space(.init(id: "sp1", name: "Nirux", order: 2)),
         ]
         #expect(journal == Self.numbered(read))
         #expect(NiruxCloud.openWaits(Array(journal.prefix(5))) == ["r1"], "w1 closed, r1 asked")
@@ -92,24 +95,27 @@ struct NiruxCloudRunnerTests {
 
     @Test func aRestartFindsTheAgentAtItsWaitWithTheAnswerSentMeanwhile() {
         let journal = Self.numbered([
-            .waitOpened("w0"), .waitClosed("w0", by: nil), .waitOpened("w1"), .session("s1"),
+            .waitOpened("w0"), .waitClosed("w0", by: nil), .waitOpened("w1"), .session("s1"), .space(Self.nirux),
             .permissionRequested(wait: "r1", tool: "Bash", summary: "ls"), .status("needs-you"),
             .message(from: .user, text: "sure", answers: "r1"), .message(from: .user, text: "yes", answers: "w1"),
             .permissionAnswered(wait: "r1", allow: true),
         ])
         let (resumed, kept) = Runner.resuming(journal, at: [.init(name: "w1"), .init(name: "r1", permission: Self.bash)])
-        #expect(kept.isEmpty && resumed.seen == 9 && resumed.waits == ["w1", "r1"])
-        #expect(resumed.toGive == [.init(seq: 8, stop: "w1", reply: .text("yes")), .init(seq: 9, stop: "r1", reply: .permission(allow: true))],
+        #expect(kept.isEmpty && resumed.seen == 10 && resumed.waits == ["w1", "r1"])
+        #expect(resumed.toGive == [.init(seq: 9, stop: "w1", reply: .text("yes")), .init(seq: 10, stop: "r1", reply: .permission(allow: true))],
                 "the permission still takes no words")
         #expect(resumed.after(.session("s1")).write.isEmpty && resumed.after(.status(.needsYou)).write.isEmpty, "what the journal already says")
         #expect(resumed.after(.status(.idle)).write == [.status("idle")])
         #expect(resumed.after(.session("s2")).write == [.session("s2")])
+        #expect(resumed.after(.space(Self.nirux)).write.isEmpty)
+        let renamed = NiruxCloud.Space(id: "sp1", name: "Nirux public", order: 0)
+        #expect(resumed.after(.space(renamed)).write == [.space(renamed)], "a rename or a move says it again")
         #expect(resumed.after(.said("Done.")).write == [.message(from: .agent, text: "Done.", answers: nil)])
 
         let (found, written) = Runner.resuming(journal, at: [.init(name: "w1"), .init(name: "w0")])
         #expect(written == [.waitClosed("r1", by: nil)], "the permission is out of reach; w0 had closed, for good")
-        #expect(found.after(.gives(seq: 9)).write.isEmpty)
-        #expect(found.after(.gives(seq: 8)).write == [.waitClosed("w1", by: 8)])
+        #expect(found.after(.gives(seq: 10)).write.isEmpty)
+        #expect(found.after(.gives(seq: 9)).write == [.waitClosed("w1", by: 9)])
     }
 
     @Test func wordsKeptButNeverTypedAreGivenAfterARestart() {

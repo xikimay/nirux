@@ -16,6 +16,8 @@ struct CloudJournal: Codable, Equatable {
     var questionOwner: QuestionOwner?
     /// Saved before writing. A refused retry keeps the marker from the earlier partial paste.
     var pendingPaste: Int?
+    /// Its task's folder, read when the server starts it.
+    var cwd: String?
 
     /// When its task left the server's page.
     var retiredAt: Date?
