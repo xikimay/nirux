@@ -13,6 +13,9 @@ final class CloudJournalCenter {
     /// Settings › Nirux Cloud's server, read again each minute: it is in
     /// the state file.
     var server: (url: URL?, readAt: Date)?
+    /// Settings › Nirux Cloud, "Show all my spaces": read at launch, set by
+    /// Settings.
+    var showsAllSpaces = false
     /// Each server's token as the Keychain last answered, asked again each
     /// minute: nil without one.
     var tokens: [URL: (answer: Result<NiruxCloud.ServiceToken?, Error>, readAt: Date)] = [:]
@@ -75,7 +78,8 @@ extension NiruxShellView {
     /// Whether `workspace` shows in Nirux Cloud: nil while its space's
     /// switch can't be read.
     private func showsInCloud(_ workspace: WorkspaceState) -> Bool? {
-        workspace.isClosing || cloudHolds(workspace) ? false : showsTasksInCloud(inSpace: workspace.profileID)
+        if workspace.isClosing || cloudHolds(workspace) { return false }
+        return cloudJournalCenter.showsAllSpaces ? true : showsTasksInCloud(inSpace: workspace.profileID)
     }
 
     /// Each heartbeat, each task shown says where its agent stands, gives
@@ -277,6 +281,13 @@ extension NiruxShellView {
         guard hooks.journalsFinalMessages != journals else { return }
         hooks.journalsFinalMessages = journals
         NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: NiruxApp.currentTriageCIFailures())
+    }
+
+    /// What the last run left: the journals still retiring, and whether
+    /// every space shows.
+    func restoreCloudJournals(from persisted: PersistedState?) {
+        cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
+        cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
     }
 
     /// A state that can't be read keeps the server last read: nil without

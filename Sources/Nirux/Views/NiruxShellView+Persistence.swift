@@ -14,7 +14,7 @@ extension NiruxShellView {
         }
         let persisted = Persistence.load()
         pendingCloudCleanups = persisted?.pendingCloudCleanups ?? []
-        cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
+        restoreCloudJournals(from: persisted)
         // Not over a state it couldn't read: its tasks would look gone.
         defer { if persisted != nil || !Persistence.hasStoredState { pruneThreads() } }
         let effectiveSettings = PersistedSettings.effective(persisted?.settings)

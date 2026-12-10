@@ -585,7 +585,9 @@ extension NiruxApp {
             },
             tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
-            noteCheck: { [weak self] in self?.noteCloudCheck($0) }
+            noteCheck: { [weak self] in self?.noteCloudCheck($0) },
+            readAllSpaces: { [weak self] in self?.shell?.cloudJournalCenter.showsAllSpaces ?? false },
+            writeAllSpaces: { [weak self] in self?.writeCloudAllSpaces($0) ?? false }
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane
@@ -605,6 +607,13 @@ extension NiruxApp {
             if let server { center.retryAt[server.absoluteString] = nil }
         }
         if let settings = shell?.spaceSettings, settings.selectedTab == .defaults { settings.defaults.refreshCloudProblem() }
+        return true
+    }
+
+    func writeCloudAllSpaces(_ on: Bool) -> Bool {
+        guard Persistence.updateSettings(liveLayout: shell?.persistedState(), { $0.showsAllSpacesInCloud = on }) else { return false }
+        shell?.cloudJournalCenter.showsAllSpaces = on
+        shell?.spaceSettings?.defaults.refreshCloudSwitch()
         return true
     }
 

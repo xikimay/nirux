@@ -66,6 +66,41 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testShowAllMySpacesShowsEveryTaskWhateverItsSpaceSays() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let box = try XCTUnwrap(app.settingsCloudPane).allSpacesBox
+            XCTAssertEqual(box.state, .off)
+            box.performClick(nil)
+            sync(harness, until: "the task on the server, its space's switch off") { cloud.entries.contains { $0.type == "task.status" } }
+            XCTAssertEqual(Persistence.load()?.settings?.showsAllSpacesInCloud, true)
+
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let toggle = try XCTUnwrap(shell.spaceSettings).defaults.cloudSwitch
+            XCTAssertTrue(toggle.state == .on && !toggle.isEnabled, "on for every space")
+
+            shell.cloudJournalCenter.showsAllSpaces = false
+            shell.restoreCloudJournals(from: Persistence.load())
+            XCTAssertTrue(shell.cloudJournalCenter.showsAllSpaces, "read again at launch")
+
+            box.performClick(nil)
+            XCTAssertTrue(toggle.state == .off && toggle.isEnabled, "the space's own switch again")
+            sync(harness, until: "the task stopped there") {
+                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
+        }
+    }
+
     func testAServerFromBeforeMacTasksShowsNone() throws {
         try withClaudeTask { harness, task, cloud, _ in
             cloud.version = 1
