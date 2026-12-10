@@ -178,6 +178,10 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
             try parent.hook(.stop)
             waitUntil("recorded") { typedAt() != nil }
             parent.shell.typeMissionMessages()
+            waitUntil("the delivery pass finished typing") { parent.shell.missionWaits.typing.isEmpty }
+            let marker = "end-of-delivery"
+            try XCTUnwrap(parent.column.pty).sendRaw(marker)
+            waitUntil("the Lead read the trailing marker") { standIn.input.contains(marker) }
             XCTAssertFalse(standIn.input.contains("didn't start"), "never typed")
             withExtendedLifetime(waiter) {}
         }

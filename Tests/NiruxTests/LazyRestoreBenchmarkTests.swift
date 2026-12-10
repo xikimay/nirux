@@ -94,7 +94,7 @@ final class LazyRestoreBenchmarkTests: XCTestCase {
         try autoreleasepool {
             let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
             shell.stopHeartbeat()
-            shell.sideEffects.startRestoredAgent = { column, _ in column.startShell(command: "command \(agent)") }
+            shell.sideEffects.startRestoredAgent = { column, _, _ in column.startShell(command: "command \(agent)") }
             window.contentView = shell
             window.orderFront(nil)
 

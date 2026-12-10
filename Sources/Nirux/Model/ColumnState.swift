@@ -71,6 +71,7 @@ final class ColumnState {
     /// permission prompt while the user isn't watching this column).
     /// The agent asks for the user (alert), with why when known.
     var onAgentAttention: ((AgentAttentionReason?) -> Void)?
+    var onLaunchFailure: ((ColumnState) -> Void)?
     /// An agent that says its state (OSC 7501) reported its turn over:
     /// Codex or Antigravity done or idle. A Mission message may go to it.
     var onProgramTurnOver: (() -> Void)?

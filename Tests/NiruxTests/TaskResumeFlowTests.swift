@@ -194,10 +194,18 @@ final class TaskResumeFlowTests: XCTestCase {
             let lead = try harness.makeLead()
             let agy = AgentStandIn()
             defer { agy.remove() }
-            try "sleep 2\n".write(toFile: harness.home + "/.zshrc", atomically: true, encoding: .utf8)
+            let gate = URL(fileURLWithPath: harness.home).appendingPathComponent("hold-startup")
+            try Data().write(to: gate)
+            let startup = """
+            touch "$HOME/startup-$$"
+            while [ -e "$HOME/hold-startup" ]; do sleep 0.05; done
+            """
+            for file in [".zshrc", ".bash_profile"] {
+                try startup.write(toFile: harness.home + "/" + file, atomically: true, encoding: .utf8)
+            }
             let launch = ShellSideEffects().runAgentLaunch
-            harness.shell.sideEffects.runAgentLaunch = { column, _, _, setup, jobs in
-                launch(column, "(\(agy.command(named: "agy")))", .agy, setup, jobs)
+            harness.shell.sideEffects.runAgentLaunch = { column, _, _, setup, jobs, sessionID in
+                launch(column, "(\(agy.command(named: "agy")))", .agy, setup, jobs, sessionID)
             }
             let title = "Review invoices"
             let started = try harness.callLeadTool(LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository], lead: lead)
@@ -205,10 +213,14 @@ final class TaskResumeFlowTests: XCTestCase {
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            harness.waitUntil("its shell loads") { pty.shellPID != nil }
+            harness.waitUntil("its shell entered the startup gate") {
+                guard let pid = pty.shellPID else { return false }
+                return FileManager.default.fileExists(atPath: harness.home + "/startup-\(pid)")
+            }
             XCTAssertEqual(column.shellLaunch?.reachedCommand, false, "still in its startup files")
             let draft = "Keep the original invoice dates."
             pty.sendRaw(draft)
+            try FileManager.default.removeItem(at: gate)
             harness.waitUntil("Antigravity took the keys its shell left") { agy.input == draft }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
             XCTAssertEqual(process.name, "agy")

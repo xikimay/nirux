@@ -1167,7 +1167,7 @@ final class ProjectBoardFlowTests: BoardRepositoryTestCase {
         state.settings = settings
         var launches: [String] = []
         try withShell(client: makeClient(), restoring: state, before: { shell in
-            shell.sideEffects.startRestoredAgent = { _, command in launches.append(command) }
+            shell.sideEffects.startRestoredAgent = { _, command, _ in launches.append(command) }
             XCTAssertNoThrow(try self.writeConfig(for: WorkspaceProfile.defaultProfile, workflow: "nightly.yml"))
         }) { shell, _ in
             let board = try XCTUnwrap(shell.projectBoardLocation(projectID: WorkspaceProfile.defaultID)?.board)
