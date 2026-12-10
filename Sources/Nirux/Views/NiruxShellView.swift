@@ -252,7 +252,11 @@ final class NiruxShellView: NSView {
     var pendingCloudCleanups: [CloudBranchCleanup] = []
     /// What each task online does on its server, by its id there (`refreshCloudStatuses`).
     var cloudStatuses: [String: NiruxCloud.TaskSummary] = [:]
+    /// Where the reading of each task online's journal stands, by its id
+    /// there: the next reading goes on from it (`readNews`).
+    var cloudJournalRead: [String: NiruxCloud.Reading] = [:]
     var cloudStatusesRefreshing = false
+    var cloudNewsReading = false
     var cloudCleanupRunning = false
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).

@@ -19,6 +19,28 @@ struct NiruxCloudTests {
         #expect(read("") == nil && read("https://") == nil)
     }
 
+    @Test func aReadingIsNewsForTheWaitsItLeavesOpen() {
+        let entries = { (data: [NiruxCloud.EntryData]) in data.enumerated().map { NiruxCloud.Entry(seq: $0.offset + 3, data: $0.element) } }
+        let read = { NiruxCloud.Reading(seq: 2).next(entries($0)).news }
+        #expect(read([
+            .message(from: .agent, text: "Looking.", answers: nil), .message(from: .agent, text: "Shall I merge?", answers: nil),
+            .waitOpened("turn-1")
+        ]) == [.turnEnded(message: "Shall I merge?")])
+        #expect(read([
+            .message(from: .agent, text: "Merged.", answers: nil), .waitOpened("turn-1"),
+            .message(from: .user, text: "Deploy", answers: "turn-1"), .waitClosed("turn-1", by: 5),
+            .waitOpened("turn-2")
+        ]) == [.turnEnded(message: nil)], "turn-1 answered in time; turn-2 said nothing")
+        #expect(read([.permissionRequested(wait: "p1", tool: "Bash", summary: "ls"), .permissionAnswered(wait: "p1", allow: true),
+                      .waitClosed("p1", by: 4), .permissionRequested(wait: "p2", tool: "Bash", summary: "rm")])
+            == [.asksPermission])
+        let split = NiruxCloud.Reading(seq: 2).next(entries([.message(from: .agent, text: "Merged.", answers: nil)]))
+        #expect(split.news.isEmpty && split.reading == NiruxCloud.Reading(seq: 3, said: "Merged."))
+        #expect(split.reading.next([NiruxCloud.Entry(seq: 4, data: .waitOpened("turn-1"))]).news == [.turnEnded(message: "Merged.")],
+                "a turn's message read before its end")
+        #expect(split.reading.next([]).reading == split.reading)
+    }
+
     // A failed request reads as what to check, credential first.
     @Test func aTaskTitleFitsWhatTheServerTakes() {
         #expect(NiruxCloud.taskTitle(" Fix the tests ") == "Fix the tests")

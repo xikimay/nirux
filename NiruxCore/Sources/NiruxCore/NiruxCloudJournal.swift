@@ -66,6 +66,48 @@ extension NiruxCloud {
             if let opened, !closed.contains(opened), !open.contains(opened) { open.append(opened) }
         }
     }
+
+    /// What the user hears of a task the server runs: a wait its journal
+    /// opens and leaves open until the Mac reads it.
+    public enum News: Equatable, Sendable {
+        /// The agent asks to use a tool.
+        case asksPermission
+        /// The agent ended its turn on `message`: nil when it said nothing
+        /// in that turn.
+        case turnEnded(message: String?)
+    }
+
+    /// Where the Mac's reading of a task's journal stands: the last entry
+    /// read, and what the agent said since its last turn end.
+    public struct Reading: Equatable, Sendable {
+        public let seq: Int
+        public let said: String?
+
+        public init(seq: Int, said: String? = nil) {
+            self.seq = seq
+            self.said = said
+        }
+
+        /// The news of `entries`, the ones after this reading, oldest
+        /// first, and the reading they leave.
+        public func next(_ entries: [Entry]) -> (news: [News], reading: Reading) {
+            let open = Set(openWaits(entries))
+            let read = entries.reduce(into: (said: said, news: [News]())) { read, entry in
+                switch entry.data {
+                case .message(.agent, let text, _):
+                    read.said = text
+                case .waitOpened(let wait):
+                    if open.contains(wait) { read.news.append(.turnEnded(message: read.said)) }
+                    read.said = nil
+                case .permissionRequested(let wait, _, _) where open.contains(wait):
+                    read.news.append(.asksPermission)
+                default:
+                    break
+                }
+            }
+            return (read.news, Reading(seq: entries.last?.seq ?? seq, said: read.said))
+        }
+    }
 }
 
 extension NiruxCloud.EntryData: Codable {
