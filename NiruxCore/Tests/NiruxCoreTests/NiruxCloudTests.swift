@@ -19,16 +19,22 @@ struct NiruxCloudTests {
         #expect(read("") == nil && read("https://") == nil)
     }
 
-    @Test func aTaskTheServerRunsIsNewsWhenItsAgentAsksOrEndsItsTurn() {
-        let news = { NiruxCloud.News(from: $0, to: $1) }
-        #expect(news("working", "needs-you") == .asksPermission)
-        #expect(news("idle", "needs-you") == .asksPermission, "a reply and a request between two readings")
-        #expect(news("working", "idle") == .turnEnded)
-        #expect(news("needs-you", "idle") == .turnEnded, "answered, then the turn ended")
-        #expect(news(nil, "needs-you") == nil, "a first reading saw no change")
-        #expect(news("needs-you", "needs-you") == nil)
-        #expect(news("idle", "working") == nil && news("working", "stopped") == nil && news("idle", "idle") == nil)
-        #expect(news("working", "waiting") == nil, "a newer server's status")
+    @Test func aReadingIsNewsForTheWaitsItLeavesOpen() {
+        let read = { (data: [NiruxCloud.EntryData]) in
+            NiruxCloud.News.of(data.enumerated().map { NiruxCloud.Entry(seq: $0.offset + 3, data: $0.element) })
+        }
+        #expect(read([
+            .message(from: .agent, text: "Looking.", answers: nil), .message(from: .agent, text: "Shall I merge?", answers: nil),
+            .waitOpened("turn-1")
+        ]) == [.turnEnded(message: "Shall I merge?")])
+        #expect(read([
+            .message(from: .agent, text: "Merged.", answers: nil), .waitOpened("turn-1"),
+            .message(from: .user, text: "Deploy", answers: "turn-1"), .waitClosed("turn-1", by: 5),
+            .waitOpened("turn-2")
+        ]) == [.turnEnded(message: nil)], "turn-1 answered in time; turn-2 said nothing")
+        #expect(read([.permissionRequested(wait: "p1", tool: "Bash", summary: "ls"), .permissionAnswered(wait: "p1", allow: true),
+                      .waitClosed("p1", by: 4), .permissionRequested(wait: "p2", tool: "Bash", summary: "rm")])
+            == [.asksPermission])
     }
 
     // A failed request reads as what to check, credential first.

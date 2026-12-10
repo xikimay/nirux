@@ -67,36 +67,31 @@ extension NiruxCloud {
         }
     }
 
-    /// What the agent last said: the message its turn ended on.
-    public static func lastAgentMessage(_ journal: [Entry]) -> String? {
-        journal.reversed().lazy.compactMap { entry -> String? in
-            if case .message(.agent, let text, _) = entry.data { text } else { nil }
-        }.first
-    }
-
-    /// What the user hears of a task the server runs, from its status at
-    /// one reading of GET /tasks to the next. A first reading (a launch, a
-    /// server back) saw no change: no news.
+    /// What the user hears of a task the server runs: a wait that the
+    /// entries one reading of its journal adds open and leave open.
     public enum News: Equatable, Sendable {
         /// The agent asks to use a tool.
         case asksPermission
-        /// The agent ended its turn and waits for a reply.
-        case turnEnded
+        /// The agent ended its turn on `message`: nil when it said nothing
+        /// in that turn, or before this reading.
+        case turnEnded(message: String?)
 
-        public init?(from before: String?, to after: String?) {
-            switch (before.flatMap(Status.init(rawValue:)), after.flatMap(Status.init(rawValue:))) {
-            case (let before?, .needsYou?) where before != .needsYou: self = .asksPermission
-            case (.working?, .idle?), (.needsYou?, .idle?): self = .turnEnded
-            default: return nil
-            }
-        }
-
-        /// The status that says it, while it still holds.
-        public var status: Status {
-            switch self {
-            case .asksPermission: .needsYou
-            case .turnEnded: .idle
-            }
+        /// The news of `entries`, oldest first.
+        public static func of(_ entries: [Entry]) -> [News] {
+            let open = Set(openWaits(entries))
+            return entries.reduce(into: (said: String?.none, news: [News]())) { read, entry in
+                switch entry.data {
+                case .message(.agent, let text, _):
+                    read.said = text
+                case .waitOpened(let wait):
+                    if open.contains(wait) { read.news.append(.turnEnded(message: read.said)) }
+                    read.said = nil
+                case .permissionRequested(let wait, _, _) where open.contains(wait):
+                    read.news.append(.asksPermission)
+                default:
+                    break
+                }
+            }.news
         }
     }
 }

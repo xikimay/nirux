@@ -455,43 +455,56 @@ extension NiruxShellView {
                 }
                 for id in held {
                     let summary = tasks.first { $0.id == id }
-                    if summary?.owner == .cloud, summary?.wanted == .cloud,
-                       let news = NiruxCloud.News(from: cloudStatuses[id]?.status, to: summary?.status) {
-                        Task { await tell(news, of: id, on: server, client: client) }
-                    }
                     cloudStatuses[id] = summary
+                    if summary?.owner == .cloud, summary?.wanted == .cloud {
+                        await readNews(of: id, on: server, client: client)
+                    }
                 }
             }
         }
     }
 
-    /// A task the server runs asks for a tool or ended its turn: the banner
-    /// a task here gives, naming the task and nothing its agent said. With
-    /// "Alert only when Claude asks something", Sonnet reads the turn's last
-    /// message first, as for a task here; a turn it can't read alerts.
-    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL, client: NiruxCloudClient) async {
+    /// Tells the waits a task online opened since the last reading of its
+    /// journal and still leaves open. The first reading after a launch only
+    /// finds where the journal ends: what came before is no news.
+    private func readNews(of id: String, on server: URL, client: NiruxCloudClient) async {
+        let last = cloudJournalRead[id]
+        let read: [NiruxCloud.Entry]? = if let last { try? await client.journal(id, after: last) } else { try? await client.wholeJournal(id) }
+        guard let read else { return }
+        cloudJournalRead[id] = read.last?.seq ?? last
+        guard last != nil else { return }
+        for news in NiruxCloud.News.of(read) {
+            Task { await tell(news, of: id, on: server) }
+        }
+    }
+
+    /// The banner a task here gives, naming the task and nothing its agent
+    /// said. With "Alert only when Claude asks something", Sonnet reads the
+    /// turn's last message first, as for a task here.
+    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
         let reason: AgentAttentionReason? = switch news {
         case .asksPermission: .permission(tool: nil, summary: nil)
-        case .turnEnded: await turnEndReason(of: id, client: client)
+        case .turnEnded(let message): await turnEndReason(message)
         }
-        guard let reason, cloudStatuses[id]?.status == news.status.rawValue,
-              let task = workspaces.first(where: { $0.cloudTask?.id == id })
-        else { return }
+        guard let reason, let task = workspaces.first(where: {
+            $0.cloudTask?.id == id && $0.cloudTask?.server == server && $0.cloudTask?.returning == false
+        }) else { return }
         NiruxNotifier.shared.postAgentAttention(
             workspaceID: task.id, workspaceTitle: task.title, columnIndex: nil,
             processName: "claude on \(CloudSettingsPane.name(server))", reason: reason
         )
     }
 
-    /// Nil when Sonnet read no question in the turn's last message.
-    private func turnEndReason(of id: String, client: NiruxCloudClient) async -> AgentAttentionReason? {
+    /// Nil when Sonnet reads no question in the turn's last message. A turn
+    /// it can't read alerts, as one that ends on a question line asks.
+    private func turnEndReason(_ message: String?) async -> AgentAttentionReason? {
         guard let classifier = AgentHookCenter.shared.turnEndClassifier,
-              let message = try? await NiruxCloud.lastAgentMessage(client.wholeJournal(id)).flatMap({ TurnEndText.excerpt($0) })
+              let message = message.flatMap({ TurnEndText.excerpt($0) })
         else { return .turnFinished }
         return switch await classifier.classify(message) {
         case .asks: .askedInReply(nil)
         case .done: nil
-        case .unknown: .turnFinished
+        case .unknown: TurnEndText.questionLine(of: message) == nil ? .turnFinished : .askedInReply(nil)
         }
     }
 

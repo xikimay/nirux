@@ -252,6 +252,9 @@ final class NiruxShellView: NSView {
     var pendingCloudCleanups: [CloudBranchCleanup] = []
     /// What each task online does on its server, by its id there (`refreshCloudStatuses`).
     var cloudStatuses: [String: NiruxCloud.TaskSummary] = [:]
+    /// The last journal entry read of each task online, by its id there: the
+    /// next reading starts after it (`readNews`).
+    var cloudJournalRead: [String: Int] = [:]
     var cloudStatusesRefreshing = false
     var cloudCleanupRunning = false
     var missionWaits = MissionWaitState()
