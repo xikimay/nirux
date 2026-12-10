@@ -268,8 +268,8 @@ After confirmation, the banner counts the tasks that actually closed. Undo stays
 the user works elsewhere in the window. Confirming another batch replaces the offer. If a folder is gone or has
 switched branches, Undo names the task that stayed closed and explains why. The other tasks return to their
 sidebar positions. The current task stays on screen. Terminals reopen in their own directories, and agents
-resume their conversations by ID. If an agent cannot resume its conversation, its column opens a fresh terminal
-and explains what happened. Each restored task’s thread reopens for new activity. Mission completions stay in the ledger.
+resume their conversations by ID. If a saved Claude transcript or Codex session file disappears, Undo opens a fresh terminal and explains why.
+Other agents handle their own resume errors. Each restored task’s thread reopens for new activity. Mission completions stay in the ledger.
 
 ## Pull requests
 

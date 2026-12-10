@@ -88,10 +88,13 @@ struct ShellSideEffects {
     var atWallTime: @MainActor (Date, @escaping @MainActor @Sendable () -> Void) -> Void = { date, action in
         DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, date.timeIntervalSinceNow), execute: action)
     }
-    var checkFinishedUndo: @MainActor (NiruxShellView.ClosedFinishedTask, @escaping @MainActor @Sendable (String?, Bool) -> Void) -> Void = { task, done in
-        let checkout = task.checkout
+    var checkFinishedUndo: @MainActor (NiruxShellView.ClosedFinishedTask, @escaping @MainActor @Sendable (String?, Bool, Set<String>) -> Void) -> Void = { task, done in
+        let (checkout, files) = (task.checkout, task.files)
         NiruxShellView.waitForExit(task.processes) { running in
-            NiruxShellView.offMain({ checkout.refusal() }) { done($0, running.isEmpty) }
+            NiruxShellView.offMain({
+                let missing = Set(files.filter { $0.value.isMissing }.keys)
+                return (checkout.refusal(), missing)
+            }) { done($0.0, running.isEmpty, $0.1) }
         }
     }
 

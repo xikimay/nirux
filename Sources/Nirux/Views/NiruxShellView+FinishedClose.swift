@@ -87,6 +87,7 @@ extension NiruxShellView {
     private struct FinishedCandidate: Equatable {
         let entry: FinishedClosePreview.Entry
         let work: FinishedWork
+        let files: [String: AgentConversationFile]
     }
 
     static let closeFinishedTasksTitle = "Close Finished Tasks…"
@@ -132,7 +133,7 @@ extension NiruxShellView {
                 return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
             }
             let task = self.workspaces[index]
-            guard let saved = self.captureFinishedTask(task, snapshot: snapshot, branch: next.work.branch, head: next.work.head) else {
+            guard let saved = self.captureFinishedTask(task, snapshot: snapshot, branch: next.work.branch, head: next.work.head, files: next.files) else {
                 return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
             }
             guard self.endFollowedMissions(of: task) else {
@@ -149,15 +150,18 @@ extension NiruxShellView {
 
     private func inspectFinishedTasks(_ ids: Set<String>, done: @escaping @MainActor ([FinishedCandidate], ProcessSnapshot) -> Void) {
         let space = activeProfileID
-        let targets = workspaces.filter { ids.contains($0.id) && $0.profileID == space }.compactMap { task -> (String, FinishedRepository)? in
+        let snapshot = ProcessSnapshot()
+        let targets = workspaces.filter { ids.contains($0.id) && $0.profileID == space }.compactMap { task -> (String, FinishedRepository, [String: AgentConversationFile])? in
             guard let finish = sidebar.lastInfos.first(where: { $0.id == task.id })?.finish else { return nil }
             return (task.id, FinishedRepository(
                 cwd: task.cwd, isFolderTask: task.isFolderTask, folderWasNotSaved: task.mustVerifyMissionFolder, finish: finish
-            ))
+            ), finishedConversationFiles(of: task, snapshot: snapshot))
         }
         let ghPath = worktreeCleanupTools().ghPath
         Self.offMain({
-            targets.map { (id: $0.0, repo: $0.1, work: FinishedWork($0.1, ghPath: ghPath)) }
+            targets.map { id, repo, files in
+                (id: id, repo: repo, work: FinishedWork(repo, ghPath: ghPath), files: files, missing: Set(files.filter { $0.value.isMissing }.keys))
+            }
         }) { [weak self] reads in
             let snapshot = ProcessSnapshot()
             guard let self, self.activeProfileID == space else { return done([], snapshot) }
@@ -171,17 +175,19 @@ extension NiruxShellView {
                 if let fresh = read.work.verifiedFinish { info.finish = fresh }
                 info.unpushedCommits = read.work.commits
                 info.hasUncommittedChanges = !read.work.changes.isEmpty
-                let refusal = self.finishedCloseRefusal(task, snapshot: snapshot, merged: read.work.mergedAtHead) ?? read.work.refusal
+                let refusal = self.finishedCloseRefusal(task, snapshot: snapshot, merged: read.work.mergedAtHead, files: read.files, missing: read.missing) ?? read.work.refusal
                 guard let entry = FinishedClosePreview.Entry(
                     info, agents: task.openColumns.compactMap { $0.liveAgent(snapshot: snapshot) }, refusal: refusal, verified: read.work.verified
                 ) else { return nil }
-                return FinishedCandidate(entry: entry, work: read.work)
+                return FinishedCandidate(entry: entry, work: read.work, files: read.files)
             }
             done(entries, snapshot)
         }
     }
 
-    private func finishedCloseRefusal(_ task: WorkspaceState, snapshot: ProcessSnapshot, merged: Bool) -> String? {
+    private func finishedCloseRefusal(
+        _ task: WorkspaceState, snapshot: ProcessSnapshot, merged: Bool, files: [String: AgentConversationFile], missing: Set<String>
+    ) -> String? {
         if task.mustVerifyMissionFolder { return "Saved before Nirux kept task folders · close it from its own menu" }
         if task === activeWorkspace { return "This task is on screen." }
         if let refusal = Self.taskTypeCloseRefusal(task) { return refusal }
@@ -221,7 +227,10 @@ extension NiruxShellView {
             guard let (savedKind, session) = saved.finishedAgentSession, savedKind == kind, UUID(uuidString: session) != nil else {
                 return "Nirux has no session ID to reopen this \(kind.name) conversation."
             }
-            if !canReopenFinishedConversation(kind, session: session) {
+            if (kind == .claude || kind == .codex) && files[session.lowercased()]?.agent != kind {
+                return "The conversation changed while Nirux checked its file. Try again."
+            }
+            if missing.contains(session.lowercased()) {
                 return "The conversation file is missing. Closing would lose this \(kind.name) session."
             }
         }

@@ -36,6 +36,7 @@ extension NiruxShellView {
             let pill: String?
         }
         let saved: PersistedWorkspace
+        let files: [String: AgentConversationFile]
         let checkout: Checkout
         let front: FrontEditor?
         let processes: [(process: ProcessInstance, name: String)]
@@ -48,7 +49,9 @@ extension NiruxShellView {
         let banner: ActionBanner
     }
 
-    func captureFinishedTask(_ task: WorkspaceState, snapshot: ProcessSnapshot, branch: String?, head: String?) -> ClosedFinishedTask? {
+    func captureFinishedTask(
+        _ task: WorkspaceState, snapshot: ProcessSnapshot, branch: String?, head: String?, files: [String: AgentConversationFile]
+    ) -> ClosedFinishedTask? {
         guard let folder = FileStamp(following: task.cwd) else { return nil }
         var saved = persistedWorkspace(task, snapshot: snapshot)
         let front = task.front.map { column in
@@ -59,7 +62,7 @@ extension NiruxShellView {
         }
         let processes = task.columns.compactMap(\.pty?.shellPID).flatMap { snapshot.tree(of: $0) }
         let checkout = ClosedFinishedTask.Checkout(path: task.cwd, folder: folder, branch: branch, head: head)
-        return ClosedFinishedTask(saved: saved, checkout: checkout, front: front, processes: processes)
+        return ClosedFinishedTask(saved: saved, files: files, checkout: checkout, front: front, processes: processes)
     }
 
     func offerFinishedCloseUndo(_ tasks: [ClosedFinishedTask], order: [String]) {
@@ -100,38 +103,57 @@ extension NiruxShellView {
         guard let offer = finishedCloseUndo else { return }
         dismissFinishedCloseUndo()
         guard sideEffects.wallNow() < offer.deadline else { return }
-        restoreFinishedTasks(offer.tasks[...], order: offer.order, resumed: [], notices: [])
+        restoreFinishedTasks(offer.tasks[...], order: offer.order, resumed: [], notices: [], restoredAny: false)
     }
 
-    func canReopenFinishedConversation(_ agent: CodingAgent, session: String) -> Bool {
-        guard let record = sessionLedger.session(agent: agent, sessionID: session) else { return true }
-        return AgentSessionResume.hasTranscript(for: record)
+    func finishedConversationFiles(of task: WorkspaceState, snapshot: ProcessSnapshot) -> [String: AgentConversationFile] {
+        var files: [String: AgentConversationFile] = [:]
+        for column in task.openColumns where column.deferredAgent != nil || column.liveAgent(snapshot: snapshot) != nil {
+            guard let (agent, session) = persistedColumn(column, in: task, snapshot: snapshot).finishedAgentSession,
+                  agent == .claude || agent == .codex else { continue }
+            let foreground = column.pty?.foregroundProcess(snapshot: snapshot)
+            let environment = foreground?.interactiveAgent == agent ? foreground.map { ProcessSnapshot.environment(of: $0.instance.pid) } : nil
+            let env = environment ?? ProcessInfo.processInfo.environment.merging(column.launchEnvironment ?? [:]) { _, launch in launch }
+            files[session.lowercased()] = AgentConversationFile(agent: agent, session: session,
+                recordedPath: sessionLedger.session(agent: agent, sessionID: session)?.transcriptPath,
+                home: env["HOME"] ?? sideEffects.homeDirectory(), environment: env)
+        }
+        return files
     }
 
-    private func restoreFinishedTasks(_ tasks: ArraySlice<ClosedFinishedTask>, order: [String], resumed: Set<String>, notices: [String]) {
+    private func restoreFinishedTasks(
+        _ tasks: ArraySlice<ClosedFinishedTask>, order: [String], resumed: Set<String>, notices: [String], restoredAny: Bool
+    ) {
         guard let record = tasks.first else {
+            if restoredAny {
+                relayout(animated: false)
+                updateSidebar()
+                saveState()
+            }
             if !notices.isEmpty { presentToast(notices.joined(separator: "\n"), tone: .info, wraps: true) }
             return
         }
-        sideEffects.checkFinishedUndo(record) { [weak self] refusal, processesEnded in
+        sideEffects.checkFinishedUndo(record) { [weak self] refusal, processesEnded, missing in
             guard let self else { return }
             var notices = notices
             var resumed = resumed
+            var restored = restoredAny
             if let reason = record.checkout.sameFolder ? refusal : "its folder is gone or was replaced" {
                 notices.append("“\(NiruxURLRequest.displaySafe(record.saved.title))” stayed closed because \(reason).")
-            } else if let notice = self.restoreFinishedTask(record, order: order, processesEnded: processesEnded, resumed: &resumed),
-                      !notices.contains(notice) {
-                notices.append(notice)
+            } else if let id = record.saved.id, !self.workspaces.contains(where: { $0.id == id && !$0.isClosing }) {
+                let fresh = self.restoreFinishedTask(record, id: id, order: order, processesEnded: processesEnded, missing: missing, resumed: &resumed)
+                let notice = "A saved conversation was unavailable. Its column opened a fresh terminal."
+                if fresh && !notices.contains(notice) { notices.append(notice) }
+                restored = true
             }
-            self.restoreFinishedTasks(tasks.dropFirst(), order: order, resumed: resumed, notices: notices)
+            self.restoreFinishedTasks(tasks.dropFirst(), order: order, resumed: resumed, notices: notices, restoredAny: restored)
         }
     }
 
     private func restoreFinishedTask(
-        _ record: ClosedFinishedTask, order: [String], processesEnded: Bool, resumed: inout Set<String>
-    ) -> String? {
+        _ record: ClosedFinishedTask, id: String, order: [String], processesEnded: Bool, missing: Set<String>, resumed: inout Set<String>
+    ) -> Bool {
         var saved = record.saved
-        guard let id = saved.id, !workspaces.contains(where: { $0.id == id && !$0.isClosing }) else { return nil }
         var open = workspaces
         if let closing = open.firstIndex(where: { $0.id == id }) {
             open.remove(at: closing).containerView.removeFromSuperview()
@@ -142,8 +164,8 @@ extension NiruxShellView {
         let holders = agentSessionHolders(snapshot: ProcessSnapshot())
         var usedFreshTerminal = false
         for index in saved.columns.indices {
-            guard let (agent, session) = saved.columns[index].finishedAgentSession else { continue }
-            if !processesEnded || HeldAgentSession.find(session, in: holders) != nil || !canReopenFinishedConversation(agent, session: session)
+            guard let (_, session) = saved.columns[index].finishedAgentSession else { continue }
+            if !processesEnded || HeldAgentSession.find(session, in: holders) != nil || missing.contains(session.lowercased())
                 || !resumed.insert(session.lowercased()).inserted {
                 saved.columns[index].columnType = .terminal
                 usedFreshTerminal = true
@@ -170,16 +192,13 @@ extension NiruxShellView {
             recordThread([.init(time: Date().timeIntervalSince1970, kind: .reopened)], of: task)
         }
         for column in task.columns where column.deferredAgent != nil {
-            if !resumeDeferredAgent(column, in: task, explainResumeFailure: true), column.takeDeferredAgent() != nil {
+            if !resumeDeferredAgent(column, in: task), column.takeDeferredAgent() != nil {
                 column.restoredColumn = nil
                 column.startShell()
                 usedFreshTerminal = true
             }
         }
-        relayout(animated: false)
-        updateSidebar()
-        saveState()
-        return usedFreshTerminal ? "A saved conversation was unavailable. Its column opened a fresh terminal." : nil
+        return usedFreshTerminal
     }
 
 }

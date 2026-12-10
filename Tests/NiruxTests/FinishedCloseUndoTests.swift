@@ -62,14 +62,17 @@ extension FinishedCloseFlowTests {
             defer { actor.remove() }
             let uuid = UUID().uuidString
             let conversation = UUID().uuidString.lowercased()
+            let project = URL(fileURLWithPath: harness.home).appendingPathComponent(".claude/projects/cedar")
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+            try Data().write(to: project.appendingPathComponent(conversation + ".jsonl"))
             let (pty, process) = try addIdleClaude(actor, uuid: uuid, conversation: conversation, to: first, harness: harness)
             first.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
             shell.updateSidebar()
             let order = shell.workspaces.map(\.id)
             let received = harness.root + "/resumed-arguments"
             let cli = harness.root + "/resume-cli"
-            try ("#!/bin/bash\npwd -P > " + NiruxShellView.shellQuotedArgument(received)
-                + "\nprintf '%s\\n' \"$@\" >> " + NiruxShellView.shellQuotedArgument(received) + "\n" + actor.command())
+            try ("#!/bin/sh\npwd -P > " + NiruxShellView.shellQuotedArgument(received)
+                + "\nprintf '%s\\n' \"$@\" >> " + NiruxShellView.shellQuotedArgument(received))
                 .write(toFile: cli, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
             var launches: [String?] = []
@@ -108,17 +111,6 @@ extension FinishedCloseFlowTests {
                 return arguments?.first?.comparablePath == harness.worktree.comparablePath
                     && arguments?.dropFirst().prefix(2).elementsEqual(["--resume", conversation]) == true
             }
-            let resumedColumn = try XCTUnwrap(cedar.columns.first { $0.agentUUID == uuid })
-            let resumedPTY = try XCTUnwrap(resumedColumn.pty)
-            harness.waitUntil("Claude ran and Nirux finished watching its launch") {
-                resumedPTY.runningAgent(snapshot: ProcessSnapshot()) == .claude && resumedColumn.shellLaunch == nil
-            }
-            let running = try XCTUnwrap(resumedPTY.foregroundProcess(snapshot: ProcessSnapshot()))
-            XCTAssertEqual(kill(running.instance.pid, SIGTERM), 0)
-            harness.waitUntil("the later agent exit gave the column back to its shell") {
-                resumedPTY.foregroundProcessName(snapshot: ProcessSnapshot()).map(Shell.isShell) == true
-            }
-            XCTAssertFalse(shell.toast?.message.contains("could not be resumed") == true)
             XCTAssertEqual(cedar.columns.map(\.agentUUID), first.columns.map(\.agentUUID))
             XCTAssertEqual(fern.columns.first?.agentUUID, secondColumn)
             XCTAssertEqual(fern.openRowColumns.last?.editorColumn?.activePath, secondFolder + "/README.md")
@@ -253,37 +245,39 @@ extension FinishedCloseFlowTests {
         }
     }
 
-    func testResumeRejectedByTheCLIOpensAWorkingShellWithAnExplanation() throws {
+    func testUndoChecksTheCodexRolloutInItsConfiguredHome() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
-            let actor = AgentStandIn()
-            defer { actor.remove() }
-            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
             let task = try finishedTask("Cedar", in: harness.worktree, harness: harness)
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
             shell.addWorkspace(title: "Reading", cwd: harness.repo)
             waitForQuietFinished([task], in: harness)
+            let session = UUID().uuidString.lowercased()
             let uuid = UUID().uuidString
-            let sessionID = UUID().uuidString.lowercased()
-            _ = try addIdleClaude(actor, uuid: uuid, conversation: sessionID, to: task, harness: harness)
-            task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
+            let home = harness.root + "/codex-profile"
+            let directory = URL(fileURLWithPath: home).appendingPathComponent("sessions/2026/01/02")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let rollout = directory.appendingPathComponent("rollout-2026-01-02T03-04-05-" + session + ".jsonl")
+            task.addColumn(deferredAgent: .init(launch: .codex(resume: .session(session), mode: .default),
+                title: nil, lastStatus: .idle), agentUUID: uuid, cwd: task.cwd)
+            let codex = try XCTUnwrap(task.columns.last)
+            codex.restoredColumn = PersistedColumn(widthPreset: 1, cwd: task.cwd, columnType: .codex, webViewURL: nil,
+                claudeLaunchMode: nil, codexLaunchMode: .default, codexSessionID: session, agentUUID: uuid)
+            codex.setLaunch(directory: task.cwd, environment: ["CODEX_HOME": home])
             shell.updateSidebar()
-            shell.sideEffects.startRestoredAgent = { column, command in
-                guard command.contains("command claude ") else { return XCTFail("expected the Claude resume command") }
-                column.startShell(command: command.replacingOccurrences(of: "command claude", with: "/usr/bin/false"))
-            }
+            confirmFinished(in: harness)
+            XCTAssertFalse(task.isClosing)
+            XCTAssertNil(shell.finishedCloseUndo)
+            try Data().write(to: rollout)
             confirmFinished(in: harness)
             let banner = try XCTUnwrap(shell.finishedCloseUndo?.banner)
+            try FileManager.default.removeItem(at: rollout)
+            shell.sideEffects.startRestoredAgent = { _, _ in XCTFail("the missing rollout was launched") }
             banner.buttons.first?.performClick(nil)
-            harness.waitUntil("the failed launch explained the fresh terminal") {
-                shell.toast?.message == "The saved conversation could not be resumed. Its column opened a fresh terminal."
+            harness.waitUntil("the interrupted Codex restore opened a fresh terminal in its directory") {
+                shell.workspaces.first { $0 !== task && $0.id == task.id }?.columns.last?.pty?.childCwd?.comparablePath == task.cwd.comparablePath
             }
-            let restored = try XCTUnwrap(shell.workspaces.first { $0 !== task && $0.id == task.id })
-            let pty = try XCTUnwrap(restored.columns.first { $0.agentUUID == uuid }?.pty)
-            let directory = harness.root + "/new-shell-directory"
-            pty.sendRaw("pwd -P > " + NiruxShellView.shellQuotedArgument(directory) + "\r")
-            harness.waitUntil("the fresh shell runs commands in the saved directory") {
-                (try? String(contentsOfFile: directory, encoding: .utf8))?.trimmingCharacters(in: .newlines).comparablePath == harness.worktree.comparablePath
-            }
+            XCTAssertEqual(shell.toast?.message, "A saved conversation was unavailable. Its column opened a fresh terminal.")
         }
     }
 
@@ -358,11 +352,16 @@ extension FinishedCloseFlowTests {
             waitForQuietFinished([cedar, missing, switched], in: harness)
             confirmFinished(in: harness)
             let panel = try XCTUnwrap(shell.finishedCloseUndo?.banner)
+            harness.waitUntil("the closed tasks left the sidebar") {
+                !shell.sidebar.lastInfos.contains { [cedar.id, missing.id, switched.id].contains($0.id) }
+            }
             let check = shell.sideEffects.checkFinishedUndo
             var checked: [String?] = []
             shell.sideEffects.checkFinishedUndo = { [weak shell] record, done in
                 if !checked.isEmpty {
                     XCTAssertTrue(shell?.workspaces.contains { $0 !== cedar && $0.id == cedar.id } == true)
+                    XCTAssertFalse(shell?.sidebar.lastInfos.contains { $0.id == cedar.id } == true)
+                    XCTAssertFalse(Persistence.load()?.workspaces.contains { $0.id == cedar.id } == true)
                 }
                 checked.append(record.saved.id)
                 check(record, done)
@@ -375,6 +374,8 @@ extension FinishedCloseFlowTests {
                 shell.workspaces.contains { $0 !== cedar && $0.id == cedar.id } && shell.toast?.message.contains("stayed closed") == true
             }
             XCTAssertEqual(checked, [cedar.id, missing.id, switched.id])
+            XCTAssertTrue(shell.sidebar.lastInfos.contains { $0.id == cedar.id })
+            XCTAssertTrue(Persistence.load()?.workspaces.contains { $0.id == cedar.id } == true)
             XCTAssertNil(shell.finishedCloseUndo)
             XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && ($0.id == missing.id || $0.id == switched.id) })
             XCTAssertTrue(shell.toast?.message.contains("“Fir” stayed closed because its folder is gone") == true)
