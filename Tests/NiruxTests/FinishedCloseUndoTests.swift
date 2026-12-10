@@ -84,6 +84,8 @@ extension FinishedCloseFlowTests {
             XCTAssertEqual(offer.banner.buttons.map(\.title), ["Undo"])
             harness.waitUntil("the old shells and agent ended") { pty.hasExited && terminal.hasExited }
             XCTAssertNil(ProcessInstance.running(pid: process.pid))
+            let focusedTerminal = try XCTUnwrap(active.columns.first?.terminalView)
+            XCTAssertTrue(harness.window.makeFirstResponder(focusedTerminal))
             offer.banner.buttons.first?.performClick(nil)
             harness.waitUntil("one Undo restored both original tasks and resumed the conversation") {
                 shell.workspaces.contains { $0.id == first.id && $0 !== first }
@@ -92,6 +94,7 @@ extension FinishedCloseFlowTests {
             XCTAssertNil(shell.finishedCloseUndo)
             XCTAssertEqual(shell.workspaces.map(\.id), order)
             XCTAssertTrue(shell.activeWorkspace === active)
+            XCTAssertTrue(harness.window.firstResponder === focusedTerminal)
             XCTAssertTrue(shell.workspaces.contains { $0 === middle })
             let cedar = try XCTUnwrap(shell.workspaces.first { $0.id == first.id })
             let fern = try XCTUnwrap(shell.workspaces.first { $0.id == second.id })
