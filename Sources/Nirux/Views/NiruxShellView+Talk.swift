@@ -73,8 +73,14 @@ extension NiruxShellView {
         saveState()
         updateSidebar()
         let hours = Int(AgentQuestion.deadline / 3_600)
-        answer((allowed ? "Asked: Nirux wakes “\(name)” with your question."
-            : "Your first question to “\(name)” waits on your row for the user's Allow.")
+        let receipt = if !allowed {
+            "Your first question to “\(name)” waits on your row for the user's Allow."
+        } else if wakeHold(of: answerer, now: now) == .mergeTrain {
+            "Your question to “\(name)” waits for the merge train."
+        } else {
+            "Your question to “\(name)” is queued."
+        }
+        answer(receipt
             + " What comes of it, its answer or why none came, Nirux types into your prompt; a question ends after \(hours) hours. "
             + "Note in your notes what you wait for and why: it may come into a new conversation. End your turn now: don't wait or poll.", false)
     }

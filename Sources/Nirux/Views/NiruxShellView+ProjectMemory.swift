@@ -8,6 +8,7 @@ extension NiruxShellView {
         let folder: String
         let brief: URL?
         let spaceID: String
+        let noteSources: URL?
         let home: String
         let environment: [String: String]
         let managed: ProjectMemory.ManagedFolders
@@ -86,6 +87,7 @@ extension NiruxShellView {
             folder: folder,
             brief: SpaceBrief.briefURL(spaceID: spaceID),
             spaceID: spaceID,
+            noteSources: workspace?.isResident == true ? Persistence.stateDirectory : nil,
             home: sideEffects.homeDirectory(),
             environment: ProcessInfo.processInfo.environment,
             managed: sideEffects.claudeManagedSettings(),
@@ -158,6 +160,14 @@ extension NiruxShellView {
             }
             if let target, workspaces[target] !== activeWorkspace { switchToWorkspace(target) }
             openInEditorColumn(path: url.path, line: line, in: target.map { workspaces[$0] })
+        }
+        actions.conversation = { [weak self] sessionID in
+            guard let session = self?.sessionLedger.locatedSession(agent: .claude, sessionID: sessionID),
+                  session.record.hasConversation, session.record.isResumable else { return nil }
+            return { [weak self] in
+                self?.window?.makeKeyAndOrderFront(nil)
+                self?.resumeSession(session.record, spaceID: session.spaceID)
+            }
         }
         actions.confirm = { [weak self] alert in self?.runModal(alert) == .alertFirstButtonReturn }
         let limit = SpaceBrief.maxCharacters
@@ -405,7 +415,10 @@ extension NiruxShellView {
         return ProjectMemoryPanel.Model(
             repository: URL(fileURLWithPath: location.projectRoot).lastPathComponent,
             location: location,
-            knowledge: ProjectMemory.knowledge(folder: context.folder, brief: context.brief, location: location, bricks: bricks),
+            knowledge: ProjectMemory.knowledge(
+                folder: context.folder, brief: context.brief, location: location, bricks: bricks,
+                noteSources: context.noteSources
+            ),
             agent: context.agent,
             agentNotes: context.agentNotes,
             agentInRepository: context.agentInRepository

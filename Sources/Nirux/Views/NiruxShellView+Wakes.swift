@@ -41,7 +41,7 @@ extension NiruxShellView {
             if let replaced { said += " It replaces your wake of \(AgentWake.stamp(replaced.at, timeZone: zone)): one at a time." }
             switch wakeHold(of: caller, now: wake.at) {
             case .mergeTrain?:
-                said += " Your pull request rides a merge train now: if it still does then, the wake waits for the train to end."
+                said += " A merge train is holding this wake now. If the hold is still in effect then, the wake waits."
             case .overBudget?:
                 said += " This task is past its space's week budget: the wake waits until the user lets it go on, or the week's spend falls."
             case .dailyCap?:
@@ -76,7 +76,8 @@ extension NiruxShellView {
     /// Claude can't be read or reached now.
     @discardableResult
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
-        guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
+        guard !task.isTypingMessage, let wake = task.dueWake(now: now),
+              let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
         // A message keeps its own words: the merge is said at a wake or a look.
         let merged = wake.talk == nil ? mergedNote(of: task) : nil
@@ -144,10 +145,18 @@ extension NiruxShellView {
         cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
-    /// Why `task`'s wake would wait at `now`: its open pull request's
-    /// train first, which ends by itself.
+    /// A train can still be checking a merge when GitHub already calls the pull request merged.
     func wakeHold(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        if let pullRequest = task.prInfo, pullRequest.state == .open, mergeQueueHolds(pullRequest) { return .mergeTrain }
+        if !task.pullRequestReadFailed, let pr = task.prInfo, let repository = GitHubRepository(pullRequestURL: pr.url) {
+            if mergeQueueHolds(pr) { return .mergeTrain }
+            if !mergeQueues.values.contains(where: { $0.queueRepository == repository && $0.isRunning && !$0.isDryRun }),
+               MergeQueueLock.mayBeHeld(at: mergeQueueLockFolder.appendingPathComponent(MergeQueueLock.fileName(for: repository))) {
+                return .mergeTrain
+            }
+        } else if !task.isOutsideGitRepository && (task.pullRequestReadFailed || task.pullRequestReadAt == nil || task.prInfo != nil) {
+            if mergeQueues.values.contains(where: { $0.isRunning || $0.runsElsewhere })
+                || MergeQueueLock.anyMayBeHeld(in: mergeQueueLockFolder) { return .mergeTrain }
+        }
         return AgentWake.hold(overBudget: isOverBudget(task), wokeAt: task.wokeAt, now: now, timeZone: .current)
     }
 
@@ -253,6 +262,10 @@ extension NiruxShellView {
         }
     }
 
+    private func noteContext(for wake: AgentWake) -> AgentNoteSource.Context? {
+        .init(wake: wake, peer: wake.talk.map(otherAgent))
+    }
+
     /// Nirux's Esc at `time` stopped the turn in `column`, and no Stop says
     /// so: the wake that went before it is over, and its row says that it woke.
     func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
@@ -273,23 +286,37 @@ extension NiruxShellView {
     ) {
         guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else { return }
         let next = wake.again(after: now, timeZone: .current)
-        task[keyPath: wake.slot] = next
+        if wake.talk != nil {
+            task.isTypingMessage = true
+        } else {
+            task[keyPath: wake.slot] = next
+        }
         saveState()
         updateSidebar()
+        let context = noteContext(for: wake)
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
             let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
+            if wake.talk != nil {
+                task.isTypingMessage = false
+                if !again, task.message?.talk == wake.talk { task.message = nil }
+            }
             if !again {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 if let merged { task.mergeTold = merged }
                 self.noteWent(wake, into: column, at: now)
                 // Left for the user's Enter, the turn it starts is the user's.
                 if typed == .sent { self.noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column?.pty?.lastUserInputAt) }
-                if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
+                if typed == .sent {
+                    column?.noteTurn = context.map {
+                        .init(prompt, context: $0, at: now, delivery: .typed(process, inputAt: pty.lastInputAt))
+                    }
+                    column?.wakeWent(at: now)
+                } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
-            if again, task.isResident, task[keyPath: wake.slot] == next {
+            if again, wake.talk == nil, task.isResident, task[keyPath: wake.slot] == next {
                 task[keyPath: wake.slot] = wake
                 self.saveState()
                 self.updateSidebar()
@@ -316,7 +343,8 @@ extension NiruxShellView {
         let worker = taskWorker(task, snapshot: ProcessSnapshot())
         noteWent(wake, into: worker, at: now)
         noteTalkTurn(wake, of: task, in: worker, at: now, inputAt: nil)
-        resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
+        resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt, openingSource: noteContext(for: wake)) {
+            [weak self, weak task] message, failed in
             guard let self, let task else { return }
             // In the worker's column, which may not be the one its wake was noted in.
             let snapshot = ProcessSnapshot()

@@ -146,6 +146,7 @@ final class WorkspaceState {
     /// as a wake is: a question to answer, or what came of its own
     /// (NiruxShellView+Talk). Kept across launches; a task let go loses it.
     var message: AgentWake?
+    var isTypingMessage = false
     /// The question it asked another agent of its space, until it ends.
     /// Kept across launches; a task let go loses it.
     var asking: AgentQuestion?
@@ -217,8 +218,14 @@ final class WorkspaceState {
     /// CLI's own.
     var effort: AgentEffort?
     private(set) var gitContext: GitContext?
+    private var nonRepositoryDirectory: String?
+    var isOutsideGitRepository: Bool {
+        guard let nonRepositoryDirectory else { return false }
+        return nonRepositoryDirectory == URL(fileURLWithPath: focusedWorkingDirectory).standardizedFileURL.path
+    }
     private var gitContextObservationGeneration: UInt64 = 0
     private var gitContextObservation: GitContextObservation?
+    private(set) var pullRequestReadFailed = false
     private var pullRequestObservationGeneration: UInt64 = 0
     private var pullRequestObservation: PullRequestObservation?
     private var diffStatsObservationGeneration: UInt64 = 0
@@ -569,6 +576,7 @@ extension WorkspaceState {
 
     @discardableResult
     func updateGitContext(_ context: GitContext?) -> Bool {
+        nonRepositoryDirectory = nil
         gitContextObservationGeneration &+= 1
         gitContextObservation = nil
         return replaceGitContext(context)
@@ -595,6 +603,7 @@ extension WorkspaceState {
               gitContextObservation?.generation == observation.generation
         else { return .stale }
         gitContextObservation = nil
+        nonRepositoryDirectory = result == .notRepository ? observation.workingDirectory : nil
         switch result {
         case .observed(let context):
             return replaceGitContext(context) ? .changed : .unchanged
@@ -656,6 +665,7 @@ extension WorkspaceState {
         guard gitContext == context,
               !(context.identity.isDirty && Self.isTerminalPullRequest(info))
         else { return false }
+        pullRequestReadFailed = false
         pullRequestReadAt = readStartedAt
         if lastMergedAt != info?.mergedAt { lastMergedAt = info?.mergedAt }
         guard prInfo != info else { return false }
@@ -706,6 +716,7 @@ extension WorkspaceState {
               pullRequestObservation?.generation == observation.generation
         else { return false }
         pullRequestObservation = nil
+        pullRequestReadFailed = true
         return true
     }
 

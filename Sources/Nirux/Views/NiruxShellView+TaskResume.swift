@@ -51,7 +51,7 @@ extension NiruxShellView {
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        opening: String? = nil, answer: @escaping LeadAnswer
+        opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -151,7 +151,9 @@ extension NiruxShellView {
                     finish("Nirux couldn’t save the new Mission route. Retry the switch.", true)
                     return false
                 }
-                sessionLedger.closeSessions(ofWorker: uuid, at: Date().timeIntervalSince1970)
+                let now = Date().timeIntervalSince1970
+                column.noteTurn = openingSource.map { .init(prompt, context: $0, at: now, delivery: .launch) }
+                sessionLedger.closeSessions(ofWorker: uuid, at: now)
                 DispatchQueue.main.async {
                     self.confirmTaskLaunch(choice, in: task, column: column, deadline: .now() + 12, answer: finish)
                 }

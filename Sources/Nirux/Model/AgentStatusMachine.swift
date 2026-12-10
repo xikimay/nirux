@@ -125,6 +125,22 @@ struct AgentStatusMachine {
     /// which the output fallback also drives, a suspend (Ctrl-Z) and `fg`
     /// leave it as it was.
     private(set) var hookTurnInFlight = false
+    struct RunningCall {
+        let id: String
+        let session: String?
+        let tool: String?
+        let at: TimeInterval
+        let expectedEdit: Data?
+
+        init(_ event: AgentHookEvent) {
+            id = event.toolUseID ?? ""
+            session = event.sessionID
+            tool = event.toolName
+            at = event.timestamp
+            expectedEdit = if case .expectedEdit(let digest) = event.noteChange { digest } else { nil }
+        }
+    }
+
     /// The main thread's tool calls in flight, by `tool_use_id` ("" for a
     /// call an older receiver sent without one): from PreToolUse to its
     /// PostToolUse, or to the PermissionDenied of a call auto mode refused.
@@ -132,7 +148,12 @@ struct AgentStatusMachine {
     /// turn's end forgets it, or a prompt after an interrupt. (A prompt
     /// alone doesn't: Claude submits peer messages and poll results as
     /// prompts while a call runs.)
-    private var mainCallsRunning: [String] = []
+    private var mainCallsRunning: [RunningCall] = []
+
+    func runningCall(_ id: String, sessionID: String) -> RunningCall? {
+        mainCallsRunning.first { $0.id == id && $0.session == sessionID }
+    }
+
     /// The main thread's last prompt or tool event in the turn in flight;
     /// nil between turns.
     private var mainTurnMovedAt: TimeInterval?
@@ -440,7 +461,7 @@ struct AgentStatusMachine {
             noteMainThreadMoved(event)
             if event.agentID == nil {
                 mainTurnMovedAt = now
-                mainCallsRunning.append(event.toolUseID ?? "")
+                mainCallsRunning.append(RunningCall(event))
             }
             noteProgress(of: event)
             resumeUnlessBlocked()
@@ -1188,7 +1209,7 @@ struct AgentStatusMachine {
     /// Claude stops then wake nothing.
     private mutating func noteCallOver(_ event: AgentHookEvent) {
         guard event.agentID == nil else { return }
-        if let index = mainCallsRunning.firstIndex(of: event.toolUseID ?? "") { mainCallsRunning.remove(at: index) }
+        if let index = mainCallsRunning.firstIndex(where: { $0.id == (event.toolUseID ?? "") }) { mainCallsRunning.remove(at: index) }
         if mainTurnMovedAt.map({ turnStoppedAt < $0 }) ?? true { mainTurnMovedAt = event.timestamp }
     }
 

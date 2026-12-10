@@ -29,6 +29,16 @@ final class ProjectMemoryTests: XCTestCase {
 
     // MARK: - Memory files
 
+    func testAnOversizedNotePreviewsOnlyItsStartAndCannotOverwriteTheRest() throws {
+        let start = String(repeating: "x", count: 256 * 1024)
+        let whole = start + "End."
+        try write("large.md", whole)
+        let note = try XCTUnwrap(ProjectMemory.read(directory: directory)?.memories.first)
+        XCTAssertEqual(note.body.utf8.count, start.utf8.count)
+        XCTAssertThrowsError(try ProjectMemory.replaceMemoryText(fileName: note.fileName, in: directory, expected: note.body, with: "New."))
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("large.md"), encoding: .utf8).utf8.count, whole.utf8.count)
+    }
+
     /// As Claude Code stamps them: nested metadata with its own keys, a
     /// quoted description; older ones put `type` at the top; Windows line
     /// endings too.
@@ -390,6 +400,38 @@ final class ProjectMemoryLocationTests: XCTestCase {
 
     private func locate(_ folder: String, _ environment: [String: String] = [:]) -> ProjectMemory.Location {
         ProjectMemory.locate(folder: folder, home: home, environment: environment, managed: managed)
+    }
+
+    func testOnlyTheSuccessfulToolAndFileItWroteCanSupplyANoteSource() throws {
+        let project = root + "/orchard"
+        let env = ["HOME": home, "CLAUDE_PROJECT_DIR": project]
+        try write(home + "/.claude/settings.json", #"{"autoMemoryDirectory":"~/notebook"}"#)
+        let path = home + "/notebook/fruit.md"
+        let contents = "Two pears and two apples."
+        try write(path, contents)
+        let input: [String: Any] = ["file_path": path, "content": contents]
+        let payload: [String: Any] = ["hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": input]
+        func receipt(_ changes: [String: Any]) -> ProjectMemory.NoteChange? {
+            ProjectMemory.noteChange(payload.merging(changes) { _, new in new }, environment: env, managed: managed)
+        }
+        let revision = try XCTUnwrap(receipt([:]))
+        XCTAssertNil(receipt(["hook_event_name": "PostToolUseFailure"]))
+        XCTAssertNil(receipt(["tool_name": "Read"]))
+        XCTAssertNil(receipt(["agent_id": "nested"]))
+        XCTAssertNil(receipt(["tool_response": ["userModified": true]]))
+        XCTAssertNil(receipt(["tool_response": ["interrupted": true]]))
+        XCTAssertNil(receipt(["tool_input": ["file_path": path, "content": "Six pears and six apples."]]))
+        let edit: [String: Any] = ["file_path": path, "old_string": "two", "new_string": "three", "replace_all": true]
+        let changes: [String: Any] = ["tool_name": "Edit", "tool_input": edit]
+        let before = receipt(changes.merging(["hook_event_name": "PreToolUse"]) { _, new in new })
+        try write(path, "Two pears and three apples.")
+        guard case .written(let after, _) = try XCTUnwrap(receipt(changes)) else { return XCTFail("No edit revision") }
+        XCTAssertEqual(before, .expectedEdit(after.digest))
+        XCTAssertNotEqual(receipt(changes), revision)
+        for outside in [home + "/notebook-else/fruit.md", home + "/notebook/MEMORY.md", home + "/notebook/team/fruit.md"] {
+            try write(outside, contents)
+            XCTAssertNil(receipt(["tool_input": ["file_path": outside, "content": contents]]), outside)
+        }
     }
 
     /// Values from Claude Code's own function run in Node: only ASCII
