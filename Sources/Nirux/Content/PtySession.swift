@@ -103,6 +103,10 @@ final class PtySession: @unchecked Sendable {
     /// The shell's pid while it runs.
     var shellPID: pid_t? { state.childPid > 0 ? state.childPid : nil }
 
+    func runningCall(_ id: String, sessionID: String) -> AgentStatusMachine.RunningCall? {
+        state.machine.runningCall(id, sessionID: sessionID)
+    }
+
     /// Start of the agent's current turn (drives the "working · 12m"
     /// display in the sidebar). Nil between turns.
     var agentTurnStartedAt: Date? {

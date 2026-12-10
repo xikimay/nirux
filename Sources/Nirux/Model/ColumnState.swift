@@ -19,6 +19,7 @@ final class ColumnState {
     private(set) var hasSurface = false
     var webViewColumn: WebViewColumn?
     var editorColumn: EditorColumn?
+    var noteTurn: AgentNoteTurn?
     /// A wake went into its Claude and the turn it started isn't over:
     /// when it went, and the last key its terminal had then
     /// (`PtySession.lastInputAt`). In memory only, as the turn.

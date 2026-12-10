@@ -285,6 +285,7 @@ final class WorkspaceStore {
             (workspaces[index].message, workspaces[index].asking) = (nil, nil)
             workspaces[index].columns.forEach {
                 $0.wakeTurn = nil
+                $0.noteTurn = nil
                 $0.letDeferredAgentRest()
             }
         }

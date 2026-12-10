@@ -126,6 +126,8 @@ A kept agent can ask another agent of its space one question with its `ask_agent
 
 <img src="images/kept-agents-knows.png" width="450" alt="The window’s list under the heading “What Moving knows”: a rule of the brief, then two notes of the agent">
 
+Select a note to see when it was last written. If an ordinary Nirux task wrote the note in shared memory, the source names that task. A wake names its reason, a look names what the agent was watching, and a question or answer names the other agent. **Open the conversation** opens the writing session through Session History. A later confirmed edit updates the source. Nirux verifies the main Claude session’s Write and Edit calls against the bytes it can read (up to 256 KiB per note). Older notes, shell or external edits, and other changes it cannot verify show **Source unknown** and remain readable and editable.
+
 In a repository, Claude Code keeps one memory for all its checkouts: for an agent in a worktree, the list says these are the repository's notes, which every Claude Code task in it reads and adds to.
 
 Codex and Antigravity keep no notes of their own there. For them the list holds the brief's rules and the folder's `AGENTS.md` or `CLAUDE.md`, which they read. An empty list says the agent writes its notes as it works only while one of its terminals runs Claude Code.

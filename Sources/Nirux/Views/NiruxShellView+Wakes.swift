@@ -253,6 +253,10 @@ extension NiruxShellView {
         }
     }
 
+    private func noteContext(for wake: AgentWake) -> AgentNoteSource.Context? {
+        .init(wake: wake, peer: wake.talk.map(otherAgent))
+    }
+
     /// Nirux's Esc at `time` stopped the turn in `column`, and no Stop says
     /// so: the wake that went before it is over, and its row says that it woke.
     func wakeTurnStopped(in column: ColumnState, at time: TimeInterval) {
@@ -276,6 +280,7 @@ extension NiruxShellView {
         task[keyPath: wake.slot] = next
         saveState()
         updateSidebar()
+        let context = noteContext(for: wake)
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
@@ -286,7 +291,12 @@ extension NiruxShellView {
                 self.noteWent(wake, into: column, at: now)
                 // Left for the user's Enter, the turn it starts is the user's.
                 if typed == .sent { self.noteTalkTurn(wake, of: task, in: column, at: now, inputAt: column?.pty?.lastUserInputAt) }
-                if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
+                if typed == .sent {
+                    column?.noteTurn = context.map {
+                        .init(prompt, context: $0, at: now, delivery: .typed(process, inputAt: pty.lastInputAt))
+                    }
+                    column?.wakeWent(at: now)
+                } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
             if again, task.isResident, task[keyPath: wake.slot] == next {
@@ -316,7 +326,8 @@ extension NiruxShellView {
         let worker = taskWorker(task, snapshot: ProcessSnapshot())
         noteWent(wake, into: worker, at: now)
         noteTalkTurn(wake, of: task, in: worker, at: now, inputAt: nil)
-        resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt) { [weak self, weak task] message, failed in
+        resumeTask(task, with: TaskAgentChoice(agent: .claude, model: model), freshStart: true, opening: prompt, openingSource: noteContext(for: wake)) {
+            [weak self, weak task] message, failed in
             guard let self, let task else { return }
             // In the worker's column, which may not be the one its wake was noted in.
             let snapshot = ProcessSnapshot()
