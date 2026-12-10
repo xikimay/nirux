@@ -424,16 +424,25 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     private func returningToPrompt(shortcut: UInt8, initial: String = "", edit: String? = nil) throws {
-        try withClaudeTask(workerCommand: promptCommand) { harness, task, cloud, worker in
+        let program = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-prompt-\(UUID().uuidString).pl")
+        try Self.promptProgram.write(to: program, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: program) }
+        try withClaudeTask(workerCommand: { worker in
+            "set +m; stty -icanon -echo -isig min 1 time 0; exec -a claude /usr/bin/perl "
+                + NiruxShellView.shellQuotedArgument(program.path) + " " + NiruxShellView.shellQuotedArgument(worker.received.path)
+        }) { harness, task, cloud, worker in
             let shell = harness.shell
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
-            shell.switchToWorkspace(index)
-            if !shell.isSidebarExpanded { shell.toggleSidebar() }
-            let wait = try question(in: task, harness, cloud)
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            let claude = try XCTUnwrap(column.lastForegroundAgent)
             let screen = { pty.terminalSession.readViewportText() ?? "" }
+            shell.switchToWorkspace(index)
+            if !shell.isSidebarExpanded { shell.toggleSidebar() }
+            guard harness.waitUntil("the foreground Claude drew its prompt", {
+                pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .claude && screen().contains("main · 42%")
+            }) else { return }
+            let wait = try question(in: task, harness, cloud)
+            let claude = try XCTUnwrap(column.lastForegroundAgent)
             if !initial.isEmpty {
                 pty.sendRaw(initial)
                 harness.waitUntil("the original draft") { worker.input.contains(initial) && pty.hasPromptDraft }
@@ -533,8 +542,7 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
-    private func promptCommand(_ worker: AgentStandIn) -> String {
-        let reader = #"""
+    private static let promptProgram = #"""
         use utf8;
         binmode STDOUT, ":encoding(UTF-8)";
         STDOUT->autoflush(1);
@@ -569,9 +577,6 @@ final class CloudJournalFlowTests: XCTestCase {
             draw();
         }
         """#
-        return "set +m; stty -icanon -echo -isig min 1 time 0; exec -a claude /usr/bin/perl -e "
-            + NiruxShellView.shellQuotedArgument(reader) + " " + NiruxShellView.shellQuotedArgument(worker.received.path)
-    }
 
     func testAnEditorOrSuspendedClaudeKeepsItsQuestion() throws {
         try withClaudeTask { harness, task, cloud, worker in
@@ -686,9 +691,11 @@ final class CloudJournalFlowTests: XCTestCase {
             shell.pasteCloudAnswer(link)
             harness.waitUntil("the original Claude received its answer after fg without a new Stop") {
                 worker.input.contains("first marker\u{1B}[200~For the first Claude\u{1B}[201~")
+                    && task.cloudJournal?.line.runner?.waits == []
             }
             try hook(.stop, of: column, in: shell, saying: "A later turn")
             shell.syncCloudJournals(snapshot: returned)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [NiruxShellView.cloudTurnStop(pty.agentLastTurnEndedAt)])
             shell.readsProcesses = { ProcessSnapshot(entries: replacement) }
             shell.syncCloudJournals(snapshot: alone)
             let stopped = try XCTUnwrap(task.cloudJournal).line
