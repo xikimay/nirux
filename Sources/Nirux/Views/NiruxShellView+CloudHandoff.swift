@@ -445,7 +445,10 @@ extension NiruxShellView {
         guard !cloudStatusesRefreshing, !servers.isEmpty else { return }
         cloudStatusesRefreshing = true
         Task { [self] in
-            defer { cloudStatusesRefreshing = false }
+            defer {
+                cloudStatusesRefreshing = false
+                updateSidebar()
+            }
             var running: [(id: String, server: URL, client: NiruxCloudClient)] = []
             for server in servers {
                 let held = workspaces.compactMap { $0.cloudTask?.server == server ? $0.cloudTask?.id : nil }
@@ -459,7 +462,17 @@ extension NiruxShellView {
                     if summary?.owner == .cloud, summary?.wanted == .cloud { running.append((id, server, client)) }
                 }
             }
-            updateSidebar()
+            readNews(running)
+        }
+    }
+
+    /// One reading of the journals at a time, apart from the statuses: a
+    /// reading still going when the next refresh comes is left to finish.
+    private func readNews(_ running: [(id: String, server: URL, client: NiruxCloudClient)]) {
+        guard !cloudNewsReading, !running.isEmpty else { return }
+        cloudNewsReading = true
+        Task { [self] in
+            defer { cloudNewsReading = false }
             for task in running { await readNews(of: task.id, on: task.server, client: task.client) }
         }
     }
@@ -481,9 +494,9 @@ extension NiruxShellView {
         Task { for news in next.news { await tell(news, of: id, on: server) } }
     }
 
-    /// The banner a task here gives, naming the task and nothing its agent
-    /// said. With "Alert only when Claude asks something", Sonnet reads the
-    /// turn's last message first, as for a task here.
+    /// A banner, as for a task here, naming the task and nothing its agent
+    /// said; none while Nirux is in front. With "Alert only when Claude asks
+    /// something", Sonnet reads the turn's last message first, as here.
     private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
         guard !NSApp.isActive else { return }
         let reason: AgentAttentionReason? = switch news {

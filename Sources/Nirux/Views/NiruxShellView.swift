@@ -256,6 +256,7 @@ final class NiruxShellView: NSView {
     /// there: the next reading goes on from it (`readNews`).
     var cloudJournalRead: [String: NiruxCloud.Reading] = [:]
     var cloudStatusesRefreshing = false
+    var cloudNewsReading = false
     var cloudCleanupRunning = false
     var missionWaits = MissionWaitState()
     /// What merge waits looked up (NiruxShellView+MergeWaits).

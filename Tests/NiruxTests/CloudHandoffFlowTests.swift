@@ -420,7 +420,7 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.written.append(asks("p2"))
             var refreshed = false
             harness.waitUntil("a refresh once asked back") {
-                guard !harness.shell.cloudStatusesRefreshing else { return false }
+                guard !harness.shell.cloudStatusesRefreshing, !harness.shell.cloudNewsReading else { return false }
                 if refreshed { return true }
                 harness.shell.refreshCloudStatuses()
                 refreshed = harness.shell.cloudStatusesRefreshing
