@@ -204,8 +204,8 @@ final class TaskResumeFlowTests: XCTestCase {
                 try startup.write(toFile: harness.home + "/" + file, atomically: true, encoding: .utf8)
             }
             let launch = ShellSideEffects().runAgentLaunch
-            harness.shell.sideEffects.runAgentLaunch = { column, _, _, setup, jobs in
-                launch(column, "(\(agy.command(named: "agy")))", .agy, setup, jobs)
+            harness.shell.sideEffects.runAgentLaunch = { column, _, _, setup, jobs, sessionID in
+                launch(column, "(\(agy.command(named: "agy")))", .agy, setup, jobs, sessionID)
             }
             let title = "Review invoices"
             let started = try harness.callLeadTool(LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository], lead: lead)

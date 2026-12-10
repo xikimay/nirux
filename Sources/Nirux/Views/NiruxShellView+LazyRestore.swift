@@ -69,7 +69,7 @@ extension NiruxShellView {
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
         let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
-        sideEffects.startRestoredAgent(column, command, launch.agent)
+        sideEffects.startRestoredAgent(column, command, launch)
         scheduleMetadataRefresh()
         return true
     }

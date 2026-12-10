@@ -83,6 +83,43 @@ final class SessionHistoryFlowTests: XCTestCase {
             .compactMap { if case .row(let row) = $0 { return palette.filteredActions[row] } else { return nil } }
     }
 
+    func testStartAgainFocusesTheOtherColumnThatHoldsTheConversation() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let workspace = try XCTUnwrap(shell.activeWorkspace)
+            let session = Self.flowID
+            let record = Self.session(session, title: "Check export", folder: harness.worktree, workspaceID: workspace.id)
+            try Self.seed([record], in: harness)
+            let run = ShellSideEffects().runAgentLaunch
+            shell.sideEffects.runAgentLaunch = { column, _, agent, setup, jobs, sessionID in
+                run(column, "false", agent, setup, jobs, sessionID)
+            }
+            shell.resumeSession(record, spaceID: shell.activeProfileID)
+            harness.waitUntil("the history launch fails") { workspace.columns.last?.shellLaunch?.didNotStart == true }
+            let failedIndex = workspace.columns.count - 1
+            let failed = workspace.columns[failedIndex]
+            let initial = try XCTUnwrap(failed.shellLaunch)
+            let workspaceIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace })
+            shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
+            harness.waitUntil("the retry fails") { failed.shellLaunch.map { $0.id != initial.id && $0.didNotStart } == true }
+            let retry = try XCTUnwrap(failed.shellLaunch)
+            XCTAssertEqual(retry.sessionID, session)
+
+            shell.sessionResume.forgetLaunch(in: failed)
+            shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in }
+            shell.resumeSession(record, spaceID: shell.activeProfileID)
+            harness.waitUntil("history opens another column") { workspace.columns.count == failedIndex + 2 }
+            let other = try XCTUnwrap(workspace.columns.last)
+            shell.focusWorkspace(id: workspace.id, column: failedIndex)
+            var replays = 0
+            shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in replays += 1 }
+            shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
+            XCTAssertEqual(replays, 0)
+            XCTAssertEqual(shell.toast?.message, "This conversation is open in another column")
+            XCTAssertIdentical(workspace.columns[workspace.focusedIndex], other)
+        }
+    }
+
     func testPastSessionsResumeInTheirWorkspaceUnlessAColumnHoldsThem() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell

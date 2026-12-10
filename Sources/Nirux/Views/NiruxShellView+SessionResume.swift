@@ -35,6 +35,7 @@ final class SessionResumeState {
     private var launches: [Launch] = []
     /// How long Resume reserves the session while its agent starts.
     static let launchGrace: TimeInterval = 30
+    static let startupHoldLimit: TimeInterval = 10 * 60
 
     func noteLaunch(of sessionID: String, in column: ColumnState, now: TimeInterval) {
         launches.removeAll { $0.column === column || !holds($0, now: now) }
@@ -54,7 +55,8 @@ final class SessionResumeState {
     /// launch waits on the shell's startup (a passphrase, a question).
     private func holds(_ launch: Launch, now: TimeInterval) -> Bool {
         guard let column = launch.column else { return false }
-        return now - launch.at <= Self.launchGrace || column.shellLaunch?.waitsOnStartup == true
+        let age = now - launch.at
+        return age <= Self.launchGrace || (age < Self.startupHoldLimit && column.shellLaunch?.waitsOnStartup(at: now) == true)
     }
 }
 
@@ -319,7 +321,8 @@ extension NiruxShellView {
         guard let launch = Self.launch(of: record.agent, resume: .session(record.sessionID), model: record.agentModel, in: workspace) else { return }
         // An imported conversation joins the history as its agent starts.
         sessionLedger.importSession(record, spaceID: workspace.profileID)
-        sideEffects.launchAgent(column, resumeLaunchCommand(launch, workingDirectory: directory, in: workspace, column: column), record.agent, nil)
+        let command = resumeLaunchCommand(launch, workingDirectory: directory, in: workspace, column: column)
+        sideEffects.launchAgent(column, command, record.agent, nil, sessionID: launch.sessionID)
         updateSidebar()
         focusActiveTerminal(in: window)
     }
@@ -362,6 +365,14 @@ extension NiruxShellView {
         let held = HeldAgentSession.find(record.sessionID, in: agentSessionHolders(snapshot: ProcessSnapshot()))
             ?? recordedColumn(of: record)
         return held.map(goTo) ?? false
+    }
+
+    func otherHolder(of sessionID: String, agent: CodingAgent, outside column: ColumnState, snapshot: ProcessSnapshot) -> HeldAgentSession? {
+        let others = agentSessionHolders(snapshot: snapshot).filter { $0.columnID != column.id }
+        if let held = HeldAgentSession.find(sessionID, in: others) { return held }
+        guard let record = sessionLedger.session(agent: agent, sessionID: sessionID), let held = recordedColumn(of: record),
+              held.columnID != column.id else { return nil }
+        return held
     }
 
     /// The column the history still has the session running in, when

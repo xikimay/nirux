@@ -55,12 +55,15 @@ struct ShellSideEffects {
     /// Runs an agent's launch command as a terminal column's shell's command
     /// (`ColumnState.launch`); `agent`: the agent it starts, if any;
     /// `setup`: the setup script's line, run before it.
-    var runAgentLaunch: @MainActor (ColumnState, String, CodingAgent?, String?, ColumnState.RestartJobs) -> Void = {
-        column, command, agent, setup, jobs in column.launch(command, agent: agent, setup: setup, waitingFor: jobs)
+    var runAgentLaunch: @MainActor (ColumnState, String, CodingAgent?, String?, ColumnState.RestartJobs, String?) -> Void = {
+        column, command, agent, setup, jobs, sessionID in column.launch(command, agent: agent, sessionID: sessionID, setup: setup, waitingFor: jobs)
     }
 
-    func launchAgent(_ column: ColumnState, _ command: String, _ agent: CodingAgent?, _ setup: String?, waitingFor jobs: ColumnState.RestartJobs = .allDescendants) {
-        runAgentLaunch(column, command, agent, setup, jobs)
+    func launchAgent(
+        _ column: ColumnState, _ command: String, _ agent: CodingAgent?, _ setup: String?,
+        sessionID: String? = nil, waitingFor jobs: ColumnState.RestartJobs = .allDescendants
+    ) {
+        runAgentLaunch(column, command, agent, setup, jobs, sessionID)
     }
 
     /// Ends a terminal's shell and starts it again running an agent's
@@ -86,8 +89,8 @@ struct ShellSideEffects {
 
     /// Starts a restored agent column's shell with the agent's launch
     /// command (see `DeferredAgentLaunch`).
-    var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String, _ agent: CodingAgent) -> Void = { column, command, agent in
-        column.launch(command, agent: agent)
+    var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String, _ launch: AgentLaunch) -> Void = { column, command, launch in
+        column.launch(command, agent: launch.agent, sessionID: launch.sessionID)
     }
 
     /// Tells a terminal the display it is on (see `TerminalDisplayID`).

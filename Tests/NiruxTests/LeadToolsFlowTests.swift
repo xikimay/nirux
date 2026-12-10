@@ -39,8 +39,8 @@ final class LeadToolsFlowTests: XCTestCase {
                 .write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
             let launch = ShellSideEffects().runAgentLaunch
-            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
             }
             let front = shell.activeWorkspace
             let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
@@ -73,9 +73,9 @@ final class LeadToolsFlowTests: XCTestCase {
             let claude = harness.root + "/claude"
             let launch = ShellSideEffects().runAgentLaunch
             var restartJobs: [ColumnState.RestartJobs] = []
-            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
                 restartJobs.append(jobs)
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
             }
             let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
             XCTAssertFalse(started.isError, started.text)
@@ -155,8 +155,8 @@ final class LeadToolsFlowTests: XCTestCase {
             try leadTurnEnded()
             let claude = harness.root + "/claude"
             let launch = ShellSideEffects().runAgentLaunch
-            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
             }
             let started = try call(LeadTools.startTask, ["description": "Fix the parser"], from: lead.workspace, agentUUID: leadUUID, in: harness)
             XCTAssertFalse(started.isError, started.text)

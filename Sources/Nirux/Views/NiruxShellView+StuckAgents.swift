@@ -48,6 +48,7 @@ extension NiruxShellView {
         }
         if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
         recordLaunchFailure(of: column, in: workspace, now: now)
+        column.refreshFailedLaunch(snapshot: snapshot, now: ProcessInfo.processInfo.systemUptime)
         let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)
@@ -167,7 +168,18 @@ extension NiruxShellView {
         guard let (column, pty) = stuckAgentTerminal(workspaceIndex: workspaceIndex, columnIndex: columnIndex),
               let launch = column.shellLaunch, launch.didNotStart else { return }
         guard pty.hasExited || Self.shellIsAlone(pty, snapshot: snapshot) else { return showToast(Self.somethingElseRuns) }
-        sideEffects.launchAgent(column, launch.command, launch.agent, launch.setupAgain, waitingFor: .onTerminal)
+        if let id = launch.sessionID {
+            if let held = otherHolder(of: id, agent: launch.agent, outside: column, snapshot: snapshot),
+               let workspace = workspaces.first(where: { $0.id == held.workspaceID }),
+               let index = workspace.columns.firstIndex(where: { $0.id == held.columnID }) {
+                focusWorkspace(id: workspace.id, column: index)
+                return showToast("This conversation is open in another column")
+            }
+            guard !sessionResume.inFlight.contains(AgentSessionRecord.key(agent: launch.agent.rawValue, sessionID: id))
+            else { return showToast("This conversation is already resuming") }
+            sessionResume.noteLaunch(of: id, in: column, now: ProcessInfo.processInfo.systemUptime)
+        }
+        sideEffects.launchAgent(column, launch.command, launch.agent, launch.setupAgain, sessionID: launch.sessionID, waitingFor: .onTerminal)
     }
 
     /// Show clicked under a launch still in its shell's startup files: its
@@ -356,6 +368,6 @@ extension NiruxShellView {
             in: workspace, column: column
         )
         column.dismissAgentExit()
-        sideEffects.launchAgent(column, command, .claude, nil)
+        sideEffects.launchAgent(column, command, .claude, nil, sessionID: exit.sessionID)
     }
 }

@@ -42,7 +42,7 @@ final class GrokCLITests: XCTestCase {
             let grok = GrokStandIn(in: harness.root)
             try grok.install()
             for file in [".zshrc", ".bash_profile"] {
-                try "read -r passphrase".write(to: grok.home.appendingPathComponent(file), atomically: true, encoding: .utf8)
+                try "touch \"$HOME/startup-entered\"; read -r passphrase".write(to: grok.home.appendingPathComponent(file), atomically: true, encoding: .utf8)
             }
             let space = try NewTaskFlowTests.anchoredSpace(harness)
             shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
@@ -58,7 +58,10 @@ final class GrokCLITests: XCTestCase {
             shell.restoreState()
             _ = shell.resumeAllDeferredAgents()
             let restored = try XCTUnwrap(shell.workspaces.first { $0.profileID == space.id }?.columns.first)
-            harness.waitUntil("the restored Grok waits on shell startup") { restored.shellLaunch?.waitsOnStartup == true }
+            harness.waitUntil("Grok’s shell reached its startup prompt") {
+                FileManager.default.fileExists(atPath: grok.home.appendingPathComponent("startup-entered").path)
+            }
+            XCTAssertEqual(restored.shellLaunch?.sessionID, session)
             let pastGrace = ProcessInfo.processInfo.systemUptime + SessionResumeState.launchGrace + 1
             XCTAssertEqual(shell.sessionResume.launchedSession(in: restored, now: pastGrace), session)
             try XCTUnwrap(restored.pty).sendRaw("open\r")
