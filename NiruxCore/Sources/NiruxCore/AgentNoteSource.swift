@@ -97,17 +97,17 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
 
     public static func prune(in state: URL, limit: Int = 500) {
         let directory = state.appendingPathComponent("note-sources")
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
-                                                                       options: .skipsHiddenFiles) else { return }
         var kept: [(file: URL, written: TimeInterval)] = []
-        for file in files {
-            guard let source = stored(at: file) else { continue }
-            if let path = source.filePath, access(path, F_OK) != 0, errno == ENOENT || errno == ENOTDIR {
+        for entry in PosixDirectory.list(directory.path) where entry.name.count == SHA256.byteCount * 2 && entry.name.allSatisfy(\.isHexDigit) {
+            let file = directory.appendingPathComponent(entry.name)
+            let source = stored(at: file)
+            if let path = source?.filePath, access(path, F_OK) != 0, errno == ENOENT || errno == ENOTDIR {
                 unlink(file.path)
             } else {
-                kept.append((file, source.revision.modifiedAt))
+                kept.append((file, source?.revision.modifiedAt ?? -.infinity))
             }
         }
+        guard kept.count > limit else { return }
         for item in kept.sorted(by: { $0.written > $1.written }).dropFirst(max(0, limit)) {
             unlink(item.file.path)
         }
