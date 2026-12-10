@@ -185,9 +185,6 @@ extension NiruxShellView {
         }
     }
 
-    /// `refocusing`: false for a close the user didn't make (a Lead's
-    /// tool), which leaves the keyboard where it is. A Lead closes only
-    /// `turningLeadOff`.
     func closeWorkspace(at index: Int, refocusing: Bool = true, turningLeadOff: Bool = false) {
         guard workspaceStore.remainingWorkspaceCount > 1,
               let wsToRemove = workspaces[safe: index], !wsToRemove.isClosing, !wsToRemove.isStarting,

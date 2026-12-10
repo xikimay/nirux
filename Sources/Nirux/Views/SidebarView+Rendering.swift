@@ -2,6 +2,10 @@ import AppKit
 
 // MARK: - Rendering
 
+private final class FinishedCloseButton: NSButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor && window != nil }
+}
+
 extension SidebarView {
 
     /// Main entry point for rebuilding the sidebar's content: the rail or
@@ -13,7 +17,11 @@ extension SidebarView {
             rebuildSkippedDuringDrag = true
             return
         }
-        defer { taskPreview.refresh() }
+        let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
+        defer {
+            if closeHadFocus, let button = finishedCloseButton { window?.makeFirstResponder(button) }
+            taskPreview.refresh()
+        }
         lastLayoutSize = bounds.size
         isRebuildAsked = false
         rebuildSkippedDuringDrag = false
@@ -716,7 +724,7 @@ extension SidebarView {
             return self?.onCloseFinished != nil
         }])
         if let close = row.trailing {
-            let button = NSButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
+            let button = FinishedCloseButton(title: Self.closeFinishedTitle, target: self, action: #selector(pressFinishedClose))
             button.isBordered = false
             button.font = close.font
             button.contentTintColor = Theme.Color.textSecondary

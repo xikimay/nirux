@@ -605,7 +605,10 @@ final class UIFlowHarness {
         let gh = root + "/gh"
         try """
         #!/bin/sh
-        for arg in "$@"; do case "$arg" in --head=*) branch="${arg#--head=}";; esac; done
+        while [ "$#" -gt 0 ]; do
+            case "$1" in --head=*) branch="${1#--head=}";; --head) shift; branch="$1";; esac
+            shift
+        done
         file="$(dirname "$0")/prs/$(printf '%s' "$branch" | tr '/' '-').json"
         if [ -f "$file" ]; then cat "$file"; else echo '[]'; fi
         """.write(toFile: gh, atomically: true, encoding: .utf8)

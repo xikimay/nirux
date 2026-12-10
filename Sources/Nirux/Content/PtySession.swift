@@ -1036,6 +1036,10 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
+    var shellHasDraft: Bool {
+        hasPromptDraft && state.machine.lastDraftInputAt > state.shellInterruptAt
+    }
+
     func sendShellLaunchCommand(_ command: String) {
         let hadDraft = hasPromptDraft
         sendRaw("\(command)\n")
@@ -1301,10 +1305,20 @@ private final class PtyState: @unchecked Sendable {
     /// Ctrl+L redraw nudge. Once open, a TUI repaint can still resurface
     /// an old URL — at most one proposal per port, and only if listening.
     private var hasTypedInput = false
+    private(set) var shellInterruptAt: TimeInterval = 0
 
     func noteTypedInput(_ data: Data, byNirux: Bool = false) {
         guard data != Self.redrawNudge else { return }
-        machine.noteKeystroke(now: now, keys: data, byNirux: byNirux)
+        let time = now
+        machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
+        if data == Data([0x03]), !byNirux, childPid > 0, tcgetpgrp(ptyFd) == childPid,
+           foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
+            var settings = termios()
+            if tcgetattr(ptyFd, &settings) == 0, settings.c_lflag & tcflag_t(ISIG) != 0,
+               withUnsafeBytes(of: settings.c_cc, { $0[Int(VINTR)] }) == 0x03 {
+                shellInterruptAt = time.timeIntervalSince1970
+            }
+        }
         hasTypedInput = true
     }
 

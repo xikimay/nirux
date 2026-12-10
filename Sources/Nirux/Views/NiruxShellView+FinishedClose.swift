@@ -4,10 +4,6 @@ extension NiruxShellView {
     private struct FinishedRepository: Equatable, Sendable {
         let cwd: String
         let isFolderTask: Bool
-        let branch: String?
-        let repository: String?
-        let pullRequest: PRInfo?
-        let readPullRequest: Bool
         let finish: DailyPass.Finish
 
         var pullRequestNumber: Int? {
@@ -35,18 +31,8 @@ extension NiruxShellView {
             case .notRepository, .failure:
                 refusal = "The task folder could not be inspected."
             case .observed(let context):
-                branch = context.branchName
-                head = context.identity.head
-                guard let files = GitDetect.changedFiles(in: context, startFolder: repo.cwd) else {
-                    refusal = "Git could not check for uncommitted changes."
-                    return
-                }
-                changes = files
-                let sameBranch = context.branch == repo.branch && context.identity.resolvedRepositoryRoot == repo.repository
                 let pr: PRInfo?
-                if sameBranch, repo.pullRequest != nil || (repo.readPullRequest && repo.pullRequestNumber == nil) {
-                    pr = repo.pullRequest
-                } else if context.upstreamRepositoryObservation == .absent {
+                if context.upstreamRepositoryObservation == .absent {
                     pr = nil
                 } else if let gh = ghPath,
                           case .success(_, let found) = PRDetect.fetch(
@@ -57,6 +43,16 @@ extension NiruxShellView {
                     refusal = "Could not verify the pull request for this task’s checkout."
                     return
                 }
+                guard case .observed(let current) = GitDetect.observe(at: repo.cwd, startFolder: repo.cwd, timeout: 5),
+                      current.branch == context.branch, current.upstreamRepositoryObservation == context.upstreamRepositoryObservation,
+                      current.identity.resolvedRepositoryRoot == context.identity.resolvedRepositoryRoot,
+                      let files = GitDetect.changedFiles(in: current, startFolder: repo.cwd) else {
+                    refusal = "Git could not verify the current checkout and its changes."
+                    return
+                }
+                branch = current.branchName
+                head = current.identity.head
+                changes = files
                 switch (repo.finish, pr?.state) {
                 case (.merged(let number), .merged?) where pr?.number == number:
                     mergedAtHead = head != nil && pr?.headRefOid == head
@@ -100,27 +96,30 @@ extension NiruxShellView {
                 return
             }
             let selected = candidates.filter { checked.contains($0.entry.id) }
-            self.closeCheckedTasks(selected[...], closed: 0, total: selected.count)
+            self.closeCheckedTasks(selected[...], changed: false, missionFailed: false)
         }
     }
 
-    private func closeCheckedTasks(_ pending: ArraySlice<FinishedCandidate>, closed: Int, total: Int) {
+    private func closeCheckedTasks(_ pending: ArraySlice<FinishedCandidate>, changed: Bool, missionFailed: Bool) {
         guard let next = pending.first else {
             inspectingFinishedTasks = false
-            if closed < total { showToast("Tasks that changed during the preview stayed open.") }
+            let reasons = [changed ? "Tasks that changed during the preview stayed open." : nil,
+                           missionFailed ? "Couldn’t save Mission completion. The affected tasks stayed open." : nil].compactMap { $0 }
+            if !reasons.isEmpty { showToast(reasons.joined(separator: " ")) }
             return
         }
         inspectFinishedTasks([next.entry.id]) { [weak self] checked in
             guard let self else { return }
-            var count = closed
-            if next.entry.refusal == nil, checked.first == next,
-               let index = self.workspaces.firstIndex(where: { $0.id == next.entry.id }),
-               self.endFollowedMissions(of: self.workspaces[index]) {
-                let task = self.workspaces[index]
-                self.closeWorkspace(at: index, refocusing: false)
-                if task.isClosing { count += 1 }
+            guard next.entry.refusal == nil, checked.first == next,
+                  let index = self.workspaces.firstIndex(where: { $0.id == next.entry.id }) else {
+                return self.closeCheckedTasks(pending.dropFirst(), changed: true, missionFailed: missionFailed)
             }
-            self.closeCheckedTasks(pending.dropFirst(), closed: count, total: total)
+            let task = self.workspaces[index]
+            guard self.endFollowedMissions(of: task) else {
+                return self.closeCheckedTasks(pending.dropFirst(), changed: changed, missionFailed: true)
+            }
+            self.closeWorkspace(at: index, refocusing: false)
+            self.closeCheckedTasks(pending.dropFirst(), changed: changed || !task.isClosing, missionFailed: missionFailed)
         }
     }
 
@@ -129,9 +128,7 @@ extension NiruxShellView {
         let targets = workspaces.filter { ids.contains($0.id) && $0.profileID == space }.compactMap { task -> (String, FinishedRepository)? in
             guard let finish = sidebar.lastInfos.first(where: { $0.id == task.id })?.finish else { return nil }
             return (task.id, FinishedRepository(
-                cwd: task.cwd, isFolderTask: task.isFolderTask, branch: task.gitBranch,
-                repository: task.gitContext?.identity.resolvedRepositoryRoot, pullRequest: task.prInfo,
-                readPullRequest: task.pullRequestReadAt != nil, finish: finish
+                cwd: task.cwd, isFolderTask: task.isFolderTask, finish: finish
             ))
         }
         let ghPath = worktreeCleanupTools().ghPath
@@ -173,15 +170,18 @@ extension NiruxShellView {
                 return "Closing would erase its private browser session."
             }
             if column.webViewColumn != nil { return "Closing may discard unsaved browser form input." }
-            guard let agent = column.liveAgent(snapshot: snapshot) else {
-                if let pty = column.pty, !pty.hasExited {
-                    if let pid = pty.shellPID, let job = snapshot.firstDescendantName(of: pid, where: { _ in true }) {
-                        return "A terminal has a job (\(job))."
-                    }
-                    if pty.hasPromptDraft { return "A terminal may still hold a draft command." }
+            let agent = column.liveAgent(snapshot: snapshot)
+            if let pty = column.pty, !pty.hasExited {
+                if let pid = pty.shellPID,
+                   let job = snapshot.firstDescendantName(of: pid, outsideForegroundJob: agent != nil, where: { _ in true }) {
+                    return "A terminal has a job (\(job))."
                 }
-                continue
+                if agent != nil, pty.hasPromptDraft { return "An agent has an unsent prompt." }
+                if agent == nil, pty.shellHasDraft {
+                    return "A terminal may hold a draft command. Save it, then press Control-C at the empty shell prompt."
+                }
             }
+            guard let agent else { continue }
             let saved = persistedColumn(column, in: task, snapshot: snapshot)
             let sessionID: String? = switch agent.agent {
             case .claude: saved.claudeSessionID

@@ -254,12 +254,13 @@ Until its pull request and its commits are read (a launch, a new head), a task k
 task, and the pick after a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of
 Tasks; the strip of workspaces stacks them there too. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
-the list again. The row’s Close… groups the tasks by how they finished. It checks their folders for local commits and
-uncommitted changes, including commits made after a pull request closed. Only tasks with no work left start checked.
-A disabled row explains what keeps it open, including unsaved edits, terminal drafts or jobs, browser state, a conversation Nirux
-cannot resume, or a refusal from the Lead’s close checks. When a saved or focused-column verdict needs verification,
-the preview looks up the pull request for the task’s own checkout. Confirming rechecks each selected task just before
-closing it through Close Workspace, keeping its folder and branch. A followed Mission ends when its child closes.
+the list again. The row’s Close…, the command palette and the Workspaces menu open the same preview. Tasks are
+grouped by finish reason. Each row says what the task still holds, including commits made after a pull request closed.
+Only tasks with no work left start checked. A disabled row explains what keeps it open, including unsaved edits,
+terminal drafts or jobs, browser state, a conversation Nirux cannot resume, or a refusal from the Lead’s close checks.
+Confirmation verifies the pull request for each selected task’s own checkout, then reads its local branch, HEAD and
+changes before closing it. The folder and branch stay on disk. A followed Mission ends when its child closes. If Nirux
+cannot save the Mission completion, the task stays open and the notice explains why.
 
 ## Pull requests
 
