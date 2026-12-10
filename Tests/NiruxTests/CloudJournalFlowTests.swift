@@ -1307,8 +1307,9 @@ final class CloudJournalFlowTests: XCTestCase {
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
             let column = try XCTUnwrap(task.columns.first)
             let pty = try XCTUnwrap(column.pty)
-            // fg must run in the shell that owns the suspended job.
-            column.launch("(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin", agent: .claude)
+            // Keep the worker's job table in the same interactive zsh through Ctrl-Z and fg.
+            let script = "(\(beforeWorker)\n\(workerCommand(worker))); source /dev/stdin"
+            column.launch("exec /bin/zsh -fic " + NiruxShellView.shellQuotedArgument(script), agent: .claude)
             harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             try body(harness, task, cloud, worker)
         }
