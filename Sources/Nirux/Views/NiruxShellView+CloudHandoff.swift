@@ -308,6 +308,7 @@ extension NiruxShellView {
                     online.priorTaskIDs = nil
                     try record(online, for: task)
                     showToast("“\(title)” runs on Nirux Cloud now. Resume Here, on its row, brings it back.")
+                    followNews(of: online)
                     refreshCloudStatuses()
                 } catch {
                     let reason = NiruxCloud.diagnosis(of: error, server: client.server)
@@ -371,6 +372,7 @@ extension NiruxShellView {
                     online.phase = nil
                     online.priorTaskIDs = nil
                     try record(online, for: task)
+                    followNews(of: online)
                     refreshCloudStatuses()
                     return showToast("“\(task.title)” runs on Nirux Cloud: \(place) confirmed it took the task.")
                 }
@@ -447,14 +449,79 @@ extension NiruxShellView {
                 cloudStatusesRefreshing = false
                 updateSidebar()
             }
+            var running: [(id: String, server: URL, client: NiruxCloudClient)] = []
             for server in servers {
                 let held = workspaces.compactMap { $0.cloudTask?.server == server ? $0.cloudTask?.id : nil }
                 guard let client = try? cloudClient(for: server), let tasks = try? await client.handoffTasks() else {
                     held.forEach { cloudStatuses.removeValue(forKey: $0) }
                     continue
                 }
-                for id in held { cloudStatuses[id] = tasks.first { $0.id == id } }
+                for id in held {
+                    let summary = tasks.first { $0.id == id }
+                    cloudStatuses[id] = summary
+                    if summary?.owner == .cloud, summary?.wanted == .cloud { running.append((id, server, client)) }
+                }
             }
+            readNews(running)
+        }
+    }
+
+    /// One reading of the journals at a time, apart from the statuses: a
+    /// reading still going when the next refresh comes is left to finish.
+    private func readNews(_ running: [(id: String, server: URL, client: NiruxCloudClient)]) {
+        guard !cloudNewsReading, !running.isEmpty else { return }
+        cloudNewsReading = true
+        Task { [self] in
+            defer { cloudNewsReading = false }
+            for task in running { await readNews(of: task.id, on: task.server, client: task.client) }
+        }
+    }
+
+    /// A task sent online now: every wait of its journal is news, from the first.
+    private func followNews(of online: CloudTask) {
+        if let id = online.id { cloudJournalRead[id] = NiruxCloud.Reading(seq: 0) }
+    }
+
+    /// Tells, in order, the waits a task online opened since the last
+    /// reading of its journal and still leaves open. A task found online at
+    /// launch is first read to its end: what came before is no news.
+    private func readNews(of id: String, on server: URL, client: NiruxCloudClient) async {
+        let last = cloudJournalRead[id]
+        guard let read = try? await client.wholeJournal(id, after: last?.seq ?? 0) else { return }
+        let next = (last ?? NiruxCloud.Reading(seq: 0)).next(read)
+        cloudJournalRead[id] = next.reading
+        guard last != nil, !next.news.isEmpty else { return }
+        Task { for news in next.news { await tell(news, of: id, on: server) } }
+    }
+
+    /// A banner, as for a task here, naming the task and nothing its agent
+    /// said; none while Nirux is in front. With "Alert only when Claude asks
+    /// something", Sonnet reads the turn's last message first, as here.
+    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
+        guard !NSApp.isActive else { return }
+        let reason: AgentAttentionReason? = switch news {
+        case .asksPermission: .permission(tool: nil, summary: nil)
+        case .turnEnded(let message): await turnEndReason(message)
+        }
+        guard let reason, let task = workspaces.first(where: {
+            $0.cloudTask?.id == id && $0.cloudTask?.server == server && $0.cloudTask?.returning == false
+        }) else { return }
+        NiruxNotifier.shared.postAgentAttention(
+            workspaceID: task.id, workspaceTitle: task.title, columnIndex: nil,
+            processName: "claude on \(CloudSettingsPane.name(server))", reason: reason
+        )
+    }
+
+    /// Nil when Sonnet reads no question in the turn's last message. A turn
+    /// it can't read alerts, as one that ends on a question line asks.
+    private func turnEndReason(_ message: String?) async -> AgentAttentionReason? {
+        guard let classifier = AgentHookCenter.shared.turnEndClassifier,
+              let message = message.flatMap({ TurnEndText.excerpt($0) })
+        else { return .turnFinished }
+        return switch await classifier.classify(message) {
+        case .asks: .askedInReply(nil)
+        case .done: nil
+        case .unknown: TurnEndText.questionLine(of: message) == nil ? .turnFinished : .askedInReply(nil)
         }
     }
 

@@ -358,6 +358,87 @@ final class CloudHandoffFlowTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// A task the server runs gives the banner a task here gives for each
+    /// wait its journal opens and leaves open until Nirux reads it, naming
+    /// the task and nothing its agent said. With "Alert only when Claude
+    /// asks something", a turn Sonnet reads as done stays quiet. Once asked
+    /// back, it is no longer read.
+    func testATaskOnlineAlertsWhenItsAgentNeedsYou() throws {
+        try withClaudeTask { harness, task, cloud, _, worker in
+            let asks = { (wait: String) -> FakeCloud.Written in
+                ("permission.requested", ["requestId": wait, "tool": "Bash", "summary": "git push"])
+            }
+            let said = { (text: String) -> FakeCloud.Written in ("message", ["from": "agent", "text": text]) }
+            let turnEnd = { (wait: String) -> FakeCloud.Written in ("wait.opened", ["wait": wait]) }
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            let id = try XCTUnwrap(task.cloudTask?.id)
+            let notifier = NiruxNotifier.shared
+            let (deliver, classifier) = (notifier.deliver, AgentHookCenter.shared.turnEndClassifier)
+            defer { (notifier.deliver, AgentHookCenter.shared.turnEndClassifier) = (deliver, classifier) }
+            AgentHookCenter.shared.turnEndClassifier = nil
+            var banners: [String] = []
+            notifier.isAvailable = true
+            notifier.deliver = { request in
+                XCTAssertEqual(request.content.userInfo["workspaceID"] as? String, task.id, "a click shows the task")
+                banners.append([request.content.title, request.content.subtitle, request.content.body].joined(separator: " | "))
+            }
+            @MainActor func read(_ written: FakeCloud.Written...) {
+                cloud.written += written
+                harness.waitUntil("the journal read to its end") {
+                    harness.shell.refreshCloudStatuses()
+                    return harness.shell.cloudJournalRead[id]?.seq == 2 + cloud.written.count
+                }
+            }
+
+            read()
+            read(asks("p1"))
+            harness.waitUntil("the permission's banner") { banners.count == 1 }
+            read(said("Shall I merge #12?"), turnEnd("turn-1"))
+            harness.waitUntil("the turn's banner") { banners.count == 2 }
+            AgentHookCenter.shared.turnEndClassifier = ReadsTurnEnds()
+            read(said("Merged."), turnEnd("turn-2"))
+            read(turnEnd("turn-3"))
+            harness.waitUntil("the banner of a turn that said nothing") { banners.count == 3 }
+            read(said("Shall I deploy?"), turnEnd("turn-4"))
+            harness.waitUntil("the question's banner") { banners.count == 4 }
+            read(said("Ready?"), turnEnd("turn-5"), ("wait.closed", ["wait": "turn-5"]))
+            cloud.reachable = false
+            harness.waitUntil("a failed reading") {
+                harness.shell.refreshCloudStatuses()
+                return harness.shell.cloudStatuses[id] == nil
+            }
+            cloud.reachable = true
+            read(said("Ship it?"), turnEnd("turn-6"))
+            harness.waitUntil("the banner after a failed reading") { banners.count == 5 }
+
+            cloud.holdsOn = true
+            harness.restartedAgent = worker.command(named: "claude")
+            harness.shell.resumeHere(task)
+            harness.waitUntil("asked back") { task.cloudTask?.returning == true }
+            let reading = harness.shell.cloudJournalRead[id]
+            cloud.written.append(asks("p2"))
+            var refreshed = false
+            harness.waitUntil("a refresh once asked back") {
+                guard !harness.shell.cloudStatusesRefreshing, !harness.shell.cloudNewsReading else { return false }
+                if refreshed { return true }
+                harness.shell.refreshCloudStatuses()
+                refreshed = harness.shell.cloudStatusesRefreshing
+                return false
+            }
+            XCTAssertEqual(harness.shell.cloudJournalRead[id], reading, "not read once asked back")
+            XCTAssertEqual(banners, [
+                "claude on nirux.example.com needs permission |  | Review invoices",
+                "claude on nirux.example.com finished its turn |  | Review invoices",
+                "claude on nirux.example.com finished its turn |  | Review invoices",
+                "claude on nirux.example.com asks you something |  | Review invoices",
+                "claude on nirux.example.com asks you something |  | Review invoices"
+            ], "none for the done turn nor the one answered in time")
+            cloud.holdsOn = false
+            harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
+        }
+    }
+
     /// The titles of the task row's menu.
     private func menu(of task: WorkspaceState, in harness: UIFlowHarness) -> [String] {
         guard let index = harness.shell.workspaces.firstIndex(where: { $0 === task }) else { return [] }
@@ -425,6 +506,9 @@ private final class FakeCloud {
     /// The next conversation sent back is lost on the way.
     var loseSessionOnce = false
     var holdsOn = false
+    typealias Written = (type: String, data: [String: Any])
+    /// What its runner wrote in a task's journal after the session, oldest first.
+    var written: [Written] = []
     /// What Claude did online, before the session goes back.
     var handBack: ((inout [String: Any]) -> Void)?
 
@@ -459,7 +543,10 @@ private final class FakeCloud {
         let id = parts[1]
         if method == "GET", parts[2] == "journal" {
             let session = id == "task_other" && !duplicateSession ? "unrelated" : sessionIDs.first ?? ""
-            return try reply([["seq": 2, "type": "agent.session", "data": ["id": session]]])
+            let after = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value.flatMap(Int.init) ?? 0
+            let entries = [["seq": 2, "type": "agent.session", "data": ["id": session]]]
+                + written.enumerated().map { ["seq": 3 + $0.offset, "type": $0.element.type, "data": $0.element.data] as [String: Any] }
+            return try reply(entries.filter { $0["seq"] as? Int ?? 0 > after })
         }
         if method == "POST", parts[2] == "request" {
             requestedIDs.append(id)
@@ -484,5 +571,14 @@ private final class FakeCloud {
         handBack?(&task.session)
         task.owner = "mac"
         tasks[id] = task
+    }
+}
+
+/// Sonnet as the test needs it: a message ending on a period needs nothing,
+/// one about deploying asks, any other it can't read.
+private struct ReadsTurnEnds: TurnEndClassifier {
+    func classify(_ message: String) async -> TurnEndVerdict {
+        if message.hasSuffix(".") { return .done }
+        return message.contains("deploy") ? .asks(nil) : .unknown
     }
 }

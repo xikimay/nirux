@@ -46,12 +46,12 @@ public struct NiruxCloudClient: Sendable {
         try await send("GET", "tasks/\(taskID)/journal", query: [URLQueryItem(name: "after", value: String(after))])
     }
 
-    /// The whole journal, page after page until an empty one: what
-    /// `Runner.resuming` starts on.
-    public func wholeJournal(_ taskID: String) async throws -> [NiruxCloud.Entry] {
+    /// The journal after number `after`, page after page until an empty
+    /// one: the whole of it is what `Runner.resuming` starts on.
+    public func wholeJournal(_ taskID: String, after start: Int = 0) async throws -> [NiruxCloud.Entry] {
         var read: [NiruxCloud.Entry] = []
         while true {
-            let after = read.last?.seq ?? 0
+            let after = read.last?.seq ?? start
             let page = try await journal(taskID, after: after).filter { $0.seq > after }
             guard !page.isEmpty else { return read }
             read += page
