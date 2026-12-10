@@ -62,6 +62,7 @@ enum ProjectMemory {
         let indexLine: IndexLine?
         /// The frontmatter's `modified`, else the file's date.
         let modified: Date?
+        var learned: AgentNoteSource?
         /// Its title, name, file, description and text, folded once (see
         /// `folded`): the filter runs on every keystroke.
         let searchText: String
@@ -115,7 +116,7 @@ enum ProjectMemory {
     /// finds them (no hidden or linked file, no `MEMORY.md`, nothing in
     /// `skippedFolders`), and the index. Nil when there is no folder. Call
     /// it off the main thread.
-    static func read(directory: URL, followingSymlinks: Bool = true) -> Contents? {
+    static func read(directory: URL, followingSymlinks: Bool = true, noteSources: URL? = nil) -> Contents? {
         if !followingSymlinks {
             let directoryFD = open(directory.path.expandingSystemAliases, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
             guard directoryFD >= 0 else { return nil }
@@ -126,10 +127,15 @@ enum ProjectMemory {
         guard manager.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue,
               let files = manager.enumerator(atPath: directory.path)
         else { return nil }
-        func fileContents(_ name: String) -> (text: String, isTruncated: Bool)? {
+        func fileContents(_ name: String) -> (text: String, isTruncated: Bool, learned: AgentNoteSource?)? {
             let path = directory.appendingPathComponent(name).path
             guard let data = readData(path, limit: maxFileBytes + 1, followingSymlinks: followingSymlinks) else { return nil }
-            return (decodedText(data.prefix(maxFileBytes)), data.count > maxFileBytes)
+            let learned: AgentNoteSource? = noteSources.flatMap { state in
+                guard name != indexFileName, data.count <= maxFileBytes,
+                      let revision = AgentNoteSource.Revision(file: URL(fileURLWithPath: path), bytes: data) else { return nil }
+                return AgentNoteSource.read(revision, in: state)
+            }
+            return (decodedText(data.prefix(maxFileBytes)), data.count > maxFileBytes, learned)
         }
         let index = fileContents(indexFileName)
         let indexText = index?.text
@@ -164,10 +170,12 @@ enum ProjectMemory {
                   let contents = fileContents(relative)
             else { continue }
             if contents.isTruncated { isTruncated = true }
-            memories.append(memory(
+            var note = memory(
                 fileName: relative, text: contents.text, indexLine: lineByFile[fileKey(relative)],
                 fileDate: files.fileAttributes?[.modificationDate] as? Date
-            ))
+            )
+            note.learned = contents.learned
+            memories.append(note)
         }
         let present = Set(memories.map { fileKey($0.fileName) })
         let order = Dictionary(lines.enumerated().map { (fileKey($1.fileName), $0) }) { first, _ in first }

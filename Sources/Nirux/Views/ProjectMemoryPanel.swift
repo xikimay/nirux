@@ -72,6 +72,7 @@ final class ProjectMemoryPanel: NSObject {
     /// started; one that did ends with `update(model:selecting:)` or
     /// `writeFailed(_:)`, and the panel takes no other until then.
     struct Actions {
+        var conversation: @MainActor (String) -> (@MainActor () -> Void)? = { _ in nil }
         /// A file to open, and the line to show.
         var open: @MainActor (URL, Int?) -> Void = { _, _ in }
         /// An item to move to the other scope.
@@ -276,7 +277,9 @@ final class ProjectMemoryPanel: NSObject {
         editing = nil
         errorLabel?.stringValue = ""
         if let entry = selectedEntry {
-            preview?.show(entry, in: model.knowledge, location: model.location)
+            let sessionID = model.knowledge.memory(of: entry)?.learned?.sessionID
+            preview?.show(entry, in: model.knowledge, location: model.location, showsNoteSource: model.agent != nil,
+                          openConversation: sessionID.flatMap(actions.conversation))
         } else {
             preview?.showEmpty(Self.emptyText(model: model, filtered: isFiltered))
         }
