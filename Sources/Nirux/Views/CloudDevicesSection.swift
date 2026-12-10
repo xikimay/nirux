@@ -22,10 +22,11 @@ final class CloudDevicesSection: NSObject {
     lazy var confirmRemove: (NiruxCloud.Device, @escaping (Bool) -> Void) -> Void = { [weak self] device, answer in
         self?.askToRemove(device, answer: answer)
     }
-    /// Shows the pairing sheet; tests keep it off screen.
-    lazy var present: (DevicePairingSheet) -> Void = { [weak self] sheet in
-        guard let window = self?.list.window else { return sheet.close() }
+    /// Shows the pairing sheet, false when no window shows the pane; tests keep it off screen.
+    lazy var present: (DevicePairingSheet) -> Bool = { [weak self] sheet in
+        guard let window = self?.list.window else { return false }
         window.beginSheet(sheet.panel)
+        return true
     }
     private(set) var sheet: DevicePairingSheet?
     /// The phones the list shows, in its order.
@@ -35,7 +36,8 @@ final class CloudDevicesSection: NSObject {
     private let macs: any CloudTokenStore
     private let readServer: () -> URL?
     private let connect: Connect
-    private var asking: Task<Void, Never>?
+    /// The list's request, which a newer one replaces; Save's and Remove's run to their end.
+    private var listing: Task<Void, Never>?
 
     init(phones: any CloudTokenStore, macs: any CloudTokenStore, readServer: @escaping () -> URL?, connect: @escaping Connect) {
         self.phones = phones
@@ -45,10 +47,37 @@ final class CloudDevicesSection: NSObject {
         super.init()
     }
 
+    struct Unready: LocalizedError {
+        let errorDescription: String?
+    }
+
     /// The Mac's own client, once a server and its token are saved.
-    private func client() -> NiruxCloudClient? {
-        guard let server = readServer(), let token = try? macs.token(for: server) else { return nil }
+    private func client() throws -> NiruxCloudClient {
+        guard let server = readServer() else {
+            throw Unready(errorDescription: "Connect to your server first: phones pair with the server this Mac uses.")
+        }
+        let token: NiruxCloud.ServiceToken?
+        do {
+            token = try macs.token(for: server)
+        } catch {
+            throw Unready(errorDescription: "The Keychain didn’t read this Mac’s token: \(error.localizedDescription)")
+        }
+        guard let token else {
+            throw Unready(errorDescription: "No service token for \(NiruxCloud.name(server)) in the Keychain: enter it above, then Connect.")
+        }
         return connect(server, token)
+    }
+
+    /// Connect or Disconnect above changed the server: its controls and phones.
+    func serverChanged() {
+        showControls()
+        refresh()
+    }
+
+    /// Deletes the phones' token kept for `server`; false when the Keychain refuses.
+    @discardableResult
+    func forget(_ server: URL) -> Bool {
+        (try? phones.delete(for: server)) != nil
     }
 
     // MARK: - Actions
@@ -77,11 +106,17 @@ final class CloudDevicesSection: NSObject {
         } failure: { "Saved, but phones don’t get through yet. " + $0 }
     }
 
-    /// Opens the pairing sheet, once the server, the Mac's token and the phones' are saved.
+    /// Opens the pairing sheet, once the server, the Mac's token and the
+    /// phones' are saved; one at a time.
     func addDevice() {
-        guard let server = readServer(), let client = client() else {
-            return show("Connect to your server first: phones pair with the server this Mac uses.")
+        guard sheet == nil else { return }
+        let client: NiruxCloudClient
+        do {
+            client = try self.client()
+        } catch {
+            return show(error.localizedDescription)
         }
+        let server = client.server
         let token: NiruxCloud.ServiceToken?
         do {
             token = try phones.token(for: server)
@@ -92,18 +127,24 @@ final class CloudDevicesSection: NSObject {
         let sheet = DevicePairingSheet(client: client, phones: phonesToken)
         sheet.onClose = { [weak self] in
             self?.sheet = nil
-            self?.refresh()
+            if self?.list.window != nil { self?.refresh() }
         }
+        guard present(sheet) else { return NSSound.beep() }
         self.sheet = sheet
-        present(sheet)
         sheet.start()
     }
 
     /// Lists the phones paired with the server, under `said` when the last request said something.
     func refresh(saying said: String = "") {
-        guard let client = client() else { return render([], status: said) }
-        asking?.cancel()
-        asking = Task { [weak self] in
+        listing?.cancel()
+        guard readServer() != nil else { return render([], status: said) }
+        let client: NiruxCloudClient
+        do {
+            client = try self.client()
+        } catch {
+            return render([], status: said.isEmpty ? error.localizedDescription : said)
+        }
+        listing = Task { [weak self] in
             let found: (paired: [NiruxCloud.Device], status: String)
             do {
                 if try await client.takesPhones() {
@@ -122,7 +163,13 @@ final class CloudDevicesSection: NSObject {
 
     func remove(_ device: NiruxCloud.Device) {
         confirmRemove(device) { [weak self] confirmed in
-            guard confirmed, let self, let client = self.client() else { return }
+            guard confirmed, let self else { return }
+            let client: NiruxCloudClient
+            do {
+                client = try self.client()
+            } catch {
+                return self.show(error.localizedDescription)
+            }
             self.ask {
                 _ = try await client.removeDevice(device.id)
                 return ""
@@ -137,25 +184,23 @@ final class CloudDevicesSection: NSObject {
         paired.first { $0.id == sender.identifier?.rawValue }.map(remove)
     }
 
-    /// One request to the server at a time; then the list again, under what it said.
+    /// A request that runs to its end, never cancelled; then the list again, under what it said.
     private func ask(_ request: @escaping @Sendable () async throws -> String, failure: @escaping (String) -> String) {
-        guard let server = readServer() else { return }
-        asking?.cancel()
-        asking = Task { [weak self] in
+        guard let server = readServer() else { return show("Connect to your server first.") }
+        Task { [weak self] in
             let said: String
             do {
                 said = try await request()
             } catch {
                 said = failure(NiruxCloud.diagnosis(of: error, server: server))
             }
-            guard !Task.isCancelled else { return }
             self?.refresh(saying: said)
         }
     }
 
     nonisolated private static func noPairing(_ server: URL) -> String {
-        "\(NiruxCloud.name(server)) offers no pairing yet: set NIRUX_PHONES_CLIENT_ID on the server "
-            + "(nirux-cloud’s deploy/README.md, Phones)."
+        "\(NiruxCloud.name(server)) offers no pairing yet: set up phones on the server as nirux-cloud’s "
+            + "deploy/README.md says (Phones)."
     }
 
     private func askToRemove(_ device: NiruxCloud.Device, answer: @escaping (Bool) -> Void) {
@@ -233,7 +278,7 @@ final class CloudDevicesSection: NSObject {
                     + "allow it here once both screens show the same code. Phones get in with a service token of their "
                     + "own, never this Mac’s: make a second one in Zero Trust › Access › Service credentials, add it to "
                     + "the same Service Auth policy, set it on the server (nirux-cloud’s deploy/README.md, Phones), "
-                    + "then enter it here. While this pane shows, Nirux asks the server which phones are paired."
+                    + "then enter it here. When this pane opens, Nirux asks the server which phones are paired."
             ),
             grid, buttons, list, statusLabel
         ]

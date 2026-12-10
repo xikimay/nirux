@@ -126,12 +126,16 @@ extension Data {
 }
 
 extension NiruxCloudClient {
-    /// Whether the server takes phones (protocol 3 with its phones' token
-    /// set); an older server doesn't.
+    /// Whether the server takes phones (protocol 4 with phones set up); an
+    /// older one doesn't, nor one from before /protocol.
     public func takesPhones() async throws -> Bool {
         struct Spoken: Decodable { let phones: Bool? }
-        let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
-        return spoken.phones == true
+        do {
+            let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
+            return spoken.phones == true
+        } catch Failure.answered(status: 404, _) {
+            return false
+        }
     }
 
     /// The Mac's side: a new pairing, shown as a QR code.

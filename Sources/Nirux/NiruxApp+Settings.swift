@@ -1021,6 +1021,7 @@ extension NiruxApp {
     /// Drops the panes' controls; the next `showSettings` rebuilds them from
     /// persisted state.
     private func clearSettingsWindowReferences() {
+        settingsCloudPane?.devices?.sheet?.close()
         settingsCloudPane = nil
         settingsTaskNamesCheckbox = nil
         settingsKeepAwakeCheckbox = nil

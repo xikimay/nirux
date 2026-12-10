@@ -105,6 +105,7 @@ final class CloudSettingsPane: NSObject {
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
         showControls()
+        devices?.serverChanged()
         startCheck(server, token, note: leftBehind.map {
             "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
         } ?? "", failure: "Saved, but ")
@@ -131,9 +132,12 @@ final class CloudSettingsPane: NSObject {
                 Self.log(error, "delete")
                 return self.show("The Keychain didn’t delete the token: \(error.localizedDescription) \(Self.name(server)) stays connected; try again.")
             }
+            let phonesKept = self.devices?.forget(server) == false
             self.addressField.stringValue = ""
             self.showControls()
-            self.show("Disconnected: the token is no longer in the Keychain.")
+            self.devices?.serverChanged()
+            self.show("Disconnected: the token is no longer in the Keychain." + (phonesKept
+                ? " The Keychain kept the phones’ token: delete “Nirux Cloud phones’ token” for it in Keychain Access." : ""))
         }
     }
 
@@ -203,6 +207,7 @@ final class CloudSettingsPane: NSObject {
     private func forget(_ server: URL) -> Bool {
         do {
             try keychain.delete(for: server)
+            devices?.forget(server)
             return true
         } catch {
             Self.log(error, "delete")

@@ -14,6 +14,7 @@ final class CloudDevicesTests: XCTestCase {
     @MainActor
     func testThePhonesTokenIsNeverTheMacsAndGetsThroughToTheServer() throws {
         let (section, server, stores) = try devices(phonesSaved: false)
+        XCTAssertTrue(server.requests.isEmpty, "Settings builds the pane each time it opens: nothing asked before it shows")
         section.phoneIDField.stringValue = mac.clientID
         section.phoneSecretField.stringValue = "an0ther"
         section.savePhonesToken()
@@ -47,6 +48,8 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(NiruxCloud.PairingCode(url: code.url), code)
         XCTAssertNotNil(sheet.qrView.image)
         XCTAssertTrue(sheet.allowButton.isHidden)
+        section.addDevice()
+        XCTAssertEqual(server.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/devices" }.count, 1, "one pairing at a time")
 
         server.device = .claimed
         waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
@@ -60,9 +63,34 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(approval.value(forHTTPHeaderField: "CF-Access-Client-Id"), mac.clientID, "the Mac allows, with its own token")
 
         sheet.close()
-        waitUntil("the list") { section.paired.map(\.id) == ["dev_0000000001"] }
         XCTAssertNil(section.sheet)
+        section.refresh()
+        waitUntil("the list") { section.paired.map(\.id) == ["dev_0000000001"] }
         XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "a phone allowed stays")
+    }
+
+    @MainActor
+    func testAPollThatFailsKeepsThePairing() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.failingPolls = 2
+        waitUntil("two polls refused") { server.failingPolls == 0 }
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "only the user ends a pairing, or the server")
+    }
+
+    @MainActor
+    func testAllowRacingTheClaimsExpiryEndsThePairing() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        server.claimExpiresFirst = true
+        sheet.allow()
+        waitUntil("the end, now \(sheet.stage)") { sheet.stage == .ended }
+        XCTAssertEqual(sheet.titleLabel.stringValue, "The pairing ended")
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
     }
 
     @MainActor
@@ -92,10 +120,13 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(section.list.arrangedSubviews.count, 1)
         var answers = [false, true]
         section.confirmRemove = { _, answer in answer(answers.removeFirst()) }
-        section.remove(section.paired[0])
-        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
+        let phone = try XCTUnwrap(section.paired.first)
+        section.remove(phone)
+        section.refresh()
+        waitUntil("the second list") { server.requests.filter { $0.url?.path == "/devices" }.count == 2 }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "not without the user's word")
 
-        section.remove(section.paired[0])
+        section.remove(phone)
         waitUntil("the list, now “\(section.statusLabel.stringValue)”") {
             section.paired.isEmpty && section.statusLabel.stringValue == "No phone paired yet."
         }
@@ -107,10 +138,12 @@ final class CloudDevicesTests: XCTestCase {
     func testAServerWithoutPhonesSaysHowToSetThemUp() throws {
         let (section, server, _) = try devices()
         server.phones = false
-        section.refresh()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = section.list
+        defer { window.contentView = nil }
         waitUntil("the answer, now “\(section.statusLabel.stringValue)”") {
-            section.statusLabel.stringValue == "nirux.example.com offers no pairing yet: set NIRUX_PHONES_CLIENT_ID on the server "
-                + "(nirux-cloud’s deploy/README.md, Phones)."
+            section.statusLabel.stringValue
+                == "nirux.example.com offers no pairing yet: set up phones on the server as nirux-cloud’s deploy/README.md says (Phones)."
         }
         XCTAssertFalse(server.requests.contains { $0.url?.path == "/devices" }, "an older server has no such route")
     }
@@ -136,7 +169,7 @@ final class CloudDevicesTests: XCTestCase {
     @MainActor
     private func openSheet(_ section: CloudDevicesSection) throws -> DevicePairingSheet {
         var shown: DevicePairingSheet?
-        section.present = { shown = $0 }
+        section.present = { shown = $0; return true }
         section.addDevice()
         let sheet = try XCTUnwrap(shown)
         XCTAssertTrue(section.sheet === sheet)
@@ -161,6 +194,10 @@ final class CloudDevicesTests: XCTestCase {
         private var kept: [URLRequest] = []
         private var stage = Stage.offered
         private var takesPhones = true
+        private var refusedPolls = 0
+        private var expiresFirst = false
+        /// The code the request being answered carries.
+        private var approvalCode: String?
 
         var requests: [URLRequest] { lock.withLock { kept } }
         var device: Stage {
@@ -171,10 +208,21 @@ final class CloudDevicesTests: XCTestCase {
             get { lock.withLock { takesPhones } }
             set { lock.withLock { takesPhones = newValue } }
         }
+        /// The next polls the server answers 503.
+        var failingPolls: Int {
+            get { lock.withLock { refusedPolls } }
+            set { lock.withLock { refusedPolls = newValue } }
+        }
+        /// The claim expires just before Allow reaches the server.
+        var claimExpiresFirst: Bool {
+            get { lock.withLock { expiresFirst } }
+            set { lock.withLock { expiresFirst = newValue } }
+        }
 
         func answer(_ request: URLRequest) -> (Data, URLResponse) {
             lock.withLock {
                 kept.append(request)
+                approvalCode = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }?["code"]
                 let (status, body) = route(request.httpMethod ?? "GET", request.url?.path ?? "")
                 let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
                 return (Data(body.utf8), response)
@@ -194,15 +242,26 @@ final class CloudDevicesTests: XCTestCase {
             case ("GET", "/devices"):
                 return (200, stage == .approved ? "[\(shown)]" : "[]")
             case ("GET", pairing):
+                guard refusedPolls == 0 else {
+                    refusedPolls -= 1
+                    return (503, "")
+                }
                 return (200, shown)
             case ("POST", pairing + "/approve"):
-                guard stage == .claimed else { return (409, #"{"error":"this request is no longer waiting"}"#) }
+                if expiresFirst { stage = .expired }
+                guard stage == .claimed, approvalCode == "123456" else {
+                    return (409, #"{"error":"this request is no longer waiting, or shows another code"}"#)
+                }
                 stage = .approved
                 return (200, shown)
             case ("POST", pairing + "/deny"):
+                guard stage == .claimed else { return (409, #"{"error":"this request is no longer waiting"}"#) }
                 stage = .denied
                 return (200, shown)
             case ("DELETE", pairing):
+                guard [.offered, .claimed, .approved].contains(stage) else {
+                    return (409, #"{"error":"this device is already removed, denied or expired"}"#)
+                }
                 stage = stage == .approved ? .revoked : .expired
                 return (200, shown)
             default:

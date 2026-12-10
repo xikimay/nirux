@@ -7,6 +7,7 @@ import XCTest
 /// server is saved.
 final class CloudSettingsTests: XCTestCase {
     private let keychain = CloudTokenKeychain(service: "com.xikimay.nirux.tests.cloud-\(UUID().uuidString)")
+    private let phonesKeychain = CloudTokenKeychain(service: "com.xikimay.nirux.tests.cloud-phones-\(UUID().uuidString)")
     private let server = URL(string: "https://nirux.example.com")!
     private let otherServer = URL(string: "https://cloud.example.org")!
     private let token = NiruxCloud.ServiceToken(clientID: "4f2e9a.access", clientSecret: "s3cr3t-0f-the-token")
@@ -18,8 +19,10 @@ final class CloudSettingsTests: XCTestCase {
     @MainActor
     func testConnectKeepsTheTokenInTheKeychainOnly() throws {
         try withCloudSettings { app, pane, asked in
+            XCTAssertEqual(pane.devices?.addButton.isEnabled, false)
             type("nirux.example.com", token, in: pane)
             pane.connectButton.performClick(nil)
+            XCTAssertEqual(pane.devices?.addButton.isEnabled, true, "Devices follows Connect")
             waitUntil("the check, now “\(pane.statusLabel.stringValue)”") {
                 pane.statusLabel.stringValue == "Connected to nirux.example.com: 2 tasks there."
             }
@@ -182,6 +185,21 @@ final class CloudSettingsTests: XCTestCase {
         }
     }
 
+    /// ⌘P › Add a Device…: Settings › Nirux Cloud, with the pairing sheet over it.
+    @MainActor
+    func testAddADeviceShowsThePairingSheetOverSettings() throws {
+        try withCloudSettings(saved: server) { app, pane, _ in
+            try phonesKeychain.save(NiruxCloud.ServiceToken(clientID: "phones.access", clientSecret: "ph0nes"), for: server)
+            app.settingsController?.select(.app("general"))
+            app.showAddDevice(nil)
+            let sheet = try XCTUnwrap(app.settingsCloudPane?.devices?.sheet)
+            XCTAssertTrue(app.settingsPanel?.attachedSheet === sheet.panel)
+            XCTAssertEqual(app.settingsController?.selection, .app("cloud"))
+            sheet.close()
+            XCTAssertNil(app.settingsPanel?.attachedSheet)
+        }
+    }
+
     @MainActor
     func testOpenNiruxCloudOpensTheServersPage() {
         var opened: [URL] = []
@@ -240,8 +258,10 @@ final class CloudSettingsTests: XCTestCase {
             XCTAssertEqual(pane.statusLabel.stringValue, "Nirux couldn’t write its settings file. Check the disk, then try again.")
             XCTAssertTrue(keychain.hasToken(for: server))
 
+            try phonesKeychain.save(NiruxCloud.ServiceToken(clientID: "phones.access", clientSecret: "ph0nes"), for: server)
             pane.disconnectButton.performClick(nil)
             XCTAssertFalse(keychain.hasToken(for: server))
+            XCTAssertFalse(phonesKeychain.hasToken(for: server), "the phones' token goes with the server")
             XCTAssertNil(NiruxShellView.currentCloudServer())
             XCTAssertEqual(pane.addressField.stringValue, "")
             XCTAssertFalse(pane.openButton.isEnabled || pane.disconnectButton.isEnabled)
@@ -348,7 +368,10 @@ final class CloudSettingsTests: XCTestCase {
                 unsetenv("NIRUX_STATE_DIR")
             }
             try? FileManager.default.removeItem(at: stateDirectory)
-            for server in [server, otherServer] { try? keychain.delete(for: server) }
+            for server in [server, otherServer] {
+                try? keychain.delete(for: server)
+                try? phonesKeychain.delete(for: server)
+            }
         }
         if let saved {
             try keychain.save(token, for: saved)
@@ -365,6 +388,8 @@ final class CloudSettingsTests: XCTestCase {
         let asked = Asked()
         let listed = try XCTUnwrap(listed)
         app.cloudTokens = tokens ?? keychain
+        app.phoneTokens = phonesKeychain
+        app.connectCloud = { NiruxCloudClient(server: $0, token: $1) { _ in throw URLError(.cannotFindHost) } }
         app.listCloudTasks = { _, token in
             await MainActor.run { asked.tokens.append(token) }
             try answer()
