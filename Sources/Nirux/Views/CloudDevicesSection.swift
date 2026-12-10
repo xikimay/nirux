@@ -101,8 +101,8 @@ final class CloudDevicesSection: NSObject {
         phoneSecretField.stringValue = ""
         showControls()
         ask { [connect] in
-            let takes = try await connect(server, token).takesPhones()
-            return takes ? "Saved: phones get through to \(NiruxCloud.name(server))." : Self.noPairing(server)
+            let phones = try await connect(server, token).phones()
+            return phones.obstacle(server) ?? "Saved: phones get through to \(NiruxCloud.name(server))."
         } failure: { "Saved, but phones don’t get through yet. " + $0 }
     }
 
@@ -147,11 +147,11 @@ final class CloudDevicesSection: NSObject {
         listing = Task { [weak self] in
             let found: (paired: [NiruxCloud.Device], status: String)
             do {
-                if try await client.takesPhones() {
+                if let obstacle = try await client.phones().obstacle(client.server) {
+                    found = ([], obstacle)
+                } else {
                     let paired = try await client.devices().filter { $0.state == .approved }
                     found = (paired, paired.isEmpty ? "No phone paired yet." : "")
-                } else {
-                    found = ([], Self.noPairing(client.server))
                 }
             } catch {
                 found = ([], "Nirux couldn’t list the phones. " + NiruxCloud.diagnosis(of: error, server: client.server))
@@ -196,11 +196,6 @@ final class CloudDevicesSection: NSObject {
             }
             self?.refresh(saying: said)
         }
-    }
-
-    nonisolated private static func noPairing(_ server: URL) -> String {
-        "\(NiruxCloud.name(server)) offers no pairing yet: set up phones on the server as nirux-cloud’s "
-            + "deploy/README.md says (Phones)."
     }
 
     private func askToRemove(_ device: NiruxCloud.Device, answer: @escaping (Bool) -> Void) {

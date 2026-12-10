@@ -47,6 +47,25 @@ extension NiruxCloud {
         public let expiresAt: String
     }
 
+    /// Whether a server pairs phones.
+    public enum Phones: Equatable, Sendable {
+        case paired
+        /// No phones' token set up on the server (deploy/README.md, Phones).
+        case notSetUp
+        /// A nirux-cloud from before phones.
+        case tooOld
+
+        /// What stands in the way of pairing a phone with `server`, if anything.
+        public func obstacle(_ server: URL) -> String? {
+            switch self {
+            case .paired: nil
+            case .notSetUp:
+                "\(NiruxCloud.name(server)) offers no pairing yet: set up phones on the server as nirux-cloud’s deploy/README.md says (Phones)."
+            case .tooOld: "\(NiruxCloud.name(server)) runs a nirux-cloud from before phones: update nirux-cloud on the server, then pair."
+            }
+        }
+    }
+
     /// What the QR code carries to the phone: the server, the pairing and
     /// its secret, and the service token Access lets phones in with.
     public struct PairingCode: Equatable, Sendable {
@@ -126,15 +145,15 @@ extension Data {
 }
 
 extension NiruxCloudClient {
-    /// Whether the server takes phones (protocol 4 with phones set up); an
-    /// older one doesn't, nor one from before /protocol.
-    public func takesPhones() async throws -> Bool {
-        struct Spoken: Decodable { let phones: Bool? }
+    /// Whether the server pairs phones: protocol 4 has the routes, and pairs
+    /// once phones are set up there.
+    public func phones() async throws -> NiruxCloud.Phones {
+        struct Spoken: Decodable { let version: Int, phones: Bool? }
         do {
             let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
-            return spoken.phones == true
+            return spoken.version < 4 ? .tooOld : spoken.phones == true ? .paired : .notSetUp
         } catch Failure.answered(status: 404, _) {
-            return false
+            return .tooOld
         }
     }
 

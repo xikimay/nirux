@@ -89,12 +89,16 @@ final class DevicePairingSheet: NSObject {
         remove(pairing)
     }
 
-    /// Asks for a pairing, then where it stands each second until it
+    /// Asks for a pairing, when the server pairs phones, then where it stands each second until it
     /// settles; a poll that fails is asked again, the server deciding when
     /// the pairing expires.
     private func follow() async {
         let offer: NiruxCloud.DeviceOffer
         do {
+            if let obstacle = try await client.phones().obstacle(client.server) {
+                if !Task.isCancelled { stage = .failed(obstacle) }
+                return
+            }
             offer = try await client.offerDevice()
         } catch {
             if !Task.isCancelled { stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server)) }

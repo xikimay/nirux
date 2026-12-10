@@ -137,7 +137,7 @@ final class CloudDevicesTests: XCTestCase {
     @MainActor
     func testAServerWithoutPhonesSaysHowToSetThemUp() throws {
         let (section, server, _) = try devices()
-        server.phones = false
+        server.spoken = #"{"version":4,"phones":false}"#
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
         window.contentView = section.list
         defer { window.contentView = nil }
@@ -146,6 +146,26 @@ final class CloudDevicesTests: XCTestCase {
                 == "nirux.example.com offers no pairing yet: set up phones on the server as nirux-cloud’s deploy/README.md says (Phones)."
         }
         XCTAssertFalse(server.requests.contains { $0.url?.path == "/devices" }, "an older server has no such route")
+    }
+
+    /// A server from before phones: Devices and Add a Device… say to update it, and ask it nothing it lacks.
+    @MainActor
+    func testAnOlderServerAsksForAnUpdate() throws {
+        let (section, server, _) = try devices()
+        server.spoken = #"{"version":3}"#
+        let update = "nirux.example.com runs a nirux-cloud from before phones: update nirux-cloud on the server, then pair."
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = section.list
+        defer { window.contentView = nil }
+        waitUntil("the answer, now “\(section.statusLabel.stringValue)”") { section.statusLabel.stringValue == update }
+
+        var shown: DevicePairingSheet?
+        section.present = { shown = $0; return true }
+        section.addDevice()
+        let sheet = try XCTUnwrap(shown)
+        waitUntil("the sheet's answer, now \(sheet.stage)") { if case .failed(update) = sheet.stage { true } else { false } }
+        XCTAssertFalse(server.requests.contains { $0.url?.path.hasPrefix("/devices") == true })
+        sheet.close()
     }
 
     // MARK: - Helpers
@@ -193,7 +213,7 @@ final class CloudDevicesTests: XCTestCase {
         private let lock = NSLock()
         private var kept: [URLRequest] = []
         private var stage = Stage.offered
-        private var takesPhones = true
+        private var spokenProtocol = #"{"version":4,"phones":true}"#
         private var refusedPolls = 0
         private var expiresFirst = false
         /// The code the request being answered carries.
@@ -204,9 +224,10 @@ final class CloudDevicesTests: XCTestCase {
             get { lock.withLock { stage } }
             set { lock.withLock { stage = newValue } }
         }
-        var phones: Bool {
-            get { lock.withLock { takesPhones } }
-            set { lock.withLock { takesPhones = newValue } }
+        /// What GET /protocol answers.
+        var spoken: String {
+            get { lock.withLock { spokenProtocol } }
+            set { lock.withLock { spokenProtocol = newValue } }
         }
         /// The next polls the server answers 503.
         var failingPolls: Int {
@@ -233,7 +254,7 @@ final class CloudDevicesTests: XCTestCase {
             let pairing = "/devices/dev_0000000001"
             switch (method, path) {
             case ("GET", "/protocol"):
-                return (200, #"{"version":4,"phones":\#(takesPhones)}"#)
+                return (200, spokenProtocol)
             case ("POST", "/devices"):
                 stage = .offered
                 let secret = Data(repeating: 7, count: 32).base64EncodedString()
