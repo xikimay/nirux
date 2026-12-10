@@ -313,7 +313,7 @@ enum NiruxMCPServer {
             case HistorySearchTool.name: HistorySearchTool.call(arguments, context: context)
             case MemorySearchTool.name: MemorySearchTool.call(arguments, context: context)
             case FlagKnowledgeTool.name: FlagKnowledgeTool.call(arguments, context: context)
-            default: callAppTool(name, arguments: arguments, context: context)
+            default: callAppTool(name, arguments: arguments, context: context, callerThreadID: (params["_meta"] as? [String: Any])?["threadId"] as? String)
             }
             return response(id: id, result: [
                 "content": [["type": "text", "text": result.text]],
@@ -326,7 +326,7 @@ enum NiruxMCPServer {
 
     /// A Lead's or a task's tool: checked here, then sent to the running
     /// app, which acts and answers (see LeadChannel).
-    static func callAppTool(_ name: String, arguments: [String: Any], context: Context) -> ToolResult {
+    static func callAppTool(_ name: String, arguments: [String: Any], context: Context, callerThreadID: String? = nil) -> ToolResult {
         // An agent started while the team was on still lists them. A kept
         // task's tools don't need the team.
         if !context.isLead, !ResidentTools.names.contains(name), !context.hasTeam,
@@ -341,7 +341,8 @@ enum NiruxMCPServer {
         else { return ToolResult(text: "This terminal isn't one of Nirux's.", isError: true) }
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: name, arguments: json,
-            workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970
+            workspaceID: workspaceID, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970,
+            callerThreadID: name == ResidentTools.wakeMe ? callerThreadID.flatMap { UUID(uuidString: $0) == nil ? nil : $0 } : nil
         )
         let take = context.leadTimeout ?? LeadTools.takeTimeout
         let work = context.leadTimeout ?? LeadTools.workTimeout(for: name)

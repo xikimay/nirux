@@ -51,7 +51,7 @@ extension NiruxShellView {
     /// `opening`: what its prompt says first, instead of continuing (a wake's).
     func resumeTask(
         _ task: WorkspaceState, with choice: TaskAgentChoice, interactive: Bool = false, freshStart: Bool = false,
-        wakeWorker: ColumnState? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
+        wakeWorker: ColumnState? = nil, session: String? = nil, opening: String? = nil, openingSource: AgentNoteSource.Context? = nil, answer: @escaping LeadAnswer
     ) {
         guard !task.isClosing, !task.isInactive, workspaces.contains(where: { $0 === task }), Self.isTask(task),
               Self.existingDirectory(task.cwd) != nil else { return answer("The task or its folder is no longer open.", true) }
@@ -108,18 +108,21 @@ extension NiruxShellView {
         }
         let previous = previousSession(of: task, agentUUID: uuid)
         Self.offMain({
-            TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous)
+            session == nil ? TaskResumeHandover.localContext(workspaceID: id, spaceID: spaceID, previous: previous) : []
         }) { [self] context in
             let latest = ProcessSnapshot()
             guard !task.isClosing, !task.isInactive, task.profileID == spaceID, workspaces.contains(where: { $0 === task }),
                   taskWorker(task, snapshot: latest) === column, column.pty === pty, !column.isRestartingShell,
                   pty.foregroundProcess(snapshot: latest)?.instance == foreground?.instance,
                   Self.existingDirectory(task.cwd) != nil else { return finish("The task changed before the switch. Try again.", true) }
-            let prompt = TaskResumeHandover.prompt(
+            let prompt = session == nil ? TaskResumeHandover.prompt(
                 task: task, previous: previous, agent: choice.agent, missions: store.missions, thread: context, opening: opening
-            )
-            guard let agentLaunch = Self.launch(of: choice.agent, resume: nil, model: choice.model, in: task) else {
+            ) : nil
+            guard let agentLaunch = Self.launch(of: choice.agent, resume: session.map(AgentResumeTarget.session), model: choice.model, in: task) else {
                 return finish("Choose a CLI Nirux can launch.", true)
+            }
+            if session != nil, agentLaunch.openingElsewhere(Self.liveSessionIDs(in: workspaces)) != agentLaunch {
+                return finish("Another terminal holds this Codex thread.", true)
             }
             let command = freshAgentCommand(
                 agentLaunch, in: task, column: column, launchDirectory: task.cwd,
@@ -155,7 +158,7 @@ extension NiruxShellView {
                     return false
                 }
                 let now = Date().timeIntervalSince1970
-                column.noteTurn = openingSource.map { .init(prompt, context: $0, at: now, delivery: .launch) }
+                column.noteTurn = prompt.flatMap { words in openingSource.map { .init(words, context: $0, at: now, delivery: .launch) } }
                 sessionLedger.closeSessions(ofWorker: uuid, at: now)
                 DispatchQueue.main.async {
                     self.confirmTaskLaunch(choice, in: task, column: column, deadline: .now() + 12, answer: finish)
@@ -175,9 +178,9 @@ extension NiruxShellView {
     }
 
     /// The latest conversation `agentUUID` had in `workspace`.
-    func previousSession(of workspace: WorkspaceState, agentUUID: String) -> AgentSessionRecord? {
+    func previousSession(of workspace: WorkspaceState, agentUUID: String, agent: CodingAgent? = nil) -> AgentSessionRecord? {
         profiles.flatMap { sessionLedger.sessions(inSpace: $0.id) }
-            .filter { $0.workspaceID == workspace.id && $0.agentUUID == agentUUID }.max { $0.lastActivityAt < $1.lastActivityAt }
+            .filter { $0.workspaceID == workspace.id && $0.agentUUID == agentUUID && (agent == nil || $0.agent == agent) }.max { $0.lastActivityAt < $1.lastActivityAt }
     }
 
     private func confirmTaskLaunch(

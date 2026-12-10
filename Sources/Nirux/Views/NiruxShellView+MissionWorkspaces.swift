@@ -520,13 +520,13 @@ extension NiruxShellView {
     @discardableResult
     func enqueueForCodex(
         _ text: String, in column: ColumnState, runningSince: TimeInterval, snapshot: ProcessSnapshot, now: TimeInterval,
-        stalled: @escaping @MainActor (NiruxShellView) -> Void,
+        callerThread: AgentWake.CallerThread? = nil, stalled: @escaping @MainActor (NiruxShellView) -> Void,
         sending: (CodexQueue.Request) -> Void = { _ in }, done: @escaping @MainActor (CodexQueue.Outcome) -> Void
     ) -> Bool {
         guard !missionWaits.codexQueuing.contains(column.id),
               column.codexMissionRefusal(runningSince: runningSince, snapshot: snapshot) == nil, let pty = column.pty,
               let codex = pty.foregroundProcess(snapshot: snapshot), let thread = column.provenCodexSessionID(of: codex),
-              let command = CodexQueue.command(of: codex), let message = TypedPromptSanitizer.sanitize(text)
+              callerThread?.matches(thread) ?? true, let command = CodexQueue.command(of: codex), let message = TypedPromptSanitizer.sanitize(text)
         else { return false }
         let columnID = column.id
         missionWaits.codexQueuing.insert(columnID)

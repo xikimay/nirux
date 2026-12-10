@@ -12,7 +12,7 @@ import AppKit
 extension NiruxShellView {
     func handleTaskRequest(_ request: LeadChannel.Request, from caller: WorkspaceState, answer: @escaping LeadAnswer) {
         let arguments = request.argumentObject
-        if request.tool == ResidentTools.wakeMe { return noteWake(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
+        if request.tool == ResidentTools.wakeMe { return noteWake(arguments, from: caller, agentUUID: request.agentUUID, callerThreadID: request.callerThreadID, answer: answer) }
         if request.tool == ResidentTools.askAgent { return askAgent(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
         if request.tool == ResidentTools.answerAgent { return answerAgent(arguments, from: caller, agentUUID: request.agentUUID, answer: answer) }
         let managesSpaces = LeadTools.isSpaceCall(request.tool, arguments)

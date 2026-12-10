@@ -8,7 +8,7 @@ import NiruxCore
 extension NiruxShellView {
     // MARK: wake_me
 
-    func noteWake(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, answer: LeadAnswer) {
+    func noteWake(_ arguments: [String: Any], from caller: WorkspaceState, agentUUID: String, callerThreadID: String?, answer: LeadAnswer) {
         guard caller.isResident else {
             return answer("Only a task the user keeps as an agent has wakes: they keep it with Promote to Agent… on its row. "
                 + "Nothing was noted.", true)
@@ -26,7 +26,8 @@ extension NiruxShellView {
         switch AgentWake.noted(at: arguments["at"] as? String ?? "", reason: reason, now: now, timeZone: zone, agentUUID: agentUUID, cli: cli) {
         case .failure(let refusal):
             answer(refusal.message(now: now, timeZone: zone), true)
-        case .success(let wake):
+        case .success(var wake):
+            if cli == .codex { wake.callerThread = callerThreadID.map(AgentWake.CallerThread.session) ?? .unknown }
             let replaced = caller.wake
             // A launch may have succeeded after its confirmation timed out.
             if let replaced, replaced.cli == cli, replaced.opens(foreground.arguments, timeZone: zone) {
@@ -37,6 +38,7 @@ extension NiruxShellView {
             saveState()
             updateSidebar()
             var said = "Noted: Nirux wakes you on \(AgentWake.stamp(wake.at, timeZone: zone)) (\(zone.identifier)) for: \(wake.reason)."
+            if wake.callerThread == .unknown { said += " Codex did not identify the calling thread. This wake waits until you note it again from an identified thread." }
             if let replaced { said += " It replaces your wake of \(AgentWake.stamp(replaced.at, timeZone: zone)): one at a time." }
             switch wakeHold(of: caller, now: wake.at) {
             case .mergeTrain?:
@@ -64,19 +66,31 @@ extension NiruxShellView {
         let budgetKnown = usageMonitor?.report != nil
         if budgetKnown { for task in workspaces { goOn(task, now: now) } }
         let due = workspaces.filter { task in
-            task.isResident && task.dueWake(now: now).map { $0.byUser || budgetKnown } == true
+            task.isResident && task.dueWakes(now: now).contains { $0.byUser || budgetKnown }
         }
         guard !due.isEmpty else { return }
         let snapshot = snapshot()
-        for task in due { wake(task, now: now, snapshot: snapshot) }
+        for task in due { wake(task, now: now, snapshot: snapshot, userWakesOnly: !budgetKnown) }
     }
 
     /// What `task`'s wake does now, done; nil when it isn't due, or its
     /// agent cannot be reached now.
     @discardableResult
-    func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
-        guard !task.isTypingMessage, let wake = task.dueWake(now: now),
-              let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
+    func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot, userWakesOnly: Bool = false) -> AgentWake.Step? {
+        guard !task.isTypingMessage else { return nil }
+        var waiting: AgentWake.Step?
+        for wake in task.dueWakes(now: now) where !userWakesOnly || wake.byUser {
+            guard let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { continue }
+            let step = deliver(wake, to: target, of: task, now: now, snapshot: snapshot)
+            switch step {
+            case .write, .spent, .resume: return step
+            default: if waiting == nil { waiting = step }
+            }
+        }
+        return waiting
+    }
+
+    private func deliver(_ wake: AgentWake, to target: WakeTarget, of task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step {
         let step = wake.step(target.agent, now: now)
         // A message keeps its own words: the merge is said at a wake or a look.
         let merged = wake.talk == nil ? mergedNote(of: task) : nil
@@ -85,14 +99,14 @@ extension NiruxShellView {
         }
         switch step {
         case .write(fresh: true, _):
-            startAfresh(task, in: target.column, for: wake, saying: prompt(), model: target.model, now: now, telling: merged?.number)
+            startAgent(task, in: target.column, for: wake, saying: prompt(), model: target.model, now: now, telling: merged?.number)
         case .write(fresh: false, _):
             guard let foreground = target.foreground else { break }
             switch wake.cli {
             case .claude:
                 type(wake, saying: prompt(), into: target.column, of: task, keepingInFront: foreground.instance, now: now, telling: merged?.number)
             case .codex:
-                queue(wake, saying: prompt(), into: target.column, of: task, snapshot: snapshot, now: now, telling: merged?.number)
+                guard queue(wake, saying: prompt(), into: target.column, of: task, snapshot: snapshot, now: now, telling: merged?.number) else { return .wait }
             }
         case .resume:
             let live = Self.liveSessionIDs(in: workspaces)
@@ -100,7 +114,7 @@ extension NiruxShellView {
                 guard let launch = target.column.deferredAgent?.launch, launch.sessionID != nil, launch.openingElsewhere(live) == launch,
                       !needsCodexModeConfirmation(target.column, in: task) else { return .wait }
             }
-            resumeDeferredAgent(target.column, in: task, liveSessions: live)
+            guard resumeDeferredAgent(target.column, in: task, liveSessions: live) else { return .wait }
             updateSidebar()
         case .spent:
             task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
@@ -206,10 +220,28 @@ extension NiruxShellView {
                 && column.deferredAgent == nil
         } ?? false
         var blocked = column?.runningOrDeferredAgent(snapshot: snapshot).flatMap { $0.wakeCLI == wake.cli ? nil : "\($0.productName) runs there" }
+        if blocked == nil { blocked = threadRefusal(wake, in: column, snapshot: snapshot) }
         if wake.cli == .codex, blocked == nil, column?.runsUnprovableCodex(snapshot: snapshot) == true {
             blocked = "start Codex with a prompt or resume its thread"
         }
         return wake.state(now: now, hold: wakeHold(of: task, now: now), atShell: atShell, blocked: blocked)
+    }
+
+    private func threadRefusal(_ wake: AgentWake, in column: ColumnState?, snapshot: ProcessSnapshot) -> String? {
+        switch wake.callerThread {
+        case nil: return nil
+        case .unknown: return "Codex did not identify the calling thread"
+        case let caller?:
+            let known: String?
+            if let paused = column?.deferredAgent?.launch {
+                known = paused.sessionID
+            } else if let column, let front = column.pty?.foregroundProcess(snapshot: snapshot), front.interactiveAgent == .codex {
+                known = column.provenCodexSessionID(of: front)
+            } else {
+                return nil
+            }
+            return caller.matches(known) ? nil : "resume the Codex thread that requested this wake"
+        }
     }
 
     /// Its column as a wake reads it: nil while its task switches CLI or
@@ -217,7 +249,7 @@ extension NiruxShellView {
     /// there. Cold as the Lead's rule reads it (`ColdLead`).
     private func wakeTarget(_ task: WorkspaceState, wake: AgentWake, snapshot: ProcessSnapshot, now: TimeInterval) -> WakeTarget? {
         guard !snapshot.isEmpty, !task.isClosing, !task.isInactive, !resumingTasks.contains(task.id), !cloudHolds(task),
-              let column = wakeColumn(task, wake: wake, snapshot: snapshot), !column.isRestartingShell, let pty = column.pty
+              let column = wakeColumn(task, wake: wake, snapshot: snapshot), !column.isRestartingShell, threadRefusal(wake, in: column, snapshot: snapshot) == nil, let pty = column.pty
         else { return nil }
         let hold = wakeHold(of: task, now: now)
         let isWorker = taskWorker(task, snapshot: snapshot) === column
@@ -366,9 +398,9 @@ extension NiruxShellView {
     private func queue(
         _ wake: AgentWake, saying prompt: String, into column: ColumnState, of task: WorkspaceState, snapshot: ProcessSnapshot,
         now: TimeInterval, telling merged: Int?
-    ) {
+    ) -> Bool {
         let next = wake.again(after: now, timeZone: .current)
-        enqueueForCodex(prompt, in: column, runningSince: now, snapshot: snapshot, now: now, stalled: { [weak column, weak task] shell in
+        return enqueueForCodex(prompt, in: column, runningSince: now, snapshot: snapshot, now: now, callerThread: wake.callerThread, stalled: { [weak column, weak task] shell in
             guard let task, task.isResident, !task.isClosing, column?.wakeTurn?.wokeAt == now else { return }
             shell.showToast("Codex in “\(task.title)” has the wake in its queue and hasn’t started it yet.")
         }) { request in
@@ -406,40 +438,73 @@ extension NiruxShellView {
         }
     }
 
-    /// Its agent in a new conversation that opens on the wake. A failure
-    /// stays on the wake, which tries again later (`AgentWake.retryAfter`)
-    /// unless the agent opened on it by then; Wake Now's says why and lets
-    /// the wake wait for its time again.
-    private func startAfresh(
+    /// A recorded Codex conversation resumes first. Its wake stays pending for the queue.
+    private func startAgent(
         _ task: WorkspaceState, in worker: ColumnState, for wake: AgentWake, saying prompt: String, model: String?, now: TimeInterval, telling merged: Int?
     ) {
-        // The agent may answer before the launch is confirmed; the worker keeps its agent UUID.
-        noteWent(wake, into: worker, at: now)
-        noteTalkTurn(wake, of: task, in: worker, at: now, inputAt: nil)
-        resumeTask(task, with: TaskAgentChoice(agent: wake.cli == .codex ? .codex : .claude, model: model), freshStart: true,
-                   wakeWorker: worker, opening: prompt, openingSource: wake.cli == .claude ? noteContext(for: wake) : nil) {
-            [weak self, weak task] message, failed in
-            guard let self, let task else { return }
-            let snapshot = ProcessSnapshot()
-            let column = task.columns.first { $0 === worker && !$0.isClosing }
-            if failed { self.takeBackWent(wake, of: task, at: now) } else { self.noteLaunched(wake, of: task, in: column, at: now) }
-            guard task[keyPath: wake.slot] == wake else { return }
-            if !failed {
-                task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
-                task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
-                if let merged { task.mergeTold = merged }
-                if let column, let foreground = column.pty?.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent?.wakeCLI == wake.cli {
-                    self.noteOpened(on: task, in: column, foreground)
-                }
-            } else if wake.byUser {
-                task[keyPath: wake.slot]?.byUser = false
-                self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
-            } else {
-                task[keyPath: wake.slot]?.failure = .init(at: Date().timeIntervalSince1970, why: message)
-            }
-            self.saveState()
-            self.updateSidebar()
+        guard let uuid = worker.agentUUID,
+              let file = codexConversation(for: wake, in: task, worker: uuid, environment: task.terminalEnvironment(agentUUID: uuid))
+        else { return launch(nil) }
+        let foreground = worker.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance
+        resumingTasks.insert(task.id)
+        Self.offMain({ file.isMissing }) { [self] missing in
+            resumingTasks.remove(task.id)
+            guard task[keyPath: wake.slot] == wake, worker.pty?.foregroundProcess(snapshot: ProcessSnapshot())?.instance == foreground,
+                  wake.byUser || wakeHold(of: task, now: Date().timeIntervalSince1970) == nil else { return }
+            launch(missing ? nil : file.session)
         }
+
+        func launch(_ session: String?) {
+            if session == nil {
+                noteWent(wake, into: worker, at: now)
+                noteTalkTurn(wake, of: task, in: worker, at: now, inputAt: nil)
+            }
+            resumeTask(task, with: TaskAgentChoice(agent: wake.cli == .codex ? .codex : .claude, model: model), freshStart: true,
+                       wakeWorker: worker, session: session, opening: prompt, openingSource: wake.cli == .claude ? noteContext(for: wake) : nil) {
+                [weak self, weak task] message, failed in
+                guard let self, let task else { return }
+                if !failed, let session {
+                    guard task[keyPath: wake.slot] == wake else { return }
+                    task[keyPath: wake.slot]?.callerThread = .session(session)
+                    self.saveState()
+                    self.checkAgentWakes()
+                    return
+                }
+                let snapshot = ProcessSnapshot()
+                let column = task.columns.first { $0 === worker && !$0.isClosing }
+                if failed { self.takeBackWent(wake, of: task, at: now) } else { self.noteLaunched(wake, of: task, in: column, at: now) }
+                guard task[keyPath: wake.slot] == wake else { return }
+                if !failed {
+                    task[keyPath: wake.slot] = wake.again(after: now, timeZone: .current)
+                    task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
+                    if let merged { task.mergeTold = merged }
+                    if let column, let foreground = column.pty?.foregroundProcess(snapshot: snapshot), foreground.interactiveAgent?.wakeCLI == wake.cli {
+                        self.noteOpened(on: task, in: column, foreground)
+                    }
+                } else if wake.byUser {
+                    task[keyPath: wake.slot]?.byUser = false
+                    self.showToast("“\(task.title)” didn't wake: \(message)", tone: .error)
+                } else {
+                    task[keyPath: wake.slot]?.failure = .init(at: Date().timeIntervalSince1970, why: message)
+                }
+                self.saveState()
+                self.updateSidebar()
+            }
+        }
+    }
+
+    private func codexConversation(for wake: AgentWake, in task: WorkspaceState, worker: String, environment: [String: String]) -> AgentConversationFile? {
+        guard wake.cli == .codex else { return nil }
+        let session: String
+        if case .session(let id) = wake.callerThread {
+            session = id
+        } else {
+            guard let previous = previousSession(of: task, agentUUID: wake.agentUUID ?? worker, agent: .codex) else { return nil }
+            session = previous.sessionID
+        }
+        let env = ProcessInfo.processInfo.environment.merging(environment) { _, launch in launch }
+        return AgentConversationFile(agent: .codex, session: session, recordedPath: sessionLedger.session(agent: .codex, sessionID: session)?.transcriptPath,
+                                     home: env["HOME"] ?? sideEffects.homeDirectory(), environment: env)
     }
 
     // MARK: Its row
@@ -493,7 +558,7 @@ extension NiruxShellView {
         task[keyPath: next.slot]?.byUser = true
         saveState()
         updateSidebar()
-        switch wake(task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot()) {
+        switch wake(task, now: Date().timeIntervalSince1970, snapshot: ProcessSnapshot(), userWakesOnly: true) {
         case .wait?:
             showToast("“\(task.title)” wakes once it rests: it is working, or its prompt holds a draft, a dialog or a question.")
         // Another agent's message goes once the other's tools list its answer.

@@ -32,13 +32,13 @@ extension UIFlowHarness {
     /// The answer to a request from `workspace`'s column, once it comes,
     /// within `timeout` seconds.
     func callLeadTool(
-        _ tool: String, _ arguments: [String: Any] = [:], from workspace: WorkspaceState, agentUUID: String,
+        _ tool: String, _ arguments: [String: Any] = [:], from workspace: WorkspaceState, agentUUID: String, callerThreadID: String? = nil,
         timeout: TimeInterval = .gitWork, file: StaticString = #filePath, line: UInt = #line
     ) throws -> (text: String, isError: Bool) {
         let json = try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: arguments), encoding: .utf8))
         let request = LeadChannel.Request(
             id: UUID().uuidString, tool: tool, arguments: json,
-            workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970
+            workspaceID: workspace.id, agentUUID: agentUUID, createdAt: Date().timeIntervalSince1970, callerThreadID: callerThreadID
         )
         final class Answer: @unchecked Sendable {
             var value: (text: String, isError: Bool)?

@@ -16,6 +16,18 @@ public struct AgentWake: Codable, Hashable, Sendable {
     private let recordedCLI: CLI?
     public var cli: CLI { recordedCLI ?? .claude }
 
+    public enum CallerThread: Codable, Hashable, Sendable {
+        case unknown
+        case session(String)
+
+        public func matches(_ id: String?) -> Bool {
+            guard case .session(let expected) = self else { return false }
+            return id?.caseInsensitiveCompare(expected) == .orderedSame
+        }
+    }
+
+    public var callerThread: CallerThread?
+
     /// Epoch seconds.
     public var at: TimeInterval
     public var reason: String
@@ -125,7 +137,12 @@ public struct AgentWake: Codable, Hashable, Sendable {
     /// one the user sent, else the earlier.
     public static func first(_ own: AgentWake?, _ look: AgentWake?) -> AgentWake? {
         guard let own, let look else { return own ?? look }
-        return (look.byUser ? 0 : look.at) < (own.byUser ? 0 : own.at) ? look : own
+        return look.precedes(own) ? look : own
+    }
+
+    public func precedes(_ other: AgentWake) -> Bool {
+        if byUser != other.byUser { return byUser }
+        return !byUser && at < other.at
     }
 
     /// A wake is a rest, not a timer.

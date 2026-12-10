@@ -29,6 +29,7 @@ enum LeadChannel {
         let agentUUID: String
         /// Epoch seconds.
         let createdAt: TimeInterval
+        var callerThreadID: String?
 
         /// The arguments as an object; empty when they aren't one.
         var argumentObject: [String: Any] {
