@@ -393,6 +393,7 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    var finishedCloseUndo: FinishedCloseUndo?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
