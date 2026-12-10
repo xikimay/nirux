@@ -254,7 +254,15 @@ Until its pull request and its commits are read (a launch, a new head), a task k
 task, and the pick after a close, skip the tasks folded under Finished, and reach an unfolded one's at the end of
 Tasks; the strip of workspaces stacks them there too. Organize › Keep in Tasks, on a row under Finished, takes one back
 (`WorkspaceState.keptInTasksAt`), and the daily pass stops listing it, until it moves again. Another space folds
-the list again.
+the list again. The row’s Close…, the command palette and the Workspaces menu open the same preview. Tasks are
+grouped by finish reason. Each row says what the task still holds, including commits made after a pull request closed.
+Only tasks with no work left start checked. A disabled row explains what keeps it open, including unsaved edits,
+terminal drafts or jobs, browser state, a conversation Nirux cannot resume, or a refusal from the Lead’s close checks.
+Confirmation verifies the pull request for each selected task’s own checkout, reads the changed files, and checks
+that HEAD still matches. If GitHub cannot be reached, the task stays open. An older Mission whose task folder
+was never saved stays disabled in the preview. Closing it from its menu or through the Lead keeps its folder and
+branch. Batch closes also keep the folder and branch on disk. A followed Mission ends when its child closes. If Nirux
+cannot save the Mission completion, the task stays open and the notice explains why.
 
 ## Pull requests
 

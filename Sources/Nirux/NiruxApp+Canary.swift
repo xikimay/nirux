@@ -174,12 +174,10 @@ extension NiruxApp {
         }
     }
 
-    /// Whether the key interceptor takes the main window's keys: its focused
-    /// column is a terminal with nothing over it.
     var interceptorTakesKeys: Bool {
         guard let shell, !shell.isOverlayActive, let workspace = shell.activeWorkspaceForKeyIntercept,
-              let column = workspace.columns[safe: workspace.focusedIndex] else { return false }
-        return workspace.findFieldColumn == nil && !Self.takesWebContentKeys(column) && column.pty != nil
+              let terminal = Self.terminalWithKeyboard(in: workspace, window: mainWindow) else { return false }
+        return workspace.findFieldColumn == nil && terminal.pty != nil && terminal.cloudOverlay == nil
     }
 
     /// Nil when nothing in the window has the keyboard.

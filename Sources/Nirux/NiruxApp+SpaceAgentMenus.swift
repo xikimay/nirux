@@ -74,6 +74,10 @@ extension NiruxApp {
 
     // MARK: Workspaces
 
+    @objc func closeFinishedTasks(_ sender: Any?) {
+        shell?.closeFinishedTasks()
+    }
+
     @objc func openWorktree(_ sender: Any?) {
         shell?.showWorktreeListPalette()
     }
@@ -163,6 +167,7 @@ extension NiruxApp {
         menu.addItem(.separator())
         menu.addItem(withTitle: NiruxShellView.renameTitle(isAgent: false), action: #selector(renameWorkspace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "View/Edit Context…", action: #selector(editWorkspaceContext(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: NiruxShellView.closeFinishedTasksTitle, action: #selector(closeFinishedTasks(_:)), keyEquivalent: "")
         menu.addItem(.separator())
 
         let workspaceUpItem = menu.addItem(withTitle: "Workspace Up", action: #selector(workspaceUp(_:)), keyEquivalent: "\u{F700}")

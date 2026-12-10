@@ -192,6 +192,9 @@ final class WorkspaceState {
     /// columns doesn't pass the role on.
     var leadAgentUUID: String?
     var leadOptionsCache: (options: LeadLaunchOptions, readAt: TimeInterval)?
+    var mustVerifyMissionFolder = false
+    static let legacyMissionCloseNotice = "Folder and branch kept because this Mission was saved before Nirux kept task folders."
+
     /// The folder Nirux made for a task without a repository
     /// (NewTask+Folder), kept across launches whatever folder its shells
     /// are in: its sub-tasks get their folders there, and it is never a

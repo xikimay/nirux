@@ -20,7 +20,6 @@ final class ToastView: NSView {
 
     /// Above the column dots at the bottom of the viewport.
     static let bottomGap: CGFloat = 16
-    /// In and out: a fade and a small rise (a fade only with Reduce Motion).
     static let fadeDuration: TimeInterval = 0.18
     static let rise: CGFloat = 4
 

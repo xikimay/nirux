@@ -240,14 +240,14 @@ final class ProcessSnapshot {
     /// wrapper (npx, caffeinate) — everything that dies with the PTY.
     /// Breadth-first, so the shell's own jobs are checked before a big
     /// foreground build (make -j) can use up the `limit`.
-    func firstDescendantName(of rootPID: pid_t, limit: Int = 256, where matches: (String) -> Bool) -> String? {
+    func firstDescendantName(of rootPID: pid_t, excludingSubtree: pid_t? = nil, limit: Int = 256, where matches: (String) -> Bool) -> String? {
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
         while next < pending.count, visited.count < limit {
             let pid = pending[next]
             next += 1
-            guard visited.insert(pid).inserted else { continue }
+            guard pid != excludingSubtree, visited.insert(pid).inserted else { continue }
             let arguments = resolvedArguments(of: pid, maxArgs: 8)
             if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
             pending.append(contentsOf: childrenMap[pid] ?? [])
@@ -263,9 +263,7 @@ final class ProcessSnapshot {
     func descendantArguments(
         of rootPID: pid_t, named names: Set<String>, outsideForegroundJob: Bool = false, limit: Int = 256
     ) -> [[String]] {
-        let skipped = outsideForegroundJob
-            ? Set(terminalForegroundProcessGroupMap[rootPID].flatMap { processGroupMap[$0] } ?? [])
-            : []
+        let skipped = outsideForegroundJob ? foregroundJobPIDs(of: rootPID) : []
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
@@ -283,6 +281,10 @@ final class ProcessSnapshot {
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
         return found
+    }
+
+    private func foregroundJobPIDs(of shellPID: pid_t) -> Set<pid_t> {
+        Set(terminalForegroundProcessGroupMap[shellPID].flatMap { processGroupMap[$0] } ?? [])
     }
 
     func ownsEmitter(_ emitter: ProcessInstance, foreground: ForegroundProcess) -> Bool {
