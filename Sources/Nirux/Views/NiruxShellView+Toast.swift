@@ -132,7 +132,7 @@ extension NiruxShellView {
             frames?.statusBar.maxY ?? (statusBar.isHidden ? 0 : statusBar.frame.maxY),
             frames?.indicator.maxY ?? columnIndicator.frame.maxY
         )
-        if let banner {
+        for banner in [finishedCloseUndo?.banner, banner].compactMap({ $0 }) {
             banner.frame = banner.frame(centeredIn: NSRect(x: viewportFrame.minX, y: bottom, width: viewportFrame.width, height: 0))
             banner.needsLayout = true
             bottom = banner.frame.maxY - ToastView.bottomGap / 2

@@ -38,7 +38,7 @@ extension NiruxShellView {
     @discardableResult
     func resumeDeferredAgent(
         _ column: ColumnState, in workspace: WorkspaceState, liveSessions: [String]? = nil, settingsFiles: [String: String]? = nil,
-        store: MissionStore = .shared
+        store: MissionStore = .shared, explainResumeFailure: Bool = false
     ) -> Bool {
         guard workspace.columns.contains(where: { $0 === column }), var launch = column.deferredAgent?.launch else { return false }
         if case .codex(let resume, nil, let model) = launch {
@@ -69,7 +69,8 @@ extension NiruxShellView {
         guard column.takeDeferredAgent() != nil else { return false }
         refreshLaunch(of: column, in: workspace)
         let command = resumeLaunchCommand(launch, in: workspace, column: column, settingsFiles: settingsFiles)
-        sideEffects.startRestoredAgent(column, command)
+        let fallback = " || printf '%s\\n' 'The saved conversation could not be resumed. Opening a fresh terminal.'"
+        sideEffects.startRestoredAgent(column, explainResumeFailure ? command + fallback : command)
         scheduleMetadataRefresh()
         return true
     }

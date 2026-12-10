@@ -47,11 +47,6 @@ extension NiruxShellView {
         }
         for workspace in workspaces { workspace.containerView.removeFromSuperview() }
         workspaces.removeAll()
-        // A corrupt/hand-edited state file (or an older collision) may map
-        // several columns to one conversation. Two agents appending to one
-        // transcript corrupt it, so only the first occurrence may
-        // auto-resume; duplicates use the picker.
-        var claimedSessionIDs = ClaimedSessionIDs()
 
         workspaceStore.replaceProfiles(loadedProfiles, activeProfileID: state.activeProfileID)
         let validProfileIDs = Set(profiles.map { $0.id })
@@ -70,8 +65,7 @@ extension NiruxShellView {
         var spacesWithALead = Set<String>()
         var restored: [WorkspaceState] = []
         restored.reserveCapacity(state.workspaces.count)
-        var restoredBoardSpaces = Set<String>()
-        var restoredReviewWorktrees: [String] = []
+        var claims = RestoreClaims(spacesWithTheirOwnBoard: spacesWithTheirOwnBoard)
         let missionHandoffs = effectiveSettings.missionHandoffsEnabled
         for persistedWS in state.workspaces {
             let persistedProfileID = persistedWS.profileID ?? WorkspaceProfile.defaultID
@@ -80,87 +74,9 @@ extension NiruxShellView {
                 : WorkspaceProfile.defaultID
             let isLead = persistedWS.isLead && profileID != WorkspaceProfile.defaultID
                 && spacesWithALead.insert(profileID).inserted
-            let waits = persistedWS.mergeWaits ?? []
-            let waiting = waits.contains { $0.pendingStart != nil }
-            let folder = Self.restoredTaskFolder(persistedWS, in: state)
-            let workspace = WorkspaceState(
-                id: persistedWS.id ?? UUID().uuidString,
-                title: persistedWS.title,
-                cwd: folder.cwd,
-                profileID: profileID,
-                missionID: persistedWS.missionID,
-                parentWorkspaceID: persistedWS.parentWorkspaceID ?? persistedWS.id.flatMap { missionChildParents[$0] ?? nil },
-                parentIsSettled: persistedWS.parentIsSettled || persistedWS.parentWorkspaceID != nil || persistedWS.missionID == nil
-                    || persistedWS.id.map { missionChildParents[$0] != nil } == true,
-                missionHandoffsEnabled: missionHandoffs,
-                startedOutsideNirux: persistedWS.startedOutsideNirux,
-                startedByAgent: persistedWS.startedByAgent,
-                isLead: isLead,
-                reportsToLead: persistedWS.reportsToLead,
-                reportsToTask: persistedWS.reportsToTask,
-                taskFolder: isLead ? nil : persistedWS.taskFolder,
-                firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil,
-                createDefaultColumn: false
-            )
-            workspace.mustVerifyMissionFolder = folder.unverified
-            workspace.isResident = persistedWS.isResident && !isLead
-            (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
-            (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
-            workspace.mayAsk = Set(persistedWS.mayAsk ?? [])
-            // A turn the quit cut, of a Claude it keeps or any: only its end frees it.
-            workspace.talkTurn = workspace.isResident ? persistedWS.talkTurn.flatMap { turn in
-                turn.agentUUID == nil || persistedWS.columns.contains { $0.agentUUID == turn.agentUUID }
-                    ? AgentTalkTurn(startedAt: turn.startedAt, agentUUID: turn.agentUUID, inputAt: nil) : nil
-            } : nil
-            workspace.character = workspace.isResident ? persistedWS.character : nil
-            workspace.wokeAt = persistedWS.wokeAt ?? []
-            workspace.last = workspace.isResident ? persistedWS.last : nil
-            workspace.mergeTold = workspace.isResident ? persistedWS.mergeTold : nil
-            // A Lead, or a resident, is never parked.
-            workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
-            workspace.purpose = persistedWS.purpose
-            workspace.usesChrome = persistedWS.usesChrome
-            workspace.readOnly = persistedWS.readOnly
-            workspace.effort = persistedWS.effort
-            workspace.isImported = persistedWS.isImported
-            workspace.phase = persistedWS.phase
-            workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
-            workspace.lastSummary = persistedWS.lastSummary
-            workspace.lastSummaryIsManual = persistedWS.lastSummaryIsManual
-            workspace.lastSummaryIsStatus = persistedWS.lastSummaryIsStatus
-            workspace.lastActivityAt = persistedWS.lastActivityAt
-            workspace.nextStep = persistedWS.nextStep
-            workspace.budgetPassedAt = persistedWS.budgetPassedAt
-            workspace.keptInTasksAt = persistedWS.keptInTasksAt
-            workspace.lastFinish = persistedWS.lastFinish
-            workspace.lastMergedAt = persistedWS.lastMergedAt
-            workspace.blocker = persistedWS.blocker
-            workspace.nextStepIsFromLead = persistedWS.nextStepIsFromLead && persistedWS.nextStep != nil
-            workspace.blockerIsFromLead = persistedWS.blockerIsFromLead && persistedWS.blocker != nil
-            for (rawValue, run) in persistedWS.reviewRuns ?? [:] {
-                if let pass = ReviewPass(rawValue: rawValue) { workspace.reviewRuns[pass] = run }
-            }
-            workspace.mergeWaits = waits
-            workspace.cloudTask = persistedWS.cloudTask
-            // Its keys drawn as it is read back, before anything it keeps.
-            workspace.cloudJournal = persistedWS.cloudJournal?.relaunched
-            for persistedColumn in persistedWS.columns where !waiting {
-                restoreColumn(
-                    persistedColumn,
-                    in: workspace,
-                    spacesWithTheirOwnBoard: spacesWithTheirOwnBoard,
-                    restoredBoardSpaces: &restoredBoardSpaces,
-                    restoredReviewWorktrees: &restoredReviewWorktrees,
-                    claimedSessionIDs: &claimedSessionIDs
-                )
-            }
-            if isLead {
-                // Saved by a build before: the column its Claude resumes in, else its first terminal.
-                let claude = workspace.columns.first { $0.deferredAgent?.launch.agent == .claude } ?? workspace.columns.first { $0.pty != nil }
-                workspace.leadAgentUUID = persistedWS.leadAgentUUID ?? claude?.agentUUID
-            }
-            workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
-            wireWorkspace(workspace)
+            let workspace = restoreWorkspace(persistedWS, folder: Self.restoredTaskFolder(persistedWS, in: state),
+                profileID: profileID, isLead: isLead, missionChildParents: missionChildParents,
+                missionHandoffs: missionHandoffs, claims: &claims)
             restored.append(workspace)
             verticalStrip.addSubview(workspace.containerView)
         }
@@ -187,6 +103,100 @@ extension NiruxShellView {
         restoreMergeWaits(now: Date().timeIntervalSince1970)
     }
 
+    struct RestoreClaims {
+        var spacesWithTheirOwnBoard = Set<String>()
+        var boardSpaces = Set<String>()
+        var reviewWorktrees: [String] = []
+        var sessions = ClaimedSessionIDs()
+    }
+
+    func restoreWorkspace(
+        _ persistedWS: PersistedWorkspace, folder: (cwd: String, unverified: Bool), profileID: String,
+        isLead: Bool, missionChildParents: [String: String?], missionHandoffs: Bool, claims: inout RestoreClaims
+    ) -> WorkspaceState {
+        let waits = persistedWS.mergeWaits ?? []
+        let waiting = waits.contains { $0.pendingStart != nil }
+        let workspace = WorkspaceState(
+            id: persistedWS.id ?? UUID().uuidString,
+            title: persistedWS.title,
+            cwd: folder.cwd,
+            profileID: profileID,
+            missionID: persistedWS.missionID,
+            parentWorkspaceID: persistedWS.parentWorkspaceID ?? persistedWS.id.flatMap { missionChildParents[$0] ?? nil },
+            parentIsSettled: persistedWS.parentIsSettled || persistedWS.parentWorkspaceID != nil || persistedWS.missionID == nil
+                || persistedWS.id.map { missionChildParents[$0] != nil } == true,
+            missionHandoffsEnabled: missionHandoffs,
+            startedOutsideNirux: persistedWS.startedOutsideNirux,
+            startedByAgent: persistedWS.startedByAgent,
+            isLead: isLead,
+            reportsToLead: persistedWS.reportsToLead,
+            reportsToTask: persistedWS.reportsToTask,
+            taskFolder: isLead ? nil : persistedWS.taskFolder,
+            firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil,
+            createDefaultColumn: false
+        )
+        workspace.mustVerifyMissionFolder = folder.unverified
+        workspace.isResident = persistedWS.isResident && !isLead
+        (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
+        (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
+        workspace.mayAsk = Set(persistedWS.mayAsk ?? [])
+        // A turn the quit cut, of a Claude it keeps or any: only its end frees it.
+        workspace.talkTurn = workspace.isResident ? persistedWS.talkTurn.flatMap { turn in
+            turn.agentUUID == nil || persistedWS.columns.contains { $0.agentUUID == turn.agentUUID }
+                ? AgentTalkTurn(startedAt: turn.startedAt, agentUUID: turn.agentUUID, inputAt: nil) : nil
+        } : nil
+        workspace.character = workspace.isResident ? persistedWS.character : nil
+        workspace.wokeAt = persistedWS.wokeAt ?? []
+        workspace.last = workspace.isResident ? persistedWS.last : nil
+        workspace.mergeTold = workspace.isResident ? persistedWS.mergeTold : nil
+        // A Lead, or a resident, is never parked.
+        workspace.isInactive = persistedWS.isInactive && !workspace.isPinned
+        workspace.purpose = persistedWS.purpose
+        workspace.usesChrome = persistedWS.usesChrome
+        workspace.readOnly = persistedWS.readOnly
+        workspace.effort = persistedWS.effort
+        workspace.isImported = persistedWS.isImported
+        workspace.phase = persistedWS.phase
+        workspace.unknownPhaseRawValue = persistedWS.unknownPhaseRawValue
+        workspace.lastSummary = persistedWS.lastSummary
+        workspace.lastSummaryIsManual = persistedWS.lastSummaryIsManual
+        workspace.lastSummaryIsStatus = persistedWS.lastSummaryIsStatus
+        workspace.lastActivityAt = persistedWS.lastActivityAt
+        workspace.nextStep = persistedWS.nextStep
+        workspace.budgetPassedAt = persistedWS.budgetPassedAt
+        workspace.keptInTasksAt = persistedWS.keptInTasksAt
+        workspace.lastFinish = persistedWS.lastFinish
+        workspace.lastMergedAt = persistedWS.lastMergedAt
+        workspace.blocker = persistedWS.blocker
+        workspace.nextStepIsFromLead = persistedWS.nextStepIsFromLead && persistedWS.nextStep != nil
+        workspace.blockerIsFromLead = persistedWS.blockerIsFromLead && persistedWS.blocker != nil
+        for (rawValue, run) in persistedWS.reviewRuns ?? [:] {
+            if let pass = ReviewPass(rawValue: rawValue) { workspace.reviewRuns[pass] = run }
+        }
+        workspace.mergeWaits = waits
+        workspace.cloudTask = persistedWS.cloudTask
+        // Its keys drawn as it is read back, before anything it keeps.
+        workspace.cloudJournal = persistedWS.cloudJournal?.relaunched
+        for persistedColumn in persistedWS.columns where !waiting {
+            restoreColumn(
+                persistedColumn,
+                in: workspace,
+                spacesWithTheirOwnBoard: claims.spacesWithTheirOwnBoard,
+                restoredBoardSpaces: &claims.boardSpaces,
+                restoredReviewWorktrees: &claims.reviewWorktrees,
+                claimedSessionIDs: &claims.sessions
+            )
+        }
+        if isLead {
+            // Saved by a build before: the column its Claude resumes in, else its first terminal.
+            let claude = workspace.columns.first { $0.deferredAgent?.launch.agent == .claude } ?? workspace.columns.first { $0.pty != nil }
+            workspace.leadAgentUUID = persistedWS.leadAgentUUID ?? claude?.agentUUID
+        }
+        workspace.focusedIndex = min(persistedWS.focusedColumnIndex, max(workspace.columns.count - 1, 0))
+        wireWorkspace(workspace)
+        return workspace
+    }
+
     func restoreSidebarState(_ settings: PersistedSettings?) {
         sidebarFold.chooseWidth(settings?.sidebarWidth ?? SidebarFold.defaultWidth)
         if let expanded = settings?.sidebarExpanded {
@@ -195,7 +205,8 @@ extension NiruxShellView {
         }
     }
 
-    private struct ClaimedSessionIDs {
+    /// Two columns must never append to the same conversation.
+    struct ClaimedSessionIDs {
         var claude = Set<String>()
         var codex = Set<String>()
         var grok = Set<String>()
@@ -456,63 +467,7 @@ extension NiruxShellView {
         if let permissionsOnDemand { settings.permissionsOnDemand = permissionsOnDemand }
         let keptWorkspaces = workspaces.filter { !$0.isClosing }
         return PersistedState(
-            workspaces: keptWorkspaces.map { workspace in
-                PersistedWorkspace(
-                    id: workspace.id, title: workspace.title,
-                    cwd: Self.persistedWorkspaceCwd(for: workspace),
-                    columns: persistedColumns(of: workspace, snapshot: snapshot),
-                    focusedColumnIndex: workspace.focusedIndex < workspace.rowCount ? workspace.focusedIndex : workspace.frontReturnIndex,
-                    profileID: workspace.profileID,
-                    isInactive: workspace.isInactive,
-                    missionID: workspace.missionID,
-                    parentWorkspaceID: workspace.parentWorkspaceID,
-                    parentIsSettled: workspace.parentIsSettled,
-                    purpose: workspace.purpose,
-                    phase: workspace.phase,
-                    unknownPhaseRawValue: workspace.unknownPhaseRawValue,
-                    lastSummary: workspace.lastSummary,
-                    lastSummaryIsManual: workspace.lastSummaryIsManual,
-                    // Quit while the next line was on its way: that turn's is unknown.
-                    lastSummaryIsStatus: workspace.lastSummaryIsStatus && workspace.awaitedTurnStatus == nil,
-                    lastActivityAt: workspace.lastActivityAt,
-                    nextStep: workspace.nextStep,
-                    blocker: workspace.blocker,
-                    nextStepIsFromLead: workspace.nextStepIsFromLead,
-                    budgetPassedAt: workspace.budgetPassedAt,
-                    keptInTasksAt: workspace.keptInTasksAt,
-                    lastFinish: workspace.lastFinish,
-                    lastMergedAt: workspace.lastMergedAt,
-                    blockerIsFromLead: workspace.blockerIsFromLead,
-                    reviewRuns: workspace.reviewRuns.isEmpty ? nil : Dictionary(
-                        uniqueKeysWithValues: workspace.reviewRuns.map { ($0.key.rawValue, $0.value) }
-                    ),
-                    startedOutsideNirux: workspace.startedOutsideNirux,
-                    startedByAgent: workspace.startedByAgent,
-                    isImported: workspace.isImported,
-                    isResident: workspace.isResident,
-                    wake: workspace.isResident ? workspace.wake : nil,
-                    character: workspace.isResident ? workspace.character : nil,
-                    wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
-                    last: workspace.last,
-                    watch: workspace.isResident ? workspace.watch : nil,
-                    mergeTold: workspace.isResident ? workspace.mergeTold : nil,
-                    message: workspace.isResident ? workspace.message : nil,
-                    asking: workspace.isResident ? workspace.asking : nil,
-                    mayAsk: workspace.mayAsk.isEmpty ? nil : workspace.mayAsk.sorted(),
-                    talkTurn: workspace.isResident ? workspace.talkTurn : nil,
-                    isLead: workspace.isLead,
-                    leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
-                    reportsToLead: workspace.reportsToLead,
-                    reportsToTask: workspace.reportsToTask,
-                    taskFolder: workspace.taskFolder,
-                    mustVerifyMissionFolder: workspace.mustVerifyMissionFolder,
-                    mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
-                    usesChrome: workspace.usesChrome,
-                    readOnly: workspace.readOnly,
-                    effort: workspace.effort,
-                    cloudTask: workspace.cloudTask,
-                    cloudJournal: workspace.cloudJournal)
-            },
+            workspaces: keptWorkspaces.map { persistedWorkspace($0, snapshot: snapshot) },
             activeWorkspaceIndex: keptWorkspaces.firstIndex { $0 === activeWorkspace } ?? 0,
             settings: settings,
             workspaceProfiles: workspaceStore.profiles,
@@ -524,6 +479,64 @@ extension NiruxShellView {
             pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
             retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
+    }
+
+    func persistedWorkspace(_ workspace: WorkspaceState, snapshot: ProcessSnapshot) -> PersistedWorkspace {
+        PersistedWorkspace(
+            id: workspace.id, title: workspace.title,
+            cwd: Self.persistedWorkspaceCwd(for: workspace),
+            columns: persistedColumns(of: workspace, snapshot: snapshot),
+            focusedColumnIndex: workspace.focusedIndex < workspace.rowCount ? workspace.focusedIndex : workspace.frontReturnIndex,
+            profileID: workspace.profileID,
+            isInactive: workspace.isInactive,
+            missionID: workspace.missionID,
+            parentWorkspaceID: workspace.parentWorkspaceID,
+            parentIsSettled: workspace.parentIsSettled,
+            purpose: workspace.purpose,
+            phase: workspace.phase,
+            unknownPhaseRawValue: workspace.unknownPhaseRawValue,
+            lastSummary: workspace.lastSummary,
+            lastSummaryIsManual: workspace.lastSummaryIsManual,
+            // Quit while the next line was on its way: that turn's is unknown.
+            lastSummaryIsStatus: workspace.lastSummaryIsStatus && workspace.awaitedTurnStatus == nil,
+            lastActivityAt: workspace.lastActivityAt,
+            nextStep: workspace.nextStep,
+            blocker: workspace.blocker,
+            nextStepIsFromLead: workspace.nextStepIsFromLead,
+            budgetPassedAt: workspace.budgetPassedAt,
+            keptInTasksAt: workspace.keptInTasksAt,
+            lastFinish: workspace.lastFinish,
+            lastMergedAt: workspace.lastMergedAt,
+            blockerIsFromLead: workspace.blockerIsFromLead,
+            reviewRuns: workspace.reviewRuns.isEmpty ? nil : Dictionary(
+                uniqueKeysWithValues: workspace.reviewRuns.map { ($0.key.rawValue, $0.value) }
+            ),
+            startedOutsideNirux: workspace.startedOutsideNirux,
+            startedByAgent: workspace.startedByAgent,
+            isImported: workspace.isImported,
+            isResident: workspace.isResident,
+            wake: workspace.isResident ? workspace.wake : nil,
+            character: workspace.isResident ? workspace.character : nil,
+            wokeAt: workspace.wokeAt.isEmpty ? nil : workspace.wokeAt,
+            last: workspace.last,
+            watch: workspace.isResident ? workspace.watch : nil,
+            mergeTold: workspace.isResident ? workspace.mergeTold : nil,
+            message: workspace.isResident ? workspace.message : nil,
+            asking: workspace.isResident ? workspace.asking : nil,
+            mayAsk: workspace.mayAsk.isEmpty ? nil : workspace.mayAsk.sorted(),
+            talkTurn: workspace.isResident ? workspace.talkTurn : nil,
+            isLead: workspace.isLead,
+            leadAgentUUID: workspace.isLead ? workspace.leadAgentUUID : nil,
+            reportsToLead: workspace.reportsToLead,
+            reportsToTask: workspace.reportsToTask,
+            taskFolder: workspace.taskFolder,
+            mustVerifyMissionFolder: workspace.mustVerifyMissionFolder,
+            mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
+            usesChrome: workspace.usesChrome,
+            readOnly: workspace.readOnly,
+            effort: workspace.effort,
+            cloudTask: workspace.cloudTask,
+            cloudJournal: workspace.cloudJournal)
     }
 
     private func persistedColumns(of workspace: WorkspaceState, snapshot: ProcessSnapshot) -> [PersistedColumn] {

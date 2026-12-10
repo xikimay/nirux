@@ -393,6 +393,7 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    var finishedCloseUndo: FinishedCloseUndo?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
@@ -708,6 +709,7 @@ final class NiruxShellView: NSView {
 
     private func runHeartbeatTick(snapshot: ProcessSnapshot) {
         heartbeatTick &+= 1
+        validateFinishedCloseUndo()
         // Git and PR reads are event-driven; the tick only starts
         // the ones that are due (see GitRefreshPolicy).
         let now = Date().timeIntervalSince1970

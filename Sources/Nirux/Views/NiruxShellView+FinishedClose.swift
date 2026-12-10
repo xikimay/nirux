@@ -99,44 +99,55 @@ extension NiruxShellView {
             return
         }
         inspectingFinishedTasks = true
-        inspectFinishedTasks(finished) { [weak self] candidates in
+        inspectFinishedTasks(finished) { [weak self] candidates, _ in
             guard let self else { return }
             let checked = self.confirmFinishedTasks(candidates.map(\.entry))
             guard !checked.isEmpty else {
                 self.inspectingFinishedTasks = false
                 return
             }
+            self.dismissFinishedCloseUndo()
             let selected = candidates.filter { checked.contains($0.entry.id) }
-            self.closeCheckedTasks(selected[...], notices: [])
+            self.closeCheckedTasks(selected[...], order: self.workspaces.map(\.id), closed: [], notices: [])
         }
     }
 
-    private func closeCheckedTasks(_ pending: ArraySlice<FinishedCandidate>, notices: Set<String>) {
+    private func closeCheckedTasks(
+        _ pending: ArraySlice<FinishedCandidate>, order: [String], closed: [ClosedFinishedTask], notices: Set<String>
+    ) {
         guard let next = pending.first else {
             inspectingFinishedTasks = false
+            if !closed.isEmpty { offerFinishedCloseUndo(closed, order: order) }
             if !notices.isEmpty { showToast(notices.sorted().joined(separator: " ")) }
             return
         }
-        inspectFinishedTasks([next.entry.id]) { [weak self] checked in
+        inspectFinishedTasks([next.entry.id]) { [weak self] checked, snapshot in
             guard let self else { return }
             let changed = "Tasks that changed during the preview stayed open."
             if checked.first?.work.githubUnavailable == true {
-                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union(["Couldn’t check GitHub. Try again."]))
+                return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union(["Couldn’t check GitHub. Try again."]))
             }
             guard next.entry.refusal == nil, checked.first == next,
                   let index = self.workspaces.firstIndex(where: { $0.id == next.entry.id }) else {
-                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union([changed]))
+                return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
             }
             let task = self.workspaces[index]
+            guard let saved = self.captureFinishedTask(task, snapshot: snapshot) else {
+                return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
+            }
             guard self.endFollowedMissions(of: task) else {
-                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union(["Couldn’t save Mission completion. The affected tasks stayed open."]))
+                return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union(["Couldn’t save Mission completion. The affected tasks stayed open."]))
             }
             self.closeWorkspace(at: index, refocusing: false)
-            self.closeCheckedTasks(pending.dropFirst(), notices: task.isClosing ? notices : notices.union([changed]))
+            guard task.isClosing else {
+                return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
+            }
+            task.columns.forEach { $0.pty?.hangUp() }
+            self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed + [saved], notices: notices)
         }
     }
 
-    private func inspectFinishedTasks(_ ids: Set<String>, done: @escaping @MainActor ([FinishedCandidate]) -> Void) {
+    private func inspectFinishedTasks(_ ids: Set<String>, done: @escaping @MainActor ([FinishedCandidate], ProcessSnapshot) -> Void) {
         let space = activeProfileID
         let targets = workspaces.filter { ids.contains($0.id) && $0.profileID == space }.compactMap { task -> (String, FinishedRepository)? in
             guard let finish = sidebar.lastInfos.first(where: { $0.id == task.id })?.finish else { return nil }
@@ -148,8 +159,8 @@ extension NiruxShellView {
         Self.offMain({
             targets.map { (id: $0.0, repo: $0.1, work: FinishedWork($0.1, ghPath: ghPath)) }
         }) { [weak self] reads in
-            guard let self, self.activeProfileID == space else { return done([]) }
             let snapshot = ProcessSnapshot()
+            guard let self, self.activeProfileID == space else { return done([], snapshot) }
             self.updateSidebar(snapshot: snapshot)
             let finished = self.sidebar.finishedTaskIDsForClose
             let entries: [FinishedCandidate] = reads.compactMap { read in
@@ -166,7 +177,7 @@ extension NiruxShellView {
                 ) else { return nil }
                 return FinishedCandidate(entry: entry, work: read.work)
             }
-            done(entries)
+            done(entries, snapshot)
         }
     }
 
@@ -179,11 +190,15 @@ extension NiruxShellView {
         }) { return "An agent may have unsent input or a menu open." }
         if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: merged ? .merged : .unasked) { return refusal }
         if task.isResident { return Self.residentCloseRefusal(task.title) }
+        if task.isWaitingTask { return "Closing would release this task’s place in the plan." }
+        if !task.mergeWaits.isEmpty { return "Closing would cancel this task’s pending merge actions." }
         if task.cloudJournal != nil { return "Closing would retire its cloud journal." }
         if workspaces.contains(where: { $0.mergeWaits.contains { $0.awaited.workspaceID == task.id } }) {
             return "Another task is waiting for this task’s merge."
         }
+        if task.columns.contains(where: \.isClosing) { return "A column is still closing." }
         for column in task.openColumns {
+            if column.pty?.agentMidTurnExit != nil { return "An interrupted agent still has a session to recover." }
             if column.webViewColumn?.isIsolated == true {
                 return "Closing would erase its private browser session."
             }
@@ -203,17 +218,13 @@ extension NiruxShellView {
                     return "A terminal may hold a draft command. Save it before replacing this terminal."
                 }
             }
-            guard let agent else { continue }
+            guard let kind = agent?.agent ?? column.deferredAgent?.launch.agent else { continue }
             let saved = persistedColumn(column, in: task, snapshot: snapshot)
-            let sessionID: String? = switch agent.agent {
-            case .claude: saved.claudeSessionID
-            case .codex: saved.codexSessionID
-            case .grok: saved.grokSessionID
-            case .agy: saved.agySessionID
-            case .gemini, .opencode: nil
+            guard let (savedKind, session) = saved.finishedAgentSession, savedKind == kind, UUID(uuidString: session) != nil else {
+                return "Nirux has no session ID to reopen this \(kind.name) conversation."
             }
-            if sessionID.flatMap(UUID.init(uuidString:)) == nil {
-                return "Nirux has no session ID to reopen this \(agent.agent.name) conversation."
+            if !canReopenFinishedConversation(kind, session: session) {
+                return "The conversation file is missing. Closing would lose this \(kind.name) session."
             }
         }
         return nil
