@@ -1036,19 +1036,9 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
-    func sendShellLaunchCommand(_ command: String) {
-        let hadDraft = hasPromptDraft
-        sendRaw("\(command)\n")
-        state.machine.noteShellLaunchLine(afterDraft: hadDraft)
-    }
-
-    /// A launch line Nirux sent to an empty shell before the worker started
-    /// belongs to the shell. Any later draft belongs to the terminal.
-    func taskResumeDraft(foreground: ProcessInstance?) -> TimeInterval? {
+    var taskResumeDraft: TimeInterval? {
         guard !hasExited, hasPromptDraft else { return nil }
-        let draft = state.machine.lastDraftInputAt
-        if draft == state.machine.shellLaunchLineAt, let foreground, draft < foreground.startedAt { return nil }
-        return draft
+        return state.machine.lastDraftInputAt
     }
 
     /// Send raw bytes directly to the PTY, bypassing ghostty.

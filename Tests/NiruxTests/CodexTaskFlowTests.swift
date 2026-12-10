@@ -116,14 +116,14 @@ final class CodexTaskFlowTests: XCTestCase {
             let task = try XCTUnwrap(shell.activeWorkspace)
             XCTAssertEqual(task.profileID, space.id)
             XCTAssertTrue(task.startedOutsideNirux)
-            let pty = try XCTUnwrap(task.columns.first?.pty)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
             let claude = AgentStandIn(), codex = AgentStandIn()
             defer {
                 claude.remove()
                 codex.remove()
             }
-            harness.waitUntil("the task shell starts") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(claude.command()))")
+            claude.launch(in: column)
             harness.waitUntil("Claude owns the task terminal") { pty.foregroundProcess(snapshot: harness.shownReading())?.interactiveAgent == .claude }
             harness.restartedAgent = codex.command(named: "codex")
             harness.alertResponses = [.alertSecondButtonReturn]

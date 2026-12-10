@@ -8,10 +8,8 @@ import XCTest
 @MainActor
 final class LeadRestartFlowTests: XCTestCase {
     /// The Lead's shell running `command` as a child, `name`d: that process.
-    /// `asLaunchLine`: sent as Nirux sends an agent's launch line, which
-    /// is no draft.
     private func run(
-        _ command: String, named name: String = "claude", in column: ColumnState, harness: UIFlowHarness, asLaunchLine: Bool = false
+        _ command: String, named name: String = "claude", in column: ColumnState, harness: UIFlowHarness
     ) throws -> ProcessInstance {
         let pty = try XCTUnwrap(column.pty)
         // The login shell can still be in canonical mode when the full launch arguments exceed MAX_CANON.
@@ -19,7 +17,7 @@ final class LeadRestartFlowTests: XCTestCase {
         try command.write(to: script, atomically: true, encoding: .utf8)
         harness.waitUntil("its shell") { pty.shellPID != nil }
         let line = "(. \(NiruxShellView.shellQuotedArgument(script.path)))"
-        if asLaunchLine { pty.sendShellLaunchCommand(line) } else { pty.sendRaw(line + "\n") }
+        pty.sendRaw(line + "\n")
         harness.waitUntil("its \(name)") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == name }
         return try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
     }
@@ -972,12 +970,12 @@ final class LeadRestartFlowTests: XCTestCase {
         )
         let task = try XCTUnwrap(shell.workspaces.first { $0.id == workspaceID })
         let column = try XCTUnwrap(task.columns.first)
-        let process = try run(
-            standIn.command(arguments: NiruxMCPServer.claudeArguments(executable: "/test/Nirux")), in: column, harness: harness, asLaunchLine: true
-        )
         let pty = try XCTUnwrap(column.pty)
+        standIn.launch(in: column, arguments: NiruxMCPServer.claudeArguments(executable: "/test/Nirux"))
+        harness.waitUntil("task Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
         let snapshot = ProcessSnapshot()
         let foreground = try XCTUnwrap(pty.foregroundProcess(snapshot: snapshot))
+        let process = foreground.instance
         for name in turnEnded ? [AgentHookEvent.Name.userPromptSubmit, .stop] : [.userPromptSubmit] {
             let event = AgentHookEvent(kind: .claude, name: name, agentUUID: agentUUID, sessionID: sessionID,
                                        emitterProcess: process, timestamp: Date().timeIntervalSince1970)

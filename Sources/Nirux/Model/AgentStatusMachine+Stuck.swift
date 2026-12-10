@@ -172,13 +172,10 @@ extension AgentStatusMachine {
     }
 
     /// The key that may have left a draft in `agy`'s prompt: one since its
-    /// turn began, or, before its first, any since its terminal started
-    /// (keys typed while its shell loads wait there for it) but the launch
-    /// line Nirux typed before it started.
+    /// turn began, or, before its first, any since its terminal started.
     func agyDraft(_ agy: ForegroundProcess) -> TimeInterval? {
         if let turn = agyTurn, turn.process == agy.instance { return lastDraftInputAt > turn.startedAt ? lastDraftInputAt : nil }
-        let launchLine = lastDraftInputAt == shellLaunchLineAt && lastDraftInputAt < agy.instance.startedAt
-        return lastDraftInputAt > 0 && !launchLine ? lastDraftInputAt : nil
+        return lastDraftInputAt > 0 ? lastDraftInputAt : nil
     }
 
     /// Whether `process`, a `claude` that took no prompt since it started,

@@ -2,8 +2,8 @@ import AppKit
 import GhosttyTerminal
 import NiruxCore
 
-/// What shell commands do outside Nirux's own window: type an agent's
-/// launch line into a terminal, write the agent skills into the home
+/// What shell commands do outside Nirux's own window: launch an agent
+/// through its shell, write the agent skills into the home
 /// folder, read browser cookies through the Keychain, wait on an app-modal
 /// alert, open a link, rerun CI jobs on GitHub. Tests swap members for
 /// doubles, so every palette command can run in CI without launching an

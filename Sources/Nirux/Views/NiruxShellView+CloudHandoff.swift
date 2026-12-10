@@ -207,7 +207,7 @@ extension NiruxShellView {
         }
         let foreground = pty.foregroundProcess(snapshot: snapshot)
         guard pty.cachedAgentState != .working, pty.agentVisibleDialog(foreground: foreground) == nil,
-              pty.taskResumeDraft(foreground: foreground?.instance) == nil else {
+              pty.taskResumeDraft == nil else {
             return .failure(.init("Claude is busy. Send the task online once it waits at its prompt, with nothing typed."))
         }
         return .success(CloudWorker(
@@ -633,7 +633,7 @@ extension NiruxShellView {
                 guard task.openColumns.contains(where: { $0 === worker.column }), worker.column.agentUUID == worker.uuid,
                       !task.isClosing, !worker.column.isClosing,
                       let pty = worker.column.pty, pty.foregroundProcess(snapshot: ProcessSnapshot())?.instance == worker.foreground,
-                      pty.taskResumeDraft(foreground: worker.foreground) == nil
+                      pty.taskResumeDraft == nil
                 else { return answer.give(false) }
                 worker.column.setLaunch(directory: task.cwd, environment: task.terminalEnvironment(agentUUID: worker.uuid))
                 return true
