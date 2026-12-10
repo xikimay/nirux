@@ -167,6 +167,14 @@ enum GitDetect {
         return (times.count, times.first)
     }
 
+    static func changedFilesAtHead(
+        in context: GitContext, startFolder: String,
+        readFiles: (GitContext, String) -> [WorktreeCleanup.StatusEntry]? = changedFiles(in:startFolder:)
+    ) -> [WorktreeCleanup.StatusEntry]? {
+        guard let files = readFiles(context, startFolder), head(at: startFolder) == context.identity.head else { return nil }
+        return files
+    }
+
     static func changedFiles(in context: GitContext, startFolder: String) -> [WorktreeCleanup.StatusEntry]? {
         let root = context.identity.resolvedRepositoryRoot
         guard let status = BoundedProcess.run(

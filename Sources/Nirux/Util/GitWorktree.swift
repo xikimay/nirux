@@ -188,7 +188,13 @@ enum GitWorktree {
     /// registers them: one whose folder is gone stays listed until it is
     /// pruned.
     static func list(repoRoot: String, timeout: TimeInterval = defaultTimeout) -> [WorktreeEntry] {
-        let output = gitRunFull(["worktree", "list", "--porcelain"], cwd: repoRoot, timeout: timeout).stdout
+        checkedList(repoRoot: repoRoot, timeout: timeout) ?? []
+    }
+
+    static func checkedList(repoRoot: String, timeout: TimeInterval = defaultTimeout) -> [WorktreeEntry]? {
+        let result = gitRunFull(["worktree", "list", "--porcelain"], cwd: repoRoot, timeout: timeout)
+        guard result.status == 0 else { return nil }
+        let output = result.stdout
         // One block per worktree, its lines in any order.
         return output.components(separatedBy: "\n\n").compactMap { block in
             let lines = block.split(separator: "\n").map(String.init)

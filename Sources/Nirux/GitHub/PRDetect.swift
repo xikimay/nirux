@@ -74,7 +74,7 @@ enum PRDetect {
         branch: String,
         ghPath: String,
         context: GitContext,
-        timeout: TimeInterval = 30, finishedNumber: Int? = nil
+        timeout: TimeInterval = 30, finishedNumber: Int? = nil, includeDirtyHead: Bool = false
     ) -> FetchResult {
         guard let upstreamRepository = context.upstreamRepository else { return .failure }
         let cliContext = GitHubCLIContext(
@@ -102,7 +102,7 @@ enum PRDetect {
             else { return .failure }
         }
 
-        guard finishedNumber != nil || !context.identity.isDirty else {
+        guard includeDirtyHead || finishedNumber != nil || !context.identity.isDirty else {
             return .success(context: context, info: nil)
         }
         guard let head = context.identity.head else {

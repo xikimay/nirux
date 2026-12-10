@@ -192,6 +192,7 @@ final class WorkspaceState {
     /// (NewTask+Folder), kept across launches whatever folder its shells
     /// are in: its sub-tasks get their folders there, and it is never a
     /// worktree to clean up. Nil for any other workspace.
+    var mustVerifyMissionFolder = false
     let taskFolder: String?
     var isFolderTask: Bool { taskFolder != nil }
     /// Sent to Nirux Cloud, until it comes back (NiruxShellView+CloudHandoff).

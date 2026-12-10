@@ -82,10 +82,11 @@ extension NiruxShellView {
                 && spacesWithALead.insert(profileID).inserted
             let waits = persistedWS.mergeWaits ?? []
             let waiting = waits.contains { $0.pendingStart != nil }
+            let folder = Self.restoredTaskFolder(persistedWS, in: state, anchors: profiles.first { $0.id == profileID }?.anchors ?? [])
             let workspace = WorkspaceState(
                 id: persistedWS.id ?? UUID().uuidString,
                 title: persistedWS.title,
-                cwd: Self.restoredTaskFolder(persistedWS, in: state, anchors: profiles.first { $0.id == profileID }?.anchors ?? []),
+                cwd: folder.cwd,
                 profileID: profileID,
                 missionID: persistedWS.missionID,
                 parentWorkspaceID: persistedWS.parentWorkspaceID ?? persistedWS.id.flatMap { missionChildParents[$0] ?? nil },
@@ -101,6 +102,7 @@ extension NiruxShellView {
                 firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil,
                 createDefaultColumn: false
             )
+            workspace.mustVerifyMissionFolder = folder.unverified
             workspace.isResident = persistedWS.isResident && !isLead
             (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
             (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
@@ -299,7 +301,8 @@ extension NiruxShellView {
                 ))
             }
         case .terminal:
-            workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)
+            workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString,
+                                cwd: Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd)
         }
         // Clamp into the drag bounds: a hand-edited or corrupt widthPreset
         // must not restore an invisible sliver or an over-wide column.
@@ -500,6 +503,7 @@ extension NiruxShellView {
                     reportsToLead: workspace.reportsToLead,
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
+                    mustVerifyMissionFolder: workspace.mustVerifyMissionFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
                     usesChrome: workspace.usesChrome,
                     readOnly: workspace.readOnly,
@@ -654,26 +658,37 @@ extension NiruxShellView {
         return foreground.instance.pid == shellPID && foreground.hasFlag("-c")
     }
 
-    static func restoredTaskFolder(_ task: PersistedWorkspace, in state: PersistedState, anchors: [SpaceAnchor]) -> String {
-        guard state.workspaceCwdsAreTaskFolders != true else { return task.cwd }
-        if let folder = task.taskFolder { return folder }
+    static func restoredTaskFolder(_ task: PersistedWorkspace, in state: PersistedState, anchors: [SpaceAnchor]) -> (cwd: String, unverified: Bool) {
+        guard task.mustVerifyMissionFolder || state.workspaceCwdsAreTaskFolders != true else { return (task.cwd, false) }
+        if let folder = task.taskFolder { return (folder, false) }
         let store = MissionStore.shared
-        guard let id = task.missionID, store.ensureLoaded(),
-              let mission = store.missions.first(where: { $0.id == id && $0.childWorkspaceID == task.id }) else { return task.cwd }
+        guard let id = task.missionID else { return (task.cwd, task.mustVerifyMissionFolder) }
+        guard store.ensureLoaded(),
+              let mission = store.missions.first(where: { $0.id == id && $0.childWorkspaceID == task.id }) else { return (task.cwd, true) }
         let parent = state.workspaces.first { $0.id == mission.parentWorkspaceID }
         var roots = Set([task.cwd] + task.columns.map(\.cwd))
         if let parent { roots.insert(parent.taskFolder ?? parent.cwd) }
-        for anchor in anchors {
-            if case .gitRepository(let commonDir) = anchor.kind { roots.insert(commonDir) }
-        }
-        let matches = Set(roots.flatMap { root in
-            GitWorktree.list(repoRoot: root, timeout: 2).compactMap { worktree -> String? in
-                guard worktree.branch == mission.branch, GitWorktree.isLinkedWorktree(at: worktree.path) else { return nil }
-                return worktree.path.realPath
+        var repositories = Set<String>()
+        for root in roots {
+            guard existingDirectory(root) != nil else { return (task.cwd, true) }
+            switch GitDetect.observe(at: root, startFolder: root, timeout: 2) {
+            case .observed(let context): repositories.insert(context.identity.resolvedRepositoryRoot)
+            case .notRepository: continue
+            case .failure: return (task.cwd, true)
             }
-        })
-        guard matches.count == 1, let folder = matches.first else { return task.cwd }
-        return folder
+        }
+        for anchor in anchors {
+            if case .gitRepository(let commonDir) = anchor.kind { repositories.insert(commonDir) }
+        }
+        var matches = Set<String>()
+        for root in repositories {
+            guard let entries = GitWorktree.checkedList(repoRoot: root, timeout: 2) else { return (task.cwd, true) }
+            for entry in entries where entry.branch == mission.branch && GitWorktree.isLinkedWorktree(at: entry.path) {
+                if let path = entry.path.realPath { matches.insert(path) }
+            }
+        }
+        guard matches.count == 1, let folder = matches.first else { return (task.cwd, false) }
+        return (folder, false)
     }
 
     static func persistedWorkspaceCwd(for workspace: WorkspaceState) -> String {

@@ -732,6 +732,8 @@ extension SidebarView {
             button.frame = close.frame.insetBy(dx: -6, dy: -4)
             close.removeFromSuperview()
             addExpandedView(button)
+            row.control.takesKeyboard = true
+            row.control.nextKeyView = button
             finishedCloseButton = button
             hitAreas.insert(SidebarHitArea(frame: button.frame, region: .finishedClose), at: rowArea)
         }

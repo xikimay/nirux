@@ -19,6 +19,8 @@ extension NiruxShellView {
         var head: String?
         var commits = 0
         var changes: [WorktreeCleanup.StatusEntry] = []
+        var verifiedFinish: DailyPass.Finish?
+        var githubUnavailable = false
         var verified = false
         var mergedAtHead = false
         var refusal: String?
@@ -36,17 +38,18 @@ extension NiruxShellView {
                     pr = nil
                 } else if let gh = ghPath,
                           case .success(_, let found) = PRDetect.fetch(
-                            branch: context.branch, ghPath: gh, context: context, timeout: 5, finishedNumber: repo.pullRequestNumber
+                            branch: context.branch, ghPath: gh, context: context, timeout: 5, finishedNumber: repo.pullRequestNumber, includeDirtyHead: true
                           ) {
                     pr = found
                 } else {
-                    refusal = "Could not verify the pull request for this task’s checkout."
+                    githubUnavailable = true
+                    refusal = "Couldn’t check GitHub. Try again."
                     return
                 }
                 guard case .observed(let current) = GitDetect.observe(at: repo.cwd, startFolder: repo.cwd, timeout: 5),
                       current.branch == context.branch, current.upstreamRepositoryObservation == context.upstreamRepositoryObservation,
                       current.identity.resolvedRepositoryRoot == context.identity.resolvedRepositoryRoot,
-                      let files = GitDetect.changedFiles(in: current, startFolder: repo.cwd) else {
+                      let files = GitDetect.changedFilesAtHead(in: current, startFolder: repo.cwd) else {
                     refusal = "Git could not verify the current checkout and its changes."
                     return
                 }
@@ -57,6 +60,11 @@ extension NiruxShellView {
                 case (.merged(let number), .merged?) where pr?.number == number:
                     mergedAtHead = head != nil && pr?.headRefOid == head
                 case (.closedUnmerged(let number), .closed?) where pr?.number == number: break
+                case (.resultSent, .merged?) where pr?.headRefOid == head:
+                    if let pr { verifiedFinish = .merged(pullRequest: pr.number) }
+                    mergedAtHead = true
+                case (.resultSent, .closed?) where pr?.headRefOid == head:
+                    if let pr { verifiedFinish = .closedUnmerged(pullRequest: pr.number) }
                 case (.resultSent, nil): break
                 default:
                     refusal = pr?.state == .open ? "This checkout has an open pull request." : "Finish could not be verified for this checkout."
@@ -96,30 +104,32 @@ extension NiruxShellView {
                 return
             }
             let selected = candidates.filter { checked.contains($0.entry.id) }
-            self.closeCheckedTasks(selected[...], changed: false, missionFailed: false)
+            self.closeCheckedTasks(selected[...], notices: [])
         }
     }
 
-    private func closeCheckedTasks(_ pending: ArraySlice<FinishedCandidate>, changed: Bool, missionFailed: Bool) {
+    private func closeCheckedTasks(_ pending: ArraySlice<FinishedCandidate>, notices: Set<String>) {
         guard let next = pending.first else {
             inspectingFinishedTasks = false
-            let reasons = [changed ? "Tasks that changed during the preview stayed open." : nil,
-                           missionFailed ? "Couldn’t save Mission completion. The affected tasks stayed open." : nil].compactMap { $0 }
-            if !reasons.isEmpty { showToast(reasons.joined(separator: " ")) }
+            if !notices.isEmpty { showToast(notices.sorted().joined(separator: " ")) }
             return
         }
         inspectFinishedTasks([next.entry.id]) { [weak self] checked in
             guard let self else { return }
+            let changed = "Tasks that changed during the preview stayed open."
+            if checked.first?.work.githubUnavailable == true {
+                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union(["Couldn’t check GitHub. Try again."]))
+            }
             guard next.entry.refusal == nil, checked.first == next,
                   let index = self.workspaces.firstIndex(where: { $0.id == next.entry.id }) else {
-                return self.closeCheckedTasks(pending.dropFirst(), changed: true, missionFailed: missionFailed)
+                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union([changed]))
             }
             let task = self.workspaces[index]
             guard self.endFollowedMissions(of: task) else {
-                return self.closeCheckedTasks(pending.dropFirst(), changed: changed, missionFailed: true)
+                return self.closeCheckedTasks(pending.dropFirst(), notices: notices.union(["Couldn’t save Mission completion. The affected tasks stayed open."]))
             }
             self.closeWorkspace(at: index, refocusing: false)
-            self.closeCheckedTasks(pending.dropFirst(), changed: changed || !task.isClosing, missionFailed: missionFailed)
+            self.closeCheckedTasks(pending.dropFirst(), notices: task.isClosing ? notices : notices.union([changed]))
         }
     }
 
@@ -144,6 +154,7 @@ extension NiruxShellView {
                       let task = self.workspaces.first(where: { $0.id == read.id && $0.cwd == read.repo.cwd && !$0.isClosing }),
                       var info = self.sidebar.lastInfos.first(where: { $0.id == read.id && $0.finish == read.repo.finish })
                 else { return nil }
+                if let fresh = read.work.verifiedFinish { info.finish = fresh }
                 info.unpushedCommits = read.work.commits
                 info.hasUncommittedChanges = !read.work.changes.isEmpty
                 let refusal = self.finishedCloseRefusal(task, snapshot: snapshot, merged: read.work.mergedAtHead) ?? read.work.refusal
@@ -157,6 +168,7 @@ extension NiruxShellView {
     }
 
     private func finishedCloseRefusal(_ task: WorkspaceState, snapshot: ProcessSnapshot, merged: Bool) -> String? {
+        if task.mustVerifyMissionFolder { return "Couldn’t verify this Mission’s worktree. Reopen Nirux to try again." }
         if task === activeWorkspace { return "This task is on screen." }
         if let refusal = Self.taskTypeCloseRefusal(task) { return refusal }
         if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: merged ? .merged : .unasked) { return refusal }
@@ -172,13 +184,18 @@ extension NiruxShellView {
             if column.webViewColumn != nil { return "Closing may discard unsaved browser form input." }
             let agent = column.liveAgent(snapshot: snapshot)
             if let pty = column.pty, !pty.hasExited {
+                let foreground = pty.foregroundProcess(snapshot: snapshot)
+                let agentPID = agent != nil && foreground?.interactiveAgent == agent?.agent ? foreground?.instance.pid : nil
                 if let pid = pty.shellPID,
-                   let job = snapshot.firstDescendantName(of: pid, outsideForegroundJob: agent != nil, where: { _ in true }) {
+                   let job = snapshot.firstDescendantName(of: pid, excludingSubtree: agentPID, where: { _ in true }) {
                     return "A terminal has a job (\(job))."
                 }
-                if agent != nil, pty.hasPromptDraft { return "An agent has an unsent prompt." }
+                if agent != nil, pty.hasPromptDraft { return "An agent may have unsent input or a menu open." }
                 if agent == nil, pty.shellHasDraft {
-                    return "A terminal may hold a draft command. Save it, then press Control-C at the empty shell prompt."
+                    if let key = pty.shellInterruptKeyName {
+                        return "A terminal may hold a draft command. Save it, then press \(key) at the empty shell prompt."
+                    }
+                    return "A terminal may hold a draft command. Save it before replacing this terminal."
                 }
             }
             guard let agent else { continue }

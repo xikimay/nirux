@@ -785,6 +785,7 @@ struct PersistedWorkspace: Codable {
     /// See `WorkspaceState.taskFolder`. A build before it restores the
     /// task as a plain workspace.
     var taskFolder: String?
+    var mustVerifyMissionFolder: Bool
     /// See `WorkspaceState.cloudTask`. One this build can't read drops the
     /// mark, never the workspace.
     var cloudTask: CloudTask?
@@ -846,6 +847,7 @@ struct PersistedWorkspace: Codable {
         reportsToLead: Bool = false,
         reportsToTask: Bool = false,
         taskFolder: String? = nil,
+        mustVerifyMissionFolder: Bool = false,
         mergeWaits: [MergeWait]? = nil,
         usesChrome: Bool = false,
         readOnly: Bool = false,
@@ -896,6 +898,7 @@ struct PersistedWorkspace: Codable {
         self.leadAgentUUID = leadAgentUUID
         self.reportsToLead = reportsToLead
         self.reportsToTask = reportsToTask
+        self.mustVerifyMissionFolder = mustVerifyMissionFolder
         self.taskFolder = taskFolder
         self.mergeWaits = mergeWaits
         self.usesChrome = usesChrome
@@ -913,7 +916,7 @@ struct PersistedWorkspace: Codable {
         case budgetPassedAt, keptInTasksAt, lastFinish, lastMergedAt
         case leadAgentUUID
         case reportsToLead, reportsToTask
-        case taskFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal
+        case taskFolder, mustVerifyMissionFolder, mergeWaits, usesChrome, readOnly, effort, cloudTask, cloudJournal
     }
 
     init(from decoder: Decoder) throws {
@@ -966,6 +969,7 @@ struct PersistedWorkspace: Codable {
         reportsToLead = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToLead)) ?? false
         reportsToTask = (try? container.decodeIfPresent(Bool.self, forKey: .reportsToTask)) ?? false
         // Only an absolute path: anything else is no task folder.
+        mustVerifyMissionFolder = try container.decodeIfPresent(Bool.self, forKey: .mustVerifyMissionFolder) ?? false
         taskFolder = (try? container.decodeIfPresent(String.self, forKey: .taskFolder)).flatMap { $0 }.flatMap {
             $0.hasPrefix("/") ? $0 : nil
         }
@@ -1025,6 +1029,7 @@ struct PersistedWorkspace: Codable {
         try container.encodeIfPresent(leadAgentUUID, forKey: .leadAgentUUID)
         if reportsToLead { try container.encode(true, forKey: .reportsToLead) }
         if reportsToTask { try container.encode(true, forKey: .reportsToTask) }
+        if mustVerifyMissionFolder { try container.encode(true, forKey: .mustVerifyMissionFolder) }
         try container.encodeIfPresent(taskFolder, forKey: .taskFolder)
         try container.encodeIfPresent(mergeWaits, forKey: .mergeWaits)
         if usesChrome { try container.encode(true, forKey: .usesChrome) }

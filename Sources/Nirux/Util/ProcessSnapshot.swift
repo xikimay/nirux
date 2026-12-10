@@ -213,19 +213,16 @@ final class ProcessSnapshot {
     /// wrapper (npx, caffeinate) — everything that dies with the PTY.
     /// Breadth-first, so the shell's own jobs are checked before a big
     /// foreground build (make -j) can use up the `limit`.
-    func firstDescendantName(of rootPID: pid_t, outsideForegroundJob: Bool = false, limit: Int = 256, where matches: (String) -> Bool) -> String? {
-        let skipped = outsideForegroundJob ? foregroundJobPIDs(of: rootPID) : []
+    func firstDescendantName(of rootPID: pid_t, excludingSubtree: pid_t? = nil, limit: Int = 256, where matches: (String) -> Bool) -> String? {
         var pending = childrenMap[rootPID] ?? []
         var visited = Set<pid_t>()
         var next = 0
         while next < pending.count, visited.count < limit {
             let pid = pending[next]
             next += 1
-            guard visited.insert(pid).inserted else { continue }
-            if !skipped.contains(pid) {
-                let arguments = resolvedArguments(of: pid, maxArgs: 8)
-                if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
-            }
+            guard pid != excludingSubtree, visited.insert(pid).inserted else { continue }
+            let arguments = resolvedArguments(of: pid, maxArgs: 8)
+            if let name = Self.execName(from: arguments) ?? commMap[pid], matches(name) { return name }
             pending.append(contentsOf: childrenMap[pid] ?? [])
         }
         return nil

@@ -13,6 +13,13 @@ final class SidebarBackgroundView: NSView {
 /// that click toggles instead of only bringing the window forward.
 final class SidebarSectionToggleView: NSView {
     var onPress: (() -> Void)?
+    var takesKeyboard = false
+    override var acceptsFirstResponder: Bool { takesKeyboard }
+    override var canBecomeKeyView: Bool { takesKeyboard && !isHiddenOrHasHiddenAncestor }
+    override func keyDown(with event: NSEvent) {
+        if takesKeyboard, event.keyCode == 49, !event.isARepeat { onPress?() }
+        else { super.keyDown(with: event) }
+    }
     var acceptsFirstClick = true
     var role: NSAccessibility.Role = .button
 

@@ -258,8 +258,9 @@ the list again. The row’s Close…, the command palette and the Workspaces men
 grouped by finish reason. Each row says what the task still holds, including commits made after a pull request closed.
 Only tasks with no work left start checked. A disabled row explains what keeps it open, including unsaved edits,
 terminal drafts or jobs, browser state, a conversation Nirux cannot resume, or a refusal from the Lead’s close checks.
-Confirmation verifies the pull request for each selected task’s own checkout, then reads its local branch, HEAD and
-changes before closing it. The folder and branch stay on disk. A followed Mission ends when its child closes. If Nirux
+Confirmation verifies the pull request for each selected task’s own checkout, reads the changed files, and checks
+that HEAD still matches. If GitHub cannot be reached or the Mission’s worktree cannot be verified, the task stays
+open. The folder and branch stay on disk. A followed Mission ends when its child closes. If Nirux
 cannot save the Mission completion, the task stays open and the notice explains why.
 
 ## Pull requests

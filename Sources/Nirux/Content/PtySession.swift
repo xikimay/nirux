@@ -1036,6 +1036,16 @@ final class PtySession: @unchecked Sendable {
         return state.machine.hasDraft
     }
 
+    var shellInterruptKeyName: String? {
+        guard let byte = state.shellInterruptByte else { return nil }
+        switch byte {
+        case 1...31: return "Control-" + String(UnicodeScalar(byte + 64))
+        case 127: return "Delete"
+        case 32...126: return String(UnicodeScalar(byte))
+        default: return nil
+        }
+    }
+
     var shellHasDraft: Bool {
         hasPromptDraft && state.machine.lastDraftInputAt > state.shellInterruptAt
     }
@@ -1307,17 +1317,20 @@ private final class PtyState: @unchecked Sendable {
     private var hasTypedInput = false
     private(set) var shellInterruptAt: TimeInterval = 0
 
+    var shellInterruptByte: UInt8? {
+        var settings = termios()
+        guard ptyFd >= 0, tcgetattr(ptyFd, &settings) == 0, settings.c_lflag & tcflag_t(ISIG) != 0 else { return nil }
+        let byte = withUnsafeBytes(of: settings.c_cc) { $0[Int(VINTR)] }
+        return Int(byte) == fpathconf(ptyFd, _PC_VDISABLE) ? nil : byte
+    }
+
     func noteTypedInput(_ data: Data, byNirux: Bool = false) {
         guard data != Self.redrawNudge else { return }
         let time = now
         machine.noteKeystroke(now: time, keys: data, byNirux: byNirux)
-        if data == Data([0x03]), !byNirux, childPid > 0, tcgetpgrp(ptyFd) == childPid,
-           foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
-            var settings = termios()
-            if tcgetattr(ptyFd, &settings) == 0, settings.c_lflag & tcflag_t(ISIG) != 0,
-               withUnsafeBytes(of: settings.c_cc, { $0[Int(VINTR)] }) == 0x03 {
-                shellInterruptAt = time.timeIntervalSince1970
-            }
+        if data.count == 1, let byte = data.first, !byNirux, childPid > 0, byte == shellInterruptByte,
+           tcgetpgrp(ptyFd) == childPid, foregroundProcess(snapshot: ProcessSnapshot()).map({ Shell.isShell($0.name) }) == true {
+            shellInterruptAt = time.timeIntervalSince1970
         }
         hasTypedInput = true
     }
