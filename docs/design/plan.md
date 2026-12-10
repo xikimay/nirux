@@ -259,8 +259,9 @@ grouped by finish reason. Each row says what the task still holds, including com
 Only tasks with no work left start checked. A disabled row explains what keeps it open, including unsaved edits,
 terminal drafts or jobs, browser state, a conversation Nirux cannot resume, or a refusal from the Lead’s close checks.
 Confirmation verifies the pull request for each selected task’s own checkout, reads the changed files, and checks
-that HEAD still matches. If GitHub cannot be reached or the Mission’s worktree cannot be verified, the task stays
-open. The folder and branch stay on disk. A followed Mission ends when its child closes. If Nirux
+that HEAD still matches. If GitHub cannot be reached, the task stays open. An older Mission whose task folder
+was never saved stays disabled in the preview. Closing it from its menu or through the Lead keeps its folder and
+branch. Batch closes also keep the folder and branch on disk. A followed Mission ends when its child closes. If Nirux
 cannot save the Mission completion, the task stays open and the notice explains why.
 
 ## Pull requests

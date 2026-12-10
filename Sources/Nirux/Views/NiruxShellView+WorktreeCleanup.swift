@@ -68,7 +68,8 @@ extension NiruxShellView {
     /// What "Clean Up Worktree…" would clean up for this workspace. Never
     /// a task without a repository: its folder is the user's, gone or not.
     func worktreeCleanupPath(workspaceIndex: Int) -> String? {
-        guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
+        guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.mustVerifyMissionFolder,
+              !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
         return Self.worktreeCleanupPath(forCwd: workspace.cwd)
     }
 

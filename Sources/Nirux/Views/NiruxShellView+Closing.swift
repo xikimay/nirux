@@ -95,7 +95,10 @@ extension NiruxShellView {
                 self.saveState()
             }
             self.closeWorkspace(at: index, turningLeadOff: turningLeadOff)
-            if workspace.isClosing { closed() }
+            if workspace.isClosing {
+                if workspace.mustVerifyMissionFolder { self.showToast(WorkspaceState.legacyMissionCloseNotice) }
+                closed()
+            }
         }
         let columns = workspace.openColumns
         let snapshot = ProcessSnapshot()

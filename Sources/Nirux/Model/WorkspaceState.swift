@@ -188,11 +188,13 @@ final class WorkspaceState {
     /// columns doesn't pass the role on.
     var leadAgentUUID: String?
     var leadOptionsCache: (options: LeadLaunchOptions, readAt: TimeInterval)?
+    var mustVerifyMissionFolder = false
+    static let legacyMissionCloseNotice = "Folder and branch kept because this Mission was saved before Nirux kept task folders."
+
     /// The folder Nirux made for a task without a repository
     /// (NewTask+Folder), kept across launches whatever folder its shells
     /// are in: its sub-tasks get their folders there, and it is never a
     /// worktree to clean up. Nil for any other workspace.
-    var mustVerifyMissionFolder = false
     let taskFolder: String?
     var isFolderTask: Bool { taskFolder != nil }
     /// Sent to Nirux Cloud, until it comes back (NiruxShellView+CloudHandoff).
@@ -330,13 +332,6 @@ final class WorkspaceState {
     var leadTaskReference: String { LeadTools.taskIDPrefix + id }
     var isWaitingTask: Bool { waitingStart != nil }
     var isStarting: Bool { waitingStart?.startingBranch != nil }
-
-    func confirmMissionFolder(_ folder: String) {
-        guard mustVerifyMissionFolder else { return }
-        cwd = folder
-        taskLocationCache = nil
-        mustVerifyMissionFolder = false
-    }
 
     /// A waiting task starts: its worktree is made, and its Mission, before
     /// its first terminal opens there.

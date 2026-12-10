@@ -49,7 +49,7 @@ extension NiruxShellView {
         if let refusal = Self.taskTypeCloseRefusal(task) { return answer(refusal, true) }
         let snapshot = ProcessSnapshot()
         // Nirux didn't make an imported task's checkout: it only closes.
-        let path = task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
+        let path = task.mustVerifyMissionFolder || task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
         // A draft, or an open Mission its parent follows, lets it close once merged: GitHub says.
         let awaitsMerge = path != nil && (followWait(of: task)?.wait.endsWithMerge == true || task.openColumns.contains { column in
             guard let pty = column.pty, pty.agentHold == .draft else { return false }
@@ -83,6 +83,7 @@ extension NiruxShellView {
             return closeFolderTask(task, folder: folder, snapshot: snapshot, answer: closed)
         }
         closeLeadTask(task)
+        if task.mustVerifyMissionFolder { return closed("Closed “\(title)”. " + WorkspaceState.legacyMissionCloseNotice, false) }
         if !others.isEmpty { return closed(Self.closedKeeping(title, because: Self.openInIt(others)), false) }
         closed(task.isWaitingTask ? "Closed “\(title)”."
             : task.isImported ? "Closed “\(title)”. Nirux didn't make this worktree: ask the user whether to remove it."
@@ -90,7 +91,7 @@ extension NiruxShellView {
     }
 
     static func taskTypeCloseRefusal(_ task: WorkspaceState) -> String? {
-        guard !task.isWaitingTask, !Self.isTask(task), FileManager.default.fileExists(atPath: task.cwd) else { return nil }
+        guard !task.mustVerifyMissionFolder, !task.isWaitingTask, !Self.isTask(task), FileManager.default.fileExists(atPath: task.cwd) else { return nil }
         return "“\(MissionPromptText.quoted(task.title))” isn't a task (a worktree of one of the space's repositories, or a task's folder): "
             + "ask the user to close it."
     }

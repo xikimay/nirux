@@ -17,8 +17,10 @@ extension SidebarView {
             rebuildSkippedDuringDrag = true
             return
         }
+        let disclosureHadFocus = finishedDisclosure != nil && window?.firstResponder === finishedDisclosure
         let closeHadFocus = finishedCloseButton != nil && window?.firstResponder === finishedCloseButton
         defer {
+            if disclosureHadFocus, let disclosure = finishedDisclosure { window?.makeFirstResponder(disclosure) }
             if closeHadFocus, let button = finishedCloseButton { window?.makeFirstResponder(button) }
             taskPreview.refresh()
         }
@@ -350,6 +352,7 @@ extension SidebarView {
         planAddButton = nil
         archivedRowHoverView = nil
         finishedRowHoverView = nil
+        finishedDisclosure = nil
         finishedCloseButton = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
@@ -718,6 +721,7 @@ extension SidebarView {
             tip: "Merged, closed, or its result sent, and quiet for a day. Organize › \(Self.keepInTasksTitle) takes one back.",
             trailing: Self.closeFinishedTitle, press: { [weak self] in self?.toggleFinished() }
         )
+        finishedDisclosure = row.control
         row.control.setAccessibilityExpanded(showsFinished)
         row.control.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: Self.closeFinishedTitle) { [weak self] in
             self?.onCloseFinished?()

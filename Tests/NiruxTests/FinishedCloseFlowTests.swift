@@ -725,13 +725,14 @@ final class FinishedCloseFlowTests: XCTestCase {
         }
     }
 
-    func testOlderSnapshotsUseOnlyIdentifiableTaskFolders() throws {
+    func testOlderMissionKeepsTheVisitedWorktreeWhenClosedFromItsMenuOrByTheLead() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.createSpace(NewSpacePanel.Draft(name: "Fir", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
-            let space = shell.activeProfileID
-            let recorded = harness.root + "/recorded"
-            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/recorded", recorded], at: harness.repo)
+            let recorded = harness.root + "/repo.feat-recorded"
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            try harness.mergedWorktree("feat/recorded", in: recorded, number: 8)
             shell.addWorkspace(title: "Parent", cwd: harness.repo)
             let parent = try XCTUnwrap(shell.activeWorkspace)
             let child = UUID().uuidString
@@ -740,6 +741,9 @@ final class FinishedCloseFlowTests: XCTestCase {
                 childWorkspaceID: child, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
                 branch: harness.worktreeBranch, reportsToTask: true
             ), enabled: true))
+            let done = MissionEvent(id: UUID().uuidString, missionID: mission.id, childWorkspaceID: child,
+                childAgentUUID: mission.childAgentUUID, kind: .completed, message: "Ready", timestamp: Date().timeIntervalSince1970)
+            guard case .accepted = MissionStore.shared.process(done, enabled: true) else { return XCTFail("the child reports completion") }
             shell.addWorkspace(title: "Child", cwd: recorded, workspaceID: child, missionID: mission.id, reportsToTask: true)
             let original = try XCTUnwrap(shell.activeWorkspace)
             original.parentWorkspaceID = nil
@@ -753,11 +757,20 @@ final class FinishedCloseFlowTests: XCTestCase {
             saved.taskFolder = harness.home
             XCTAssertEqual(NiruxShellView.restoredTaskFolder(saved, in: state).cwd, harness.home)
             XCTAssertTrue(Persistence.save(state))
+            @MainActor func leaveVisitedFolder(_ task: WorkspaceState) throws {
+                let pty = try XCTUnwrap(task.columns.first?.pty)
+                harness.waitUntil("the task's terminal is running") { pty.shellPID != nil }
+                pty.sendRaw("cd " + NiruxShellView.shellQuotedArgument(harness.repo) + "\r")
+                harness.waitUntil("the visited folder is free for cleanup") { pty.childCwd?.comparablePath == harness.repo.comparablePath }
+            }
+            try leaveVisitedFolder(original)
             shell.restoreState()
-            let other = harness.root + "/other"
-            let copy = harness.root + "/other-copy"
-            let anchor = SpaceAnchor(kind: .gitRepository(commonDir: other + "/.git"), name: "Other")
-            @MainActor func inspect(expectRefusal: Bool) throws {
+            let gh = harness.root + "/gh"
+            let lookedUp = harness.root + "/looked-up"
+            let script = try String(contentsOfFile: gh, encoding: .utf8)
+            try script.replacingOccurrences(of: "#!/bin/sh", with: "#!/bin/sh\ntouch " + NiruxShellView.shellQuotedArgument(lookedUp))
+                .write(toFile: gh, atomically: false, encoding: .utf8)
+            @MainActor func inspect() throws -> WorkspaceState {
                 let task = try XCTUnwrap(shell.workspaces.first { $0.id == child })
                 XCTAssertEqual(task.cwd, recorded)
                 XCTAssertTrue(task.mustVerifyMissionFolder)
@@ -766,29 +779,46 @@ final class FinishedCloseFlowTests: XCTestCase {
                 harness.whileAlertIsUp = { alert in
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(child)") } as? NSButton
                     visited = true
-                    XCTAssertEqual(box?.isEnabled, !expectRefusal, box?.accessibilityHelp() ?? task.title)
-                    XCTAssertEqual(box?.accessibilityHelp()?.contains("verify this Mission’s worktree"), expectRefusal)
+                    XCTAssertEqual(box?.isEnabled, false)
+                    XCTAssertEqual(box?.state, .off)
+                    XCTAssertEqual(box?.accessibilityHelp(), "Saved before Nirux kept task folders · close it from its own menu")
                 }
                 shell.closeFinishedTasks()
-                harness.waitUntil("the Mission folder was checked") { !shell.inspectingFinishedTasks }
+                harness.waitUntil("the preview closed") { !shell.inspectingFinishedTasks }
                 harness.whileAlertIsUp = nil
                 XCTAssertTrue(visited)
-                XCTAssertEqual(task.mustVerifyMissionFolder, expectRefusal)
-                XCTAssertEqual(task.cwd, expectRefusal ? recorded : harness.worktree)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: lookedUp))
                 XCTAssertFalse(task.isClosing)
+                XCTAssertEqual(task.cwd, recorded)
+                return task
             }
-            XCTAssertTrue(shell.workspaceStore.setAnchors([anchor], forProfile: space))
-            try inspect(expectRefusal: true)
+            let task = try inspect()
             let stillUnverified = shell.persistedState()
             XCTAssertEqual(stillUnverified.workspaces.first { $0.id == child }?.mustVerifyMissionFolder, true)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            XCTAssertNil(shell.worktreeCleanupOffer(workspaceIndex: index))
+            try leaveVisitedFolder(task)
+            shell.handleWorkspaceSidebarAction(.close, workspaceIndex: index)
+            harness.waitUntil("the menu closed the old Mission") { !shell.workspaces.contains { $0.id == child } }
+            XCTAssertEqual(shell.toast?.message, WorkspaceState.legacyMissionCloseNotice)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: recorded))
+            XCTAssertEqual(GitDetect.context(at: recorded)?.branch, "feat/recorded")
+
             XCTAssertTrue(Persistence.save(stillUnverified))
-            try UIFlowHarness.git(["clone", "-q", harness.repo, other], at: harness.root)
-            try UIFlowHarness.git(["worktree", "add", "-q", "-b", harness.worktreeBranch, copy], at: other)
             shell.restoreState()
-            XCTAssertTrue(shell.workspaceStore.setAnchors([anchor], forProfile: space))
-            try inspect(expectRefusal: true)
-            XCTAssertTrue(shell.workspaceStore.setAnchors([], forProfile: space))
-            try inspect(expectRefusal: false)
+            let restored = try inspect()
+            try leaveVisitedFolder(restored)
+            XCTAssertEqual(NiruxShellView.processNames(workingIn: recorded.realPath ?? recorded), [])
+            var answer: String?
+            shell.leadCloseTask(["task": restored.leadTaskReference], in: shell.workspaceStore.activeProfile) { text, isError in
+                XCTAssertFalse(isError, text)
+                answer = text
+            }
+            harness.waitUntil("the Lead closed the old Mission") { answer != nil && !shell.workspaces.contains { $0.id == child } }
+            XCTAssertEqual(answer, "Closed “Child”. " + WorkspaceState.legacyMissionCloseNotice)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: recorded))
+            XCTAssertEqual(try UIFlowHarness.git(["branch", "--list", "feat/recorded"], at: harness.repo)
+                .trimmingCharacters(in: .whitespacesAndNewlines), "+ feat/recorded")
         }
     }
 
@@ -871,21 +901,28 @@ final class FinishedCloseFlowTests: XCTestCase {
             let pty = try XCTUnwrap(shell.activeWorkspace?.columns.first?.pty)
             harness.waitUntil("the current task has a shell") { pty.shellPID != nil }
             let submitted = harness.root + "/submitted"
-            let done = harness.root + "/back-at-prompt"
-            pty.sendRaw("printf submitted > " + NiruxShellView.shellQuotedArgument(submitted))
+            pty.sendRaw("printf 'once:%s\\n' >> " + NiruxShellView.shellQuotedArgument(submitted))
             harness.waitUntil("the terminal holds an unsubmitted command") { pty.shellHasDraft }
-            let row = try XCTUnwrap(shell.sidebar.contentDocumentView.subviews.compactMap { $0 as? SidebarSectionToggleView }
-                .first { $0.accessibilityLabel()?.hasPrefix(SidebarView.finishedTitle) == true })
+            let row = try XCTUnwrap(shell.sidebar.finishedDisclosure)
             XCTAssertTrue(harness.window.makeFirstResponder(row))
             let unfolded = shell.sidebar.showsFinished
-            try harness.withApp { harness.press("\r", keyCode: 36, []) }
-            XCTAssertNotEqual(shell.sidebar.showsFinished, unfolded)
-            pty.sendRaw(Data([3]))
-            pty.sendRaw("printf done > " + NiruxShellView.shellQuotedArgument(done) + "\r")
-            harness.waitUntil("the shell processed the next command") {
-                (try? String(contentsOfFile: done, encoding: .utf8)) == "done"
+            try harness.withApp {
+                harness.press("\r", keyCode: 36, [])
+                XCTAssertNotEqual(shell.sidebar.showsFinished, unfolded)
+                harness.waitUntil("the rebuilt disclosure takes focus") {
+                    shell.sidebar.finishedDisclosure !== row && harness.window.firstResponder === shell.sidebar.finishedDisclosure
+                }
+                harness.press("\r", keyCode: 36, [], isARepeat: true)
+                XCTAssertNotEqual(shell.sidebar.showsFinished, unfolded)
+                harness.window.makeFirstResponder(nil)
+                harness.press("\r", keyCode: 36, [], isARepeat: true)
+                shell.focusActiveTerminal(in: harness.window)
+                for character in " suffix" { harness.press(String(character), keyCode: 0, []) }
+                harness.press("\r", keyCode: 36, [])
             }
-            XCTAssertFalse(FileManager.default.fileExists(atPath: submitted))
+            harness.waitUntil("the original command wrote its suffix exactly once") {
+                (try? String(contentsOfFile: submitted, encoding: .utf8)) == "once:suffix\n"
+            }
         }
     }
 

@@ -279,6 +279,7 @@ extension NiruxApp {
             guard event.modifierFlags.contains(.command) else { return nil }
             return Self.performMenuKeyEquivalent(event) ? nil : event
         }
+        guard let terminal = col.terminalView, event.window?.firstResponder === terminal else { return event }
         Self.dismissAgentExitIfTyping(event, in: col)
 
         // Cmd+key: some go to PTY (Cmd+Backspace), rest to menu system
