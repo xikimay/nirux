@@ -66,8 +66,15 @@ extension NiruxShellView {
     }
 
     /// What "Clean Up Worktree…" would clean up for this workspace. Never
-    /// a task without a repository: its folder is the user's, gone or not.
+    /// a folder a kept agent works in: it goes on there.
     func worktreeCleanupPath(workspaceIndex: Int) -> String? {
+        guard let path = worktreePath(workspaceIndex: workspaceIndex), !keptAgentWorks(in: path) else { return nil }
+        return path
+    }
+
+    /// The worktree this workspace works in. Never a task without a
+    /// repository: its folder is the user's, gone or not.
+    func worktreePath(workspaceIndex: Int) -> String? {
         guard let workspace = workspaces[safe: workspaceIndex], !workspace.isClosing, !workspace.isFolderTask, !workspace.isWaitingTask else { return nil }
         return Self.worktreeCleanupPath(forCwd: workspace.cwd)
     }
@@ -127,6 +134,7 @@ extension NiruxShellView {
             foreignAgents: foreignAgents,
             cloudTasks: members.filter { cloudHolds($0) }.map(\.title),
             leads: members.filter(\.isLead).map { lead in profiles.first { $0.id == lead.profileID }?.name ?? lead.title },
+            keptAgents: members.filter(\.isResident).map(\.title),
             unsavedEditors: unsavedEditors,
             inspection: nil,
             hasImportedWorkspace: members.contains(where: \.isImported)
@@ -135,13 +143,13 @@ extension NiruxShellView {
 
     /// One candidate per worktree, or missing folder, that a workspace in
     /// any space is open in, in sidebar order. Not the folder of a task
-    /// without a repository.
+    /// without a repository, nor one a kept agent works in.
     func worktreeCleanupCandidates() -> [WorktreeCleanupCandidate] {
         let snapshot = ProcessSnapshot()
         var candidates: [WorktreeCleanupCandidate] = []
         var covered: Set<String> = []
         for workspace in workspaces where !workspace.isClosing && !workspace.isFolderTask && !workspace.isWaitingTask && !covered.contains(workspace.id) {
-            guard let path = Self.worktreeCleanupPath(forCwd: workspace.cwd) else { continue }
+            guard let path = Self.worktreeCleanupPath(forCwd: workspace.cwd), !keptAgentWorks(in: path) else { continue }
             let candidate = worktreeCleanupCandidate(path: path, snapshot: snapshot)
             covered.formUnion(candidate.workspaceIDs)
             candidates.append(candidate)
@@ -165,6 +173,13 @@ extension NiruxShellView {
             // The Project Board places workspaces by the same rule.
             return ProjectBoard.contains(resolvedRoot, candidate.comparablePath)
         }
+    }
+
+    /// An agent the user keeps is open at `path` or below it: nothing
+    /// offers to clean that folder up.
+    func keptAgentWorks(in path: String) -> Bool {
+        let isInside = Self.containment(in: path)
+        return workspaces.contains { $0.isResident && !$0.isClosing && isInside($0.cwd) }
     }
 
     /// The workspaces open at `path` or below it.
@@ -451,7 +466,7 @@ extension NiruxShellView {
                       let repository, panel.markRepositoryScanned(repository)
                 else { return }
                 let snapshot = ProcessSnapshot()
-                for path in paths where !panel.contains(comparablePath: path.comparablePath) {
+                for path in paths where !panel.contains(comparablePath: path.comparablePath) && !self.keptAgentWorks(in: path) {
                     let candidate = self.worktreeCleanupCandidate(path: path, snapshot: snapshot)
                     panel.append(candidate)
                     self.inspectForPanel(candidate, panel: panel, queue: queue)
@@ -512,6 +527,10 @@ extension NiruxShellView {
             panel.setResult(kept.isEmpty ? .done("Workspace closed") : .skipped(Self.keptOpenText(kept)), for: candidate.path)
             runWorktreeCleanups(rest, in: panel, finished: finished)
         case .ready(let plan, _):
+            guard !keptAgentWorks(in: candidate.path) else {
+                panel.setResult(.skipped("Not run: an agent you keep works there"), for: candidate.path)
+                return runWorktreeCleanups(rest, in: panel, finished: finished)
+            }
             // A "Clean Up Worktree…" of the same folder may still be running.
             let key = candidate.path.comparablePath
             guard worktreeCleanupsInFlight.insert(key).inserted else {

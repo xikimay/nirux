@@ -13,7 +13,7 @@ extension NiruxShellView {
     /// without GitHub, nil elsewhere. Reads a few small files, so the
     /// sidebar can ask while building its menu.
     func localMergeGitDirectory(workspaceIndex: Int) -> String? {
-        guard let path = worktreeCleanupPath(workspaceIndex: workspaceIndex),
+        guard let path = worktreePath(workspaceIndex: workspaceIndex),
               FileManager.default.fileExists(atPath: path),
               let gitDir = Self.linkedWorktree(holding: path)?.gitDir
         else { return nil }

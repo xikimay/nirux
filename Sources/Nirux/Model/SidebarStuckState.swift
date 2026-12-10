@@ -9,6 +9,12 @@ enum SidebarStuckState: Hashable {
     /// Resume click was aimed at from any later one.
     case stoppedOnError(kind: String?, detail: String?, failedAt: TimeInterval, resume: Resume)
     case exitedMidTurn(agent: CodingAgent)
+    /// Its launch ran as its shell's command, and the shell went on to its
+    /// own prompt without the agent (`ShellLaunch.didNotStart`).
+    case didNotStart(agent: CodingAgent)
+    /// Its launch is still in its shell's startup files past
+    /// `ShellLaunch.startupDeadline`: a question there, a passphrase.
+    case waitsOnStartup(agent: CodingAgent)
     /// A turn waits on the model with no sign of life, for how long, since
     /// when (`AgentSilence.since`: what Interrupt aims at), and whether
     /// Interrupt may press Esc there.
@@ -52,8 +58,10 @@ enum SidebarStuckState: Hashable {
     /// The name the row shows: the agent that died, not the shell that
     /// took its place in front.
     var agentName: String? {
-        if case .exitedMidTurn(let agent) = self { return agent.rawValue }
-        return nil
+        switch self {
+        case .exitedMidTurn(let agent), .didNotStart(let agent), .waitsOnStartup(let agent): return agent.rawValue
+        default: return nil
+        }
     }
 
     var tooltip: String {
@@ -66,6 +74,10 @@ enum SidebarStuckState: Hashable {
             return ["Stopped on an API error", error].compactMap { $0 }.joined(separator: " — ")
         case .exitedMidTurn(let agent):
             return "\(agent.rawValue) exited in the middle of a turn, without ending its session"
+        case .didNotStart(let agent):
+            return "\(agent.rawValue) didn't start: its terminal says why. Start again runs its launch once more"
+        case .waitsOnStartup(let agent):
+            return "\(agent.rawValue) starts once your shell's startup files are done: they wait in its terminal"
         case .silent(let duration, _, _):
             return "Claude has been silent for \(duration). \(AgentAttentionReason.silentAdvice)"
         }
@@ -73,7 +85,9 @@ enum SidebarStuckState: Hashable {
 
     /// Red when something broke, amber while a dialog waits.
     var isFailure: Bool {
-        if case .waiting = self { return false }
-        return true
+        switch self {
+        case .waiting, .waitsOnStartup: false
+        default: true
+        }
     }
 }

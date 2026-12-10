@@ -118,7 +118,8 @@ extension NiruxShellView {
             ) else { return }
         // A kept agent is never archived: closed, it is gone.
         case (let decision, true):
-            var details: [String] = if case .confirm(let details) = decision { details } else { [] }
+            var details: [String] = if case .confirm(let details) = decision { details }
+                else { context.isWorktreeBacked ? [WorkspaceClosePolicy.worktreeStays] : [] }
             details += Self.closedAgentDetails(wake: workspace.wake, watch: workspace.watch, asking: workspace.asking.map(answererName))
             guard confirmDestructiveClose(
                 message: "Close agent “\(workspace.title)”?", details: details, confirmTitle: Self.closeAgentConfirmTitle

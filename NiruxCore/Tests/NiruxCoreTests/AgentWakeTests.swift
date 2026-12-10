@@ -142,6 +142,19 @@ struct AgentWakeTests {
         #expect(wake.step(agent(hold: .overBudget), now: now - 1) == .sleep)
     }
 
+    /// Its pull request's merge train holds it, at the user's shell too;
+    /// the user's own press goes.
+    @Test func aMergeTrainHoldsIt() {
+        let wake = AgentWake(at: now, reason: "r")
+        #expect(wake.step(agent(hold: .mergeTrain), now: now) == .hold)
+        #expect(wake.state(now: now, hold: .mergeTrain, atShell: true) == .held(.mergeTrain))
+        #expect(wake.line(now: now, hold: .mergeTrain, atShell: false, timeZone: paris, locale: Locale(identifier: "en_US"))
+            == "Waits for the merge train")
+        var pressed = wake
+        pressed.byUser = true
+        #expect(pressed.step(agent(hold: .mergeTrain), now: now) == .write(fresh: false, late: false))
+    }
+
     /// A local time in Paris.
     private func local(_ text: String) throws -> TimeInterval { try AgentWake.time(text, timeZone: paris).get() }
 

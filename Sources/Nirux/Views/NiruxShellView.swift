@@ -612,6 +612,12 @@ final class NiruxShellView: NSView {
             self?.noteCatchUpTaskAnswered(workspaceIndex: wsIndex)
             self?.interruptSilentAgent(workspaceIndex: wsIndex, columnIndex: colIndex, since: since)
         }
+        sidebar.onStartAgain = { [weak self] wsIndex, colIndex in
+            self?.startLaunchAgain(workspaceIndex: wsIndex, columnIndex: colIndex)
+        }
+        sidebar.onShowStartup = { [weak self] wsIndex, colIndex in
+            self?.showLaunchTerminal(workspaceIndex: wsIndex, columnIndex: colIndex)
+        }
         sidebar.onBudgetChoice = { [weak self] workspaceID, choice in
             self?.takeBudgetChoice(choice, workspaceID: workspaceID)
         }

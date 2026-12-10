@@ -133,6 +133,23 @@ final class ProjectBoardRowsTests: XCTestCase {
         XCTAssertTrue(result[1].canCleanUp, "the clean-up closes its workspace")
     }
 
+    /// A worktree an agent the user keeps is open in: no Clean up, merged
+    /// or its folder gone, nor for a workspace beside it.
+    func testAKeptAgentsWorktreeIsNeverCleanedUp() {
+        let repository = ProjectBoard.LocalRepository(worktrees: [
+            worktree("/p/widgets", branch: "main"),
+            worktree("/p/widgets.kept", branch: "kept"),
+            worktree("/p/widgets.task", branch: "task")
+        ], remotes: [widgets])
+        var kept = workspace("kept", "/p/widgets.kept")
+        kept.isResident = true
+        let result = rows(local: [repository], workspaces: [kept, workspace("beside", "/p/widgets.kept"), workspace("task", "/p/widgets.task")])
+        XCTAssertEqual(summary(result), ["main main", "active kept [kept,beside]", "active task [task]"])
+        XCTAssertEqual(result.map(\.canCleanUp), [false, false, true])
+        kept.folderIsGone = true
+        XCTAssertEqual(rows(local: [repository], workspaces: [kept]).filter(\.folderIsGone).map(\.canCleanUp), [false])
+    }
+
     func testSeveralWorkspacesShareTheirWorktreeRowWithItsMostUrgentAgent() {
         let repository = ProjectBoard.LocalRepository(worktrees: [
             worktree("/p/widgets", branch: "main"),
