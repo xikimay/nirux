@@ -138,10 +138,15 @@ final class SidebarMergeMotionTests: XCTestCase {
     /// that was already so at first sight.
     func testChecksPassingAndTheMergePlayOnce() throws {
         let clock = Clock()
+        let kept = { (pr: PRInfo) -> WorkspaceInfo in
+            var kept = self.row("kept", index: 8, pr: pr)
+            kept.isResident = true
+            return kept
+        }
         let before = [
             row("ready", index: 0, pr: pullRequest(ci: "SUCCESS")), row("merged", index: 1, pr: pullRequest(.merged)),
             row("running", index: 2, pr: pullRequest(ci: "PENDING")), row("open", index: 3, pr: pullRequest(ci: "SUCCESS")),
-            row("loading", index: 4), row("unread", index: 5, pr: pullRequest())
+            row("loading", index: 4), row("unread", index: 5, pr: pullRequest()), kept(pullRequest())
         ]
         let sidebar = sidebar(before, clock: clock)
         XCTAssertTrue(sidebar.readyAt.isEmpty, "already ready at first sight")
@@ -155,7 +160,9 @@ final class SidebarMergeMotionTests: XCTestCase {
             // Its pull request's state was only just read: merged long ago.
             row("loading", index: 4, pr: pullRequest(.merged)),
             // Its checks were never seen running: no check drawn.
-            row("unread", index: 5, pr: pullRequest(ci: "SUCCESS"))
+            row("unread", index: 5, pr: pullRequest(ci: "SUCCESS")),
+            // A kept agent's row doesn't say the merge: no sweep.
+            kept(pullRequest(.merged))
         ]
         clock.time += 10
         let moment = clock.time

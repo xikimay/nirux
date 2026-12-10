@@ -109,8 +109,7 @@ extension NiruxShellView {
 
     /// Runs `installer` in a workspace of its own at the home folder, in
     /// General (no repository), in front. Pressed again, goes back to that
-    /// terminal without typing: its line may still wait for the shell, or
-    /// follow a draft. Closed, the next press starts afresh (a failed
+    /// terminal without running it again. Closed, the next press starts afresh (a failed
     /// download). An agent starts there once installed, to sign in, and
     /// Getting Started looks again then (`noticeInstalledAgent`).
     func install(_ installer: OnboardingInstaller) {
@@ -127,7 +126,7 @@ extension NiruxShellView {
         installTerminals.setObject(column, forKey: key)
         // Its agent starts as the install ends: its hooks are there first.
         if installer.agent != nil { writeHooksForFirstAgent() }
-        sideEffects.launchAgent(column, installer.command)
+        sideEffects.launchAgent(column, installer.command, installer.agent, nil)
     }
 
     /// An installer's terminal runs its agent: Getting Started looks again.

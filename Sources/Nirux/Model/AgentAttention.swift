@@ -16,7 +16,7 @@ enum AgentInputReason: Hashable, Sendable {
         case .permission(let tool, _)?: self = tool == "ExitPlanMode" ? .question : .command
         case .question?, .askedInReply?, .message?, nil: self = .question
         case .stillWaiting(let dialog, _)?: self.init(dialog)
-        case .turnFinished?, .apiError?, .exitedMidTurn?, .silent?: return nil
+        case .turnFinished?, .apiError?, .exitedMidTurn?, .didNotStart?, .silent?: return nil
         }
     }
 }
@@ -45,6 +45,8 @@ enum AgentAttentionReason: Hashable, Sendable {
     /// The agent process exited in the middle of a turn, without ending
     /// its session.
     case exitedMidTurn
+    /// The agent's launch ended without it (`ShellLaunch.didNotStart`).
+    case didNotStart
     /// A turn has waited on the model this many seconds with no sign of
     /// life (`AgentStuckState.silent`).
     case silent(TimeInterval)
@@ -57,7 +59,7 @@ enum AgentAttentionReason: Hashable, Sendable {
     var isBlockingDialog: Bool {
         switch self {
         case .permission, .question: return true
-        case .turnFinished, .askedInReply, .message, .apiError, .exitedMidTurn, .silent: return false
+        case .turnFinished, .askedInReply, .message, .apiError, .exitedMidTurn, .didNotStart, .silent: return false
         case .stillWaiting(let dialog, _): return dialog.isBlockingDialog
         }
     }
@@ -85,7 +87,7 @@ enum AgentAttentionReason: Hashable, Sendable {
     /// red.
     var isFailure: Bool {
         switch self {
-        case .apiError, .exitedMidTurn, .silent: return true
+        case .apiError, .exitedMidTurn, .didNotStart, .silent: return true
         default: return false
         }
     }
@@ -108,6 +110,7 @@ enum AgentAttentionReason: Hashable, Sendable {
         case .message: return "needs you"
         case .apiError: return "API error"
         case .exitedMidTurn: return "exited mid-turn"
+        case .didNotStart: return "didn't start"
         case .silent(let duration): return "silent \(duration.shortDuration)"
         case .stillWaiting(let dialog, let waited):
             return "waiting \(waited.shortDuration) · \(dialog.shortLabel)"
@@ -124,6 +127,7 @@ enum AgentAttentionReason: Hashable, Sendable {
         case .message: return "needs you"
         case .apiError: return "stopped on an API error"
         case .exitedMidTurn: return "exited mid-turn"
+        case .didNotStart: return "didn't start"
         case .silent(let duration): return "has been silent for \(duration.shortDuration)"
         case .stillWaiting(let dialog, let waited):
             return "\(dialog.headline) — waiting \(waited.shortDuration)"
@@ -143,6 +147,7 @@ enum AgentAttentionReason: Hashable, Sendable {
             }
         case .question(let text), .message(let text), .askedInReply(let text): return text
         case .turnFinished, .exitedMidTurn: return nil
+        case .didNotStart: return "Its terminal says why"
         case .silent: return AgentAttentionReason.silentAdvice
         case .apiError(let kind, let detail):
             let parts = [kind, detail].compactMap { $0 }
@@ -201,7 +206,7 @@ extension AgentAttentionReason {
     var signal: AttentionSignal {
         switch self {
         case .permission, .question, .askedInReply, .message: return .waiting
-        case .apiError, .exitedMidTurn, .silent: return .error
+        case .apiError, .exitedMidTurn, .didNotStart, .silent: return .error
         case .turnFinished: return .finished
         case .stillWaiting(let dialog, _): return dialog.signal
         }

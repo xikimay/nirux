@@ -34,6 +34,15 @@ final class ProjectMemoryPanel: NSObject {
         var agent: String? = nil
         /// Its CLI is Claude Code, the one that notes what it learns there.
         var agentNotes = false
+        /// That agent works in a worktree: Claude Code keeps one memory for
+        /// every checkout of the repository.
+        var agentInRepository = false
+
+        /// Above the list: what turns the memory off or moves it, else
+        /// that a kept agent's notes are its repository's.
+        var notice: String? {
+            location.notice ?? (agentInRepository ? "These are \(repository)’s notes: every Claude Code task in it reads and adds to them." : nil)
+        }
     }
 
     /// Whose knowledge shows: the panel's heading, and for a kept agent the window's title.
@@ -155,7 +164,7 @@ final class ProjectMemoryPanel: NSObject {
         searchField.placeholderString = Self.placeholder(of: model)
         layoutTabs(title: Self.title(of: model))
         scopeControl?.selectedSegment = 0
-        let notice = model.location.notice
+        let notice = model.notice
         noticeLabel?.stringValue = notice ?? ""
         noticeLabel?.toolTip = notice
         noticeRow?.isHidden = notice == nil

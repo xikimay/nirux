@@ -122,10 +122,11 @@ final class WorkspaceState {
     /// Clean Up Merged Worktrees… proposes cleaning it. Kept across
     /// launches.
     var isImported = false
-    /// A task without a repository the user keeps as an agent (Promote to
-    /// Agent…): it stays above the tasks, under the Lead, and is never
-    /// archived, nor closed by the Lead or proposed by the daily pass. Its
-    /// folder, conversation and terminal stay as they were. "Resident" in
+    /// A task the user keeps as an agent (Promote to Agent…): it stays
+    /// above the tasks, under the Lead, and is never archived, nor closed
+    /// by the Lead or proposed by the daily pass, nor its worktree cleaned
+    /// up. Its folder, branch, pull request, conversation and terminal stay
+    /// as they were. "Resident" in
     /// code: "agent" names Claude Code or Codex, "profile" a space. Kept
     /// across launches.
     var isResident = false
@@ -178,6 +179,9 @@ final class WorkspaceState {
     /// `AgentWake.dailyCap` of them hold the next (`AgentWake.hold`).
     /// Kept across launches.
     var wokeAt: [TimeInterval] = []
+    /// The pull request whose merge its agent was told of with a wake
+    /// (`NiruxShellView.mergedNote`). Kept across launches.
+    var mergeTold: Int?
     /// The space's Lead (docs/design/spaces.md, "The Lead"): pinned at the top of
     /// its space, one per space, never inactive. Its shells get
     /// `NIRUX_LEAD=1`, fixed when each starts, which gives their Claude the
@@ -954,6 +958,8 @@ extension WorkspaceState {
                 if reason == .exitedMidTurn {
                     // The title is the shell's now.
                     processName = col?.pty?.agentMidTurnExit?.agent.rawValue ?? "Agent"
+                } else if reason == .didNotStart {
+                    processName = col?.shellLaunch?.agent.rawValue ?? "Agent"
                 } else if let col, let title = col.terminalTitle, !title.isEmpty, !Shell.isShell(title) {
                     processName = title
                 } else {

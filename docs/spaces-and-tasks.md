@@ -60,6 +60,8 @@ Describe the task, then pick the repository (in every space but General), the ag
 3. It writes a handover file in the worktree (`.claude-handover.md`, `.codex-handover.md` or `.agy-handover.md`) with your description and the template's text, and keeps that file out of git.
 4. It opens a workspace named after the task and launches the agent, told to read the handover file.
 
+Nirux starts the task's agent as the command of its terminal's shell, as **Resume with…** does: the shell reads your startup files (your PATH, your rc), runs direnv's hook if they installed it, then runs the agent. Nothing is typed into the terminal, whether or not the task is on screen. A question your startup files ask (a passphrase, compinit's `[y/n]`) waits for your answer in that terminal; past 15 seconds the task's row says "claude waits on your shell's startup · Show", and Show brings the terminal forward. When the agent exits, a shell of yours takes the terminal (your startup files run again for it); Ctrl-C in the startup files gives you that shell too. If the shell reaches its own prompt or ends without the agent (its CLI missing, a startup that runs `exec tmux`), or the agent ends within 3 seconds, the row says "claude didn't start · Start again" until an agent runs there, Nirux alerts you as for an agent that exited mid-turn, and the Lead's `list_tasks` says so. Start again runs the launch in a new shell, without the setup script once that began, only while nothing you started runs in that terminal. With tcsh or csh as your shell, zsh runs the launch (it reads zsh's startup files, not your .tcshrc or .login), then your shell takes the terminal. Each outcome is written to the system log (`log show --predicate 'subsystem == "com.xikimay.nirux" AND category == "launch"'`).
+
 If the fetch fails, the sheet says why, and a second **Start** uses the branch as last fetched. A branch name that already exists, locally or on a remote, is refused, and the sheet stays open with the error.
 
 **Close** hides the sheet while a long checkout runs. The workspace opens when it is ready, and the sheet comes back if the checkout fails.
@@ -98,7 +100,7 @@ Claude Code, Codex and Antigravity ask whether to trust each new folder, and the
 
 ### Agents you keep
 
-A task without a repository can be kept as an agent with **Promote to Agent…**: its row stays on top, it can ask Nirux to wake it later, and **What It Knows…** opens its notes. See [Agents you keep](kept-agents.md).
+Any task but the Lead can be kept as an agent with **Promote to Agent…**: its row stays on top, it can ask Nirux to wake it later, and **What It Knows…** opens its notes. A code task keeps its branch and pull request, which merge as a task's; once merged, nothing closes it or cleans up its worktree. See [Agents you keep](kept-agents.md).
 
 ### Templates
 

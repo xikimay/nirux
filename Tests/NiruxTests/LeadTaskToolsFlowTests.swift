@@ -348,6 +348,51 @@ final class LeadTaskToolsFlowTests: XCTestCase {
         }
     }
 
+    /// The user keeps the task as an agent while GitHub answers: the Lead's
+    /// close_task leaves it open, folder and all.
+    func testCloseTaskLeavesATaskKeptMeanwhile() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try harness.makeLead()
+            _ = try harness.stubCleanupTools()
+            try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
+            let merged = harness.root + "/repo.feat-merged"
+            try harness.mergedWorktree("feat/merged", in: merged, number: 7)
+            shell.addWorkspace(title: "Merged work", cwd: merged, profileID: lead.space)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Merged work" })
+            // gh answers once the gate opens.
+            var tools = shell.worktreeCleanupTools()
+            let (gate, gh, stub) = (harness.root + "/gate", harness.root + "/gated-gh", try XCTUnwrap(tools.ghPath))
+            addTeardownBlock { FileManager.default.createFile(atPath: gate, contents: nil) }
+            try "#!/bin/sh\nwhile [ ! -e '\(gate)' ]; do sleep 0.05; done\nexec '\(stub)' \"$@\"\n"
+                .write(toFile: gh, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
+            tools.ghPath = gh
+            let gated = tools
+            shell.worktreeCleanupTools = { gated }
+
+            final class Answer: @unchecked Sendable {
+                var value: (text: String, isError: Bool)?
+            }
+            let answer = Answer()
+            let request = LeadChannel.Request(
+                id: UUID().uuidString, tool: LeadTools.closeTask, arguments: #"{"task":"Merged work"}"#,
+                workspaceID: lead.workspace.id, agentUUID: lead.agentUUID, createdAt: Date().timeIntervalSince1970
+            )
+            shell.handleLeadRequest(request) { text, isError in answer.value = (text, isError) }
+            harness.waitUntil("GitHub asked") { !shell.worktreeCleanupsInFlight.isEmpty }
+            XCTAssertEqual(shell.residentOffer(task), .refused(NiruxShellView.busyResidentRefusal))
+            shell.setResident(task, true)
+            FileManager.default.createFile(atPath: gate, contents: nil)
+            harness.waitUntil("the answer") { answer.value != nil }
+            XCTAssertEqual(answer.value?.text, NiruxShellView.residentCloseRefusal("Merged work"))
+            XCTAssertEqual(answer.value?.isError, true)
+            XCTAssertTrue(shell.workspaces.contains { $0 === task && !$0.isClosing })
+            XCTAssertTrue(FileManager.default.fileExists(atPath: merged))
+            XCTAssertTrue(shell.worktreeCleanupsInFlight.isEmpty)
+        }
+    }
+
     func testCloseTaskRefusesATaskHoldingAMessageForItsOwnMerge() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -2303,12 +2348,11 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
     /// A tell to an `agy` that ran no turn since it started, as one Nirux
     /// resumed after a relaunch, goes in once it says it sits idle at its
-    /// prompt; the next one waits for the turn the first started. The launch
-    /// line Nirux typed for one is its shell's, not a draft.
+    /// prompt; the next one waits for the turn the first started.
     func testATellReachesAResumedAntigravityAtItsFirstIdlePrompt() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()
-            @MainActor func resumedAgy(_ title: String, typed: Bool) throws -> (column: ColumnState, agent: AgentStandIn) {
+            @MainActor func resumedAgy(_ title: String, launchInColumn: Bool) throws -> (column: ColumnState, agent: AgentStandIn) {
                 let workspaceID = UUID().uuidString, agentUUID = UUID().uuidString
                 let mission = try XCTUnwrap(MissionStore.shared.create(MissionCreationRequest(
                     id: UUID().uuidString, parentWorkspaceID: lead.workspace.id, parentAgentUUID: lead.agentUUID, childWorkspaceID: workspaceID,
@@ -2319,19 +2363,16 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 )
                 let workspace = try XCTUnwrap(harness.shell.workspaces.first { $0.id == workspaceID })
                 let agent = AgentStandIn()
-                let command = agent.command(named: "agy", arguments: ["--conversation", "conv-\(workspaceID.prefix(8))"])
-                if typed {
+                let arguments = ["--conversation", "conv-\(workspaceID.prefix(8))"]
+                if launchInColumn {
                     workspace.addColumn(agentUUID: agentUUID, cwd: harness.worktree)
                 } else {
-                    workspace.addColumn(command: command, agentUUID: agentUUID, cwd: harness.worktree)
+                    workspace.addColumn(command: agent.command(named: "agy", arguments: arguments), agentUUID: agentUUID, cwd: harness.worktree)
                 }
                 let column = try XCTUnwrap(workspace.columns.first { $0.agentUUID == agentUUID })
                 column.onAgentAttention = { _ in }
                 let pty = try XCTUnwrap(column.pty)
-                if typed {
-                    harness.waitUntil("its shell") { pty.shellPID != nil }
-                    pty.sendShellLaunchCommand("(\(command))")
-                }
+                if launchInColumn { agent.launch(in: column, as: .agy, arguments: arguments) }
                 harness.waitUntil("its agy, resumed") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "agy" }
                 return (column, agent)
             }
@@ -2343,26 +2384,33 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 XCTAssertFalse(told.isError, told.text)
             }
 
-            let restored = try resumedAgy("Resumed agy", typed: false)
+            @MainActor func isPending(_ message: String, in column: ColumnState) -> Bool {
+                MissionStore.shared.pendingPromptDeliveries().contains {
+                    $0.event.kind == .instruction && $0.event.childAgentUUID == column.agentUUID
+                        && $0.event.message == message && !harness.shell.missionWaits.typing.contains($0.event.id)
+                }
+            }
+
+            let restored = try resumedAgy("Resumed agy", launchInColumn: false)
             defer { restored.agent.remove() }
             try tell("First after relaunch.", to: "Resumed agy")
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(restored.agent.input, "", "no word from it yet")
+            XCTAssertTrue(isPending("First after relaunch.", in: restored.column), "no word from it yet")
             report(.idle, in: restored.column)
             harness.waitUntil("typed at its first idle prompt") { restored.agent.input.contains("First after relaunch.") }
 
             try tell("Then this.", to: "Resumed agy")
             harness.shell.typeMissionMessages()
-            XCTAssertFalse(restored.agent.input.contains("Then this."), "never typed before agy takes the first")
+            XCTAssertTrue(isPending("Then this.", in: restored.column), "waits for agy to take the first instruction")
             report(.working, in: restored.column)
             report(.done, in: restored.column)
             harness.waitUntil("typed once that turn is done") { restored.agent.input.contains("Then this.") }
 
-            let typed = try resumedAgy("Typed agy", typed: true)
-            defer { typed.agent.remove() }
-            report(.idle, in: typed.column)
-            try tell("Past its launch line.", to: "Typed agy")
-            harness.waitUntil("typed past the line Nirux launched it with") { typed.agent.input.contains("Past its launch line.") }
+            let launched = try resumedAgy("Launched agy", launchInColumn: true)
+            defer { launched.agent.remove() }
+            report(.idle, in: launched.column)
+            try tell("Review the export.", to: "Launched agy")
+            harness.waitUntil("delivered to the launched worker") { launched.agent.input.contains("Review the export.") }
         }
     }
 

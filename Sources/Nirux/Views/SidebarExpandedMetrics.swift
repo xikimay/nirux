@@ -203,7 +203,7 @@ enum SidebarExpandedMetrics {
             )
             // Type it now's row under it.
             return line + (waiting.offersTypeNow ? buttonHeight : 0)
-        case .cleanup, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .moveToFeature: return actionLineHeight
+        case .cleanup, .reviewBadges, .ruleProposals, .dailyPass, .heldMessages, .frontPill, .leadRecovery, .startAgain, .showStartup, .moveToFeature: return actionLineHeight
         }
     }
 

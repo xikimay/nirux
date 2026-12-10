@@ -267,7 +267,8 @@ extension WorkspaceInfo {
         if let wake {
             var summary = switch wake.state {
             case .failed: row(.error, wake.line, .error)
-            // Only the user lets a held wake go.
+            // A train ends by itself; only the user lets the other holds go.
+            case .held(.mergeTrain): row(.idle, wake.line, .neutral)
             case .held: row(.needsYou, wake.line, .needsYou)
             case .next, .waking, .waitsForClaude, .blocked: row(.idle, wake.line, .neutral)
             }
@@ -281,7 +282,8 @@ extension WorkspaceInfo {
         }
         // Its work over, what it still holds.
         if let workLeft { return row(.idle, workLeft, .neutral) }
-        if let pullRequest { return pullRequest }
+        // A kept agent goes on after its pull request merged.
+        if let pullRequest, !(isResident && pullRequest.mark == .merged) { return pullRequest }
         // At rest with no wake noted, it never wakes by itself.
         if isResident { return row(.idle, Self.noWakeLine, .neutral) }
         // The plan's step says itself on every row; the Lead's next step only where asked.
