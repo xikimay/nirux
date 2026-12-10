@@ -25,8 +25,7 @@ final class SessionResumeState {
         return queue
     }
 
-    /// A column a Resume typed its agent into. Weak: a closed column holds
-    /// nothing.
+    /// A closed column releases its session reservation.
     private struct Launch {
         weak var column: ColumnState?
         let sessionID: String
@@ -34,9 +33,7 @@ final class SessionResumeState {
     }
 
     private var launches: [Launch] = []
-    /// Until its agent shows as a process (the launch line is typed a
-    /// second after the shell starts, and the agent takes a moment to
-    /// start), the column holds the session for this long.
+    /// How long Resume reserves the session while its agent starts.
     static let launchGrace: TimeInterval = 30
 
     func noteLaunch(of sessionID: String, in column: ColumnState, now: TimeInterval) {

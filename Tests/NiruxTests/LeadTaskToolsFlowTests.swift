@@ -2384,17 +2384,24 @@ final class LeadTaskToolsFlowTests: XCTestCase {
                 XCTAssertFalse(told.isError, told.text)
             }
 
+            @MainActor func isPending(_ message: String, in column: ColumnState) -> Bool {
+                MissionStore.shared.pendingPromptDeliveries().contains {
+                    $0.event.kind == .instruction && $0.event.childAgentUUID == column.agentUUID
+                        && $0.event.message == message && !harness.shell.missionWaits.typing.contains($0.event.id)
+                }
+            }
+
             let restored = try resumedAgy("Resumed agy", launchInColumn: false)
             defer { restored.agent.remove() }
             try tell("First after relaunch.", to: "Resumed agy")
             harness.shell.typeMissionMessages()
-            XCTAssertEqual(restored.agent.input, "", "no word from it yet")
+            XCTAssertTrue(isPending("First after relaunch.", in: restored.column), "no word from it yet")
             report(.idle, in: restored.column)
             harness.waitUntil("typed at its first idle prompt") { restored.agent.input.contains("First after relaunch.") }
 
             try tell("Then this.", to: "Resumed agy")
             harness.shell.typeMissionMessages()
-            XCTAssertFalse(restored.agent.input.contains("Then this."), "never typed before agy takes the first")
+            XCTAssertTrue(isPending("Then this.", in: restored.column), "waits for agy to take the first instruction")
             report(.working, in: restored.column)
             report(.done, in: restored.column)
             harness.waitUntil("typed once that turn is done") { restored.agent.input.contains("Then this.") }

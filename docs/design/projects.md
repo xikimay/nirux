@@ -583,7 +583,7 @@ Rules:
 - **Setup scripts** are stored as files in the project's state folder. They
   must be idempotent: `GitWorktree.create` can reuse an existing folder, so a
   script may run twice. A failing script doesn't stop the agent from starting.
-  The typed command is `sh '<script>' || '<Nirux executable>' --setup-failed
+  The shell runs the setup before the agent with `-c`: `sh '<script>' || '<Nirux executable>' --setup-failed
   <workspace id>; <agent command>`. Nirux knows its own path when it builds the
   command, and turns that call into a notification, so the failure shows on the
   phone too.
