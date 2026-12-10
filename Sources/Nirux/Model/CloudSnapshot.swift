@@ -75,6 +75,15 @@ enum CloudSnapshot {
         return parts.string ?? remote
     }
 
+    /// Where the server's page says the code of the task in `cwd` is:
+    /// origin (`originURL`) on the branch checked out, or a folder.
+    static func workspace(in cwd: String) -> NiruxCloud.Workspace {
+        guard let branch = try? git(["rev-parse", "--abbrev-ref", "HEAD"], in: cwd), !branch.isEmpty,
+              let origin = try? originURL(in: cwd)
+        else { return .folder }
+        return .repository(url: origin, branch: branch)
+    }
+
     private static func withIndex<T>(in cwd: String, seededFrom tree: String, _ body: ([String: String]) throws -> T) throws -> T {
         let index = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-cloud-index-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: index) }

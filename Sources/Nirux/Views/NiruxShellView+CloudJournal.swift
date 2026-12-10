@@ -103,6 +103,7 @@ extension NiruxShellView {
         } ?? false)
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
+        let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if workspace.cloudJournal == nil {
@@ -134,6 +135,7 @@ extension NiruxShellView {
             case .returned, .away:
                 if line.runner?.waits.isEmpty == false { waitsSince = owner?.turnEndedAt }
             }
+            if takesSpaces, let space = cloudSpace(of: workspace) { line = line.after(.agent(.space(space))) }
             if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
                Self.cloudPaste(for: answer) == nil {
                 line = line.after(.agent(.skips(seq: answer.seq)))
@@ -253,6 +255,11 @@ extension NiruxShellView {
         let key = journal.line.key
         if let task = cloudTask(holding: key) { task.cloudJournal = journal }
         else if let index = cloudJournalCenter.retiring.firstIndex(where: { $0.line.key == key }) { cloudJournalCenter.retiring[index] = journal }
+    }
+
+    /// `task`'s space as the server's page groups it, in the sidebar's order.
+    private func cloudSpace(of task: WorkspaceState) -> NiruxCloud.Space? {
+        profiles.firstIndex { $0.id == task.profileID }.map { NiruxCloud.Space(id: profiles[$0].id, name: profiles[$0].name, order: $0) }
     }
 
     /// The stop of the turn end at `endedAt`.
@@ -556,7 +563,9 @@ extension NiruxShellView {
             return nil
         case .start:
             guard let title = cloudJournal(key)?.title else { return nil }
-            return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(title), agent: .claude, workspace: .folder, key: key))
+            let cwd = cloudTask(holding: key)?.cwd
+            let workspace = try await Self.detached { cwd.map(CloudSnapshot.workspace(in:)) ?? .folder }
+            return .started(taskID: try await client.startOnMac(title: NiruxCloud.taskTitle(title), agent: .claude, workspace: workspace, key: key))
         case .write(let kept):
             _ = try await client.append(kept.data, to: taskID, key: kept.key)
             return .wrote(kept.key)

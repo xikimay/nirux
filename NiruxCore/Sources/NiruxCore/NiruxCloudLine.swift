@@ -127,17 +127,19 @@ extension NiruxCloud {
         }
 
         /// `kept` behind its first entry, which may be on its way: its
-        /// newest status only, its newest `maxKeptMessages` messages, and
+        /// newest status and space only, its newest `maxKeptMessages` messages, and
         /// no wait both opened and closed unanswered there.
         static func trimmed(_ kept: [Kept]) -> [Kept] {
             guard let first = kept.first else { return [] }
             let rest = Array(kept.dropFirst())
             let newestStatus = rest.lastIndex { $0.data.isStatus }
+            let newestSpace = rest.lastIndex { $0.data.isSpace }
             let oldMessages = Set(rest.indices.filter { rest[$0].data.isMessage }.dropLast(maxKeptMessages))
             let unseenWaits = Set(rest.compactMap(\.data.opensWait)).intersection(rest.compactMap(\.data.closesUnanswered))
             return [first] + rest.indices.filter { index in
                 let data = rest[index].data
                 if data.isStatus { return index == newestStatus }
+                if data.isSpace { return index == newestSpace }
                 if let wait = data.opensWait ?? data.closesUnanswered { return !unseenWaits.contains(wait) }
                 return !oldMessages.contains(index)
             }.map { rest[$0] }
@@ -158,6 +160,10 @@ extension NiruxCloud {
 private extension NiruxCloud.EntryData {
     var isStatus: Bool {
         if case .status = self { true } else { false }
+    }
+
+    var isSpace: Bool {
+        if case .space = self { true } else { false }
     }
 
     var isMessage: Bool {

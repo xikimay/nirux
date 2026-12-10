@@ -28,12 +28,38 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "its status on the server") { cloud.entries.contains { $0.type == "task.status" } }
             XCTAssertEqual(cloud.started.map(\.title), [task.title])
             XCTAssertEqual(cloud.started.map(\.owner), ["mac"])
+            XCTAssertEqual(cloud.started.first?.workspace, ["kind": "folder"], "no repository")
+            XCTAssertFalse(cloud.entries.contains { $0.type == "task.space" }, "protocol 2 takes no space")
             XCTAssertTrue(AgentHookCenter.shared.journalsFinalMessages)
 
             harness.shell.saveState()
             let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
             XCTAssertEqual(saved.server, Self.server)
             XCTAssertEqual(saved.line.taskID, cloud.started.first?.id, "a relaunch goes on with the same task")
+        }
+    }
+
+    func testATaskShowsItsRepositoryAndSpaceToAServerThatTakesThem() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            cloud.version = 3
+            for arguments in [
+                ["init", "-q", "-b", "invoices"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"],
+                ["remote", "add", "origin", "git@github.com:acme/books.git"],
+            ] { try UIFlowHarness.git(arguments, at: task.cwd) }
+            try show(task, true)
+            sync(harness, until: "its space on the server") { cloud.entries.contains { $0.type == "task.space" } }
+            XCTAssertEqual(cloud.started.first?.workspace, ["kind": "repository", "url": "https://github.com/acme/books.git", "branch": "invoices"])
+            let index = try XCTUnwrap(harness.shell.profiles.firstIndex { $0.id == task.profileID })
+            @MainActor func spaces() -> [NSDictionary] { cloud.entries.filter { $0.type == "task.space" }.compactMap { $0.fields["space"] as? NSDictionary } }
+            XCTAssertEqual(spaces(), [["id": task.profileID, "name": harness.shell.profiles[index].name, "order": index]])
+
+            XCTAssertTrue(harness.shell.workspaceStore.renameProfile(id: task.profileID, to: "Accounts"))
+            harness.shell.profiles.insert(WorkspaceProfile(id: "earlier", name: "Earlier", colorHex: "#9ECE6A"), at: index)
+            sync(harness, until: "the new name and place on the server") { spaces().count == 2 }
+            XCTAssertEqual(spaces().last, ["id": task.profileID, "name": "Accounts", "order": index + 1])
+            for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            sync(harness, until: "nothing left to write") { task.cloudJournal?.line.kept.isEmpty == true }
+            XCTAssertEqual(spaces().count, 2, "said once")
         }
     }
 
@@ -1393,7 +1419,7 @@ private final class JournalCloud {
     /// Each wait.closed write fails as a lost connection does.
     var losesWaitCloses = false
     private(set) var missed = 0
-    private(set) var started: [(id: String, title: String, owner: String)] = []
+    private(set) var started: [(id: String, title: String, owner: String, workspace: NSDictionary?)] = []
     private(set) var entries: [Entry] = []
     private(set) var requests: [String] = []
     private var keys: [String: Int] = [:]
@@ -1425,7 +1451,9 @@ private final class JournalCloud {
             return try reply(["version": version])
         case ("POST", ["tasks"]):
             let id = "task_1"
-            if started.isEmpty { started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "")) }
+            if started.isEmpty {
+                started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "", body?["workspace"] as? NSDictionary))
+            }
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):

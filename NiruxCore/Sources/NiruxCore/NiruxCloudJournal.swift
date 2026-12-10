@@ -22,6 +22,8 @@ extension NiruxCloud {
         case status(String)
         /// The Claude conversation the agent runs.
         case session(String)
+        /// The space the task is in, as its owner names it last.
+        case space(NiruxCloud.Space)
         /// `answers`: the wait a user's message answers, when it names one.
         case message(from: Author, text: String, answers: String?)
         /// Opens the wait `wait`: the agent asks to use `tool`.
@@ -83,6 +85,7 @@ extension NiruxCloud.EntryData: Codable {
         var allow: Bool?
         var wait: String?
         var by: Int?
+        var space: NiruxCloud.Space?
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,6 +101,8 @@ extension NiruxCloud.EntryData: Codable {
             return fields.status.map(Self.status)
         case "agent.session":
             return fields.id.map(Self.session)
+        case "task.space":
+            return fields.space.map(Self.space)
         case "message":
             guard let from = fields.from, let text = fields.text else { return nil }
             return .message(from: from, text: text, answers: fields.answers)
@@ -120,6 +125,7 @@ extension NiruxCloud.EntryData: Codable {
         switch self {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
+        case .space(let space): ("task.space", Fields(space: space))
         case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
         case .permissionRequested(let wait, let tool, let summary):
             ("permission.requested", Fields(requestId: wait, tool: tool, summary: summary))
