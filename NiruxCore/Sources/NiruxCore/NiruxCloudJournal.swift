@@ -67,19 +67,32 @@ extension NiruxCloud {
         }
     }
 
-    /// What the user hears of a task the server runs: a wait that the
-    /// entries one reading of its journal adds open and leave open.
+    /// What the user hears of a task the server runs: a wait its journal
+    /// opens and leaves open until the Mac reads it.
     public enum News: Equatable, Sendable {
         /// The agent asks to use a tool.
         case asksPermission
         /// The agent ended its turn on `message`: nil when it said nothing
-        /// in that turn, or before this reading.
+        /// in that turn.
         case turnEnded(message: String?)
+    }
 
-        /// The news of `entries`, oldest first.
-        public static func of(_ entries: [Entry]) -> [News] {
+    /// Where the Mac's reading of a task's journal stands: the last entry
+    /// read, and what the agent said since its last turn end.
+    public struct Reading: Equatable, Sendable {
+        public let seq: Int
+        public let said: String?
+
+        public init(seq: Int, said: String? = nil) {
+            self.seq = seq
+            self.said = said
+        }
+
+        /// The news of `entries`, the ones after this reading, oldest
+        /// first, and the reading they leave.
+        public func next(_ entries: [Entry]) -> (news: [News], reading: Reading) {
             let open = Set(openWaits(entries))
-            return entries.reduce(into: (said: String?.none, news: [News]())) { read, entry in
+            let read = entries.reduce(into: (said: said, news: [News]())) { read, entry in
                 switch entry.data {
                 case .message(.agent, let text, _):
                     read.said = text
@@ -91,7 +104,8 @@ extension NiruxCloud {
                 default:
                     break
                 }
-            }.news
+            }
+            return (read.news, Reading(seq: entries.last?.seq ?? seq, said: read.said))
         }
     }
 }

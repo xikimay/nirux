@@ -361,15 +361,15 @@ final class CloudHandoffFlowTests: XCTestCase {
     /// A task the server runs gives the banner a task here gives for each
     /// wait its journal opens and leaves open until Nirux reads it, naming
     /// the task and nothing its agent said. With "Alert only when Claude
-    /// asks something", a turn Sonnet reads as done stays quiet.
+    /// asks something", a turn Sonnet reads as done stays quiet. Once asked
+    /// back, it is no longer read.
     func testATaskOnlineAlertsWhenItsAgentNeedsYou() throws {
-        try withClaudeTask { harness, task, cloud, _, _ in
+        try withClaudeTask { harness, task, cloud, _, worker in
             let asks = { (wait: String) -> FakeCloud.Written in
                 ("permission.requested", ["requestId": wait, "tool": "Bash", "summary": "git push"])
             }
             let said = { (text: String) -> FakeCloud.Written in ("message", ["from": "agent", "text": text]) }
             let turnEnd = { (wait: String) -> FakeCloud.Written in ("wait.opened", ["wait": wait]) }
-            cloud.written = [asks("p0")]
             harness.shell.sendOnline(task)
             harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
             let id = try XCTUnwrap(task.cloudTask?.id)
@@ -387,7 +387,7 @@ final class CloudHandoffFlowTests: XCTestCase {
                 cloud.written += written
                 harness.waitUntil("the journal read to its end") {
                     harness.shell.refreshCloudStatuses()
-                    return harness.shell.cloudJournalRead[id] == 2 + cloud.written.count
+                    return harness.shell.cloudJournalRead[id]?.seq == 2 + cloud.written.count
                 }
             }
 
@@ -411,13 +411,31 @@ final class CloudHandoffFlowTests: XCTestCase {
             cloud.reachable = true
             read(said("Ship it?"), turnEnd("turn-6"))
             harness.waitUntil("the banner after a failed reading") { banners.count == 5 }
+
+            cloud.holdsOn = true
+            harness.restartedAgent = worker.command(named: "claude")
+            harness.shell.resumeHere(task)
+            harness.waitUntil("asked back") { task.cloudTask?.returning == true }
+            let reading = harness.shell.cloudJournalRead[id]
+            cloud.written.append(asks("p2"))
+            var refreshed = false
+            harness.waitUntil("a refresh once asked back") {
+                guard !harness.shell.cloudStatusesRefreshing else { return false }
+                if refreshed { return true }
+                harness.shell.refreshCloudStatuses()
+                refreshed = harness.shell.cloudStatusesRefreshing
+                return false
+            }
+            XCTAssertEqual(harness.shell.cloudJournalRead[id], reading, "not read once asked back")
             XCTAssertEqual(banners, [
                 "claude on nirux.example.com needs permission |  | Review invoices",
                 "claude on nirux.example.com finished its turn |  | Review invoices",
                 "claude on nirux.example.com finished its turn |  | Review invoices",
                 "claude on nirux.example.com asks you something |  | Review invoices",
                 "claude on nirux.example.com asks you something |  | Review invoices"
-            ], "none for the wait open before going online, the done turn, nor the one answered in time")
+            ], "none for the done turn nor the one answered in time")
+            cloud.holdsOn = false
+            harness.waitUntil("the task back", timeout: 15) { task.cloudTask == nil }
         }
     }
 

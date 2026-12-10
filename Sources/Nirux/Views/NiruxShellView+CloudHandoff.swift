@@ -308,6 +308,7 @@ extension NiruxShellView {
                     online.priorTaskIDs = nil
                     try record(online, for: task)
                     showToast("“\(title)” runs on Nirux Cloud now. Resume Here, on its row, brings it back.")
+                    followNews(of: online)
                     refreshCloudStatuses()
                 } catch {
                     let reason = NiruxCloud.diagnosis(of: error, server: client.server)
@@ -371,6 +372,7 @@ extension NiruxShellView {
                     online.phase = nil
                     online.priorTaskIDs = nil
                     try record(online, for: task)
+                    followNews(of: online)
                     refreshCloudStatuses()
                     return showToast("“\(task.title)” runs on Nirux Cloud: \(place) confirmed it took the task.")
                 }
@@ -443,10 +445,8 @@ extension NiruxShellView {
         guard !cloudStatusesRefreshing, !servers.isEmpty else { return }
         cloudStatusesRefreshing = true
         Task { [self] in
-            defer {
-                cloudStatusesRefreshing = false
-                updateSidebar()
-            }
+            defer { cloudStatusesRefreshing = false }
+            var running: [(id: String, server: URL, client: NiruxCloudClient)] = []
             for server in servers {
                 let held = workspaces.compactMap { $0.cloudTask?.server == server ? $0.cloudTask?.id : nil }
                 guard let client = try? cloudClient(for: server), let tasks = try? await client.handoffTasks() else {
@@ -456,32 +456,36 @@ extension NiruxShellView {
                 for id in held {
                     let summary = tasks.first { $0.id == id }
                     cloudStatuses[id] = summary
-                    if summary?.owner == .cloud, summary?.wanted == .cloud {
-                        await readNews(of: id, on: server, client: client)
-                    }
+                    if summary?.owner == .cloud, summary?.wanted == .cloud { running.append((id, server, client)) }
                 }
             }
+            updateSidebar()
+            for task in running { await readNews(of: task.id, on: task.server, client: task.client) }
         }
     }
 
-    /// Tells the waits a task online opened since the last reading of its
-    /// journal and still leaves open. The first reading after a launch only
-    /// finds where the journal ends: what came before is no news.
+    /// A task sent online now: every wait of its journal is news, from the first.
+    private func followNews(of online: CloudTask) {
+        if let id = online.id { cloudJournalRead[id] = NiruxCloud.Reading(seq: 0) }
+    }
+
+    /// Tells, in order, the waits a task online opened since the last
+    /// reading of its journal and still leaves open. A task found online at
+    /// launch is first read to its end: what came before is no news.
     private func readNews(of id: String, on server: URL, client: NiruxCloudClient) async {
         let last = cloudJournalRead[id]
-        let read: [NiruxCloud.Entry]? = if let last { try? await client.journal(id, after: last) } else { try? await client.wholeJournal(id) }
-        guard let read else { return }
-        cloudJournalRead[id] = read.last?.seq ?? last
-        guard last != nil else { return }
-        for news in NiruxCloud.News.of(read) {
-            Task { await tell(news, of: id, on: server) }
-        }
+        guard let read = try? await client.wholeJournal(id, after: last?.seq ?? 0) else { return }
+        let next = (last ?? NiruxCloud.Reading(seq: 0)).next(read)
+        cloudJournalRead[id] = next.reading
+        guard last != nil, !next.news.isEmpty else { return }
+        Task { for news in next.news { await tell(news, of: id, on: server) } }
     }
 
     /// The banner a task here gives, naming the task and nothing its agent
     /// said. With "Alert only when Claude asks something", Sonnet reads the
     /// turn's last message first, as for a task here.
     private func tell(_ news: NiruxCloud.News, of id: String, on server: URL) async {
+        guard !NSApp.isActive else { return }
         let reason: AgentAttentionReason? = switch news {
         case .asksPermission: .permission(tool: nil, summary: nil)
         case .turnEnded(let message): await turnEndReason(message)
