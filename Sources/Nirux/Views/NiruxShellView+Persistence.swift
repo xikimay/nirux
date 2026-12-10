@@ -82,10 +82,11 @@ extension NiruxShellView {
                 && spacesWithALead.insert(profileID).inserted
             let waits = persistedWS.mergeWaits ?? []
             let waiting = waits.contains { $0.pendingStart != nil }
+            let folder = Self.restoredTaskFolder(persistedWS, in: state)
             let workspace = WorkspaceState(
                 id: persistedWS.id ?? UUID().uuidString,
                 title: persistedWS.title,
-                cwd: persistedWS.cwd,
+                cwd: folder.cwd,
                 profileID: profileID,
                 missionID: persistedWS.missionID,
                 parentWorkspaceID: persistedWS.parentWorkspaceID ?? persistedWS.id.flatMap { missionChildParents[$0] ?? nil },
@@ -101,6 +102,7 @@ extension NiruxShellView {
                 firstColumn: waiting ? ColumnState(waitingTask: WaitingTaskView()) : nil,
                 createDefaultColumn: false
             )
+            workspace.mustVerifyMissionFolder = folder.unverified
             workspace.isResident = persistedWS.isResident && !isLead
             (workspace.wake, workspace.watch) = workspace.isResident ? (persistedWS.wake, persistedWS.watch) : (nil, nil)
             (workspace.message, workspace.asking) = workspace.isResident ? (persistedWS.message, persistedWS.asking) : (nil, nil)
@@ -300,7 +302,8 @@ extension NiruxShellView {
                 ))
             }
         case .terminal:
-            workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString)
+            workspace.addColumn(agentUUID: persistedColumn.agentUUID ?? UUID().uuidString,
+                                cwd: Self.existingDirectory(persistedColumn.cwd) ?? workspace.cwd)
         }
         // Clamp into the drag bounds: a hand-edited or corrupt widthPreset
         // must not restore an invisible sliver or an over-wide column.
@@ -502,6 +505,7 @@ extension NiruxShellView {
                     reportsToLead: workspace.reportsToLead,
                     reportsToTask: workspace.reportsToTask,
                     taskFolder: workspace.taskFolder,
+                    mustVerifyMissionFolder: workspace.mustVerifyMissionFolder,
                     mergeWaits: workspace.mergeWaits.isEmpty ? nil : workspace.mergeWaits,
                     usesChrome: workspace.usesChrome,
                     readOnly: workspace.readOnly,
@@ -516,6 +520,7 @@ extension NiruxShellView {
             activeWorkspaceID: activeWorkspace?.id,
             // Only when projects.json holds these spaces; see ProjectStore.
             projectsFileVersion: projectStore.isFileCurrent ? ProjectStore.schemaVersion : nil,
+            workspaceCwdsAreTaskFolders: true,
             pendingCloudCleanups: pendingCloudCleanups.isEmpty ? nil : pendingCloudCleanups,
             retiringCloudJournals: cloudJournalCenter.retiring.isEmpty ? nil : LossyArray(cloudJournalCenter.retiring)
         )
@@ -530,7 +535,7 @@ extension NiruxShellView {
         }
     }
 
-    private func persistedColumn(
+    func persistedColumn(
         _ col: ColumnState,
         in workspace: WorkspaceState,
         snapshot: ProcessSnapshot
@@ -655,7 +660,13 @@ extension NiruxShellView {
         return foreground.instance.pid == shellPID && foreground.hasFlag("-c")
     }
 
+    static func restoredTaskFolder(_ task: PersistedWorkspace, in state: PersistedState) -> (cwd: String, unverified: Bool) {
+        guard task.mustVerifyMissionFolder || state.workspaceCwdsAreTaskFolders != true else { return (task.cwd, false) }
+        if let folder = task.taskFolder { return (folder, false) }
+        return (task.cwd, task.mustVerifyMissionFolder || task.missionID != nil)
+    }
+
     static func persistedWorkspaceCwd(for workspace: WorkspaceState) -> String {
-        workspace.columns[safe: workspace.focusedIndex]?.pty?.childCwd ?? workspace.cwd
+        workspace.cwd
     }
 }

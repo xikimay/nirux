@@ -205,6 +205,12 @@ extension NiruxShellView {
                 self?.showCheckpoints(in: self?.activeWorkspace)
             },
             PaletteAction(
+                icon: .symbol("checklist"), title: Self.closeFinishedTasksTitle,
+                subtitle: "Choose which finished tasks to close in this space", shortcut: nil
+            ) { [weak self] in
+                self?.closeFinishedTasks()
+            },
+            PaletteAction(
                 icon: .symbol("trash"), title: "Clean Up Merged Worktrees…",
                 subtitle: "Delete worktrees and local branches whose pull request is merged",
                 shortcut: nil

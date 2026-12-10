@@ -46,14 +46,10 @@ extension NiruxShellView {
         guard let task = spaceTask(name, in: space) else { return answer(noSpaceTask(name, in: space), true) }
         let title = MissionPromptText.quoted(task.title)
         guard !task.isResident else { return answer(Self.residentCloseRefusal(title), true) }
-        // A task whose folder is gone only closes (see finishLeadClose).
-        guard task.isWaitingTask || Self.isTask(task) || !FileManager.default.fileExists(atPath: task.cwd) else {
-            return answer("“\(title)” isn't a task (a worktree of one of the space's repositories, or a task's folder): "
-                + "ask the user to close it.", true)
-        }
+        if let refusal = Self.taskTypeCloseRefusal(task) { return answer(refusal, true) }
         let snapshot = ProcessSnapshot()
         // Nirux didn't make an imported task's checkout: it only closes.
-        let path = task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
+        let path = task.mustVerifyMissionFolder || task.isWaitingTask || task.taskFolder != nil || task.isImported ? nil : Self.worktreeCleanupPath(forCwd: task.cwd)
         // A draft, or an open Mission its parent follows, lets it close once merged: GitHub says.
         let awaitsMerge = path != nil && (followWait(of: task)?.wait.endsWithMerge == true || task.openColumns.contains { column in
             guard let pty = column.pty, pty.agentHold == .draft else { return false }
@@ -87,10 +83,17 @@ extension NiruxShellView {
             return closeFolderTask(task, folder: folder, snapshot: snapshot, answer: closed)
         }
         closeLeadTask(task)
+        if task.mustVerifyMissionFolder { return closed("Closed “\(title)”. " + WorkspaceState.legacyMissionCloseNotice, false) }
         if !others.isEmpty { return closed(Self.closedKeeping(title, because: Self.openInIt(others)), false) }
         closed(task.isWaitingTask ? "Closed “\(title)”."
             : task.isImported ? "Closed “\(title)”. Nirux didn't make this worktree: ask the user whether to remove it."
             : "Closed “\(title)”. Nirux found no worktree of it to clean up.", false)
+    }
+
+    static func taskTypeCloseRefusal(_ task: WorkspaceState) -> String? {
+        guard !task.mustVerifyMissionFolder, !task.isWaitingTask, !Self.isTask(task), FileManager.default.fileExists(atPath: task.cwd) else { return nil }
+        return "“\(MissionPromptText.quoted(task.title))” isn't a task (a worktree of one of the space's repositories, or a task's folder): "
+            + "ask the user to close it."
     }
 
     /// GitHub and git answered: cleans up when every check passed, the
@@ -266,7 +269,7 @@ extension NiruxShellView {
     }
 
     /// What GitHub and git said of a task's branch, for what only its end lets close.
-    private enum BranchMerge {
+    enum BranchMerge {
         /// Nothing asked: no branch to check (a folder task, a waiting one,
         /// no worktree), or nothing held that a merge would let go.
         case unasked
@@ -294,7 +297,7 @@ extension NiruxShellView {
 
     /// Why the Lead may not close `task` now, nil when it may: closing
     /// would end work, or drop what the user hasn't settled.
-    private func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> String? {
+    func leadCloseRefusal(of task: WorkspaceState, snapshot: ProcessSnapshot, branch: BranchMerge) -> String? {
         let title = MissionPromptText.quoted(task.title)
         guard !task.isStarting else { return "The task is starting. Try again once it opens." }
         guard workspaceStore.remainingWorkspaceCount > 1 else { return "Nirux needs one open workspace." }
@@ -421,7 +424,7 @@ extension NiruxShellView {
     /// `task` closes with nothing left to come between it and the task
     /// whose agent follows it (`followWait`): their Mission ends, so that
     /// agent's `receive` stops waiting, and an active parent hears why.
-    private func endFollowedMissions(of task: WorkspaceState) -> Bool {
+    func endFollowedMissions(of task: WorkspaceState) -> Bool {
         let now = Date().timeIntervalSince1970
         let handoffs = Self.currentMissionHandoffsEnabled()
         let title = MissionPromptText.quoted(task.title)
@@ -435,7 +438,7 @@ extension NiruxShellView {
             }
             tellProposer(
                 NewTask.MissionParent(workspaceID: mission.parentWorkspaceID, agentUUID: mission.parentAgentUUID),
-                "The space's Lead closed your sub-task “\(title)”: nothing was on its way between you, and no result will come "
+                "Nirux closed your sub-task “\(title)”: nothing was on its way between you, and no result will come "
                     + "from it. Don't wait for one, nor tell it more."
             )
         }

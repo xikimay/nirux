@@ -142,23 +142,21 @@ extension NiruxShellView {
         toast.needsLayout = true
     }
 
-    /// Sets where it ends at once (alpha 1 or 0), then fades (and rises,
-    /// unless Reduce Motion is on) on its layer alone.
     private func animateToast(_ toast: ToastView, appearing: Bool) {
         toast.alphaValue = appearing ? 1 : 0
         guard let layer = toast.layer else { return }
+        guard animatesInterface, !sideEffects.reducesMotion() else {
+            layer.removeAnimation(forKey: "toast")
+            return
+        }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = appearing ? 0 : 1
         fade.toValue = appearing ? 1 : 0
-        var animations: [CAAnimation] = [fade]
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let rise = CABasicAnimation(keyPath: "transform.translation.y")
-            rise.fromValue = appearing ? -ToastView.rise : 0
-            rise.toValue = appearing ? 0 : ToastView.rise
-            animations.append(rise)
-        }
+        let rise = CABasicAnimation(keyPath: "transform.translation.y")
+        rise.fromValue = appearing ? -ToastView.rise : 0
+        rise.toValue = appearing ? 0 : ToastView.rise
         let group = CAAnimationGroup()
-        group.animations = animations
+        group.animations = [fade, rise]
         group.duration = ToastView.fadeDuration
         group.timingFunction = CAMediaTimingFunction(name: appearing ? .easeOut : .easeIn)
         layer.add(group, forKey: "toast")

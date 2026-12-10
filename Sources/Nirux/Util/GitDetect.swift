@@ -167,6 +167,42 @@ enum GitDetect {
         return (times.count, times.first)
     }
 
+    static func changedFilesAtHead(
+        in context: GitContext, startFolder: String,
+        readFiles: (GitContext, String) -> [WorktreeCleanup.StatusEntry]? = changedFiles(in:startFolder:)
+    ) -> [WorktreeCleanup.StatusEntry]? {
+        guard let files = readFiles(context, startFolder), head(at: startFolder) == context.identity.head else { return nil }
+        return files
+    }
+
+    static func changedFiles(in context: GitContext, startFolder: String) -> [WorktreeCleanup.StatusEntry]? {
+        let root = context.identity.resolvedRepositoryRoot
+        guard let status = BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+            arguments: ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+            currentDirectoryURL: URL(fileURLWithPath: root), environment: readOnlyEnvironment, timeout: 5
+        ), status.terminationStatus == 0 else { return nil }
+        let folders = Set([relativeStartFolder(startFolder, in: root)].compactMap { $0 })
+        var changes: [WorktreeCleanup.StatusEntry] = []
+        WorktreeCleanup.scanStatus(status.standardOutput) { entry in
+            if !WorktreeCleanup.isDisposable(entry, startFolders: folders) { changes.append(entry) }
+            return true
+        }
+        return changes
+    }
+
+    /// A closed or squash-merged PR's head was pushed even if its remote branch has been pruned.
+    static func localCommitCount(at path: String, head: String, pushedHead: String?) -> Int? {
+        var revisions = [head, "--not", "--remotes"]
+        if let pushedHead {
+            guard [40, 64].contains(pushedHead.count), pushedHead.allSatisfy(\.isHexDigit) else { return nil }
+            revisions.append(pushedHead)
+        }
+        guard let result = gitOutput(arguments: ["rev-list", "--count"] + revisions, at: path, gitPath: "/usr/bin/git", timeout: 5),
+              result.terminationStatus == 0 else { return nil }
+        return Int(result.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// The checkout's HEAD commit, lowercased, read now; nil when git can't
     /// say.
     static func head(at path: String, gitPath: String = "/usr/bin/git", timeout: TimeInterval = 30) -> String? {
