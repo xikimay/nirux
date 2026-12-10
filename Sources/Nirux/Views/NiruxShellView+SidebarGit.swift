@@ -676,7 +676,7 @@ extension NiruxShellView {
         missionWaits.checkedAt = nil
         let workspace = workspaces.first(where: { $0.id == mission.childWorkspaceID })
         switch event.kind {
-        case .acknowledged:
+        case .acknowledged, .didNotStart:
             return false
         case .response:
             // Answered: the question handed to the user is over.

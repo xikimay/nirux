@@ -1698,9 +1698,12 @@ struct AgentStatusMachine {
         }
     }
 
+    /// A process starts with the keys its terminal holds for it: those since
+    /// the last Enter before it began, which sent the line before them to the
+    /// shell or an earlier program. Keys typed while its shell loads wait for it.
     private mutating func notePromptProcess(_ process: ProcessInstance?) {
-        if let process, process.startedAt > (boxEmptiedAt ?? 0) {
-            boxEmptiedAt = process.startedAt
+        if let process, let enter = submitKeys.last(where: { $0 <= process.startedAt }), enter > (boxEmptiedAt ?? 0) {
+            boxEmptiedAt = enter
         }
     }
 

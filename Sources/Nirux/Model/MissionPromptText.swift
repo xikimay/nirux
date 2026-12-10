@@ -54,6 +54,8 @@ enum MissionPromptText {
         case .completed:
             return "\(prefix) \(child) completed: \(quoted(event.message))"
                 + neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+        case .didNotStart:
+            return "\(prefix) In \(child), \(quoted(event.message)). Its terminal says why; Start again is on its row."
         case .acknowledged:
             return nil
         }

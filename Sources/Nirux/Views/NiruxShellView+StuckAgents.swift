@@ -47,6 +47,14 @@ extension NiruxShellView {
             column.notifyAgentAttention(reason: reason)
         }
         if !onScreen, column.takeLaunchAlert() { column.notifyAgentAttention(reason: .didNotStart) }
+        // Its Lead hears it wherever the user looks, once per launch.
+        if let launch = column.shellLaunch, let notice = launch.notStartedNotice, let agentUUID = column.agentUUID,
+           let recorded = MissionStore.shared.noteDidNotStart(
+               launchID: launch.id, childWorkspaceID: workspace.id, childAgentUUID: agentUUID, message: notice, at: now
+           ) {
+            resumeRestingRecipient(of: recorded)
+            typeMissionMessagesSoon()
+        }
         let stuck = pty.agentStuckState(now: now, waitThreshold: stuckAgentWaitThreshold, foreground: foregroundProcess)
         if case .exitedMidTurn(let exit)? = stuck {
             column.showAgentExit(exit)

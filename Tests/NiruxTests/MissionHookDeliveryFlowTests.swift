@@ -144,6 +144,45 @@ final class MissionHookDeliveryFlowTests: XCTestCase {
         }
     }
 
+    /// That a task's agent didn't start goes to the Lead's waiter as a
+    /// task's message does: never typed, in its hands once read.
+    func testALaunchThatDidNotStartGoesToTheWaiter() throws {
+        try UIFlowHarness.run { harness in
+            let standIn = AgentStandIn()
+            defer { standIn.remove() }
+            let parent = try makeParent(harness, standIn: standIn)
+            let store = MissionStore.shared
+            let started = try XCTUnwrap(store.create(MissionCreationRequest(
+                id: UUID().uuidString, parentWorkspaceID: parent.mission.parentWorkspaceID, parentAgentUUID: parent.mission.parentAgentUUID,
+                childWorkspaceID: UUID().uuidString, childAgentUUID: UUID().uuidString, childAgentKind: "claude",
+                branch: "fix/parser", reportsToLead: true, startedByParent: true
+            ), enabled: true))
+            let notice = try XCTUnwrap(store.noteDidNotStart(
+                launchID: UUID(), childWorkspaceID: started.childWorkspaceID, childAgentUUID: started.childAgentUUID,
+                message: "claude didn't start: its terminal ended", at: Date().timeIntervalSince1970
+            )).event
+            @MainActor func typedAt() -> TimeInterval? {
+                store.missions.first { $0.id == started.id }?.notices?.first { $0.id == notice.id }?.parentTypedAt
+            }
+            let waiter = try parent.mailbox.arm(parent.session)
+            parent.shell.typeMissionMessages()
+            XCTAssertEqual(parent.mailbox.places()[notice.id], .waiting(conversation: parent.session))
+            try parent.mailbox.noteRunning(parent.session, in: try XCTUnwrap(parent.claude).instance.pid)
+            try parent.mailbox.noteTranscript(parent.transcript.path, of: parent.session)
+            let letter = try XCTUnwrap(parent.mailbox.claim(parent.session, at: Date().timeIntervalSince1970).first { $0.id == notice.id })
+            XCTAssertEqual(
+                letter.text,
+                "[Nirux Mission] In \"fix/parser\", claude didn't start: its terminal ended. Its terminal says why; Start again is on its row."
+            )
+            try parent.read(letter)
+            try parent.hook(.stop)
+            waitUntil("recorded") { typedAt() != nil }
+            parent.shell.typeMissionMessages()
+            XCTAssertFalse(standIn.input.contains("didn't start"), "never typed")
+            withExtendedLifetime(waiter) {}
+        }
+    }
+
     /// Posted while a waiter waits on the Lead's conversation, never typed;
     /// in its hands once a turn's end finds it read in the transcript.
     func testAQuestionTheWaiterTookCountsOnceTheModelReadIt() throws {

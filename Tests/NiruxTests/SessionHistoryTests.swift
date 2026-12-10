@@ -137,6 +137,29 @@ final class SessionHistoryTests: XCTestCase {
         state.noteLaunch(of: "s2", in: column, now: 110)
         XCTAssertEqual(state.launchedSession(in: column, now: 110), "s2")
     }
+
+    /// A launch its shell's startup holds (a passphrase) keeps its column's
+    /// session past the grace, through another Resume elsewhere; past its
+    /// startup, the agent's own arguments hold it.
+    @MainActor
+    func testALaunchWaitingOnItsShellsStartupHoldsItsColumnPastTheGrace() {
+        let state = SessionResumeState()
+        let column = ColumnState(url: "about:blank")
+        let other = ColumnState(url: "about:blank")
+        state.noteLaunch(of: "s1", in: column, now: 100)
+        column.shellLaunch = ShellLaunch(
+            command: "claude --resume s1", setup: nil, agent: .claude, shellGeneration: column.shellGeneration, startupDeadline: 0,
+            commandBegan: FileManager.default.temporaryDirectory.appendingPathComponent("nirux-launch-\(UUID().uuidString)")
+        )
+        XCTAssertEqual(column.shellLaunch?.waitsOnStartup, true)
+        let late = 100.5 + SessionResumeState.launchGrace
+        XCTAssertEqual(state.launchedSession(in: column, now: late), "s1")
+        state.noteLaunch(of: "s2", in: other, now: late)
+        XCTAssertEqual(state.launchedSession(in: column, now: late), "s1", "another Resume keeps it")
+        column.shellLaunch?.reachedCommand = true
+        XCTAssertNil(state.launchedSession(in: column, now: late))
+        XCTAssertEqual(state.launchedSession(in: other, now: late), "s2")
+    }
 }
 
 /// What the Session History panel lists and says it will do (see

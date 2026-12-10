@@ -392,6 +392,183 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertTrue(encoded.contains(#""questionKind":"approval""#), encoded)
     }
 
+    // MARK: - A launch that didn't start
+
+    private func createMission(
+        in store: MissionStore, id: String = UUID().uuidString, child: String = UUID().uuidString, agent: String = UUID().uuidString,
+        reportsToLead: Bool = false, reportsToTask: Bool = false, oneWay: Bool = false, startedByParent: Bool = false
+    ) throws -> Mission {
+        try XCTUnwrap(store.create(MissionCreationRequest(
+            id: id, parentWorkspaceID: parentWorkspaceID, parentAgentUUID: parentAgentUUID, childWorkspaceID: child,
+            childAgentUUID: agent, childAgentKind: "claude", branch: "fix/parser", reportsToLead: reportsToLead,
+            reportsToTask: reportsToTask, oneWay: oneWay, startedByParent: startedByParent
+        ), enabled: true, now: 10))
+    }
+
+    private func noteDidNotStart(
+        _ mission: Mission, in store: MissionStore, launch: UUID = UUID(), agent: String? = nil, at time: TimeInterval = 20
+    ) -> MissionStore.AcceptedEvent? {
+        store.noteDidNotStart(
+            launchID: launch, childWorkspaceID: mission.childWorkspaceID, childAgentUUID: agent ?? mission.childAgentUUID,
+            message: "claude didn't start: its terminal ended", at: time
+        )
+    }
+
+    /// Only the Lead that started the task hears that its agent didn't
+    /// start, once per launch, apart from the Mission's events; the Mission
+    /// stays as it was, active or completed.
+    func testALaunchThatDidNotStartTellsTheLeadThatStartedTheTaskOncePerLaunch() throws {
+        let store = MissionStore(persistsToDisk: false)
+        let byLead = try createMission(in: store, reportsToLead: true, startedByParent: true)
+        let byUser = try createMission(in: store, reportsToLead: true)
+        let byTask = try createMission(in: store, reportsToTask: true, startedByParent: true)
+        let toldByLead = try createMission(in: store, oneWay: true)
+        let launch = UUID()
+        XCTAssertNil(noteDidNotStart(byUser, in: store, launch: launch), "the user started it")
+        XCTAssertNil(noteDidNotStart(byTask, in: store, launch: launch), "a task's agent started it")
+        XCTAssertNil(noteDidNotStart(toldByLead, in: store, launch: launch), "the Lead only tells it")
+        XCTAssertNil(noteDidNotStart(byLead, in: store, launch: launch, agent: UUID().uuidString), "another agent of the task")
+        let notice = try XCTUnwrap(noteDidNotStart(byLead, in: store, launch: launch))
+        XCTAssertEqual(notice.mission.id, byLead.id)
+        XCTAssertEqual(notice.event.id, launch.uuidString)
+        XCTAssertEqual(notice.event.kind, .didNotStart)
+        XCTAssertNil(noteDidNotStart(byLead, in: store, launch: launch, at: 21), "once per launch")
+        let again = try XCTUnwrap(noteDidNotStart(byLead, in: store, at: 30), "Start again's launch")
+        let mission = try XCTUnwrap(store.missions.first { $0.id == byLead.id })
+        XCTAssertEqual(mission.notices?.map(\.id), [launch.uuidString, again.event.id])
+        XCTAssertEqual(store.missions.compactMap(\.notices).count, 1)
+        XCTAssertEqual(mission.events, [])
+        XCTAssertEqual(mission.status, .active)
+        XCTAssertEqual(mission.updatedAt, 10)
+        XCTAssertEqual(mission.activeSince, 10)
+        XCTAssertNil(store.waitingQuestion(childWorkspaceID: byLead.childWorkspaceID, childAgentUUID: byLead.childAgentUUID))
+
+        let completed = try createMission(in: store, id: missionID, child: childWorkspaceID, agent: childAgentUUID,
+                                          reportsToLead: true, startedByParent: true)
+        XCTAssertNotNil(store.accept(childEvent(.completed, "PR #42 open", at: 40), enabled: true))
+        XCTAssertNotNil(noteDidNotStart(completed, in: store, at: 50))
+        let ended = try XCTUnwrap(store.missions.first { $0.id == completed.id })
+        XCTAssertEqual(ended.status, .completed)
+        XCTAssertEqual(ended.events.map(\.kind), [.completed])
+        XCTAssertEqual(ended.updatedAt, 40)
+    }
+
+    /// The notice goes into the Lead's prompt once, saying which task, why,
+    /// and where Start again is; within the hour a question has. None comes
+    /// from the queue.
+    func testALaunchNoticeIsTypedIntoTheLeadsPromptOnce() throws {
+        let store = MissionStore(persistsToDisk: false)
+        let byLead = try createMission(in: store, id: missionID, child: childWorkspaceID, agent: childAgentUUID,
+                                       reportsToLead: true, startedByParent: true)
+        let notice = try XCTUnwrap(noteDidNotStart(byLead, in: store, at: 20))
+        XCTAssertTrue(NiruxShellView.goesToParent(notice.event))
+        let delivery = try XCTUnwrap(store.pendingPromptDeliveries(now: 21).first)
+        XCTAssertEqual(store.pendingPromptDeliveries(now: 21).map(\.event.id), [notice.event.id])
+        XCTAssertEqual(
+            MissionPromptText.text(for: delivery, childTitle: "Fix the parser", parentTitle: "Lead"),
+            "[Nirux Mission] In \"Fix the parser\" (branch fix/parser), claude didn't start: its terminal ended. "
+                + "Its terminal says why; Start again is on its row."
+        )
+        XCTAssertTrue(store.markTyped(delivery, at: 22))
+        XCTAssertEqual(store.missions[0].notices?.first?.parentTypedAt, 22)
+        XCTAssertTrue(store.pendingPromptDeliveries(now: 23).isEmpty, "once")
+        XCTAssertFalse(store.markTyped(delivery, at: 24))
+
+        let lifetime = MissionEventCLI.parentMessageLifetime
+        let late = try XCTUnwrap(noteDidNotStart(byLead, in: store, at: 100))
+        XCTAssertEqual(store.pendingPromptDeliveries(now: 100 + lifetime - 1).map(\.event.id), [late.event.id])
+        XCTAssertTrue(store.pendingPromptDeliveries(now: 100 + lifetime).isEmpty, "its row still says it")
+
+        let forged = MissionEvent(
+            id: UUID().uuidString, missionID: missionID, childWorkspaceID: childWorkspaceID, childAgentUUID: childAgentUUID,
+            kind: .didNotStart, message: "claude didn't start", timestamp: 30
+        )
+        guard case .rejected = store.process(forged, enabled: true) else { return XCTFail("a queued notice got in") }
+        XCTAssertEqual(store.missions[0].events, [])
+        XCTAssertEqual(store.missions[0].notices?.count, 2)
+    }
+
+    /// Unwritten, the notice isn't kept as if it were: the next pass
+    /// records it.
+    func testALaunchNoticeTheLedgerCouldNotTakeIsRecordedOnTheNextPass() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-notice-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledger = folder.appendingPathComponent("missions.json")
+        let store = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        let byLead = try createMission(in: store, reportsToLead: true, startedByParent: true)
+        let saved = try Data(contentsOf: ledger)
+        // A folder in its place: the ledger can't be written.
+        try FileManager.default.removeItem(at: ledger)
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: false)
+        let launch = UUID()
+        XCTAssertNil(noteDidNotStart(byLead, in: store, launch: launch))
+        XCTAssertNil(store.missions[0].notices)
+        XCTAssertEqual(rmdir(ledger.path), 0)
+        try saved.write(to: ledger)
+        XCTAssertNotNil(noteDidNotStart(byLead, in: store, launch: launch))
+        let reread = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        XCTAssertTrue(reread.load())
+        XCTAssertEqual(reread.missions.first?.notices?.map(\.id), [launch.uuidString])
+    }
+
+    /// Mission and MissionEvent as builds before notices decode them: the
+    /// fields they require, `Status` and `Kind` closed.
+    private struct OlderMission: Decodable {
+        enum Status: String, Decodable { case active, completed }
+        struct Event: Decodable {
+            enum Kind: String, Decodable { case question, completed, response, instruction, acknowledged }
+            let id: String
+            let missionID: String
+            let childWorkspaceID: String
+            let childAgentUUID: String
+            let kind: Kind
+            let message: String
+            let timestamp: TimeInterval
+        }
+        let id: String
+        let parentWorkspaceID: String
+        let parentAgentUUID: String
+        let childWorkspaceID: String
+        let childAgentUUID: String
+        let childAgentKind: String
+        let branch: String
+        let status: Status
+        let createdAt: TimeInterval
+        let updatedAt: TimeInterval
+        let events: [Event]
+    }
+
+    /// An older build reads a ledger with notices, which a notice among its
+    /// events would make unreadable whole; this build reads the ledger an
+    /// older one wrote back without them.
+    func testAnOlderBuildReadsALedgerWithNotices() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-notice-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledger = folder.appendingPathComponent("missions.json")
+        let store = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        let byLead = try createMission(in: store, id: missionID, child: childWorkspaceID, agent: childAgentUUID,
+                                       reportsToLead: true, startedByParent: true)
+        XCTAssertNotNil(store.accept(childEvent(.question, "Keep date=?", at: 20), enabled: true))
+        XCTAssertNotNil(noteDidNotStart(byLead, in: store, at: 30))
+        let written = try Data(contentsOf: ledger)
+        let older = try JSONDecoder().decode([OlderMission].self, from: written)
+        XCTAssertEqual(older.first?.events.map(\.kind), [.question])
+
+        var missions = try XCTUnwrap(JSONSerialization.jsonObject(with: written) as? [[String: Any]])
+        let notices = try XCTUnwrap(missions[0].removeValue(forKey: "notices") as? [Any])
+        var mixed = missions
+        mixed[0]["events"] = (missions[0]["events"] as? [Any] ?? []) + notices
+        XCTAssertThrowsError(
+            try JSONDecoder().decode([OlderMission].self, from: JSONSerialization.data(withJSONObject: mixed)),
+            "among the events, the notice makes the whole ledger unreadable"
+        )
+        try JSONSerialization.data(withJSONObject: missions).write(to: ledger)
+        let reread = MissionStore(fileURL: ledger, claimedLetters: { [] })
+        XCTAssertTrue(reread.load())
+        XCTAssertNil(reread.missions.first?.notices)
+        XCTAssertEqual(reread.missions.first?.events.map(\.kind), [.question])
+    }
+
     // MARK: - Typed text
 
     func testTypedMessagesSayWhoSpeaksAndHowToAnswer() throws {

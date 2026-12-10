@@ -40,7 +40,7 @@ final class SessionResumeState {
     static let launchGrace: TimeInterval = 30
 
     func noteLaunch(of sessionID: String, in column: ColumnState, now: TimeInterval) {
-        launches.removeAll { $0.column == nil || $0.column === column || now - $0.at > Self.launchGrace }
+        launches.removeAll { $0.column === column || !holds($0, now: now) }
         launches.append(Launch(column: column, sessionID: sessionID, at: now))
     }
 
@@ -50,7 +50,14 @@ final class SessionResumeState {
     }
 
     func launchedSession(in column: ColumnState, now: TimeInterval) -> String? {
-        launches.last { $0.column === column && now - $0.at <= Self.launchGrace }?.sessionID
+        launches.last { $0.column === column && holds($0, now: now) }?.sessionID
+    }
+
+    /// Its column holds the session for `launchGrace`, and on while its
+    /// launch waits on the shell's startup (a passphrase, a question).
+    private func holds(_ launch: Launch, now: TimeInterval) -> Bool {
+        guard let column = launch.column else { return false }
+        return now - launch.at <= Self.launchGrace || column.shellLaunch?.waitsOnStartup == true
     }
 }
 

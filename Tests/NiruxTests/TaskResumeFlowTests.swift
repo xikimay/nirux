@@ -186,6 +186,41 @@ final class TaskResumeFlowTests: XCTestCase {
         }
     }
 
+    /// Keys typed while Antigravity's shell still loads wait for it in its
+    /// prompt: once it reports its first idle prompt, a switch to another
+    /// agent still holds for that draft.
+    func testAnAntigravityDraftTypedWhileItsShellLoadsHoldsTheSwitch() throws {
+        try UIFlowHarness.run { harness in
+            let lead = try harness.makeLead()
+            let agy = AgentStandIn()
+            defer { agy.remove() }
+            try "sleep 2\n".write(toFile: harness.home + "/.zshrc", atomically: true, encoding: .utf8)
+            let launch = ShellSideEffects().runAgentLaunch
+            harness.shell.sideEffects.runAgentLaunch = { column, _, _, setup, jobs in
+                launch(column, "(\(agy.command(named: "agy")))", .agy, setup, jobs)
+            }
+            let title = "Review invoices"
+            let started = try harness.callLeadTool(LeadTools.startTask, ["description": title, "repo": LeadTools.noRepository], lead: lead)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == title })
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            harness.waitUntil("its shell loads") { pty.shellPID != nil }
+            XCTAssertEqual(column.shellLaunch?.reachedCommand, false, "still in its startup files")
+            let draft = "Keep the original invoice dates."
+            pty.sendRaw(draft)
+            harness.waitUntil("Antigravity took the keys its shell left") { agy.input == draft }
+            let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            XCTAssertEqual(process.name, "agy")
+            pty.onProgramStatus?(AgentProgramStatus(state: .idle, kind: nil, message: nil, agent: .agy))
+            XCTAssertNotNil(pty.programStatus(of: process), "its first status")
+            let refused = try harness.callLeadTool(LeadTools.resumeTask, ["task": title, "agent": "codex"], lead: lead)
+            XCTAssertTrue(refused.isError, refused.text)
+            XCTAssertTrue(refused.text.contains("unsent draft"), refused.text)
+            XCTAssertTrue(harness.terminalRestarts.isEmpty)
+        }
+    }
+
     func testCodexDraftDiscardOnlyAppliesToTheConfirmedDraft() throws {
         try UIFlowHarness.run { harness in
             let lead = try harness.makeLead()

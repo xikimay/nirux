@@ -24,10 +24,22 @@ struct ShellLaunch {
     var reachedCommand = false
     /// Since when (system uptime) an agent runs there, without a break.
     var agentSince: TimeInterval?
-    /// The shell went on to its own prompt, or its terminal ended, without
-    /// the agent. The row says so, with Start again, until an agent runs there.
-    var didNotStart = false
+    /// Why the shell went on without the agent. The row says so, with Start
+    /// again, until an agent runs there.
+    var notStarted: NotStarted?
+    var didNotStart: Bool { notStarted != nil }
     var alerted = false
+
+    enum NotStarted: String {
+        case terminalEnded = "its terminal ended"
+        case shellEnded = "its shell ended"
+        case backAtPrompt = "its shell went back to its own prompt"
+    }
+
+    /// What the Lead that started its task hears (`MissionEvent.Kind.didNotStart`).
+    var notStartedNotice: String? {
+        notStarted.map { "\(agent.rawValue) didn't start: \($0.rawValue)" }
+    }
 
     /// Still in the shell's startup files past the deadline: a question
     /// there, a passphrase, `tmux attach`.
@@ -94,7 +106,7 @@ extension ColumnState {
             shellLaunch?.reachedCommand = true
         }
         if pty.hasExited {
-            markDidNotStart("its terminal ended")
+            markDidNotStart(.terminalEnded)
             return followShellLaunch(launch)
         }
         guard let shellPID = pty.shellPID else { return followShellLaunch(launch) }
@@ -109,15 +121,15 @@ extension ColumnState {
             shellLaunch?.agentSince = nil
             // `<command>; exec $SHELL -i -l`: past the command, the shell runs without -c.
             let arguments = snapshot.resolvedArguments(of: shellPID, maxArgs: 8)
-            if !arguments.isEmpty, !arguments.contains("-c") { markDidNotStart("its shell is at its own prompt") }
+            if !arguments.isEmpty, !arguments.contains("-c") { markDidNotStart(.backAtPrompt) }
         }
         followShellLaunch(launch)
     }
 
-    func markDidNotStart(_ why: String) {
+    func markDidNotStart(_ why: ShellLaunch.NotStarted) {
         guard shellLaunch?.didNotStart == false else { return }
-        shellLaunch?.didNotStart = true
-        Self.launchLog.notice("launch didn't start: \(why, privacy: .public)")
+        shellLaunch?.notStarted = why
+        Self.launchLog.notice("launch didn't start: \(why.rawValue, privacy: .public)")
     }
 
     private func endShellLaunch(_ outcome: String?) {

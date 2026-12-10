@@ -93,6 +93,7 @@ final class ShellLaunchTests: XCTestCase {
         let column = try column()
         column.launch("false && { \(agent); }", agent: .claude)
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(column.shellLaunch?.notStarted, .backAtPrompt)
         column.pty?.sendRaw("\(agent)\n")
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
         XCTAssertEqual(column.shellGeneration, 0)

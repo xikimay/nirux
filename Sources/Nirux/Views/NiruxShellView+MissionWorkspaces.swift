@@ -443,7 +443,7 @@ extension NiruxShellView {
         }
     }
 
-    private func typeMissionMessagesSoon() {
+    func typeMissionMessagesSoon() {
         guard !missionWaits.typingPassSoon else { return }
         missionWaits.typingPassSoon = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
@@ -675,13 +675,13 @@ extension NiruxShellView {
     }
 
     /// The column a Mission message is typed into: the parent's for a
-    /// question or a completion, the child's for the rest.
+    /// question, a completion or a notice, the child's for the rest.
     func missionRecipient(of delivery: MissionStore.AcceptedEvent) -> ColumnState? {
         missionEnd(delivery.mission, parent: Self.goesToParent(delivery.event))?.column
     }
 
     nonisolated static func goesToParent(_ event: MissionEvent) -> Bool {
-        event.kind == .question || event.kind == .completed
+        [.question, .completed, .didNotStart].contains(event.kind)
     }
 
     /// A Mission's parent or child: its workspace, and the column its agent

@@ -1012,7 +1012,7 @@ final class ColumnState {
         guard let launch = shellLaunch, !launch.didNotStart, launch.shellGeneration == shellGeneration,
               !isRestartingShell, !isClosing, let spec = terminalSpec
         else { return showShellExitedOverlay() }
-        markDidNotStart("its shell ended")
+        markDidNotStart(.shellEnded)
         terminalSpec = (spec.cwd, Self.plainShell, spec.environment)
         restartShell()
     }

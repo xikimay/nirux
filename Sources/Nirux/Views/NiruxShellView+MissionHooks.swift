@@ -210,8 +210,8 @@ extension NiruxShellView {
     /// the ledger can't be read or written.
     private func recordHookDelivery(of claim: MissionMailbox.Claim, readAt: TimeInterval) -> Bool {
         guard MissionStore.shared.ensureLoaded() else { return false }
-        guard let mission = MissionStore.shared.missions.first(where: { $0.events.contains { $0.id == claim.letter.id } }),
-              let event = mission.events.first(where: { $0.id == claim.letter.id }),
+        guard let mission = MissionStore.shared.missions.first(where: { $0.allEvents.contains { $0.id == claim.letter.id } }),
+              let event = mission.allEvents.first(where: { $0.id == claim.letter.id }),
               MissionStore.isPendingDelivery(event, in: mission, now: claim.claimedAt)
         else { return true }
         guard finishTyping(.init(mission: mission, event: event), .sent, at: claim.claimedAt, takenAt: readAt) else { return false }
