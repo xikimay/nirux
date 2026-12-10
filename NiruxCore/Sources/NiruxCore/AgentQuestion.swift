@@ -41,6 +41,8 @@ public struct AgentQuestion: Codable, Hashable, Sendable {
     /// The column that asked, by its agent's UUID: the answer goes there.
     public var agentUUID: String?
     public var askingCLI: AgentWake.CLI?
+    public var recipientCLI: AgentWake.CLI?
+    public var recipientUUID: String?
     public var subject: String
     public var fields: [Field]
     public var askedAt: TimeInterval

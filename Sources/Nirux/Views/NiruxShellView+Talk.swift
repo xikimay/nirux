@@ -68,9 +68,10 @@ extension NiruxShellView {
             id: UUID().uuidString, to: answerer.id, toName: name, agentUUID: agentUUID, subject: subject, fields: fields, askedAt: now,
             waitsForUser: !allowed
         )
+        recordRecipient(of: &question, in: answerer, snapshot: snapshot)
         question.askingCLI = askingCLI
         caller.asking = question
-        if allowed { give(question, from: caller, to: answerer, at: now, snapshot: snapshot) }
+        if allowed { give(question, from: caller, to: answerer, at: now) }
         saveState()
         updateSidebar()
         let hours = Int(AgentQuestion.deadline / 3_600)
@@ -254,12 +255,10 @@ extension NiruxShellView {
                 updateSidebar()
             }
         }
-        var snapshot: ProcessSnapshot?
         for asker in workspaces where !asker.isClosing {
             guard let question = asker.asking, !question.waitsForUser, question.wentAt == nil,
                   let answerer = workspaces.first(where: { $0.id == question.to }), isFree(answerer, for: question) else { continue }
-            if snapshot == nil { snapshot = ProcessSnapshot() }
-            give(question, from: asker, to: answerer, at: now, snapshot: snapshot!)
+            give(question, from: asker, to: answerer, at: now)
             updateSidebar()
         }
         for asker in workspaces where !asker.mayAsk.isEmpty {
@@ -303,20 +302,27 @@ extension NiruxShellView {
         (question.waitsForUser, question.allowedAt) = (false, now)
         asker.asking = question
         // Busy, it goes once free (`settleTalks`).
-        if isFree(answerer, for: question) { give(question, from: asker, to: answerer, at: now, snapshot: ProcessSnapshot()) }
+        if isFree(answerer, for: question) { give(question, from: asker, to: answerer, at: now) }
         saveState()
         updateSidebar()
     }
 
-    /// `question` on its way to `answerer`: to its first Claude, as a wake
-    /// goes to the Claude that noted it, else to its worker.
+    private func recordRecipient(of question: inout AgentQuestion, in task: WorkspaceState, snapshot: ProcessSnapshot) {
+        let column = wakeTerminals(of: task, snapshot: snapshot).first ?? taskWorker(task, snapshot: snapshot)
+        question.recipientUUID = column?.agentUUID
+        question.recipientCLI = column?.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI
+            ?? column?.agentUUID.flatMap { previousSession(of: task, agentUUID: $0)?.agent.wakeCLI } ?? .claude
+    }
+
+    /// Consent can arrive after the recipient exits or changes CLI.
     private func give(
-        _ question: AgentQuestion, from asker: WorkspaceState, to answerer: WorkspaceState, at now: TimeInterval, snapshot: ProcessSnapshot
+        _ question: AgentQuestion, from asker: WorkspaceState, to answerer: WorkspaceState, at now: TimeInterval
     ) {
-        let column = wakeTerminals(of: answerer, snapshot: snapshot).first
+        var question = question
+        if question.recipientCLI == nil { recordRecipient(of: &question, in: answerer, snapshot: ProcessSnapshot()) }
         answerer.message = .talk(
             .question(question, from: asker.id), at: now + Self.listingLead,
-            agentUUID: column?.agentUUID, cli: column?.runningOrDeferredAgent(snapshot: snapshot)?.wakeCLI ?? .claude
+            agentUUID: question.recipientUUID, cli: question.recipientCLI ?? .claude
         )
         // The minute's check may be far off.
         guard dailyPassTimer != nil else { return }

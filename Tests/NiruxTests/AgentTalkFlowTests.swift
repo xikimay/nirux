@@ -407,6 +407,24 @@ final class AgentTalkFlowTests: XCTestCase {
         }
     }
 
+    func testAQuestionKeepsItsRecipientWhenCodexExitsBeforeAllow() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let pine = try kept("Pine", harness)
+            let elm = try kept("Elm", harness, agent: "codex")
+            XCTAssertFalse(try ask("Elm", "Opening hours", from: pine, harness).isError)
+            let pty = try XCTUnwrap(elm.column?.pty)
+            let codex = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot()))
+            XCTAssertEqual(codex.interactiveAgent, .codex)
+            XCTAssertEqual(kill(codex.instance.pid, SIGTERM), 0)
+            harness.waitUntil("the recipient Codex exited") { pty.runningAgent(snapshot: harness.shownReading()) == nil }
+            shell.allowQuestion(of: pine.task)
+            let message = try XCTUnwrap(elm.task.message)
+            XCTAssertEqual(message.cli, .codex)
+            XCTAssertEqual(message.agentUUID, elm.agentUUID)
+        }
+    }
+
     func testCodexCanAnswerBeforeTheQueueCommandReturns() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -419,6 +437,7 @@ final class AgentTalkFlowTests: XCTestCase {
             var finish: (@MainActor @Sendable (CodexQueue.Outcome) -> Void)?
             shell.sideEffects.queueCodexMessage = { request, done in requests.append(request); finish = done }
             XCTAssertFalse(try ask("Elm", "Opening hours", from: pine, harness).isError)
+            shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead + 1)
             XCTAssertTrue(requests.isEmpty)
             shell.allowQuestion(of: pine.task)
             shell.checkAgentWakes(now: Date().timeIntervalSince1970 + NiruxShellView.listingLead)
