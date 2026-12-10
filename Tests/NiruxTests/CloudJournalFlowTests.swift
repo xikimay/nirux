@@ -901,6 +901,10 @@ final class CloudJournalFlowTests: XCTestCase {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == seq }
             }
             harness.waitUntil("the worker reads its retry") { worker.input.contains("After relaunch") }
+            harness.waitUntil("the server accepted the close") { shell.cloudJournalCenter.performing.isEmpty }
+            task.cloudJournal = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal).relaunched
+            sync(harness, until: "the completed paste is read back at the same prompt") { task.cloudJournal?.line.runner != nil }
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive, [], "a completed paste stays given even before the user presses Enter")
         }
     }
 

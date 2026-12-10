@@ -561,7 +561,10 @@ extension NiruxShellView {
                 case .stopped: break
                 }
             }
-            return .resumed(try await client.wholeJournal(taskID), at: stops)
+            let entries = try await client.wholeJournal(taskID)
+            // Closed waits already received their paste, even if the user hasn't submitted it.
+            let open = NiruxCloud.openWaits(entries)
+            return .resumed(entries, at: stops.filter { open.contains($0.name) })
         }
     }
 }
