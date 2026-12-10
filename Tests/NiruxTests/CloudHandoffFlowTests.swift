@@ -383,9 +383,9 @@ final class CloudHandoffFlowTests: XCTestCase {
             XCTAssertFalse(started.isError, started.text)
             let task = try XCTUnwrap(harness.shell.workspaces.first { $0.title == "Review invoices" })
             try Data("draft\n".utf8).write(to: URL(fileURLWithPath: task.cwd + "/notes.md"))
-            let pty = try XCTUnwrap(task.columns.first?.pty)
-            harness.waitUntil("task shell") { pty.shellPID != nil }
-            pty.sendShellLaunchCommand("(\(worker.command(named: "claude")))")
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            worker.launch(in: column)
             harness.waitUntil("Claude") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
             let process = try XCTUnwrap(pty.foregroundProcess(snapshot: ProcessSnapshot())).instance
 

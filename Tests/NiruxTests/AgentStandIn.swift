@@ -31,6 +31,11 @@ struct AgentStandIn {
         return Self.lineModeOff + "exec -a \(name) /usr/bin/perl -e '\(reader)' '\(received.path)'\(prompt)"
     }
 
+    @MainActor
+    func launch(in column: ColumnState, as agent: CodingAgent = .claude, arguments: [String] = []) {
+        column.launch("(\(command(named: agent.rawValue, arguments: arguments)))", agent: agent)
+    }
+
     private static let lineModeOff = "set +m; stty -icanon min 1 time 0; "
 
     /// What it was sent so far.

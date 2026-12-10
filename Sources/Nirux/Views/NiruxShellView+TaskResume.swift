@@ -95,7 +95,7 @@ extension NiruxShellView {
         }
         let draftRefusal = "“\(task.title)” has an unsent draft. The user can send it from the terminal before you retry, "
             + "or choose Resume with… on the task to discard it explicitly."
-        let approvedDraft = pty.taskResumeDraft(foreground: foreground?.instance)
+        let approvedDraft = pty.taskResumeDraft
         if approvedDraft != nil {
             guard interactive else { return finish(draftRefusal, true) }
             guard confirmDestructiveClose(message: "Discard the draft in “\(task.title)”?",
@@ -127,7 +127,7 @@ extension NiruxShellView {
                     finish(missingCLI, true)
                     return false
                 }
-                if let draft = pty.taskResumeDraft(foreground: foreground?.instance), draft != approvedDraft {
+                if let draft = pty.taskResumeDraft, draft != approvedDraft {
                     finish(draftRefusal, true)
                     return false
                 }
