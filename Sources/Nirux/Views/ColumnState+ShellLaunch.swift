@@ -129,6 +129,7 @@ extension ColumnState {
     func markDidNotStart(_ why: ShellLaunch.NotStarted) {
         guard shellLaunch?.didNotStart == false else { return }
         shellLaunch?.notStarted = why
+        onLaunchFailure?(self)
         Self.launchLog.notice("launch didn't start: \(why.rawValue, privacy: .public)")
     }
 

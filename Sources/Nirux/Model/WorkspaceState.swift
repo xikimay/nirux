@@ -360,6 +360,7 @@ final class WorkspaceState {
     var onThreadEvent: ((TaskThread.Event) -> Void)?
     /// A column's agent reported its turn over (`ColumnState.onProgramTurnOver`).
     var onProgramTurnOver: (() -> Void)?
+    var onLaunchFailure: ((ColumnState) -> Void)?
     /// The user typed a prompt to a column's agent (`ColumnState.onUserPrompt`).
     var onUserPrompt: ((ColumnState, TimeInterval) -> Void)?
     /// A column's terminal title changed (fires before onMetadataChanged).
@@ -932,6 +933,7 @@ extension WorkspaceState {
     }
 
     private func setupAgentAttentionTracking(for col: ColumnState) {
+        col.onLaunchFailure = { [weak self] column in self?.onLaunchFailure?(column) }
         col.onProgramTurnOver = { [weak self] in self?.onProgramTurnOver?() }
         col.onUserPrompt = { [weak self, weak col] typedAt in
             guard let self, let col else { return }

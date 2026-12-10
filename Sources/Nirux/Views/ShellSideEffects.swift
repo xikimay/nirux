@@ -86,8 +86,8 @@ struct ShellSideEffects {
 
     /// Starts a restored agent column's shell with the agent's launch
     /// command (see `DeferredAgentLaunch`).
-    var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String) -> Void = { column, command in
-        column.startShell(command: command)
+    var startRestoredAgent: @MainActor (_ column: ColumnState, _ command: String, _ agent: CodingAgent) -> Void = { column, command, agent in
+        column.launch(command, agent: agent)
     }
 
     /// Tells a terminal the display it is on (see `TerminalDisplayID`).

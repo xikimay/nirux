@@ -41,6 +41,9 @@ final class GrokCLITests: XCTestCase {
             let shell = harness.shell
             let grok = GrokStandIn(in: harness.root)
             try grok.install()
+            for file in [".zshrc", ".bash_profile"] {
+                try "read -r passphrase".write(to: grok.home.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            }
             let space = try NewTaskFlowTests.anchoredSpace(harness)
             shell.changeSpaceDefaults(spaceID: space.id) { $0.environment = grok.environment }
             shell.sideEffects.taskExecutable = ShellSideEffects().taskExecutable
@@ -54,6 +57,11 @@ final class GrokCLITests: XCTestCase {
             XCTAssertTrue(Persistence.save(state))
             shell.restoreState()
             _ = shell.resumeAllDeferredAgents()
+            let restored = try XCTUnwrap(shell.workspaces.first { $0.profileID == space.id }?.columns.first)
+            harness.waitUntil("the restored Grok waits on shell startup") { restored.shellLaunch?.waitsOnStartup == true }
+            let pastGrace = ProcessInfo.processInfo.systemUptime + SessionResumeState.launchGrace + 1
+            XCTAssertEqual(shell.sessionResume.launchedSession(in: restored, now: pastGrace), session)
+            try XCTUnwrap(restored.pty).sendRaw("open\r")
             harness.waitUntil("the installed Grok received the saved UUID and model") {
                 (try? grok.arguments()) == ["--resume", session, "--model", "test-model"]
             }
