@@ -41,22 +41,25 @@ final class CloudJournalFlowTests: XCTestCase {
 
     func testATaskShowsItsRepositoryAndSpaceToAServerThatTakesThem() throws {
         try withClaudeTask { harness, task, cloud, _ in
-            cloud.version = 3
             for arguments in [
                 ["init", "-q", "-b", "invoices"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"],
                 ["remote", "add", "origin", "git@github.com:acme/books.git"],
             ] { try UIFlowHarness.git(arguments, at: task.cwd) }
             try show(task, true)
-            sync(harness, until: "its space on the server") { cloud.entries.contains { $0.type == "task.space" } }
+            sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
+            cloud.version = 3
+            harness.shell.cloudJournalCenter.retryAt[Self.server.absoluteString] = Date()
+            sync(harness, until: "its space once the server takes spaces") { cloud.entries.contains { $0.type == "task.space" } }
             XCTAssertEqual(cloud.started.first?.workspace, ["kind": "repository", "url": "https://github.com/acme/books.git", "branch": "invoices"])
             let index = try XCTUnwrap(harness.shell.profiles.firstIndex { $0.id == task.profileID })
             @MainActor func spaces() -> [NSDictionary] { cloud.entries.filter { $0.type == "task.space" }.compactMap { $0.fields["space"] as? NSDictionary } }
             XCTAssertEqual(spaces(), [["id": task.profileID, "name": harness.shell.profiles[index].name, "order": index]])
 
-            XCTAssertTrue(harness.shell.workspaceStore.renameProfile(id: task.profileID, to: "Accounts"))
+            let long = "Accounts " + String(repeating: "x", count: 250)
+            XCTAssertTrue(harness.shell.workspaceStore.renameProfile(id: task.profileID, to: long))
             harness.shell.profiles.insert(WorkspaceProfile(id: "earlier", name: "Earlier", colorHex: "#9ECE6A"), at: index)
             sync(harness, until: "the new name and place on the server") { spaces().count == 2 }
-            XCTAssertEqual(spaces().last, ["id": task.profileID, "name": "Accounts", "order": index + 1])
+            XCTAssertEqual(spaces().last, ["id": task.profileID, "name": String(long.prefix(200)), "order": index + 1], "as long as the server takes")
             for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
             sync(harness, until: "nothing left to write") { task.cloudJournal?.line.kept.isEmpty == true }
             XCTAssertEqual(spaces().count, 2, "said once")
@@ -99,7 +102,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 try await MainActor.run {
                     let reply = try cloud.answer(request)
                     if request.url?.path == "/protocol", cloud.version == 1 {
-                        cloud.version = 2
+                        cloud.version = NiruxShellView.cloudProtocol
                         app.noteCloudCheck(CloudCheck(server: server, outcome: "Connected"))
                     }
                     return reply
@@ -108,7 +111,7 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.version = 1
             try show(task, true)
             sync(harness, until: "the task shown after the stale reply") { cloud.entries.contains { $0.type == "task.status" } }
-            XCTAssertEqual(center.protocols[server], 2)
+            XCTAssertEqual(center.protocols[server], NiruxShellView.cloudProtocol)
             XCTAssertNil(center.retryAt[server.absoluteString])
         }
     }

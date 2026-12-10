@@ -7,8 +7,8 @@ extension NiruxCloud {
     /// them. The caller keeps the line with its workspace, performs `step`
     /// and tells the line what came of it; a step that fails is performed
     /// again unless `Event(failing:with:)` says otherwise. While it can't
-    /// write, it keeps its newest status and messages and the waits still
-    /// open.
+    /// write, it keeps its newest status and space, its messages and the
+    /// waits still open.
     public struct Line: Equatable, Sendable {
         /// An entry kept to write, under the key that writes it once.
         public struct Kept: Codable, Equatable, Sendable {
@@ -49,7 +49,7 @@ extension NiruxCloud {
             case read([Entry])
             /// What the agent did. From a launch until the journal is read,
             /// only what it says is kept: the caller says the stops, the
-            /// status and the session again, and gives nothing, as no
+            /// status, the session and the space again, and gives nothing, as no
             /// `toGive` offers it.
             case agent(Runner.Event)
 

@@ -76,9 +76,10 @@ enum CloudSnapshot {
     }
 
     /// Where the server's page says the code of the task in `cwd` is:
-    /// origin (`originURL`) on the branch checked out, or a folder.
+    /// origin (`originURL`) on the branch checked out, or a folder, on a
+    /// detached HEAD too.
     static func workspace(in cwd: String) -> NiruxCloud.Workspace {
-        guard let branch = try? git(["rev-parse", "--abbrev-ref", "HEAD"], in: cwd), !branch.isEmpty,
+        guard let branch = try? git(["symbolic-ref", "--short", "-q", "HEAD"], in: cwd), !branch.isEmpty,
               let origin = try? originURL(in: cwd)
         else { return .folder }
         return .repository(url: origin, branch: branch)
