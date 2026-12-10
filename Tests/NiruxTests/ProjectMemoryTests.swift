@@ -29,6 +29,16 @@ final class ProjectMemoryTests: XCTestCase {
 
     // MARK: - Memory files
 
+    func testAnOversizedNotePreviewsOnlyItsStartAndCannotOverwriteTheRest() throws {
+        let start = String(repeating: "x", count: 256 * 1024)
+        let whole = start + "End."
+        try write("large.md", whole)
+        let note = try XCTUnwrap(ProjectMemory.read(directory: directory)?.memories.first)
+        XCTAssertEqual(note.body.utf8.count, start.utf8.count)
+        XCTAssertThrowsError(try ProjectMemory.replaceMemoryText(fileName: note.fileName, in: directory, expected: note.body, with: "New."))
+        XCTAssertEqual(try String(contentsOf: directory.appendingPathComponent("large.md"), encoding: .utf8).utf8.count, whole.utf8.count)
+    }
+
     /// As Claude Code stamps them: nested metadata with its own keys, a
     /// quoted description; older ones put `type` at the top; Windows line
     /// endings too.

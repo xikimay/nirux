@@ -357,7 +357,11 @@ extension NiruxShellView {
     private func goToHeldSession(_ record: AgentSessionRecord) -> Bool {
         let held = HeldAgentSession.find(record.sessionID, in: agentSessionHolders(snapshot: ProcessSnapshot()))
             ?? recordedColumn(of: record)
-        return held.map(goTo) ?? false
+        guard let held, goTo(held) else { return false }
+        if held.state == .running, sessionLedger.isSuspendedClaude(record) {
+            showToast("Claude is suspended in this terminal")
+        }
+        return true
     }
 
     /// The column the history still has the session running in, when

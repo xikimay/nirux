@@ -588,7 +588,7 @@ extension ProcessInstance {
     }
 
     /// One process's identity, parent and `p_comm` from the kernel.
-    static func kernelEntry(pid: pid_t) -> (instance: ProcessInstance, parentPID: pid_t, name: String)? {
+    static func kernelEntry(pid: pid_t) -> (instance: ProcessInstance, parentPID: pid_t, name: String, isStopped: Bool)? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var process = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.size
@@ -608,7 +608,7 @@ extension ProcessInstance {
                     + TimeInterval(startTime.tv_usec) / 1_000_000
             ),
             process.kp_eproc.e_ppid,
-            name
+            name, Int32(process.kp_proc.p_stat) == SSTOP
         )
     }
 }

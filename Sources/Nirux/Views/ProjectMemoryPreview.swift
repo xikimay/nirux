@@ -211,7 +211,12 @@ final class ProjectMemoryPreview: NSView {
                 onConversation = openConversation
                 conversationButton.isHidden = openConversation == nil
                 sourceLabel.lineBreakMode = .byWordWrapping
-                sourceLabel.stringValue = memory.learned?.line(now: Date().timeIntervalSince1970, timeZone: .current, locale: .current) ?? "Source unknown"
+                if let source = memory.learned {
+                    let learned = source.line(now: Date().timeIntervalSince1970, timeZone: .current, locale: .current)
+                    sourceLabel.stringValue = openConversation == nil ? learned + "\nConversation no longer in Session History" : learned
+                } else {
+                    sourceLabel.stringValue = "Source unknown"
+                }
             } else {
                 sourceLabel.stringValue = "Source: Claude Code memory, \(memory.fileName)"
             }
