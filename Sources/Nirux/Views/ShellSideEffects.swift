@@ -72,6 +72,10 @@ struct ShellSideEffects {
         column.restartTerminal(running: command, starts: starts)
     }
 
+    var pasteCloudAnswer: (PtySession, String, ProcessInstance, @escaping @MainActor @Sendable (PtySession.PasteResult, TimeInterval) -> Void) -> Void = {
+        pty, paste, process, done in
+        pty.pasteInBackground(paste, keepingInFront: process, cancelled: { false }, done: done)
+    }
     var sharesTerminalInput: (ProcessSnapshot, ProcessInstance) -> Bool = { $0.sharesTerminalInput($1) }
     /// How Nirux Cloud's API is reached.
     var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network

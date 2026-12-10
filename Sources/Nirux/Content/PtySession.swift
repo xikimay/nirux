@@ -568,6 +568,11 @@ final class PtySession: @unchecked Sendable {
         }
     }
 
+    func submitPastedPrompt(keepingInFront process: ProcessInstance) {
+        state.machine.notePromptFromUser()
+        pasteInBackground("\r", keepingInFront: process, cancelled: { false }) { _, _ in }
+    }
+
     /// A long paste is still being written: anything typed now would land
     /// inside it.
     var isPasting: Bool { state.pasting.withLock { $0 > 0 } }

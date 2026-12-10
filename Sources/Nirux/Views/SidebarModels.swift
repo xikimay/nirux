@@ -861,13 +861,15 @@ struct CloudAnswerLink: Hashable {
     let journal: UUID
     let sequence: Int
 
-    var url: String { "action:cloud-answer:\(journal):\(sequence)" }
+    var again = false
+
+    var url: String { "action:\(again ? "cloud-paste-again" : "cloud-answer"):\(journal):\(sequence)" }
 
     static func parse(_ url: String) -> Self? {
         let parts = url.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 4, parts[0] == "action", parts[1] == "cloud-answer",
+        guard parts.count == 4, parts[0] == "action", ["cloud-answer", "cloud-paste-again"].contains(parts[1]),
               let journal = UUID(uuidString: String(parts[2])), let sequence = Int(parts[3]) else { return nil }
-        return Self(journal: journal, sequence: sequence)
+        return Self(journal: journal, sequence: sequence, again: parts[1] == "cloud-paste-again")
     }
 }
 

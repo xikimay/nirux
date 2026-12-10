@@ -25,6 +25,7 @@ final class CloudJournalCenter {
     var protocolRequests: [URL: UUID] = [:]
     /// Lines whose step is on its way.
     var performing: Set<String> = []
+    var pasting: Set<UUID> = []
     /// When a failed request may go again, per line or server.
     var retryAt: [String: Date] = [:]
     /// How long a failed step waits; tests make it short.
@@ -106,6 +107,7 @@ extension NiruxShellView {
             }
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
+            guard !cloudJournalCenter.pasting.contains(line.key) else { continue }
             var owner = workspace.cloudJournal?.questionOwner
             var waitsSince: TimeInterval?
             switch agent {
@@ -128,7 +130,7 @@ extension NiruxShellView {
                Self.cloudPaste(for: answer) == nil {
                 line = line.after(.agent(.skips(seq: answer.seq)))
             }
-            workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line, questionOwner: owner)
+            workspace.cloudJournal = CloudJournal(server: server, title: workspace.title, line: line, questionOwner: owner, pendingPaste: workspace.cloudJournal?.pendingPaste)
             if case .foreground(_, let pty, let foreground) = agent {
                 giveCloudAnswer(in: workspace, pty: pty, foreground: foreground, heartbeat: snapshot)
             }
@@ -137,18 +139,37 @@ extension NiruxShellView {
     }
 
     func cloudAnswerWait(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> SidebarCloudLine? {
-        guard let journal = task.cloudJournal, let owner = journal.questionOwner, snapshot.contains(owner.claude),
+        guard let journal = task.cloudJournal, let owner = journal.questionOwner,
               let answers = journal.line.runner?.toGive, !answers.isEmpty else { return nil }
+        func waiting(_ reason: String) -> SidebarCloudLine {
+            SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
+                             headline: "Answer from Nirux Cloud waits", detail: reason, tone: .needsYou)
+        }
+        guard !snapshot.isEmpty else { return waiting("Waiting to identify the terminal reader") }
+        guard snapshot.contains(owner.claude) else { return nil }
         guard let endedAt = owner.turnEndedAt, let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
-            return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Answer from Nirux Cloud waits",
-                                    detail: "Waiting to confirm Claude’s turn", tone: .needsYou)
+            return waiting("Waiting to confirm Claude’s turn")
         }
         guard let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
               Self.cloudPaste(for: answer) != nil else { return nil }
-        if case .foreground = agent, !pty.cloudAnswerNeedsClick || !pty.isCurrentTurnEnd(endedAt) { return nil }
+        let again = journal.pendingPaste == answer.seq
+        if cloudJournalCenter.pasting.contains(journal.line.key) {
+            return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Pasting answer from Nirux Cloud")
+        }
+        switch agent {
+        case .foreground, .returned:
+            if sideEffects.sharesTerminalInput(snapshot, owner.claude) { return waiting("Waiting for exclusive terminal input") }
+            if pty.dialogWaitsForKeys { return waiting("Finish the terminal dialog") }
+            if pty.isPasting { return waiting("Another paste is in progress") }
+        case .away:
+            if pty.foregroundProcess(snapshot: snapshot)?.interactiveAgent != nil { return waiting("Bring the original Claude to the foreground") }
+        case .stopped: return nil
+        }
+        if case .foreground = agent, (!again && !pty.cloudAnswerNeedsClick) || !pty.isCurrentTurnEnd(endedAt) { return nil }
         return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
-                                headline: "Answer from Nirux Cloud waits", detail: "Paste it", tone: .needsYou,
-                                answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq))
+                                headline: again ? "Answer from Nirux Cloud may be partly pasted" : "Answer from Nirux Cloud waits",
+                                detail: again ? "Paste again" : "Paste it", tone: .needsYou,
+                                answer: CloudAnswerLink(journal: journal.line.key, sequence: answer.seq, again: again))
     }
 
     /// What a task's Claude said at the end of a turn.
@@ -178,6 +199,7 @@ extension NiruxShellView {
         let center = cloudJournalCenter
         var steps: [(key: UUID, client: NiruxCloudClient)] = []
         center.retiring = center.retiring.compactMap { journal in
+            guard !center.pasting.contains(journal.line.key) else { return journal }
             var journal = journal
             for event in [NiruxCloud.Runner.Event.waits(at: []), .status(.stopped)] { journal.line = journal.line.after(.agent(event)) }
             let id = journal.line.key.uuidString
@@ -211,13 +233,10 @@ extension NiruxShellView {
         workspaces.first { $0.cloudJournal?.line.key == key }
     }
 
-    /// `line` where its journal is now.
-    private func updateCloudJournal(with line: NiruxCloud.Line) {
-        if let task = cloudTask(holding: line.key) {
-            task.cloudJournal?.line = line
-        } else if let index = cloudJournalCenter.retiring.firstIndex(where: { $0.line.key == line.key }) {
-            cloudJournalCenter.retiring[index].line = line
-        }
+    private func updateCloudJournal(_ journal: CloudJournal) {
+        let key = journal.line.key
+        if let task = cloudTask(holding: key) { task.cloudJournal = journal }
+        else if let index = cloudJournalCenter.retiring.firstIndex(where: { $0.line.key == key }) { cloudJournalCenter.retiring[index] = journal }
     }
 
     /// The stop of the turn end at `endedAt`.
@@ -242,6 +261,9 @@ extension NiruxShellView {
         if let held = center.server, now.timeIntervalSince(held.readAt) < 60 { return held.url }
         guard let state = Persistence.load() else { return center.server.map(\.url) }
         let url = state.settings?.cloudServer.flatMap(NiruxCloud.serverURL)
+        if let previous = center.server, previous.url != url, let settings = spaceSettings, settings.selectedTab == .defaults {
+            settings.defaults.refreshCloudProblem()
+        }
         center.server = (url, now)
         return url
     }
@@ -287,6 +309,7 @@ extension NiruxShellView {
         let center = cloudJournalCenter
         guard let server = Self.currentCloudServer() else { return "No server is set in Settings › Nirux Cloud." }
         let saved = await Task.detached { [read = sideEffects.cloudToken] in Result { try read(server) } }.value
+        guard Self.currentCloudServer() == server else { return nil }
         switch saved {
         case .failure(let error):
             return "The Keychain didn’t give Nirux the server’s token: \(error.localizedDescription)"
@@ -408,7 +431,7 @@ extension NiruxShellView {
               task.cloudJournal?.server == Self.currentCloudServer(), let agent = cloudAgent(in: task, snapshot: snapshot) else { return }
         switch agent {
         case .foreground(_, let pty, let front), .returned(_, let pty, let front):
-            giveCloudAnswer(in: task, pty: pty, foreground: front, heartbeat: snapshot, clicked: link.sequence)
+            giveCloudAnswer(in: task, pty: pty, foreground: front, heartbeat: snapshot, clicked: link)
         case .away, .stopped: break
         }
     }
@@ -419,35 +442,55 @@ extension NiruxShellView {
         return TypedPromptSanitizer.bracketedPaste(for: typed)
     }
 
-    /// The oldest answer to the turn end Claude waits at, typed once its
-    /// prompt can take it: saved as given first, so that a relaunch never
-    /// types it again.
-    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: Int? = nil) {
-        guard let owner = workspace.cloudJournal?.questionOwner, let endedAt = owner.turnEndedAt,
-              let answer = workspace.cloudJournal?.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
-              clicked == nil || clicked == answer.seq else { return }
-        guard let paste = Self.cloudPaste(for: answer) else { return }
-        // A hook still in the queue may say Claude moved on.
-        guard AgentHookCenter.shared.drain(), !sideEffects.sharesTerminalInput(heartbeat, owner.claude),
-              let held = workspace.cloudJournal, held.questionOwner == owner
-        else { return }
-        // An editor can take the terminal after the heartbeat sampled it.
-        let snapshot = readsProcesses()
-        guard !sideEffects.sharesTerminalInput(snapshot, owner.claude) else { return }
-        switch cloudAgent(in: workspace, snapshot: snapshot) {
-        case .foreground(_, let current, let front)?:
-            guard current === pty, front == foreground, pty.acceptsCloudAnswer(to: endedAt, foreground: front, clicked: clicked != nil) else { return }
-        case .returned(_, let current, let front)?:
-            guard current === pty, front == foreground, clicked != nil, !pty.hasExited, !pty.dialogWaitsForKeys else { return }
-        default: return
+    private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: CloudAnswerLink? = nil) {
+        guard let held = workspace.cloudJournal, let owner = held.questionOwner, let end = owner.turnEndedAt,
+              let answer = held.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
+              let paste = Self.cloudPaste(for: answer), !cloudJournalCenter.pasting.contains(held.line.key), !pty.isPasting,
+              (held.pendingPaste == answer.seq) == (clicked?.again == true),
+              clicked == nil || clicked?.sequence == answer.seq else { return }
+        func canPaste(_ reading: ProcessSnapshot, clicked: Bool) -> Bool {
+            guard workspace.cloudJournal?.line.key == held.line.key, workspace.cloudJournal?.questionOwner == owner,
+                  !sideEffects.sharesTerminalInput(reading, owner.claude) else { return false }
+            switch cloudAgent(in: workspace, snapshot: reading) {
+            case .foreground(_, let current, let front)?:
+                return current === pty && front == foreground && pty.acceptsCloudAnswer(to: end, foreground: front, clicked: clicked)
+            case .returned(_, let current, let front)?:
+                return clicked && current === pty && front == foreground && !pty.hasExited && !pty.dialogWaitsForKeys
+            default: return false
+            }
         }
-        workspace.cloudJournal?.line = held.line.after(.agent(.gives(seq: answer.seq)))
-        guard saveState(snapshot: snapshot) else {
-            workspace.cloudJournal = held
+        guard AgentHookCenter.shared.drain(), canPaste(heartbeat, clicked: clicked != nil) else { return }
+        workspace.cloudJournal?.pendingPaste = answer.seq
+        guard saveState(snapshot: heartbeat) else {
+            workspace.cloudJournal?.pendingPaste = held.pendingPaste
             return
         }
-        if clicked != nil { pty.sendRaw(paste) }
-        else { pty.typePromptFromUser(paste + "\r") }
+        // A hook, foreground change or new terminal reader can arrive during the save.
+        guard AgentHookCenter.shared.drain(), canPaste(readsProcesses(), clicked: clicked != nil) else {
+            workspace.cloudJournal?.pendingPaste = held.pendingPaste
+            saveState()
+            return
+        }
+        let key = held.line.key
+        cloudJournalCenter.pasting.insert(key)
+        sideEffects.pasteCloudAnswer(pty, paste, owner.claude) { [self] result, typedAt in
+            let hooksReady = clicked == nil && AgentHookCenter.shared.drain()
+            cloudJournalCenter.pasting.remove(key)
+            guard var journal = cloudJournal(key), journal.pendingPaste == answer.seq else { return }
+            if result.outcome == .pasted && result.written == paste.utf8.count {
+                journal.pendingPaste = nil
+                journal.line = journal.line.after(.agent(.gives(seq: answer.seq)))
+                if hooksReady, !workspace.isClosing {
+                    let reading = readsProcesses()
+                    if canPaste(reading, clicked: true), pty.lastDraftInputAt <= typedAt,
+                       pty.mayPressEnter(after: typedAt, for: foreground.instance, snapshot: reading) {
+                        pty.submitPastedPrompt(keepingInFront: owner.claude)
+                    }
+                }
+            } else if result.written == 0 { journal.pendingPaste = held.pendingPaste }
+            updateCloudJournal(journal)
+            saveState()
+        }
     }
 
     /// One request at a time per line. Writes follow each other at once.
@@ -480,9 +523,10 @@ extension NiruxShellView {
                 Self.cloudJournalLogger.error("\(id, privacy: .public): step failed: \(error.localizedDescription, privacy: .public)")
             }
             center.performing.remove(id)
-            guard let self, let event, let line = cloudJournal(key)?.line.after(event) else { return }
-            updateCloudJournal(with: line)
-            switch line.step {
+            guard let self, let event, var journal = cloudJournal(key) else { return }
+            journal.line = journal.line.after(event)
+            updateCloudJournal(journal)
+            switch journal.line.step {
             case .write?, .resume?, .start?: performCloudStep(of: key, client: client, waitsSince: waitsSince, now: Date())
             case .launch?, .read?, nil: break
             }

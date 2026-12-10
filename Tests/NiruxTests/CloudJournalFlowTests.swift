@@ -330,7 +330,8 @@ final class CloudJournalFlowTests: XCTestCase {
                 }
             }
             try show(task, true)
-            sync(harness, until: "the protocol refused") { center.turnedDown[server] != nil }
+            sync(harness, until: "the protocol request started") { center.protocolRequests[server] != nil }
+            harness.waitUntil("the protocol refused") { center.turnedDown[server] != nil }
             XCTAssertEqual(center.turnedDown[server]?.token, old)
             sync(harness, until: "the task shown with the replacement token") { cloud.entries.contains { $0.type == "task.status" } }
         }
@@ -464,10 +465,10 @@ final class CloudJournalFlowTests: XCTestCase {
             if shortcut == 26 {
                 let command = cloud.answer("/clear", to: wait)
                 let snapshot = harness.shownReading()
-                harness.waitUntil("the suspended question reads the command") {
-                    shell.syncCloudJournals(snapshot: snapshot)
-                    return (task.cloudJournal?.line.runner?.seen ?? 0) >= command
-                }
+                let key = try XCTUnwrap(task.cloudJournal).line.key.uuidString
+                shell.cloudJournalCenter.reads[key] = nil
+                shell.syncCloudJournals(snapshot: snapshot)
+                harness.waitUntil("the suspended question reads the command") { task.cloudJournal?.line.runner?.toGive.first?.seq == command }
                 XCTAssertNil(shell.cloudAnswerWait(task, snapshot: snapshot)?.answer, "a command is never offered for paste")
             }
             let answer = received ?? cloud.answer("Renew it", to: wait)
@@ -830,6 +831,102 @@ final class CloudJournalFlowTests: XCTestCase {
             [.init(pid: $0, parentPID: pid, processGroupID: editorGroup ?? $0, terminalForegroundProcessGroupID: front,
                    name: "vim", startedAt: 2, arguments: ["vim"])]
         } ?? [])
+    }
+
+    func testAPartialLongPasteWaitsForAnExplicitRetry() throws {
+        try withClaudeTask(workerCommand: { $0.command(holdable: true) }) { harness, task, cloud, worker in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            let words = String(repeating: "a", count: 256) + String(repeating: "木", count: 7744)
+            let seq = cloud.answer(words, to: wait)
+            let link = CloudAnswerLink(journal: try XCTUnwrap(task.cloudJournal).line.key, sequence: seq)
+            func recorded() -> Data { (try? Data(contentsOf: worker.received)) ?? Data() }
+            worker.hold()
+            defer { worker.release() }
+            let cancel = OSAllocatedUnfairLock(initialState: false)
+            let writer = shell.sideEffects.pasteCloudAnswer
+            shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                pty.pasteInBackground(bytes, keepingInFront: owner, cancelled: { cancel.withLock { $0 } }, done: done)
+            }
+            sync(harness, until: "the worker has read the opening bytes of the paste") { recorded().starts(with: "\u{1B}[200~".utf8) }
+            XCTAssertTrue(pty.isPasting)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.toGive.first?.seq, seq)
+            cancel.withLock { $0 = true }
+            worker.release()
+            harness.waitUntil("the incomplete write returned") { !pty.isPasting && shell.cloudJournalCenter.pasting.isEmpty }
+            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(row.text, "Answer from Nirux Cloud may be partly pasted · Paste again")
+            let retry = try XCTUnwrap(row.answer)
+            XCTAssertEqual(CloudAnswerLink.parse(retry.url), retry)
+            shell.sideEffects.pasteCloudAnswer = writer
+            shell.pasteCloudAnswer(link)
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertTrue(shell.cloudJournalCenter.pasting.isEmpty, "only Paste again can repeat a partial write")
+            shell.pasteCloudAnswer(retry)
+            sync(harness, until: "the entire retry reached the terminal and closed the question") {
+                recorded().range(of: Data((words + "\u{1B}[201~").utf8)) != nil && cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == seq }
+            }
+            pty.sendRaw("!")
+            harness.waitUntil("the worker read past the retry") { recorded().last == 33 }
+            let expected = Data((words + "\u{1B}[201~!").utf8)
+            XCTAssertTrue(recorded().suffix(expected.count) == expected)
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+        }
+    }
+
+    func testRelaunchAfterSavingAPasteRequiresPasteAgain() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let seq = cloud.answer("After relaunch", to: wait)
+            let writer = shell.sideEffects.pasteCloudAnswer
+            var starts = 0
+            shell.sideEffects.pasteCloudAnswer = { _, _, _, _ in starts += 1 }
+            sync(harness, until: "the saved write is about to start") { starts == 1 }
+            let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
+            XCTAssertEqual(saved.pendingPaste, seq)
+            task.cloudJournal = saved.relaunched
+            shell.cloudJournalCenter.pasting.removeAll()
+            sync(harness, until: "the saved journal was read back") { task.cloudJournal?.line.runner != nil }
+            shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertEqual(starts, 1)
+            let row = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+            XCTAssertEqual(row.detail, "Paste again")
+            shell.sideEffects.pasteCloudAnswer = writer
+            shell.pasteCloudAnswer(try XCTUnwrap(row.answer))
+            sync(harness, until: "the explicit retry closes its wait") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == seq }
+            }
+            harness.waitUntil("the worker reads its retry") { worker.input.contains("After relaunch") }
+        }
+    }
+
+    func testAnEditorTakingTheTerminalDuringTheSaveHoldsThePaste() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let pty = try XCTUnwrap(task.columns.first?.pty)
+            pty.sendRaw("draft ")
+            let seq = cloud.answer("After the editor", to: wait)
+            waitForAnswer(seq, in: task, harness)
+            let link = try XCTUnwrap(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer)
+            var foundReader = false
+            shell.sideEffects.sharesTerminalInput = { _, _ in
+                foundReader = Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal?.pendingPaste == seq
+                return foundReader
+            }
+            shell.pasteCloudAnswer(link)
+            XCTAssertTrue(foundReader, "the reader check sees the saved marker")
+            XCTAssertNil(task.cloudJournal?.pendingPaste)
+            XCTAssertNil(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal?.pendingPaste)
+            pty.sendRaw("!")
+            harness.waitUntil("the worker read past the refused paste") { worker.input.hasSuffix("!") }
+            XCTAssertFalse(worker.input.contains("After the editor"))
+            shell.sideEffects.sharesTerminalInput = { $0.sharesTerminalInput($1) }
+            shell.pasteCloudAnswer(link)
+            harness.waitUntil("the zero-byte refusal can be retried") { worker.input.contains("After the editor") }
+        }
     }
 
     /// An answer is typed only once saved as given: a save that fails holds it.

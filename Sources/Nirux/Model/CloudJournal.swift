@@ -14,6 +14,8 @@ struct CloudJournal: Codable, Equatable {
         var turnEndedAt: TimeInterval?
     }
     var questionOwner: QuestionOwner?
+    /// Saved before writing. Until completion, only an explicit retry may repeat this answer.
+    var pendingPaste: Int?
 
     /// When its task left the server's page.
     var retiredAt: Date?
