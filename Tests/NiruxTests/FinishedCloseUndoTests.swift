@@ -120,6 +120,36 @@ extension FinishedCloseFlowTests {
         }
     }
 
+    func testInterruptedConversationStaysOpenForRecovery() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
+            let task = try finishedTask("Cedar", in: harness.worktree, harness: harness)
+            shell.addWorkspace(title: "Reading", cwd: harness.repo)
+            waitForQuietFinished([task], in: harness)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let now = Date().timeIntervalSince1970
+            let sessionID = UUID().uuidString
+            for name in [AgentHookEvent.Name.sessionStart, .userPromptSubmit] {
+                _ = pty.applyAgentHook(AgentHookEvent(kind: .claude, name: name, agentUUID: column.agentUUID,
+                    sessionID: sessionID, timestamp: now), isUserFocused: false)
+            }
+            pty.noteAgentExited(.init(agent: .claude, exitedAt: now, lastSeenAt: now, sessionID: sessionID,
+                arguments: ["claude"], firedHooks: true))
+            XCTAssertEqual(pty.agentMidTurnExit?.sessionID, sessionID)
+            var reason: String?
+            harness.whileAlertIsUp = { alert in
+                let row = alert.accessoryView?.subviews.lazy.compactMap { ($0 as? NSStackView)?.arrangedSubviews.first as? NSButton }.first
+                if row?.isEnabled == false { reason = row?.accessibilityHelp() }
+            }
+            confirmFinished(in: harness)
+            XCTAssertTrue(reason?.contains("session to recover") == true, reason ?? "missing disabled row")
+            XCTAssertFalse(task.isClosing)
+            XCTAssertNil(shell.finishedCloseUndo)
+        }
+    }
+
     func testMissingConversationIsRefusedBeforeCloseAndFallsBackToItsDirectoryAfterClose() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
@@ -245,28 +275,42 @@ extension FinishedCloseFlowTests {
         }
     }
 
-    func testUndoExpiresForTheWholeBatchWhenOneTaskFolderDisappears() throws {
+    func testUndoReopensTheUnaffectedTaskAndExplainsEachChangedCheckout() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             try UIFlowHarness.git(["update-ref", "refs/remotes/origin/main", "HEAD"], at: harness.repo)
-            let other = harness.root + "/fir"
-            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/fir", other], at: harness.repo)
-            let first = try finishedTask("Cedar", in: harness.worktree, harness: harness)
-            let second = try finishedTask("Fir", in: other, harness: harness)
+            let fir = harness.root + "/fir"
+            let elm = harness.root + "/elm"
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/fir", fir], at: harness.repo)
+            try UIFlowHarness.git(["worktree", "add", "-q", "-b", "feat/elm", elm], at: harness.repo)
+            let cedar = try finishedTask("Cedar", in: harness.worktree, harness: harness)
+            let missing = try finishedTask("Fir", in: fir, harness: harness)
+            let switched = try finishedTask("Elm", in: elm, harness: harness)
             shell.addWorkspace(title: "Desk", cwd: harness.repo)
-            waitForQuietFinished([first, second], in: harness)
+            waitForQuietFinished([cedar, missing, switched], in: harness)
             confirmFinished(in: harness)
             let panel = try XCTUnwrap(shell.finishedCloseUndo?.banner)
-            shell.startHeartbeat()
-            defer { shell.stopHeartbeat() }
-            try FileManager.default.moveItem(atPath: other, toPath: other + "-moved")
-            harness.waitUntil("the missing folder removed the offer") { panel.superview == nil }
+            let moved = fir + "-moved"
+            try FileManager.default.moveItem(atPath: fir, toPath: moved)
+            try UIFlowHarness.git(["switch", "-q", "-c", "feat/other"], at: elm)
             panel.buttons.first?.performClick(nil)
+            harness.waitUntil("Cedar reopened and Undo explained both skipped tasks") {
+                shell.workspaces.contains { $0 !== cedar && $0.id == cedar.id } && shell.toast?.message.contains("stayed closed") == true
+            }
             XCTAssertNil(shell.finishedCloseUndo)
-            XCTAssertNil(panel.superview)
-            XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && ($0.id == first.id || $0.id == second.id) })
-            XCTAssertFalse(FileManager.default.fileExists(atPath: other))
+            XCTAssertFalse(shell.workspaces.contains { !$0.isClosing && ($0.id == missing.id || $0.id == switched.id) })
+            XCTAssertTrue(shell.toast?.message.contains("“Fir” stayed closed because its folder is gone") == true)
+            XCTAssertTrue(shell.toast?.message.contains("“Elm” stayed closed because its folder is now on feat/other.") == true)
+            let toast = try XCTUnwrap(shell.toast)
+            XCTAssertEqual(toast.message.components(separatedBy: "\n").count, 2)
+            let singleLine = ToastView()
+            singleLine.show("Cedar", tone: .info)
+            XCTAssertGreaterThan(toast.frame.height, singleLine.frame.height)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fir))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: moved))
             XCTAssertFalse(try UIFlowHarness.git(["branch", "--list", "feat/fir"], at: harness.repo).isEmpty)
+            XCTAssertFalse(try UIFlowHarness.git(["branch", "--list", "feat/elm"], at: harness.repo).isEmpty)
+            XCTAssertEqual(GitDetect.context(at: elm)?.branch, "feat/other")
         }
     }
 }

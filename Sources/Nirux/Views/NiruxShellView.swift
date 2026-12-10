@@ -709,7 +709,6 @@ final class NiruxShellView: NSView {
 
     private func runHeartbeatTick(snapshot: ProcessSnapshot) {
         heartbeatTick &+= 1
-        validateFinishedCloseUndo()
         // Git and PR reads are event-driven; the tick only starts
         // the ones that are due (see GitRefreshPolicy).
         let now = Date().timeIntervalSince1970

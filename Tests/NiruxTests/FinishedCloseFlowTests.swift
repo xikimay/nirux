@@ -218,23 +218,31 @@ final class FinishedCloseFlowTests: XCTestCase {
                 title: journal.title, line: .init(key: UUID()))
             shell.addWorkspace(title: "Maple", cwd: folder)
             let awaited = try XCTUnwrap(shell.activeWorkspace)
-            let holder = try XCTUnwrap(shell.workspaces.first)
+            shell.addWorkspace(title: "Spruce", cwd: folder)
+            let holder = try XCTUnwrap(shell.activeWorkspace)
             holder.mergeWaits = [MergeWait(id: UUID().uuidString, awaited: .init(workspaceID: awaited.id, title: awaited.title),
                 action: .tell(message: "Review the result"), createdAt: Date().timeIntervalSince1970)]
+            shell.addWorkspace(title: "Beech", cwd: folder)
+            let closingColumn = try XCTUnwrap(shell.activeWorkspace)
+            closingColumn.addEditorColumn(initialFile: nil, workspaceCwd: folder)
+            let leaving = try XCTUnwrap(closingColumn.columns.last)
+            leaving.isClosing = true
             shell.addWorkspace(title: "Fir", cwd: folder)
             let onScreen = try XCTUnwrap(shell.activeWorkspace)
-            for task in [unsaved, paused, browser, journal, awaited, onScreen] {
+            let tasks = [unsaved, paused, browser, journal, awaited, holder, closingColumn, onScreen]
+            for task in tasks {
                 try merged(task, at: harness.worktree, in: harness)
                 task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
             }
             shell.updateSidebar()
             shell.sidebar.toggleFinished()
-            XCTAssertEqual(shell.sidebar.finishedIDs, [unsaved.id, paused.id, browser.id, journal.id, awaited.id, onScreen.id])
+            XCTAssertEqual(shell.sidebar.finishedIDs, Set(tasks.map(\.id)).subtracting([holder.id]))
             var previews = 0
             harness.whileAlertIsUp = { alert in
                 previews += 1
                 let reasons = [(unsaved, "unsaved editor changes"), (paused, "no session ID"), (browser, "private browser session"),
-                    (journal, "retire its cloud journal"), (awaited, "waiting for this task"), (onScreen, "on screen")]
+                    (journal, "retire its cloud journal"), (awaited, "waiting for this task"),
+                    (closingColumn, "column is still closing"), (onScreen, "on screen")]
                 for (task, reason) in reasons {
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
                     XCTAssertEqual(box?.isEnabled, false)
@@ -247,7 +255,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.closeFinishedTasks()
             harness.waitUntil("the refused batch finishes") { !shell.inspectingFinishedTasks }
             XCTAssertEqual(previews, 1)
-            XCTAssertFalse([unsaved, paused, browser, journal, awaited, onScreen].contains(where: \.isClosing))
+            XCTAssertFalse(tasks.contains(where: \.isClosing))
             XCTAssertEqual(editor.unsavedPaths, [file])
         }
     }

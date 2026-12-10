@@ -2,21 +2,43 @@ import AppKit
 
 extension NiruxShellView {
     struct ClosedFinishedTask {
-        let saved: PersistedWorkspace
-        let folder: FileStamp
+        struct Checkout: Sendable {
+            let path: String
+            let folder: FileStamp
+            let branch: String?
+            let head: String?
+
+            var sameFolder: Bool {
+                guard let current = FileStamp(following: path) else { return false }
+                return current.inode == folder.inode && current.device == folder.device
+            }
+
+            func refusal() -> String? {
+                guard sameFolder else { return "its folder is gone or was replaced" }
+                switch GitDetect.observe(at: path, startFolder: path, timeout: 5) {
+                case .notRepository:
+                    return branch == nil && head == nil ? nil : "its folder is no longer a Git checkout"
+                case .failure:
+                    return "its checkout could not be verified"
+                case .observed(let checkout):
+                    if let current = checkout.branchName {
+                        return current == branch ? nil : "its folder is now on " + NiruxURLRequest.displaySafe(current)
+                    }
+                    return branch == nil && head != nil && checkout.identity.head == head ? nil : "its folder is now on a detached HEAD"
+                }
+            }
+        }
+
         struct FrontEditor {
             let shown: Bool
             let rowWidth: CGFloat?
             let returnIndex: Int
             let pill: String?
         }
+        let saved: PersistedWorkspace
+        let checkout: Checkout
         let front: FrontEditor?
         let processes: [(process: ProcessInstance, name: String)]
-
-        var folderStillExists: Bool {
-            guard let current = FileStamp(following: saved.cwd) else { return false }
-            return current.inode == folder.inode && current.device == folder.device
-        }
     }
 
     struct FinishedCloseUndo {
@@ -26,7 +48,7 @@ extension NiruxShellView {
         let banner: ActionBanner
     }
 
-    func captureFinishedTask(_ task: WorkspaceState, snapshot: ProcessSnapshot) -> ClosedFinishedTask? {
+    func captureFinishedTask(_ task: WorkspaceState, snapshot: ProcessSnapshot, branch: String?, head: String?) -> ClosedFinishedTask? {
         guard let folder = FileStamp(following: task.cwd) else { return nil }
         var saved = persistedWorkspace(task, snapshot: snapshot)
         let front = task.front.map { column in
@@ -36,7 +58,8 @@ extension NiruxShellView {
                 returnIndex: task.frontReturnIndex, pill: task.frontPill)
         }
         let processes = task.columns.compactMap(\.pty?.shellPID).flatMap { snapshot.tree(of: $0) }
-        return ClosedFinishedTask(saved: saved, folder: folder, front: front, processes: processes)
+        let checkout = ClosedFinishedTask.Checkout(path: task.cwd, folder: folder, branch: branch, head: head)
+        return ClosedFinishedTask(saved: saved, checkout: checkout, front: front, processes: processes)
     }
 
     func offerFinishedCloseUndo(_ tasks: [ClosedFinishedTask], order: [String]) {
@@ -73,23 +96,15 @@ extension NiruxShellView {
         layoutToast()
     }
 
-    func validateFinishedCloseUndo() {
-        guard let offer = finishedCloseUndo else { return }
-        if ProcessInfo.processInfo.systemUptime >= offer.deadline || !offer.tasks.allSatisfy(\.folderStillExists) {
-            dismissFinishedCloseUndo()
-        }
-    }
-
     private func undoFinishedClose() {
-        validateFinishedCloseUndo()
         guard let offer = finishedCloseUndo else { return }
         dismissFinishedCloseUndo()
+        guard ProcessInfo.processInfo.systemUptime < offer.deadline else { return }
+        let checkouts = offer.tasks.map(\.checkout)
         Self.waitForExit(offer.tasks.flatMap(\.processes)) { [weak self] stillRunning in
-            guard let self else { return }
-            guard offer.tasks.allSatisfy(\.folderStillExists) else {
-                return self.showToast("Undo expired because a task folder is gone.")
+            Self.offMain({ checkouts.map { $0.refusal() } }) { [weak self] refusals in
+                self?.restoreFinishedTasks(offer, refusals: refusals, processesEnded: stillRunning.isEmpty)
             }
-            self.restoreFinishedTasks(offer, processesEnded: stillRunning.isEmpty)
         }
     }
 
@@ -98,7 +113,7 @@ extension NiruxShellView {
         return AgentSessionResume.hasTranscript(for: record)
     }
 
-    private func restoreFinishedTasks(_ offer: FinishedCloseUndo, processesEnded: Bool) {
+    private func restoreFinishedTasks(_ offer: FinishedCloseUndo, refusals: [String?], processesEnded: Bool) {
         var open = workspaces
         let savedIDs = Set(offer.tasks.compactMap(\.saved.id))
         open.removeAll { task in
@@ -113,7 +128,12 @@ extension NiruxShellView {
         var resumed = Set<String>()
         var restored: [WorkspaceState] = []
         var usedFreshTerminal = false
-        for record in offer.tasks {
+        var notices: [String] = []
+        for (record, refusal) in zip(offer.tasks, refusals) {
+            if let reason = record.checkout.sameFolder ? refusal : "its folder is gone or was replaced" {
+                notices.append("“\(NiruxURLRequest.displaySafe(record.saved.title))” stayed closed because \(reason).")
+                continue
+            }
             var saved = record.saved
             guard let id = saved.id, !open.contains(where: { $0.id == id }) else { continue }
             let stillRunning = !processesEnded && record.processes.contains { ProcessInstance.running(pid: $0.process.pid) == $0.process }
@@ -152,7 +172,8 @@ extension NiruxShellView {
         relayout(animated: false)
         updateSidebar()
         saveState()
-        if usedFreshTerminal { showToast("A saved conversation was unavailable. Its column opened a fresh terminal.") }
+        if usedFreshTerminal { notices.append("A saved conversation was unavailable. Its column opened a fresh terminal.") }
+        if !notices.isEmpty { presentToast(notices.joined(separator: "\n"), tone: .info, wraps: true) }
     }
 }
 

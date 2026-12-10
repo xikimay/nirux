@@ -11,7 +11,7 @@ extension NiruxShellView {
         min(6, 2.5 + Double(message.count) * 0.04) + (tone == .error ? 1 : 0)
     }
 
-    func presentToast(_ message: String, tone: ToastView.Tone, duration: TimeInterval? = nil) {
+    func presentToast(_ message: String, tone: ToastView.Tone, duration: TimeInterval? = nil, wraps: Bool = false) {
         toastGeneration += 1
         let generation = toastGeneration
         // A new one, one fading out or the same message again comes in;
@@ -19,7 +19,7 @@ extension NiruxShellView {
         let comesIn = toast == nil || toast?.alphaValue == 0 || toast?.message == message
         let toast = toast ?? ToastView()
         self.toast = toast
-        toast.show(message, tone: tone)
+        toast.show(message, tone: tone, wraps: wraps)
         // Above whatever was added since.
         addSubview(toast, positioned: .above, relativeTo: nil)
         layoutToast()

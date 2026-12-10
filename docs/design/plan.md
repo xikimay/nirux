@@ -264,12 +264,12 @@ was never saved stays disabled in the preview. Closing it from its menu or throu
 branch. Batch closes also keep the folder and branch on disk. A followed Mission ends when its child closes. If Nirux
 cannot save the Mission completion, the task stays open and the notice explains why.
 
-After confirmation, the banner counts the tasks that actually closed. Undo is available for one minute and stays
-available while the user works elsewhere in the window. Confirming another batch replaces the offer. If a closed
-task’s folder disappears, the whole offer expires. Undo restores the tasks to their positions in the sidebar and
-leaves the current task on screen. Terminals reopen in their own directories, and agents resume the saved
-conversation by ID. If a conversation disappears after closing, its column opens a fresh terminal and explains
-what happened. Mission completions stay in the ledger.
+After confirmation, the banner counts the tasks that actually closed. Undo stays available for one minute while
+the user works elsewhere in the window. Confirming another batch replaces the offer. If a folder is gone or has
+switched branches, Undo names the task that stayed closed and explains why. The other tasks return to their
+sidebar positions. The current task stays on screen. Terminals reopen in their own directories, and agents
+resume their conversations by ID. If an agent cannot resume its conversation, its column opens a fresh terminal
+and explains what happened. Mission completions stay in the ledger.
 
 ## Pull requests
 

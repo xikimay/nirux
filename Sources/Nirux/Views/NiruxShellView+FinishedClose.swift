@@ -132,7 +132,7 @@ extension NiruxShellView {
                 return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
             }
             let task = self.workspaces[index]
-            guard let saved = self.captureFinishedTask(task, snapshot: snapshot) else {
+            guard let saved = self.captureFinishedTask(task, snapshot: snapshot, branch: next.work.branch, head: next.work.head) else {
                 return self.closeCheckedTasks(pending.dropFirst(), order: order, closed: closed, notices: notices.union([changed]))
             }
             guard self.endFollowedMissions(of: task) else {
@@ -190,8 +190,6 @@ extension NiruxShellView {
         }) { return "An agent may have unsent input or a menu open." }
         if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: merged ? .merged : .unasked) { return refusal }
         if task.isResident { return Self.residentCloseRefusal(task.title) }
-        if task.isWaitingTask { return "Closing would release this task’s place in the plan." }
-        if !task.mergeWaits.isEmpty { return "Closing would cancel this task’s pending merge actions." }
         if task.cloudJournal != nil { return "Closing would retire its cloud journal." }
         if workspaces.contains(where: { $0.mergeWaits.contains { $0.awaited.workspaceID == task.id } }) {
             return "Another task is waiting for this task’s merge."
