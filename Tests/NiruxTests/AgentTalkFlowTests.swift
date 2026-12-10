@@ -222,7 +222,12 @@ final class AgentTalkFlowTests: XCTestCase {
             let sender = try kept("Atlas", harness)
             let receiver = try kept("Finch", harness)
             sender.task.mayAsk = [receiver.task.id]
-            receiver.task.prInfo = pullRequest(.open)
+            let folder = receiver.task.cwd
+            try UIFlowHarness.git(["init", "-q", "-b", "finch"], at: folder)
+            guard case .observed(let context) = GitDetect.observe(at: folder) else { return XCTFail("Missing Finch repository") }
+            shell.fetchPullRequest = { _, _, _, _, done in done(.failure) }
+            receiver.task.updateGitContext(context)
+            receiver.task.applyPullRequestInfo(pullRequest(.open), for: context)
             shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
             let due: TimeInterval
             do {
@@ -233,15 +238,46 @@ final class AgentTalkFlowTests: XCTestCase {
                 XCTAssertTrue(reply.text.contains("waits for the merge train"), reply.text)
                 due = try XCTUnwrap(receiver.task.message?.at)
                 for info in [receiver.task.prInfo, nil, pullRequest(finalState)] {
-                    receiver.task.prInfo = info
-                    shell.checkAgentWakes(now: due)
+                    if let info {
+                        receiver.task.applyPullRequestInfo(info, for: context)
+                    } else {
+                        receiver.task.prInfo = nil
+                        shell.refreshPRInfo(for: [receiver.task])
+                    }
+                    XCTAssertEqual(shell.wake(receiver.task, now: due, snapshot: ProcessSnapshot()), .hold)
                     XCTAssertNotNil(receiver.task.message)
-                    XCTAssertFalse(receiver.claude.input.contains("Map legend"))
                     XCTAssertEqual(try line(of: receiver.task, in: shell), "Waits for the merge train")
                 }
             }
             shell.checkAgentWakes(now: due + 60)
             try checkSingleDelivery(to: receiver, in: harness, at: due + 120)
+        }
+    }
+
+    func testTrainHoldFollowsTheLatestRepositoryAndPullRequestReads() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let receiver = try kept("Finch", harness)
+            let task = receiver.task
+            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
+            let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
+            defer { lock.release() }
+
+            let folder = task.focusedWorkingDirectory
+            let observation = try XCTUnwrap(task.beginGitContextObservation(at: folder))
+            _ = task.applyGitContextObservation(.notRepository, observation: observation)
+            let now = Date().timeIntervalSince1970
+            XCTAssertNil(shell.wakeHold(of: task, now: now))
+
+            shell.fetchPullRequest = { _, _, _, _, done in done(.failure) }
+            let context = GitContext(branch: "atlas", identity: GitIdentity(repositoryRoot: folder, head: nil))
+            task.updateGitContext(context)
+            task.applyPullRequestInfo(nil, for: context)
+            XCTAssertNil(shell.wakeHold(of: task, now: now))
+            shell.refreshPRInfo(for: [task])
+            XCTAssertEqual(shell.wakeHold(of: task, now: now), .mergeTrain)
+            task.applyPullRequestInfo(nil, for: context)
+            XCTAssertNil(shell.wakeHold(of: task, now: now))
         }
     }
 

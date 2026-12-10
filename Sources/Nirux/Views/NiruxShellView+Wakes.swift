@@ -41,7 +41,7 @@ extension NiruxShellView {
             if let replaced { said += " It replaces your wake of \(AgentWake.stamp(replaced.at, timeZone: zone)): one at a time." }
             switch wakeHold(of: caller, now: wake.at) {
             case .mergeTrain?:
-                said += " Your pull request rides a merge train now: if it still does then, the wake waits for the train to end."
+                said += " A merge train is holding this wake now. If the hold is still in effect then, the wake waits."
             case .overBudget?:
                 said += " This task is past its space's week budget: the wake waits until the user lets it go on, or the week's spend falls."
             case .dailyCap?:
@@ -147,13 +147,13 @@ extension NiruxShellView {
 
     /// A train can still be checking a merge when GitHub already calls the pull request merged.
     func wakeHold(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        if let pr = task.prInfo, let repository = GitHubRepository(pullRequestURL: pr.url) {
+        if !task.pullRequestReadFailed, let pr = task.prInfo, let repository = GitHubRepository(pullRequestURL: pr.url) {
             if mergeQueueHolds(pr) { return .mergeTrain }
             if !mergeQueues.values.contains(where: { $0.queueRepository == repository && $0.isRunning && !$0.isDryRun }),
                MergeQueueLock.mayBeHeld(at: mergeQueueLockFolder.appendingPathComponent(MergeQueueLock.fileName(for: repository))) {
                 return .mergeTrain
             }
-        } else if task.pullRequestReadAt == nil || task.prInfo != nil {
+        } else if !task.isOutsideGitRepository && (task.pullRequestReadFailed || task.pullRequestReadAt == nil || task.prInfo != nil) {
             if mergeQueues.values.contains(where: { $0.isRunning || $0.runsElsewhere })
                 || MergeQueueLock.anyMayBeHeld(in: mergeQueueLockFolder) { return .mergeTrain }
         }
