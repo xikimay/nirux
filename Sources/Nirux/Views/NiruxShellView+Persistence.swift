@@ -82,7 +82,7 @@ extension NiruxShellView {
                 && spacesWithALead.insert(profileID).inserted
             let waits = persistedWS.mergeWaits ?? []
             let waiting = waits.contains { $0.pendingStart != nil }
-            let folder = Self.restoredTaskFolder(persistedWS, in: state, anchors: profiles.first { $0.id == profileID }?.anchors ?? [])
+            let folder = Self.restoredTaskFolder(persistedWS, in: state)
             let workspace = WorkspaceState(
                 id: persistedWS.id ?? UUID().uuidString,
                 title: persistedWS.title,
@@ -658,37 +658,10 @@ extension NiruxShellView {
         return foreground.instance.pid == shellPID && foreground.hasFlag("-c")
     }
 
-    static func restoredTaskFolder(_ task: PersistedWorkspace, in state: PersistedState, anchors: [SpaceAnchor]) -> (cwd: String, unverified: Bool) {
+    static func restoredTaskFolder(_ task: PersistedWorkspace, in state: PersistedState) -> (cwd: String, unverified: Bool) {
         guard task.mustVerifyMissionFolder || state.workspaceCwdsAreTaskFolders != true else { return (task.cwd, false) }
         if let folder = task.taskFolder { return (folder, false) }
-        let store = MissionStore.shared
-        guard let id = task.missionID else { return (task.cwd, task.mustVerifyMissionFolder) }
-        guard store.ensureLoaded(),
-              let mission = store.missions.first(where: { $0.id == id && $0.childWorkspaceID == task.id }) else { return (task.cwd, true) }
-        let parent = state.workspaces.first { $0.id == mission.parentWorkspaceID }
-        var roots = Set([task.cwd] + task.columns.map(\.cwd))
-        if let parent { roots.insert(parent.taskFolder ?? parent.cwd) }
-        var repositories = Set<String>()
-        for root in roots {
-            guard existingDirectory(root) != nil else { return (task.cwd, true) }
-            switch GitDetect.observe(at: root, startFolder: root, timeout: 2) {
-            case .observed(let context): repositories.insert(context.identity.resolvedRepositoryRoot)
-            case .notRepository: continue
-            case .failure: return (task.cwd, true)
-            }
-        }
-        for anchor in anchors {
-            if case .gitRepository(let commonDir) = anchor.kind { repositories.insert(commonDir) }
-        }
-        var matches = Set<String>()
-        for root in repositories {
-            guard let entries = GitWorktree.checkedList(repoRoot: root, timeout: 2) else { return (task.cwd, true) }
-            for entry in entries where entry.branch == mission.branch && GitWorktree.isLinkedWorktree(at: entry.path) {
-                if let path = entry.path.realPath { matches.insert(path) }
-            }
-        }
-        guard matches.count == 1, let folder = matches.first else { return (task.cwd, false) }
-        return (folder, false)
+        return (task.cwd, task.mustVerifyMissionFolder || task.missionID != nil)
     }
 
     static func persistedWorkspaceCwd(for workspace: WorkspaceState) -> String {

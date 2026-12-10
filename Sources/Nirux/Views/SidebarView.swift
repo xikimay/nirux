@@ -17,7 +17,7 @@ final class SidebarSectionToggleView: NSView {
     override var acceptsFirstResponder: Bool { takesKeyboard }
     override var canBecomeKeyView: Bool { takesKeyboard && !isHiddenOrHasHiddenAncestor }
     override func keyDown(with event: NSEvent) {
-        if takesKeyboard, event.keyCode == 49, !event.isARepeat { onPress?() }
+        if takesKeyboard, event.keyCode == 49 || event.isReturn, !event.isARepeat { onPress?() }
         else { super.keyDown(with: event) }
     }
     var acceptsFirstClick = true

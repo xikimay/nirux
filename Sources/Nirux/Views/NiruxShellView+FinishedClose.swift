@@ -1,9 +1,51 @@
 import AppKit
 
 extension NiruxShellView {
+    private struct LegacyMissionFolder: Equatable, Sendable {
+        let branch: String?
+        let folders: Set<String>
+        let repositories: Set<String>
+
+        func resolve() -> String? {
+            guard let branch else { return nil }
+            var roots = repositories
+            for folder in folders {
+                switch GitDetect.observe(at: folder, startFolder: folder, timeout: 2) {
+                case .observed(let context): roots.insert(context.identity.resolvedRepositoryRoot)
+                case .notRepository: continue
+                case .failure: return nil
+                }
+            }
+            var matches = Set<String>()
+            for root in roots {
+                guard let entries = GitWorktree.checkedList(repoRoot: root, timeout: 2) else { return nil }
+                for entry in entries where entry.branch == branch && GitWorktree.isLinkedWorktree(at: entry.path) {
+                    if let path = entry.path.realPath { matches.insert(path) }
+                }
+            }
+            return matches.count == 1 ? matches.first : nil
+        }
+    }
+
+    private func legacyMissionFolder(of task: WorkspaceState) -> LegacyMissionFolder? {
+        guard task.mustVerifyMissionFolder else { return nil }
+        let store = MissionStore.shared
+        let mission = store.ensureLoaded() ? store.missions.first { $0.id == task.missionID && $0.childWorkspaceID == task.id } : nil
+        var folders = Set(task.columns.compactMap { $0.restoredColumn?.cwd ?? $0.pty?.childCwd })
+        folders.insert(task.cwd)
+        if let parent = workspaces.first(where: { $0.id == mission?.parentWorkspaceID }) { folders.insert(parent.taskFolder ?? parent.cwd) }
+        let anchors = profiles.first { $0.id == task.profileID }?.anchors ?? []
+        let repositories = anchors.compactMap { anchor -> String? in
+            if case .gitRepository(let commonDir) = anchor.kind { return commonDir }
+            return nil
+        }
+        return LegacyMissionFolder(branch: mission?.branch, folders: folders, repositories: Set(repositories))
+    }
+
     private struct FinishedRepository: Equatable, Sendable {
         let cwd: String
         let isFolderTask: Bool
+        let legacyMission: LegacyMissionFolder?
         let finish: DailyPass.Finish
 
         var pullRequestNumber: Int? {
@@ -15,6 +57,7 @@ extension NiruxShellView {
     }
 
     private struct FinishedWork: Equatable, Sendable {
+        let cwd: String?
         var branch: String?
         var head: String?
         var commits = 0
@@ -26,7 +69,13 @@ extension NiruxShellView {
         var refusal: String?
 
         init(_ repo: FinishedRepository, ghPath: String?) {
-            switch GitDetect.observe(at: repo.cwd, startFolder: repo.cwd, timeout: 5) {
+            if let legacy = repo.legacyMission { cwd = legacy.resolve() }
+            else { cwd = repo.cwd }
+            guard let cwd else {
+                refusal = "Couldn’t verify this Mission’s worktree. Try again."
+                return
+            }
+            switch GitDetect.observe(at: cwd, startFolder: cwd, timeout: 5) {
             case .notRepository where repo.isFolderTask:
                 if case .resultSent = repo.finish { verified = true }
                 else { refusal = "This folder has no pull request." }
@@ -46,10 +95,10 @@ extension NiruxShellView {
                     refusal = "Couldn’t check GitHub. Try again."
                     return
                 }
-                guard case .observed(let current) = GitDetect.observe(at: repo.cwd, startFolder: repo.cwd, timeout: 5),
+                guard case .observed(let current) = GitDetect.observe(at: cwd, startFolder: cwd, timeout: 5),
                       current.branch == context.branch, current.upstreamRepositoryObservation == context.upstreamRepositoryObservation,
                       current.identity.resolvedRepositoryRoot == context.identity.resolvedRepositoryRoot,
-                      let files = GitDetect.changedFilesAtHead(in: current, startFolder: repo.cwd) else {
+                      let files = GitDetect.changedFilesAtHead(in: current, startFolder: cwd) else {
                     refusal = "Git could not verify the current checkout and its changes."
                     return
                 }
@@ -72,7 +121,7 @@ extension NiruxShellView {
                 }
                 verified = true
                 guard let head else { return }
-                guard let count = GitDetect.localCommitCount(at: repo.cwd, head: head, pushedHead: pr?.headRefOid) else {
+                guard let count = GitDetect.localCommitCount(at: cwd, head: head, pushedHead: pr?.headRefOid) else {
                     refusal = "Git could not check for commits not pushed."
                     return
                 }
@@ -138,7 +187,7 @@ extension NiruxShellView {
         let targets = workspaces.filter { ids.contains($0.id) && $0.profileID == space }.compactMap { task -> (String, FinishedRepository)? in
             guard let finish = sidebar.lastInfos.first(where: { $0.id == task.id })?.finish else { return nil }
             return (task.id, FinishedRepository(
-                cwd: task.cwd, isFolderTask: task.isFolderTask, finish: finish
+                cwd: task.cwd, isFolderTask: task.isFolderTask, legacyMission: legacyMissionFolder(of: task), finish: finish
             ))
         }
         let ghPath = worktreeCleanupTools().ghPath
@@ -149,11 +198,16 @@ extension NiruxShellView {
             let snapshot = ProcessSnapshot()
             self.updateSidebar(snapshot: snapshot)
             let finished = self.sidebar.finishedTaskIDsForClose
+            var correctedFolder = false
             let entries: [FinishedCandidate] = reads.compactMap { read in
                 guard finished.contains(read.id),
                       let task = self.workspaces.first(where: { $0.id == read.id && $0.cwd == read.repo.cwd && !$0.isClosing }),
                       var info = self.sidebar.lastInfos.first(where: { $0.id == read.id && $0.finish == read.repo.finish })
                 else { return nil }
+                if read.repo.legacyMission != nil, let folder = read.work.cwd, task.mustVerifyMissionFolder {
+                    task.confirmMissionFolder(folder)
+                    correctedFolder = true
+                }
                 if let fresh = read.work.verifiedFinish { info.finish = fresh }
                 info.unpushedCommits = read.work.commits
                 info.hasUncommittedChanges = !read.work.changes.isEmpty
@@ -163,14 +217,18 @@ extension NiruxShellView {
                 ) else { return nil }
                 return FinishedCandidate(entry: entry, work: read.work)
             }
+            if correctedFolder { self.saveState(snapshot: snapshot) }
             done(entries)
         }
     }
 
     private func finishedCloseRefusal(_ task: WorkspaceState, snapshot: ProcessSnapshot, merged: Bool) -> String? {
-        if task.mustVerifyMissionFolder { return "Couldn’t verify this Mission’s worktree. Reopen Nirux to try again." }
+        if task.mustVerifyMissionFolder { return "Couldn’t verify this Mission’s worktree. Try again." }
         if task === activeWorkspace { return "This task is on screen." }
         if let refusal = Self.taskTypeCloseRefusal(task) { return refusal }
+        if task.openColumns.contains(where: { column in
+            column.liveAgent(snapshot: snapshot) != nil && column.pty?.hasPromptDraft == true
+        }) { return "An agent may have unsent input or a menu open." }
         if let refusal = leadCloseRefusal(of: task, snapshot: snapshot, branch: merged ? .merged : .unasked) { return refusal }
         if task.isResident { return Self.residentCloseRefusal(task.title) }
         if task.cloudJournal != nil { return "Closing would retire its cloud journal." }
@@ -190,7 +248,6 @@ extension NiruxShellView {
                    let job = snapshot.firstDescendantName(of: pid, excludingSubtree: agentPID, where: { _ in true }) {
                     return "A terminal has a job (\(job))."
                 }
-                if agent != nil, pty.hasPromptDraft { return "An agent may have unsent input or a menu open." }
                 if agent == nil, pty.shellHasDraft {
                     if let key = pty.shellInterruptKeyName {
                         return "A terminal may hold a draft command. Save it, then press \(key) at the empty shell prompt."

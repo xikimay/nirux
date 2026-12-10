@@ -331,6 +331,13 @@ final class WorkspaceState {
     var isWaitingTask: Bool { waitingStart != nil }
     var isStarting: Bool { waitingStart?.startingBranch != nil }
 
+    func confirmMissionFolder(_ folder: String) {
+        guard mustVerifyMissionFolder else { return }
+        cwd = folder
+        taskLocationCache = nil
+        mustVerifyMissionFolder = false
+    }
+
     /// A waiting task starts: its worktree is made, and its Mission, before
     /// its first terminal opens there.
     func beginTask(at cwd: String, mission: Mission?) {

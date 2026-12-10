@@ -240,17 +240,17 @@ extension NiruxApp {
             else { window.selectNextKeyView(nil) }
             return nil
         }
-        if let toggle = event.window?.firstResponder as? SidebarSectionToggleView, toggle.takesKeyboard,
-           event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-            toggle.keyDown(with: event)
+        let pressesControl = (event.keyCode == 49 || event.isReturn)
+            && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        if let toggle = event.window?.firstResponder as? SidebarSectionToggleView, toggle.takesKeyboard {
+            guard pressesControl else { return event }
+            if !event.isARepeat { toggle.keyDown(with: event) }
             return nil
         }
         if let button = shell.sidebar.finishedCloseButton, event.window?.firstResponder === button {
-            if event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-                if !event.isARepeat { button.performClick(nil) }
-                return nil
-            }
-            return event
+            guard pressesControl else { return event }
+            if !event.isARepeat { button.performClick(nil) }
+            return nil
         }
 
         guard let workspace = shell.activeWorkspaceForKeyIntercept,
