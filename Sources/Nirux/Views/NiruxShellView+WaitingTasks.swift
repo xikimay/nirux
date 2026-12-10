@@ -161,7 +161,7 @@ extension NiruxShellView {
         else { return failWaitingTask(task, reason: "The space or repository changed. Check the worktree at \(created.path)") }
         let agentID = UUID().uuidString
         let mission = leadMissionParent(inSpace: task.profileID).flatMap {
-            createMission(parent: $0, childWorkspaceID: task.id, childAgentUUID: agentID, agent: request.agent, branch: request.name)
+            createMission(parent: $0, childWorkspaceID: task.id, childAgentUUID: agentID, agent: request.agent, branch: request.name, startedByParent: true)
         }
         guard mission != nil else {
             return failWaitingTask(task, reason: "Couldn’t link the task to the space’s Lead. Check the worktree at \(created.path)")

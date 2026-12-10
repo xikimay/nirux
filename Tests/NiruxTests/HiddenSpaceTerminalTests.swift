@@ -35,7 +35,7 @@ final class HiddenSpaceTerminalTests: XCTestCase {
             XCTAssertTrue(column.view.frame.isEmpty)
 
             // A real shell start, running nothing an agent would.
-            shell.sideEffects.startRestoredAgent = { column, _ in column.startShell(command: "true") }
+            shell.sideEffects.startRestoredAgent = { column, _, _ in column.startShell(command: "true") }
             XCTAssertTrue(shell.resumeAllDeferredAgents())
             harness.waitUntil("the resumed agent's surface") { column.hasSurface }
         }

@@ -111,7 +111,7 @@ final class LazyRestoreTests: XCTestCase {
         let recorder = Recorder()
         let shell = NiruxShellView(frame: NSRect(x: 0, y: 0, width: 1400, height: 900), willRestoreState: true)
         shell.stopHeartbeat()
-        shell.sideEffects.startRestoredAgent = { column, command in
+        shell.sideEffects.startRestoredAgent = { column, command, _ in
             recorder.launches.append(Launch(column: ObjectIdentifier(column), command: command))
         }
         let window = NSWindow(
@@ -643,7 +643,7 @@ final class LazyRestoreTests: XCTestCase {
     func testAResumedAgentStartsAtItsColumnsGrid() throws {
         @MainActor final class Started { var size: (cols: Int, rows: Int)? }
         try withRestoredShell(layout()) { shell, _ in
-            shell.sideEffects.startRestoredAgent = { column, _ in column.startShell(command: "true") }
+            shell.sideEffects.startRestoredAgent = { column, _, _ in column.startShell(command: "true") }
             let waiting = try column(shell, 2, 0)
             let pty = try XCTUnwrap(waiting.pty)
             let started = Started()

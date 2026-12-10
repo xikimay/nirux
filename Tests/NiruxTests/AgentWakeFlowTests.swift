@@ -877,7 +877,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let claude = AgentStandIn()
             defer { claude.remove() }
             var launches: [String] = []
-            shell.sideEffects.startRestoredAgent = { [weak column] started, command in
+            shell.sideEffects.startRestoredAgent = { [weak column] started, command, _ in
                 launches.append(command)
                 if started === column { started.startShell(command: claude.command()) }
             }
@@ -1102,7 +1102,7 @@ final class AgentWakeFlowTests: XCTestCase {
             let now = Date().timeIntervalSince1970
             shell.usageMonitor = Self.monitor(harness, [Self.conversation("s1", of: task, context: 300_000, lastResponse: now - 7_200)])
             var launches: [String] = []
-            shell.sideEffects.startRestoredAgent = { _, command in launches.append(command) }
+            shell.sideEffects.startRestoredAgent = { _, command, _ in launches.append(command) }
             let fresh = AgentStandIn()
             defer { fresh.remove() }
             harness.restartedAgent = fresh.command()

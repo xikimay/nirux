@@ -39,8 +39,8 @@ final class LeadToolsFlowTests: XCTestCase {
                 .write(toFile: claude, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: claude)
             let launch = ShellSideEffects().runAgentLaunch
-            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
             }
             let front = shell.activeWorkspace
             let titles = ["Fix the parser", "Write the docs", "Speed up the build"]
@@ -73,9 +73,9 @@ final class LeadToolsFlowTests: XCTestCase {
             let claude = harness.root + "/claude"
             let launch = ShellSideEffects().runAgentLaunch
             var restartJobs: [ColumnState.RestartJobs] = []
-            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs in
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
                 restartJobs.append(jobs)
-                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs)
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
             }
             let started = try call(LeadTools.startTask, ["description": "Fix the parser"], lead: lead, in: harness)
             XCTAssertFalse(started.isError, started.text)
@@ -111,6 +111,89 @@ final class LeadToolsFlowTests: XCTestCase {
             XCTAssertFalse(shell.activeWorkspace === task)
             shell.showLaunchTerminal(workspaceIndex: index, columnIndex: 0)
             XCTAssertTrue(shell.activeWorkspace === task, "Show brings its terminal forward")
+        }
+    }
+
+    /// A task whose agent doesn't start tells the Lead that started it, in
+    /// its prompt: which task, why, and that Start again is on its row. Once
+    /// per launch: a Start again that fails too tells it again. Its Mission
+    /// stays as it was.
+    func testALaunchThatDidNotStartIsTypedIntoTheLeadsPromptOncePerLaunch() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let lead = try makeLead(harness)
+            let deliver = NiruxNotifier.shared.deliver
+            NiruxNotifier.shared.deliver = { _ in }
+            defer { NiruxNotifier.shared.deliver = deliver }
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            defer { AgentHookCenter.shared.resolver = nil }
+            // The Lead's `claude`, keeping what it is sent, its prompt free.
+            let leadClaude = AgentStandIn()
+            defer { leadClaude.remove() }
+            let leadUUID = UUID().uuidString
+            lead.workspace.addColumn(command: leadClaude.command(), agentUUID: leadUUID, cwd: harness.repo)
+            let leadColumn = try XCTUnwrap(lead.workspace.columns.first { $0.agentUUID == leadUUID })
+            leadColumn.onAgentAttention = { _ in }
+            harness.waitUntil("the Lead's claude") { leadColumn.pty?.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            let session = UUID().uuidString
+            @MainActor func leadHook(_ name: AgentHookEvent.Name) throws {
+                let claude = try XCTUnwrap(leadColumn.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
+                let event = AgentHookEvent(
+                    kind: .claude, name: name, agentUUID: leadUUID, sessionID: session, emitterProcess: claude.instance,
+                    source: name == .sessionStart ? "startup" : nil, timestamp: Date().timeIntervalSince1970
+                )
+                shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            }
+            @MainActor func leadTurnEnded() throws {
+                try leadHook(.userPromptSubmit)
+                try leadHook(.stop)
+            }
+            try leadHook(.sessionStart)
+            try leadTurnEnded()
+            let claude = harness.root + "/claude"
+            let launch = ShellSideEffects().runAgentLaunch
+            shell.sideEffects.runAgentLaunch = { column, command, agent, setup, jobs, sessionID in
+                launch(column, command.replacingOccurrences(of: "command claude ", with: "command '\(claude)' "), agent, setup, jobs, sessionID)
+            }
+            let started = try call(LeadTools.startTask, ["description": "Fix the parser"], from: lead.workspace, agentUUID: leadUUID, in: harness)
+            XCTAssertFalse(started.isError, started.text)
+            let task = try XCTUnwrap(shell.workspaces.first { $0.title == "Fix the parser" })
+            let column = try XCTUnwrap(task.columns.first)
+            let mission = try XCTUnwrap(MissionStore.shared.missions.first { $0.childWorkspaceID == task.id })
+            XCTAssertEqual(mission.parentAgentUUID, leadUUID)
+            @MainActor func notices() -> [MissionEvent] {
+                MissionStore.shared.missions.first { $0.id == mission.id }?.notices ?? []
+            }
+            @MainActor func typed(_ words: String) -> Int { leadClaude.input.components(separatedBy: words).count - 1 }
+
+            harness.waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+            let first = try XCTUnwrap(column.shellLaunch)
+            let words = try XCTUnwrap(first.notStartedNotice)
+            XCTAssertTrue(words.hasPrefix("claude didn't start: "), words)
+            shell.refreshStuckAgents(appIsActive: false)
+            harness.waitUntil("the Lead read it") { typed(words) == 1 && notices().first?.parentTypedAt != nil }
+            XCTAssertTrue(leadClaude.input.contains("[Nirux Mission] In \"Fix the parser\""), leadClaude.input)
+            XCTAssertTrue(leadClaude.input.contains("Start again is on its row."), leadClaude.input)
+            XCTAssertEqual(notices().map(\.id), [first.id.uuidString])
+            let after = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id })
+            XCTAssertEqual(after.status, mission.status)
+            XCTAssertEqual(after.events, mission.events)
+
+            try leadTurnEnded()
+            shell.refreshStuckAgents(appIsActive: false)
+            shell.typeMissionMessages()
+            XCTAssertEqual(notices().count, 1, "once per launch")
+
+            // Start again, still without its agent: the Lead hears of this launch too.
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0 === task })
+            shell.startLaunchAgain(workspaceIndex: index, columnIndex: 0)
+            harness.waitUntil("the second launch didn't start") { column.shellLaunch.map { $0.id != first.id && $0.didNotStart } == true }
+            let second = try XCTUnwrap(column.shellLaunch)
+            shell.refreshStuckAgents(appIsActive: false)
+            harness.waitUntil("the Lead read the second") {
+                typed("Start again is on its row.") == 2 && notices().count == 2 && notices().allSatisfy { $0.parentTypedAt != nil }
+            }
+            XCTAssertEqual(notices().map(\.id), [first.id.uuidString, second.id.uuidString])
         }
     }
 

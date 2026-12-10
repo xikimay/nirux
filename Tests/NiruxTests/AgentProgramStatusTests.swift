@@ -89,7 +89,7 @@ final class AgentProgramStatusTests: XCTestCase {
                 machine.noteKeystroke(now: t0 + offset, keys: Data(text.utf8))
             }
 
-            type(agent.rawValue + "\n", at: 0)
+            type(agent.rawValue + "\r", at: 0)
             XCTAssertTrue(machine.hasDraft)
             report(.idle, at: 2)
             XCTAssertFalse(machine.hasDraft, "the launch command went to the shell")
@@ -116,6 +116,24 @@ final class AgentProgramStatusTests: XCTestCase {
             type("in the new process", at: 16)
             report(.idle, at: 17, from: restarted)
             XCTAssertTrue(machine.hasDraft)
+            XCTAssertEqual(machine.hold, .draft)
+        }
+    }
+
+    /// Keys typed while its shell loads wait in the terminal for the agent
+    /// its launch starts: still a draft once it reports its prompt.
+    func testKeysTypedWhileItsShellLoadsAreTheAgentsDraft() {
+        for agent in [CodingAgent.codex, .agy] {
+            var machine = AgentStatusMachine()
+            let process = ProcessInstance(pid: 7, startedAt: (t0 + 2).timeIntervalSince1970)
+            machine.noteKeystroke(now: t0, keys: Data("make setup\r".utf8))
+            machine.noteKeystroke(now: t0 + 1, keys: Data("Keep the old dates".utf8))
+            if agent == .codex {
+                machine.noteCodexStatus(status(.idle, agent: agent), from: process, now: (t0 + 3).timeIntervalSince1970)
+            } else {
+                _ = machine.noteProgramStatus(status(.idle, agent: agent), from: process, isUserFocused: true, now: t0 + 3)
+            }
+            XCTAssertTrue(machine.hasDraft, "\(agent)")
             XCTAssertEqual(machine.hold, .draft)
         }
     }

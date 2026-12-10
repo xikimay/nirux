@@ -55,7 +55,7 @@ final class ShellLaunchTests: XCTestCase {
     func testAStartupQuestionWaitsOnTheUserAndSaysSo() throws {
         let column = try column(startup: "read -r answer; printf %s \"$answer\" > \"$HOME/answered\"")
         column.launch(agent, agent: .claude, startupDeadline: 0.5)
-        waitUntil("the launch says it waits on the startup") { column.shellLaunch?.waitsOnStartup == true }
+        waitUntil("the launch says it waits on the startup") { column.shellLaunch?.waitsOnStartup(at: ProcessInfo.processInfo.systemUptime) == true }
         XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.pty?.sendRaw("yes\n")
         waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
@@ -67,7 +67,7 @@ final class ShellLaunchTests: XCTestCase {
         let column = try column()
         column.launch(agent, agent: .claude, setup: "sleep 2", startupDeadline: 0.5)
         waitUntil("the command began") { column.shellLaunch?.reachedCommand == true }
-        XCTAssertEqual(column.shellLaunch?.waitsOnStartup, false)
+        XCTAssertEqual(column.shellLaunch?.waitsOnStartup(at: ProcessInfo.processInfo.systemUptime), false)
         waitUntil("the agent runs") { column.shellLaunch == nil }
     }
 
@@ -93,8 +93,16 @@ final class ShellLaunchTests: XCTestCase {
         let column = try column()
         column.launch("false && { \(agent); }", agent: .claude)
         waitUntil("the launch said it didn't start") { column.shellLaunch?.didNotStart == true }
+        XCTAssertEqual(column.shellLaunch?.notStarted, .backAtPrompt)
+        column.readsProcesses = {
+            XCTFail("a failed launch sampled its own process table")
+            return ProcessSnapshot()
+        }
         column.pty?.sendRaw("\(agent)\n")
-        waitUntil("the agent runs") { self.file("ran") == "ran\n" && column.shellLaunch == nil }
+        waitUntil("the shared refresh sees the manual start") {
+            column.refreshFailedLaunch(snapshot: ProcessSnapshot(), now: ProcessInfo.processInfo.systemUptime)
+            return self.file("ran") == "ran\n" && column.shellLaunch == nil
+        }
         XCTAssertEqual(column.shellGeneration, 0)
     }
 
