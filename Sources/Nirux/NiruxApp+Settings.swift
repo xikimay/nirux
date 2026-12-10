@@ -22,6 +22,13 @@ extension NiruxApp {
         settingsController?.show()
     }
 
+    /// ⌘P › Add a Device…: Settings › Nirux Cloud, with the pairing sheet over it.
+    @objc func showAddDevice(_ sender: Any?) {
+        showSettings(nil)
+        settingsController?.show(.app("cloud"))
+        settingsCloudPane?.devices?.addDevice()
+    }
+
     /// The window Settings shows in: the app's own while it is open, else
     /// the shell's (the space's panes come from it), else the app's own.
     var settingsController: SettingsWindow? {
@@ -585,7 +592,10 @@ extension NiruxApp {
             },
             tasksOnline: { [weak self] server in self?.shell?.cloudTaskCount(on: server) ?? 0 },
             lastCheck: { [weak self] in self?.cloudCheck },
-            noteCheck: { [weak self] in self?.noteCloudCheck($0) }
+            noteCheck: { [weak self] in self?.noteCloudCheck($0) },
+            devices: CloudDevicesSection(
+                phones: phoneTokens, macs: cloudTokens, readServer: NiruxShellView.currentCloudServer, connect: connectCloud
+            )
         )
         pane.onResize = { [weak self] in self?.settingsController?.fitToContent() }
         settingsCloudPane = pane

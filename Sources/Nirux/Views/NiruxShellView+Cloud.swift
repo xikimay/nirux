@@ -16,8 +16,9 @@ extension NiruxShellView {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Open Nirux Cloud, once Settings › Nirux Cloud has a server; Send
-    /// Task Online… or Resume Task Here for the task shown, as its row offers.
+    /// Open Nirux Cloud and Add a Device…, once Settings › Nirux Cloud has a
+    /// server; Send Task Online… or Resume Task Here for the task shown, as
+    /// its row offers.
     func cloudPaletteActions() -> [PaletteAction] {
         let held = activeWorkspace.flatMap { task in cloudOffer(for: task).map { (task, $0) } }
         let move = held.map { task, offer in
@@ -36,6 +37,12 @@ extension NiruxShellView {
                 icon: .symbol("cloud"), title: "Open Nirux Cloud", subtitle: CloudSettingsPane.name(server), shortcut: nil
             ) { [weak self] in
                 self?.openCloudPage(server)
+            },
+            PaletteAction(
+                icon: .symbol("iphone"), title: "Add a Device…", subtitle: "Pair your iPhone with \(CloudSettingsPane.name(server))",
+                shortcut: nil
+            ) {
+                NSApp.sendAction(#selector(NiruxApp.showAddDevice(_:)), to: nil, from: nil)
             }
         ]
     }

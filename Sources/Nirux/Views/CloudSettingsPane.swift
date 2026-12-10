@@ -19,7 +19,11 @@ final class CloudSettingsPane: NSObject {
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
-    var onResize: (() -> Void)?
+    var onResize: (() -> Void)? {
+        didSet { devices?.onResize = onResize }
+    }
+    /// Devices: phones paired with the server, when the app gives the phones' Keychain.
+    let devices: CloudDevicesSection?
     /// Asks before Disconnect deletes the token; tests answer for the user.
     lazy var confirmDisconnect: (URL, @escaping (Bool) -> Void) -> Void = { [weak self] server, answer in
         self?.askToDisconnect(server, answer: answer)
@@ -44,8 +48,10 @@ final class CloudSettingsPane: NSObject {
     init(
         keychain: any CloudTokenStore, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
         listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void, tasksOnline: @escaping (URL) -> Int = { _ in 0 },
-        lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in }
+        lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
+        devices: CloudDevicesSection? = nil
     ) {
+        self.devices = devices
         self.keychain = keychain
         self.readServer = readServer
         self.writeServer = writeServer
@@ -284,6 +290,7 @@ final class CloudSettingsPane: NSObject {
                 )
             ],
             [grid, buttons, statusLabel],
+            devices?.views ?? [],
             [
                 SettingsForm.hint(
                     "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "

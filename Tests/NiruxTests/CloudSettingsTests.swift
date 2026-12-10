@@ -268,10 +268,11 @@ final class CloudSettingsTests: XCTestCase {
     func testOpenNiruxCloudShowsOnlyOnceAServerIsSaved() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
-            XCTAssertNil(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" })
+            XCTAssertNil(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" || $0.title == "Add a Device…" })
             XCTAssertTrue(Persistence.updateSettings(liveLayout: shell.persistedState()) { $0.cloudServer = "http://localhost:9" })
             let open = try XCTUnwrap(shell.columnPaletteActions().first { $0.title == "Open Nirux Cloud" })
             XCTAssertEqual(open.subtitle, "localhost:9")
+            XCTAssertNotNil(shell.columnPaletteActions().first { $0.title == "Add a Device…" })
             open.action()
             let workspace = try XCTUnwrap(shell.activeWorkspace)
             let page = URL(string: try XCTUnwrap(workspace.columns[safe: workspace.focusedIndex]?.webViewColumn?.currentURL))

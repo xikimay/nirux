@@ -1,0 +1,248 @@
+import AppKit
+import CoreImage.CIFilterBuiltins
+
+/// Add a Device…: a sheet on Settings that asks the server for a pairing,
+/// shows it as a QR code for the iPhone, then, once a phone claims it, the
+/// code both screens show with Allow and Deny (nirux-cloud's
+/// specs/Pairing.tla). Closing it before Allow cancels the pairing.
+@MainActor
+final class DevicePairingSheet: NSObject {
+    enum Stage: Equatable {
+        case asking
+        case showing(NiruxCloud.PairingCode, expiresAt: Date)
+        case claimed(NiruxCloud.Device)
+        case paired(String)
+        case denied
+        case expired
+        case failed(String)
+
+        /// Whether the server still holds a pairing that closing cancels.
+        var isOpen: Bool {
+            switch self {
+            case .asking, .showing, .claimed: true
+            case .paired, .denied, .expired, .failed: false
+            }
+        }
+    }
+
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 460), styleMask: [.titled], backing: .buffered, defer: true)
+    let titleLabel = NSTextField(labelWithString: "")
+    let detailLabel = NSTextField(wrappingLabelWithString: "")
+    let codeLabel = NSTextField(labelWithString: "")
+    let qrView = NSImageView()
+    let allowButton = NSButton(title: "Allow", target: nil, action: nil)
+    let denyButton = NSButton(title: "Deny", target: nil, action: nil)
+    let againButton = NSButton(title: "Show a New Code", target: nil, action: nil)
+    let closeButton = NSButton(title: "Cancel", target: nil, action: nil)
+    /// The sheet closed: Settings lists the phones again.
+    var onClose: (() -> Void)?
+
+    private let client: NiruxCloudClient
+    private let phones: NiruxCloud.ServiceToken
+    private var pairing: String?
+    private var watch: Task<Void, Never>?
+    /// The QR code shown, made once per pairing.
+    private var qr: (url: URL, image: NSImage?)?
+    private(set) var stage: Stage = .asking {
+        didSet { show() }
+    }
+
+    init(client: NiruxCloudClient, phones: NiruxCloud.ServiceToken) {
+        self.client = client
+        self.phones = phones
+        super.init()
+        build()
+    }
+
+    /// Asks for a pairing and follows it until it settles.
+    func start() {
+        watch?.cancel()
+        cancelOpenPairing()
+        pairing = nil
+        stage = .asking
+        watch = Task { [weak self] in await self?.follow() }
+    }
+
+    func allow() {
+        guard case .claimed(let device) = stage, let code = device.code else { return }
+        settle { try await $0.approveDevice(device.id, code: code) }
+    }
+
+    func deny() {
+        guard case .claimed(let device) = stage else { return }
+        settle { try await $0.denyDevice(device.id) }
+    }
+
+    /// Ends the sheet; a pairing still open on the server is cancelled.
+    func close() {
+        watch?.cancel()
+        cancelOpenPairing()
+        panel.sheetParent?.endSheet(panel)
+        onClose?()
+    }
+
+    private func cancelOpenPairing() {
+        guard stage.isOpen, let pairing else { return }
+        Task { [client] in _ = try? await client.removeDevice(pairing) }
+    }
+
+    private func follow() async {
+        do {
+            let offer = try await client.offerDevice()
+            pairing = offer.id
+            let code = NiruxCloud.PairingCode(server: client.server, device: offer.id, secret: offer.secret, token: phones)
+            stage = .showing(code, expiresAt: Self.date(offer.expiresAt) ?? Date().addingTimeInterval(120))
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(1))
+                apply(try await client.device(offer.id))
+                guard stage.isOpen else { return }
+            }
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled else { return }
+            cancelOpenPairing()
+            stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server))
+        }
+    }
+
+    private func settle(_ answer: @escaping @Sendable (NiruxCloudClient) async throws -> NiruxCloud.Device) {
+        allowButton.isEnabled = false
+        denyButton.isEnabled = false
+        Task { [weak self, client] in
+            do {
+                let device = try await answer(client)
+                self?.apply(device)
+            } catch {
+                self?.stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server))
+            }
+        }
+    }
+
+    /// Where the server says the pairing stands; a claim keeps the code it showed first.
+    private func apply(_ device: NiruxCloud.Device) {
+        switch device.state {
+        case .offered: show()
+        case .claimed: if case .claimed = stage {} else { stage = .claimed(device) }
+        case .approved: stage = .paired(device.name ?? "Your phone")
+        case .denied: stage = .denied
+        case .expired, .revoked: stage = .expired
+        }
+    }
+
+    static func date(_ iso: String) -> Date? {
+        let reader = ISO8601DateFormatter()
+        reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return reader.date(from: iso)
+    }
+
+    /// Black on white at eight pixels a module, whatever the appearance.
+    static func qrImage(_ text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
+        let representation = NSCIImageRep(ciImage: output)
+        let image = NSImage(size: representation.size)
+        image.addRepresentation(representation)
+        return image
+    }
+
+    // MARK: - Showing
+
+    private func show() {
+        let (title, detail): (String, String)
+        var code = ""
+        var buttons: (allow: Bool, again: Bool, close: String) = (false, false, "Cancel")
+        var shown: NSImage?
+        switch stage {
+        case .asking:
+            (title, detail) = ("Add a Device", "Asking \(NiruxCloud.name(client.server)) for a pairing…")
+        case .showing(let pairing, let expiresAt):
+            if qr?.url != pairing.url { qr = (pairing.url, Self.qrImage(pairing.url.absoluteString)) }
+            shown = qr?.image
+            let left = max(0, Int(expiresAt.timeIntervalSinceNow.rounded()))
+            (title, detail) = (
+                "Scan with your iPhone",
+                "Open Nirux on your iPhone and tap Pair, or point its Camera here. "
+                    + "The code works once, for \(left / 60):\(String(format: "%02d", left % 60)) more."
+            )
+        case .claimed(let device):
+            code = device.code.map { "\($0.prefix(3)) \($0.dropFirst(3))" } ?? ""
+            (title, detail) = (
+                "“\(device.name ?? "A phone")” wants to pair",
+                "Allow it only if your iPhone shows the same code. It can then follow and answer your tasks on "
+                    + "\(NiruxCloud.name(client.server)), until you remove it here."
+            )
+            buttons.allow = true
+        case .paired(let name):
+            (title, detail) = ("Paired", "\(name) can now reach \(NiruxCloud.name(client.server)).")
+            buttons.close = "Done"
+        case .denied:
+            (title, detail) = ("Denied", "That phone didn’t pair. The code it scanned no longer works.")
+            buttons = (false, true, "Close")
+        case .expired:
+            (title, detail) = ("The code expired", "No phone was allowed in time: show a new code to try again.")
+            buttons = (false, true, "Close")
+        case .failed(let reason):
+            (title, detail) = ("Pairing failed", reason)
+            buttons = (false, true, "Close")
+        }
+        titleLabel.stringValue = title
+        detailLabel.stringValue = detail
+        codeLabel.stringValue = code
+        codeLabel.isHidden = code.isEmpty
+        qrView.image = shown
+        qrView.superview?.isHidden = shown == nil
+        allowButton.isHidden = !buttons.allow
+        denyButton.isHidden = !buttons.allow
+        allowButton.isEnabled = buttons.allow
+        denyButton.isEnabled = buttons.allow
+        againButton.isHidden = !buttons.again
+        closeButton.title = buttons.close
+    }
+
+    private func build() {
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        detailLabel.alignment = .center
+        detailLabel.preferredMaxLayoutWidth = 340
+        codeLabel.font = .monospacedDigitSystemFont(ofSize: 40, weight: .semibold)
+        qrView.imageScaling = .scaleProportionallyUpOrDown
+        qrView.setAccessibilityLabel("Pairing QR code")
+        let card = NSView()
+        card.wantsLayer = true
+        card.layer?.backgroundColor = NSColor.white.cgColor
+        card.layer?.cornerRadius = 12
+        qrView.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(qrView)
+        NSLayoutConstraint.activate([
+            qrView.widthAnchor.constraint(equalToConstant: 220), qrView.heightAnchor.constraint(equalToConstant: 220),
+            qrView.centerXAnchor.constraint(equalTo: card.centerXAnchor), qrView.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            card.widthAnchor.constraint(equalToConstant: 252), card.heightAnchor.constraint(equalToConstant: 252)
+        ])
+        let actions: [(NSButton, Selector)] = [
+            (denyButton, #selector(denyAction(_:))), (allowButton, #selector(allowAction(_:))),
+            (againButton, #selector(againAction(_:))), (closeButton, #selector(closeAction(_:)))
+        ]
+        for (button, action) in actions {
+            button.bezelStyle = .rounded
+            button.target = self
+            button.action = action
+        }
+        allowButton.keyEquivalent = "\r"
+        closeButton.keyEquivalent = "\u{1b}"
+        let buttons = NSStackView(views: [closeButton, againButton, denyButton, allowButton])
+        buttons.spacing = 8
+        let stack = NSStackView(views: [titleLabel, card, codeLabel, detailLabel, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 20, right: 24)
+        panel.contentView = stack
+        show()
+    }
+
+    @objc private func allowAction(_ sender: Any?) { allow() }
+    @objc private func denyAction(_ sender: Any?) { deny() }
+    @objc private func againAction(_ sender: Any?) { start() }
+    @objc private func closeAction(_ sender: Any?) { close() }
+}

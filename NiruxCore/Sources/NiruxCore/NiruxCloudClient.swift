@@ -7,11 +7,17 @@ public struct NiruxCloudClient: Sendable {
 
     public let server: URL
     public let token: NiruxCloud.ServiceToken
+    /// A paired phone's `DeviceToken`: Access lets the phones' service
+    /// token in, the server only with it.
+    public let bearer: String?
     private let transport: Transport
 
-    public init(server: URL, token: NiruxCloud.ServiceToken, transport: @escaping Transport = NiruxCloudClient.network) {
+    public init(
+        server: URL, token: NiruxCloud.ServiceToken, bearer: String? = nil, transport: @escaping Transport = NiruxCloudClient.network
+    ) {
         self.server = server
         self.token = token
+        self.bearer = bearer
         self.transport = transport
     }
 
@@ -125,7 +131,7 @@ public struct NiruxCloudClient: Sendable {
         return held.session
     }
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil, timeout: TimeInterval = 60
     ) async throws -> Answer {
         let url = server.appending(path: path)
@@ -138,6 +144,7 @@ public struct NiruxCloudClient: Sendable {
         }
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
+        if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await transport(request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
