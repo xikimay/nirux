@@ -73,6 +73,7 @@ final class SidebarView: NSView {
     /// (workspaceIndex, columnIndex, column id).
     var onDeferredAgentResume: ((Int, Int, UUID) -> Void)?
     var onDiffStatsClicked: ((Int) -> Void)?
+    var onPasteCloudAnswer: ((CloudAnswerLink) -> Void)?
     /// A card's Mission question row: the workspace, the column, and the
     /// row's label to anchor the reply popover to.
     var onMissionQuestionClicked: ((Int, Int, NSView) -> Void)?
@@ -993,6 +994,8 @@ final class SidebarView: NSView {
             if let issue = LeadLaunchIssue.allCases.first(where: { url.hasPrefix(Self.leadRecoveryURL($0, workspaceID: "")) }) {
                 let id = String(url.dropFirst(Self.leadRecoveryURL(issue, workspaceID: "").count))
                 if let index = currentIndex(ofWorkspace: id) { onWorkspaceAction?(.recoverLead(.launchIssue(issue)), index) }
+            } else if let answer = CloudAnswerLink.parse(url) {
+                onPasteCloudAnswer?(answer)
             } else if let target = Self.missionQuestionTarget(url) {
                 onMissionQuestionClicked?(target.workspaceIndex, target.columnIndex, label)
             } else if let target = Self.columnTarget(url, prefix: Self.startAgainActionPrefix) {

@@ -18,7 +18,7 @@ final class FinishedCloseFlowTests: XCTestCase {
         return try XCTUnwrap(PRDetect.pullRequestInfo(from: record))
     }
 
-    private func merged(_ task: WorkspaceState, at folder: String, in harness: UIFlowHarness) throws {
+    func merged(_ task: WorkspaceState, at folder: String, in harness: UIFlowHarness) throws {
         let head = try XCTUnwrap(GitDetect.head(at: folder))
         let pr = try setPullRequest(harness, folder: folder, number: 7, state: "MERGED", head: head)
         task.updateGitContext(try XCTUnwrap(GitDetect.context(at: folder)))
@@ -26,7 +26,7 @@ final class FinishedCloseFlowTests: XCTestCase {
         task.lastFinish = .merged(pullRequest: 7)
     }
 
-    private func waitForQuietFinished(_ tasks: [WorkspaceState], in harness: UIFlowHarness) {
+    func waitForQuietFinished(_ tasks: [WorkspaceState], in harness: UIFlowHarness) {
         for pty in tasks.flatMap({ $0.openColumns.compactMap(\.pty) }) {
             guard harness.waitUntil("the task shell starts", { pty.shellPID != nil }) else { return }
             let marker = harness.root + "/prompt-" + UUID().uuidString
@@ -79,6 +79,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             pressClose()
             XCTAssertEqual(harness.alerts.last, "Close finished tasks?")
             XCTAssertFalse(done.isClosing, "cancelled")
+            XCTAssertNil(shell.finishedCloseUndo)
             XCTAssertTrue(harness.alertDetails.last?.contains("start checked") == true)
 
             // The one unchecked stays.
@@ -217,23 +218,31 @@ final class FinishedCloseFlowTests: XCTestCase {
                 title: journal.title, line: .init(key: UUID()))
             shell.addWorkspace(title: "Maple", cwd: folder)
             let awaited = try XCTUnwrap(shell.activeWorkspace)
-            let holder = try XCTUnwrap(shell.workspaces.first)
+            shell.addWorkspace(title: "Spruce", cwd: folder)
+            let holder = try XCTUnwrap(shell.activeWorkspace)
             holder.mergeWaits = [MergeWait(id: UUID().uuidString, awaited: .init(workspaceID: awaited.id, title: awaited.title),
                 action: .tell(message: "Review the result"), createdAt: Date().timeIntervalSince1970)]
+            shell.addWorkspace(title: "Beech", cwd: folder)
+            let closingColumn = try XCTUnwrap(shell.activeWorkspace)
+            closingColumn.addEditorColumn(initialFile: nil, workspaceCwd: folder)
+            let leaving = try XCTUnwrap(closingColumn.columns.last)
+            leaving.isClosing = true
             shell.addWorkspace(title: "Fir", cwd: folder)
             let onScreen = try XCTUnwrap(shell.activeWorkspace)
-            for task in [unsaved, paused, browser, journal, awaited, onScreen] {
+            let tasks = [unsaved, paused, browser, journal, awaited, holder, closingColumn, onScreen]
+            for task in tasks {
                 try merged(task, at: harness.worktree, in: harness)
                 task.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
             }
             shell.updateSidebar()
             shell.sidebar.toggleFinished()
-            XCTAssertEqual(shell.sidebar.finishedIDs, [unsaved.id, paused.id, browser.id, journal.id, awaited.id, onScreen.id])
+            XCTAssertEqual(shell.sidebar.finishedIDs, Set(tasks.map(\.id)).subtracting([holder.id]))
             var previews = 0
             harness.whileAlertIsUp = { alert in
                 previews += 1
                 let reasons = [(unsaved, "unsaved editor changes"), (paused, "no session ID"), (browser, "private browser session"),
-                    (journal, "retire its cloud journal"), (awaited, "waiting for this task"), (onScreen, "on screen")]
+                    (journal, "retire its cloud journal"), (awaited, "waiting for this task"),
+                    (closingColumn, "column is still closing"), (onScreen, "on screen")]
                 for (task, reason) in reasons {
                     let box = alert.accessoryView.flatMap { Self.view(in: $0, identifier: "nirux.finishedClose.\(task.id)") } as? NSButton
                     XCTAssertEqual(box?.isEnabled, false)
@@ -246,7 +255,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.closeFinishedTasks()
             harness.waitUntil("the refused batch finishes") { !shell.inspectingFinishedTasks }
             XCTAssertEqual(previews, 1)
-            XCTAssertFalse([unsaved, paused, browser, journal, awaited, onScreen].contains(where: \.isClosing))
+            XCTAssertFalse(tasks.contains(where: \.isClosing))
             XCTAssertEqual(editor.unsavedPaths, [file])
         }
     }
@@ -439,6 +448,8 @@ final class FinishedCloseFlowTests: XCTestCase {
             XCTAssertTrue(edited)
             XCTAssertTrue(tasks[0].isClosing)
             XCTAssertFalse(tasks[1].isClosing)
+            XCTAssertEqual(shell.finishedCloseUndo?.banner.message, "1 task closed")
+            XCTAssertEqual(shell.finishedCloseUndo?.tasks.compactMap(\.saved.id), [tasks[0].id])
         }
     }
 
@@ -459,7 +470,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.addWorkspace(title: "Reading", cwd: harness.worktree)
             try merged(checkout, at: harness.repo, in: harness)
             checkout.lastActivityAt = Date().timeIntervalSince1970 - 2 * 86_400
-            shell.updateSidebar()
+            waitForQuietFinished([checkout], in: harness)
             XCTAssertTrue(shell.sidebar.finishedIDs.contains(checkout.id))
             var previews = 0
             harness.whileAlertIsUp = { alert in
@@ -519,6 +530,13 @@ final class FinishedCloseFlowTests: XCTestCase {
             XCTAssertEqual(offered, [.on, .on])
             XCTAssertTrue(child.isClosing, shell.toast?.message ?? "No close result")
             XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }?.status, .completed)
+            let completed = try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id })
+            let undo = try XCTUnwrap(shell.finishedCloseUndo?.banner.buttons.first)
+            undo.performClick(nil)
+            harness.waitUntil("the child reopened with its Mission") {
+                shell.workspaces.contains { $0.id == child.id && $0 !== child && $0.missionID == mission.id }
+            }
+            XCTAssertEqual(MissionStore.shared.missions.first { $0.id == mission.id }, completed)
         }
     }
 

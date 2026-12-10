@@ -48,7 +48,7 @@ extension TaskThread {
             onPruneError: (URL, Error) -> Void = { _, _ in }
         ) throws {
             guard !events.isEmpty, !open.contains(workspaceID), let url = fileURL(workspaceID: workspaceID),
-                  Self.load(from: url).contains(where: { $0.kind == .closed }) else { return }
+                  TaskThread.isClosed(Self.load(from: url)) else { return }
             if try Self.write(events, to: url, create: false) > 0 {
                 prune(keeping: open, now: now, onError: onPruneError)
             }
@@ -72,7 +72,7 @@ extension TaskThread {
             for event in events {
                 guard var line = try? JSONEncoder().encode(capped(event)) else { continue }
                 line.append(UInt8(ascii: "\n"))
-                guard event.kind == .closed || size + line.count <= maxFileBytes else { continue }
+                guard event.kind == .closed || event.kind == .reopened || size + line.count <= maxFileBytes else { continue }
                 lines.append(line)
                 size += line.count
                 written += 1

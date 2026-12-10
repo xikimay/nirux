@@ -93,6 +93,7 @@ struct AgentStatusMachine {
     private(set) var lastEventAt: TimeInterval = 0
     /// Codex's last turnComplete: output before it is the finished turn's.
     private var turnEndedAt: TimeInterval = 0
+    private(set) var turnEmitter: ProcessInstance?
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
     /// A Stop hook kept a turn of this conversation going after its Stop
@@ -250,6 +251,7 @@ struct AgentStatusMachine {
     /// The same, typed while no dialog was believed open: text that may sit
     /// in the agent's prompt as a draft.
     private(set) var lastDraftInputAt: TimeInterval = 0
+    private(set) var usedCloudShortcutThisTurn = false
     /// The last of those that may have left text (`mayLeaveText`): an Enter
     /// or a move after it takes nothing away (one may accept an `@file`
     /// completion and send nothing).
@@ -568,6 +570,8 @@ struct AgentStatusMachine {
             askedQuestion = nil
             circling.reset()
             let opensConversation = lastPromptAt.map { $0 < conversationChangedAt } ?? true
+            turnEmitter = event.emitterProcess
+            usedCloudShortcutThisTurn = false
             lastPromptAt = now
             notePromptHook(
                 PromptHook(at: now, promptID: event.promptID, sessionID: event.sessionID, opensConversation: opensConversation),
@@ -697,6 +701,7 @@ struct AgentStatusMachine {
         askedQuestion = nil
         // Another conversation may run under other hooks.
         stopHooksKeepGoing = false
+        usedCloudShortcutThisTurn = false
         conversationChangedAt = event.timestamp
         if event.source == "clear" { lastPromptAt = event.timestamp }
         if event.source == "clear" || startedEmpty(event) { boxEmptiedAt = event.timestamp }
@@ -739,6 +744,7 @@ struct AgentStatusMachine {
             settleQuietTurnEnd(isUserFocused: isUserFocused, outcome: &outcome)
         }
         askedQuestion = nil
+        turnEmitter = event.emitterProcess
         mainTurnEndedAt = now
         turnEndQuestionIsBehind = false
         mainTurnEndIsLast = event.stopHookActive == true || !stopHooksKeepGoing
@@ -915,10 +921,12 @@ struct AgentStatusMachine {
     /// Anything else, and "yes" could land in a draft, a dialog or a later
     /// turn.
     func acceptsQuickAnswer(to turnEndedAt: TimeInterval, foreground: ForegroundProcess?, now: TimeInterval) -> Bool {
-        guard let foreground, foreground.interactiveAgent == .claude, foreground.instance.startedAt <= turnEndedAt
-        else { return false }
-        return isCurrentTurnEnd(turnEndedAt) && !hasDraft && pendingDialogs.isEmpty && !hookWorking
-            && now - lastReadAt >= Self.quietBeforeQuickAnswer
+        canAnswerTurn(turnEndedAt, foreground: foreground) && !hasDraft && now - lastReadAt >= Self.quietBeforeQuickAnswer
+    }
+
+    func canAnswerTurn(_ end: TimeInterval, foreground: ForegroundProcess?) -> Bool {
+        guard let foreground, foreground.interactiveAgent == .claude, foreground.instance.startedAt <= end else { return false }
+        return isCurrentTurnEnd(end) && pendingDialogs.isEmpty && !hookWorking
     }
 
     /// When the agent's last turn ended (Claude's main thread, or Codex's
@@ -1315,9 +1323,18 @@ struct AgentStatusMachine {
     static func isCancelKey(_ keys: Data) -> Bool {
         guard keys.count <= 24 else { return false }
         if keys == Data([0x1B]) || keys == Data([0x03]) { return true }
-        guard let text = String(data: keys, encoding: .ascii), text.hasPrefix("\u{1B}["), let final = text.last,
+        return extendedKey(keys).map { ($0.code == 27 && $0.modifiers == 0) || ($0.code == 99 && $0.modifiers == 4) } ?? false
+    }
+
+    static func isPromptShortcut(_ keys: Data) -> Bool {
+        if keys.count == 1 { return keys.first == 7 || keys.first == 26 }
+        return extendedKey(keys).map { $0.modifiers == 4 && ($0.code == 103 || $0.code == 122) } ?? false
+    }
+
+    private static func extendedKey(_ keys: Data) -> (code: Int, modifiers: Int)? {
+        guard keys.count <= 24, keys.first == 0x1B, let text = String(data: keys, encoding: .ascii), text.hasPrefix("\u{1B}["), let final = text.last,
               final == "u" || final == "~"
-        else { return false }
+        else { return nil }
         // Each field, its sub-fields: "99;69:1" is [["99"], ["69", "1"]].
         let fields = text.dropFirst(2).dropLast().split(separator: ";", omittingEmptySubsequences: false)
             .map { $0.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) } }
@@ -1327,12 +1344,12 @@ struct AgentStatusMachine {
             mods = fields.count > 1 ? fields[1].first ?? nil : 1
             event = fields.count > 1 && fields[1].count > 1 ? fields[1][1] : 1
         } else {
-            guard fields.count == 3, fields[0].first == 27 else { return false }
+            guard fields.count == 3, fields[0].first == 27 else { return nil }
             (code, mods, event) = (fields[2].first ?? nil, fields[1].first ?? nil, 1)
         }
-        guard let code, let mods, mods >= 1, event != 3 else { return false }
+        guard let code, let mods, mods >= 1, event != 3 else { return nil }
         let held = (mods - 1) & ~(64 | 128)
-        return (code == 27 && held == 0) || (code == 99 && held == 4)
+        return (code, held)
     }
 
     /// Whether `dialog` waits for a key yet: none that answers it reached it
@@ -1514,6 +1531,9 @@ struct AgentStatusMachine {
         if inFront == nil, !answersAgy, keys.map(Self.sendsPrompt) ?? true {
             submitKeys = Array((submitKeys + [time]).suffix(Self.promptMemory))
             if byNirux { niruxSubmitKeys = Array((niruxSubmitKeys + [time]).suffix(Self.promptMemory)) }
+        }
+        if let keys, Self.isPromptShortcut(keys), lastForegroundName == "claude" || hookAgent == .claude {
+            usedCloudShortcutThisTurn = true
         }
         if inFront == nil, !answersAgy, Self.mayLeaveDraft(keys, turnInFlight: promptTurnInFlight) {
             lastDraftInputAt = time
@@ -1915,6 +1935,7 @@ struct AgentStatusMachine {
         lastMainToolAt = 0
         interruptSentAt = 0
         turnEndedAt = 0
+        turnEmitter = nil
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false
         mainTurnEndIsLast = true
@@ -1953,6 +1974,7 @@ struct AgentStatusMachine {
         hookTurnInFlight = false
         lastInputAt = 0
         lastUserInputAt = 0
+        usedCloudShortcutThisTurn = false
         lastDraftInputAt = 0
         lastTextInputAt = 0
         lastDraftKind = nil

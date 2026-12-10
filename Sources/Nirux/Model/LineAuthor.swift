@@ -118,10 +118,10 @@ enum LineAuthor {
         removeRestored(folder)
         defer { removeRestored(folder) }
         let projects = (folder as NSString).deletingLastPathComponent
-        if !transcriptExists(sessionID: question.sessionID, in: projects) {
+        if (try? AgentConversationFile.claudeTranscriptExists(sessionID: question.sessionID, in: projects)) != true {
             restore(question.sessionID, into: folder, spaceID: spaceID, stateDirectory: stateDirectory)
         }
-        if !transcriptExists(sessionID: question.sessionID, in: projects) {
+        if (try? AgentConversationFile.claudeTranscriptExists(sessionID: question.sessionID, in: projects)) != true {
             return .failed("Nirux couldn’t put the conversation back for claude.")
         }
         return run(question, context: context, in: top, cli: cli, requiresSubscription: !isBilledPerCall,
@@ -220,13 +220,6 @@ enum LineAuthor {
             isCancelled: isCancelled
         )
         return context?.model != nil || context?.contextTokens != nil ? context : nil
-    }
-
-    /// Claude's own transcript of the session, in any project folder.
-    private static func transcriptExists(sessionID: String, in projects: String) -> Bool {
-        ((try? FileManager.default.contentsOfDirectory(atPath: projects)) ?? []).contains { folder in
-            FileManager.default.fileExists(atPath: "\(projects)/\(folder)/\(sessionID).jsonl")
-        }
     }
 
     private static func restore(_ sessionID: String, into folder: String, spaceID: String, stateDirectory: URL) {

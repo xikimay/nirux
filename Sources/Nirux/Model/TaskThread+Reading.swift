@@ -63,7 +63,7 @@ extension TaskThread {
     static func summary(_ events: [Event], title: String, context: Context) -> String {
         func quote(_ value: String, _ limit: Int = 200) -> String { DailyPass.quote(value, maxLength: limit) }
         func last(_ kind: Kind) -> String? { events.last { $0.kind == kind }?.text }
-        let closed = events.contains { $0.kind == .closed }
+        let closed = isClosed(events)
         var lines = [(closed ? "Closed task · " : "Task · ") + quote(title)]
         func add(_ label: String, _ text: String?) {
             if let text, !text.isEmpty { lines.append(label + " · " + quote(text, 280)) }

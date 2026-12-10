@@ -393,6 +393,7 @@ final class NiruxShellView: NSView {
     /// whose arrival waits for it to go.
     var undoGeneration: Int?
     var arrivalAfterUndo: String?
+    var finishedCloseUndo: FinishedCloseUndo?
     /// Over the viewport while the active space has no workspace (see
     /// NiruxShellView+EmptySpace).
     let emptySpaceView = EmptySpaceView()
@@ -595,6 +596,7 @@ final class NiruxShellView: NSView {
         }
         sidebar.onOnboardingAction = { [weak self] action in self?.handleOnboardingAction(action) }
         wireEmptySpaceView()
+        sidebar.onPasteCloudAnswer = { [weak self] answer in self?.pasteCloudAnswer(answer) }
         sidebar.onMissionQuestionClicked = { [weak self] wsIndex, colIndex, anchor in
             self?.showMissionReplyPopover(workspaceIndex: wsIndex, columnIndex: colIndex, anchor: anchor)
         }

@@ -21,7 +21,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsCodexMode: @MainActor () -> CodexLaunchMode = { .default }
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
         /// Why tasks shown in Nirux Cloud can't reach the server.
-        var cloudProblem: @MainActor () -> String? = { nil }
+        var cloudProblem: @MainActor () async -> String? = { nil }
     }
 
     static let width: CGFloat = 680
@@ -48,6 +48,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
     let problemsLabel = NSTextField(wrappingLabelWithString: "")
     let warningsLabel = NSTextField(wrappingLabelWithString: "")
     let bannerLabel = NSTextField(wrappingLabelWithString: "")
+    private(set) var cloudProblemRead: Task<Void, Never>?
     let cloudProblemLabel = NSTextField(wrappingLabelWithString: "")
 
     let spaceID: String
@@ -83,14 +84,27 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
         cloudSwitch.state = loaded.defaults.showsTasksInCloud ? .on : .off
-        let cloudProblem = loaded.defaults.showsTasksInCloud ? actions.cloudProblem() : nil
-        cloudProblemLabel.stringValue = cloudProblem?.asWarning ?? ""
-        cloudProblemLabel.isHidden = cloudProblem == nil
+        refreshCloudProblem()
         updateRemoveButton()
         let banner = message ?? loaded.problem
         bannerLabel.stringValue = banner?.asWarning ?? ""
         bannerLabel.isHidden = banner == nil
         showProblems()
+    }
+
+    func refreshCloudProblem() {
+        cloudProblemRead?.cancel()
+        cloudProblemRead = nil
+        cloudProblemLabel.isHidden = true
+        if loaded.defaults.showsTasksInCloud {
+            cloudProblemRead = Task { [weak self, read = actions.cloudProblem] in
+                let problem = await read()
+                guard let self, !Task.isCancelled else { return }
+                cloudProblemLabel.stringValue = problem?.asWarning ?? ""
+                cloudProblemLabel.isHidden = problem == nil
+                cloudProblemRead = nil
+            }
+        }
     }
 
     // MARK: - Pop-ups
@@ -429,7 +443,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
             hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
                 + "Claude’s conversation ID, what Claude says at the end of a turn, and that turn’s end as a question any screen "
-                + "can answer. An answer is typed at Claude’s prompt once Claude waits there with nothing typed. Needs a server "
+                + "can answer. A clean prompt takes the answer automatically. After Ctrl-G or Ctrl-Z, or with a draft, click Paste it "
+                + "on the task row, then press Enter in Claude when ready. Needs a server "
                 + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Off by default.",
             note: cloudProblemLabel
         )

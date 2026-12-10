@@ -78,7 +78,6 @@ extension DailyPass {
             count(waitingOn, from: question.asked.time, until: min(question.handoff?.time ?? end, end))
             if let handoff = question.handoff { count(.user, from: handoff.time, until: end) }
         }
-        let close = ordered.first { $0.kind == .closed }?.time
         var firstPR: TimeInterval?
         if let born = ordered.first(where: { $0.kind == .request })?.time,
            let opened = ordered.first(where: { $0.kind == .pullRequest })?.time, opened >= born, inWindow(opened) {
@@ -86,7 +85,9 @@ extension DailyPass {
         }
         var rounds = 0
         var reviews = 0
-        for event in ordered {
+        var close: TimeInterval?
+        for event in ordered.reversed() {
+            if event.kind == .closed { close = event.time }
             if inWindow(event.time) {
                 if event.kind == .findings {
                     reviews += 1
@@ -136,7 +137,7 @@ extension DailyPass {
             let recorded = current == nil ? TaskThread.Store.load(from: url) : TaskThread.Store.load(workspaceID: id, stateDirectory: directory)
             guard current != nil || TaskThread.canReadArchive(recorded) else { return nil }
             let events: [TaskThread.Event]
-            let frozen = recorded.contains { $0.kind == .closed }
+            let frozen = TaskThread.isClosed(recorded)
             if frozen {
                 events = TaskThread.ordered(recorded)
             } else {
