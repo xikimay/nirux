@@ -12,6 +12,23 @@ enum ResidentTools {
     static let answerAgent = "answer_agent"
     static let names = [wakeMe, askAgent, answerAgent]
 
+    static func argumentProblem(_ tool: String, _ arguments: [String: Any]) -> String? {
+        let allowed: Set<String>
+        switch tool {
+        case wakeMe: allowed = ["at", "reason"]
+        case askAgent: allowed = ["to", "subject", "fields"]
+        case answerAgent: allowed = ["fields"]
+        default: return nil
+        }
+        var unknown = Set(arguments.keys).subtracting(allowed)
+        if allowed.contains("fields"), let fields = arguments["fields"] as? [Any] {
+            for case let field as [String: Any] in fields {
+                unknown.formUnion(Set(field.keys).subtracting(["name", "value"]).map { "fields." + $0 })
+            }
+        }
+        return unknown.isEmpty ? nil : "Unknown arguments for \(tool): " + unknown.sorted().joined(separator: ", ") + "."
+    }
+
     static func definitions(answering: Bool) -> [[String: Any]] {
         [definition, askDefinition] + (answering ? [answerDefinition] : [])
     }
@@ -27,8 +44,8 @@ enum ResidentTools {
         LeadTools.definition(
             wakeMe, title: "Note your next wake",
             description: """
-                Note when Nirux wakes you next, and why: at that time it types the reason into your prompt, in a new \
-                conversation if you rested over an hour with a heavy context, so write your notes first. One wake at a \
+                Note when Nirux wakes you next, and why. Codex receives the wake through its thread queue. Claude Code may start a new \
+                conversation after an hour at rest with a heavy context, so write down what you need first. One wake at a \
                 time: a new one replaces it. From 15 minutes to a year away. For "every morning", note tomorrow morning \
                 at each wake. It waits while the user types, a dialog is open or your last message asks them something, \
                 while your pull request rides a merge train, past the space's week budget, and past \(AgentWake.dailyCap) \
@@ -39,7 +56,7 @@ enum ResidentTools {
                 "reason": [
                     "type": "string",
                     "description": "What it is for, in a few words (at most \(AgentWake.maxReasonLength) characters): "
-                        + "typed into your prompt and shown on your row."
+                        + "delivered to your conversation and shown on your row."
                 ]
             ],
             required: ["at", "reason"]
@@ -68,7 +85,7 @@ enum ResidentTools {
                 it, it answers once in a few fields, and Nirux types its answer into your prompt, or why none came, within \
                 \(Int(AgentQuestion.deadline / 3_600)) hours. Only the subject and the fields go: put what it needs in them. The \
                 user allows the first question from you to that agent; their Allow covers the next ones. One question at a time; \
-                an agent answering one asks no one. Claude Code agents only. After asking, end your turn: don't wait or poll.
+                an agent answering one asks no one. Claude Code and Codex agents can take questions. After asking, end your turn: don't wait or poll.
                 """,
             properties: [
                 "to": ["type": "string", "description": "The agent's name, as the sidebar shows it."],

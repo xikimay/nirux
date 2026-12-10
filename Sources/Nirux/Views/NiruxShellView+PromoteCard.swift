@@ -20,7 +20,7 @@ extension NiruxShellView {
         let landing: PromoteCard.Landing? = task.isFolderTask ? nil
             : workspaces.firstIndex(where: { $0 === task }).flatMap(localMergeGitDirectory) != nil ? .keepInProject : .pullRequest
         let card = PromoteCard(
-            name: task.title, purpose: task.purpose, space: space, wakes: !claudeTerminals(of: task, snapshot: ProcessSnapshot()).isEmpty,
+            name: task.title, purpose: task.purpose, space: space, wakes: !wakeTerminals(of: task, snapshot: ProcessSnapshot()).isEmpty,
             landing: landing, character: workspaceStore.drawnCharacter(of: task),
             mayMove: { [weak self] in self?.agentLightsMayMove == true }
         )

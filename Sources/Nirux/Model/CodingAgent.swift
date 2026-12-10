@@ -30,6 +30,8 @@ enum CodingAgent: String, CaseIterable, Codable, Sendable {
 
     static let launchable = allCases.filter(\.isLaunchable)
 
+    var wakeCLI: AgentWake.CLI? { AgentWake.CLI(rawValue: rawValue) }
+
     var receivesMissionMessages: Bool {
         switch self {
         case .claude, .codex, .agy: true

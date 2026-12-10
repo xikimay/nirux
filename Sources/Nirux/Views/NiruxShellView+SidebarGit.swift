@@ -597,14 +597,11 @@ extension NiruxShellView {
                 }
                 continue
             }
-            if event.kind == .codex,
-               appliedEvent.resolution.column.captureCodexSession(
-                   sessionID: event.sessionID,
-                   soleInputDigest: event.soleInputDigest,
-                   emitterProcess: event.emitterProcess,
-                   snapshot: snapshot
-               ) {
-                changed = true
+            if event.kind == .codex {
+                let column = appliedEvent.resolution.column
+                if column.captureCodexSession(sessionID: event.sessionID, soleInputDigest: event.soleInputDigest,
+                                              emitterProcess: event.emitterProcess, snapshot: snapshot) { changed = true }
+                if endCodexWake(event, in: column, of: appliedEvent.resolution.workspace, snapshot: snapshot) { changed = true }
             }
             recordAgentSession(appliedEvent, snapshot: snapshot)
             if let entry = LoopLog.entry(of: event) {
@@ -710,8 +707,11 @@ extension NiruxShellView {
     func wireMetadataAndGitRefresh(_ workspace: WorkspaceState) {
         workspace.onMetadataChanged = { [weak self] in self?.scheduleMetadataRefresh() }
         wireThread(workspace)
-        workspace.onProgramTurnOver = { [weak self] in
-            DispatchQueue.main.async { [weak self] in self?.typeMissionMessages() }
+        workspace.onProgramTurnOver = { [weak self, weak workspace] in
+            DispatchQueue.main.async { [weak self, weak workspace] in
+                self?.typeMissionMessages()
+                if workspace?.isResident == true { self?.checkAgentWakes() }
+            }
         }
         // The header follows its title immediately (no "· path" flicker);
         // the snapshot is only taken for shell titles such as "zsh".

@@ -161,11 +161,9 @@ final class WorkspaceState {
     var talkTurn: AgentTalkTurn?
     /// The one of the three that goes first.
     var nextWake: AgentWake? { .first(.first(wake, watch), message) }
-    /// The first of the three due at `now`: one waiting to try again
-    /// after a failure doesn't hold the others back.
-    func dueWake(now: TimeInterval) -> AgentWake? {
-        let due = { (wake: AgentWake?) in wake.flatMap { $0.isDue(now: now) ? $0 : nil } }
-        return .first(.first(due(wake), due(watch)), due(message))
+    /// In delivery order, including wakes whose terminal may still be busy.
+    func dueWakes(now: TimeInterval) -> [AgentWake] {
+        [wake, watch, message].compactMap { $0 }.filter { $0.isDue(now: now) }.sorted { $0.precedes($1) }
     }
     /// What a resident's last wake found (`AgentLast`): its row's "Last"
     /// line, with a dot until the user opens it. Kept across launches; a

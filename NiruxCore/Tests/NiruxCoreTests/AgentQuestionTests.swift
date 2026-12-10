@@ -101,14 +101,14 @@ struct AgentQuestionTests {
         #expect(asked.reason == "Deductible amounts")
         #expect(asked.again(after: now, timeZone: paris) == nil)
         #expect(asked.counted(in: [], at: now, timeZone: paris) == [now])
-        #expect(asked.step(AgentWake.Agent(terminal: .claude(promptFree: true, openedOnTheWake: false), hold: nil, startsFresh: false), now: now)
+        #expect(asked.step(AgentWake.Agent(terminal: .running(promptFree: true, openedOnTheWake: false), hold: nil, startsFresh: false), now: now)
             == .write(fresh: false, late: false))
         #expect(asked.state(now: now - 5, hold: nil, atShell: false) == .waking, "never asleep, even before it goes")
         var pressed = asked
         pressed.byUser = true
         #expect(!pressed.isDue(now: now - 1) && pressed.isDue(now: now), "Wake Now waits out the other's lead")
         #expect(asked.line(.waking, when: "", other: "Moving") == "Moving asks · waits for its prompt")
-        #expect(asked.line(.waitsForClaude, when: "", other: "Moving") == "Moving asks · Claude is closed")
+        #expect(asked.line(.closed(.claude), when: "", other: "Moving") == "Moving asks · Claude is closed")
         #expect(asked.line(.blocked(why: "Codex runs there"), when: "", other: "Moving") == "Moving asks · Codex runs there")
         #expect(asked.line(.held(.overBudget), when: "", other: "Moving") == "Needs you · over budget")
         let answered = AgentWake.talk(.outcome(question(), .answered([.init(name: "a", value: "b")])), at: now)
@@ -126,7 +126,7 @@ struct AgentQuestionTests {
     @Test func theAskingRowSaysWhereItsQuestionStands() {
         var open = question()
         #expect(open.line(answerer: "Taxes", delivery: .waking) == "Asking Taxes · waits for its prompt")
-        #expect(open.line(answerer: "Taxes", delivery: .waitsForClaude) == "Asking Taxes · its Claude is closed")
+        #expect(open.line(answerer: "Taxes", delivery: .closed(.claude)) == "Asking Taxes · its Claude is closed")
         #expect(open.line(answerer: "Taxes", delivery: .held(.overBudget)) == "Asking Taxes · Taxes needs you", "the hold is the other's row's")
         #expect(open.line(answerer: "Taxes", delivery: .blocked(why: "Codex runs there")) == "Asking Taxes · Codex runs there")
         #expect(open.line(answerer: "Taxes", delivery: nil) == "Asking Taxes · Taxes is busy", "allowed, not given yet")

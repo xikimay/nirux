@@ -370,28 +370,33 @@ enum SidebarWakeOffer: Hashable {
     /// Held past the day's own (`AgentWake.dailyCap`).
     case pastDailyCap
     /// Its terminal is at the user's shell, or runs a program of theirs.
-    case claudeClosed
+    case closed(AgentWake.CLI)
 
     /// Nil: nothing of its own to press (over budget, its budget's Continue is under the row).
     init?(_ state: AgentWake.State) {
         switch state {
         case .held(.dailyCap): self = .pastDailyCap
-        case .waitsForClaude: self = .claudeClosed
+        case .closed(let cli): self = .closed(cli)
         case .next, .waking, .held(.overBudget), .held(.mergeTrain), .failed, .blocked: return nil
         }
     }
 
     @MainActor var button: String { self == .pastDailyCap ? "Continue" : NiruxShellView.wakeNowTitle }
     func accessibilityLabel(of title: String) -> String { self == .pastDailyCap ? "Continue: wake \(title) now" : "Wake \(title) now" }
-    var caption: String { self == .pastDailyCap ? "Waits for midnight" : "Starts Claude in its terminal" }
+    var caption: String {
+        switch self {
+        case .pastDailyCap: "Waits for midnight"
+        case .closed(let cli): "Starts \(cli.name) in its terminal"
+        }
+    }
     var toolTip: String {
         switch self {
         case .pastDailyCap:
             "A kept agent wakes by itself at most \(AgentWake.dailyCap) times a day. "
                 + "Continue lets this wake go, as Wake Now does; the count starts again at midnight."
-        case .claudeClosed:
+        case .closed(let cli):
             "Its terminal is at your shell, or runs a program of yours: Nirux starts nothing there by itself. "
-                + "Wake Now starts Claude there and gives it this wake; a program still running has to end first."
+                + "Wake Now starts \(cli.name) there and gives it this wake; a program still running has to end first."
         }
     }
 }
