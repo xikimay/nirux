@@ -23,7 +23,7 @@ public struct AgentNoteSource: Codable, Equatable, Sendable {
             case .wake(let reason): "during the wake for “\(reason)”"
             case .look(let subject): "while keeping an eye on “\(subject)”"
             case .question(let peer): "while answering “\(peer)”"
-            case .answer(let peer): "from “\(peer)”’s answer"
+            case .answer(let peer): "while following up on “\(peer)”’s answer"
             }
         }
     }

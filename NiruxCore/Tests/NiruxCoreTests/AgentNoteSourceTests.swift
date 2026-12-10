@@ -14,7 +14,7 @@ struct AgentNoteSourceTests {
         #expect(AgentNoteSource.Context(wake: own, peer: nil)?.words == "during the wake for “harvest”")
         #expect(AgentNoteSource.Context(wake: look, peer: nil)?.words == "while keeping an eye on “deliveries”")
         #expect(context(.question(question, from: "grove"), peer: "Grove") == "while answering “Grove”")
-        #expect(context(.outcome(question, .answered([])), peer: "Orchard") == "from “Orchard”’s answer")
+        #expect(context(.outcome(question, .answered([])), peer: "Orchard") == "while following up on “Orchard”’s answer")
         #expect(context(.outcome(question, .noAnswer), peer: "Orchard") == nil)
         #expect(context(.question(question, from: "gone"), peer: nil) == nil)
     }
