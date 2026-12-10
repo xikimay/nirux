@@ -98,7 +98,9 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.answer("\u{FEFF}!rm -rf build", to: wait)
             cloud.answer("＃ remember this", to: wait)
             let answer = cloud.answer("Yes, renew it", to: wait)
-            sync(harness, until: "the answer typed") { worker.input.contains("Yes, renew it") }
+            sync(harness, until: "the clean prompt received its answer and Enter") {
+                worker.input.contains("Yes, renew it\u{1B}[201~\n") || worker.input.contains("Yes, renew it\u{1B}[201~\r")
+            }
             XCTAssertFalse(["/clear", "rm -rf", "fix the tests", "remember this"].contains(where: worker.input.contains), "commands never typed: \(worker.input)")
             sync(harness, until: "its wait closed by that answer") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait && $0.fields["by"] as? Int == answer }
@@ -848,6 +850,54 @@ final class CloudJournalFlowTests: XCTestCase {
             [.init(pid: $0, parentPID: pid, processGroupID: editorGroup ?? $0, terminalForegroundProcessGroupID: front,
                    name: "vim", startedAt: 2, arguments: ["vim"])]
         } ?? [])
+    }
+
+    func testAutomaticEnterCannotWaitInTheQueueForAPermissionDialog() throws {
+        try withClaudeTask(workerCommand: { $0.command(holdable: true) }) { harness, task, cloud, worker in
+            let shell = harness.shell
+            let wait = try question(in: task, harness, cloud)
+            let column = try XCTUnwrap(task.columns.first)
+            let pty = try XCTUnwrap(column.pty)
+            let fd = try XCTUnwrap(pty.duplicateDescriptorForTests())
+            defer { Darwin.close(fd) }
+            worker.hold()
+            defer { worker.release() }
+            var marker: UInt8 = 35
+            XCTAssertEqual(write(fd, &marker, 1), 1)
+            harness.waitUntil("the worker took its last read before the hold") { worker.input.hasSuffix("#") }
+            let writer = shell.sideEffects.pasteCloudAnswer
+            var completePaste: (() -> Void)?
+            shell.sideEffects.pasteCloudAnswer = { pty, bytes, owner, done in
+                writer(pty, bytes, owner) { result, typedAt in
+                    completePaste = { done(result, typedAt) }
+                }
+            }
+            let seq = cloud.answer("When ready", to: wait)
+            sync(harness, until: "the paste fit in the queue") { completePaste != nil }
+            let flags = fcntl(fd, F_GETFL)
+            XCTAssertEqual(fcntl(fd, F_SETFL, flags | O_NONBLOCK), 0)
+            var filler: UInt8 = 120
+            while write(fd, &filler, 1) == 1 {}
+            let full = errno
+            XCTAssertEqual(fcntl(fd, F_SETFL, flags), 0)
+            XCTAssertEqual(full, EAGAIN)
+            try XCTUnwrap(completePaste)()
+            completePaste = nil
+            shell.sideEffects.pasteCloudAnswer = writer
+            try hook(.permissionRequest, of: column, in: shell)
+            XCTAssertTrue(pty.dialogWaitsForKeys)
+            worker.release()
+            sync(harness, until: "the worker drained the queue and the answer was recorded") {
+                !pty.isPasting && worker.input.contains("When ready") && cloud.entries.contains {
+                    $0.type == "wait.closed" && $0.fields["by"] as? Int == seq
+                }
+            }
+            pty.sendRaw("!")
+            harness.waitUntil("the worker read past any pending Enter") { worker.input.hasSuffix("!") }
+            let input = worker.input
+            let end = try XCTUnwrap(input.range(of: "When ready\u{1B}[201~")).upperBound
+            XCTAssertFalse(input[end...].contains(where: \.isNewline), "a delayed Enter could accept the dialog")
+        }
     }
 
     func testAPartialLongPasteWaitsForAnExplicitRetry() throws {

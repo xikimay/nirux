@@ -569,8 +569,19 @@ final class PtySession: @unchecked Sendable {
     }
 
     func submitPastedPrompt(keepingInFront process: ProcessInstance) {
+        // The prompt check applies now. A full input queue leaves Enter to the user.
+        guard !hasExited, !isPasting, !dialogWaitsForKeys, let fd = state.duplicateDescriptor() else { return }
+        defer { close(fd) }
+        let group = getpgid(process.pid)
+        guard group > 0, tcgetpgrp(fd) == group else { return }
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+        defer { _ = fcntl(fd, F_SETFL, flags) }
+        var enter: UInt8 = 13
+        guard write(fd, &enter, 1) == 1 else { return }
         state.machine.notePromptFromUser()
-        pasteInBackground("\r", keepingInFront: process, cancelled: { false }) { _, _ in }
+        state.noteTypedInput(Data([enter]))
+        state.machine.noteUserInput(now: state.now)
     }
 
     /// A long paste is still being written: anything typed now would land
@@ -1562,6 +1573,7 @@ private final class PtyState: @unchecked Sendable {
         guard ptyFd >= 0 else { return }
         withUnsafeTemporaryAllocation(byteCount: 8192, alignment: 1) { buffer in
             let bytesRead = read(ptyFd, buffer.baseAddress, buffer.count)
+            if bytesRead < 0, errno == EAGAIN || errno == EINTR { return }
             guard bytesRead > 0 else {
                 // EOF — the child is gone; stop writes from hitting a closed fd.
                 ptyFd = -1
