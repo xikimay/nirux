@@ -69,6 +69,8 @@ The server takes an archive of at most 24 MB (32 MiB in base64), and Cloudflare 
 
 While the server holds the task, its row says so before anything else, with a **Resume Here** button under it: "On Nirux Cloud", and what its Claude does there (working, needs you, idle, stopped), read from the server every 30 seconds. Its terminal is covered with the same, and Resume Here and Open Nirux Cloud: typing there would start a second copy. While a task moves, the row and the terminal say the step: packing, stopping Claude here, sending, asking for it back, what the server's Claude does meanwhile, bringing back the files, restarting Claude.
 
+When its Claude asks for a tool or ends a turn there, Nirux gives the banner a task here gives while Nirux is in the background: "claude on <server> needs permission" or "finished its turn", and the task's name, never what Claude said. With Settings › Notifications › **Alert only when Claude asks something**, Sonnet first reads the turn's last message from the server, as for a task here: a turn that needs nothing stays quiet, and one it can't read alerts. A wait answered from another screen before the next reading gives none, and neither does the first reading after Nirux starts.
+
 If a move fails, the row and the terminal say why, and offer what is safe now:
 
 - **Retry**: the task is still on the server. Retrying checks where it is before it moves anything.

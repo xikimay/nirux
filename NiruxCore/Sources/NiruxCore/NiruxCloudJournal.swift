@@ -66,6 +66,39 @@ extension NiruxCloud {
             if let opened, !closed.contains(opened), !open.contains(opened) { open.append(opened) }
         }
     }
+
+    /// What the agent last said: the message its turn ended on.
+    public static func lastAgentMessage(_ journal: [Entry]) -> String? {
+        journal.reversed().lazy.compactMap { entry -> String? in
+            if case .message(.agent, let text, _) = entry.data { text } else { nil }
+        }.first
+    }
+
+    /// What the user hears of a task the server runs, from its status at
+    /// one reading of GET /tasks to the next. A first reading (a launch, a
+    /// server back) saw no change: no news.
+    public enum News: Equatable, Sendable {
+        /// The agent asks to use a tool.
+        case asksPermission
+        /// The agent ended its turn and waits for a reply.
+        case turnEnded
+
+        public init?(from before: String?, to after: String?) {
+            switch (before.flatMap(Status.init(rawValue:)), after.flatMap(Status.init(rawValue:))) {
+            case (let before?, .needsYou?) where before != .needsYou: self = .asksPermission
+            case (.working?, .idle?), (.needsYou?, .idle?): self = .turnEnded
+            default: return nil
+            }
+        }
+
+        /// The status that says it, while it still holds.
+        public var status: Status {
+            switch self {
+            case .asksPermission: .needsYou
+            case .turnEnded: .idle
+            }
+        }
+    }
 }
 
 extension NiruxCloud.EntryData: Codable {

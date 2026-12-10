@@ -453,8 +453,45 @@ extension NiruxShellView {
                     held.forEach { cloudStatuses.removeValue(forKey: $0) }
                     continue
                 }
-                for id in held { cloudStatuses[id] = tasks.first { $0.id == id } }
+                for id in held {
+                    let summary = tasks.first { $0.id == id }
+                    if summary?.owner == .cloud, summary?.wanted == .cloud,
+                       let news = NiruxCloud.News(from: cloudStatuses[id]?.status, to: summary?.status) {
+                        Task { await tell(news, of: id, on: server, client: client) }
+                    }
+                    cloudStatuses[id] = summary
+                }
             }
+        }
+    }
+
+    /// A task the server runs asks for a tool or ended its turn: the banner
+    /// a task here gives, naming the task and nothing its agent said. With
+    /// "Alert only when Claude asks something", Sonnet reads the turn's last
+    /// message first, as for a task here; a turn it can't read alerts.
+    private func tell(_ news: NiruxCloud.News, of id: String, on server: URL, client: NiruxCloudClient) async {
+        let reason: AgentAttentionReason? = switch news {
+        case .asksPermission: .permission(tool: nil, summary: nil)
+        case .turnEnded: await turnEndReason(of: id, client: client)
+        }
+        guard let reason, cloudStatuses[id]?.status == news.status.rawValue,
+              let task = workspaces.first(where: { $0.cloudTask?.id == id })
+        else { return }
+        NiruxNotifier.shared.postAgentAttention(
+            workspaceID: task.id, workspaceTitle: task.title, columnIndex: nil,
+            processName: "claude on \(CloudSettingsPane.name(server))", reason: reason
+        )
+    }
+
+    /// Nil when Sonnet read no question in the turn's last message.
+    private func turnEndReason(of id: String, client: NiruxCloudClient) async -> AgentAttentionReason? {
+        guard let classifier = AgentHookCenter.shared.turnEndClassifier,
+              let message = try? await NiruxCloud.lastAgentMessage(client.wholeJournal(id)).flatMap({ TurnEndText.excerpt($0) })
+        else { return .turnFinished }
+        return switch await classifier.classify(message) {
+        case .asks: .askedInReply(nil)
+        case .done: nil
+        case .unknown: .turnFinished
         }
     }
 

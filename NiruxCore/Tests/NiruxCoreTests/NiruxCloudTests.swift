@@ -19,6 +19,18 @@ struct NiruxCloudTests {
         #expect(read("") == nil && read("https://") == nil)
     }
 
+    @Test func aTaskTheServerRunsIsNewsWhenItsAgentAsksOrEndsItsTurn() {
+        let news = { NiruxCloud.News(from: $0, to: $1) }
+        #expect(news("working", "needs-you") == .asksPermission)
+        #expect(news("idle", "needs-you") == .asksPermission, "a reply and a request between two readings")
+        #expect(news("working", "idle") == .turnEnded)
+        #expect(news("needs-you", "idle") == .turnEnded, "answered, then the turn ended")
+        #expect(news(nil, "needs-you") == nil, "a first reading saw no change")
+        #expect(news("needs-you", "needs-you") == nil)
+        #expect(news("idle", "working") == nil && news("working", "stopped") == nil && news("idle", "idle") == nil)
+        #expect(news("working", "waiting") == nil, "a newer server's status")
+    }
+
     // A failed request reads as what to check, credential first.
     @Test func aTaskTitleFitsWhatTheServerTakes() {
         #expect(NiruxCloud.taskTitle(" Fix the tests ") == "Fix the tests")

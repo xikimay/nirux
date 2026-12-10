@@ -358,6 +358,55 @@ final class CloudHandoffFlowTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// A task the server runs gives the banner a task here gives when its
+    /// agent asks for a tool or ends a turn, naming the task and nothing it
+    /// said. With "Alert only when Claude asks something", a turn Sonnet
+    /// reads as done stays quiet.
+    func testATaskOnlineAlertsWhenItsAgentNeedsYou() throws {
+        try withClaudeTask { harness, task, cloud, _, _ in
+            harness.shell.sendOnline(task)
+            harness.waitUntil("the task online") { task.cloudTask?.id != nil && harness.shell.cloudMoves[task.id] == nil }
+            let id = try XCTUnwrap(task.cloudTask?.id)
+            let notifier = NiruxNotifier.shared
+            let (deliver, classifier) = (notifier.deliver, AgentHookCenter.shared.turnEndClassifier)
+            defer { (notifier.deliver, AgentHookCenter.shared.turnEndClassifier) = (deliver, classifier) }
+            AgentHookCenter.shared.turnEndClassifier = nil
+            var banners: [String] = []
+            notifier.isAvailable = true
+            notifier.deliver = { request in
+                XCTAssertEqual(request.content.userInfo["workspaceID"] as? String, task.id, "a click shows the task")
+                banners.append([request.content.title, request.content.subtitle, request.content.body].joined(separator: " | "))
+            }
+            @MainActor func read(_ status: String, said: String? = nil) {
+                cloud.statuses[id] = status
+                said.map { cloud.said.append($0) }
+                harness.waitUntil("the server read as \(status)") {
+                    harness.shell.refreshCloudStatuses()
+                    return harness.shell.cloudStatuses[id]?.status == status
+                }
+            }
+
+            read("needs-you")
+            read("working")
+            read("needs-you")
+            harness.waitUntil("the permission's banner") { banners.count == 1 }
+            read("working")
+            read("idle", said: "Shall I merge #12?")
+            harness.waitUntil("the turn's banner") { banners.count == 2 }
+            AgentHookCenter.shared.turnEndClassifier = QuestionMarkClassifier()
+            read("working")
+            read("idle", said: "Merged.")
+            read("working")
+            read("idle", said: "Shall I deploy?")
+            harness.waitUntil("the question's banner") { banners.count == 3 }
+            XCTAssertEqual(banners, [
+                "claude on nirux.example.com needs permission |  | Review invoices",
+                "claude on nirux.example.com finished its turn |  | Review invoices",
+                "claude on nirux.example.com asks you something |  | Review invoices"
+            ], "none at the first reading nor for the done turn")
+        }
+    }
+
     /// The titles of the task row's menu.
     private func menu(of task: WorkspaceState, in harness: UIFlowHarness) -> [String] {
         guard let index = harness.shell.workspaces.firstIndex(where: { $0 === task }) else { return [] }
@@ -425,6 +474,10 @@ private final class FakeCloud {
     /// The next conversation sent back is lost on the way.
     var loseSessionOnce = false
     var holdsOn = false
+    /// What its runner says each task's agent does.
+    var statuses: [String: String] = [:]
+    /// What the agent said online, oldest first.
+    var said: [String] = []
     /// What Claude did online, before the session goes back.
     var handBack: ((inout [String: Any]) -> Void)?
 
@@ -439,7 +492,9 @@ private final class FakeCloud {
         let method = request.httpMethod ?? "GET"
         if method == "GET", parts == ["tasks"] {
             tasks.keys.forEach(settle)
-            var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] }
+            var listed = tasks.map { id, task in
+                ["id": id, "title": task.title, "owner": task.owner, "wanted": task.wanted, "status": statuses[id]].compactMapValues { $0 }
+            }
             if loseAnswers, let first = listed.first {
                 listed = hideImport ? [] : listed
                 listed.append(first.merging(["id": "task_other"]) { _, other in other })
@@ -459,7 +514,10 @@ private final class FakeCloud {
         let id = parts[1]
         if method == "GET", parts[2] == "journal" {
             let session = id == "task_other" && !duplicateSession ? "unrelated" : sessionIDs.first ?? ""
-            return try reply([["seq": 2, "type": "agent.session", "data": ["id": session]]])
+            let messages = said.enumerated().map { said -> [String: Any] in
+                ["seq": 3 + said.offset, "type": "message", "data": ["from": "agent", "text": said.element]]
+            }
+            return try reply([["seq": 2, "type": "agent.session", "data": ["id": session]]] + messages)
         }
         if method == "POST", parts[2] == "request" {
             requestedIDs.append(id)
@@ -484,5 +542,12 @@ private final class FakeCloud {
         handBack?(&task.session)
         task.owner = "mac"
         tasks[id] = task
+    }
+}
+
+/// Reads a question in a message that ends on one.
+private struct QuestionMarkClassifier: TurnEndClassifier {
+    func classify(_ message: String) async -> TurnEndVerdict {
+        message.hasSuffix("?") ? .asks(nil) : .done
     }
 }
