@@ -146,6 +146,7 @@ final class WorkspaceState {
     /// as a wake is: a question to answer, or what came of its own
     /// (NiruxShellView+Talk). Kept across launches; a task let go loses it.
     var message: AgentWake?
+    var isTypingMessage = false
     /// The question it asked another agent of its space, until it ends.
     /// Kept across launches; a task let go loses it.
     var asking: AgentQuestion?

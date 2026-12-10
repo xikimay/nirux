@@ -76,7 +76,8 @@ extension NiruxShellView {
     /// Claude can't be read or reached now.
     @discardableResult
     func wake(_ task: WorkspaceState, now: TimeInterval, snapshot: ProcessSnapshot) -> AgentWake.Step? {
-        guard let wake = task.dueWake(now: now), let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
+        guard !task.isTypingMessage, let wake = task.dueWake(now: now),
+              let target = wakeTarget(task, wake: wake, snapshot: snapshot, now: now) else { return nil }
         let step = wake.step(target.agent, now: now)
         // A message keeps its own words: the merge is said at a wake or a look.
         let merged = wake.talk == nil ? mergedNote(of: task) : nil
@@ -144,10 +145,18 @@ extension NiruxShellView {
         cutColumns(of: task).isEmpty ? nil : wakeHold(of: task, now: now)
     }
 
-    /// Why `task`'s wake would wait at `now`: its open pull request's
-    /// train first, which ends by itself.
+    /// A train can still be checking a merge when GitHub already calls the pull request merged.
     func wakeHold(of task: WorkspaceState, now: TimeInterval) -> AgentWake.Hold? {
-        if let pullRequest = task.prInfo, pullRequest.state == .open, mergeQueueHolds(pullRequest) { return .mergeTrain }
+        if let pr = task.prInfo, let repository = GitHubRepository(pullRequestURL: pr.url) {
+            if mergeQueueHolds(pr) { return .mergeTrain }
+            if !mergeQueues.values.contains(where: { $0.queueRepository == repository && $0.isRunning && !$0.isDryRun }),
+               MergeQueueLock.mayBeHeld(at: mergeQueueLockFolder.appendingPathComponent(MergeQueueLock.fileName(for: repository))) {
+                return .mergeTrain
+            }
+        } else if task.pullRequestReadAt == nil || task.prInfo != nil {
+            if mergeQueues.values.contains(where: { $0.isRunning || $0.runsElsewhere })
+                || MergeQueueLock.anyMayBeHeld(in: mergeQueueLockFolder) { return .mergeTrain }
+        }
         return AgentWake.hold(overBudget: isOverBudget(task), wokeAt: task.wokeAt, now: now, timeZone: .current)
     }
 
@@ -273,13 +282,21 @@ extension NiruxShellView {
     ) {
         guard let pty = column.pty, let paste = TypedPromptSanitizer.bracketedPaste(for: prompt) else { return }
         let next = wake.again(after: now, timeZone: .current)
-        task[keyPath: wake.slot] = next
+        if wake.talk != nil {
+            task.isTypingMessage = true
+        } else {
+            task[keyPath: wake.slot] = next
+        }
         saveState()
         updateSidebar()
         typeMissionPrompt(paste, into: pty, keepingInFront: process) { [weak self, weak task, weak column] typed in
             guard let self, let task else { return }
             // Another agent's message its agent can't have read whole goes again.
             let again = typed == .left || (wake.talk != nil && [.cut, .endedBeforeEnter].contains(typed))
+            if wake.talk != nil {
+                task.isTypingMessage = false
+                if !again, task.message?.talk == wake.talk { task.message = nil }
+            }
             if !again {
                 task.wokeAt = wake.counted(in: task.wokeAt, at: now, timeZone: .current)
                 if let merged { task.mergeTold = merged }
@@ -289,7 +306,7 @@ extension NiruxShellView {
                 if typed == .sent { column?.wakeWent(at: now) } else if task.wakeTurnEnded(wokeAt: now, nil) { self.updateSidebar() }
                 self.saveState()
             }
-            if again, task.isResident, task[keyPath: wake.slot] == next {
+            if again, wake.talk == nil, task.isResident, task[keyPath: wake.slot] == next {
                 task[keyPath: wake.slot] = wake
                 self.saveState()
                 self.updateSidebar()

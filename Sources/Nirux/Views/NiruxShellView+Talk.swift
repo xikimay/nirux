@@ -78,7 +78,7 @@ extension NiruxShellView {
         } else if wakeHold(of: answerer, now: now) == .mergeTrain {
             "Your question to “\(name)” waits for the merge train."
         } else {
-            "Asked: Nirux wakes “\(name)” with your question."
+            "Your question to “\(name)” is queued."
         }
         answer(receipt
             + " What comes of it, its answer or why none came, Nirux types into your prompt; a question ends after \(hours) hours. "

@@ -1203,7 +1203,7 @@ final class AgentWakeFlowTests: XCTestCase {
             XCTAssertNotEqual(held.rowSummary.mark, .needsYou, "it ends by itself")
             XCTAssertFalse(kept.claude.input.contains("[Nirux]"))
             kept.task.prInfo = Self.pullRequest(.merged)
-            XCTAssertNil(shell.wakeHold(of: kept.task, now: now), "a merged pull request rides no train")
+            XCTAssertEqual(shell.wakeHold(of: kept.task, now: now), .mergeTrain, "the train can still be checking the merge")
             kept.task.prInfo = Self.pullRequest(.open)
 
             lock.release()

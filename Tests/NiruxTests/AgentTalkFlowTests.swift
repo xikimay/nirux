@@ -174,8 +174,9 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertNil(moving.task.message, "answered: nothing more to tell")
             XCTAssertEqual(moving.claude.input.components(separatedBy: "[Nirux]").count, 2, "told once")
 
+            taxes.task.wokeAt = Array(repeating: Date().timeIntervalSince1970, count: AgentWake.dailyCap)
             let again = try ask("Taxes", "Receipts kept", from: moving, harness)
-            XCTAssertTrue(again.text.hasPrefix("Asked: Nirux wakes “Taxes” with your question."), again.text)
+            XCTAssertTrue(again.text.hasPrefix("Your question to “Taxes” is queued."), again.text)
             XCTAssertEqual(taxes.task.message?.talk?.question.subject, "Receipts kept")
             let (asking, message) = (moving.task.asking, taxes.task.message)
             taxes.task.talkTurn = AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: 5)
@@ -188,6 +189,23 @@ final class AgentTalkFlowTests: XCTestCase {
             XCTAssertEqual(restored(taxes.task.id)?.talkTurn, AgentTalkTurn(startedAt: 1, agentUUID: taxes.agentUUID, inputAt: nil),
                            "a turn the quit cut asks no one until it ends")
         }
+    }
+
+    private func pullRequest(_ state: GitHub.PullRequestState, number: Int = 4) -> PRInfo {
+        PRInfo(number: number, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
+               url: "https://github.com/acme/widgets/pull/\(number)", additions: nil, deletions: nil, changedFiles: nil)
+    }
+
+    private func checkSingleDelivery(to receiver: Kept, in harness: UIFlowHarness, at now: TimeInterval) throws {
+        harness.waitUntil("Finch received the question and its turn started") {
+            receiver.column?.wakeTurn != nil && receiver.claude.input.contains("Its words end there.")
+        }
+        harness.shell.checkAgentWakes(now: now)
+        let marker = UUID().uuidString
+        try XCTUnwrap(receiver.column?.pty).sendRaw(marker, typedByNirux: true)
+        harness.waitUntil("Finch read past the final wake check") { receiver.claude.input.contains(marker) }
+        XCTAssertNil(receiver.task.message)
+        XCTAssertEqual(receiver.claude.input.components(separatedBy: "about “Map legend”").count - 1, 1)
     }
 
     func testQuestionIsDeliveredOnceAfterItsPullRequestMerges() throws {
@@ -204,45 +222,78 @@ final class AgentTalkFlowTests: XCTestCase {
             let sender = try kept("Atlas", harness)
             let receiver = try kept("Finch", harness)
             sender.task.mayAsk = [receiver.task.id]
-            func pullRequest(_ state: GitHub.PullRequestState) -> PRInfo {
-                PRInfo(number: 4, state: state, isDraft: false, ciStatus: nil, checks: [], reviewDecision: nil, mergeable: nil,
-                       url: "https://github.com/acme/widgets/pull/4", additions: nil, deletions: nil, changedFiles: nil)
-            }
             receiver.task.prInfo = pullRequest(.open)
             shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
-            let queue = shell.mergeQueue(projectID: receiver.task.profileID, repository: MQ.widgets)
-            var engine = MergeQueue.Engine(settings: MQ.settings(), entries: [MQ.entry(4, head: MQ.sha("a"))])
-            _ = engine.handle(.start, now: 0)
-            MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date()).save(to: try XCTUnwrap(queue.files?.state))
             let due: TimeInterval
             do {
                 let lock = try XCTUnwrap(MergeQueueLock.acquire(repository: MQ.widgets, folder: shell.mergeQueueLockFolder))
                 defer { lock.release() }
-                queue.reloadSaved()
-                XCTAssertTrue(queue.runsElsewhere)
                 let reply = try ask("Finch", "Map legend", from: sender, harness)
                 XCTAssertFalse(reply.isError, reply.text)
                 XCTAssertTrue(reply.text.contains("waits for the merge train"), reply.text)
                 due = try XCTUnwrap(receiver.task.message?.at)
-                shell.checkAgentWakes(now: due)
-                XCTAssertNotNil(receiver.task.message)
-                XCTAssertFalse(receiver.claude.input.contains("Map legend"))
-                XCTAssertEqual(try line(of: receiver.task, in: shell), "Waits for the merge train")
-                receiver.task.prInfo = pullRequest(finalState)
-                if finalState == .merged {
-                    shell.checkAgentWakes(now: due + 60)
-                    XCTAssertNil(receiver.task.message)
+                for info in [receiver.task.prInfo, nil, pullRequest(finalState)] {
+                    receiver.task.prInfo = info
+                    shell.checkAgentWakes(now: due)
+                    XCTAssertNotNil(receiver.task.message)
+                    XCTAssertFalse(receiver.claude.input.contains("Map legend"))
+                    XCTAssertEqual(try line(of: receiver.task, in: shell), "Waits for the merge train")
                 }
             }
-            queue.reloadSaved()
-            XCTAssertFalse(queue.runsElsewhere)
-            if finalState == .open { shell.checkAgentWakes(now: due + 60) }
-            harness.waitUntil("Finch received the question and its turn started") {
-                receiver.column?.wakeTurn != nil && receiver.claude.input.contains("Its words end there.")
+            shell.checkAgentWakes(now: due + 60)
+            try checkSingleDelivery(to: receiver, in: harness, at: due + 120)
+        }
+    }
+
+    func testLocalTrainHoldsOnlyItsOwnEntries() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sender = try kept("Atlas", harness)
+            let receiver = try kept("Finch", harness)
+            sender.task.mayAsk = [receiver.task.id]
+            receiver.task.prInfo = pullRequest(.open)
+            var world = MQ.World()
+            let head = MQ.sha("a")
+            world.pullRequests[4] = MQ.pullRequest(4, head: head)
+            world.checks[head] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
+            shell.mergeQueueClient = FakeQueueClient(world: world, isDryRun: true)
+            shell.mergeQueueLockFolder = URL(fileURLWithPath: harness.root).appendingPathComponent("locks")
+            let queue = shell.mergeQueue(projectID: receiver.task.profileID, repository: MQ.widgets)
+            XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(4, head: head)]))
+            defer { queue.stop() }
+            XCTAssertFalse(try ask("Finch", "Map legend", from: sender, harness).isError)
+            let due = try XCTUnwrap(receiver.task.message?.at)
+            shell.checkAgentWakes(now: due)
+            XCTAssertNotNil(receiver.task.message)
+            receiver.task.prInfo = pullRequest(.open, number: 5)
+            XCTAssertTrue(queue.isRunning)
+            shell.checkAgentWakes(now: due + 60)
+            try checkSingleDelivery(to: receiver, in: harness, at: due + 120)
+        }
+    }
+
+    func testWakeChecksDuringALongQuestionPasteDeliverOneCopy() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let sender = try kept("Atlas", harness)
+            let receiver = try kept("Finch", harness)
+            sender.task.mayAsk = [receiver.task.id]
+            let fields = (1...6).map { ["name": "Field \($0)", "value": String(repeating: "界", count: 100)] }
+            XCTAssertFalse(try ask("Finch", "Map legend", fields: fields, from: sender, harness).isError)
+            let message = try XCTUnwrap(receiver.task.message)
+            var checkedBeforeEnter = false
+            shell.sideEffects.willPressEnter = { _ in
+                guard !checkedBeforeEnter else { return }
+                checkedBeforeEnter = true
+                shell.settleTalks(now: message.at + 60)
+                XCTAssertEqual(receiver.task.message, message)
+                XCTAssertNil(shell.wake(receiver.task, now: message.at + 60, snapshot: ProcessSnapshot()))
             }
-            shell.checkAgentWakes(now: due + 120)
-            XCTAssertNil(receiver.task.message)
-            XCTAssertEqual(receiver.claude.input.components(separatedBy: "about “Map legend”").count - 1, 1)
+            defer { shell.sideEffects.willPressEnter = { _ in } }
+            shell.checkAgentWakes(now: message.at)
+            XCTAssertEqual(receiver.task.message, message)
+            try checkSingleDelivery(to: receiver, in: harness, at: message.at + 120)
+            XCTAssertTrue(checkedBeforeEnter)
         }
     }
 
@@ -295,7 +346,7 @@ final class AgentTalkFlowTests: XCTestCase {
             // Before the Allow the question is Moving's alone: Taxes is neither locked nor told of it.
             garden.task.mayAsk = [taxes.task.id]
             let seeds = try ask("Taxes", "Seeds", from: garden, harness)
-            XCTAssertTrue(seeds.text.hasPrefix("Asked: "), seeds.text)
+            XCTAssertTrue(seeds.text.hasPrefix("Your question to “Taxes” is queued."), seeds.text)
             XCTAssertEqual(try refusal("Garden", from: taxes),
                            "Another agent's question to you is open: an agent answering one asks no one. Ask again later. Nothing was asked.")
             // Allowed while Taxes is busy, Moving's question goes once Taxes is free.
@@ -405,7 +456,7 @@ final class AgentTalkFlowTests: XCTestCase {
             try told("the user withdrew your question to “Taxes” about “Receipts kept”.")
             XCTAssertFalse(try menu().items.map(\.title).contains(withdraw))
 
-            XCTAssertTrue(try ask("Taxes", "Rent paid", from: moving, harness).text.hasPrefix("Asked: "), "allowed")
+            XCTAssertTrue(try ask("Taxes", "Rent paid", from: moving, harness).text.hasPrefix("Your question to “Taxes” is queued."), "allowed")
             let goes = Date().timeIntervalSince1970 + NiruxShellView.listingLead
             shell.checkAgentWakes(now: goes)
             harness.waitUntil("the question in its prompt") { taxes.claude.input.contains("about “Rent paid”.") }
