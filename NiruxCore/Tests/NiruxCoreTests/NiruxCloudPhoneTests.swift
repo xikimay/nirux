@@ -1,0 +1,129 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import NiruxCore
+
+/// The phone's side of pairing and signing in, against a server that answers from a script.
+struct NiruxCloudPhoneTests {
+    static let pairing = NiruxCloud.PairingCode(
+        server: URL(string: "https://cloud.example.com")!, device: "dev_0000000003", secret: Data(repeating: 9, count: 32).base64URL,
+        token: NiruxCloud.ServiceToken(clientID: "phones.access", clientSecret: "ph0nes")
+    )
+    static let token = #"{"token":"t1","expiresAt":"2026-12-10T11:00:00.000Z"}"#
+    static let tokenNow = Date(timeIntervalSince1970: 1_796_896_800) // 2026-12-10T10:00:00Z
+    static let key = try! P256.Signing.PrivateKey(rawRepresentation: Data(repeating: 1, count: 32))
+    static let code = NiruxCloud.Pairing.code(publicKey: key.point)
+
+    static func claim(_ state: String = "claimed", code: String = code) -> Script.Answer {
+        .ok(#"{"state":"\#(state)","code":"\#(code)"}"#)
+    }
+
+    /// Failed asks are asked again, the first claim too; the pairing ends at Allow, before any sign-in.
+    @Test func aPairingWaitsForTheMac() async throws {
+        let server = Script(["claim": [.status(503), Self.claim(), .status(503), Self.claim(), Self.claim("approved")]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes == [Self.code] && end == .allowed)
+        #expect(server.asked == ["claim", "claim", "claim", "claim", "claim"])
+    }
+
+    @Test(arguments: [("denied", NiruxCloud.PhonePairing.denied), ("expired", .expired), ("revoked", .expired)])
+    func aPairingEndsAsTheServerSays(state: String, last: NiruxCloud.PhonePairing) async throws {
+        let server = Script(["claim": [Self.claim(), Self.claim(state)]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes == [Self.code] && end == last)
+    }
+
+    @Test func aRefusalWhileWaitingEndsThePairing() async throws {
+        let server = Script(["claim": [Self.claim(), .status(403, #"{"error":"no"}"#)]])
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 403, reason: "no")) { try await Self.pair(server) }
+    }
+
+    @Test func passingFailuresStopAtThePatience() async throws {
+        let server = Script(["claim": [Self.claim(), .status(502), .status(502)]])
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: 1) }
+    }
+
+    /// The phone shows the code of its own key: a server answering for another key ends the pairing.
+    @Test func aCodeForAnotherKeyEndsThePairing() async throws {
+        let server = Script(["claim": [Self.claim(code: Self.code == "000000" ? "000001" : "000000")]])
+        await #expect(throws: NiruxCloudClient.Failure.unreadable("the server’s code is not this iPhone’s")) { try await Self.pair(server) }
+    }
+
+    @Test func aSlowSignInAsksForANewChallenge() async throws {
+        let server = Script([
+            "tasks": [.ok("[]")],
+            "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#), .ok(#"{"challenge":"c2","expiresAt":"x"}"#)],
+            "token": [.status(409, #"{"error":"this challenge is used or expired"}"#), .ok(Self.token)]
+        ])
+        let link = PhoneLink(NiruxCloud.PairedPhone(Self.pairing), key: Self.key, token: nil, transport: server.answer) { Self.tokenNow }
+        _ = try await link.call { try await $0.tasks() }
+        #expect(server.asked == ["challenge", "token", "challenge", "token", "tasks"])
+    }
+
+    /// Only the server's own words forget a pairing: never a slow sign-in or a 404 from what stands in front of it.
+    @Test(arguments: [
+        (409, "this device is not allowed", true), (404, "device not found", true),
+        (409, "this challenge is used or expired", false), (404, nil, false), (409, nil, false)
+    ])
+    func thePhoneIsGoneOnlyWhenTheServerSaysSo(status: Int, reason: String?, gone: Bool) {
+        #expect(NiruxCloudClient.Failure.answered(status: status, reason: reason).saysThePhoneIsGone == gone)
+    }
+
+    @Test func aLinkSignsInOnlyWhenItsTokenRunsOutOrIsRefused() async throws {
+        let server = Script([
+            "tasks": [.ok("[]"), .status(401, #"{"error":"sign this device in again"}"#), .ok("[]"), .ok("[]")],
+            "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#), .ok(#"{"challenge":"c2","expiresAt":"x"}"#)],
+            "token": [.ok(#"{"token":"t2","expiresAt":"2026-12-10T10:00:30.000Z"}"#), .ok(#"{"token":"t3","expiresAt":"2026-12-10T11:00:00.000Z"}"#)]
+        ])
+        let fresh = NiruxCloud.DeviceToken(token: "t1", expiresAt: "2026-12-10T11:00:00.000Z")
+        let link = PhoneLink(NiruxCloud.PairedPhone(Self.pairing), key: P256.Signing.PrivateKey(), token: fresh, transport: server.answer) {
+            Self.tokenNow
+        }
+        _ = try await link.call { try await $0.tasks() }
+        _ = try await link.call { try await $0.tasks() }
+        _ = try await link.call { try await $0.tasks() }
+        #expect(server.asked == ["tasks", "tasks", "challenge", "token", "tasks", "challenge", "token", "tasks"])
+        #expect(server.bearers == ["t1", "t1", nil, nil, "t2", nil, nil, "t3"])
+    }
+
+    static func pair(_ server: Script, patience: Int = 120) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
+        let client = NiruxCloudClient(server: pairing.server, token: pairing.token, transport: server.answer)
+        let shown = Shown()
+        let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, patience: patience) {
+            await shown.add($0)
+        }
+        return (await shown.codes, end)
+    }
+}
+
+private actor Shown {
+    private(set) var codes: [String] = []
+    func add(_ code: String) { codes.append(code) }
+}
+
+/// Answers each route's requests in turn, and keeps what was asked.
+final class Script: @unchecked Sendable {
+    enum Answer { case ok(String), status(Int, String = "{}") }
+    private let lock = NSLock()
+    private var left: [String: [Answer]]
+    private(set) var asked: [String] = []
+    private(set) var bearers: [String?] = []
+
+    init(_ answers: [String: [Answer]]) { left = answers }
+
+    var answer: NiruxCloudClient.Transport {
+        { [self] request in
+            let route = request.url!.lastPathComponent
+            let answer = lock.withLock {
+                asked.append(route)
+                bearers.append(request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) })
+                return left[route]?.isEmpty == false ? left[route]!.removeFirst() : .status(500)
+            }
+            let (status, body) = switch answer {
+            case .ok(let body): (200, body)
+            case .status(let status, let body): (status, body)
+            }
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+}

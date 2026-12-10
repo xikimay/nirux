@@ -131,6 +131,25 @@ extension NiruxCloud {
     }
 }
 
+/// The key a phone pairs with: in its Secure Enclave on a device, in memory
+/// on a simulator or in a test.
+public protocol DeviceKey: Sendable {
+    /// The 65-byte X9.63 point the server keeps.
+    var point: Data { get }
+    /// An ECDSA P-256 SHA-256 signature, DER-encoded as the server reads it.
+    func sign(_ data: Data) throws -> Data
+}
+
+extension P256.Signing.PrivateKey: DeviceKey {
+    public var point: Data { publicKey.x963Representation }
+    public func sign(_ data: Data) throws -> Data { try signature(for: data).derRepresentation }
+}
+
+extension SecureEnclave.P256.Signing.PrivateKey: DeviceKey {
+    public var point: Data { publicKey.x963Representation }
+    public func sign(_ data: Data) throws -> Data { try signature(for: data).derRepresentation }
+}
+
 extension Data {
     /// Base64url, padded or not, as the server writes keys and secrets.
     public init?(base64URL: String) {
@@ -198,6 +217,22 @@ extension NiruxCloudClient {
 
     public func deviceChallenge(_ id: String) async throws -> NiruxCloud.DeviceChallenge {
         try await send("POST", "devices/\(id)/challenge")
+    }
+
+    /// Claims the pairing the QR code carries with the phone's key; asked
+    /// again with the same key, says where the pairing stands.
+    public func claim(_ pairing: NiruxCloud.PairingCode, key: any DeviceKey, name: String) async throws -> NiruxCloud.DeviceClaimed {
+        guard let proof = NiruxCloud.Pairing.proof(secret: pairing.secret, publicKey: key.point) else {
+            throw Failure.unreadable("the pairing's secret")
+        }
+        return try await claimDevice(pairing.device, publicKey: key.point, proof: proof, name: name)
+    }
+
+    /// A device token for an allowed phone: a fresh challenge, signed with the key that claimed.
+    public func signIn(_ device: String, key: any DeviceKey) async throws -> NiruxCloud.DeviceToken {
+        let asked = try await deviceChallenge(device)
+        let signature = try key.sign(NiruxCloud.Pairing.signedText(device: device, challenge: asked.challenge))
+        return try await deviceToken(device, challenge: asked.challenge, signature: signature)
     }
 
     /// A token for the challenge signed with the key that claimed (DER).
