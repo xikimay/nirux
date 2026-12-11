@@ -38,4 +38,20 @@ final class WorkspaceCloseReleaseTests: XCTestCase {
             }
         }
     }
+
+    /// A terminal still held when its workspace closes before its shell
+    /// starts never starts one: no hang-up would end it.
+    func testAClosedWorkspacesTerminalStartsNoShell() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            shell.addWorkspace(title: "closing", cwd: harness.repo, activate: false)
+            let index = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "closing" })
+            let pty = try XCTUnwrap(shell.workspaces[index].columns.first?.pty)
+            XCTAssertNil(pty.shellPID, "its start is still scheduled")
+            shell.closeWorkspace(at: index)
+            pty.start(cwd: harness.repo)
+            defer { pty.shellPID.map { _ = kill($0, SIGKILL) } }
+            XCTAssertNil(pty.shellPID)
+        }
+    }
 }

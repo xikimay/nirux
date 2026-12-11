@@ -599,7 +599,7 @@ final class ColumnState {
     private func scheduleShellStart(cwd: String, shell: ShellLine, environment: [String: String], resuming: Bool = false) {
         isShellStartScheduled = true
         let start: @MainActor @Sendable () -> Void = { [weak self, weak pty] in
-            guard let pty, pty.shellPID == nil, !pty.hasExited else { return }
+            guard let pty, pty.shellPID == nil, !pty.hasExited, !pty.isClosed else { return }
             pty.onInitialViewport = nil
             self?.onShellStarting?()
             let line = self?.scheduledCommand.map { Self.commandShell($0) } ?? shell
