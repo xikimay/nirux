@@ -486,6 +486,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
     /// "Editor review", a task of the Lead's, and a sub-task its agent
     /// started and follows per `subTasks` (a pull request number: merged),
     /// each Mission reopened at `now - 40` by a tell after its result.
+    /// Returns once each task's shell has started: one starting later, during
+    /// a close, would outlive its hang-up and hold the folder.
     private func makeSeries(
         _ harness: UIFlowHarness, lead: UIFlowHarness.Lead, subTasks: [(title: String, branch: String, merged: Int?)], now: TimeInterval
     ) throws -> (parent: WorkspaceState, parentMission: Mission, missions: [Mission]) {
@@ -527,6 +529,10 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             ), enabled: false))
             XCTAssertTrue(MissionStore.shared.markInstructionTyped(eventID: tell.event.id, at: now - 40))
             return try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id && $0.status == .active })
+        }
+        let tasks = [parent.id] + missions.map(\.childWorkspaceID)
+        harness.waitUntil("the tasks' shells started") {
+            shell.workspaces.filter { tasks.contains($0.id) }.allSatisfy { $0.columns.allSatisfy { $0.pty?.shellPID != nil } }
         }
         return (parent, parentMission, missions)
     }

@@ -157,8 +157,8 @@ final class SessionHistoryTests: XCTestCase {
         XCTAssertEqual(state.launchedSession(in: column, now: late), "s1")
         state.noteLaunch(of: "s2", in: other, now: late)
         XCTAssertEqual(state.launchedSession(in: column, now: late), "s1", "another Resume keeps it")
-        XCTAssertEqual(state.launchedSession(in: column, now: start + 599), "s1")
-        XCTAssertNil(state.launchedSession(in: column, now: start + 600))
+        XCTAssertEqual(state.launchedSession(in: column, now: start + SessionResumeState.startupHoldLimit - 1), "s1")
+        XCTAssertNil(state.launchedSession(in: column, now: start + SessionResumeState.startupHoldLimit + 1))
         XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.shellLaunch?.reachedCommand = true
         XCTAssertNil(state.launchedSession(in: column, now: late))
