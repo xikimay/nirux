@@ -145,13 +145,17 @@ extension Data {
 }
 
 extension NiruxCloudClient {
-    /// Whether the server pairs phones: protocol 4 has the routes, and pairs
-    /// once phones are set up there.
+    /// Whether the server pairs phones. One with the pairing routes (protocol
+    /// 5) says in `phones` whether they are set up; an older one says nothing.
     public func phones() async throws -> NiruxCloud.Phones {
-        struct Spoken: Decodable { let version: Int, phones: Bool? }
+        struct Spoken: Decodable { let phones: Bool? }
         do {
             let spoken: Spoken = try await send("GET", "protocol", timeout: 15)
-            return spoken.version < 4 ? .tooOld : spoken.phones == true ? .paired : .notSetUp
+            return switch spoken.phones {
+            case true?: .paired
+            case false?: .notSetUp
+            case nil: .tooOld
+            }
         } catch Failure.answered(status: 404, _) {
             return .tooOld
         }

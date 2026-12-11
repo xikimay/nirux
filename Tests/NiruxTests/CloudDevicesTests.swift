@@ -137,7 +137,7 @@ final class CloudDevicesTests: XCTestCase {
     @MainActor
     func testAServerWithoutPhonesSaysHowToSetThemUp() throws {
         let (section, server, _) = try devices()
-        server.spoken = #"{"version":4,"phones":false}"#
+        server.spoken = #"{"version":5,"phones":false}"#
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
         window.contentView = section.list
         defer { window.contentView = nil }
@@ -148,11 +148,12 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertFalse(server.requests.contains { $0.url?.path == "/devices" }, "an older server has no such route")
     }
 
-    /// A server from before phones: Devices and Add a Device… say to update it, and ask it nothing it lacks.
+    /// A server from before phones (protocol 4 has steps, not pairing): Devices
+    /// and Add a Device… say to update it, and ask it nothing it lacks.
     @MainActor
     func testAnOlderServerAsksForAnUpdate() throws {
         let (section, server, _) = try devices()
-        server.spoken = #"{"version":3}"#
+        server.spoken = #"{"version":4}"#
         let update = "nirux.example.com runs a nirux-cloud from before phones: update nirux-cloud on the server, then pair."
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
         window.contentView = section.list
@@ -213,7 +214,7 @@ final class CloudDevicesTests: XCTestCase {
         private let lock = NSLock()
         private var kept: [URLRequest] = []
         private var stage = Stage.offered
-        private var spokenProtocol = #"{"version":4,"phones":true}"#
+        private var spokenProtocol = #"{"version":5,"phones":true}"#
         private var refusedPolls = 0
         private var expiresFirst = false
         /// The code the request being answered carries.
