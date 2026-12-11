@@ -17,11 +17,14 @@ struct QRScanner: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        guard !scanner.isScanning, !context.coordinator.done else { return }
+        let coordinator = context.coordinator
+        guard !scanner.isScanning, !coordinator.done, !coordinator.broken else { return }
         do {
             try scanner.startScanning()
         } catch {
-            failed(error)
+            coordinator.broken = true
+            // Why: SwiftUI is updating views here; the note `failed` shows waits for the next turn.
+            Task { @MainActor in failed(error) }
         }
     }
 
@@ -35,6 +38,8 @@ struct QRScanner: UIViewControllerRepresentable {
         let read: (String) -> Bool
         /// A code was taken: scanning doesn't start again.
         private(set) var done = false
+        /// The camera didn't start: it isn't asked again with each update.
+        var broken = false
 
         init(read: @escaping (String) -> Bool) { self.read = read }
 

@@ -1574,6 +1574,7 @@ extension WorkspaceState {
             frontPill = nil
         }
         let col = columns.remove(at: index)
+        col.pty?.markClosed()
         col.view.removeFromSuperview()
         col.light?.removeFromSuperview()
         col.shadow?.removeFromSuperview()

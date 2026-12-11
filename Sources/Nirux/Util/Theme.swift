@@ -147,6 +147,9 @@ enum Theme {
         static var iconMark: NSFont { NSFont.systemFont(ofSize: 7, weight: .semibold) }
         /// Commands to approve, raw context.
         static var code: NSFont { NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) }
+        /// A code read on one screen to check it on another: a device's
+        /// pairing code.
+        static var pairingCode: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 40, weight: .semibold) }
         /// Titles in the glass interface's bars and lists (the command bar's
         /// task, the inbox's requests): medium, so the hierarchy comes from
         /// weight rather than colour.

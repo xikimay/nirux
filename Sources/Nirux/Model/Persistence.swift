@@ -469,6 +469,9 @@ struct PersistedSettings: Codable {
     /// Keychain only (`CloudTokenKeychain`). Nil: nothing goes to a server,
     /// and the palette doesn't offer Open Nirux Cloud.
     var cloudServer: String?
+    /// Settings › Nirux Cloud, "Show all my spaces": every space's tasks
+    /// show there, whatever its own switch says.
+    var showsAllSpacesInCloud = false
     /// A fresh install's permissions that wait until they serve; nil for an
     /// install from before, which asks at launch.
     var permissionsOnDemand: PermissionsOnDemand?
@@ -535,6 +538,7 @@ struct PersistedSettings: Codable {
         case startedTask
         case boardOrder
         case cloudServer
+        case cloudAllSpaces
         case permissionsOnDemand
         case teamOfferAfter
         case claudeManualMode
@@ -606,6 +610,7 @@ struct PersistedSettings: Codable {
         boardOrder = (try? container.decodeIfPresent(String.self, forKey: .boardOrder)).flatMap { $0 }
             .flatMap(BoardStages.Order.init(rawValue:)) ?? .sidebar
         cloudServer = (try? container.decodeIfPresent(String.self, forKey: .cloudServer)).flatMap { $0 }
+        showsAllSpacesInCloud = (try? container.decodeIfPresent(Bool.self, forKey: .cloudAllSpaces)) ?? false
         permissionsOnDemand = (try? container.decodeIfPresent(PermissionsOnDemand.self, forKey: .permissionsOnDemand)).flatMap { $0 }
         teamOfferAfter = (try? container.decodeIfPresent([String: Double].self, forKey: .teamOfferAfter)).flatMap { $0 } ?? [:]
     }
@@ -664,6 +669,7 @@ struct PersistedSettings: Codable {
         if startedTask { try container.encode(true, forKey: .startedTask) }
         if boardOrder != .sidebar { try container.encode(boardOrder.rawValue, forKey: .boardOrder) }
         try container.encodeIfPresent(cloudServer, forKey: .cloudServer)
+        if showsAllSpacesInCloud { try container.encode(true, forKey: .cloudAllSpaces) }
         try container.encodeIfPresent(permissionsOnDemand, forKey: .permissionsOnDemand)
         if !teamOfferAfter.isEmpty { try container.encode(teamOfferAfter, forKey: .teamOfferAfter) }
     }

@@ -17,6 +17,7 @@ final class CloudSettingsPane: NSObject {
     let testButton = NSButton(title: "Test Connection", target: nil, action: nil)
     let openButton = NSButton(title: "Open Nirux Cloud", target: nil, action: nil)
     let disconnectButton = NSButton(title: "Disconnect…", target: nil, action: nil)
+    private(set) lazy var allSpacesBox = SettingsForm.checkbox("Show all my spaces", target: self, action: #selector(allSpacesAction(_:)))
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
     var onResize: (() -> Void)? {
@@ -39,6 +40,10 @@ final class CloudSettingsPane: NSObject {
     /// The last check's outcome, which the app keeps: it outlives the window.
     private let lastCheck: () -> CloudCheck?
     private let noteCheck: (CloudCheck) -> Void
+    /// Settings › Nirux Cloud, "Show all my spaces"; the write says whether
+    /// it took.
+    private let readAllSpaces: () -> Bool
+    private let writeAllSpaces: (Bool) -> Bool
     /// The check the last Connect started.
     private var check: Task<Void, Never>?
 
@@ -49,6 +54,7 @@ final class CloudSettingsPane: NSObject {
         keychain: any CloudTokenStore, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
         listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void, tasksOnline: @escaping (URL) -> Int = { _ in 0 },
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
+        readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
         devices: CloudDevicesSection? = nil
     ) {
         self.devices = devices
@@ -60,6 +66,8 @@ final class CloudSettingsPane: NSObject {
         self.tasksOnline = tasksOnline
         self.lastCheck = lastCheck
         self.noteCheck = noteCheck
+        self.readAllSpaces = readAllSpaces
+        self.writeAllSpaces = writeAllSpaces
         super.init()
     }
 
@@ -171,6 +179,13 @@ final class CloudSettingsPane: NSObject {
         disconnect()
     }
 
+    @objc func allSpacesAction(_ sender: NSButton) {
+        guard writeAllSpaces(sender.state == .on) else {
+            sender.state = readAllSpaces() ? .on : .off
+            return show(Self.settingsFailure)
+        }
+    }
+
     /// `note` comes first in what the check says; `failure` begins a failed one.
     private func startCheck(_ server: URL, _ token: NiruxCloud.ServiceToken, note: String, failure: String) {
         check?.cancel()
@@ -272,6 +287,7 @@ final class CloudSettingsPane: NSObject {
         let buttons = NSStackView(views: actions.map(\.0))
         buttons.spacing = 8
         showControls()
+        allSpacesBox.state = readAllSpaces() ? .on : .off
         statusLabel.stringValue = server.map { server in
             lastCheck().flatMap { $0.server == server ? $0.outcome : nil } ?? (keychain.hasToken(for: server)
                 ? "Saved: \(Self.name(server)), with its token in the Keychain."
@@ -297,10 +313,19 @@ final class CloudSettingsPane: NSObject {
             [grid, buttons, statusLabel],
             devices?.views ?? [],
             [
+                allSpacesBox,
+                SettingsForm.hint(
+                    "Each Claude task of every space shows on this server, as Space Settings › Defaults › Show tasks in "
+                        + "Nirux Cloud shows one space’s. Off, each space’s own switch decides. Needs a server and its token above.",
+                    under: allSpacesBox
+                )
+            ],
+            [
                 SettingsForm.hint(
                     "The Client ID and the Client Secret stay in your login Keychain, and go only to this server, over "
                         + "HTTPS unless it runs on this Mac. Connect saves them and asks the server for its list of tasks; "
-                        + "Test Connection asks again. Nothing else leaves your Mac until you send a task."
+                        + "Test Connection asks again. Nothing else leaves your Mac until you send a task, or show tasks here or in a "
+                        + "space’s settings."
                 ),
                 SettingsForm.hint(
                     "Send a Claude task online from its row’s menu (right-click, or ⋯) or ⌘P › Send Task Online…. Its code "
