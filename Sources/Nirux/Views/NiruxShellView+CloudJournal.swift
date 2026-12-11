@@ -636,8 +636,8 @@ extension NiruxShellView {
     /// Hands Codex the answer to the turn end it waits at, through its own
     /// queue (`enqueueForCodex`): saved as handed first, given once Codex
     /// took it or didn't say within `CodexQueue.timeout` (it may hold it),
-    /// skipped once Codex refused it. Nirux never hands one twice: one
-    /// handed before a quit was given.
+    /// skipped once Codex refused it, or went before Nirux could hand it
+    /// over. Nirux never hands one twice: one handed before a quit was given.
     private func queueCloudAnswer(in workspace: WorkspaceState, column: ColumnState, heartbeat: ProcessSnapshot) {
         guard let held = workspace.cloudJournal, held.line.runner != nil else { return }
         let key = held.line.key
@@ -671,8 +671,7 @@ extension NiruxShellView {
         }
         guard !handed else { return }
         cloudJournalCenter.pasting.remove(key)
-        workspace.cloudJournal?.pendingPaste = nil
-        saveState()
+        settleHanded(.skips(seq: answer.seq), on: key)
     }
 
     /// What became of the answer Nirux handed Codex on line `key`.
