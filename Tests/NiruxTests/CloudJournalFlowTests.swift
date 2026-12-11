@@ -349,7 +349,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(saved.pendingPaste, tag)
             task.cloudJournal = saved.relaunched
             shell.cloudJournalCenter.pasting.removeAll()
-            sync(harness, until: "an answer handed before a quit counts as given") { closed(third)?["by"] as? Int == tag }
+            sync(harness, until: "an answer found handed after a relaunch counts as given") { closed(third)?["by"] as? Int == tag }
             finish?(.queued)
 
             let fourth = try turn(saying: "Anything else?")

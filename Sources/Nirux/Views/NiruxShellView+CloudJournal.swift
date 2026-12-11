@@ -637,7 +637,8 @@ extension NiruxShellView {
     /// queue (`enqueueForCodex`): saved as handed first, given once Codex
     /// took it or didn't say within `CodexQueue.timeout` (it may hold it),
     /// skipped once Codex refused it, or went before Nirux could hand it
-    /// over. Nirux never hands one twice: one handed before a quit was given.
+    /// over. Nirux never hands one twice: one found handed, its outcome lost
+    /// (a relaunch with that Codex still running), was given.
     private func queueCloudAnswer(in workspace: WorkspaceState, column: ColumnState, heartbeat: ProcessSnapshot) {
         guard let held = workspace.cloudJournal, held.line.runner != nil else { return }
         let key = held.line.key

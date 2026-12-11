@@ -358,7 +358,8 @@ final class AgentHookCenter {
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
         let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
-        if let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
+        // Codex's turn ends are read again each heartbeat, and its answers wait in its queue.
+        if event.kind == .claude, let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
            event.emitterProcess == nil || owner.process == event.emitterProcess {
             resolution.workspace.cloudJournal?.questionOwner?.turnEndedAt = nil
         }
