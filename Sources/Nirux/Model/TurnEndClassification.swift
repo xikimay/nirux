@@ -716,7 +716,7 @@ enum TurnEndText {
 /// runs, and whether it reads final messages: one file per Nirux process,
 /// so that two on one state directory (a debug build next to the app)
 /// don't undo each other. Without a marker naming a Nirux still running
-/// that reads them, or for an agent with another folder, receivers leave
+/// that reads them, or for a Claude with another folder, receivers leave
 /// the message out of the event queue: nothing would read it, and Stop
 /// lines would grow for nothing.
 struct TurnEndMarker: Codable, Equatable {
@@ -763,6 +763,13 @@ struct TurnEndMarker: Codable, Equatable {
     static func allowsMessage(environment: [String: String], in directory: URL = directory,
                               running: (pid_t) -> ProcessInstance? = ProcessInstance.running(pid:)) -> Bool {
         shares(environment: environment, in: directory, running: running) { $0.readsFinalMessages != false }
+    }
+
+    /// Whether a running Nirux reads final messages, whatever the agent's
+    /// configuration folder.
+    static func readsMessages(in directory: URL = directory,
+                              running: (pid_t) -> ProcessInstance? = ProcessInstance.running(pid:)) -> Bool {
+        markers(in: directory).contains { _, marker in marker.readsFinalMessages != false && running(marker.app.pid) == marker.app }
     }
 
     /// Whether an agent running with `environment` uses the configuration
