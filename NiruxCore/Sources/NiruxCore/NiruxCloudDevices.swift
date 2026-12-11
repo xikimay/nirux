@@ -215,6 +215,14 @@ extension NiruxCloudClient {
         return try await send("POST", "devices/\(id)/claim", body: Claim(publicKey: publicKey.base64URL, proof: proof, name: name))
     }
 
+    /// Tells the server where the phone rings: its APNs `token`, reached
+    /// through Apple's sandbox for a build Xcode signed. A server that
+    /// doesn't ring phones answers 409.
+    public func ringHere(_ id: String, token: Data, sandbox: Bool) async throws {
+        struct Push: Encodable { let token: String, sandbox: Bool }
+        try await perform("PUT", "devices/\(id)/push", body: Push(token: token.map { String(format: "%02x", $0) }.joined(), sandbox: sandbox))
+    }
+
     public func deviceChallenge(_ id: String) async throws -> NiruxCloud.DeviceChallenge {
         try await send("POST", "devices/\(id)/challenge")
     }

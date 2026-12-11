@@ -5,6 +5,7 @@ import SwiftUI
 struct TasksTab: View {
     @Bindable var list: TaskList
     let phone: Phone
+    let ringer: Ringer
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
@@ -12,9 +13,10 @@ struct TasksTab: View {
     /// The wait to show once its task opens.
     private let opening: String?
 
-    init(list: TaskList, phone: Phone) {
+    init(list: TaskList, phone: Phone, ringer: Ringer) {
         self.list = list
         self.phone = phone
+        self.ringer = ringer
         #if DEBUG && targetEnvironment(simulator)
         _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
         opening = UserDefaults.standard.string(forKey: "openWait")
@@ -75,6 +77,11 @@ struct TasksTab: View {
                 }
             }
             .refreshable { await list.load() }
+            .onChange(of: ringer.opened, initial: true) {
+                guard let task = ringer.opened else { return }
+                path = [task]
+                ringer.opened = nil
+            }
             .task {
                 while !Task.isCancelled {
                     await list.load()
