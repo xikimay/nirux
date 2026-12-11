@@ -137,6 +137,7 @@ extension NiruxShellView {
         defaultsActions.settingsCodexMode = { Self.currentCodexLaunchMode() }
         defaultsActions.settingsAgyMode = { Self.currentAgyLaunchMode() }
         defaultsActions.cloudProblem = { [weak self] in await self?.cloudJournalProblem() }
+        defaultsActions.showsAllSpaces = { [weak self] in self?.cloudJournalCenter.showsAllSpaces ?? false }
         // Read when its pane first shows (`onTabShown`), not for each ⌘,.
         let defaults = SpaceSettingsDefaultsPane(spaceID: spaceID, loaded: unread, actions: defaultsActions)
         let safety = SpaceSettingsSafetyPane(model: spaceSettingsSafetyModel(for: space))
