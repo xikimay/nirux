@@ -97,6 +97,9 @@ final class PtySession: @unchecked Sendable {
     /// scrollback) survives.
     var hasExited: Bool { state.hasExited }
 
+    /// Its column closed: no shell starts in it any more.
+    var isClosed: Bool { state.isClosed }
+
     /// Last applied grid size — the right starting size for a restart.
     var lastSize: (cols: Int, rows: Int) { (state.lastCols, state.lastRows) }
 
@@ -847,6 +850,9 @@ final class PtySession: @unchecked Sendable {
     /// one Claude took in by itself (main queue).
     var onUserPrompt: ((TimeInterval) -> Void)?
 
+    /// The transcript of the `claude` in front, as its hooks name it.
+    var transcriptPath: String? { state.transcriptPrompts?.path }
+
     /// What the transcript of the `claude` in front gained since the last
     /// read: who sent its prompts (see
     /// `AgentStatusMachine.noteTranscriptPrompt`). Read before Nirux
@@ -1167,6 +1173,7 @@ final class PtySession: @unchecked Sendable {
         rows: Int = 24,
         environment: [String: String] = [:]
     ) {
+        guard !state.isClosed else { return }
         // Compute PATH BEFORE fork (Foundation APIs like FileManager are not
         // async-signal-safe and crash in child processes). The effective path
         // is memoized via a static-let and only applied to the child, leaving
@@ -1285,6 +1292,9 @@ final class PtySession: @unchecked Sendable {
         if state.childPid > 0 { kill(state.childPid, SIGHUP) }
     }
 
+    /// A start scheduled before, or asked for later, then forks nothing.
+    func markClosed() { state.isClosed = true }
+
     deinit {
         state.exitSource?.cancel()
         state.readSource?.cancel()
@@ -1303,6 +1313,7 @@ private final class PtyState: @unchecked Sendable {
     var readSource: DispatchSourceRead?
     var exitSource: DispatchSourceProcess?
     var hasExited: Bool = false
+    var isClosed = false
     var onCwdChanged: ((String) -> Void)?
     var onTitleChanged: ((String) -> Void)?
     var onOsc9Received: (() -> Void)?

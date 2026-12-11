@@ -146,7 +146,8 @@ final class SessionHistoryTests: XCTestCase {
         let state = SessionResumeState()
         let column = ColumnState(url: "about:blank")
         let other = ColumnState(url: "about:blank")
-        let start = ProcessInfo.processInfo.systemUptime
+        // Whole seconds: `start + 600 - start` is exactly 600.
+        let start = ProcessInfo.processInfo.systemUptime.rounded(.up)
         state.noteLaunch(of: "s1", in: column, now: start)
         column.shellLaunch = ShellLaunch(
             command: "claude --resume s1", sessionID: "s1", setup: nil, agent: .claude, shellGeneration: column.shellGeneration, startupDeadline: 0,

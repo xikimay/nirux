@@ -22,6 +22,9 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         var settingsAgyMode: @MainActor () -> AgyLaunchMode = { .auto }
         /// Why tasks shown in Nirux Cloud can't reach the server.
         var cloudProblem: @MainActor () async -> String? = { nil }
+        /// Settings › Nirux Cloud, "Show all my spaces": on, this space's
+        /// switch stays on.
+        var showsAllSpaces: @MainActor () -> Bool = { false }
     }
 
     static let width: CGFloat = 680
@@ -83,8 +86,7 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         manageSpacesSwitch.state = loaded.defaults.tasksCanManageSpaces(inSpace: spaceID) ? .on : .off
         modelsSwitch.state = loaded.defaults.splitsClaudeModels ? .on : .off
         knowledgeSwitch.state = loaded.defaults.servesKnowledge ? .on : .off
-        cloudSwitch.state = loaded.defaults.showsTasksInCloud ? .on : .off
-        refreshCloudProblem()
+        refreshCloudSwitch()
         updateRemoveButton()
         let banner = message ?? loaded.problem
         bannerLabel.stringValue = banner?.asWarning ?? ""
@@ -92,11 +94,19 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         showProblems()
     }
 
+    func refreshCloudSwitch() {
+        let everySpace = actions.showsAllSpaces()
+        cloudSwitch.state = everySpace || loaded.defaults.showsTasksInCloud ? .on : .off
+        cloudSwitch.isEnabled = loaded.isWritable && !everySpace
+        cloudSwitch.toolTip = everySpace ? "On for every space: Settings › Nirux Cloud › Show all my spaces" : nil
+        refreshCloudProblem()
+    }
+
     func refreshCloudProblem() {
         cloudProblemRead?.cancel()
         cloudProblemRead = nil
         cloudProblemLabel.isHidden = true
-        if loaded.defaults.showsTasksInCloud {
+        if cloudSwitch.state == .on {
             cloudProblemRead = Task { [weak self, read = actions.cloudProblem] in
                 let problem = await read()
                 guard let self, !Task.isCancelled else { return }
@@ -442,10 +452,12 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
             hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
-                + "its repository’s address and branch, the space’s name, Claude’s conversation ID, what Claude says at the end of a turn, and that turn’s end as a question any screen "
+                + "its repository’s address and branch, the space’s name, Claude’s conversation ID, each tool Claude calls with its target "
+                + "(a path, a search, a command’s program) and what it writes between calls, what Claude says at the end of a turn, and that turn’s end as a question any screen "
                 + "can answer. A clean prompt takes the answer automatically. After Ctrl-G or Ctrl-Z, or with a draft, click Paste it "
                 + "on the task row, then press Enter in Claude when ready. Needs a server "
-                + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Off by default.",
+                + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Settings › Nirux Cloud › Show all my spaces keeps it on for every space. "
+                + "Off by default.",
             note: cloudProblemLabel
         )
 

@@ -15,6 +15,29 @@ extension NiruxCloud {
         case working, needsYou = "needs-you", idle, stopped
     }
 
+    /// One thing an agent did (packages/protocol's Step): a tool it called,
+    /// on a short target, or what it wrote between two calls.
+    public enum Step: Equatable, Sendable {
+        case tool(String, target: String)
+        case text(String)
+        /// A kind a newer server has.
+        case unread(String)
+
+        /// Fitted to what a server takes; nil without a name.
+        public init?(tool: String, target: String) {
+            let name = NiruxCloud.fitted(tool, to: 64)
+            guard !name.isEmpty else { return nil }
+            self = .tool(name, target: NiruxCloud.fitted(target, to: 300))
+        }
+
+        /// Fitted to what a server takes; nil for blank text.
+        public init?(text: String) {
+            let cut = NiruxCloud.fitted(text, to: 2_000)
+            guard !cut.isEmpty else { return nil }
+            self = .text(cut)
+        }
+    }
+
     /// What a journal entry says (packages/protocol's JournalData), as far
     /// as the Mac reads or writes it; `unread` names any other type.
     public enum EntryData: Equatable, Sendable {
@@ -24,6 +47,9 @@ extension NiruxCloud {
         case session(String)
         /// The space the task is in, as its owner names it last.
         case space(NiruxCloud.Space)
+        /// What the agent did since the last steps, in order; `skipped`:
+        /// steps before them a full line dropped unwritten.
+        case steps([Step], skipped: Int)
         /// `answers`: the wait a user's message answers, when it names one.
         case message(from: Author, text: String, answers: String?)
         /// Opens the wait `wait`: the agent asks to use `tool`.
@@ -34,18 +60,6 @@ extension NiruxCloud {
         /// `by`: the journal number of the answer the agent got, nil when
         /// the wait ended any other way.
         case waitClosed(String, by: Int?)
-        /// What the agent did lately, oldest first; `skipped` steps of the
-        /// same stretch didn't fit.
-        case steps([Step], skipped: Int)
-        case unread(String)
-    }
-
-    /// One thing an agent did (packages/protocol's Step).
-    public enum Step: Equatable, Sendable {
-        /// It used `tool` on `target`: a file, a command, a pattern.
-        case tool(String, target: String)
-        case text(String)
-        /// A kind a newer server has.
         case unread(String)
     }
 
@@ -159,6 +173,8 @@ extension NiruxCloud.EntryData: Codable {
             return fields.id.map(Self.session)
         case "task.space":
             return fields.space.map(Self.space)
+        case "steps":
+            return fields.steps.map { .steps($0, skipped: fields.skipped ?? 0) }
         case "message":
             guard let from = fields.from, let text = fields.text else { return nil }
             return .message(from: from, text: text, answers: fields.answers)
@@ -172,8 +188,6 @@ extension NiruxCloud.EntryData: Codable {
             return fields.wait.map(Self.waitOpened)
         case "wait.closed":
             return fields.wait.map { .waitClosed($0, by: fields.by) }
-        case "steps":
-            return fields.steps.map { .steps($0, skipped: fields.skipped ?? 0) }
         default:
             return nil
         }
@@ -184,13 +198,13 @@ extension NiruxCloud.EntryData: Codable {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
         case .space(let space): ("task.space", Fields(space: space))
+        case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
         case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
         case .permissionRequested(let wait, let tool, let summary):
             ("permission.requested", Fields(requestId: wait, tool: tool, summary: summary))
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
         case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
-        case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
         case .unread(let type): (type, nil)
         }
     }
@@ -210,11 +224,10 @@ extension NiruxCloud.Step: Codable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try container.decode(String.self, forKey: .kind)
-        switch kind {
-        case "tool": self = .tool(try container.decode(String.self, forKey: .tool), target: try container.decode(String.self, forKey: .target))
-        case "text": self = .text(try container.decode(String.self, forKey: .text))
-        default: self = .unread(kind)
+        switch try container.decode(String.self, forKey: .kind) {
+        case "tool": self = try .tool(container.decode(String.self, forKey: .tool), target: container.decode(String.self, forKey: .target))
+        case "text": self = try .text(container.decode(String.self, forKey: .text))
+        case let kind: self = .unread(kind)
         }
     }
 
