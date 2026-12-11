@@ -148,6 +148,130 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testATaskKeepsWritingWhileNiruxIsInTheBackground() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            let shell = harness.shell
+            let center = shell.cloudJournalCenter
+            let transcript = URL(fileURLWithPath: task.cwd).appendingPathComponent("session.jsonl")
+            XCTAssertTrue(FileManager.default.createFile(atPath: transcript.path, contents: nil))
+            cloud.version = 4
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            // Its token fresh: no token read lands after the sync on going away.
+            @MainActor func goAway() {
+                center.tokens[Self.server] = center.tokens[Self.server].map { ($0.answer, Date()) }
+                NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+                let goingAway = center.awayTick?.id
+                XCTAssertNotNil(goingAway, "a sync on going away")
+                harness.waitUntil("the sync on going away") { center.awayTick?.id != goingAway }
+            }
+            try show(task, false)
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            try hook(.sessionStart, of: column, in: shell, transcript: transcript.path)
+            XCTAssertNil(center.awayTick, "nothing shown in Nirux Cloud: a hook plans nothing")
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            shell.stopHeartbeat()
+            try show(task, true)
+            sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
+            let saved = Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal?.line.taskID
+            XCTAssertEqual(saved, cloud.started.first?.id, "saved once started: a crash starts no second task")
+
+            // A turn starting in the background, as a Mission message does.
+            goAway()
+            XCTAssertNil(center.awayTick, "nothing to write, nothing to read")
+            try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript.path)
+            harness.waitUntil("its Claude at work on the server, no heartbeat", timeout: 15) {
+                cloud.entries.contains { $0.type == "task.status" && $0.fields["status"] as? String == "working" }
+            }
+            let planned = center.awayTick?.id
+            harness.waitUntil("the next sync planned") { center.awayTick?.id != planned }
+            XCTAssertNotNil(center.awayTick, "Claude at work: read again in 2 s")
+            let step: [String: Any] = ["type": "assistant", "message": ["model": "claude-opus-5-5", "content": [["type": "tool_use", "name": "Read", "input": ["file_path": task.cwd + "/notes.md"]]]]]
+            let handle = try FileHandle(forWritingTo: transcript)
+            try handle.write(contentsOf: JSONSerialization.data(withJSONObject: step) + Data("\n".utf8))
+            try handle.close()
+            harness.waitUntil("its step on the server as it lands, no heartbeat", timeout: 15) { cloud.entries.contains { $0.type == "steps" } }
+            let endedAt = Date().timeIntervalSince1970
+            try hook(.stop, of: column, in: shell, saying: "Shall I renew it?", at: endedAt, transcript: transcript.path)
+            let wait = NiruxShellView.cloudTurnStop(endedAt)
+            harness.waitUntil("its question on the server, no heartbeat", timeout: 15) {
+                cloud.entries.contains { $0.type == "wait.opened" && $0.fields["wait"] as? String == wait }
+            }
+            harness.waitUntil("nothing left to write, no heartbeat") { task.cloudJournal?.line.kept.isEmpty == true }
+
+            // Seen on the Mac, then answered from the phone.
+            let key = try XCTUnwrap(task.cloudJournal?.line.key.uuidString)
+            @MainActor func inFront() {
+                NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+                shell.stopHeartbeat()
+                shell.syncCloudJournals(snapshot: harness.shownReading())
+                harness.waitUntil("nothing on its way or left to write") { center.performing.isEmpty && task.cloudJournal?.line.kept.isEmpty == true }
+            }
+            inFront()
+            XCTAssertNil(center.awayTick, "the heartbeat takes over")
+            shell.syncCloudJournalsAway(snapshot: harness.shownReading())
+            XCTAssertNil(center.awayTick, "an away watch pass landing in front starts nothing")
+            center.reads[key] = (endedAt, Date().addingTimeInterval(300))
+            goAway()
+            XCTAssertNil(center.awayTick, "its next read in five minutes: the away watch looks meanwhile")
+            inFront()
+            center.reads[key] = (endedAt, Date().addingTimeInterval(5))
+            center.retryAt[key] = Date().addingTimeInterval(300)
+            goAway()
+            XCTAssertNil(center.awayTick, "a failed read tried again in five minutes")
+            inFront()
+            center.reads[key] = nil
+            center.retryAt[key] = Date().addingTimeInterval(5)
+            goAway()
+            harness.waitUntil("a failed read tried again in seconds, no heartbeat", timeout: 15) { center.reads[key] != nil }
+            inFront()
+            center.retryDelay = 3
+            cloud.isDown = true
+            shell.cloudJournalSaid("Still there?", by: column, in: task)
+            goAway()
+            harness.waitUntil("a write while the server is out") { cloud.missed > 0 }
+            cloud.isDown = false
+            harness.waitUntil("a failed write tried again in seconds, no heartbeat", timeout: 15) { task.cloudJournal?.line.kept.isEmpty == true }
+            inFront()
+            center.retryAt[key] = nil
+            // Its read overdue, its token a minute old.
+            center.reads[key] = (endedAt, Date().addingTimeInterval(-1))
+            center.tokens[Self.server] = center.tokens[Self.server].map { ($0.answer, .distantPast) }
+            // A paste that ends when the test says.
+            let paste = shell.sideEffects.pasteCloudAnswer
+            let held = HeldPaste()
+            shell.sideEffects.pasteCloudAnswer = { pty, text, claude, done in
+                paste(pty, text, claude) { result, typedAt in held.end = { done(result, typedAt) } }
+            }
+            // Slow reads, each back after the next one was due.
+            let transport = shell.sideEffects.cloudTransport
+            shell.sideEffects.cloudTransport = { request in
+                let answer = try await transport(request)
+                if request.httpMethod == "GET", request.url?.path.hasSuffix("/journal") == true { try await Task.sleep(for: .seconds(3)) }
+                return answer
+            }
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            harness.waitUntil("a read on its way, before the answer and the away watch", timeout: 15) { center.performing.contains(key) }
+            cloud.answer("Yes, renew it", to: wait)
+            harness.waitUntil("the answer typed at its prompt, before the away watch", timeout: 25) { worker.input.contains("Yes, renew it") }
+            harness.waitUntil("its paste ending, no read on its way") { held.end != nil && center.performing.isEmpty }
+            shell.stopCloudJournalsAway()
+            shell.stopStuckWatch()
+            shell.startStuckWatch()
+            held.end?()
+            held.end = nil
+            harness.waitUntil("its wait closed on the server, before the away watch", timeout: 15) {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait }
+            }
+
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            shell.stopHeartbeat()
+            try hook(.userPromptSubmit, of: column, in: shell)
+            XCTAssertNil(center.awayTick, "a turn starting in front is the heartbeat's")
+        }
+    }
+
     func testShowAllMySpacesShowsEveryTaskWhateverItsSpaceSays() throws {
         try withClaudeTask { harness, task, cloud, _ in
             let shell = harness.shell
@@ -1522,6 +1646,11 @@ final class CloudJournalFlowTests: XCTestCase {
 
 /// nirux-cloud's API for tasks a Mac runs, in memory: one key writes one
 /// entry.
+@MainActor
+private final class HeldPaste {
+    var end: (() -> Void)?
+}
+
 @MainActor
 private final class JournalCloud {
     struct Entry {
