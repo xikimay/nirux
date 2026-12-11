@@ -215,7 +215,7 @@ final class FinishedCloseFlowTests: XCTestCase {
             shell.addWorkspace(title: "Willow", cwd: folder)
             let journal = try XCTUnwrap(shell.activeWorkspace)
             journal.cloudJournal = CloudJournal(server: try XCTUnwrap(URL(string: "https://example.invalid")),
-                title: journal.title, line: .init(key: UUID()))
+                title: journal.title, agent: .claude, line: .init(key: UUID()))
             shell.addWorkspace(title: "Maple", cwd: folder)
             let awaited = try XCTUnwrap(shell.activeWorkspace)
             shell.addWorkspace(title: "Spruce", cwd: folder)

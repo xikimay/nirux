@@ -93,6 +93,9 @@ struct AgentStatusMachine {
     private(set) var lastEventAt: TimeInterval = 0
     /// Codex's last turnComplete: output before it is the finished turn's.
     private var turnEndedAt: TimeInterval = 0
+    /// When Codex last reported each thread's turn complete (`thread-id`):
+    /// it reports threads the user doesn't see too (a title's, a /side fork's).
+    private(set) var codexTurnEnds: [String: TimeInterval] = [:]
     private(set) var turnEmitter: ProcessInstance?
     /// Claude's last main-thread turn end (Stop, StopFailure).
     private var mainTurnEndedAt: TimeInterval = 0
@@ -548,6 +551,7 @@ struct AgentStatusMachine {
             // The notify payload only marks the end of a turn.
             endTurn()
             turnEndedAt = now
+            if let thread = event.sessionID { codexTurnEnds[thread] = now }
             outcome.attention = .turnFinished
             outcome.firedAttention = block(for: .turnFinished, isUserFocused: isUserFocused)
         case .approvalResolved:
@@ -1938,6 +1942,7 @@ struct AgentStatusMachine {
         lastMainToolAt = 0
         interruptSentAt = 0
         turnEndedAt = 0
+        codexTurnEnds = [:]
         turnEmitter = nil
         mainTurnEndedAt = 0
         stopHooksKeepGoing = false

@@ -585,7 +585,7 @@ extension NiruxShellView {
         var changed = false
         for appliedEvent in events {
             let event = appliedEvent.event
-            if appliedEvent.claudeRestoreChanged { changed = true }
+            if appliedEvent.restoreChanged { changed = true }
             if event.kind == .agy {
                 if appliedEvent.resolution.column.captureAgySession(
                     sessionID: event.sessionID,
@@ -597,11 +597,9 @@ extension NiruxShellView {
                 }
                 continue
             }
-            if event.kind == .codex {
-                let column = appliedEvent.resolution.column
-                if column.captureCodexSession(sessionID: event.sessionID, soleInputDigest: event.soleInputDigest,
-                                              emitterProcess: event.emitterProcess, snapshot: snapshot) { changed = true }
-                if endCodexWake(event, in: column, of: appliedEvent.resolution.workspace, snapshot: snapshot) { changed = true }
+            if event.kind == .codex,
+               endCodexWake(event, in: appliedEvent.resolution.column, of: appliedEvent.resolution.workspace, snapshot: snapshot) {
+                changed = true
             }
             recordAgentSession(appliedEvent, snapshot: snapshot)
             if let entry = LoopLog.entry(of: event) {
