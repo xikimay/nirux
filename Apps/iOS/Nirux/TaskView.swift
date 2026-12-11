@@ -13,18 +13,22 @@ struct TaskView: View {
     @State private var sending = false
     @State private var refusal: String?
     @State private var confirmingStop = false
+    @State private var reviewing: NiruxCloud.Wait?
+    /// A wait to show as soon as the journal has it.
+    @State private var opening: String?
 
-    init(task: NiruxCloud.TaskSummary, list: TaskList) {
+    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: String? = nil) {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
+        _opening = State(initialValue: opening)
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 ForEach(live.moments) { moment in
-                    MomentRow(moment: moment, isLast: moment.id == live.moments.last?.id, task: task, list: list, live: live)
+                    MomentRow(moment: moment, isLast: moment.id == live.moments.last?.id, task: task, list: list, live: live) { reviewing = $0 }
                 }
             }
             .padding()
@@ -48,6 +52,12 @@ struct TaskView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task { await live.follow(through: list) }
         .onChange(of: draft) { key = UUID() }
+        .onChange(of: live.digest, initial: true) { _, digest in
+            guard let wait = digest.waits.first(where: { $0.id == opening }) else { return }
+            opening = nil
+            reviewing = wait
+        }
+        .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, asks: list.asks($0, among: live.digest.waits)) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
             if refusal != nil, case .said(_, .user, let text)? = last, text == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -121,6 +131,7 @@ private struct MomentRow: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     let live: LiveTask
+    let review: (NiruxCloud.Wait) -> Void
 
     var body: some View {
         switch moment {
@@ -139,7 +150,9 @@ private struct MomentRow: View {
         case .run(_, let steps, let skipped):
             StepRun(steps: steps, skipped: skipped, isLast: isLast)
         case .asked(_, let wait, let tool, let summary, let allowed):
-            PermissionCard(tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list)
+            PermissionCard(
+                tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list, review: review
+            )
         }
     }
 }
@@ -192,6 +205,7 @@ private struct PermissionCard: View {
     let wait: NiruxCloud.Wait?
     let task: NiruxCloud.TaskSummary
     let list: TaskList
+    let review: (NiruxCloud.Wait) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -205,7 +219,7 @@ private struct PermissionCard: View {
             case (nil, let wait?):
                 HStack {
                     Button("Deny", role: .destructive) { answer(wait, allow: false) }.buttonStyle(.glass)
-                    Button("Allow") { answer(wait, allow: true) }.buttonStyle(.glassProminent)
+                    Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, allow: true) }.buttonStyle(.glassProminent)
                 }
                 .disabled(list.answering.contains(wait.id))
                 if let refusal = list.refusals[wait.id] { Text(refusal).font(.footnote).foregroundStyle(.orange) }
@@ -218,6 +232,10 @@ private struct PermissionCard: View {
     }
 
     private func answer(_ wait: NiruxCloud.Wait, allow: Bool) {
-        Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+        if allow, wait.pushesOrMerges {
+            review(wait)
+        } else {
+            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+        }
     }
 }

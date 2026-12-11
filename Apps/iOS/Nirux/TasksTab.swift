@@ -6,16 +6,21 @@ struct TasksTab: View {
     @Bindable var list: TaskList
     let phone: Phone
     @State private var replying: Replying?
+    @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
     @State private var path: [String]
+    /// The wait to show once its task opens.
+    private let opening: String?
 
     init(list: TaskList, phone: Phone) {
         self.list = list
         self.phone = phone
         #if DEBUG && targetEnvironment(simulator)
         _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
+        opening = UserDefaults.standard.string(forKey: "openWait")
         #else
         _path = State(initialValue: [])
+        opening = nil
         #endif
     }
 
@@ -34,7 +39,11 @@ struct TasksTab: View {
                 section("Needs You", list.needsYou) { task in
                     NavigationLink(value: task.id) {
                         NeedsYouRow(task: task, list: list) { wait, allow in
-                            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+                            if allow, wait.pushesOrMerges {
+                                reviewing = Replying(task: task, wait: wait)
+                            } else {
+                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+                            }
                         } reply: { replying = Replying(task: task, wait: $0) }
                     }
                 }
@@ -48,7 +57,7 @@ struct TasksTab: View {
                 }
                 section("Others", list.others) { task in NavigationLink(value: task.id) { TaskTitle(task: task) } }
             }
-            .taskDestinations(list)
+            .taskDestinations(list, opening: opening)
             .overlay {
                 if !list.loaded {
                     ProgressView()
@@ -76,6 +85,11 @@ struct TasksTab: View {
                 ReplySheet(replying: replying, refusal: list.refusals[replying.wait.id]) { text in
                     await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait)
                 }
+            }
+            .sheet(item: $reviewing) { reviewing in
+                PermissionSheet(
+                    task: reviewing.task, wait: reviewing.wait, list: list, asks: list.asks(reviewing.wait, among: list.waits(reviewing.task))
+                )
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) { Task { await phone.unpair() } }
@@ -106,19 +120,21 @@ struct TasksTab: View {
 }
 
 extension View {
-    /// Opens a task by its id from the list's tasks.
-    func taskDestinations(_ list: TaskList) -> some View {
-        navigationDestination(for: String.self) { id in TaskDestination(id: id, list: list) }
+    /// Opens a task by its id from the list's tasks, and `opening`, one of
+    /// its waits, over it.
+    func taskDestinations(_ list: TaskList, opening: String? = nil) -> some View {
+        navigationDestination(for: String.self) { id in TaskDestination(id: id, list: list, opening: opening) }
     }
 }
 
 private struct TaskDestination: View {
     let id: String
     let list: TaskList
+    let opening: String?
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
-            TaskView(task: task, list: list)
+            TaskView(task: task, list: list, opening: opening)
         } else if list.loaded {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else {
@@ -189,7 +205,7 @@ private struct NeedsYouRow: View {
                 Text(summary).font(.caption.monospaced()).lineLimit(4).foregroundStyle(.secondary)
                 HStack {
                     Button("Deny", role: .destructive) { answer(wait, false) }.buttonStyle(.glass)
-                    Button("Allow") { answer(wait, true) }.buttonStyle(.glassProminent)
+                    Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, true) }.buttonStyle(.glassProminent)
                 }
                 .disabled(list.answering.contains(wait.id))
             }

@@ -179,6 +179,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nirux scans the pairing code your Mac shows.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Nirux asks for Face ID before an agent pushes or merges.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -202,6 +203,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nirux scans the pairing code your Mac shows.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Nirux asks for Face ID before an agent pushes or merges.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

@@ -58,6 +58,35 @@ struct NiruxCloudDigestTests {
         #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
     }
 
+    /// Face ID guards what can't be taken back from a phone: a push or a
+    /// merge, however the command is written, or a GitHub tool that writes.
+    @Test(arguments: [
+        ("Bash", "git push origin main", true),
+        ("Bash", "git -C ../web push --force-with-lease", true),
+        ("Bash", "git -C repo \\\n  push", true),
+        ("Bash", "git -c credential.helper='!f() { echo password=$T; }; f' push", true),
+        ("Bash", "cd web && gh pr -R o/r merge 12 --squash", true),
+        ("Bash", "gh api -X PUT repos/o/r/pulls/12/merge", true),
+        ("Bash", "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc", true),
+        ("Bash", "git merge origin/main", true),
+        ("mcp__nirux__queue_merge", "#1134", true),
+        ("mcp__github__create_or_update_file", #"{"path":"README.md"}"#, true),
+        ("mcp__github__get_file_contents", #"{"path":"README.md"}"#, false),
+        ("Bash", "git status", false),
+        ("Bash", "swift test --filter Merge", false),
+        ("Edit", "Sources/Push.swift", false)
+    ])
+    func pushesAndMergesAskForTheOwner(tool: String, summary: String, guarded: Bool) {
+        #expect(NiruxCloud.Wait.Ask.permission(tool: tool, summary: summary).pushesOrMerges == guarded)
+        #expect(!NiruxCloud.Wait.Ask.reply(said: "git push?").pushesOrMerges)
+    }
+
+    /// A tool's whole input can be the summary: reading it stays linear.
+    @Test(.timeLimit(.minutes(1))) func aLongSummaryReadsInLinearTime() {
+        let summary = String(repeating: "git " + String(repeating: "x", count: 106) + " ", count: 4_000)
+        #expect(!NiruxCloud.Wait.Ask.permission(tool: "mcp__notes__save", summary: summary).pushesOrMerges)
+    }
+
     /// The live screen reads a task's journal as the server writes it, and
     /// says what stopped a stream that couldn't start.
     @Test func aFollowedJournalHandsEachEntryAsItComes() async throws {

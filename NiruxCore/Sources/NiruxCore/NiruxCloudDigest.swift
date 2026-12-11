@@ -75,17 +75,45 @@ extension NiruxCloud {
 
     /// A wait a task leaves open: what it asks the user, and whether the
     /// answer is in, the agent not having read it yet.
-    public struct Wait: Equatable, Sendable {
+    public struct Wait: Equatable, Sendable, Identifiable {
         public enum Ask: Equatable, Sendable {
             /// The agent asks to use `tool`: Allow or Deny.
             case permission(tool: String, summary: String)
             /// The agent ended its turn on `said`, and waits for a reply.
             case reply(said: String?)
+
+            /// A permission that pushes or merges, which the phone allows
+            /// only once Face ID says it is its owner. Asking too often is the
+            /// safe side: a command naming git, gh or GitHub and a push, a
+            /// merge or a ref it writes counts wherever the words stand, and so
+            /// does a GitHub tool that isn't a read. Aliases and scripts escape.
+            public var pushesOrMerges: Bool {
+                guard case .permission(let tool, let summary) = self else { return false }
+                let name = tool.lowercased()
+                let action = name.components(separatedBy: "__").last ?? name
+                if name.contains("push") || name.contains("merge")
+                    || name.contains("github") && !["get", "list", "search"].contains(where: action.hasPrefix) {
+                    return true
+                }
+                let words = Set(summary.lowercased().split { !$0.isLetter && !$0.isNumber })
+                guard !words.isDisjoint(with: ["git", "gh", "hub", "github"]) else { return false }
+                return !words.isDisjoint(with: ["push", "merge", "merges"])
+                    || words.contains("refs") && !words.isDisjoint(with: ["patch", "put", "post", "delete"])
+            }
         }
 
         public let id: String
         public let ask: Ask
         public let answered: Bool
+        /// `ask.pushesOrMerges`, read once.
+        public let pushesOrMerges: Bool
+
+        public init(id: String, ask: Ask, answered: Bool) {
+            self.id = id
+            self.ask = ask
+            self.answered = answered
+            pushesOrMerges = ask.pushesOrMerges
+        }
     }
 
     /// What a phone asks of a task (packages/protocol's Command).

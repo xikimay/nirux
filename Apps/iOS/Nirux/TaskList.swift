@@ -57,6 +57,11 @@ final class TaskList {
 
     func isAnswered(_ wait: NiruxCloud.Wait) -> Bool { wait.answered || sent.contains(wait.id) }
 
+    /// Whether `wait` is one of `waits` that still asks.
+    func asks(_ wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait]) -> Bool {
+        waits.contains { $0.id == wait.id && !isAnswered($0) }
+    }
+
     static func status(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.Status? { task.status.flatMap(NiruxCloud.Status.init(rawValue:)) }
 
     private func needsYou(_ task: NiruxCloud.TaskSummary) -> Bool { !waits(task).isEmpty || Self.status(task) == .needsYou }
@@ -90,12 +95,22 @@ final class TaskList {
         if load == loads { loaded = true }
     }
 
-    /// Answers `wait` of `task` once; whether the server has this answer.
+    /// Answers `wait` of `task` once, allowing a push or a merge only
+    /// once Face ID says it's the owner; whether the server has this answer.
     @discardableResult
     func answer(_ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait) async -> Bool {
         guard !answering.contains(wait.id), !isAnswered(wait) else { return false }
         answering.insert(wait.id)
         defer { answering.remove(wait.id) }
+        if case .permission(_, true) = command, wait.pushesOrMerges {
+            switch await OwnerCheck.run(reason: "Let the agent of “\(task.title)” push or merge.") {
+            case .confirmed: break
+            case .cancelled: return false
+            case .failed(let why):
+                refusals[wait.id] = why
+                return false
+            }
+        }
         let key = keys[wait.id] ?? UUID()
         keys[wait.id] = key
         let written: NiruxCloud.Entry
