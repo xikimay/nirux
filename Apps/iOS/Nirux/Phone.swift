@@ -41,18 +41,32 @@ final class Phone {
     }
 
     /// Stops pairing here. A claim the Mac shows can only be ended there:
-    /// the phone has no way to withdraw it.
+    /// the phone has no way to withdraw it, and one on its way may arrive.
     func cancel() {
         pairing?.cancel()
-        let claimed = if case .waiting = stage { true } else { false }
-        stage = .unpaired(note: claimed ? "Stopped here. On your Mac, choose Deny so this code can’t be allowed." : nil)
+        let claimed = switch stage {
+        case .claiming, .waiting: true
+        case .unpaired, .scanning, .paired: false
+        }
+        stage = .unpaired(note: claimed ? "Stopped here. If your Mac asks to allow this iPhone, choose Deny." : nil)
     }
 
-    /// Unpairs here at once, then on the server when it can be reached.
+    /// Unpairs here at once, then on the server; when the server can't be
+    /// told, says to remove the phone on the Mac.
     func unpair() async {
         guard case .paired(let link) = stage else { return }
         forget(note: nil)
-        _ = try? await link.call { [device = link.phone.device] in try await $0.removeDevice(device) }
+        do {
+            _ = try await link.call { [device = link.phone.device] in try await $0.removeDevice(device) }
+        } catch NiruxCloudClient.Failure.answered(let status, _) where [404, 409].contains(status) {
+            // Removed already, or never allowed.
+        } catch {
+            guard case .unpaired(note: .none) = stage else { return }
+            stage = .unpaired(
+                note: "Unpaired here, but \(NiruxCloud.name(link.phone.server)) couldn’t be told: "
+                    + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
+            )
+        }
     }
 
     /// The server no longer knows this phone, or it was unpaired.
@@ -71,16 +85,20 @@ final class Phone {
                     guard !Task.isCancelled else { return }
                     self.stage = .waiting(code: shown)
                 }
-                guard !Task.isCancelled else { return }
+                let phone = NiruxCloud.PairedPhone(code)
+                let link = PhoneLink(phone, key: key.signer)
+                // Why: a key not saved is lost with this screen; the Mac would list a phone nobody holds.
+                let abandon = { _ = try? await link.call { try await $0.removeDevice(phone.device) } }
+                guard !Task.isCancelled else {
+                    if end == .allowed { await abandon() }
+                    return
+                }
                 switch end {
                 case .allowed:
-                    let phone = NiruxCloud.PairedPhone(code)
-                    let link = PhoneLink(phone, key: key.signer)
                     do {
                         try store.save(PhoneStore.Saved(phone: phone, keyData: key.data))
                     } catch {
-                        // Why: unsaved, the key is lost with this screen; the Mac would list a phone nobody holds.
-                        _ = try? await link.call { try await $0.removeDevice(phone.device) }
+                        await abandon()
                         throw error
                     }
                     stage = .paired(link)
