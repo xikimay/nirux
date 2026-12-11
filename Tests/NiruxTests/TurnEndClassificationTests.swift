@@ -243,6 +243,28 @@ final class TurnEndClassificationTests: XCTestCase {
         }
     }
 
+    /// Codex's final message goes to Nirux Cloud alone, never to a
+    /// `claude -p`: kept for any running Nirux that reads final messages,
+    /// whatever Claude login.
+    func testTheReceiverKeepsCodexsMessageForARunningNiruxThatReadsIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("turn-end-readers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = ProcessInstance(pid: 4242, startedAt: 10)
+        let running: (pid_t) -> ProcessInstance? = { $0 == 4242 ? app : nil }
+        func received() throws -> String? {
+            let env = ["HOME": "/Users/me", "NIRUX_AGENT_UUID": "u", "CLAUDE_CONFIG_DIR": "/Users/me/.claude-work"]
+            let payload: [String: Any] = ["type": "agent-turn-complete", "thread-id": "t", "last-assistant-message": "Shall I deploy?"]
+            var event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: payload, env: env, now: 0))
+            event.applyAccount(environment: env, markers: directory, running: running)
+            return event.finalMessage
+        }
+        XCTAssertNil(try received(), "no running Nirux")
+        TurnEndMarker.publish(app: app, environment: [:], readsFinalMessages: false, in: directory, running: running)
+        XCTAssertNil(try received(), "nothing reads it")
+        TurnEndMarker.publish(app: app, environment: [:], in: directory, running: running)
+        XCTAssertEqual(try received(), "Shall I deploy?")
+    }
+
     /// Which events carry the receiver's word on the account: SessionStart
     /// and Stop on the main thread, often enough for a `claude` started
     /// before Nirux.
