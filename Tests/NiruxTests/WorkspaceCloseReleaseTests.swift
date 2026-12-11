@@ -39,19 +39,23 @@ final class WorkspaceCloseReleaseTests: XCTestCase {
         }
     }
 
-    /// A terminal still held when its workspace closes before its shell
-    /// starts never starts one: no hang-up would end it.
-    func testAClosedWorkspacesTerminalStartsNoShell() throws {
+    /// A terminal still held when its workspace or column closes before its
+    /// shell starts never starts one: no hang-up would end it.
+    func testAClosedTerminalStartsNoShell() throws {
         try UIFlowHarness.run { harness in
             let shell = harness.shell
             shell.addWorkspace(title: "closing", cwd: harness.repo, activate: false)
             let index = try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "closing" })
-            let pty = try XCTUnwrap(shell.workspaces[index].columns.first?.pty)
-            XCTAssertNil(pty.shellPID, "its start is still scheduled")
+            let workspace = shell.workspaces[index]
+            workspace.addColumn(cwd: harness.repo)
+            let ptys = try workspace.columns.map { try XCTUnwrap($0.pty) }
+            XCTAssertEqual(ptys.count, 2)
+            XCTAssertTrue(ptys.allSatisfy { $0.shellPID == nil }, "their starts are still scheduled")
+            workspace.closeColumn(at: 1)
             shell.closeWorkspace(at: index)
-            pty.start(cwd: harness.repo)
-            defer { pty.shellPID.map { _ = kill($0, SIGKILL) } }
-            XCTAssertNil(pty.shellPID)
+            ptys.forEach { $0.start(cwd: harness.repo) }
+            defer { ptys.compactMap(\.shellPID).forEach { kill($0, SIGKILL) } }
+            XCTAssertEqual(ptys.map(\.shellPID), [nil, nil])
         }
     }
 }
