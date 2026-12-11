@@ -452,7 +452,8 @@ final class SpaceSettingsDefaultsPane: NSObject, NSTableViewDataSource, NSTableV
         let cloud = switchRow(
             cloudSwitch, action: #selector(cloudChanged(_:)), title: "Show tasks in Nirux Cloud",
             hint: "Each Claude task of this space appears on the server of Settings › Nirux Cloud: its title, its status, "
-                + "its repository’s address and branch, the space’s name, Claude’s conversation ID, what Claude says at the end of a turn, and that turn’s end as a question any screen "
+                + "its repository’s address and branch, the space’s name, Claude’s conversation ID, each tool Claude calls with its target "
+                + "(a path, a search, a command’s program) and what it writes between calls, what Claude says at the end of a turn, and that turn’s end as a question any screen "
                 + "can answer. A clean prompt takes the answer automatically. After Ctrl-G or Ctrl-Z, or with a draft, click Paste it "
                 + "on the task row, then press Enter in Claude when ready. Needs a server "
                 + "and its token in Settings › Nirux Cloud, on a nirux-cloud that runs tasks from a Mac. Settings › Nirux Cloud › Show all my spaces keeps it on for every space. "

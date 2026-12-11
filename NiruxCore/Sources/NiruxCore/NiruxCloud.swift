@@ -142,12 +142,12 @@ public enum NiruxCloud {
         return cut.isEmpty ? "Untitled task" : cut
     }
 
-    /// `text` trimmed and cut between characters to the 200 UTF-16 units a
-    /// server takes in a title or a space's name.
-    public static func fitted(_ text: String) -> String {
+    /// `text` trimmed and cut between characters to `limit` UTF-16 units,
+    /// as a server counts them: 200 in a title or a space's name.
+    public static func fitted(_ text: String, to limit: Int = 200) -> String {
         var cut = ""
         for character in text.trimmingCharacters(in: .whitespacesAndNewlines) {
-            guard cut.utf16.count + character.utf16.count <= 200 else { break }
+            guard cut.utf16.count + character.utf16.count <= limit else { break }
             cut.append(character)
         }
         return cut

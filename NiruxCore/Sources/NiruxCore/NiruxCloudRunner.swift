@@ -80,6 +80,8 @@ extension NiruxCloud {
             case said(String)
             case session(String)
             case space(Space)
+            /// The agent did `steps`, in order.
+            case did([Step])
         }
 
         private struct Wait: Equatable, Sendable {
@@ -195,6 +197,8 @@ extension NiruxCloud {
                 return (next, [.status(status.rawValue)])
             case .said(let text):
                 return (self, [.message(from: .agent, text: text, answers: nil)])
+            case .did(let steps):
+                return (self, steps.isEmpty ? [] : [.steps(steps, skipped: 0)])
             case .session(let id):
                 guard id != session else { return (self, []) }
                 next.session = id

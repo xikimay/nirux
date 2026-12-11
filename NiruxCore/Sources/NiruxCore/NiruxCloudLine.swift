@@ -7,8 +7,8 @@ extension NiruxCloud {
     /// them. The caller keeps the line with its workspace, performs `step`
     /// and tells the line what came of it; a step that fails is performed
     /// again unless `Event(failing:with:)` says otherwise. While it can't
-    /// write, it keeps its newest status and space, its messages and the
-    /// waits still open.
+    /// write, it keeps its newest status and space, its messages, its
+    /// newest steps and the waits still open.
     public struct Line: Equatable, Sendable {
         /// An entry kept to write, under the key that writes it once.
         public struct Kept: Codable, Equatable, Sendable {
@@ -48,7 +48,7 @@ extension NiruxCloud {
             case resumed([Entry], at: [Runner.Stop])
             case read([Entry])
             /// What the agent did. From a launch until the journal is read,
-            /// only what it says is kept: the caller says the stops, the
+            /// only what it says and its steps are kept: the caller says the stops, the
             /// status, the session and the space again, and gives nothing, as no
             /// `toGive` offers it.
             case agent(Runner.Event)
@@ -60,6 +60,11 @@ extension NiruxCloud {
 
         /// Final messages a line keeps unwritten, at most: the oldest go first.
         public static let maxKeptMessages = 20
+        /// Steps a line keeps unwritten, at most: the oldest go first, and
+        /// the next steps written count them skipped.
+        public static let maxKeptSteps = 100
+        /// Steps one entry carries, at most (packages/protocol's maxStepsPerEntry).
+        public static let maxStepsPerEntry = 50
 
         public let key: UUID
         public private(set) var taskID: String?
@@ -110,8 +115,8 @@ extension NiruxCloud {
                 next.keep(write)
             case .read(let entries):
                 next.runner = runner.map { entries.reduce($0) { $0.after(.journal($1)).runner } }
-            case .agent(.said(let text)) where runner == nil:
-                next.keep(Runner().after(.said(text)).write)
+            case .agent(let event) where runner == nil && event.writesAlone:
+                next.keep(Runner().after(event).write)
             case .agent(let event):
                 guard let (moved, write) = runner?.after(event) else { return self }
                 next.runner = moved
@@ -127,8 +132,9 @@ extension NiruxCloud {
         }
 
         /// `kept` behind its first entry, which may be on its way: its
-        /// newest status and space only, its newest `maxKeptMessages` messages, and
-        /// no wait both opened and closed unanswered there.
+        /// newest status and space only, its newest `maxKeptMessages` messages,
+        /// no wait both opened and closed unanswered there, and its newest
+        /// `maxKeptSteps` steps, as few entries as carry them.
         static func trimmed(_ kept: [Kept]) -> [Kept] {
             guard let first = kept.first else { return [] }
             let rest = Array(kept.dropFirst())
@@ -136,13 +142,45 @@ extension NiruxCloud {
             let newestSpace = rest.lastIndex { $0.data.isSpace }
             let oldMessages = Set(rest.indices.filter { rest[$0].data.isMessage }.dropLast(maxKeptMessages))
             let unseenWaits = Set(rest.compactMap(\.data.opensWait)).intersection(rest.compactMap(\.data.closesUnanswered))
-            return [first] + rest.indices.filter { index in
+            let filtered = rest.indices.filter { index in
                 let data = rest[index].data
                 if data.isStatus { return index == newestStatus }
                 if data.isSpace { return index == newestSpace }
                 if let wait = data.opensWait ?? data.closesUnanswered { return !unseenWaits.contains(wait) }
                 return !oldMessages.contains(index)
             }.map { rest[$0] }
+            return [first] + capped(merged(filtered))
+        }
+
+        /// Each steps entry joined to the steps entry right before it, up
+        /// to `maxStepsPerEntry`. Only the first one can count steps skipped
+        /// (`capped`): none joins it.
+        private static func merged(_ kept: [Kept]) -> [Kept] {
+            kept.reduce(into: []) { merged, entry in
+                guard case .steps(let more, _) = entry.data, let last = merged.last, case .steps(let steps, let skipped) = last.data,
+                      steps.count < maxStepsPerEntry
+                else { return merged.append(entry) }
+                let room = maxStepsPerEntry - steps.count
+                merged[merged.count - 1] = Kept(key: last.key, data: .steps(steps + more.prefix(room), skipped: skipped))
+                if more.count > room { merged.append(Kept(key: entry.key, data: .steps(Array(more.dropFirst(room)), skipped: 0))) }
+            }
+        }
+
+        /// The oldest steps past `maxKeptSteps` dropped, counted skipped by
+        /// the steps entry that follows them.
+        private static func capped(_ kept: [Kept]) -> [Kept] {
+            var over = kept.reduce(0) { $0 + $1.data.stepCount } - maxKeptSteps
+            guard over > 0 else { return kept }
+            var skippedSoFar = 0
+            return kept.compactMap { entry in
+                guard case .steps(let steps, let skipped) = entry.data else { return entry }
+                let cut = min(over, steps.count)
+                over -= cut
+                skippedSoFar += skipped + cut
+                guard cut < steps.count else { return nil }
+                defer { skippedSoFar = 0 }
+                return Kept(key: entry.key, data: .steps(Array(steps.dropFirst(cut)), skipped: skippedSoFar))
+            }
         }
 
         /// The run's `n`th key: `n` in its last four bytes, its version and
@@ -170,6 +208,10 @@ private extension NiruxCloud.EntryData {
         if case .message = self { true } else { false }
     }
 
+    var stepCount: Int {
+        if case .steps(let steps, _) = self { steps.count } else { 0 }
+    }
+
     var opensWait: String? {
         switch self {
         case .waitOpened(let wait), .permissionRequested(let wait, _, _): wait
@@ -179,6 +221,17 @@ private extension NiruxCloud.EntryData {
 
     var closesUnanswered: String? {
         if case .waitClosed(let wait, nil) = self { wait } else { nil }
+    }
+}
+
+private extension NiruxCloud.Runner.Event {
+    /// Kept without the journal read: it writes the same whatever the
+    /// journal says.
+    var writesAlone: Bool {
+        switch self {
+        case .said, .did: true
+        default: false
+        }
     }
 }
 
