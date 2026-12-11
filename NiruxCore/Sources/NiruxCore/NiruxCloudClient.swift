@@ -4,6 +4,9 @@ import Foundation
 public struct NiruxCloudClient: Sendable {
     /// Sends a request and hands back the answer as it came.
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    /// Sends a request and hands each line of a 2xx answer to `line` as it
+    /// comes; the answer, with the body of one that isn't 2xx.
+    public typealias Follow = @Sendable (URLRequest, _ line: (String) async throws -> Void) async throws -> (URLResponse, Data)
 
     public let server: URL
     public let token: NiruxCloud.ServiceToken
@@ -11,14 +14,17 @@ public struct NiruxCloudClient: Sendable {
     /// token in, the server only with it.
     public let bearer: String?
     private let transport: Transport
+    private let follower: Follow
 
     public init(
-        server: URL, token: NiruxCloud.ServiceToken, bearer: String? = nil, transport: @escaping Transport = NiruxCloudClient.network
+        server: URL, token: NiruxCloud.ServiceToken, bearer: String? = nil, transport: @escaping Transport = NiruxCloudClient.network,
+        follow: @escaping Follow = NiruxCloudClient.following
     ) {
         self.server = server
         self.token = token
         self.bearer = bearer
         self.transport = transport
+        self.follower = follow
     }
 
     /// The tasks this Nirux can read; one it can't (a newer server's) is left out.
@@ -134,6 +140,38 @@ public struct NiruxCloudClient: Sendable {
     func send<Answer: Decodable>(
         _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil, timeout: TimeInterval = 60
     ) async throws -> Answer {
+        let (data, response) = try await transport(try request(method, path, query: query, body: body, timeout: timeout))
+        try Self.check(response, data)
+        do {
+            return try JSONDecoder().decode(Answer.self, from: data)
+        } catch {
+            throw Failure.unreadable(Failure.reason(error))
+        }
+    }
+
+    /// Hands each entry of a task's journal after number `after` to `each`
+    /// as the server writes it, until the server or the network ends the
+    /// stream, or the task writes nothing for `idle` seconds
+    /// (`URLError.timedOut`): Cloudflare cuts a silent stream at 100.
+    public func follow(
+        _ taskID: String, after: Int, idle: TimeInterval = 90, each: (NiruxCloud.Entry) async throws -> Void
+    ) async throws {
+        var request = try request(
+            "GET", "tasks/\(taskID)/events", query: [URLQueryItem(name: "after", value: String(after))], body: nil, timeout: idle
+        )
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (response, body) = try await follower(request) { line in
+            // Each entry is one data line, its JSON holding its number.
+            guard line.hasPrefix("data:"),
+                  let entry = try? JSONDecoder().decode(NiruxCloud.Entry.self, from: Data(line.dropFirst(5).utf8)) else { return }
+            try await each(entry)
+        }
+        try Self.check(response, body)
+    }
+
+    private func request(
+        _ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable)?, timeout: TimeInterval
+    ) throws -> URLRequest {
         let url = server.appending(path: path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query), timeoutInterval: timeout)
         request.httpMethod = method
@@ -145,15 +183,13 @@ public struct NiruxCloudClient: Sendable {
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        let (data, response) = try await transport(request)
+        return request
+    }
+
+    private static func check(_ response: URLResponse, _ body: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: data)
-        }
-        do {
-            return try JSONDecoder().decode(Answer.self, from: data)
-        } catch {
-            throw Failure.unreadable(Failure.reason(error))
+            throw Failure(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: body)
         }
     }
 
@@ -253,7 +289,30 @@ public struct NiruxCloudClient: Sendable {
         return configuration
     }
 
+    /// `transport(over:)` for an answer read line by line, split on LF
+    /// alone as server-sent events are: `bytes.lines` also splits on
+    /// U+2028, which JSON leaves raw in a string.
+    public static func follow(over session: URLSession) -> Follow {
+        { request, line in
+            let (bytes, response) = try await session.bytes(for: request, delegate: StayOnServer())
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return (response, try await bytes.reduce(into: Data()) { $0.append($1) })
+            }
+            var read = Data()
+            for try await byte in bytes {
+                guard byte == UInt8(ascii: "\n") else {
+                    read.append(byte)
+                    continue
+                }
+                try await line(String(decoding: read.last == UInt8(ascii: "\r") ? read.dropLast() : read, as: UTF8.self))
+                read.removeAll(keepingCapacity: true)
+            }
+            return (response, Data())
+        }
+    }
+
     public static let network = transport(over: URLSession(configuration: stateless))
+    public static let following = follow(over: URLSession(configuration: stateless))
 }
 
 extension NiruxCloud {

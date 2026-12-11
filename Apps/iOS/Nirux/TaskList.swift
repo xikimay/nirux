@@ -53,6 +53,8 @@ final class TaskList {
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.waits ?? [] }
 
+    func journal(of task: NiruxCloud.TaskSummary) -> [NiruxCloud.Entry] { journals[task.id] ?? [] }
+
     func isAnswered(_ wait: NiruxCloud.Wait) -> Bool { wait.answered || sent.contains(wait.id) }
 
     static func status(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.Status? { task.status.flatMap(NiruxCloud.Status.init(rawValue:)) }
@@ -81,11 +83,9 @@ final class TaskList {
             sent.formIntersection(open)
             refusals = refusals.filter { open.contains($0.key) }
             failure = nil
-        } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
-            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
         } catch {
             guard !Task.isCancelled, load == loads else { return }
-            failure = NiruxCloud.diagnosis(of: error, server: link.phone.server)
+            failure = reading(error)
         }
         if load == loads { loaded = true }
     }
@@ -102,7 +102,7 @@ final class TaskList {
         do {
             written = try await link.call { try await $0.send(command, to: task.id, key: key) }
         } catch {
-            refusals[wait.id] = "The answer didn’t go. " + NiruxCloud.diagnosis(of: error, server: link.phone.server)
+            refusals[wait.id] = "The answer didn’t go. " + reading(error)
             return false
         }
         sent.insert(wait.id)
@@ -112,5 +112,25 @@ final class TaskList {
         }
         await load()
         return refusals[wait.id] == nil
+    }
+
+    /// Sends `command` to `task`, once per `key`; why it didn’t go.
+    func send(_ command: NiruxCloud.Command, to task: NiruxCloud.TaskSummary, key: UUID) async -> String? {
+        do {
+            _ = try await link.call { try await $0.send(command, to: task.id, key: key) }
+        } catch {
+            return "It didn’t go. " + reading(error)
+        }
+        await load()
+        return nil
+    }
+
+    /// What `error` means; one saying the Mac removed this iPhone unpairs it.
+    func reading(_ error: Error) -> String {
+        if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
+            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
+            return "Your Mac removed this iPhone."
+        }
+        return NiruxCloud.diagnosis(of: error, server: link.phone.server)
     }
 }

@@ -6,7 +6,7 @@ extension NiruxCloud {
     public struct Digest: Equatable, Sendable {
         /// Oldest first.
         public let waits: [Wait]
-        /// The newest steps entry's, oldest first.
+        /// The steps since the last message, oldest first.
         public let steps: [Step]
 
         public init(_ journal: [Entry]) {
@@ -19,18 +19,57 @@ extension NiruxCloud {
             })
             let read = journal.reduce(into: (said: String?.none, waits: [Wait](), steps: [Step]())) { read, entry in
                 switch entry.data {
-                case .message(.agent, let text, _): read.said = text
+                case .message(let by, let text, _):
+                    read.said = by == .agent ? text : nil
+                    read.steps = []
                 case .waitOpened(let wait):
                     if open.contains(wait) { read.waits.append(Wait(id: wait, ask: .reply(said: read.said), answered: answered.contains(wait))) }
                     read.said = nil
                 case .permissionRequested(let wait, let tool, let summary) where open.contains(wait):
                     read.waits.append(Wait(id: wait, ask: .permission(tool: tool, summary: summary), answered: answered.contains(wait)))
-                case .steps(let steps, _): read.steps = steps
+                case .steps(let steps, _): read.steps += steps
                 default: break
                 }
             }
             waits = read.waits
             steps = read.steps
+        }
+    }
+
+    /// A moment of a task's journal, as its timeline shows it.
+    public enum Moment: Equatable, Sendable, Identifiable {
+        case said(seq: Int, by: Author, text: String)
+        /// Steps in a row, as many entries as they took, and how many were
+        /// never sent.
+        case run(seq: Int, steps: [Step], skipped: Int)
+        /// `allowed`: the answer, once there is one.
+        case asked(seq: Int, wait: String, tool: String, summary: String, allowed: Bool?)
+
+        /// The number of its first entry.
+        public var id: Int {
+            switch self {
+            case .said(let seq, _, _), .run(let seq, _, _), .asked(let seq, _, _, _, _): seq
+            }
+        }
+
+        public static func timeline(_ journal: [Entry]) -> [Moment] {
+            let answers = Dictionary(journal.compactMap { entry -> (String, Bool)? in
+                if case .permissionAnswered(let wait, let allow) = entry.data { (wait, allow) } else { nil }
+            }) { first, _ in first }
+            return journal.reduce(into: []) { moments, entry in
+                switch entry.data {
+                case .message(let by, let text, _): moments.append(.said(seq: entry.seq, by: by, text: text))
+                case .steps(let steps, let skipped):
+                    if case .run(let seq, let before, let skippedBefore)? = moments.last {
+                        moments[moments.count - 1] = .run(seq: seq, steps: before + steps, skipped: skippedBefore + skipped)
+                    } else {
+                        moments.append(.run(seq: entry.seq, steps: steps, skipped: skipped))
+                    }
+                case .permissionRequested(let wait, let tool, let summary):
+                    moments.append(.asked(seq: entry.seq, wait: wait, tool: tool, summary: summary, allowed: answers[wait]))
+                default: break
+                }
+            }
         }
     }
 

@@ -32,7 +32,10 @@ private struct SearchTab: View {
 
     var body: some View {
         NavigationStack {
-            List(list.tasks.filter { query.isEmpty || $0.title.localizedStandardContains(query) }, id: \.id) { TaskTitle(task: $0) }
+            List(list.tasks.filter { query.isEmpty || $0.title.localizedStandardContains(query) }, id: \.id) { task in
+                NavigationLink(value: task.id) { TaskTitle(task: task) }
+            }
+                .taskDestinations(list)
                 .navigationTitle("Search")
                 .searchable(text: $query, prompt: "Task titles")
         }

@@ -1,0 +1,63 @@
+import Foundation
+import NiruxCore
+import Observation
+
+/// One task's journal, read on as the server writes it.
+@MainActor @Observable
+final class LiveTask {
+    let id: String
+    private(set) var journal: [NiruxCloud.Entry]
+    private(set) var moments: [NiruxCloud.Moment]
+    private(set) var digest: NiruxCloud.Digest
+    /// What keeps the server away, while it tries again.
+    private(set) var trouble: String?
+
+    init(id: String, journal: [NiruxCloud.Entry]) {
+        self.id = id
+        self.journal = journal
+        moments = NiruxCloud.Moment.timeline(journal)
+        digest = NiruxCloud.Digest(journal)
+    }
+
+    /// The status the journal says last.
+    var status: NiruxCloud.Status? {
+        journal.lazy.reversed().compactMap { entry -> NiruxCloud.Status? in
+            if case .status(let status) = entry.data { NiruxCloud.Status(rawValue: status) } else { nil }
+        }.first
+    }
+
+    /// Follows the journal until cancelled: reads what it missed in one go,
+    /// then the stream. A stream that falls silent opens again at once; one
+    /// that ends or fails without handing anything, after a growing pause.
+    func follow(through list: TaskList) async {
+        var pause = Duration.zero
+        while !Task.isCancelled {
+            try? await Task.sleep(for: pause)
+            let before = journal.last?.seq ?? 0
+            do {
+                take(try await list.link.call { [id] in try await $0.wholeJournal(id, after: before) })
+                trouble = nil
+                let start = journal.last?.seq ?? 0
+                try await list.link.call { [id] client in
+                    try await client.follow(id, after: start) { await self.take([$0]) }
+                }
+            } catch let silence as URLError where silence.code == .timedOut {
+                pause = .zero
+                continue
+            } catch {
+                guard !Task.isCancelled else { return }
+                trouble = list.reading(error)
+            }
+            pause = (journal.last?.seq ?? 0) > before ? .seconds(1) : min(max(pause * 2, .seconds(1)), .seconds(30))
+        }
+    }
+
+    private func take(_ entries: [NiruxCloud.Entry]) {
+        let new = entries.drop { $0.seq <= journal.last?.seq ?? 0 }
+        guard !new.isEmpty else { return }
+        journal += new
+        moments = NiruxCloud.Moment.timeline(journal)
+        digest = NiruxCloud.Digest(journal)
+        trouble = nil
+    }
+}

@@ -7,6 +7,17 @@ struct TasksTab: View {
     let phone: Phone
     @State private var replying: Replying?
     @State private var confirmingUnpair = false
+    @State private var path: [String]
+
+    init(list: TaskList, phone: Phone) {
+        self.list = list
+        self.phone = phone
+        #if DEBUG && targetEnvironment(simulator)
+        _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
+        #else
+        _path = State(initialValue: [])
+        #endif
+    }
 
     struct Replying: Identifiable {
         let task: NiruxCloud.TaskSummary
@@ -15,24 +26,29 @@ struct TasksTab: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if let failure = list.failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 section("Needs You", list.needsYou) { task in
-                    NeedsYouRow(task: task, list: list) { wait, allow in
-                        Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
-                    } reply: { replying = Replying(task: task, wait: $0) }
-                }
-                section("Working", list.working) { task in
-                    VStack(alignment: .leading, spacing: 8) {
-                        TaskTitle(task: task)
-                        StepChips(steps: list.digests[task.id]?.steps ?? [])
+                    NavigationLink(value: task.id) {
+                        NeedsYouRow(task: task, list: list) { wait, allow in
+                            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+                        } reply: { replying = Replying(task: task, wait: $0) }
                     }
                 }
-                section("Others", list.others) { TaskTitle(task: $0) }
+                section("Working", list.working) { task in
+                    NavigationLink(value: task.id) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TaskTitle(task: task)
+                            StepChips(steps: list.digests[task.id]?.steps ?? [])
+                        }
+                    }
+                }
+                section("Others", list.others) { task in NavigationLink(value: task.id) { TaskTitle(task: task) } }
             }
+            .taskDestinations(list)
             .overlay {
                 if !list.loaded {
                     ProgressView()
@@ -89,17 +105,42 @@ struct TasksTab: View {
     }
 }
 
+extension View {
+    /// Opens a task by its id from the list's tasks.
+    func taskDestinations(_ list: TaskList) -> some View {
+        navigationDestination(for: String.self) { id in TaskDestination(id: id, list: list) }
+    }
+}
+
+private struct TaskDestination: View {
+    let id: String
+    let list: TaskList
+
+    var body: some View {
+        if let task = list.tasks.first(where: { $0.id == id }) {
+            TaskView(task: task, list: list)
+        } else if list.loaded {
+            ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
+        } else {
+            // Opened before the list ever showed.
+            ProgressView().task { await list.load() }
+        }
+    }
+}
+
 struct TaskTitle: View {
     let task: NiruxCloud.TaskSummary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(task.title).font(.headline)
-            Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+            Text(Self.line(task, status: TaskList.status(task))).font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    private var subtitle: String {
+    /// "Claude online · idle": the agent, where it runs, and a status the
+    /// sections don't already say.
+    static func line(_ task: NiruxCloud.TaskSummary, status: NiruxCloud.Status?) -> String {
         let agent = switch task.agent.flatMap(NiruxCloud.Agent.init(rawValue:)) {
         case .claude?: "Claude"
         case .codex?: "Codex"
@@ -107,12 +148,12 @@ struct TaskTitle: View {
         case nil: "An agent"
         }
         let place = task.owner == .mac ? "on your Mac" : "online"
-        let status = switch TaskList.status(task) {
+        let said = switch status {
         case .idle?: " · idle"
         case .stopped?: " · stopped"
         default: ""
         }
-        return "\(agent) \(place)\(status)"
+        return "\(agent) \(place)\(said)"
     }
 }
 
@@ -173,8 +214,8 @@ struct StepChips: View {
                 HStack(spacing: 6) {
                     ForEach(Array(steps.suffix(5).enumerated()), id: \.offset) { _, step in
                         HStack(spacing: 4) {
-                            Image(systemName: Self.symbol(step))
-                            Text(Self.text(step)).lineLimit(1)
+                            Image(systemName: step.symbol)
+                            Text(step.shown).lineLimit(1)
                         }
                         .font(.caption)
                         .padding(.horizontal, 10)
@@ -185,31 +226,6 @@ struct StepChips: View {
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(.trailing)
-        }
-    }
-
-    static func text(_ step: NiruxCloud.Step) -> String {
-        switch step {
-        case .tool(let tool, let target):
-            let shown = target.contains(" ") || !target.contains("/") ? target : (target as NSString).lastPathComponent
-            return shown.isEmpty ? tool : "\(tool) \(shown)"
-        case .text(let text): return text
-        case .unread: return "…"
-        }
-    }
-
-    static func symbol(_ step: NiruxCloud.Step) -> String {
-        guard case .tool(let tool, _) = step else {
-            if case .unread = step { return "ellipsis" }
-            return "text.bubble"
-        }
-        return switch tool.lowercased() {
-        case "read": "doc.text"
-        case "edit", "write", "multiedit", "apply_patch": "pencil"
-        case "bash", "shell", "exec": "terminal"
-        case "grep", "glob", "search": "magnifyingglass"
-        case let web where web.hasPrefix("web"): "globe"
-        default: "hammer"
         }
     }
 }
@@ -253,5 +269,33 @@ private struct ReplySheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+extension NiruxCloud.Step {
+    /// "Edit Phone.swift": the tool and the file, or the words.
+    var shown: String {
+        switch self {
+        case .tool(let tool, let target):
+            let shown = target.contains(" ") || !target.contains("/") ? target : (target as NSString).lastPathComponent
+            return shown.isEmpty ? tool : "\(tool) \(shown)"
+        case .text(let text): return text
+        case .unread: return "…"
+        }
+    }
+
+    var symbol: String {
+        guard case .tool(let tool, _) = self else {
+            if case .unread = self { return "ellipsis" }
+            return "text.bubble"
+        }
+        return switch tool.lowercased() {
+        case "read": "doc.text"
+        case "edit", "write", "multiedit", "apply_patch": "pencil"
+        case "bash", "shell", "exec": "terminal"
+        case "grep", "glob", "search": "magnifyingglass"
+        case let web where web.hasPrefix("web"): "globe"
+        default: "hammer"
+        }
     }
 }

@@ -8,7 +8,7 @@ struct NiruxCloudDigestTests {
         try JSONDecoder().decode([NiruxCloud.Entry].self, from: Data(json.utf8))
     }
 
-    @Test func aDigestHoldsTheOpenWaitsAndTheNewestSteps() throws {
+    @Test func aDigestHoldsTheOpenWaits() throws {
         let journal = try Self.entries(#"""
         [{"seq":1,"type":"message","data":{"from":"agent","text":"First question?"}},
          {"seq":2,"type":"wait.opened","data":{"wait":"w1"}},
@@ -31,8 +31,62 @@ struct NiruxCloudDigestTests {
             NiruxCloud.Wait(id: "w4", ask: .permission(tool: "Write", summary: "notes.md"), answered: true),
             NiruxCloud.Wait(id: "w5", ask: .reply(said: "Which branch?"), answered: true)
         ])
-        #expect(digest.steps == [.tool("Edit", target: "b.swift"), .text("Done."), .unread("todo")])
-        #expect(journal[5].data == .steps(digest.steps, skipped: 3))
+        #expect(digest.steps.isEmpty, "a reply starts a turn without steps")
+    }
+
+    /// The working row shows the turn so far, whatever entries its steps
+    /// came in; the timeline shows them as runs between messages and asks.
+    @Test func stepsGoInRunsBetweenMessagesAndAsks() throws {
+        let journal = try Self.entries(#"""
+        [{"seq":1,"type":"message","data":{"from":"user","text":"Go"}},
+         {"seq":2,"type":"steps","data":{"steps":[{"kind":"tool","tool":"Read","target":"a.swift"}],"skipped":1}},
+         {"seq":3,"type":"task.status","data":{"status":"working"}},
+         {"seq":4,"type":"steps","data":{"steps":[{"kind":"tool","tool":"Edit","target":"b.swift"},{"kind":"todo","what":"x"}],"skipped":2}},
+         {"seq":5,"type":"permission.requested","data":{"requestId":"w1","tool":"Bash","summary":"swift test"}},
+         {"seq":6,"type":"permission.answered","data":{"requestId":"w1","allow":true}},
+         {"seq":7,"type":"steps","data":{"steps":[{"kind":"text","text":"Tested."}],"skipped":0}},
+         {"seq":8,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"git push"}}]
+        """#)
+        #expect(NiruxCloud.Digest(journal).steps == [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo"), .text("Tested.")])
+        #expect(NiruxCloud.Moment.timeline(journal) == [
+            .said(seq: 1, by: .user, text: "Go"),
+            .run(seq: 2, steps: [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo")], skipped: 3),
+            .asked(seq: 5, wait: "w1", tool: "Bash", summary: "swift test", allowed: true),
+            .run(seq: 7, steps: [.text("Tested.")], skipped: 0),
+            .asked(seq: 8, wait: "w2", tool: "Bash", summary: "git push", allowed: nil)
+        ])
+        #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
+    }
+
+    /// The live screen reads a task's journal as the server writes it, and
+    /// says what stopped a stream that couldn't start.
+    @Test func aFollowedJournalHandsEachEntryAsItComes() async throws {
+        let lines = [": hello", "event: entry", #"data: {"seq":3,"type":"task.status","data":{"status":"working"}}"#, "id: 3",
+                     "", "event: entry", #"data: {"seq":4,"type":"message","data":{"from":"agent","text":"Hi"}}"#, "id: 4", ""]
+        let client = NiruxCloudClient(
+            server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret"), bearer: "device",
+            transport: { _ in throw URLError(.badURL) },
+            follow: { request, line in
+                #expect(request.url?.absoluteString == "https://nirux.example.com/tasks/task_0000000001/events?after=2")
+                #expect(request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer device")
+                for text in lines { try await line(text) }
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+            }
+        )
+        var read: [NiruxCloud.Entry] = []
+        try await client.follow("task_0000000001", after: 2) { read.append($0) }
+        #expect(read.map(\.seq) == [3, 4])
+
+        let refusing = NiruxCloudClient(
+            server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret"),
+            follow: { request, _ in
+                (HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!, Data(#"{"error":"this device is not allowed"}"#.utf8))
+            }
+        )
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 409, reason: "this device is not allowed")) {
+            try await refusing.follow("task_0000000001", after: 0) { _ in Issue.record("a refused stream hands no entry") }
+        }
     }
 
     /// A turn that ends without words never borrows the turn before's.
@@ -88,4 +142,41 @@ struct NiruxCloudDigestTests {
 
 private final class Box: @unchecked Sendable {
     var request: URLRequest?
+
+    /// Server-sent events end a line at LF (or CRLF) only: a summary holding
+    /// U+2028, which JSON leaves raw, stays one entry.
+    @Test func aStreamSplitsLinesOnLineFeedsOnly() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [EventStream.self]
+        let client = NiruxCloudClient(
+            server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret"),
+            follow: NiruxCloudClient.follow(over: URLSession(configuration: configuration))
+        )
+        var read: [NiruxCloud.EntryData] = []
+        try await client.follow("task_0000000001", after: 0) { read.append($0.data) }
+        #expect(read == [
+            .permissionRequested(wait: "w1", tool: "Bash", summary: "echo a\u{2028}b"),
+            .message(from: .agent, text: "Hi", answers: nil)
+        ])
+    }
+}
+
+/// A journal's stream of two entries, the first holding U+2028, the
+/// second ending its lines with CRLF.
+private final class EventStream: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let client else { return }
+        let first = #"{"seq":1,"type":"permission.requested","data":{"requestId":"w1","tool":"Bash","summary":"echo a"# + "\u{2028}" + #"b"}}"#
+        let second = #"{"seq":2,"type":"message","data":{"from":"agent","text":"Hi"}}"#
+        let body = "id: 1\nevent: entry\ndata: \(first)\n\nid: 2\r\nevent: entry\r\ndata: \(second)\r\n\r\n"
+        client.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!,
+                           cacheStoragePolicy: .notAllowed)
+        client.urlProtocol(self, didLoad: Data(body.utf8))
+        client.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

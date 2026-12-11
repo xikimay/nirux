@@ -1,0 +1,223 @@
+import NiruxCore
+import SwiftUI
+
+/// A task as it goes, read live: what was said, the agent's steps and what
+/// it asks; below, a composer to answer it or to say more.
+struct TaskView: View {
+    let task: NiruxCloud.TaskSummary
+    let list: TaskList
+    @State private var live: LiveTask
+    @State private var draft = ""
+    /// One key per message: sent again after a failure, it is written once.
+    @State private var key = UUID()
+    @State private var sending = false
+    @State private var refusal: String?
+    @State private var confirmingStop = false
+
+    init(task: NiruxCloud.TaskSummary, list: TaskList) {
+        self.task = task
+        self.list = list
+        _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                ForEach(live.moments) { moment in
+                    MomentRow(moment: moment, isLast: moment.id == live.moments.last?.id, task: task, list: list, live: live)
+                }
+            }
+            .padding()
+        }
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .overlay {
+            if live.moments.isEmpty {
+                ContentUnavailableView("Nothing Yet", systemImage: "text.bubble", description: Text("What the agent says and does shows here as it happens."))
+            }
+        }
+        .navigationTitle(task.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationSubtitle(TaskTitle.line(task, status: live.status ?? TaskList.status(task)))
+        .toolbar {
+            if task.owner == .cloud, (live.status ?? TaskList.status(task)) == .working {
+                Button("Stop", systemImage: "stop.fill") { confirmingStop = true }
+            }
+        }
+        .safeAreaBar(edge: .bottom) { composer }
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .task { await live.follow(through: list) }
+        .onChange(of: draft) { key = UUID() }
+        .onChange(of: live.moments.last) { _, last in
+            // A message whose answer got lost shows up in the journal.
+            if refusal != nil, case .said(_, .user, let text)? = last, text == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
+                draft = ""
+                refusal = nil
+            }
+        }
+        .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
+        } message: {
+            Text("The agent stops where it is. You can say more afterwards.")
+        }
+    }
+
+    /// The reply the agent waits for, if it waits for one.
+    private var replyWait: NiruxCloud.Wait? {
+        live.digest.waits.first { wait in
+            if case .reply = wait.ask { !list.isAnswered(wait) } else { false }
+        }
+    }
+
+    /// A task on the Mac takes a message only as the answer to a wait.
+    private var canSay: Bool { task.owner == .cloud || replyWait != nil }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let note = refusal ?? live.trouble.map({ "Not live: \($0)" }) {
+                Text(note).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(canSay ? (replyWait == nil ? "Message" : "Reply") : "Answer when the agent asks", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .glassEffect(in: .rect(cornerRadius: 22))
+                    .disabled(!canSay)
+                Button("Send", systemImage: "arrow.up", action: send)
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .disabled(!canSay || sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private func send() {
+        let typed = draft
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wait = replyWait
+        sending = true
+        Task {
+            if let wait {
+                refusal = await list.answer(task, .message(text, answers: wait.id), wait: wait) ? nil : list.refusals[wait.id]
+            } else {
+                refusal = await list.send(.message(text, answers: nil), to: task, key: key)
+            }
+            // What was typed while it went stays.
+            if refusal == nil, draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
+            sending = false
+        }
+    }
+}
+
+private struct MomentRow: View {
+    let moment: NiruxCloud.Moment
+    let isLast: Bool
+    let task: NiruxCloud.TaskSummary
+    let list: TaskList
+    let live: LiveTask
+
+    var body: some View {
+        switch moment {
+        case .said(_, .user, let text):
+            Text(text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.accentColor.opacity(0.15), in: .rect(cornerRadius: 18))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 48)
+                .textSelection(.enabled)
+        case .said(_, .agent, let text):
+            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        case .run(_, let steps, let skipped):
+            StepRun(steps: steps, skipped: skipped, isLast: isLast)
+        case .asked(_, let wait, let tool, let summary, let allowed):
+            PermissionCard(tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list)
+        }
+    }
+}
+
+/// Steps between two messages: open while they are the last, one line after.
+private struct StepRun: View {
+    let steps: [NiruxCloud.Step]
+    let skipped: Int
+    let isLast: Bool
+    @State private var opened: Bool?
+
+    var body: some View {
+        let open = opened ?? isLast
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.snappy) { opened = !open }
+            } label: {
+                Label("\(steps.count + skipped) steps", systemImage: open ? "chevron.down" : "chevron.right")
+                    .font(.footnote.weight(.semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            if open {
+                if skipped > 0 { Text("\(skipped) earlier ones not sent").font(.caption).foregroundStyle(.tertiary) }
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, step in step.label }
+            } else if let step = steps.last {
+                step.label
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 14))
+    }
+}
+
+private extension NiruxCloud.Step {
+    var label: some View {
+        Label(shown, systemImage: symbol)
+            .font(.footnote)
+            .lineLimit(2)
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct PermissionCard: View {
+    let tool: String
+    let summary: String
+    let allowed: Bool?
+    /// Open, while the agent waits for the answer.
+    let wait: NiruxCloud.Wait?
+    let task: NiruxCloud.TaskSummary
+    let list: TaskList
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
+            Text(summary).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
+            switch (allowed, wait) {
+            case (true?, _): Label("Allowed", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
+            case (false?, _): Label("Denied", systemImage: "xmark.circle").font(.footnote).foregroundStyle(.red)
+            case (nil, let wait?) where list.isAnswered(wait):
+                Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
+            case (nil, let wait?):
+                HStack {
+                    Button("Deny", role: .destructive) { answer(wait, allow: false) }.buttonStyle(.glass)
+                    Button("Allow") { answer(wait, allow: true) }.buttonStyle(.glassProminent)
+                }
+                .disabled(list.answering.contains(wait.id))
+                if let refusal = list.refusals[wait.id] { Text(refusal).font(.footnote).foregroundStyle(.orange) }
+            case (nil, nil): Label("Ended without an answer", systemImage: "minus.circle").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.fill.quaternary, in: .rect(cornerRadius: 16))
+    }
+
+    private func answer(_ wait: NiruxCloud.Wait, allow: Bool) {
+        Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+    }
+}
