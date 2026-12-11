@@ -36,6 +36,9 @@ final class CloudJournalCenter {
     /// When each line's journal is read next, for the turn end Claude
     /// waits at (`since`, when it ended).
     var reads: [String: (since: TimeInterval, next: Date)] = [:]
+    /// Where each line reads its Claude's steps, from a server that takes
+    /// them on.
+    var stepReaders: [UUID: CloudStepReader] = [:]
     /// Journals of tasks off the server's page, written until they say the
     /// task stopped there; saved with the state.
     var retiring: [CloudJournal] = []
@@ -108,6 +111,7 @@ extension NiruxShellView {
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
+        let takesSteps = takesCloudSteps(server)
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
             if workspace.cloudJournal == nil {
@@ -121,6 +125,7 @@ extension NiruxShellView {
             var waitsSince: TimeInterval?
             switch agent {
             case .foreground(let column, let pty, let foreground):
+                if takesSteps { line = cloudSteps(after: line, of: pty, in: workspace) }
                 let stops = cloudStops(of: pty, foreground: foreground)
                 let heldStop = pending == nil ? nil : line.runner?.waits.first
                 let journalStops = heldStop.map { [NiruxCloud.Runner.Stop(name: $0)] } ?? stops
@@ -195,12 +200,40 @@ extension NiruxShellView {
 
     /// What a task's Claude said at the end of a turn.
     func cloudJournalSaid(_ words: String, by column: ColumnState, in workspace: WorkspaceState) {
-        guard let line = workspace.cloudJournal?.line, showsInCloud(workspace) == true,
+        guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true,
               case .foreground(let worker, let pty, _)? = cloudAgent(in: workspace, snapshot: readsProcesses()),
               worker === column, pty.agentTurnEmitter != nil
         else { return }
-        workspace.cloudJournal?.line = line.after(.agent(.said(words)))
+        let line = journal.line
+        let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: pty, in: workspace) : line
+        workspace.cloudJournal?.line = done.after(.agent(.said(words)))
     }
+
+    private func takesCloudSteps(_ server: URL) -> Bool {
+        cloudJournalCenter.protocols[server].map { $0 >= 4 } ?? false
+    }
+
+    /// `line` after what its Claude did since the last read: from where
+    /// its transcript ended when first read, or from the start of one that
+    /// wasn't written yet (a new conversation).
+    private func cloudSteps(after line: NiruxCloud.Line, of pty: PtySession, in workspace: WorkspaceState) -> NiruxCloud.Line {
+        guard let path = pty.transcriptPath else { return line }
+        let center = cloudJournalCenter
+        // One byte back: the first read skips only the newline that ends the last line.
+        var reader = center.stepReaders[line.key].flatMap { $0.path == path ? $0 : nil }
+            ?? CloudStepReader(
+                path: path, parser: CloudStepParser(cwd: workspace.cwd, home: NSHomeDirectory()),
+                tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil
+            )
+        _ = reader.readAppended(budget: Self.cloudStepBudget)
+        let steps = reader.parser.takeSteps()
+        center.stepReaders[line.key] = reader
+        return line.after(.agent(.did(steps)))
+    }
+
+    /// Transcript bytes one read takes, at most: a long catch-up goes on at
+    /// the next heartbeat.
+    static let cloudStepBudget = 4 * 1024 * 1024
 
     /// A task off the server's page (closed, sent online, its space's
     /// switch off) or whose journal is on a server no longer set: its
@@ -208,6 +241,7 @@ extension NiruxShellView {
     func retireCloudJournal(of workspace: WorkspaceState) {
         guard var journal = workspace.cloudJournal else { return }
         workspace.cloudJournal = nil
+        cloudJournalCenter.stepReaders[journal.line.key] = nil
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }
@@ -401,8 +435,8 @@ extension NiruxShellView {
         return speaks
     }
 
-    /// The newest protocol this Nirux writes: 3 takes spaces.
-    static let cloudProtocol = 3
+    /// The newest protocol this Nirux writes: 3 takes spaces, 4 steps.
+    static let cloudProtocol = 4
 
     private enum CloudAgent {
         case foreground(ColumnState, PtySession, ForegroundProcess)

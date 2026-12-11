@@ -847,6 +847,9 @@ final class PtySession: @unchecked Sendable {
     /// one Claude took in by itself (main queue).
     var onUserPrompt: ((TimeInterval) -> Void)?
 
+    /// The transcript of the `claude` in front, as its hooks name it.
+    var transcriptPath: String? { state.transcriptPrompts?.path }
+
     /// What the transcript of the `claude` in front gained since the last
     /// read: who sent its prompts (see
     /// `AgentStatusMachine.noteTranscriptPrompt`). Read before Nirux
