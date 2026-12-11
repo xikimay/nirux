@@ -89,9 +89,7 @@ final class DevicePairingSheet: NSObject {
         remove(pairing)
     }
 
-    /// Asks for a pairing, when the server pairs phones, then where it stands each second until it
-    /// settles; a poll that fails is asked again, the server deciding when
-    /// the pairing expires.
+    /// Asks for a pairing, when the server pairs phones, then follows it.
     private func follow() async {
         let offer: NiruxCloud.DeviceOffer
         do {
@@ -107,17 +105,42 @@ final class DevicePairingSheet: NSObject {
         guard !Task.isCancelled else { return remove(offer.id) }
         pairing = offer.id
         let code = NiruxCloud.PairingCode(server: client.server, device: offer.id, secret: offer.secret, token: phones)
-        stage = .showing(code, expiresAt: Self.date(offer.expiresAt) ?? Date().addingTimeInterval(120))
+        let expiresAt = Self.date(offer.expiresAt) ?? Date().addingTimeInterval(120)
+        stage = .showing(code, expiresAt: expiresAt)
+        await poll(offer.id, until: expiresAt)
+    }
+
+    /// Reads where the pairing stands each second until it settles. A read
+    /// that fails is asked again until the pairing would have expired anyway;
+    /// one the server no longer has has ended.
+    private func poll(_ id: String, until expiry: Date) async {
+        var ends = expiry
         while stage.isOpen, (try? await Task.sleep(for: .seconds(1))) != nil {
-            let device = try? await client.device(offer.id)
+            let device: NiruxCloud.Device
+            do {
+                device = try await client.device(id)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if case .answered(404, _)? = error as? NiruxCloudClient.Failure {
+                    stage = .ended
+                } else if ends.timeIntervalSinceNow > 0 {
+                    show()
+                } else {
+                    cancelOpenPairing()
+                    stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server))
+                }
+                continue
+            }
             guard !Task.isCancelled else { return }
-            if let device { apply(device) } else { show() }
+            ends = Self.date(device.expiresAt) ?? ends
+            apply(device)
         }
     }
 
     /// Allow or Deny: the poll stops, so only the server moves the sheet on.
     /// When the answer fails, the pairing is read again: the server may have
     /// taken it, or the claim expired meanwhile; a claim still waiting ends.
+    /// When the read fails too, the sheet follows the pairing again.
     private func settle(_ id: String, _ answer: @escaping @Sendable (NiruxCloudClient) async throws -> NiruxCloud.Device) {
         watch?.cancel()
         settling = true
@@ -138,8 +161,12 @@ final class DevicePairingSheet: NSObject {
                 return
             }
             if let now, now.state != .claimed { return self.apply(now) }
-            if now != nil { self.cancelOpenPairing() }
-            self.stage = .failed(failure)
+            guard now == nil, case .claimed(let device) = self.stage else {
+                self.cancelOpenPairing()
+                return self.stage = .failed(failure)
+            }
+            self.show()
+            self.watch = Task { [weak self] in await self?.poll(id, until: Self.date(device.expiresAt) ?? Date()) }
         }
     }
 
@@ -261,7 +288,6 @@ final class DevicePairingSheet: NSObject {
             button.target = self
             button.action = action
         }
-        allowButton.keyEquivalent = "\r"
         closeButton.keyEquivalent = "\u{1b}"
         let buttons = NSStackView(views: [closeButton, againButton, denyButton, allowButton])
         buttons.spacing = 8
