@@ -339,8 +339,9 @@ struct AgentHookEvent: Codable, Equatable {
 
     /// What only the receiver can tell, from the agent's environment: on
     /// the events that report it, whether the agent runs on the login
-    /// Nirux's own `claude -p` uses; and the final message kept only for
-    /// such an agent, and a running Nirux that reads final messages.
+    /// Nirux's own `claude -p` uses; and the final message kept only where
+    /// a running Nirux reads final messages: Claude's for such an agent,
+    /// Codex's from any, since only Nirux Cloud reads it.
     mutating func applyAccount(
         environment: [String: String], markers directory: URL = TurnEndMarker.directory,
         running: (pid_t) -> ProcessInstance? = ProcessInstance.running(pid:),
@@ -352,10 +353,13 @@ struct AgentHookEvent: Codable, Equatable {
                 markers: directory, running: running, read: read
             )
         }
-        if finalMessage != nil,
-           onNiruxAccount != true || !TurnEndMarker.allowsMessage(environment: environment, in: directory, running: running) {
-            finalMessage = nil
+        guard finalMessage != nil else { return }
+        let kept = switch kind {
+        case .claude: onNiruxAccount == true && TurnEndMarker.allowsMessage(environment: environment, in: directory, running: running)
+        case .codex: TurnEndMarker.readsMessages(in: directory, running: running)
+        case .agy, .grok, .gemini, .opencode: false
         }
+        if !kept { finalMessage = nil }
     }
 
     /// What a permission prompt is about: the program a shell command runs

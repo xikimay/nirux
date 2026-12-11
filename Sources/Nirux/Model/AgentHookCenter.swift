@@ -34,9 +34,10 @@ final class AgentHookCenter {
     struct AppliedEvent {
         let event: AgentHookEvent
         let resolution: Resolution
-        /// What the column's Claude would restore to changed (another
-        /// session, or its first prompt) — the state file must learn it.
-        var claudeRestoreChanged = false
+        /// What the column's agent would restore to changed (Claude's
+        /// session or first prompt, the Codex thread a turn end proved):
+        /// the state file must learn it.
+        var restoreChanged = false
         /// The column's `claude`, when it confirmed it runs the event's
         /// session: the session history may record it.
         var claudeSessionAgent: ForegroundProcess?
@@ -249,7 +250,7 @@ final class AgentHookCenter {
         var event = event
         if !Self.keepsFinalMessage(readsFinalMessages: readsFinalMessages, foreground: nil) { event.finalMessage = nil }
         let resolution = event.agentUUID.flatMap { resolver?($0) }
-        var claudeRestoreChanged = false
+        var restoreChanged = false
         var claudeSessionAgent: ForegroundProcess?
         var isApprovalEligible = false
         if let resolution, let pty = resolution.column.pty {
@@ -273,7 +274,7 @@ final class AgentHookCenter {
                 case .accepted:
                     break
                 case .restoreChanged:
-                    claudeRestoreChanged = true
+                    restoreChanged = true
                 }
                 let isFromOwnClaude = resolution.column.isFromOwnClaude(
                     event, foregroundProcess: foregroundProcess, snapshot: processes
@@ -297,6 +298,11 @@ final class AgentHookCenter {
                     && isFromOwnClaude
             case .codex:
                 if Self.isNestedCodexHook(foregroundName: foregroundProcess?.name) { return nil }
+                // Before `apply`: a prompt's first turn end proves the thread its words belong to.
+                restoreChanged = resolution.column.captureCodexSession(
+                    sessionID: event.sessionID, soleInputDigest: event.soleInputDigest,
+                    emitterProcess: event.emitterProcess, snapshot: processes
+                )
             case .agy, .grok, .gemini, .opencode:
                 break
             }
@@ -318,7 +324,7 @@ final class AgentHookCenter {
         if let resolution, event.kind.statusSource == .hooks { _ = apply(event, to: resolution) }
         return resolution.map {
             AppliedEvent(
-                event: event, resolution: $0, claudeRestoreChanged: claudeRestoreChanged,
+                event: event, resolution: $0, restoreChanged: restoreChanged,
                 claudeSessionAgent: claudeSessionAgent
             )
         }

@@ -274,7 +274,7 @@ final class CloudJournalFlowTests: XCTestCase {
     /// queue, never typed, and once, whatever Codex says of it.
     func testACodexTaskTakesItsAnswersThroughItsQueue() throws {
         let thread = UUID().uuidString
-        try withCodexTask(thread: thread) { harness, task, cloud, worker in
+        try withCodexTask(prompt: "Ship it") { harness, task, cloud, worker in
             let shell = harness.shell
             try show(task, true)
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -294,11 +294,11 @@ final class CloudJournalFlowTests: XCTestCase {
             @MainActor func says(_ state: AgentProgramStatus.State) {
                 pty.onProgramStatus?(.init(state: state, kind: nil, message: nil, agent: .codex))
             }
-            /// Codex says `thread`'s turn is over with `words`: the stop it waits at.
-            @MainActor func completes(_ thread: String, saying words: String) throws -> String {
+            /// Codex says `thread`'s turn on `input` is over with `words`: the stop it waits at.
+            @MainActor func completes(_ thread: String, after input: String, saying words: String) throws -> String {
                 let endedAt = Date().timeIntervalSince1970
                 let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
-                    "type": "agent-turn-complete", "thread-id": thread, "input-messages": ["Ship it"], "last-assistant-message": words
+                    "type": "agent-turn-complete", "thread-id": thread, "input-messages": [input], "last-assistant-message": words
                 ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: endedAt, emitterProcess: codex.instance))
                 shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
                 return NiruxShellView.cloudTurnStop(endedAt)
@@ -307,7 +307,7 @@ final class CloudJournalFlowTests: XCTestCase {
             @MainActor func closed(_ wait: String) -> [String: Any]? { cloud.entries.first { $0.type == "wait.closed" && $0.fields["wait"] as? String == wait }?.fields }
             @MainActor func turn(saying words: String) throws -> String {
                 says(.working)
-                let wait = try completes(thread, saying: words)
+                let wait = try completes(thread, after: "Go on", saying: words)
                 says(.done)
                 sync(harness, until: "the question \(words)") { opened(wait) }
                 return wait
@@ -316,8 +316,8 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.started.map(\.agent), ["codex"])
 
             says(.working)
-            _ = try completes("title-thread", saying: "Fix the login page")
-            let first = try completes(thread, saying: "Shall I deploy?")
+            _ = try completes("title-thread", after: "Write a title for: Ship it", saying: "Fix the login page")
+            let first = try completes(thread, after: "Ship it", saying: "Shall I deploy?")
             sync(harness, until: "its message on the server") { cloud.entries.contains { $0.type == "message" } }
             XCTAssertFalse(opened(first), "no question while Codex says it works")
             says(.done)
@@ -1604,8 +1604,8 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     /// The same, with a stand-in `codex resume <thread>`.
-    private func withCodexTask(thread: String, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
-        try withTask(.codex, workerCommand: { $0.command(named: "codex", arguments: ["resume", thread]) }, body)
+    private func withCodexTask(prompt: String, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
+        try withTask(.codex, workerCommand: { $0.command(named: "codex", launchPrompt: prompt) }, body)
     }
 
     private func withTask(
