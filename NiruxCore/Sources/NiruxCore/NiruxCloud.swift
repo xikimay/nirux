@@ -11,13 +11,16 @@ public enum NiruxCloud {
 
     /// A task of GET /tasks: the side holding it, the side that asked for it
     /// last, and what its agent does there ("working", "needs-you", "idle",
-    /// "stopped"; an older server says nothing).
+    /// "stopped"; an older server says nothing), with its agent (an `Agent`,
+    /// or one a newer server has) and the space it is in when the server says.
     public struct TaskSummary: Codable, Equatable, Sendable {
         public let id: String
         public let title: String
         public let owner: Side
         public let wanted: Side
         public let status: String?
+        public var agent: String?
+        public var space: Space?
     }
 
     /// Where a task's code lives on the server's side.

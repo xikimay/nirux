@@ -25,6 +25,13 @@ final class Phone {
         } catch {
             stage = .unpaired(note: "Nirux couldn’t read this iPhone’s pairing: \(error.localizedDescription) Reopen Nirux, or pair it again.")
         }
+        #if DEBUG && targetEnvironment(simulator)
+        // Why: the simulator has no camera; `-pairingLink nirux://pair?…` at launch scans that link.
+        if case .unpaired = stage, let link = UserDefaults.standard.string(forKey: "pairingLink") {
+            stage = .scanning
+            scanned(link)
+        }
+        #endif
     }
 
     func scan() {

@@ -1,0 +1,116 @@
+import Foundation
+import NiruxCore
+import Observation
+
+/// The server's tasks as the phone shows them: each one not stopped read
+/// with its journal, which is kept and read on from its end.
+@MainActor @Observable
+final class TaskList {
+    private(set) var tasks: [NiruxCloud.TaskSummary] = []
+    private(set) var digests: [String: NiruxCloud.Digest] = [:]
+    /// Nil until the first load ends.
+    private(set) var failure: String?
+    private(set) var loaded = false
+    /// Waits answered from here, until the agent closes them.
+    private(set) var sent: Set<String> = []
+    /// Waits whose answer is on its way.
+    private(set) var answering: Set<String> = []
+    /// Why a wait's answer didn't go, until it goes.
+    private(set) var refusals: [String: String] = [:]
+    /// The space picked: nil for all of them.
+    var space: String?
+
+    let link: PhoneLink
+    private let gone: (String?) -> Void
+    private var journals: [String: [NiruxCloud.Entry]] = [:]
+    /// One key per wait: a second answer gets the first one's entry back.
+    private var keys: [String: UUID] = [:]
+    /// The newest load: an older one ending later is dropped.
+    private var loads = 0
+
+    init(link: PhoneLink, gone: @escaping (String?) -> Void) {
+        self.link = link
+        self.gone = gone
+    }
+
+    /// The tasks' spaces, in the sidebar's order.
+    var spaces: [NiruxCloud.Space] {
+        Dictionary(tasks.compactMap(\.space).map { ($0.id, $0) }) { _, last in last }.values
+            .sorted { ($0.order, $0.name) < ($1.order, $1.name) }
+    }
+
+    /// The space shown: the one picked while it still has tasks.
+    var shownSpace: NiruxCloud.Space? { spaces.first { $0.id == space } }
+
+    var shown: [NiruxCloud.TaskSummary] { tasks.filter { shownSpace == nil || $0.space?.id == shownSpace?.id } }
+
+    /// Tasks with a wait open, or that say they need the user.
+    var needsYou: [NiruxCloud.TaskSummary] { shown.filter(needsYou) }
+
+    var working: [NiruxCloud.TaskSummary] { shown.filter { !needsYou($0) && Self.status($0) == .working } }
+
+    var others: [NiruxCloud.TaskSummary] { shown.filter { !needsYou($0) && Self.status($0) != .working } }
+
+    func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.waits ?? [] }
+
+    func isAnswered(_ wait: NiruxCloud.Wait) -> Bool { wait.answered || sent.contains(wait.id) }
+
+    static func status(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.Status? { task.status.flatMap(NiruxCloud.Status.init(rawValue:)) }
+
+    private func needsYou(_ task: NiruxCloud.TaskSummary) -> Bool { !waits(task).isEmpty || Self.status(task) == .needsYou }
+
+    func load() async {
+        loads += 1
+        let load = loads
+        do {
+            let listed = try await link.call { try await $0.tasks() }
+            let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
+            let read = try await withThrowingTaskGroup(of: (String, [NiruxCloud.Entry]).self) { [link] group in
+                for (id, known) in followed {
+                    group.addTask { (id, known + (try await link.call { try await $0.wholeJournal(id, after: known.last?.seq ?? 0) })) }
+                }
+                var read: [String: [NiruxCloud.Entry]] = [:]
+                for try await (id, journal) in group { read[id] = journal }
+                return read
+            }
+            guard load == loads else { return }
+            tasks = listed
+            journals = read
+            digests = read.mapValues(NiruxCloud.Digest.init)
+            let open = Set(digests.values.flatMap(\.waits).map(\.id))
+            sent.formIntersection(open)
+            refusals = refusals.filter { open.contains($0.key) }
+            failure = nil
+        } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
+            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
+        } catch {
+            guard !Task.isCancelled, load == loads else { return }
+            failure = NiruxCloud.diagnosis(of: error, server: link.phone.server)
+        }
+        if load == loads { loaded = true }
+    }
+
+    /// Answers `wait` of `task` once; whether the server has this answer.
+    @discardableResult
+    func answer(_ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait) async -> Bool {
+        guard !answering.contains(wait.id), !isAnswered(wait) else { return false }
+        answering.insert(wait.id)
+        defer { answering.remove(wait.id) }
+        let key = keys[wait.id] ?? UUID()
+        keys[wait.id] = key
+        let written: NiruxCloud.Entry
+        do {
+            written = try await link.call { try await $0.send(command, to: task.id, key: key) }
+        } catch {
+            refusals[wait.id] = "The answer didn’t go. " + NiruxCloud.diagnosis(of: error, server: link.phone.server)
+            return false
+        }
+        sent.insert(wait.id)
+        refusals[wait.id] = nil
+        if case .permissionAnswered(_, let allow) = written.data, command != .permission(wait: wait.id, allow: allow) {
+            refusals[wait.id] = "This wait already had your answer: \(allow ? "Allow" : "Deny")."
+        }
+        await load()
+        return refusals[wait.id] == nil
+    }
+}

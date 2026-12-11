@@ -11,7 +11,7 @@ struct RootView: View {
         case .scanning: ScanView(phone: phone)
         case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
         case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
-        case .paired(let link): TasksView(phone: phone, link: link)
+        case .paired(let link): PairedView(phone: phone, link: link)
         }
     }
 }

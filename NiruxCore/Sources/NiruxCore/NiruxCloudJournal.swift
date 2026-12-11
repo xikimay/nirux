@@ -34,6 +34,18 @@ extension NiruxCloud {
         /// `by`: the journal number of the answer the agent got, nil when
         /// the wait ended any other way.
         case waitClosed(String, by: Int?)
+        /// What the agent did lately, oldest first; `skipped` steps of the
+        /// same stretch didn't fit.
+        case steps([Step], skipped: Int)
+        case unread(String)
+    }
+
+    /// One thing an agent did (packages/protocol's Step).
+    public enum Step: Equatable, Sendable {
+        /// It used `tool` on `target`: a file, a command, a pattern.
+        case tool(String, target: String)
+        case text(String)
+        /// A kind a newer server has.
         case unread(String)
     }
 
@@ -128,6 +140,8 @@ extension NiruxCloud.EntryData: Codable {
         var wait: String?
         var by: Int?
         var space: NiruxCloud.Space?
+        var steps: [NiruxCloud.Step]?
+        var skipped: Int?
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,6 +172,8 @@ extension NiruxCloud.EntryData: Codable {
             return fields.wait.map(Self.waitOpened)
         case "wait.closed":
             return fields.wait.map { .waitClosed($0, by: fields.by) }
+        case "steps":
+            return fields.steps.map { .steps($0, skipped: fields.skipped ?? 0) }
         default:
             return nil
         }
@@ -174,6 +190,7 @@ extension NiruxCloud.EntryData: Codable {
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
         case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
+        case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
         case .unread(let type): (type, nil)
         }
     }
@@ -185,5 +202,34 @@ extension NiruxCloud.EntryData: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(written.type, forKey: .type)
         try container.encode(fields, forKey: .data)
+    }
+}
+
+extension NiruxCloud.Step: Codable {
+    private enum CodingKeys: String, CodingKey { case kind, tool, target, text }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "tool": self = .tool(try container.decode(String.self, forKey: .tool), target: try container.decode(String.self, forKey: .target))
+        case "text": self = .text(try container.decode(String.self, forKey: .text))
+        default: self = .unread(kind)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .tool(let tool, let target):
+            try container.encode("tool", forKey: .kind)
+            try container.encode(tool, forKey: .tool)
+            try container.encode(target, forKey: .target)
+        case .text(let text):
+            try container.encode("text", forKey: .kind)
+            try container.encode(text, forKey: .text)
+        case .unread(let kind):
+            throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "a step of kind \(kind) can't be written"))
+        }
     }
 }
