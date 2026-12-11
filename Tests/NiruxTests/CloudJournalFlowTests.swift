@@ -28,12 +28,158 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "its status on the server") { cloud.entries.contains { $0.type == "task.status" } }
             XCTAssertEqual(cloud.started.map(\.title), [task.title])
             XCTAssertEqual(cloud.started.map(\.owner), ["mac"])
+            XCTAssertEqual(cloud.started.first?.workspace, ["kind": "folder"], "no repository")
+            XCTAssertFalse(cloud.entries.contains { $0.type == "task.space" }, "protocol 2 takes no space")
             XCTAssertTrue(AgentHookCenter.shared.journalsFinalMessages)
 
             harness.shell.saveState()
             let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
             XCTAssertEqual(saved.server, Self.server)
             XCTAssertEqual(saved.line.taskID, cloud.started.first?.id, "a relaunch goes on with the same task")
+        }
+    }
+
+    func testATaskShowsItsRepositoryAndSpaceToAServerThatTakesThem() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            for arguments in [
+                ["init", "-q", "-b", "invoices"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"],
+                ["remote", "add", "origin", "git@github.com:acme/books.git"],
+            ] { try UIFlowHarness.git(arguments, at: task.cwd) }
+            try show(task, true)
+            sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.status" } }
+            cloud.version = 3
+            harness.shell.cloudJournalCenter.retryAt[Self.server.absoluteString] = Date()
+            sync(harness, until: "its space once the server takes spaces") { cloud.entries.contains { $0.type == "task.space" } }
+            XCTAssertEqual(cloud.started.first?.workspace, ["kind": "repository", "url": "https://github.com/acme/books.git", "branch": "invoices"])
+            let index = try XCTUnwrap(harness.shell.profiles.firstIndex { $0.id == task.profileID })
+            @MainActor func spaces() -> [NSDictionary] { cloud.entries.filter { $0.type == "task.space" }.compactMap { $0.fields["space"] as? NSDictionary } }
+            XCTAssertEqual(spaces(), [["id": task.profileID, "name": harness.shell.profiles[index].name, "order": index]])
+
+            let long = "Accounts " + String(repeating: "x", count: 250)
+            XCTAssertTrue(harness.shell.workspaceStore.renameProfile(id: task.profileID, to: long))
+            harness.shell.profiles.insert(WorkspaceProfile(id: "earlier", name: "Earlier", colorHex: "#9ECE6A"), at: index)
+            sync(harness, until: "the new name and place on the server") { spaces().count == 2 }
+            XCTAssertEqual(spaces().last, ["id": task.profileID, "name": String(long.prefix(200)), "order": index + 1], "as long as the server takes")
+            for _ in 0..<3 { harness.shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            sync(harness, until: "nothing left to write") { task.cloudJournal?.line.kept.isEmpty == true }
+            XCTAssertEqual(spaces().count, 2, "said once")
+        }
+    }
+
+    func testClaudesStepsReachAServerThatTakesThemAsTheyLand() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let column = try XCTUnwrap(task.columns.first)
+            let transcript = URL(fileURLWithPath: task.cwd).appendingPathComponent("session.jsonl")
+            func append(_ lines: [[String: Any]]) throws {
+                let handle = try FileHandle(forWritingTo: transcript)
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                for line in lines { try handle.write(contentsOf: JSONSerialization.data(withJSONObject: line) + Data("\n".utf8)) }
+            }
+            func said(_ parts: [[String: Any]]) -> [String: Any] { ["type": "assistant", "message": ["model": "claude-opus-5-5", "content": parts]] }
+            func call(_ tool: String, _ input: [String: Any]) -> [String: Any] { ["type": "tool_use", "name": tool, "input": input] }
+            let output: [String: Any] = ["type": "user", "message": ["content": [["type": "tool_result", "content": "secret file body"]]]]
+            @MainActor func steps() -> [NSDictionary] { cloud.entries.filter { $0.type == "steps" }.flatMap { $0.fields["steps"] as? [NSDictionary] ?? [] } }
+
+            XCTAssertTrue(FileManager.default.createFile(atPath: transcript.path, contents: nil))
+            try append([said([call("Read", ["file_path": task.cwd + "/before.md"])])])
+            try show(task, true)
+            cloud.version = 3
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words in
+                shell?.cloudJournalSaid(words, by: resolution.column, in: resolution.workspace)
+            }
+            column.onAgentAttention = { _ in }
+            sync(harness, until: "the task on the server") { cloud.entries.contains { $0.type == "task.space" } }
+            try hook(.sessionStart, of: column, in: shell, transcript: transcript.path)
+            try hook(.userPromptSubmit, of: column, in: shell, transcript: transcript.path)
+            sync(harness, until: "a heartbeat") { true }
+            try append([said([call("Read", ["file_path": task.cwd + "/early.md"])])])
+            sync(harness, until: "the server read again") { shell.cloudJournalCenter.performing.isEmpty }
+            XCTAssertTrue(steps().isEmpty, "not to a server from before steps")
+
+            cloud.version = 4
+            shell.cloudJournalCenter.retryAt[Self.server.absoluteString] = Date()
+            sync(harness, until: "the server takes steps") { shell.cloudJournalCenter.protocols[Self.server] == 4 }
+            try append([
+                said([["type": "text", "text": "Checking the totals."]]),
+                said([call("Bash", ["command": "curl -H 'Authorization: Bearer abc123def' https://books.example.com/api"])]),
+                output,
+                said([call("WebFetch", ["url": "https://books.example.com/report?token=abc123def#top"])]),
+                said([call("Read", ["file_path": task.cwd + "/notes.md"])]),
+                ["type": "assistant", "isSidechain": true, "message": ["content": [call("Grep", ["pattern": "helper"])]]],
+            ])
+            sync(harness, until: "the steps on the server") { steps().count == 4 }
+            XCTAssertEqual(steps(), [
+                ["kind": "text", "text": "Checking the totals."],
+                ["kind": "tool", "tool": "Bash", "target": "curl"],
+                ["kind": "tool", "tool": "WebFetch", "target": "https://books.example.com/report"],
+                ["kind": "tool", "tool": "Read", "target": "notes.md"],
+            ], "from the first read on, the main thread only, no secret, no output")
+
+            try append([said([call("Edit", ["file_path": task.cwd + "/totals.csv"])]), said([["type": "text", "text": "Totals fixed."]])])
+            try hook(.stop, of: column, in: shell, saying: "Totals fixed.")
+            sync(harness, until: "the turn's message") { cloud.entries.contains { $0.type == "message" } }
+            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Edit", "target": "totals.csv"], "its final message is no step")
+            let lastStep = try XCTUnwrap(cloud.entries.last { $0.type == "steps" }).seq
+            XCTAssertLessThan(lastStep, try XCTUnwrap(cloud.entries.first { $0.type == "message" }).seq, "the turn's steps before its message")
+
+            try append([["type": "user", "message": ["content": "Now the report."]], said([call("Read", ["file_path": task.cwd + "/report.md"])])])
+            sync(harness, until: "the next turn's step") { steps().count == 6 }
+            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Read", "target": "report.md"], "the last turn's final words stay out")
+
+            try append([
+                said([["type": "text", "text": "Report read."]]),
+                ["type": "user", "origin": ["kind": "task-notification"], "message": ["content": "<task-notification>build done</task-notification>"]],
+                said([call("Read", ["file_path": task.cwd + "/build.log"])]),
+            ])
+            sync(harness, until: "the step a notification woke") { steps().count == 7 }
+            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Read", "target": "build.log"], "whoever starts the turn, the last one's words stay out")
+
+            let cleared = URL(fileURLWithPath: task.cwd).appendingPathComponent("cleared.jsonl")
+            try hook(.userPromptSubmit, of: column, in: shell, transcript: cleared.path)
+            sync(harness, until: "a heartbeat on the new conversation") { true }
+            XCTAssertTrue(FileManager.default.createFile(atPath: cleared.path, contents: nil))
+            let first: [String: Any] = said([call("Glob", ["pattern": "*.csv"])])
+            try FileHandle(forWritingTo: cleared).write(contentsOf: JSONSerialization.data(withJSONObject: first) + Data("\n".utf8))
+            sync(harness, until: "the new conversation's first step") { steps().count == 8 }
+            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Glob", "target": "*.csv"], "a conversation written after its hook, read from its start")
+        }
+    }
+
+    func testShowAllMySpacesShowsEveryTaskWhateverItsSpaceSays() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            let shell = harness.shell
+            let app = NiruxApp()
+            app.shell = shell
+            app.claudeStatusLineStateReader = { .none }
+            app.claudeStatusLineInstaller = { _ in }
+            defer {
+                app.settingsPanel?.close()
+                app.shell = nil
+            }
+            app.showSettings(nil)
+            app.settingsController?.select(.app("cloud"))
+            let box = try XCTUnwrap(app.settingsCloudPane).allSpacesBox
+            XCTAssertEqual(box.state, .off)
+            box.performClick(nil)
+            sync(harness, until: "the task on the server, its space's switch off") { cloud.entries.contains { $0.type == "task.status" } }
+            XCTAssertEqual(Persistence.load()?.settings?.showsAllSpacesInCloud, true)
+
+            shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+            let toggle = try XCTUnwrap(shell.spaceSettings).defaults.cloudSwitch
+            XCTAssertTrue(toggle.state == .on && !toggle.isEnabled, "on for every space")
+
+            shell.cloudJournalCenter.showsAllSpaces = false
+            shell.restoreCloudJournals(from: Persistence.load())
+            XCTAssertTrue(shell.cloudJournalCenter.showsAllSpaces, "read again at launch")
+
+            box.performClick(nil)
+            XCTAssertTrue(toggle.state == .off && toggle.isEnabled, "the space's own switch again")
+            sync(harness, until: "the task stopped there") {
+                cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String == "stopped"
+            }
         }
     }
 
@@ -73,7 +219,7 @@ final class CloudJournalFlowTests: XCTestCase {
                 try await MainActor.run {
                     let reply = try cloud.answer(request)
                     if request.url?.path == "/protocol", cloud.version == 1 {
-                        cloud.version = 2
+                        cloud.version = NiruxShellView.cloudProtocol
                         app.noteCloudCheck(CloudCheck(server: server, outcome: "Connected"))
                     }
                     return reply
@@ -82,7 +228,7 @@ final class CloudJournalFlowTests: XCTestCase {
             cloud.version = 1
             try show(task, true)
             sync(harness, until: "the task shown after the stale reply") { cloud.entries.contains { $0.type == "task.status" } }
-            XCTAssertEqual(center.protocols[server], 2)
+            XCTAssertEqual(center.protocols[server], NiruxShellView.cloudProtocol)
             XCTAssertNil(center.retryAt[server.absoluteString])
         }
     }
@@ -1330,13 +1476,15 @@ final class CloudJournalFlowTests: XCTestCase {
     /// A hook event of `column`'s Claude, through the app's drain; a turn's end `saying` its last message.
     private func hook(
         _ name: AgentHookEvent.Name, of column: ColumnState, in shell: NiruxShellView, saying message: String? = nil,
-        at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false, emitter: ProcessInstance? = nil
+        at timestamp: TimeInterval = Date().timeIntervalSince1970, continued: Bool = false, emitter: ProcessInstance? = nil,
+        transcript: String? = nil
     ) throws {
         let agentUUID = try XCTUnwrap(column.agentUUID)
         let claude = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
         let applied = AgentHookCenter.shared.dispatch(AgentHookEvent(
             kind: .claude, name: name, agentUUID: agentUUID, sessionID: agentUUID, emitterProcess: emitter ?? claude.instance,
-            source: name == .sessionStart ? "startup" : nil, finalMessage: message, stopHookActive: continued, timestamp: timestamp
+            source: name == .sessionStart ? "startup" : nil, transcriptPath: transcript, finalMessage: message, stopHookActive: continued,
+            timestamp: timestamp
         ))
         shell.applyAgentHookEvents([try XCTUnwrap(applied)])
     }
@@ -1393,7 +1541,7 @@ private final class JournalCloud {
     /// Each wait.closed write fails as a lost connection does.
     var losesWaitCloses = false
     private(set) var missed = 0
-    private(set) var started: [(id: String, title: String, owner: String)] = []
+    private(set) var started: [(id: String, title: String, owner: String, workspace: NSDictionary?)] = []
     private(set) var entries: [Entry] = []
     private(set) var requests: [String] = []
     private var keys: [String: Int] = [:]
@@ -1425,7 +1573,9 @@ private final class JournalCloud {
             return try reply(["version": version])
         case ("POST", ["tasks"]):
             let id = "task_1"
-            if started.isEmpty { started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "")) }
+            if started.isEmpty {
+                started.append((id, body?["title"] as? String ?? "", body?["owner"] as? String ?? "", body?["workspace"] as? NSDictionary))
+            }
             if losesStartAnswers { throw URLError(.timedOut) }
             return try reply(["task": ["id": id]], status: 201)
         case ("POST", ["tasks", "task_1", "journal"]):

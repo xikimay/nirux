@@ -15,6 +15,27 @@ extension NiruxCloud {
         case working, needsYou = "needs-you", idle, stopped
     }
 
+    /// One thing an agent did (packages/protocol's Step): a tool it called,
+    /// on a short target, or what it wrote between two calls.
+    public enum Step: Equatable, Sendable {
+        case tool(String, target: String)
+        case text(String)
+
+        /// Fitted to what a server takes; nil without a name.
+        public init?(tool: String, target: String) {
+            let name = NiruxCloud.fitted(tool, to: 64)
+            guard !name.isEmpty else { return nil }
+            self = .tool(name, target: NiruxCloud.fitted(target, to: 300))
+        }
+
+        /// Fitted to what a server takes; nil for blank text.
+        public init?(text: String) {
+            let cut = NiruxCloud.fitted(text, to: 2_000)
+            guard !cut.isEmpty else { return nil }
+            self = .text(cut)
+        }
+    }
+
     /// What a journal entry says (packages/protocol's JournalData), as far
     /// as the Mac reads or writes it; `unread` names any other type.
     public enum EntryData: Equatable, Sendable {
@@ -22,6 +43,11 @@ extension NiruxCloud {
         case status(String)
         /// The Claude conversation the agent runs.
         case session(String)
+        /// The space the task is in, as its owner names it last.
+        case space(NiruxCloud.Space)
+        /// What the agent did since the last steps, in order; `skipped`:
+        /// steps before them a full line dropped unwritten.
+        case steps([Step], skipped: Int)
         /// `answers`: the wait a user's message answers, when it names one.
         case message(from: Author, text: String, answers: String?)
         /// Opens the wait `wait`: the agent asks to use `tool`.
@@ -125,6 +151,9 @@ extension NiruxCloud.EntryData: Codable {
         var allow: Bool?
         var wait: String?
         var by: Int?
+        var space: NiruxCloud.Space?
+        var steps: [NiruxCloud.Step]?
+        var skipped: Int?
     }
 
     public init(from decoder: Decoder) throws {
@@ -140,6 +169,10 @@ extension NiruxCloud.EntryData: Codable {
             return fields.status.map(Self.status)
         case "agent.session":
             return fields.id.map(Self.session)
+        case "task.space":
+            return fields.space.map(Self.space)
+        case "steps":
+            return fields.steps.map { .steps($0, skipped: fields.skipped ?? 0) }
         case "message":
             guard let from = fields.from, let text = fields.text else { return nil }
             return .message(from: from, text: text, answers: fields.answers)
@@ -162,6 +195,8 @@ extension NiruxCloud.EntryData: Codable {
         switch self {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
+        case .space(let space): ("task.space", Fields(space: space))
+        case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
         case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
         case .permissionRequested(let wait, let tool, let summary):
             ("permission.requested", Fields(requestId: wait, tool: tool, summary: summary))
@@ -179,5 +214,31 @@ extension NiruxCloud.EntryData: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(written.type, forKey: .type)
         try container.encode(fields, forKey: .data)
+    }
+}
+
+extension NiruxCloud.Step: Codable {
+    private enum CodingKeys: String, CodingKey { case kind, tool, target, text }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(String.self, forKey: .kind) {
+        case "tool": self = try .tool(container.decode(String.self, forKey: .tool), target: container.decode(String.self, forKey: .target))
+        case "text": self = try .text(container.decode(String.self, forKey: .text))
+        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a step of kind \(kind)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .tool(let tool, let target):
+            try container.encode("tool", forKey: .kind)
+            try container.encode(tool, forKey: .tool)
+            try container.encode(target, forKey: .target)
+        case .text(let text):
+            try container.encode("text", forKey: .kind)
+            try container.encode(text, forKey: .text)
+        }
     }
 }
