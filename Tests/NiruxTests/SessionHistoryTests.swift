@@ -146,7 +146,8 @@ final class SessionHistoryTests: XCTestCase {
         let state = SessionResumeState()
         let column = ColumnState(url: "about:blank")
         let other = ColumnState(url: "about:blank")
-        let start = ProcessInfo.processInfo.systemUptime
+        // Whole seconds: `start + 600 - start` is exactly 600.
+        let start = ProcessInfo.processInfo.systemUptime.rounded(.up)
         state.noteLaunch(of: "s1", in: column, now: start)
         column.shellLaunch = ShellLaunch(
             command: "claude --resume s1", sessionID: "s1", setup: nil, agent: .claude, shellGeneration: column.shellGeneration, startupDeadline: 0,
@@ -157,8 +158,8 @@ final class SessionHistoryTests: XCTestCase {
         XCTAssertEqual(state.launchedSession(in: column, now: late), "s1")
         state.noteLaunch(of: "s2", in: other, now: late)
         XCTAssertEqual(state.launchedSession(in: column, now: late), "s1", "another Resume keeps it")
-        XCTAssertEqual(state.launchedSession(in: column, now: start + SessionResumeState.startupHoldLimit - 1), "s1")
-        XCTAssertNil(state.launchedSession(in: column, now: start + SessionResumeState.startupHoldLimit + 1))
+        XCTAssertEqual(state.launchedSession(in: column, now: start + 599), "s1")
+        XCTAssertNil(state.launchedSession(in: column, now: start + 600))
         XCTAssertEqual(column.shellLaunch?.stuckState, .waitsOnStartup(agent: .claude))
         column.shellLaunch?.reachedCommand = true
         XCTAssertNil(state.launchedSession(in: column, now: late))

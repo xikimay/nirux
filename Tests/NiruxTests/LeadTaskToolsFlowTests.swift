@@ -485,9 +485,8 @@ final class LeadTaskToolsFlowTests: XCTestCase {
 
     /// "Editor review", a task of the Lead's, and a sub-task its agent
     /// started and follows per `subTasks` (a pull request number: merged),
-    /// each Mission reopened at `now - 40` by a tell after its result.
-    /// Returns once each task's shell has started: one starting later, during
-    /// a close, would outlive its hang-up and hold the folder.
+    /// each Mission reopened at `now - 40` by a tell after its result, once
+    /// their shells run.
     private func makeSeries(
         _ harness: UIFlowHarness, lead: UIFlowHarness.Lead, subTasks: [(title: String, branch: String, merged: Int?)], now: TimeInterval
     ) throws -> (parent: WorkspaceState, parentMission: Mission, missions: [Mission]) {
@@ -530,10 +529,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             XCTAssertTrue(MissionStore.shared.markInstructionTyped(eventID: tell.event.id, at: now - 40))
             return try XCTUnwrap(MissionStore.shared.missions.first { $0.id == mission.id && $0.status == .active })
         }
-        let tasks = [parent.id] + missions.map(\.childWorkspaceID)
-        harness.waitUntil("the tasks' shells started") {
-            shell.workspaces.filter { tasks.contains($0.id) }.allSatisfy { $0.columns.allSatisfy { $0.pty?.shellPID != nil } }
-        }
+        harness.waitForShells(of: try [parent] + missions.map { mission in
+            try XCTUnwrap(shell.workspaces.first { $0.id == mission.childWorkspaceID })
+        })
         return (parent, parentMission, missions)
     }
 
@@ -762,6 +760,7 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             try UIFlowHarness.git(["switch", "-c", "fix/cache-labels"], at: task.cwd)
             try UIFlowHarness.git(["remote", "add", "acme", "https://github.com/acme/widgets.git"], at: harness.repo)
             try harness.markBranchMerged("fix/cache-labels", in: task.cwd, number: 9)
+            harness.waitForShells(of: [task])
 
             let closed = try harness.callLeadTool(LeadTools.closeTask, ["task": task.title], lead: lead)
             XCTAssertFalse(closed.isError, closed.text)
@@ -790,6 +789,9 @@ final class LeadTaskToolsFlowTests: XCTestCase {
             let notes = try XCTUnwrap(shell.workspaces.first { $0.title == "Draft the notes" })
             let notesFolder = try XCTUnwrap(notes.taskFolder)
             shell.addWorkspace(title: "Peek", cwd: notesFolder, profileID: lead.space)
+            harness.waitForShells(of: try ["Compare two parsers", "Draft the notes", "Keep it busy", "Start a repo", "Peek"].map { title in
+                try XCTUnwrap(shell.workspaces.first { $0.title == title })
+            })
 
             let trashed = try harness.callLeadTool(LeadTools.closeTask, ["task": "Compare two parsers"], lead: lead)
             XCTAssertFalse(trashed.isError, trashed.text)
