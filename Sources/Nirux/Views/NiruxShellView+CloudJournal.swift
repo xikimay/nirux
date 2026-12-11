@@ -187,9 +187,14 @@ extension NiruxShellView {
         guard let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
             return waiting("Waiting to confirm \(name)’s turn")
         }
-        if case .foreground(_, _, let front) = agent, front.interactiveAgent == .codex {
-            guard cloudJournalCenter.pasting.contains(journal.line.key) else { return nil }
-            return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Handing the answer from Nirux Cloud to Codex")
+        if journal.agent == .codex {
+            switch agent {
+            case .foreground:
+                guard cloudJournalCenter.pasting.contains(journal.line.key) else { return nil }
+                return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Handing the answer from Nirux Cloud to Codex")
+            case .away: return waiting("Bring the original \(name) to the foreground")
+            case .returned, .stopped: return nil
+            }
         }
         if journal.pendingPaste != nil, pty.dialogWaitsForKeys { return waiting("Finish the terminal dialog") }
         guard let endedAt = owner.turnEndedAt else {
@@ -492,9 +497,13 @@ extension NiruxShellView {
             guard task.missionID == nil || MissionStore.shared.ensureLoaded() else { return nil }
             column = taskWorker(task, snapshot: snapshot)
         }
-        if let column, let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot) {
-            switch foreground.interactiveAgent {
-            case .claude?:
+        // A task Nirux Cloud shows keeps the agent it started with.
+        let agents = task.cloudJournal.map { journal in [CodingAgent.claude, .codex].filter { $0.rawValue == journal.agent.rawValue } }
+            ?? [.claude, .codex]
+        if let column, let pty = column.pty, let foreground = pty.foregroundProcess(snapshot: snapshot),
+           let agent = foreground.interactiveAgent, agents.contains(agent) {
+            switch agent {
+            case .claude:
                 if let emitter = owner?.process ?? pty.agentTurnEmitter {
                     let position = ClaudeSessionTracker.Emitter.placing(emitter, foreground: foreground, shellPID: pty.shellPID ?? 0, snapshot: snapshot)
                     guard position == .foregroundProcess || (position == .foregroundChild && !column.claudeHooksFired(by: foreground.instance))
@@ -503,13 +512,13 @@ extension NiruxShellView {
                 if let owner, owner.process != pty.agentTurnEmitter { return .returned(column, pty, foreground) }
                 return .foreground(column, pty, foreground)
             // Codex reports no process of its own: the one in front ends its turns.
-            case .codex? where owner.map { $0.process == foreground.instance } ?? true:
+            case .codex where owner.map { $0.process == foreground.instance } ?? true:
                 return .foreground(column, pty, foreground)
             default:
                 break
             }
         }
-        if owner != nil || [.claude, .codex].contains(column?.survivingForegroundAgent(in: snapshot)) { return .away(column) }
+        if owner != nil || column?.survivingForegroundAgent(in: snapshot).map({ agents.contains($0) }) == true { return .away(column) }
         return .stopped
     }
 

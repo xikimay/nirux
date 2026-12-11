@@ -271,7 +271,8 @@ final class CloudJournalFlowTests: XCTestCase {
 
     /// A Codex task shows as a Claude one does, its turn ends those of the
     /// conversation Nirux started it on; each answer goes into Codex's own
-    /// queue, never typed, and once, whatever Codex says of it.
+    /// queue, never typed, and once, whatever Codex says of it, while that
+    /// Codex is in front. A Claude started in its terminal later isn't it.
     func testACodexTaskTakesItsAnswersThroughItsQueue() throws {
         let thread = UUID().uuidString
         try withCodexTask(prompt: "Ship it") { harness, task, cloud, worker in
@@ -357,10 +358,30 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a turn started at the Mac, even one stopped at once, closes the question unanswered") { closed(fourth) != nil }
             XCTAssertNil(closed(fourth)?["by"] as? Int)
             cloud.answer("No", to: fourth)
-            for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
+
+            let paused = try turn(saying: "Shall I bump the version?")
+            pty.sendRaw(Data([26]))
+            harness.waitUntil("the shell has the terminal back") {
+                let snapshot = ProcessSnapshot()
+                return snapshot.contains(codex.instance) && pty.foregroundInstance(snapshot: snapshot)?.pid == pty.shellPID
+            }
+            cloud.answer("Bump it", to: paused)
+            sync(harness, until: "the answer waits for Codex back in front") {
+                shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.detail == "Bring the original Codex to the foreground"
+            }
+            XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer, "nothing to click")
             XCTAssertEqual(handed.map(\.thread), Array(repeating: thread, count: 4))
             XCTAssertEqual(handed.map(\.message), ["Yes, deploy", "Deploy to staging", "eu-west", "Tag v2"], "each once")
             XCTAssertFalse(worker.input.contains("deploy"), "never typed")
+
+            XCTAssertEqual(kill(codex.instance.pid, SIGKILL), 0)
+            @MainActor func status() -> String? { cloud.entries.last { $0.type == "task.status" }?.fields["status"] as? String }
+            sync(harness, until: "the task stopped with its Codex") { status() == "stopped" }
+            pty.sendRaw("(" + worker.command(named: "claude") + ")\r")
+            harness.waitUntil("a Claude in its terminal") { pty.foregroundProcess(snapshot: harness.shownReading())?.name == "claude" }
+            for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
+            sync(harness, until: "the journal written with a Claude in front") { shell.cloudJournalCenter.performing.isEmpty }
+            XCTAssertEqual(status(), "stopped", "a Claude isn't the Codex task's agent")
         }
     }
 
@@ -1603,7 +1624,7 @@ final class CloudJournalFlowTests: XCTestCase {
         try withTask(.claude, beforeWorker: beforeWorker, workerCommand: workerCommand, body)
     }
 
-    /// The same, with a stand-in `codex resume <thread>`.
+    /// The same, with a stand-in `codex <prompt>`.
     private func withCodexTask(prompt: String, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
         try withTask(.codex, workerCommand: { $0.command(named: "codex", launchPrompt: prompt) }, body)
     }
