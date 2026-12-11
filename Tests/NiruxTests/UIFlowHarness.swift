@@ -584,6 +584,15 @@ final class UIFlowHarness {
     /// `NiruxShellView.shownReading`, for a test holding a harness.
     func shownReading() -> ProcessSnapshot { shell.shownReading() }
 
+    /// Returns once each workspace's terminals run their shell, before a test
+    /// closes them: a shell whose scheduled start fires during the close
+    /// outlives its hang-up and holds the folder.
+    func waitForShells(of workspaces: [WorkspaceState], file: StaticString = #filePath, line: UInt = #line) {
+        let terminals = workspaces.map { $0.columns.compactMap(\.pty) }
+        XCTAssertFalse(terminals.contains { $0.isEmpty }, "a workspace without a terminal", file: file, line: line)
+        waitUntil("the shells started", file: file, line: line) { terminals.joined().allSatisfy { $0.shellPID != nil } }
+    }
+
     /// The tests' one wait (`waitUntil`), as the harness's callers have it.
     @discardableResult
     static func waitUntil(
