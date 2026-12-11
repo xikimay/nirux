@@ -235,16 +235,16 @@ final class DevicePairingSheet: NSObject {
     }
 
     private func build() {
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = Theme.Font.display
         detailLabel.alignment = .center
         detailLabel.preferredMaxLayoutWidth = 340
-        codeLabel.font = .monospacedDigitSystemFont(ofSize: 40, weight: .semibold)
+        codeLabel.font = Theme.Font.pairingCode
         qrView.imageScaling = .scaleProportionallyUpOrDown
         qrView.setAccessibilityLabel("Pairing QR code")
         let card = NSView()
         card.wantsLayer = true
         card.layer?.backgroundColor = NSColor.white.cgColor
-        card.layer?.cornerRadius = 12
+        card.layer?.cornerRadius = Theme.Radius.panel
         qrView.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(qrView)
         NSLayoutConstraint.activate([
