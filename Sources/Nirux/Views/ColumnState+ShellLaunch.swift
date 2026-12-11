@@ -98,7 +98,7 @@ extension ColumnState {
 
     private func checkShellLaunch(_ id: UUID) {
         guard let launch = shellLaunch, launch.id == id, !launch.didNotStart else { return }
-        guard launch.shellGeneration == shellGeneration, !isClosing, let pty else {
+        guard launch.shellGeneration == shellGeneration, !isClosing, let pty, !pty.isClosed else {
             return endShellLaunch("launch ended with its terminal")
         }
         guard !isRestartingShell else { return followShellLaunch(launch) }
