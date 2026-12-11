@@ -132,7 +132,7 @@ extension NiruxShellView {
             var waitsSince: TimeInterval?
             switch agent {
             case .foreground(let column, let pty, let foreground):
-                if takesSteps, foreground.interactiveAgent == .claude { line = cloudSteps(after: line, of: pty, in: workspace) }
+                if takesSteps { line = cloudSteps(after: line, of: column, pty: pty, foreground: foreground, in: workspace) }
                 let turnEnd = cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 let stops = turnEnd.map { [NiruxCloud.Runner.Stop(name: Self.cloudTurnStop($0.at))] } ?? []
                 let heldStop = pending == nil ? nil : line.runner?.waits.first
@@ -228,40 +228,76 @@ extension NiruxShellView {
               case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: readsProcesses()),
               worker === column
         else { return }
-        switch front.interactiveAgent {
-        case .claude?:
-            guard pty.agentTurnEmitter != nil else { return }
-            let line = journal.line
-            let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: pty, in: workspace) : line
-            workspace.cloudJournal?.line = done.after(.agent(.said(words)))
-        case .codex?:
-            guard let conversation, conversation == worker.provenCodexSessionID(of: front) else { return }
-            workspace.cloudJournal?.line = journal.line.after(.agent(.said(words)))
-        default:
-            return
+        let ownsTurn = switch front.interactiveAgent {
+        case .claude?: pty.agentTurnEmitter != nil
+        case .codex?: conversation != nil && conversation == worker.provenCodexSessionID(of: front)
+        default: false
         }
+        guard ownsTurn else { return }
+        let line = journal.line
+        let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, in: workspace) : line
+        workspace.cloudJournal?.line = done.after(.agent(.said(words)))
     }
 
     private func takesCloudSteps(_ server: URL) -> Bool {
         cloudJournalCenter.protocols[server].map { $0 >= 4 } ?? false
     }
 
-    /// `line` after what its Claude did since the last read: from where
+    /// `line` after what its agent did since the last read: from where
     /// its transcript ended when first read, or from the start of one that
     /// wasn't written yet (a new conversation).
-    private func cloudSteps(after line: NiruxCloud.Line, of pty: PtySession, in workspace: WorkspaceState) -> NiruxCloud.Line {
-        guard let path = pty.transcriptPath else { return line }
+    private func cloudSteps(
+        after line: NiruxCloud.Line, of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, in workspace: WorkspaceState
+    ) -> NiruxCloud.Line {
         let center = cloudJournalCenter
-        // One byte back: the first read skips only the newline that ends the last line.
-        var reader = center.stepReaders[line.key].flatMap { $0.path == path ? $0 : nil }
-            ?? CloudStepReader(
-                path: path, parser: CloudStepParser(cwd: workspace.cwd, home: NSHomeDirectory()),
-                tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil
-            )
+        let held = center.stepReaders[line.key]
+        let found: CloudStepReader?
+        switch foreground.interactiveAgent {
+        case .claude?:
+            // One byte back: the first read skips only the newline that ends the last line.
+            found = pty.transcriptPath.map { path in
+                held.flatMap { $0.path == path ? $0 : nil } ?? CloudStepReader(
+                    path: path, parser: CloudStepParser(cwd: workspace.cwd, home: NSHomeDirectory()),
+                    tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil
+                )
+            }
+        case .codex?:
+            found = codexStepReader(of: column, codex: foreground, held: held, in: workspace)
+        default:
+            found = nil
+        }
+        guard var reader = found else { return line }
         _ = reader.readAppended(budget: Self.cloudStepBudget)
         let steps = reader.parser.takeSteps()
         center.stepReaders[line.key] = reader
         return line.after(.agent(.did(steps)))
+    }
+
+    /// The reader of the rollout of `codex`'s thread, a file it holds open:
+    /// the proven thread's, from where it ends; before Codex proves it (at
+    /// its first turn's end), the one rollout it holds, from its start, its
+    /// steps waiting for a first message that is the launch prompt.
+    private func codexStepReader(
+        of column: ColumnState, codex: ForegroundProcess, held: CloudStepReader?, in workspace: WorkspaceState
+    ) -> CloudStepReader? {
+        func isRollout(_ path: String, of thread: String) -> Bool {
+            (path as NSString).lastPathComponent.hasSuffix("-" + thread + ".jsonl")
+        }
+        let thread = column.provenCodexSessionID(of: codex)
+        if let held, let thread, isRollout(held.path, of: thread) { return held }
+        let rollouts = (OpenFiles.paths(of: codex.instance.pid) ?? []).filter {
+            ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl")
+        }
+        if let thread {
+            return rollouts.first { isRollout($0, of: thread) }.map {
+                CloudStepReader(path: $0, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()), tailBytes: 1)
+            }
+        }
+        if let held, rollouts.contains(held.path) { return held }
+        guard rollouts.count == 1, let path = rollouts.first, let prompt = CodexLaunch.prompt(of: codex) else { return nil }
+        return CloudStepReader(
+            path: path, parser: CloudStepParser(agent: .codex, launchPrompt: prompt, cwd: workspace.cwd, home: NSHomeDirectory())
+        )
     }
 
     /// Transcript bytes one read takes, at most: a long catch-up goes on at

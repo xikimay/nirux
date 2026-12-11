@@ -80,7 +80,6 @@ final class CloudJournalFlowTests: XCTestCase {
             func said(_ parts: [[String: Any]]) -> [String: Any] { ["type": "assistant", "message": ["model": "claude-opus-5-5", "content": parts]] }
             func call(_ tool: String, _ input: [String: Any]) -> [String: Any] { ["type": "tool_use", "name": tool, "input": input] }
             let output: [String: Any] = ["type": "user", "message": ["content": [["type": "tool_result", "content": "secret file body"]]]]
-            @MainActor func steps() -> [NSDictionary] { cloud.entries.filter { $0.type == "steps" }.flatMap { $0.fields["steps"] as? [NSDictionary] ?? [] } }
 
             XCTAssertTrue(FileManager.default.createFile(atPath: transcript.path, contents: nil))
             try append([said([call("Read", ["file_path": task.cwd + "/before.md"])])])
@@ -97,7 +96,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "a heartbeat") { true }
             try append([said([call("Read", ["file_path": task.cwd + "/early.md"])])])
             sync(harness, until: "the server read again") { shell.cloudJournalCenter.performing.isEmpty }
-            XCTAssertTrue(steps().isEmpty, "not to a server from before steps")
+            XCTAssertTrue(cloud.steps.isEmpty, "not to a server from before steps")
 
             cloud.version = 4
             shell.cloudJournalCenter.retryAt[Self.server.absoluteString] = Date()
@@ -110,8 +109,8 @@ final class CloudJournalFlowTests: XCTestCase {
                 said([call("Read", ["file_path": task.cwd + "/notes.md"])]),
                 ["type": "assistant", "isSidechain": true, "message": ["content": [call("Grep", ["pattern": "helper"])]]],
             ])
-            sync(harness, until: "the steps on the server") { steps().count == 4 }
-            XCTAssertEqual(steps(), [
+            sync(harness, until: "the steps on the server") { cloud.steps.count == 4 }
+            XCTAssertEqual(cloud.steps, [
                 ["kind": "text", "text": "Checking the totals."],
                 ["kind": "tool", "tool": "Bash", "target": "curl"],
                 ["kind": "tool", "tool": "WebFetch", "target": "https://books.example.com/report"],
@@ -121,21 +120,21 @@ final class CloudJournalFlowTests: XCTestCase {
             try append([said([call("Edit", ["file_path": task.cwd + "/totals.csv"])]), said([["type": "text", "text": "Totals fixed."]])])
             try hook(.stop, of: column, in: shell, saying: "Totals fixed.")
             sync(harness, until: "the turn's message") { cloud.entries.contains { $0.type == "message" } }
-            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Edit", "target": "totals.csv"], "its final message is no step")
+            XCTAssertEqual(cloud.steps.last, ["kind": "tool", "tool": "Edit", "target": "totals.csv"], "its final message is no step")
             let lastStep = try XCTUnwrap(cloud.entries.last { $0.type == "steps" }).seq
             XCTAssertLessThan(lastStep, try XCTUnwrap(cloud.entries.first { $0.type == "message" }).seq, "the turn's steps before its message")
 
             try append([["type": "user", "message": ["content": "Now the report."]], said([call("Read", ["file_path": task.cwd + "/report.md"])])])
-            sync(harness, until: "the next turn's step") { steps().count == 6 }
-            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Read", "target": "report.md"], "the last turn's final words stay out")
+            sync(harness, until: "the next turn's step") { cloud.steps.count == 6 }
+            XCTAssertEqual(cloud.steps.last, ["kind": "tool", "tool": "Read", "target": "report.md"], "the last turn's final words stay out")
 
             try append([
                 said([["type": "text", "text": "Report read."]]),
                 ["type": "user", "origin": ["kind": "task-notification"], "message": ["content": "<task-notification>build done</task-notification>"]],
                 said([call("Read", ["file_path": task.cwd + "/build.log"])]),
             ])
-            sync(harness, until: "the step a notification woke") { steps().count == 7 }
-            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Read", "target": "build.log"], "whoever starts the turn, the last one's words stay out")
+            sync(harness, until: "the step a notification woke") { cloud.steps.count == 7 }
+            XCTAssertEqual(cloud.steps.last, ["kind": "tool", "tool": "Read", "target": "build.log"], "whoever starts the turn, the last one's words stay out")
 
             let cleared = URL(fileURLWithPath: task.cwd).appendingPathComponent("cleared.jsonl")
             try hook(.userPromptSubmit, of: column, in: shell, transcript: cleared.path)
@@ -143,8 +142,59 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertTrue(FileManager.default.createFile(atPath: cleared.path, contents: nil))
             let first: [String: Any] = said([call("Glob", ["pattern": "*.csv"])])
             try FileHandle(forWritingTo: cleared).write(contentsOf: JSONSerialization.data(withJSONObject: first) + Data("\n".utf8))
-            sync(harness, until: "the new conversation's first step") { steps().count == 8 }
-            XCTAssertEqual(steps().last, ["kind": "tool", "tool": "Glob", "target": "*.csv"], "a conversation written after its hook, read from its start")
+            sync(harness, until: "the new conversation's first step") { cloud.steps.count == 8 }
+            XCTAssertEqual(cloud.steps.last, ["kind": "tool", "tool": "Glob", "target": "*.csv"], "a conversation written after its hook, read from its start")
+        }
+    }
+
+    func testCodexsStepsComeFromItsThreadsRollout() throws {
+        let rollout = try codexRollout([
+            CodexRollout.user("Ship it"),
+            CodexRollout.said("Checking the login page."),
+            CodexRollout.ran("curl -H 'Authorization: Bearer abc123def' https://api.example.com"),
+        ])
+        try withCodexTask(prompt: "Ship it", beforeWorker: rollout.held) { harness, task, cloud, _ in
+            let shell = harness.shell
+            cloud.version = 4
+            try show(task, true)
+            AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
+            AgentHookCenter.shared.onTurnSaid = { [weak shell] resolution, words, conversation in
+                shell?.cloudJournalSaid(words, of: conversation, by: resolution.column, in: resolution.workspace)
+            }
+            let column = try XCTUnwrap(task.columns.first)
+            column.onAgentAttention = { _ in }
+            let codex = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
+
+            sync(harness, until: "the first turn's steps, before Codex proves its thread") { cloud.steps.count == 2 }
+            XCTAssertEqual(cloud.steps, [["kind": "text", "text": "Checking the login page."], ["kind": "tool", "tool": "Bash", "target": "curl"]])
+
+            try rollout.append([
+                ["type": "FileChange", "changes": [task.cwd + "/login.swift": ["type": "update"]]], CodexRollout.said("Shall I deploy?", phase: "final_answer"),
+            ])
+            let event = try XCTUnwrap(AgentHookEvent(kind: .codex, payload: [
+                "type": "agent-turn-complete", "thread-id": rollout.thread, "input-messages": ["Ship it"], "last-assistant-message": "Shall I deploy?"
+            ], env: ["NIRUX_AGENT_UUID": try XCTUnwrap(column.agentUUID)], now: Date().timeIntervalSince1970, emitterProcess: codex.instance))
+            shell.applyAgentHookEvents([try XCTUnwrap(AgentHookCenter.shared.dispatch(event))])
+            sync(harness, until: "the turn's message") { cloud.entries.contains { $0.type == "message" } }
+            XCTAssertEqual(cloud.steps.last, ["kind": "tool", "tool": "Edit", "target": "login.swift"], "its final answer is no step")
+            let lastStep = try XCTUnwrap(cloud.entries.last { $0.type == "steps" }).seq
+            XCTAssertLessThan(lastStep, try XCTUnwrap(cloud.entries.first { $0.type == "message" }).seq, "the turn's steps before its message")
+
+            try rollout.append([CodexRollout.user("Yes"), CodexRollout.said("Deploying."), CodexRollout.ran("git push")])
+            sync(harness, until: "the proven thread's next turn") { cloud.steps.count == 5 }
+            XCTAssertEqual(Array(cloud.steps.suffix(2)), [["kind": "text", "text": "Deploying."], ["kind": "tool", "tool": "Bash", "target": "git push"]])
+        }
+    }
+
+    func testAResumedCodexsStepsStartWhereItsRolloutEnded() throws {
+        let rollout = try codexRollout([CodexRollout.user("Ship it"), CodexRollout.ran("make")])
+        try withTask(.codex, beforeWorker: rollout.held, workerCommand: { $0.command(named: "codex", arguments: ["resume", rollout.thread]) }) { harness, task, cloud, _ in
+            cloud.version = 4
+            try show(task, true)
+            sync(harness, until: "its rollout read") { !harness.shell.cloudJournalCenter.stepReaders.isEmpty }
+            try rollout.append([CodexRollout.user("Deploy it"), CodexRollout.ran("git push")])
+            sync(harness, until: "the step after the resume") { !cloud.steps.isEmpty }
+            XCTAssertEqual(cloud.steps, [["kind": "tool", "tool": "Bash", "target": "git push"]], "nothing from before")
         }
     }
 
@@ -1624,9 +1674,30 @@ final class CloudJournalFlowTests: XCTestCase {
         try withTask(.claude, beforeWorker: beforeWorker, workerCommand: workerCommand, body)
     }
 
+    /// A new Codex thread's rollout holding `items`, and the shell line that
+    /// opens it for the Codex launched after it.
+    private func codexRollout(_ items: [[String: Any]]) throws -> (thread: String, held: String, append: ([[String: Any]]) throws -> Void) {
+        let thread = UUID().uuidString.lowercased()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("rollout-2026-12-11T09-30-00-\(thread).jsonl")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        func append(_ items: [[String: Any]]) throws {
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            for item in items { try handle.write(contentsOf: CodexRollout.completed(item) + Data("\n".utf8)) }
+        }
+        try append(items)
+        return (thread, "exec 3<" + NiruxShellView.shellQuotedArgument(url.path), append)
+    }
+
     /// The same, with a stand-in `codex <prompt>`.
-    private func withCodexTask(prompt: String, _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void) throws {
-        try withTask(.codex, workerCommand: { $0.command(named: "codex", launchPrompt: prompt) }, body)
+    private func withCodexTask(
+        prompt: String, beforeWorker: String = "", _ body: (UIFlowHarness, WorkspaceState, JournalCloud, AgentStandIn) throws -> Void
+    ) throws {
+        try withTask(.codex, beforeWorker: beforeWorker, workerCommand: { $0.command(named: "codex", launchPrompt: prompt) }, body)
     }
 
     private func withTask(
@@ -1684,6 +1755,7 @@ private final class JournalCloud {
     private(set) var missed = 0
     private(set) var started: [(id: String, title: String, agent: String, owner: String, workspace: NSDictionary?)] = []
     private(set) var entries: [Entry] = []
+    var steps: [NSDictionary] { entries.filter { $0.type == "steps" }.flatMap { $0.fields["steps"] as? [NSDictionary] ?? [] } }
     private(set) var requests: [String] = []
     private var keys: [String: Int] = [:]
 
