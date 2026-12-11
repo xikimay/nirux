@@ -7,11 +7,19 @@ struct CloudJournal: Codable, Equatable {
     let server: URL
     /// The task's title: the server starts it under the one it has then.
     var title: String
+    /// The agent the server starts the task with.
+    let agent: NiruxCloud.Agent
     var line: NiruxCloud.Line
     struct QuestionOwner: Codable, Equatable {
         let shellPID: pid_t
-        let claude: ProcessInstance
+        /// The agent's process that ended the turn.
+        let process: ProcessInstance
         var turnEndedAt: TimeInterval?
+
+        private enum CodingKeys: String, CodingKey {
+            case shellPID, turnEndedAt
+            case process = "claude"
+        }
     }
     var questionOwner: QuestionOwner?
     /// Saved before writing. A refused retry keeps the marker from the earlier partial paste.
@@ -24,7 +32,7 @@ struct CloudJournal: Codable, Equatable {
 
     func ownerExited(in snapshot: ProcessSnapshot) -> Bool {
         guard let questionOwner, !snapshot.isEmpty else { return false }
-        return !snapshot.contains(questionOwner.claude)
+        return !snapshot.contains(questionOwner.process)
     }
 
     mutating func apply(_ event: NiruxCloud.Line.Event) {
@@ -37,5 +45,20 @@ struct CloudJournal: Codable, Equatable {
         var journal = self
         journal.apply(.launched(keys: UUID()))
         return journal
+    }
+}
+
+extension CloudJournal {
+    /// A save from before tasks of other agents showed holds a Claude task's.
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        server = try saved.decode(URL.self, forKey: .server)
+        title = try saved.decode(String.self, forKey: .title)
+        agent = try saved.decodeIfPresent(NiruxCloud.Agent.self, forKey: .agent) ?? .claude
+        line = try saved.decode(NiruxCloud.Line.self, forKey: .line)
+        questionOwner = try saved.decodeIfPresent(QuestionOwner.self, forKey: .questionOwner)
+        pendingPaste = try saved.decodeIfPresent(Int.self, forKey: .pendingPaste)
+        cwd = try saved.decodeIfPresent(String.self, forKey: .cwd)
+        retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
     }
 }

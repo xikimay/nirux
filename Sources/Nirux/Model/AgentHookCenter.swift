@@ -61,12 +61,13 @@ final class AgentHookCenter {
     /// as they arrive.
     var readsFinalMessages: Bool { turnEndClassifier != nil || turnStatusWriter != nil || journalsFinalMessages }
     /// A space shows its tasks in Nirux Cloud (NiruxShellView+CloudJournal):
-    /// every Claude's final messages go to `onTurnSaid`, which keeps those
-    /// of the tasks shown.
+    /// every Claude's and Codex's final messages go to `onTurnSaid`, which
+    /// keeps those of the tasks shown.
     var journalsFinalMessages = false
-    /// A main-thread Claude turn end the column took, with its final
-    /// message, while `journalsFinalMessages`.
-    var onTurnSaid: ((Resolution, String) -> Void)?
+    /// A main-thread turn end the column took, with its final message and
+    /// its conversation (Claude's session, Codex's thread), while
+    /// `journalsFinalMessages`.
+    var onTurnSaid: ((Resolution, String, String?) -> Void)?
     /// A turn end's status line settled on its task
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
@@ -352,13 +353,16 @@ final class AgentHookCenter {
         let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
         if let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
-           event.emitterProcess == nil || owner.claude == event.emitterProcess {
+           event.emitterProcess == nil || owner.process == event.emitterProcess {
             resolution.workspace.cloudJournal?.questionOwner?.turnEndedAt = nil
         }
         let outcome = pty.applyAgentHook(event, isUserFocused: resolution.isUserFocused)
-        if let said, event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
-            onTurnSaid?(resolution, said)
+        let endsTurn = switch event.kind {
+        case .claude: event.name == .stop && event.agentID == nil && pty.isCurrentTurnEnd(event.timestamp)
+        case .codex: event.name == .turnComplete
+        case .agy, .grok, .gemini, .opencode: false
         }
+        if let said, endsTurn { onTurnSaid?(resolution, said, event.sessionID) }
         for request in outcome.abandonedApprovals {
             release(request, agentUUID: event.agentUUID)
         }
