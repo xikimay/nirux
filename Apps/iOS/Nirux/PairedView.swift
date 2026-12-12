@@ -8,7 +8,7 @@ struct PairedView: View {
 
     init(phone: Phone, link: PhoneLink) {
         self.phone = phone
-        _list = State(initialValue: TaskList(link: link, gone: phone.forget))
+        _list = State(initialValue: TaskList(link: link) { [phone] in phone.forget(link, note: $0) })
     }
 
     var body: some View {

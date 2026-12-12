@@ -146,6 +146,6 @@ final class TaskList {
             gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
             return "Your Mac removed this iPhone."
         }
-        return NiruxCloud.diagnosis(of: error, server: link.phone.server)
+        return NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)
     }
 }

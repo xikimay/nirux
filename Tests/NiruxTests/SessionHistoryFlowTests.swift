@@ -83,6 +83,13 @@ final class SessionHistoryFlowTests: XCTestCase {
             .compactMap { if case .row(let row) = $0 { return palette.filteredActions[row] } else { return nil } }
     }
 
+    /// Start again runs only in a shell alone at its prompt: a launch reads
+    /// as failed once its shell is back, maybe still in its startup files.
+    private func waitUntilAlone(_ column: ColumnState, in harness: UIFlowHarness) throws {
+        let pty = try XCTUnwrap(column.pty)
+        harness.waitUntil("its shell alone at its prompt") { NiruxShellView.shellIsAlone(pty, snapshot: harness.shownReading()) }
+    }
+
     func testStartAgainFocusesTheOtherColumnThatHoldsTheConversation() throws {
         try UIFlowHarness.run { harness in
             let deliver = NiruxNotifier.shared.deliver
@@ -103,6 +110,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             let failed = workspace.columns[failedIndex]
             let initial = try XCTUnwrap(failed.shellLaunch)
             let workspaceIndex = try XCTUnwrap(shell.workspaces.firstIndex { $0 === workspace })
+            try waitUntilAlone(failed, in: harness)
             shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
             harness.waitUntil("the retry fails") { failed.shellLaunch.map { $0.id != initial.id && $0.didNotStart } == true }
             let retry = try XCTUnwrap(failed.shellLaunch)
@@ -116,6 +124,7 @@ final class SessionHistoryFlowTests: XCTestCase {
             shell.focusWorkspace(id: workspace.id, column: failedIndex)
             var replays = 0
             shell.sideEffects.runAgentLaunch = { _, _, _, _, _, _ in replays += 1 }
+            try waitUntilAlone(failed, in: harness)
             shell.startLaunchAgain(workspaceIndex: workspaceIndex, columnIndex: failedIndex)
             XCTAssertEqual(replays, 0)
             XCTAssertEqual(shell.toast?.message, "This conversation is open in another column")

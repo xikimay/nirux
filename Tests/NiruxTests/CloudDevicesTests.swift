@@ -56,6 +56,7 @@ final class CloudDevicesTests: XCTestCase {
         XCTAssertEqual(sheet.codeLabel.stringValue, "123 456")
         XCTAssertEqual(sheet.titleLabel.stringValue, "“Test iPhone” wants to pair")
         XCTAssertFalse(sheet.allowButton.isHidden || sheet.denyButton.isHidden)
+        XCTAssertEqual(sheet.allowButton.keyEquivalent, "", "a stray Return never lets a phone in")
         sheet.allow()
         waitUntil("the pairing, now \(sheet.stage)") { sheet.stage == .paired("Test iPhone") }
         let approval = try XCTUnwrap(server.requests.first { $0.url?.path == "/devices/dev_0000000001/approve" })
@@ -78,6 +79,40 @@ final class CloudDevicesTests: XCTestCase {
         server.device = .claimed
         waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
         XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "only the user ends a pairing, or the server")
+    }
+
+    /// Past its expiry, a pairing that can't be read says why instead of a
+    /// code that no longer works; one the server no longer has has ended.
+    @MainActor
+    func testAPairingThatCantBeReadEndsWithItsExpiry() throws {
+        let (section, server, _) = try devices()
+        server.expiresAt = Date().addingTimeInterval(-1)
+        let sheet = try openSheet(section)
+        server.failingPolls = 1_000
+        waitUntil("the failure, now \(sheet.stage)") { if case .failed = sheet.stage { true } else { false } }
+        XCTAssertEqual(sheet.titleLabel.stringValue, "Pairing failed")
+        sheet.close()
+
+        server.failingPolls = 0
+        server.expiresAt = Date().addingTimeInterval(120)
+        let forgotten = try openSheet(section)
+        server.forgets = true
+        waitUntil("the end, now \(forgotten.stage)") { forgotten.stage == .ended }
+        forgotten.close()
+    }
+
+    /// Allow whose answer is lost, and the read after it: the sheet doesn't
+    /// say it failed, it follows the pairing until the server answers.
+    @MainActor
+    func testAnAllowWhoseAnswerIsLostFollowsTheServer() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        server.losesAllowsAnswer = true
+        sheet.allow()
+        waitUntil("the pairing, now \(sheet.stage)") { sheet.stage == .paired("Test iPhone") }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
     }
 
     @MainActor
@@ -217,6 +252,9 @@ final class CloudDevicesTests: XCTestCase {
         private var spokenProtocol = #"{"version":5,"phones":true}"#
         private var refusedPolls = 0
         private var expiresFirst = false
+        private var expiry = Date().addingTimeInterval(120)
+        private var forgotten = false
+        private var losesAnswer = false
         /// The code the request being answered carries.
         private var approvalCode: String?
 
@@ -234,6 +272,20 @@ final class CloudDevicesTests: XCTestCase {
         var failingPolls: Int {
             get { lock.withLock { refusedPolls } }
             set { lock.withLock { refusedPolls = newValue } }
+        }
+        var expiresAt: Date {
+            get { lock.withLock { expiry } }
+            set { lock.withLock { expiry = newValue } }
+        }
+        /// GET of the pairing answers 404, as for a pairing removed.
+        var forgets: Bool {
+            get { lock.withLock { forgotten } }
+            set { lock.withLock { forgotten = newValue } }
+        }
+        /// Allow lands, but its answer and the read after it are lost.
+        var losesAllowsAnswer: Bool {
+            get { lock.withLock { losesAnswer } }
+            set { lock.withLock { losesAnswer = newValue } }
         }
         /// The claim expires just before Allow reaches the server.
         var claimExpiresFirst: Bool {
@@ -260,10 +312,11 @@ final class CloudDevicesTests: XCTestCase {
                 stage = .offered
                 let secret = Data(repeating: 7, count: 32).base64EncodedString()
                     .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-                return (201, #"{"id":"dev_0000000001","secret":"\#(secret)","expiresAt":"2026-12-10T10:02:00.000Z"}"#)
+                return (201, #"{"id":"dev_0000000001","secret":"\#(secret)","expiresAt":"\#(iso(expiry))"}"#)
             case ("GET", "/devices"):
                 return (200, stage == .approved ? "[\(shown)]" : "[]")
             case ("GET", pairing):
+                if forgotten { return (404, #"{"error":"device not found"}"#) }
                 guard refusedPolls == 0 else {
                     refusedPolls -= 1
                     return (503, "")
@@ -275,6 +328,10 @@ final class CloudDevicesTests: XCTestCase {
                     return (409, #"{"error":"this request is no longer waiting, or shows another code"}"#)
                 }
                 stage = .approved
+                if losesAnswer {
+                    refusedPolls = 1
+                    return (503, "")
+                }
                 return (200, shown)
             case ("POST", pairing + "/deny"):
                 guard stage == .claimed else { return (409, #"{"error":"this request is no longer waiting"}"#) }
@@ -294,7 +351,11 @@ final class CloudDevicesTests: XCTestCase {
         private var shown: String {
             let claimed = stage == .offered ? "" : #","name":"Test iPhone","code":"123456""#
             return #"{"id":"dev_0000000001","state":"\#(stage.rawValue)"\#(claimed),"#
-                + #""createdAt":"2026-12-10T10:00:00.000Z","expiresAt":"2026-12-10T10:02:00.000Z"}"#
+                + #""createdAt":"2026-12-10T10:00:00.000Z","expiresAt":"\#(iso(expiry))"}"#
+        }
+
+        private func iso(_ date: Date) -> String {
+            date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         }
     }
 }

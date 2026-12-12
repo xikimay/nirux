@@ -105,7 +105,9 @@ struct AgentHookEvent: Codable, Equatable {
     /// On a main-thread Stop, Claude's final message
     /// (`last_assistant_message`), as `TurnEndText.excerpt` bounds it: what
     /// tells a turn that asks the user something from one that is done
-    /// (see `TurnEndVerdict`). Nil elsewhere, from Claude versions without
+    /// (see `TurnEndVerdict`). On Codex's turn complete, its
+    /// `last-assistant-message`, bounded alike, for Nirux Cloud. Nil
+    /// elsewhere, from Claude versions without
     /// it, for an agent on another account (`TurnEndText.usesOtherAccount`),
     /// for a headless `claude -p` (`TurnEndText.isHeadless`), and when the
     /// receiver or the app drops it (see `TurnEndMarker`).
@@ -272,6 +274,7 @@ struct AgentHookEvent: Codable, Equatable {
             source = nil
             let message = payload["last-assistant-message"] as? String
             detail = message.map { String($0.prefix(500)) }
+            finalMessage = message.flatMap { TurnEndText.excerpt($0) }
             toolName = nil
             toolSummary = nil
             toolKey = nil
@@ -286,7 +289,6 @@ struct AgentHookEvent: Codable, Equatable {
             transcriptPath = nil
             reviewPasses = nil
             reviewHeader = nil
-            finalMessage = nil
             stopHookActive = nil
         case .agy:
             // Which conversation, and where: never its prompt (lastUserInput).
@@ -337,8 +339,9 @@ struct AgentHookEvent: Codable, Equatable {
 
     /// What only the receiver can tell, from the agent's environment: on
     /// the events that report it, whether the agent runs on the login
-    /// Nirux's own `claude -p` uses; and the final message kept only for
-    /// such an agent, and a running Nirux that reads final messages.
+    /// Nirux's own `claude -p` uses; and the final message kept only where
+    /// a running Nirux reads final messages: Claude's for such an agent,
+    /// Codex's from any, since only Nirux Cloud reads it.
     mutating func applyAccount(
         environment: [String: String], markers directory: URL = TurnEndMarker.directory,
         running: (pid_t) -> ProcessInstance? = ProcessInstance.running(pid:),
@@ -350,10 +353,13 @@ struct AgentHookEvent: Codable, Equatable {
                 markers: directory, running: running, read: read
             )
         }
-        if finalMessage != nil,
-           onNiruxAccount != true || !TurnEndMarker.allowsMessage(environment: environment, in: directory, running: running) {
-            finalMessage = nil
+        guard finalMessage != nil else { return }
+        let kept = switch kind {
+        case .claude: onNiruxAccount == true && TurnEndMarker.allowsMessage(environment: environment, in: directory, running: running)
+        case .codex: TurnEndMarker.readsMessages(in: directory, running: running)
+        case .agy, .grok, .gemini, .opencode: false
         }
+        if !kept { finalMessage = nil }
     }
 
     /// What a permission prompt is about: the program a shell command runs

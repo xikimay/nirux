@@ -20,10 +20,10 @@ struct NiruxCloudPhoneTests {
 
     /// Failed asks are asked again, the first claim too; the pairing ends at Allow, before any sign-in.
     @Test func aPairingWaitsForTheMac() async throws {
-        let server = Script(["claim": [.status(503), Self.claim(), .status(503), Self.claim(), Self.claim("approved")]])
+        let server = Script(["claim": [.status(503), Self.claim(), .status(429), .status(408), Self.claim(), Self.claim("approved")]])
         let (codes, end) = try await Self.pair(server)
         #expect(codes == [Self.code] && end == .allowed)
-        #expect(server.asked == ["claim", "claim", "claim", "claim", "claim"])
+        #expect(server.asked == ["claim", "claim", "claim", "claim", "claim", "claim"])
     }
 
     @Test(arguments: [("denied", NiruxCloud.PhonePairing.denied), ("expired", .expired), ("revoked", .expired)])
@@ -38,9 +38,49 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 403, reason: "no")) { try await Self.pair(server) }
     }
 
-    @Test func passingFailuresStopAtThePatience() async throws {
-        let server = Script(["claim": [Self.claim(), .status(502), .status(502)]])
-        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: 1) }
+    @Test func passingFailuresStopAfterTheirTries() async throws {
+        let server = Script(["claim": [Self.claim(), .status(502), .status(502), Self.claim("approved")]])
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, tries: 2) }
+        #expect(server.asked.count == 3)
+    }
+
+    /// A code scanned after it ran out, or a pairing the server no longer
+    /// has, ends as expired rather than as an error.
+    @Test(arguments: [(409, "this code has expired"), (404, "device not found")])
+    func aCodeThatRanOutEndsAsExpired(status: Int, reason: String) async throws {
+        let server = Script(["claim": [.status(status, #"{"error":"\#(reason)"}"#)]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes.isEmpty && end == .expired)
+    }
+
+    /// Once the Mac shows the code, the phone going offline for a moment
+    /// keeps the pairing: the claim still waits there.
+    @Test func aClaimShownOutlivesTheNetworkGoingAway() async throws {
+        let server = Script(["claim": [Self.claim(), .cut(.notConnectedToInternet), .cut(.cannotFindHost), Self.claim("approved")]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes == [Self.code] && end == .allowed)
+    }
+
+    /// Before the claim, a connection cut is asked again; a server that can't
+    /// be found, or a phone offline, says so at once.
+    @Test func onlyACutConnectionIsAskedAgain() async throws {
+        let cut = Script(["claim": [.cut(.networkConnectionLost), .cut(.timedOut), Self.claim("approved")]])
+        #expect(try await Self.pair(cut).end == .allowed)
+        for lasting in [URLError.Code.cannotFindHost, .notConnectedToInternet, .secureConnectionFailed] {
+            let server = Script(["claim": [.cut(lasting), Self.claim("approved")]])
+            await #expect(throws: URLError(lasting)) { try await Self.pair(server) }
+            #expect(server.asked == ["claim"])
+        }
+    }
+
+    /// A phone has no Mac to check and no token to type: it says so in its own words.
+    @Test func aPhoneSaysWhatFailedInItsOwnWords() {
+        let server = Self.pairing.server
+        #expect(NiruxCloud.phoneDiagnosis(of: URLError(.notConnectedToInternet), server: server) == "This iPhone is offline.")
+        let token: [NiruxCloudClient.Failure] = [.signInAsked, .refused, .answered(status: 403, reason: "Cloudflare Access refused this request")]
+        #expect(token.allSatisfy { NiruxCloud.phoneDiagnosis(of: $0, server: server).hasSuffix("then pair this iPhone again.") })
+        let lost = URLError(.cannotFindHost)
+        #expect(NiruxCloud.phoneDiagnosis(of: lost, server: server) == NiruxCloud.diagnosis(of: lost, server: server))
     }
 
     /// The phone shows the code of its own key: a server answering for another key ends the pairing.
@@ -63,6 +103,7 @@ struct NiruxCloudPhoneTests {
     /// Only the server's own words forget a pairing: never a slow sign-in or a 404 from what stands in front of it.
     @Test(arguments: [
         (409, "this device is not allowed", true), (404, "device not found", true),
+        (409, "this device is already removed, denied or expired", true),
         (409, "this challenge is used or expired", false), (404, nil, false), (409, nil, false)
     ])
     func thePhoneIsGoneOnlyWhenTheServerSaysSo(status: Int, reason: String?, gone: Bool) {
@@ -86,10 +127,10 @@ struct NiruxCloudPhoneTests {
         #expect(server.bearers == ["t1", "t1", nil, nil, "t2", nil, nil, "t3"])
     }
 
-    static func pair(_ server: Script, patience: Int = 120) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
+    static func pair(_ server: Script, tries: Int = 150) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
         let client = NiruxCloudClient(server: pairing.server, token: pairing.token, transport: server.answer)
         let shown = Shown()
-        let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, patience: patience) {
+        let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, tries: tries) {
             await shown.add($0)
         }
         return (await shown.codes, end)
@@ -103,7 +144,7 @@ private actor Shown {
 
 /// Answers each route's requests in turn, and keeps what was asked.
 final class Script: @unchecked Sendable {
-    enum Answer { case ok(String), status(Int, String = "{}") }
+    enum Answer { case ok(String), status(Int, String = "{}"), cut(URLError.Code) }
     private let lock = NSLock()
     private var left: [String: [Answer]]
     private(set) var asked: [String] = []
@@ -122,6 +163,7 @@ final class Script: @unchecked Sendable {
             let (status, body) = switch answer {
             case .ok(let body): (200, body)
             case .status(let status, let body): (status, body)
+            case .cut(let code): throw URLError(code)
             }
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
