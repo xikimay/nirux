@@ -250,11 +250,3 @@ extension NiruxCloudClient {
         try await send("POST", "devices/\(id)/token", body: ["challenge": challenge, "signature": signature.base64URL], timeout: 10)
     }
 }
-
-extension NiruxCloud {
-    /// The task a ring is about: nirux-cloud's APNs payload carries it as
-    /// `taskId`, beside `aps`.
-    public static func ringingTask(_ payload: [AnyHashable: Any]) -> String? {
-        payload["taskId"] as? String
-    }
-}
