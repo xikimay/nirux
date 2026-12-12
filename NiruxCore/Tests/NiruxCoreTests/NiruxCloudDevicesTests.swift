@@ -76,6 +76,16 @@ struct NiruxCloudDevicesTests {
 }
 
 extension NiruxCloudDevicesTests {
+    /// A ring's payload, as nirux-cloud's apps/api/src/edge/apns.ts writes
+    /// it, opens its task.
+    @Test func aRingNamesItsTask() throws {
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(#"""
+        {"aps":{"alert":{"body":"A task needs you"},"sound":"default","thread-id":"task_1"},"taskId":"task_1"}
+        """#.utf8)) as? [AnyHashable: Any])
+        #expect(NiruxCloud.ringingTask(payload) == "task_1")
+        #expect(NiruxCloud.ringingTask(["aps": [:]]) == nil)
+    }
+
     /// The server rings a phone at the APNs address it's given, as lowercase
     /// hex; one without an APNs key says so.
     @Test func aPhoneSaysWhereItRings() async throws {

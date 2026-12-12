@@ -24,15 +24,22 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         token = deviceToken
     }
 
-    /// Gives `link`'s server the APNs token until it takes it, then asks
-    /// the user to allow notifications: only once the server rings phones.
-    func offer(to link: PhoneLink) async {
+    /// Gives `link`'s server the APNs token, then asks the user to allow
+    /// notifications: only once the server rings phones. Whether that is
+    /// settled: false when the token should be offered again.
+    func offer(to link: PhoneLink) async -> Bool {
         let device = link.phone.device
-        guard let token, taken.map({ $0 != (device, token) }) ?? true,
-              (try? await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }) != nil
-        else { return }
+        guard let token, taken.map({ $0 != (device, token) }) ?? true else { return true }
+        do {
+            try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
+        } catch NiruxCloudClient.Failure.answered(409, _) {
+            return true
+        } catch {
+            return false
+        }
         taken = (device, token)
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        return true
     }
 
     func userNotificationCenter(
@@ -42,7 +49,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        opened = response.notification.request.content.userInfo["taskId"] as? String
+        opened = NiruxCloud.ringingTask(response.notification.request.content.userInfo)
     }
 
     /// Whether APNs reaches this build through Apple's sandbox: one Xcode

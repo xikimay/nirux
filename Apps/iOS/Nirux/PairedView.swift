@@ -7,6 +7,8 @@ struct PairedView: View {
     let ringer: Ringer
     @State private var list: TaskList
     @State private var tab = Shown.tasks
+    /// The task of a notification tapped, until the Tasks tab opens it.
+    @State private var opened: String?
     @Environment(\.scenePhase) private var phase
 
     private enum Shown { case tasks, board, inbox, search }
@@ -19,7 +21,7 @@ struct PairedView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksTab(list: list, phone: phone, ringer: ringer) }
+            Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksTab(list: list, phone: phone, opened: $opened) }
             Tab("Board", systemImage: "square.grid.2x2", value: .board) {
                 ContentUnavailableView("Board", systemImage: "square.grid.2x2", description: Text("Your spaces’ board comes to the iPhone later."))
             }
@@ -30,7 +32,13 @@ struct PairedView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .task(id: phase == .active ? ringer.token : nil) {
-            if phase == .active { await ringer.offer(to: list.link) }
+            guard phase == .active else { return }
+            // Why: a token the server didn't take (a cut, a failed sign-in) is offered again, less and less often.
+            var pause = Duration.seconds(5)
+            while !Task.isCancelled, !(await ringer.offer(to: list.link)) {
+                try? await Task.sleep(for: pause)
+                pause = min(pause * 2, .seconds(300))
+            }
         }
         .task {
             while !Task.isCancelled {
@@ -39,7 +47,10 @@ struct PairedView: View {
             }
         }
         .onChange(of: ringer.opened, initial: true) { _, task in
-            if task != nil { tab = .tasks }
+            guard let task else { return }
+            tab = .tasks
+            opened = task
+            ringer.opened = nil
         }
     }
 }

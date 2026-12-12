@@ -5,7 +5,8 @@ import SwiftUI
 struct TasksTab: View {
     @Bindable var list: TaskList
     let phone: Phone
-    let ringer: Ringer
+    /// The task of a notification tapped, opened once it's set.
+    @Binding var opened: String?
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
@@ -13,10 +14,10 @@ struct TasksTab: View {
     /// The wait to show once its task opens.
     private let opening: String?
 
-    init(list: TaskList, phone: Phone, ringer: Ringer) {
+    init(list: TaskList, phone: Phone, opened: Binding<String?>) {
         self.list = list
         self.phone = phone
-        self.ringer = ringer
+        _opened = opened
         #if DEBUG && targetEnvironment(simulator)
         _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
         opening = UserDefaults.standard.string(forKey: "openWait")
@@ -77,10 +78,10 @@ struct TasksTab: View {
                 }
             }
             .refreshable { await list.load() }
-            .onChange(of: ringer.opened, initial: true) {
-                guard let task = ringer.opened else { return }
+            .onChange(of: opened, initial: true) {
+                guard let task = opened else { return }
                 path = [task]
-                ringer.opened = nil
+                opened = nil
             }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
