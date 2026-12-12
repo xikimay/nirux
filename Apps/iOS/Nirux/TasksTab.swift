@@ -134,15 +134,22 @@ private struct TaskDestination: View {
     let id: String
     let list: TaskList
     let opening: String?
+    /// Whether the list was read again since this opened.
+    @State private var looked = false
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: opening)
-        } else if list.loaded {
-            ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
+        } else if looked {
+            ContentUnavailableView(
+                "No Such Task", systemImage: "questionmark.circle", description: Text(list.failure ?? "It may have been removed.")
+            )
         } else {
-            // Opened before the list ever showed.
-            ProgressView().task { await list.load() }
+            // A task the list doesn't know yet, a ring's started since its last read maybe: read it once more.
+            ProgressView().task {
+                await list.load()
+                looked = true
+            }
         }
     }
 }
