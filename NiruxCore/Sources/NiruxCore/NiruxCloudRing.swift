@@ -67,7 +67,7 @@ extension PhoneLink {
     /// What became of an answer given from a ring's notification.
     public enum RingAnswer: Equatable, Sendable {
         case sent
-        /// The server kept the wait's earlier answer, as the user reads it.
+        /// The wait's first answer, which the agent takes, was another, as the user reads it.
         case answeredBefore(String)
         /// The wait already had an answer, or has closed.
         case closed
@@ -83,6 +83,21 @@ extension PhoneLink {
         guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
         guard !command.needsOwner(of: open) else { return .needsOwner }
         let written = try await call { try await $0.send(command, to: task, key: key) }
-        return written.data.answer(otherThan: command).map(RingAnswer.answeredBefore) ?? .sent
+        // Why: the server takes every answer while the wait is open, and the agent the first: one given
+        // elsewhere while this read the journal stands.
+        let after = try await call { try await $0.journal(of: task, ringOpenedAt: opened) }
+        let first = after.first { $0.data.answers(wait) } ?? written
+        return first.data.answer(otherThan: command).map(RingAnswer.answeredBefore) ?? .sent
+    }
+}
+
+extension NiruxCloud.EntryData {
+    /// Whether this entry answers `wait`.
+    func answers(_ wait: String) -> Bool {
+        switch self {
+        case .permissionAnswered(let answered, _): answered == wait
+        case .message(_, _, let answers): answers == wait
+        default: false
+        }
     }
 }

@@ -5,14 +5,15 @@ import Testing
 
 /// What a ring shows once the phone reads its task, and the answers given from it.
 struct NiruxCloudRingTests {
-    static let journal = #"""
-    [{"seq":1,"type":"message","data":{"from":"agent","text":"Which branch?"}},
-     {"seq":2,"type":"wait.opened","data":{"wait":"w1"}},
-     {"seq":3,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"swift test"}},
-     {"seq":4,"type":"permission.requested","data":{"requestId":"w3","tool":"Bash","summary":"git push origin main"}},
-     {"seq":5,"type":"permission.requested","data":{"requestId":"w4","tool":"Write","summary":"notes.md"}},
-     {"seq":6,"type":"permission.answered","data":{"requestId":"w4","allow":true}}]
-    """#
+    static let entries = [
+        #"{"seq":1,"type":"message","data":{"from":"agent","text":"Which branch?"}}"#,
+        #"{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}"#,
+        #"{"seq":3,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"swift test"}}"#,
+        #"{"seq":4,"type":"permission.requested","data":{"requestId":"w3","tool":"Bash","summary":"git push origin main"}}"#,
+        #"{"seq":5,"type":"permission.requested","data":{"requestId":"w4","tool":"Write","summary":"notes.md"}}"#,
+        #"{"seq":6,"type":"permission.answered","data":{"requestId":"w4","allow":true}}"#
+    ]
+    static let journal = "[" + entries.joined(separator: ",") + "]"
 
     @Test func aRingShowsItsWaitAndTheAnswersItTakes() throws {
         let entries = try NiruxCloudDigestTests.entries(Self.journal)
@@ -25,25 +26,30 @@ struct NiruxCloudRingTests {
     }
 
     /// An answer from a ring goes only while its wait waits, and an Allow that pushes only through the app.
-    /// The server answers a key it knows with the entry it kept: here, w2's Allow.
+    /// `elsewhere` lands before it, as the Mac's answer would while the phone read the journal: the agent takes it.
     @Test(arguments: [
-        (NiruxCloud.Command.permission(wait: "w3", allow: false), "w3", #"{"type":"permission.answered","data":{"requestId":"w3","allow":false}}"#, PhoneLink.RingAnswer.sent),
-        (.message("main", answers: "w1"), "w1", #"{"type":"message","data":{"from":"user","text":"main","answers":"w1"}}"#, .sent),
-        (.permission(wait: "w2", allow: false), "w2", #"{"type":"permission.answered","data":{"requestId":"w2","allow":true}}"#, .answeredBefore("Allow")),
-        (.permission(wait: "w3", allow: true), "w3", "", .needsOwner),
-        (.permission(wait: "w4", allow: false), "w4", "", .closed)
+        (NiruxCloud.Command.permission(wait: "w3", allow: false), "w3", #""permission.answered","data":{"requestId":"w3","allow":false}}"#, nil as String?, PhoneLink.RingAnswer.sent),
+        (.message("main", answers: "w1"), "w1", #""message","data":{"from":"user","text":"main","answers":"w1"}}"#, nil, .sent),
+        (.permission(wait: "w2", allow: false), "w2", #""permission.answered","data":{"requestId":"w2","allow":false}}"#, #""permission.answered","data":{"requestId":"w2","allow":true}}"#, .answeredBefore("Allow")),
+        (.permission(wait: "w2", allow: true), "w2", #""permission.answered","data":{"requestId":"w2","allow":true}}"#, #""permission.answered","data":{"requestId":"w2","allow":true}}"#, .sent),
+        (.permission(wait: "w3", allow: true), "w3", "", nil, .needsOwner),
+        (.permission(wait: "w4", allow: false), "w4", "", nil, .closed)
     ])
-    func anAnswerFromARingGoesWhileItsWaitWaits(command: NiruxCloud.Command, wait: String, kept: String, outcome: PhoneLink.RingAnswer) async throws {
+    func anAnswerFromARingGoesWhileItsWaitWaits(
+        command: NiruxCloud.Command, wait: String, mine: String, elsewhere: String?, outcome: PhoneLink.RingAnswer
+    ) async throws {
+        let written = #"{"seq":8,"type":"# + mine
+        let after = Self.entries + (elsewhere.map { [#"{"seq":7,"type":"# + $0] } ?? []) + [written]
         let server = Script([
             "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(NiruxCloudPhoneTests.token)],
-            "journal": [.ok(Self.journal), .ok("[]")],
-            "commands": [.ok(#"{"seq":7,"# + kept.dropFirst())]
+            "journal": [.ok(Self.journal), .ok("[]"), .ok("[" + after.joined(separator: ",") + "]"), .ok("[]")],
+            "commands": [.ok(written)]
         ])
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
         #expect(try await link.answer(command, toRing: wait, openedAt: nil, of: "task_1", key: UUID()) == outcome)
-        #expect(server.asked.contains("commands") == !kept.isEmpty)
+        #expect(server.asked.contains("commands") == !mine.isEmpty)
     }
 
     /// A ring reads its task from just before its wait opened: one page, not the whole journal.
