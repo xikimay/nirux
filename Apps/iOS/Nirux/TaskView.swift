@@ -18,6 +18,8 @@ struct TaskView: View {
     let opening: String?
     /// The wait `opening` named, once shown.
     @State private var reviewed: String?
+    /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
+    @State private var visible = false
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: String? = nil) {
         self.task = task
@@ -56,6 +58,8 @@ struct TaskView: View {
         .onChange(of: draft) { key = UUID() }
         .onChange(of: live.digest, initial: true) { review(opening) }
         .onChange(of: opening) { review(opening) }
+        .onChange(of: visible) { review(opening) }
+        .onAppear { visible = true }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
@@ -65,7 +69,7 @@ struct TaskView: View {
             }
         }
         // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-        .onDisappear { (reviewing, confirmingStop) = (nil, false) }
+        .onDisappear { (reviewing, confirmingStop, visible) = (nil, false, false) }
         .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
         } message: {
@@ -75,7 +79,7 @@ struct TaskView: View {
 
     /// Shows `wait`'s sheet once the journal has it, and once only.
     private func review(_ wait: String?) {
-        guard let wait, wait != reviewed, let open = live.digest.waits.first(where: { $0.id == wait }) else { return }
+        guard visible, let wait, wait != reviewed, let open = live.digest.waits.first(where: { $0.id == wait && !$0.answered }) else { return }
         reviewed = wait
         reviewing = open
     }

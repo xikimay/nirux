@@ -105,14 +105,19 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     /// Answers a ring from its notification, the app out of sight: a
     /// notification says so when the answer didn't go.
     private func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String) async {
-        guard let saved = try? PhoneStore().load() else { return }
-        let said: String? = switch await Result(catching: {
-            try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, of: task, key: UUID())
-        }) {
-        case .success(.sent): nil
-        case .success(.closed): "That wait already had an answer, or has closed."
-        case .success(.needsOwner): "Allowing a push or a merge takes Face ID: open the task to allow it."
-        case .failure(let error): "Nirux couldn’t answer: \(NiruxCloud.phoneDiagnosis(of: error, server: saved.phone.server))"
+        let said: String? = switch Result(catching: { try PhoneStore().load() }) {
+        case .success(let saved?):
+            switch await Result(catching: {
+                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, of: task, key: UUID())
+            }) {
+            case .success(.sent): nil
+            case .success(.answeredBefore(let earlier)): "This wait already had your answer: \(earlier)."
+            case .success(.closed): "That wait already had an answer, or has closed."
+            case .success(.needsOwner): "Allowing a push or a merge takes Face ID: open the task to allow it."
+            case .failure(let error): "Nirux couldn’t answer: \(NiruxCloud.phoneDiagnosis(of: error, server: saved.phone.server))"
+            }
+        case .success(nil): "Nirux couldn’t answer: this iPhone is no longer paired. Open Nirux to pair it again."
+        case .failure(let error): "Nirux couldn’t answer: \(error.localizedDescription)"
         }
         guard let said else { return }
         let note = UNMutableNotificationContent()

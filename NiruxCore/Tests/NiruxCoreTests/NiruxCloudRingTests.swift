@@ -25,23 +25,25 @@ struct NiruxCloudRingTests {
     }
 
     /// An answer from a ring goes only while its wait waits, and an Allow that pushes only through the app.
+    /// The server answers a key it knows with the entry it kept: here, w2's Allow.
     @Test(arguments: [
-        (NiruxCloud.Command.permission(wait: "w3", allow: false), "w3", PhoneLink.RingAnswer.sent),
-        (.message("main", answers: "w1"), "w1", .sent),
-        (.permission(wait: "w3", allow: true), "w3", .needsOwner),
-        (.permission(wait: "w4", allow: false), "w4", .closed)
+        (NiruxCloud.Command.permission(wait: "w3", allow: false), "w3", #"{"type":"permission.answered","data":{"requestId":"w3","allow":false}}"#, PhoneLink.RingAnswer.sent),
+        (.message("main", answers: "w1"), "w1", #"{"type":"message","data":{"from":"user","text":"main","answers":"w1"}}"#, .sent),
+        (.permission(wait: "w2", allow: false), "w2", #"{"type":"permission.answered","data":{"requestId":"w2","allow":true}}"#, .answeredBefore("Allow")),
+        (.permission(wait: "w3", allow: true), "w3", "", .needsOwner),
+        (.permission(wait: "w4", allow: false), "w4", "", .closed)
     ])
-    func anAnswerFromARingGoesWhileItsWaitWaits(command: NiruxCloud.Command, wait: String, outcome: PhoneLink.RingAnswer) async throws {
+    func anAnswerFromARingGoesWhileItsWaitWaits(command: NiruxCloud.Command, wait: String, kept: String, outcome: PhoneLink.RingAnswer) async throws {
         let server = Script([
             "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(NiruxCloudPhoneTests.token)],
             "journal": [.ok(Self.journal), .ok("[]")],
-            "commands": [.ok(#"{"seq":7,"type":"permission.answered","data":{"requestId":"w3","allow":false}}"#)]
+            "commands": [.ok(#"{"seq":7,"# + kept.dropFirst())]
         ])
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
         #expect(try await link.answer(command, toRing: wait, of: "task_1", key: UUID()) == outcome)
-        #expect(server.asked.contains("commands") == (outcome == .sent))
+        #expect(server.asked.contains("commands") == !kept.isEmpty)
     }
 
     /// The task a ring opens reads back from the payload the phone writes for it.

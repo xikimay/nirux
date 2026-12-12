@@ -53,6 +53,8 @@ extension PhoneLink {
     /// What became of an answer given from a ring's notification.
     public enum RingAnswer: Equatable, Sendable {
         case sent
+        /// The server kept the wait's earlier answer, as the user reads it.
+        case answeredBefore(String)
         /// The wait already had an answer, or has closed.
         case closed
         /// An Allow that pushes or merges: only the app, through Face ID, gives it.
@@ -64,7 +66,7 @@ extension PhoneLink {
         let journal = try await call { try await $0.wholeJournal(task) }
         guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
         guard !command.needsOwner(of: open) else { return .needsOwner }
-        _ = try await call { try await $0.send(command, to: task, key: key) }
-        return .sent
+        let written = try await call { try await $0.send(command, to: task, key: key) }
+        return written.data.answer(otherThan: command).map(RingAnswer.answeredBefore) ?? .sent
     }
 }
