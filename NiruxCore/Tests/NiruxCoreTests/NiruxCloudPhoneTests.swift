@@ -40,7 +40,19 @@ struct NiruxCloudPhoneTests {
 
     @Test func passingFailuresStopAtThePatience() async throws {
         let server = Script(["claim": [Self.claim(), .status(502), .status(502)]])
-        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: 1) }
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: .zero) }
+    }
+
+    /// A connection cut is asked again; a server that can't be found, or a
+    /// phone offline, says so at once instead of waiting out the patience.
+    @Test func onlyACutConnectionIsAskedAgain() async throws {
+        let cut = Script(["claim": [.cut(.networkConnectionLost), .cut(.timedOut), Self.claim("approved")]])
+        #expect(try await Self.pair(cut).end == .allowed)
+        for lasting in [URLError.Code.cannotFindHost, .notConnectedToInternet, .secureConnectionFailed] {
+            let server = Script(["claim": [.cut(lasting), Self.claim("approved")]])
+            await #expect(throws: URLError(lasting)) { try await Self.pair(server) }
+            #expect(server.asked == ["claim"])
+        }
     }
 
     /// The phone shows the code of its own key: a server answering for another key ends the pairing.
@@ -63,6 +75,7 @@ struct NiruxCloudPhoneTests {
     /// Only the server's own words forget a pairing: never a slow sign-in or a 404 from what stands in front of it.
     @Test(arguments: [
         (409, "this device is not allowed", true), (404, "device not found", true),
+        (409, "this device is already removed, denied or expired", true),
         (409, "this challenge is used or expired", false), (404, nil, false), (409, nil, false)
     ])
     func thePhoneIsGoneOnlyWhenTheServerSaysSo(status: Int, reason: String?, gone: Bool) {
@@ -86,7 +99,7 @@ struct NiruxCloudPhoneTests {
         #expect(server.bearers == ["t1", "t1", nil, nil, "t2", nil, nil, "t3"])
     }
 
-    static func pair(_ server: Script, patience: Int = 120) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
+    static func pair(_ server: Script, patience: Duration = .seconds(150)) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
         let client = NiruxCloudClient(server: pairing.server, token: pairing.token, transport: server.answer)
         let shown = Shown()
         let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, patience: patience) {
@@ -103,7 +116,7 @@ private actor Shown {
 
 /// Answers each route's requests in turn, and keeps what was asked.
 final class Script: @unchecked Sendable {
-    enum Answer { case ok(String), status(Int, String = "{}") }
+    enum Answer { case ok(String), status(Int, String = "{}"), cut(URLError.Code) }
     private let lock = NSLock()
     private var left: [String: [Answer]]
     private(set) var asked: [String] = []
@@ -122,6 +135,7 @@ final class Script: @unchecked Sendable {
             let (status, body) = switch answer {
             case .ok(let body): (200, body)
             case .status(let status, let body): (status, body)
+            case .cut(let code): throw URLError(code)
             }
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }

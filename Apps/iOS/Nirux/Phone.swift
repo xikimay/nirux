@@ -48,8 +48,10 @@ final class Phone {
         case .claiming, .waiting: true
         case .unpaired, .scanning, .paired: false
         }
-        stage = .unpaired(note: claimed ? "Stopped here. If your Mac asks to allow this iPhone, choose Deny." : nil)
+        stage = .unpaired(note: claimed ? "Stopped here. \(Self.deny)" : nil)
     }
+
+    private static let deny = "If your Mac asks to allow this iPhone, choose Deny."
 
     /// Unpairs here at once, then on the server; when the server can't be
     /// told, says to remove the phone on the Mac.
@@ -58,8 +60,7 @@ final class Phone {
         forget(note: nil)
         do {
             _ = try await link.call { [device = link.phone.device] in try await $0.removeDevice(device) }
-        } catch NiruxCloudClient.Failure.answered(let status, _) where [404, 409].contains(status) {
-            // Removed already, or never allowed.
+        } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
             guard case .unpaired(note: .none) = stage else { return }
             stage = .unpaired(
@@ -78,37 +79,39 @@ final class Phone {
     private func pair(_ code: NiruxCloud.PairingCode) {
         stage = .claiming
         pairing = Task { [store] in
+            let key: (signer: any DeviceKey, data: Data)
             do {
-                let key = try PhoneKey.make()
+                key = try PhoneKey.make()
+            } catch {
+                return stage = .unpaired(note: NiruxCloud.diagnosis(of: error, server: code.server))
+            }
+            let phone = NiruxCloud.PairedPhone(code)
+            let link = PhoneLink(phone, key: key.signer)
+            // Why: a key not kept is lost with this screen; the Mac would list a phone nobody holds. Its own
+            // task, so a cancelled pairing still reaches the server; only a phone allowed can sign in to remove itself.
+            let abandon: () -> Void = { Task { _ = try? await link.call { try await $0.removeDevice(phone.device) } } }
+            do {
                 let client = NiruxCloudClient(server: code.server, token: code.token)
                 let end = try await client.pair(code, key: key.signer, name: UIDevice.current.name) { @MainActor shown in
                     guard !Task.isCancelled else { return }
                     self.stage = .waiting(code: shown)
                 }
-                let phone = NiruxCloud.PairedPhone(code)
-                let link = PhoneLink(phone, key: key.signer)
-                // Why: a key not saved is lost with this screen; the Mac would list a phone nobody holds.
-                let abandon = { _ = try? await link.call { try await $0.removeDevice(phone.device) } }
-                guard !Task.isCancelled else {
-                    if end == .allowed { await abandon() }
-                    return
-                }
+                guard !Task.isCancelled else { return abandon() }
                 switch end {
                 case .allowed:
                     do {
                         try store.save(PhoneStore.Saved(phone: phone, keyData: key.data))
+                        stage = .paired(link)
                     } catch {
-                        await abandon()
-                        throw error
+                        abandon()
+                        stage = .unpaired(note: NiruxCloud.diagnosis(of: error, server: code.server))
                     }
-                    stage = .paired(link)
                 case .denied: stage = .unpaired(note: "Your Mac denied this pairing.")
                 case .expired: stage = .unpaired(note: "The code ran out, or your Mac cancelled it. Show a new code on your Mac, then scan it.")
                 }
-            } catch is CancellationError {
             } catch {
-                guard !Task.isCancelled else { return }
-                stage = .unpaired(note: NiruxCloud.diagnosis(of: error, server: code.server))
+                guard !Task.isCancelled else { return abandon() }
+                stage = .unpaired(note: "\(NiruxCloud.diagnosis(of: error, server: code.server)) \(Self.deny)")
             }
         }
     }

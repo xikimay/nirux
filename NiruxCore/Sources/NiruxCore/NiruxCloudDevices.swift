@@ -212,7 +212,8 @@ extension NiruxCloudClient {
     /// where the pairing stands.
     public func claimDevice(_ id: String, publicKey: Data, proof: String, name: String) async throws -> NiruxCloud.DeviceClaimed {
         struct Claim: Encodable { let publicKey: String, proof: String, name: String }
-        return try await send("POST", "devices/\(id)/claim", body: Claim(publicKey: publicKey.base64URL, proof: proof, name: name))
+        // Why: a pairing asks again each second; one claim stuck on its way mustn't hold it for a minute.
+        return try await send("POST", "devices/\(id)/claim", body: Claim(publicKey: publicKey.base64URL, proof: proof, name: name), timeout: 10)
     }
 
     public func deviceChallenge(_ id: String) async throws -> NiruxCloud.DeviceChallenge {
