@@ -59,12 +59,12 @@ extension PhoneLink {
         case needsOwner
     }
 
-    /// Gives `command` to `task` while `wait` waits for it.
-    public func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String) async throws -> RingAnswer {
+    /// Gives `command` to `task` while `wait` waits for it, once per `key`.
+    public func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String, key: UUID) async throws -> RingAnswer {
         let journal = try await call { try await $0.wholeJournal(task) }
         guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
         guard !command.needsOwner(of: open) else { return .needsOwner }
-        _ = try await call { try await $0.send(command, to: task, key: UUID()) }
+        _ = try await call { try await $0.send(command, to: task, key: key) }
         return .sent
     }
 }

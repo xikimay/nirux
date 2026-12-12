@@ -40,7 +40,7 @@ struct NiruxCloudRingTests {
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
-        #expect(try await link.answer(command, toRing: wait, of: "task_1") == outcome)
+        #expect(try await link.answer(command, toRing: wait, of: "task_1", key: UUID()) == outcome)
         #expect(server.asked.contains("commands") == (outcome == .sent))
     }
 

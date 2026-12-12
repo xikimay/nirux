@@ -89,7 +89,7 @@ struct TasksTab: View {
                 // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
                 // underneath keeps its draft, one Back away.
                 (replying, reviewing, confirmingUnpair) = (nil, nil, false)
-                if ring.review != nil { opening = ring }
+                opening = ring
                 if path.last != ring.task { path.append(ring.task) }
                 opened = nil
             }

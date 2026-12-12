@@ -107,7 +107,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     private func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String) async {
         guard let saved = try? PhoneStore().load() else { return }
         let said: String? = switch await Result(catching: {
-            try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, of: task)
+            try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, of: task, key: UUID())
         }) {
         case .success(.sent): nil
         case .success(.closed): "That wait already had an answer, or has closed."
