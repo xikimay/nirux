@@ -6,6 +6,7 @@ Nirux.app.zip
 appcast.xml
 .swiftpm/
 *.xcodeproj/
+!/Apps/iOS/Nirux.xcodeproj/
 xcuserdata/
 .DS_Store
 scorecard.png

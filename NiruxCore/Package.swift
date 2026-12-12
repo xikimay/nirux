@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NiruxCore",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS("26.0")],
     products: [.library(name: "NiruxCore", targets: ["NiruxCore"])],
     targets: [
         .target(name: "NiruxCore"),

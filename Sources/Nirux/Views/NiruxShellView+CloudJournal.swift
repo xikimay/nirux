@@ -27,8 +27,8 @@ final class CloudJournalCenter {
     var protocols: [URL: Int] = [:]
     var protocolRequests: [URL: UUID] = [:]
     /// The next sync while Nirux is in the background, and the activity
-    /// that keeps App Nap from putting it off.
-    var awayTick: (id: UUID, at: Date, activity: NSObjectProtocol)?
+    /// that keeps App Nap from putting off one due soon.
+    var awayTick: (id: UUID, at: Date, activity: NSObjectProtocol?)?
     /// Lines whose step is on its way.
     var performing: Set<String> = []
     /// Lines whose answer is on its way: pasted, or handed to Codex.
@@ -40,9 +40,9 @@ final class CloudJournalCenter {
     /// When each line's journal is read next, for the turn end its agent
     /// waits at (`since`, when it ended).
     var reads: [String: (since: TimeInterval, next: Date)] = [:]
-    /// The column each line follows, as its last sync found its Claude in
-    /// the foreground there.
-    var workers: [UUID: UUID] = [:]
+    /// The column each line follows and its agent, as its last sync found
+    /// them in the foreground there.
+    var workers: [UUID: (column: UUID, agent: ForegroundProcess)] = [:]
     /// Where each line reads its Claude's steps, from a server that takes
     /// them on.
     var stepReaders: [UUID: CloudStepReader] = [:]
@@ -138,7 +138,7 @@ extension NiruxShellView {
             var waitsSince: TimeInterval?
             switch agent {
             case .foreground(let column, let pty, let foreground):
-                if takesSteps, foreground.interactiveAgent == .claude { line = cloudSteps(after: line, of: pty, in: workspace) }
+                if takesSteps { line = cloudSteps(after: line, of: column, pty: pty, foreground: foreground, snapshot: snapshot, in: workspace) }
                 let turnEnd = cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 let stops = turnEnd.map { [NiruxCloud.Runner.Stop(name: Self.cloudTurnStop($0.at))] } ?? []
                 let heldStop = pending == nil ? nil : line.runner?.waits.first
@@ -162,7 +162,7 @@ extension NiruxShellView {
                Self.cloudPaste(for: answer) == nil {
                 line = line.after(.agent(.skips(seq: answer.seq)))
             }
-            cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, _) = agent { column.id } else { nil }
+            cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, let front) = agent { (column.id, front) } else { nil }
             workspace.cloudJournal = CloudJournal(
                 server: server, title: workspace.title, agent: started, line: line, questionOwner: owner, pendingPaste: pending, cwd: workspace.cwd
             )
@@ -231,44 +231,82 @@ extension NiruxShellView {
 
     /// What a task's agent said at the end of a turn of `conversation`.
     func cloudJournalSaid(_ words: String, of conversation: String?, by column: ColumnState, in workspace: WorkspaceState) {
-        guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true,
-              case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: readsProcesses()),
-              worker === column
-        else { return }
-        switch front.interactiveAgent {
-        case .claude?:
-            guard pty.agentTurnEmitter != nil else { return }
-            let line = journal.line
-            let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: pty, in: workspace) : line
-            workspace.cloudJournal?.line = done.after(.agent(.said(words)))
-        case .codex?:
-            guard let conversation, conversation == worker.provenCodexSessionID(of: front) else { return }
-            workspace.cloudJournal?.line = journal.line.after(.agent(.said(words)))
-        default:
-            return
+        guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true else { return }
+        let snapshot = readsProcesses()
+        guard case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: snapshot), worker === column else { return }
+        let ownsTurn = switch front.interactiveAgent {
+        case .claude?: pty.agentTurnEmitter != nil
+        case .codex?: conversation != nil && conversation == worker.provenCodexSessionID(of: front)
+        default: false
         }
+        guard ownsTurn else { return }
+        let line = journal.line
+        let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, snapshot: snapshot, in: workspace) : line
+        workspace.cloudJournal?.line = done.after(.agent(.said(words)))
     }
 
     private func takesCloudSteps(_ server: URL) -> Bool {
         cloudJournalCenter.protocols[server].map { $0 >= 4 } ?? false
     }
 
-    /// `line` after what its Claude did since the last read: from where
+    /// `line` after what its agent did since the last read: from where
     /// its transcript ended when first read, or from the start of one that
     /// wasn't written yet (a new conversation).
-    private func cloudSteps(after line: NiruxCloud.Line, of pty: PtySession, in workspace: WorkspaceState) -> NiruxCloud.Line {
-        guard let path = pty.transcriptPath else { return line }
+    private func cloudSteps(
+        after line: NiruxCloud.Line, of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, snapshot: ProcessSnapshot,
+        in workspace: WorkspaceState
+    ) -> NiruxCloud.Line {
         let center = cloudJournalCenter
-        // One byte back: the first read skips only the newline that ends the last line.
-        var reader = center.stepReaders[line.key].flatMap { $0.path == path ? $0 : nil }
-            ?? CloudStepReader(
-                path: path, parser: CloudStepParser(cwd: workspace.cwd, home: NSHomeDirectory()),
-                tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil
-            )
-        _ = reader.readAppended(budget: Self.cloudStepBudget)
-        let steps = reader.parser.takeSteps()
+        let held = center.stepReaders[line.key]
+        let found: CloudStepReader?
+        switch foreground.interactiveAgent {
+        case .claude?:
+            // One byte back: the first read skips only the newline that ends the last line.
+            found = pty.transcriptPath.map { path in
+                held.flatMap { $0.path == path ? $0 : nil } ?? CloudStepReader(
+                    path: path, parser: CloudStepParser(cwd: workspace.cwd, home: NSHomeDirectory()),
+                    tailBytes: FileManager.default.fileExists(atPath: path) ? 1 : nil
+                )
+            }
+        case .codex?:
+            found = codexStepReader(of: column, codex: foreground, held: held, snapshot: snapshot, in: workspace)
+        default:
+            found = nil
+        }
+        guard var reader = found else { return line }
+        let readThrough = reader.readAppended(budget: Self.cloudStepBudget)
+        let steps = reader.parser.takeSteps(readThrough: readThrough)
         center.stepReaders[line.key] = reader
         return line.after(.agent(.did(steps)))
+    }
+
+    /// The reader of the rollout of `codex`'s thread, a file it holds open
+    /// (an npm install: the native `codex` it runs): the proven thread's, or
+    /// before Codex proves one (at its first turn's end) the oldest it
+    /// holds. A file it started is read from the start of its latest turn;
+    /// one it took up (a resumed thread), from where it ended.
+    private func codexStepReader(
+        of column: ColumnState, codex: ForegroundProcess, held: CloudStepReader?, snapshot: ProcessSnapshot, in workspace: WorkspaceState
+    ) -> CloudStepReader? {
+        let thread = column.provenCodexSessionID(of: codex)
+        func isRollout(_ path: String) -> Bool { thread.map { path.hasSuffix("-" + $0 + ".jsonl") } ?? true }
+        let rollouts = Self.rollouts(heldBy: codex.instance, in: snapshot).filter(isRollout)
+        guard let path = rollouts.min(by: { ($0 as NSString).lastPathComponent < ($1 as NSString).lastPathComponent }) else { return nil }
+        if let held, held.path == path { return held }
+        let created = (try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date
+        let started = created.map { $0.timeIntervalSince1970 >= codex.instance.startedAt } ?? false
+        return CloudStepReader(
+            path: path, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()), tailBytes: started ? nil : 1
+        )
+    }
+
+    /// The rollouts `codex` holds open, or under an npm install the native
+    /// `codex` it runs; not those its commands open.
+    nonisolated static func rollouts(heldBy codex: ProcessInstance, in snapshot: ProcessSnapshot) -> [String] {
+        snapshot.tree(of: codex.pid)
+            .filter { $0.process == codex || $0.name.lowercased().hasPrefix(CodingAgent.codex.rawValue) }
+            .flatMap { OpenFiles.paths(of: $0.process.pid) ?? [] }
+            .filter { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
     }
 
     /// Transcript bytes one read takes, at most: a long catch-up goes on at
@@ -362,37 +400,47 @@ extension NiruxShellView {
     /// sync once `soon` (going there, a hook, a read back, a chain of writes
     /// ended, an answer typed or handed to Codex, the token or the protocol
     /// read) while
-    /// a task shows there, or when one is due (`awayDue`), if sooner than
-    /// the away watch's next pass (`syncCloudJournalsAway`). App Nap waits
-    /// meanwhile; the process table is read off the main thread.
+    /// a task shows there, or when one is due (`awayDue`); the away watch
+    /// (`syncCloudJournalsAway`) looks at the rest. App Nap waits for a
+    /// sync due within the watch's interval; the process table is read off
+    /// the main thread.
     func followCloudJournalsAway(soon: Bool = false) {
         let center = cloudJournalCenter
         let now = Date()
         let dues = workspaces.compactMap { task in
             task.cloudJournal.flatMap { journal in
-                let worker = center.workers[journal.line.key].flatMap { id in task.columns.first { $0.id == id } }
-                return awayDue(journal, works: worker?.pty?.cachedAgentState == .working, now: now)
+                let worker = center.workers[journal.line.key]
+                let pty = worker.flatMap { worker in task.columns.first { $0.id == worker.column } }?.pty
+                let works = switch worker?.agent.interactiveAgent {
+                case .codex?: pty?.programStatus(of: worker?.agent)?.state == .working
+                default: pty?.cachedAgentState == .working
+                }
+                return awayDue(journal, works: works, now: now)
             }
         } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
         let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true }
-        guard let watch = stuckWatchTimer,
+        guard stuckWatchTimer != nil,
               let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
-              due < max(watch.fireDate, now.addingTimeInterval(Self.stuckWatchInterval)), center.awayTick.map({ due < $0.at }) ?? true
+              center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
         else { return }
         stopCloudJournalsAway()
         let tick = UUID()
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Tasks shown in Nirux Cloud")
+        let wait = due.timeIntervalSince(now)
+        let activity = wait < Self.stuckWatchInterval
+            ? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Tasks shown in Nirux Cloud") : nil
         center.awayTick = (tick, due, activity)
-        let timer = Timer.scheduledTimer(withTimeInterval: due.timeIntervalSince(now), repeats: false) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, center.awayTick?.id == tick else { return }
+                // On its way: a sync planned meanwhile replaces it, and it still syncs.
+                center.awayTick?.at = .distantFuture
                 let read = self.readsProcesses
                 Self.processSnapshotQueue.async { [weak self] in
                     let snapshot = read()
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
-                            guard let self, center.awayTick?.id == tick else { return }
-                            self.stopCloudJournalsAway()
+                            guard let self, self.stuckWatchTimer != nil else { return }
+                            if center.awayTick?.id == tick { self.stopCloudJournalsAway() }
                             self.syncCloudJournals(snapshot: self.newest(snapshot))
                             self.followCloudJournalsAway()
                         }
@@ -400,25 +448,25 @@ extension NiruxShellView {
                 }
             }
         }
-        timer.tolerance = Self.heartbeatTolerance
+        timer.tolerance = max(Self.heartbeatTolerance, wait / 10)
     }
 
     func stopCloudJournalsAway() {
         let center = cloudJournalCenter
-        if let tick = center.awayTick { ProcessInfo.processInfo.endActivity(tick.activity) }
+        if let activity = center.awayTick?.activity { ProcessInfo.processInfo.endActivity(activity) }
         center.awayTick = nil
     }
 
-    /// The away watch's pass, unless a sync is due sooner.
+    /// The away watch's pass.
     func syncCloudJournalsAway(snapshot: ProcessSnapshot) {
-        guard stuckWatchTimer != nil, cloudJournalCenter.awayTick == nil else { return }
+        guard stuckWatchTimer != nil else { return }
         syncCloudJournals(snapshot: snapshot)
         followCloudJournalsAway()
     }
 
     /// When `journal` moves next, in the background: at the heartbeat's
-    /// pace while the Claude it follows `works`, at its next read while Claude waits at
-    /// a stop, at its retry after a step failed, never before a retry, a
+    /// pace while the agent it follows `works`, at its next read while the
+    /// agent waits at a stop, at its retry after a step failed, never before a retry, a
     /// turned-down token or the server's protocol allows; nil when only the
     /// away watch needs to look: no read went, no token, or a server that
     /// keeps no Mac tasks.
@@ -552,9 +600,8 @@ extension NiruxShellView {
             switch reply {
             case .success(let version):
                 center.protocols[server] = version
-                guard version < Self.cloudProtocol else { return }
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
-                center.retryAt[id] = Date().addingTimeInterval(600)
+                if version < Self.cloudProtocol { center.retryAt[id] = Date().addingTimeInterval(600) }
             case .failure(let error):
                 if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
