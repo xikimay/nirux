@@ -14,23 +14,17 @@ struct CloudStepParser: TranscriptLineParser {
     /// What the agent wrote since its last call: steps once it calls a tool.
     private var unsent: [String] = []
     private var agent = CodingAgent.claude
-    private var gate = Gate.open
+    /// Codex: until a read reaches the rollout's end, each user message drops
+    /// the steps before it, so one read from its start keeps its latest turn's.
+    private var catchesUp = false
     private var cwd: String?
     private var home: String?
 
-    /// A rollout read from its start yields steps only once its first user
-    /// message proves it the thread Nirux launched (`launchPrompt`).
-    private enum Gate: Equatable {
-        case open
-        case awaiting(digest: String)
-        case closed
-    }
-
     init() {}
 
-    init(agent: CodingAgent = .claude, launchPrompt: String? = nil, cwd: String?, home: String?) {
+    init(agent: CodingAgent = .claude, cwd: String?, home: String?) {
         self.agent = agent
-        gate = launchPrompt.map { .awaiting(digest: CodexLaunch.promptDigest($0)) } ?? .open
+        catchesUp = agent == .codex
         self.cwd = cwd
         self.home = home
     }
@@ -78,7 +72,7 @@ struct CloudStepParser: TranscriptLineParser {
         let texts = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
         switch item["type"] as? String {
         case "UserMessage":
-            if case .awaiting(let digest) = gate { gate = texts.first.map(CodexLaunch.promptDigest) == digest ? .open : .closed }
+            if catchesUp { steps = [] }
             unsent = []
         case "AgentMessage" where item["phase"] as? String != "final_answer":
             unsent += texts
@@ -114,7 +108,6 @@ struct CloudStepParser: TranscriptLineParser {
     /// A tool called: what the agent wrote before it, then the call.
     private mutating func called(_ tool: String, input: [String: Any]) {
         defer { unsent = [] }
-        guard gate == .open else { return }
         steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets($0).text) }
         steps += [NiruxCloud.Step(tool: tool, target: Self.target(of: tool, input: input, cwd: cwd, home: home))].compactMap { $0 }
     }
@@ -138,8 +131,11 @@ struct CloudStepParser: TranscriptLineParser {
         return raw.map { TranscriptLastMessage.withholdingSecrets($0).text } ?? ""
     }
 
-    /// The steps read since the last call.
-    mutating func takeSteps() -> [NiruxCloud.Step] {
+    /// The steps read since the last call; none while a catch-up hasn't
+    /// read through (`readThrough`: the read reached the file's end).
+    mutating func takeSteps(readThrough: Bool) -> [NiruxCloud.Step] {
+        guard readThrough || !catchesUp else { return [] }
+        catchesUp = false
         defer { steps = [] }
         return steps
     }

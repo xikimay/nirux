@@ -36,7 +36,7 @@ final class CloudStepParserTests: XCTestCase {
             ["type": "CommandExecution", "command": ["git", "push"]],
         ] { parser.consume(line: try CodexRollout.completed(item)) }
         parser.consume(line: Data(#"{"type":"response_item","payload":{"type":"function_call","name":"exec","arguments":"{}"}}"#.utf8))
-        XCTAssertEqual(parser.takeSteps(), [
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [
             .text("Checking the login page."),
             .tool("Bash", target: "curl"),
             .tool("Edit", target: "a.swift"),
@@ -47,19 +47,22 @@ final class CloudStepParserTests: XCTestCase {
             .tool("Read", target: "~/shot.png"),
             .tool("Bash", target: "git push"),
         ], "no secret, no final answer, nothing but completed items")
-        XCTAssertEqual(parser.takeSteps(), [])
+        XCTAssertEqual(parser.takeSteps(readThrough: true), [])
     }
 
-    func testARolloutReadFromItsStartWaitsForItsLaunchPrompt() throws {
-        func steps(first: String) throws -> [NiruxCloud.Step] {
-            var parser = CloudStepParser(agent: .codex, launchPrompt: "Fix the login page", cwd: "/work", home: nil)
-            for item in [
-                CodexRollout.ran("ls"), CodexRollout.user(first), CodexRollout.said("Looking."), CodexRollout.ran("make"),
-                ["type": "AgentMessage", "content": [["type": "Text", "text": "Made."]]], CodexRollout.user("Go on"), CodexRollout.ran("git status"),
-            ] { parser.consume(line: try CodexRollout.completed(item)) }
-            return parser.takeSteps()
+    func testACatchUpKeepsTheLatestTurnUntilItReadsThrough() throws {
+        var parser = CloudStepParser(agent: .codex, cwd: "/work", home: nil)
+        func read(_ items: [[String: Any]], through: Bool) throws -> [NiruxCloud.Step] {
+            for item in items { parser.consume(line: try CodexRollout.completed(item)) }
+            return parser.takeSteps(readThrough: through)
         }
-        XCTAssertEqual(try steps(first: "Fix the login page"), [.text("Looking."), .tool("Bash", target: "make"), .tool("Bash", target: "git status")], "a Codex without phases: the words its turn ends on stay out")
-        XCTAssertEqual(try steps(first: "Write a title for: Fix the login page"), [], "another thread's rollout")
+        XCTAssertEqual(try read([CodexRollout.user("Fix the login page"), CodexRollout.ran("make")], through: false), [])
+        XCTAssertEqual(try read([
+            ["type": "AgentMessage", "content": [["type": "Text", "text": "Made."]]], CodexRollout.user("Go on"),
+            CodexRollout.said("Looking."), CodexRollout.ran("ls"),
+        ], through: true), [.text("Looking."), .tool("Bash", target: "ls")], "the latest turn, without the words a Codex without phases ended the last on")
+        XCTAssertEqual(try read([CodexRollout.ran("pwd"), CodexRollout.user("Again"), CodexRollout.ran("git status")], through: true), [
+            .tool("Bash", target: "pwd"), .tool("Bash", target: "git status"),
+        ], "read through, each turn counts")
     }
 }

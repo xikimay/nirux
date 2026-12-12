@@ -132,7 +132,7 @@ extension NiruxShellView {
             var waitsSince: TimeInterval?
             switch agent {
             case .foreground(let column, let pty, let foreground):
-                if takesSteps { line = cloudSteps(after: line, of: column, pty: pty, foreground: foreground, in: workspace) }
+                if takesSteps { line = cloudSteps(after: line, of: column, pty: pty, foreground: foreground, snapshot: snapshot, in: workspace) }
                 let turnEnd = cloudTurnEnd(of: column, pty: pty, foreground: foreground, snapshot: snapshot)
                 let stops = turnEnd.map { [NiruxCloud.Runner.Stop(name: Self.cloudTurnStop($0.at))] } ?? []
                 let heldStop = pending == nil ? nil : line.runner?.waits.first
@@ -224,10 +224,9 @@ extension NiruxShellView {
 
     /// What a task's agent said at the end of a turn of `conversation`.
     func cloudJournalSaid(_ words: String, of conversation: String?, by column: ColumnState, in workspace: WorkspaceState) {
-        guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true,
-              case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: readsProcesses()),
-              worker === column
-        else { return }
+        guard let journal = workspace.cloudJournal, showsInCloud(workspace) == true else { return }
+        let snapshot = readsProcesses()
+        guard case .foreground(let worker, let pty, let front)? = cloudAgent(in: workspace, snapshot: snapshot), worker === column else { return }
         let ownsTurn = switch front.interactiveAgent {
         case .claude?: pty.agentTurnEmitter != nil
         case .codex?: conversation != nil && conversation == worker.provenCodexSessionID(of: front)
@@ -235,7 +234,7 @@ extension NiruxShellView {
         }
         guard ownsTurn else { return }
         let line = journal.line
-        let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, in: workspace) : line
+        let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, snapshot: snapshot, in: workspace) : line
         workspace.cloudJournal?.line = done.after(.agent(.said(words)))
     }
 
@@ -247,7 +246,8 @@ extension NiruxShellView {
     /// its transcript ended when first read, or from the start of one that
     /// wasn't written yet (a new conversation).
     private func cloudSteps(
-        after line: NiruxCloud.Line, of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, in workspace: WorkspaceState
+        after line: NiruxCloud.Line, of column: ColumnState, pty: PtySession, foreground: ForegroundProcess, snapshot: ProcessSnapshot,
+        in workspace: WorkspaceState
     ) -> NiruxCloud.Line {
         let center = cloudJournalCenter
         let held = center.stepReaders[line.key]
@@ -262,42 +262,43 @@ extension NiruxShellView {
                 )
             }
         case .codex?:
-            found = codexStepReader(of: column, codex: foreground, held: held, in: workspace)
+            found = codexStepReader(of: column, codex: foreground, held: held, snapshot: snapshot, in: workspace)
         default:
             found = nil
         }
         guard var reader = found else { return line }
-        _ = reader.readAppended(budget: Self.cloudStepBudget)
-        let steps = reader.parser.takeSteps()
+        let readThrough = reader.readAppended(budget: Self.cloudStepBudget)
+        let steps = reader.parser.takeSteps(readThrough: readThrough)
         center.stepReaders[line.key] = reader
         return line.after(.agent(.did(steps)))
     }
 
-    /// The reader of the rollout of `codex`'s thread, a file it holds open:
-    /// the proven thread's, from where it ends; before Codex proves it (at
-    /// its first turn's end), the one rollout it holds, from its start, its
-    /// steps waiting for a first message that is the launch prompt.
+    /// The reader of the rollout of `codex`'s thread, a file it holds open
+    /// (an npm install: the native `codex` it runs): the proven thread's, or
+    /// before Codex proves one (at its first turn's end) the oldest it
+    /// holds. A resumed thread's is read from where it ends, another's from
+    /// the start of its latest turn.
     private func codexStepReader(
-        of column: ColumnState, codex: ForegroundProcess, held: CloudStepReader?, in workspace: WorkspaceState
+        of column: ColumnState, codex: ForegroundProcess, held: CloudStepReader?, snapshot: ProcessSnapshot, in workspace: WorkspaceState
     ) -> CloudStepReader? {
-        func isRollout(_ path: String, of thread: String) -> Bool {
-            (path as NSString).lastPathComponent.hasSuffix("-" + thread + ".jsonl")
-        }
         let thread = column.provenCodexSessionID(of: codex)
-        if let held, let thread, isRollout(held.path, of: thread) { return held }
-        let rollouts = (OpenFiles.paths(of: codex.instance.pid) ?? []).filter {
-            ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl")
-        }
-        if let thread {
-            return rollouts.first { isRollout($0, of: thread) }.map {
-                CloudStepReader(path: $0, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()), tailBytes: 1)
-            }
-        }
-        if let held, rollouts.contains(held.path) { return held }
-        guard rollouts.count == 1, let path = rollouts.first, let prompt = CodexLaunch.prompt(of: codex) else { return nil }
+        func isRollout(_ path: String) -> Bool { thread.map { path.hasSuffix("-" + $0 + ".jsonl") } ?? true }
+        let rollouts = Self.rollouts(heldBy: codex.instance, in: snapshot).filter(isRollout)
+        guard let path = rollouts.min(by: { ($0 as NSString).lastPathComponent < ($1 as NSString).lastPathComponent }) else { return nil }
+        if let held, held.path == path { return held }
         return CloudStepReader(
-            path: path, parser: CloudStepParser(agent: .codex, launchPrompt: prompt, cwd: workspace.cwd, home: NSHomeDirectory())
+            path: path, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()),
+            tailBytes: CodexLaunch.resumedThread(of: codex) == nil ? nil : 1
         )
+    }
+
+    /// The rollouts `codex` holds open, or under an npm install the native
+    /// `codex` it runs; not those its commands open.
+    nonisolated static func rollouts(heldBy codex: ProcessInstance, in snapshot: ProcessSnapshot) -> [String] {
+        snapshot.tree(of: codex.pid)
+            .filter { $0.process == codex || $0.name.lowercased().hasPrefix(CodingAgent.codex.rawValue) }
+            .flatMap { OpenFiles.paths(of: $0.process.pid) ?? [] }
+            .filter { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
     }
 
     /// Transcript bytes one read takes, at most: a long catch-up goes on at

@@ -148,12 +148,15 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     func testCodexsStepsComeFromItsThreadsRollout() throws {
-        let rollout = try codexRollout([
+        let folder = try rolloutFolder()
+        let rollout = RolloutFile(in: folder, startedAt: "09-30-00"), subagent = RolloutFile(in: folder, startedAt: "09-31-00")
+        try rollout.append([
             CodexRollout.user("Ship it"),
             CodexRollout.said("Checking the login page."),
             CodexRollout.ran("curl -H 'Authorization: Bearer abc123def' https://api.example.com"),
         ])
-        try withCodexTask(prompt: "Ship it", beforeWorker: rollout.held) { harness, task, cloud, _ in
+        try subagent.append([CodexRollout.user("Check the tests"), CodexRollout.ran("swift test")])
+        try withCodexTask(prompt: "Ship it", beforeWorker: rollout.held() + "\n" + subagent.held(on: 4)) { harness, task, cloud, _ in
             let shell = harness.shell
             cloud.version = 4
             try show(task, true)
@@ -165,7 +168,7 @@ final class CloudJournalFlowTests: XCTestCase {
             column.onAgentAttention = { _ in }
             let codex = try XCTUnwrap(column.pty?.foregroundProcess(snapshot: ProcessSnapshot()))
 
-            sync(harness, until: "the first turn's steps, before Codex proves its thread") { cloud.steps.count == 2 }
+            sync(harness, until: "the first turn's steps, before Codex proves its thread, from the rollout it started first") { cloud.steps.count == 2 }
             XCTAssertEqual(cloud.steps, [["kind": "text", "text": "Checking the login page."], ["kind": "tool", "tool": "Bash", "target": "curl"]])
 
             try rollout.append([
@@ -187,11 +190,15 @@ final class CloudJournalFlowTests: XCTestCase {
     }
 
     func testAResumedCodexsStepsStartWhereItsRolloutEnded() throws {
-        let rollout = try codexRollout([CodexRollout.user("Ship it"), CodexRollout.ran("make")])
-        try withTask(.codex, beforeWorker: rollout.held, workerCommand: { $0.command(named: "codex", arguments: ["resume", rollout.thread]) }) { harness, task, cloud, _ in
+        let folder = try rolloutFolder()
+        let rollout = RolloutFile(in: folder, startedAt: "09-30-00"), older = RolloutFile(in: folder, startedAt: "08-00-00")
+        try rollout.append([CodexRollout.user("Ship it"), CodexRollout.ran("make")])
+        let holds = rollout.held() + "\n" + older.held(on: 4)
+        try withTask(.codex, beforeWorker: holds, workerCommand: { $0.command(named: "codex", arguments: ["resume", rollout.thread]) }) { harness, task, cloud, _ in
             cloud.version = 4
             try show(task, true)
             sync(harness, until: "its rollout read") { !harness.shell.cloudJournalCenter.stepReaders.isEmpty }
+            try older.append([CodexRollout.user("Another thread"), CodexRollout.ran("ls")])
             try rollout.append([CodexRollout.user("Deploy it"), CodexRollout.ran("git push")])
             sync(harness, until: "the step after the resume") { !cloud.steps.isEmpty }
             XCTAssertEqual(cloud.steps, [["kind": "tool", "tool": "Bash", "target": "git push"]], "nothing from before")
@@ -1674,23 +1681,12 @@ final class CloudJournalFlowTests: XCTestCase {
         try withTask(.claude, beforeWorker: beforeWorker, workerCommand: workerCommand, body)
     }
 
-    /// A new Codex thread's rollout holding `items`, and the shell line that
-    /// opens it for the Codex launched after it.
-    private func codexRollout(_ items: [[String: Any]]) throws -> (thread: String, held: String, append: ([[String: Any]]) throws -> Void) {
-        let thread = UUID().uuidString.lowercased()
+    /// A folder for rollouts, removed at the test's end.
+    private func rolloutFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appendingPathComponent("rollout-2026-12-11T09-30-00-\(thread).jsonl")
-        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
-        func append(_ items: [[String: Any]]) throws {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            for item in items { try handle.write(contentsOf: CodexRollout.completed(item) + Data("\n".utf8)) }
-        }
-        try append(items)
-        return (thread, "exec 3<" + NiruxShellView.shellQuotedArgument(url.path), append)
+        return folder
     }
 
     /// The same, with a stand-in `codex <prompt>`.
@@ -1729,6 +1725,28 @@ final class CloudJournalFlowTests: XCTestCase {
             harness.waitUntil(agent.name) { pty.foregroundProcess(snapshot: harness.shownReading())?.name == agent.rawValue }
             try body(harness, task, cloud, worker)
         }
+    }
+}
+
+/// A Codex thread's rollout a test writes, as Codex 0.174 does.
+private struct RolloutFile {
+    let thread = UUID().uuidString.lowercased()
+    let url: URL
+
+    /// Named as one started at `time` today.
+    init(in folder: URL, startedAt time: String) {
+        url = folder.appendingPathComponent("rollout-2026-12-11T\(time)-\(thread).jsonl")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+    }
+
+    /// The shell line that opens it on `descriptor` for the Codex launched next.
+    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)<" + NiruxShellView.shellQuotedArgument(url.path) }
+
+    func append(_ items: [[String: Any]]) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        for item in items { try handle.write(contentsOf: CodexRollout.completed(item) + Data("\n".utf8)) }
     }
 }
 
