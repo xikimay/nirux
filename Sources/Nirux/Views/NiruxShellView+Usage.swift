@@ -203,15 +203,16 @@ extension NiruxShellView {
         updateUsageWindowLimits()
         guard let folder = usageWindowQuota?()?.readings else { return usageWindow.update(weekReadings: []) }
         let since = Date().timeIntervalSince1970 - Double(QuotaReadingLog.keptDays) * 86_400
-        Task { [weak usageWindow] in
+        Task { [weak self, weak usageWindow] in
             let week = await Task.detached { QuotaReadingLog.read(in: folder, since: since)["seven_day"] ?? [] }.value
+            guard self?.usageWindowQuota?()?.readings == folder else { return }
             usageWindow?.update(weekReadings: week)
         }
     }
 
     /// The limits alone, as the title bar's monitor judges them.
     func updateUsageWindowLimits() {
-        usageWindow?.update(limits: usageWindowQuota?()?.limits ?? [])
+        usageWindow?.update(standings: usageWindowQuota?()?.standings ?? [])
     }
 
     func showUsageWindow() {

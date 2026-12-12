@@ -83,12 +83,6 @@ extension QuotaLimit {
 }
 
 extension UsageText {
-    struct QuotaTitle: Equatable {
-        enum Tone { case normal, warning, runsOut }
-        var text: String
-        var tone: Tone
-    }
-
     /// "5-hour window", "week".
     static func windowName(of limit: QuotaLimit) -> String {
         let minutes = Int(limit.length / 60)
@@ -99,27 +93,6 @@ extension UsageText {
     /// "Claude · 5-hour window", "Codex · week".
     static func longName(of limit: QuotaLimit) -> String {
         "\(limit.agent == .claude ? "Claude" : "Codex") · \(windowName(of: limit))"
-    }
-
-    /// A limit's line in the popover: its pace, then its reset.
-    static func detail(_ limit: QuotaLimit, now: TimeInterval, calendar: Calendar) -> QuotaTitle {
-        let resetsAt = limit.latest.resetsAt
-        let reset = ClaudeUsageLimits.resetText(resetsAt, now: now, calendar: calendar)
-        switch limit.forecast {
-        case .reached:
-            return QuotaTitle(text: "Exhausted · \(reset)".asWarning, tone: .runsOut)
-        case .runsOut(let at):
-            let clock = ClaudeUsageLimits.clockText(at, now: now, calendar: calendar)
-            let resetClock = ClaudeUsageLimits.atClockText(resetsAt, now: now, calendar: calendar)
-            let before = ClaudeUsageLimits.remainingText(resetsAt - at)
-            return QuotaTitle(text: "Runs out by \(clock), \(before) before it resets \(resetClock)".asWarning, tone: .runsOut)
-        case .atReset(let percent) where percent > Int(limit.latest.usedPercent.rounded()):
-            return QuotaTitle(text: "≈ \(100 - percent)% left when it \(reset)", tone: .normal)
-        case .atReset:
-            return QuotaTitle(text: reset.prefix(1).uppercased() + reset.dropFirst(), tone: .normal)
-        case .quiet, .unknown:
-            return QuotaTitle(text: reset.prefix(1).uppercased() + reset.dropFirst(), tone: .normal)
-        }
     }
 }
 

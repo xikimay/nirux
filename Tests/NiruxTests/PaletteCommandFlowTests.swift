@@ -623,13 +623,14 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
                 agent: .claude, length: 5 * 3_600, readings: [QuotaReading(time: now - 60, usedPercent: 40, resetsAt: now + 3_600)], now: now
             ))
             let readings = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
-            harness.shell.usageWindowQuota = { ([limit], readings) }
+            let standings = PlanStanding.all(limits: [limit], agy: nil, running: [], now: now, calendar: .current)
+            harness.shell.usageWindowQuota = { (standings, readings) }
             harness.runPaletteCommand("Token Usage")
             let controller = try XCTUnwrap(harness.shell.usageWindow)
             defer { controller.close() }
             harness.waitUntil("the Usage window") { controller.window?.isVisible == true }
-            XCTAssertEqual(controller.headline.stringValue, "Reading the agents’ transcripts…")
-            XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 1, "the limits show before the first report")
+            XCTAssertEqual(controller.headline.stringValue, "Reading usage…")
+            XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 2, "the limits show before the first report")
             harness.shell.usageWindowQuota = { nil }
             harness.shell.updateUsageWindowLimits()
             XCTAssertTrue(controller.limitsStack.isHidden, "the option off, the limits go")
@@ -643,10 +644,10 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
                 ]
             )
             controller.update(report: UsageReport(sessions: [session], now: now), names: harness.shell.usageNames())
-            XCTAssertEqual(controller.headline.stringValue, "2k tokens · 2 responses · 1 session")
+            XCTAssertEqual(controller.headline.stringValue, "2k weighted tokens used")
             controller.period.selectedSegment = 0
             NSApp.sendAction(try XCTUnwrap(controller.period.action), to: controller.period.target, from: controller.period)
-            XCTAssertEqual(controller.headline.stringValue, "500 tokens · 1 response · 1 session")
+            XCTAssertEqual(controller.headline.stringValue, "500 weighted tokens used")
         }
     }
 

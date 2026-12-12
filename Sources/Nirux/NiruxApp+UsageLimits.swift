@@ -33,7 +33,10 @@ extension NiruxApp {
         window.addTitlebarAccessoryViewController(readout)
         let monitor = ClaudeUsageLimitsMonitor()
         let agy = AgyQuotaMonitor()
-        agy.onUpdate = { [weak readout] reading in readout?.update(agy: reading, now: Date().timeIntervalSince1970) }
+        agy.onUpdate = { [weak self, weak readout] reading in
+            readout?.update(agy: reading, now: Date().timeIntervalSince1970)
+            self?.shell?.updateUsageWindowLimits()
+        }
         monitor.onUpdate = { [weak self, weak readout, weak monitor] limits, now in
             let enabled = monitor?.isEnabled == true
             agy.refresh(enabled: enabled, now: now)
@@ -46,7 +49,7 @@ extension NiruxApp {
         usageLimitsMonitor = monitor
         shell?.usageWindowQuota = { [weak readout, weak monitor] in
             guard monitor?.isEnabled == true else { return nil }
-            return (readout?.limits ?? [], ClaudeUsageLimitsFile.readingsFolder())
+            return (readout?.usageStandings ?? [], ClaudeUsageLimitsFile.readingsFolder())
         }
         monitor.setEnabled(Self.currentShowClaudeUsageLimits())
     }
