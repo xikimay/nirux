@@ -26,6 +26,12 @@ struct PlanStanding: Equatable {
     /// reset counting as refilled): the next task can start there.
     let hasRoom: Bool
 
+    private(set) var claudeReports = true
+
+    static func unread(_ agent: CodingAgent, claudeReports: Bool = true) -> Self {
+        Self(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil, hasRoom: false, claudeReports: claudeReports)
+    }
+
     var leading: QuotaBalance? { balances.first }
     var isInTrouble: Bool { outlook != .fine }
 
@@ -39,7 +45,7 @@ struct PlanStanding: Equatable {
                 ? antigravity(agy, now: now, calendar: calendar)
                 : plan(agent, limits.filter { $0.agent.rawValue == agent.rawValue }, now: now, calendar: calendar)
             if let read { return read }
-            return running.contains(agent) ? PlanStanding(agent: agent, balances: [], outlook: .fine, limitName: nil, resetsAt: nil, hasRoom: false) : nil
+            return running.contains(agent) ? .unread(agent) : nil
         }
     }
 
@@ -118,6 +124,7 @@ extension PlanStanding {
     /// Where its reading comes from, said while it has none.
     var source: String {
         switch agent {
+        case .claude where !claudeReports: "Claude Code’s status line isn’t reporting to Nirux."
         case .claude: "Read from Claude Code’s status line at each response, on a Pro or Max plan."
         case .codex: "Read from Codex’s latest session files."
         default: "Read from /usage in agy, every \(ClaudeUsageLimits.remainingText(AgyQuotaMonitor.interval))."
@@ -132,7 +139,6 @@ struct PlanVerdict: Equatable {
     let detail: String
     /// The agent the title warns about; none while nothing stops.
     let agent: CodingAgent?
-    /// "Codex and Antigravity have room: start the next task there."
     let advice: String?
 
     var isWarning: Bool { agent != nil }
@@ -146,7 +152,7 @@ struct PlanVerdict: Equatable {
         guard let first = standings.filter(\.isInTrouble).min(by: { rank($0) < rank($1) }) else {
             let isFresh = standings.contains { $0.leading.map { !$0.stale && $0.remaining != nil } ?? false }
             title = isFresh ? "You can keep working" : standings.contains { $0.leading != nil } ? "No recent reading" : "No reading yet"
-            detail = isFresh ? "At the current pace, no limit fills before it resets." : "A limit shows once its agent reports it."
+            detail = isFresh ? "No current reading predicts a stop before reset." : "A limit shows once its agent reports it."
             agent = nil
             advice = nil
             return
@@ -154,16 +160,17 @@ struct PlanVerdict: Equatable {
         let limit = first.limitName ?? "limit"
         let reset = first.resetsAt.map { ClaudeUsageLimits.atClockText($0, now: now, calendar: calendar) }
         if case .stops(let at) = first.outlook {
-            title = "\(first.name) stops around \(ClaudeUsageLimits.clockText(at, now: now, calendar: calendar))".asWarning
-            let before = first.resetsAt.map { "\(ClaudeUsageLimits.remainingText($0 - at)) before it resets \(reset ?? "")" }
-            detail = "At this pace its \(limit) fills \(before ?? "before it resets")."
+            let pause = first.resetsAt.map { " for " + ClaudeUsageLimits.remainingText($0 - at) } ?? ""
+            title = "\(first.name) may pause\(pause)".asWarning
+            let clock = ClaudeUsageLimits.clockText(at, now: now, calendar: calendar)
+            detail = "At this pace its \(limit) runs out around \(clock)" + (reset.map { " and resets \($0)." } ?? ".")
         } else {
             title = (reset.map { "\(first.name) is back \($0)" } ?? "\(first.name) is out").asWarning
-            detail = "Its \(limit) is full" + (reset == nil ? "." : ": its tasks wait until then.")
+            detail = "Its \(limit) is full."
         }
         agent = first.agent
         let free = standings.filter(\.hasRoom).map(\.name)
         advice = free.isEmpty ? nil
-            : "\(free.joined(separator: " and ")) \(free.count == 1 ? "has" : "have") room: start the next task there."
+            : "\(free.joined(separator: " and ")) \(free.count == 1 ? "has" : "have") room for the next task."
     }
 }
