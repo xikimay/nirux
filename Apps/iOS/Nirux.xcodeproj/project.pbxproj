@@ -174,10 +174,13 @@
 		A1C0DE000000000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = E4FGQ8FW7P;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nirux scans the pairing code your Mac shows.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Nirux asks for Face ID before an agent pushes or merges.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -198,10 +201,13 @@
 		A1C0DE000000000000000012 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = E4FGQ8FW7P;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Nirux scans the pairing code your Mac shows.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Nirux asks for Face ID before an agent pushes or merges.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
