@@ -995,6 +995,9 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         shell.switchToWorkspace(try XCTUnwrap(shell.workspaces.firstIndex { $0.title == "widgets" }))
         shell.openProjectBoard()
         let board = try XCTUnwrap(shell.projectBoardLocation(projectID: space.id)?.board)
+        // Its git commands run one after another, each with the product's
+        // own deadline: a loaded runner takes seconds to start each one.
+        waitUntil("the worktrees listed", timeout: WorktreeCleanup.Tools.installed.timeout) { board.local != nil }
         waitUntil("the lines") {
             board.view.stages.content?.sections.first?.lines.withoutTask.flatMap(\.lines).contains { $0.pullRequest == "#14" } == true
         }
