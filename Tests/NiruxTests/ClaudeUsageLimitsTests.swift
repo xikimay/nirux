@@ -338,14 +338,13 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertTrue(stack.arrangedSubviews.first === firstRow)
         let texts = readout.popoverContent.texts
         for expected in [
-            "⚠︎ Claude may pause for 20m", "Codex has room for the next task.",
-            "Claude Code", "Stops ≈ 14:40", "40% left", "5-hour window · Resets at 15:00 (in 1h)",
-            "Codex", "88% left", "5-hour window · Resets at 17:00 (in 3h)", "Antigravity", "No reading yet",
-            "Read from /usage in agy, every 5m."
+            "⚠︎ Claude may pause for 20m", "Window", "Resets", "Left",
+            "Claude Code", "5h · Stops ≈ 14:40", "40%", "15:00",
+            "Codex", "88%", "5h", "17:00", "Antigravity", "No data"
         ] {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
-        XCTAssertFalse(texts.contains("Claude · week"), "its other limit waits for a press")
+        XCTAssertFalse(texts.contains("7d"), "its other limit waits for a press")
         func labels(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
         XCTAssertEqual(
             labels(in: readout.popoverContent.view).first { $0.stringValue == "Claude Code" }?.isAccessibilityElement(), false,
@@ -356,12 +355,15 @@ final class ClaudeUsageLimitsTests: XCTestCase {
             try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.accessibilityLabel()?.hasSuffix("\(action) its other limits") == true })
         }
         let toggle = try row("Show")
+        XCTAssertTrue(toggle.toolTip?.contains("Resets at 15:00 (in 1h)") == true)
+        XCTAssertTrue(firstRow.subviews.contains { $0.toolTip?.contains("Codex has room for the next task.") == true })
+        XCTAssertFalse(texts.contains { $0.contains("Resets at") || $0.contains("has room") })
         toggle.performClick(nil)
-        XCTAssertTrue(readout.popoverContent.texts.contains("Claude · week"))
-        XCTAssertTrue(readout.popoverContent.texts.contains("80% left"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("7d"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("80%"))
         XCTAssertTrue(try row("Hide") === toggle, "shown in place: VoiceOver stays on the button it pressed")
         toggle.performClick(nil)
-        XCTAssertFalse(readout.popoverContent.texts.contains("Claude · week"))
+        XCTAssertFalse(readout.popoverContent.texts.contains("7d"))
 
         let usage = try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.title == "Usage…" })
         usage.performClick(nil)
@@ -400,16 +402,21 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         readout.onBurnAction = { id, action in taken.append("\(id) \(action.title)") }
         readout.update(limits: ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour)), now: now)
         readout.togglePopover()
-        XCTAssertTrue(readout.popoverContent.texts.contains("Claude Code usage · Last 30 minutes"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("Claude Code · 30 min"))
         let readings = climb([45, 50, 55, 60], resetsAt: now + hour)
         readout.update(limits: ClaudeUsageLimits(fiveHour: window(60, resetsAt: now + hour)), readings: ["five_hour": readings], now: now)
         XCTAssertTrue(readout.capsule.button.accessibilityPerformPress())
         XCTAssertEqual(askedWith, readings, "calibrated on the 5-hour readings")
         let texts = readout.popoverContent.texts
-        for expected in ["Claude Code usage · Last 30 minutes", "Search index rewrite", "64% of usage",
-                         "2.4M weighted tokens · ≈ 7% of the 5-hour limit", "Each message rereads 612k · 6 subagents", "Compact at turn end", "Fresh start"] {
+        for expected in ["Claude Code · 30 min", "Search index rewrite", "Share", "64%", "Compact at turn end", "Fresh start"] {
             XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
         }
+        XCTAssertFalse(texts.contains { $0.contains("weighted tokens") || $0.contains("rereads") })
+        func hasDetail(_ view: NSView) -> Bool {
+            view.toolTip?.contains("2.4M weighted tokens · ≈ 7% of the 5-hour limit · Each message rereads 612k · 6 subagents") == true
+                || view.subviews.contains(where: hasDetail)
+        }
+        XCTAssertTrue(hasDetail(readout.popoverContent.view))
         func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
         try XCTUnwrap(buttons(in: readout.popoverContent.view).first { $0.title == "Compact at turn end" }).performClick(nil)
         XCTAssertEqual(taken, ["task-1 Compact at turn end"])
@@ -418,8 +425,8 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         readout.update(agy: .init(buckets: [.init(group: "Gemini Models", window: "5h", fraction: 0, resetsAt: now + hour)], reportedAt: now), now: now)
         readout.togglePopover()
         XCTAssertEqual(PlanVerdict(readout.standings, now: now, calendar: utc).agent, .agy)
-        XCTAssertTrue(readout.popoverContent.texts.contains("Exhausted"))
-        XCTAssertTrue(readout.popoverContent.texts.contains("Claude Code usage · Last 30 minutes"), "\(readout.popoverContent.texts)")
+        XCTAssertTrue(readout.popoverContent.texts.contains("0%"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("Claude Code · 30 min"), "\(readout.popoverContent.texts)")
     }
 
     /// Once per window: "full by" 20 minutes or more ahead, then "full";
@@ -529,18 +536,18 @@ final class ClaudeUsageLimitsTests: XCTestCase {
         XCTAssertEqual(rings(in: readout.popoverContent.view).map(\.ring.share), [0, 0.96, 0.94])
         let details = readout.popoverContent.texts
         XCTAssertTrue(details.contains("⚠︎ Claude is back Mon 18:00"), "\(details)")
-        XCTAssertTrue(details.contains("Weekly limit · Resets Mon 18:00 (in 2d 4h)"))
-        XCTAssertTrue(details.contains("Codex and Antigravity have room for the next task."))
-        XCTAssertTrue(details.contains("Claude and GPT models · 5h"), "the closed group shows without a press")
-        XCTAssertTrue(details.contains("Exhausted · Resets at 15:00 (in 1h)"), "\(details)")
-        XCTAssertFalse(details.contains("Claude and GPT models · week"))
+        XCTAssertTrue(details.contains("7d"))
+        XCTAssertTrue(details.contains("Mon 18:00"))
+        XCTAssertTrue(details.contains("5h · Claude and GPT models"), "the closed group shows without a press")
+        XCTAssertTrue(details.contains("15:00"), "\(details)")
+        XCTAssertFalse(details.contains("7d · Claude and GPT models"))
         func buttons(in view: NSView) -> [NiruxButton] { ((view as? NiruxButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
         try XCTUnwrap(buttons(in: readout.popoverContent.view).first {
             $0.accessibilityLabel()?.hasPrefix("Antigravity") == true
         }).performClick(nil)
-        XCTAssertTrue(readout.popoverContent.texts.contains("Claude and GPT models · week"))
-        XCTAssertTrue(readout.popoverContent.texts.contains("60% left"))
-        XCTAssertTrue(readout.popoverContent.texts.contains("Claude and GPT models · 5h"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("7d · Claude and GPT models"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("60%"))
+        XCTAssertTrue(readout.popoverContent.texts.contains("5h · Claude and GPT models"))
 
         // Every reading's window is over: nothing to show, and no room taken.
         readout.update(limits: nil, now: now + hour)

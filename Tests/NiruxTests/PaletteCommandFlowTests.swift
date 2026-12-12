@@ -629,8 +629,8 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             let controller = try XCTUnwrap(harness.shell.usageWindow)
             defer { controller.close() }
             harness.waitUntil("the Usage window") { controller.window?.isVisible == true }
-            XCTAssertEqual(controller.headline.stringValue, "Reading the agents’ transcripts…")
-            XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 1, "the limits show before the first report")
+            XCTAssertEqual(controller.headline.stringValue, "Reading usage…")
+            XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 2, "the limits show before the first report")
             harness.shell.usageWindowQuota = { nil }
             harness.shell.updateUsageWindowLimits()
             XCTAssertTrue(controller.limitsStack.isHidden, "the option off, the limits go")

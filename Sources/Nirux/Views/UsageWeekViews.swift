@@ -1,5 +1,12 @@
 import AppKit
 
+private extension UsageReport.Source {
+    var chartColor: NSColor {
+        guard let index = Self.allCases.firstIndex(of: self) else { return Theme.Color.accent }
+        return Theme.Color.chartSeries[index]
+    }
+}
+
 /// Both charts use the same seven columns. Only their unit and series differ.
 final class UsageWeekChart: NSView, NSViewToolTipOwner {
     private struct Series: Equatable {
@@ -13,7 +20,8 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
         var total: Double { parts.reduce(0, +) }
     }
 
-    private static let legendHeight: CGFloat = 30
+    private var legendHeight: CGFloat { showsLegend ? 30 : 0 }
+    private(set) var showsLegend = true
     private static let labelHeight: CGFloat = 22
     private var series: [Series] = []
     private var days: [Day] = []
@@ -28,7 +36,7 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(days: [UsageReport.Day], week: UsageWeek?, names: [String: String]) {
+    func show(days: [UsageReport.Day], week: UsageWeek?, names: [String: String], showsLegend: Bool) {
         let series: [Series]
         let parts: [[Double]]
         if let week {
@@ -38,16 +46,17 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
             }
             parts = week.days
         } else {
-            let sources = UsageReport.Source.allCases.enumerated().filter { _, source in days.contains { $0.sources[source] != nil } }
-            series = sources.map { Series(name: UsageBreakdown.name(of: $0.element), color: Theme.Color.chartSeries[$0.offset]) }
-            parts = days.map { day in sources.map { day.sources[$0.element] ?? 0 } }
+            let sources = UsageReport.Source.allCases.filter { source in days.contains { $0.sources[source] != nil } }
+            series = sources.map { Series(name: UsageBreakdown.name(of: $0), color: $0.chartColor) }
+            parts = days.map { day in sources.map { day.sources[$0] ?? 0 } }
         }
         let columns = zip(days, parts).map { day, values in
             let date = Date(timeIntervalSince1970: day.start)
             let label = Calendar.current.isDateInToday(date) ? "Today" : date.formatted(.dateTime.weekday(.abbreviated).day())
             return Day(name: label, parts: values)
         }
-        guard self.days != columns || self.series != series || self.week != week else { return }
+        guard self.days != columns || self.series != series || self.week != week || self.showsLegend != showsLegend else { return }
+        self.showsLegend = showsLegend
         self.week = week
         self.days = columns
         self.series = series
@@ -75,18 +84,18 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
     }
 
     private func columns() -> [NSRect] {
-        guard !days.isEmpty, bounds.height > Self.legendHeight else { return [] }
+        guard !days.isEmpty, bounds.height > legendHeight else { return [] }
         let width = bounds.width / CGFloat(days.count)
-        return days.indices.map { NSRect(x: CGFloat($0) * width, y: 0, width: width, height: bounds.height - Self.legendHeight) }
+        return days.indices.map { NSRect(x: CGFloat($0) * width, y: 0, width: width, height: bounds.height - legendHeight) }
     }
 
     private func updateToolTips() {
         removeAllToolTips()
         for column in columns() { addToolTip(column, owner: self, userData: nil) }
-        addToolTip(legend, owner: self, userData: nil)
+        if showsLegend { addToolTip(legend, owner: self, userData: nil) }
     }
 
-    private var legend: NSRect { NSRect(x: 0, y: bounds.height - Self.legendHeight, width: bounds.width, height: Self.legendHeight) }
+    private var legend: NSRect { NSRect(x: 0, y: bounds.height - legendHeight, width: bounds.width, height: legendHeight) }
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
         if legend.contains(point) { return series.map(\.name).joined(separator: "\n") }
@@ -95,10 +104,10 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        drawLegend()
+        if showsLegend { drawLegend() }
         let peak = days.map(\.total).max() ?? 0
         let radius = Theme.Radius.chartBar
-        let plotHeight = bounds.height - Self.legendHeight - Self.labelHeight * 2
+        let plotHeight = bounds.height - legendHeight - Self.labelHeight * 2
         let scale = peak > 0 ? plotHeight / peak : 0
         for (column, day) in zip(columns(), days) {
             let width = min(44, column.width * 0.52)
@@ -166,6 +175,8 @@ final class UsageRowsView: NSStackView {
     private(set) var rows: [UsageBreakdown.Row] = []
     private var group: UsageBreakdown?
     private var total: Double = 0
+    private var showsDetails = false
+    private var asLegend = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -177,8 +188,14 @@ final class UsageRowsView: NSStackView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ rows: [UsageBreakdown.Row], group: UsageBreakdown, total: Double) {
-        guard rows != self.rows || group != self.group || total != self.total else { return }
+    func header(_ control: NSSegmentedControl) -> NSStackView {
+        UsageLayout.row([control, NSView(), number("Tokens", width: 72), number("Share", width: 58)])
+    }
+
+    func show(_ rows: [UsageBreakdown.Row], group: UsageBreakdown, total: Double, details: Bool = false, asLegend: Bool = false) {
+        guard rows != self.rows || group != self.group || total != self.total || showsDetails != details || self.asLegend != asLegend else { return }
+        self.asLegend = asLegend
+        showsDetails = details
         self.rows = rows
         self.group = group
         self.total = total
@@ -187,31 +204,29 @@ final class UsageRowsView: NSStackView {
             addArrangedSubview(UsageLayout.label("No \(group.rawValue.lowercased()) recorded for this period."))
             return
         }
-        let heading = group == .causes ? "Causes can overlap" : "Highest usage first"
-        UsageLayout.append(UsageLayout.row([
-            UsageLayout.label(heading), NSView(), number("Weighted tokens", width: 110), number("Of total", width: 58)
-        ]), to: self)
         UsageLayout.append(UsageLayout.rule(), to: self)
+        if group == .causes { addArrangedSubview(UsageLayout.label("Causes can overlap")) }
         for row in rows {
             let share = UsageText.share(row.tokens, of: total)
             let label = UsageLayout.label(row.title, Theme.Font.listTitle, Theme.Color.textPrimary, wraps: true)
             label.maximumNumberOfLines = 2
             label.cell?.truncatesLastVisibleLine = true
-            label.toolTip = row.title
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let fraction = total > 0 ? row.tokens / total : 0
-            let meter = UsageLayout.meter(fraction, width: 112, ink: Theme.Color.accent)
+            let color = asLegend ? row.source?.chartColor : nil
+            let meter = UsageLayout.meter(fraction, width: 112, ink: color ?? Theme.Color.accent)
             let tokens = UsageText.tokens(row.tokens)
-            let line = UsageLayout.row([label, meter, number(tokens, width: 110, bold: true), number(share, width: 58, bold: true)])
+            let line = UsageLayout.row([label, meter, number(tokens, width: 72, bold: true), number(share, width: 58, bold: true)])
             line.heightAnchor.constraint(greaterThanOrEqualToConstant: 22).isActive = true
             let item = UsageLayout.column(spacing: 2)
             UsageLayout.append(line, to: item)
             let points = row.points.map { "≈ \(max(1, Int($0.rounded())))% of Claude Code’s weekly limit" }
             let detail = [row.detail, points].compactMap { $0 }.joined(separator: " · ")
-            if !detail.isEmpty { UsageLayout.append(UsageLayout.label(detail, wraps: true), to: item) }
+            if !detail.isEmpty && (details || group == .causes) { UsageLayout.append(UsageLayout.label(detail, wraps: true), to: item) }
             item.setAccessibilityElement(true)
             item.setAccessibilityRole(.staticText)
             let summary = "\(row.title), \(tokens) weighted tokens, \(share) of the total."
+            item.toolTip = detail.isEmpty ? summary : summary + "\n" + detail
             item.setAccessibilityLabel(detail.isEmpty ? summary : summary + " " + detail)
             item.setAccessibilityChildren([])
             UsageLayout.append(item, to: self)

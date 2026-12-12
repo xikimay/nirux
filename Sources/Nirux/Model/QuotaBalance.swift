@@ -4,6 +4,9 @@ import Foundation
 struct QuotaBalance: Equatable {
     static let providers: [CodingAgent] = [.claude, .codex, .agy]
     let name: String
+    let window: String
+    let group: String?
+    let resetClock: String?
     let remaining: Double?
     let warning: String?
     let timing: String
@@ -11,21 +14,22 @@ struct QuotaBalance: Equatable {
     let isDisabled: Bool
 
     var stale: Bool { age != nil }
-    var detail: String { [warning, timing, age].compactMap { $0 }.joined(separator: " · ") }
+    var detail: String { [warning, timing, age.map { "Last read \($0) ago" }].compactMap { $0 }.joined(separator: " · ") }
     var description: String { "\(name), \(value). \(detail)" }
 
-    var value: String {
-        if isDisabled { return "Off" }
-        guard let remaining else { return "Unknown" }
-        if remaining > 0 && remaining < 1 { return "<1% left" }
-        if remaining > 99 && remaining < 100 { return ">99% left" }
-        return "\(Int(remaining.rounded()))% left"
+    var value: String { percentage.map { "\($0) left" } ?? (isDisabled ? "Off" : "Unknown") }
+
+    var percentage: String? {
+        guard let remaining, !isDisabled else { return nil }
+        if remaining > 0 && remaining < 1 { return "<1%" }
+        if remaining > 99 && remaining < 100 { return ">99%" }
+        return "\(Int(remaining.rounded()))%"
     }
 
     var leavesRoom: Bool { !stale && (remaining ?? 0) > Double(100 - ClaudeUsageLimits.nearLimitPercent) }
 
     private static func age(_ elapsed: TimeInterval, after span: TimeInterval) -> String? {
-        elapsed > span ? "Last read \(ClaudeUsageLimits.remainingText(elapsed)) ago" : nil
+        elapsed > span ? ClaudeUsageLimits.remainingText(elapsed) : nil
     }
 
     private static func reset(_ time: TimeInterval, now: TimeInterval, calendar: Calendar) -> String {
@@ -48,7 +52,9 @@ struct QuotaBalance: Equatable {
             warning = nil
         }
         let age = age(now - limit.latest.time, after: QuotaPace.span(forWindowOf: limit.length))
-        return Self(name: UsageText.longName(of: limit), remaining: max(0, 100 - limit.latest.usedPercent),
+        let window = UsageText.window(minutes: Int(limit.length / 60)) ?? UsageText.windowName(of: limit)
+        let clock = ClaudeUsageLimits.clockText(limit.latest.resetsAt, now: now, calendar: calendar)
+        return Self(name: UsageText.longName(of: limit), window: window, group: nil, resetClock: clock, remaining: max(0, 100 - limit.latest.usedPercent),
                     warning: warning, timing: timing, age: age, isDisabled: false)
     }
 
@@ -68,7 +74,9 @@ struct QuotaBalance: Equatable {
             } else {
                 timing = remaining == nil ? "Check /usage in agy." : "Reset time unavailable"
             }
-            return Self(name: "\(bucket.group) · \(window)", remaining: remaining, warning: remaining == 0 ? "Exhausted" : nil,
+            let clock = bucket.resetsAt.flatMap { $0 > now && !bucket.isDisabled ? ClaudeUsageLimits.clockText($0, now: now, calendar: calendar) : nil }
+            return Self(name: "\(bucket.group) · \(window)", window: window == "week" ? "7d" : window, group: bucket.group, resetClock: clock,
+                        remaining: remaining, warning: remaining == 0 ? "Exhausted" : nil,
                         timing: timing, age: age, isDisabled: bucket.isDisabled)
         }
     }

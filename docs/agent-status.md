@@ -92,17 +92,17 @@ This readout is off by default. With **Settings › Agents › Claude Code › S
 - **In a wide window** the percentage beside each calm ring shows how much is left. As the window narrows, percentages give way first, then names. An agent in trouble keeps its name and a shorter phrase (`≈ 16:40`), then its name alone, while they fit.
 - Hover for one line per agent. VoiceOver reads the capsule as one button, the agents in trouble first.
 
-Open the capsule to compare plans. Each row shows what is left of the limit that matters first, when it resets, and whether the agent can keep working. A predicted stop and the reported reset have separate labels. If Claude Code may run out at 14:40 and resets at 15:00, for example, the panel warns of a possible 20-minute pause.
+Open the capsule to compare plans. **Window** gives the limit that matters most, **Resets** the reported reset time and **Left** the remaining share. A red `Stops ≈ 14:40` beside a 15:00 reset means a possible 20-minute pause. Hover the warning for alternatives.
 
-Expand an agent to see its other windows. Exhausted windows stay visible even when collapsed. A full model group can leave other Antigravity models available. A stale reading shows its age. A missing reading shows where Nirux looks for it.
+Expand an agent to see its other windows. Exhausted groups stay visible at **0%**. A stale reading shows its age. Hover a row for the full reading or **No data** for its source.
 
-**Claude Code usage · Last 30 minutes** ranks recent tasks by their share of Claude Code activity. Where readings allow an estimate, the row also shows how much of the 5-hour limit the task used. **Compact**, **Compact at turn end**, **Fresh start** and the budget actions appear on the tasks that offer them.
+**Claude Code · 30 min** ranks tasks by their share of recent Claude Code activity. Hover for weighted tokens and the estimated share of the 5-hour limit when available. **Compact**, **Compact at turn end**, **Fresh start** and budget actions stay on the tasks that offer them.
 
 ![The title bar at three widths and the panel with a predicted stop, a full model group, an exhausted plan and missing or stale readings](images/readout-after.png)
 
 **Usage…** or ⇧⌘U opens **Token Usage**. With the plan readout on, the same rows appear here for all three agents. The time selector changes the history below them. Choose **24 Hours** or **7 Days**, then **Agents**, **Tasks**, **Spaces** or **Causes**. The numbers and bars in this list show weighted tokens used and each row’s share of the total. Causes can overlap.
 
-The daily chart starts in weighted tokens. When Claude Code’s weekly limit has risen, **Claude quota** shows the portion used each day. The split between tasks is an estimate based on each day’s Claude Code activity. Hover a day for its breakdown.
+**Details** shows session counts, token weights and extra task information. The daily chart starts in weighted tokens and uses the agent bars as its legend. When Claude Code’s weekly limit has risen, **Claude quota** shows the portion used each day. The split between tasks is an estimate. Hover a day for its breakdown.
 
 ![Token Usage with three plan balances and seven days of weighted tokens grouped by agent](images/token-usage.png)
 

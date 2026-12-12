@@ -9,10 +9,9 @@ final class QuotaPopoverViewController: NSViewController {
     private let scroll = NSScrollView()
     private lazy var height = scroll.heightAnchor.constraint(equalToConstant: 0)
     private let verdictTitle = UsageLayout.label("", Theme.Font.display, wraps: true)
-    private let advice = UsageLayout.label("", wraps: true)
     private let limits = PlanLimitsView(compact: true)
     private let tasks = UsageLayout.column(spacing: Theme.Space.md)
-    private let awake = UsageLayout.label("", wraps: true)
+    private let awake = UsageLayout.label("Mac awake")
     private let lastRead = UsageLayout.label("")
     private var burnRows: [QuotaBurnRow] = []
     private var burnActions: [(String, QuotaBurnRow.Action)] = []
@@ -24,7 +23,8 @@ final class QuotaPopoverViewController: NSViewController {
         let header = UsageLayout.row([verdictTitle, NSView(), usage])
         limits.onResize = { [weak self] in self?.fitHeight() }
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        for row in [header, advice, UsageLayout.rule(), limits, tasks, UsageLayout.rule(), awake, lastRead] {
+        let footer = UsageLayout.row([awake, NSView(), lastRead])
+        for row in [header, limits, tasks, UsageLayout.rule(), footer] {
             UsageLayout.append(row, to: stack)
         }
         UsageDocumentView.install(stack, in: scroll)
@@ -47,12 +47,12 @@ final class QuotaPopoverViewController: NSViewController {
     ) {
         loadViewIfNeeded()
         let verdict = PlanVerdict(standings, now: now, calendar: calendar)
-        verdictTitle.stringValue = verdict.title
-        verdictTitle.toolTip = verdict.detail
-        verdictTitle.setAccessibilityHelp(verdict.detail)
+        verdictTitle.stringValue = verdict.isWarning ? verdict.title : "Plan limits"
+        let summary = [verdict.detail, verdict.advice].compactMap { $0 }.joined(separator: " ")
+        verdictTitle.toolTip = summary
+        verdictTitle.setAccessibilityLabel(verdict.title)
+        verdictTitle.setAccessibilityHelp(summary)
         verdictTitle.textColor = verdict.isWarning ? Theme.Color.error : Theme.Color.textPrimary
-        advice.stringValue = verdict.advice ?? ""
-        advice.isHidden = verdict.advice == nil
         limits.show(standings)
         if burn != burnRows {
             burnRows = burn
@@ -60,14 +60,16 @@ final class QuotaPopoverViewController: NSViewController {
             burnActions = []
             if !burn.isEmpty {
                 UsageLayout.append(UsageLayout.rule(), to: tasks)
-                tasks.addArrangedSubview(UsageLayout.label("Claude Code usage · Last 30 minutes", Theme.Font.title, Theme.Color.textPrimary))
+                let heading = UsageLayout.label("Claude Code · 30 min", Theme.Font.title, Theme.Color.textPrimary)
+                UsageLayout.append(UsageLayout.row([heading, NSView(), UsageLayout.label("Share")]), to: tasks)
                 for row in burn { UsageLayout.append(burnRow(row), to: tasks) }
             }
         }
         tasks.isHidden = burn.isEmpty
-        awake.stringValue = keepAwake ?? ""
+        awake.setAccessibilityLabel(keepAwake)
+        awake.toolTip = keepAwake
         awake.isHidden = keepAwake == nil
-        lastRead.stringValue = readAt.map { "Latest report · \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet"
+        lastRead.stringValue = readAt.map { "Updated \(ClaudeUsageLimits.clockText($0, now: now, calendar: calendar))" } ?? "No reading yet"
         lastRead.toolTip = "Latest report across providers. Each balance reflects its last reading."
         fitHeight()
     }
@@ -85,14 +87,15 @@ final class QuotaPopoverViewController: NSViewController {
         task.cell?.truncatesLastVisibleLine = true
         task.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let share = UsageText.share(row.share, of: 1)
-        let value = UsageLayout.label(share + " of usage", Theme.Font.bodyDigits, Theme.Color.textPrimary)
+        let value = UsageLayout.label(share, Theme.Font.bodyDigits, Theme.Color.textPrimary)
+        value.setAccessibilityLabel("\(share) of Claude Code usage over 30 minutes")
         UsageLayout.append(UsageLayout.row([task, value]), to: column)
         let tokens = UsageText.tokens(row.tokens) + " weighted tokens"
         let estimate = row.points.map { "≈ \(max(1, Int($0.rounded())))% of the 5-hour limit" }
-        let detail = [tokens, estimate].compactMap { $0 }.joined(separator: " · ")
-        column.toolTip = "\(row.title) · \(share) of Claude Code usage over 30 minutes · \(detail)"
-        UsageLayout.append(UsageLayout.label(detail, wraps: true), to: column)
-        if let cause = row.cause { UsageLayout.append(UsageLayout.label(cause, wraps: true), to: column) }
+        let detail = [tokens, estimate, row.cause].compactMap { $0 }.joined(separator: " · ")
+        task.setAccessibilityHelp(detail)
+        task.toolTip = "\(row.title) · \(share) of Claude Code usage over 30 minutes\n\(detail)"
+        value.toolTip = task.toolTip
         var buttons = UsageLayout.row([])
         for (index, action) in row.actions.enumerated() {
             let button = UsageButton(

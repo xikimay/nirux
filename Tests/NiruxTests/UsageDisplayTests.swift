@@ -399,7 +399,7 @@ final class UsageDisplayTests: XCTestCase {
         func rows(_ group: UsageBreakdown) -> [UsageBreakdown.Row] {
             group.rows(week, names: names, week: nil)
         }
-        XCTAssertEqual(rows(.agents), [.init(title: "Claude Code", tokens: 900), .init(title: "Codex", tokens: 100)])
+        XCTAssertEqual(rows(.agents), [.init(title: "Claude Code", tokens: 900, source: .claude), .init(title: "Codex", tokens: 100, source: .codex)])
         XCTAssertEqual(rows(.causes), [.init(title: "Leads", tokens: 600)], "causes at zero are left out")
         XCTAssertEqual(rows(.spaces), [.init(title: "Nirux", tokens: 1_000)])
         let calibrated = UsageWeek(rise: [0, 0, 0, 0, 0, 0, 9], dayTasks: [[:], [:], [:], [:], [:], [:], ["lead": 600, "closed": 300]])
@@ -480,18 +480,20 @@ final class UsageDisplayTests: XCTestCase {
     func testTheUsageWindowShowsTheLimitsAndTheWeekInPoints() throws {
         let (controller, limit, _) = try usageWindow()
         defer { controller.close() }
-        XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 1)
+        XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 2)
         XCTAssertFalse(controller.metric.isHidden)
         XCTAssertNil(controller.chart.week, "weighted tokens by default")
+        XCTAssertFalse(controller.chart.showsLegend, "the agent meters are the legend")
         select(controller.metric, 1)
+        XCTAssertTrue(controller.chart.showsLegend, "the quota chart uses task colors")
         XCTAssertEqual(controller.chart.week?.days.last?.reduce(0, +), 12)
         XCTAssertTrue(controller.chart.accessibilityLabel()?.contains("12% of Claude Code’s weekly limit") == true)
         select(controller.group, 1)
         XCTAssertEqual(controller.breakdown.rows.first?.title, "Lead")
         XCTAssertEqual(controller.breakdown.rows.first?.points, 12)
-        let row = controller.limitsStack.arrangedSubviews.first
+        let row = controller.limitsStack.arrangedSubviews.last
         controller.update(standings: PlanStanding.all(limits: [limit], agy: nil, running: [], now: now, calendar: .current))
-        XCTAssertIdentical(controller.limitsStack.arrangedSubviews.first, row, "VoiceOver keeps its place")
+        XCTAssertIdentical(controller.limitsStack.arrangedSubviews.last, row, "VoiceOver keeps its place")
         select(controller.period, 0)
         XCTAssertNil(controller.breakdown.rows.first?.points, "the day has no weekly estimate")
         select(controller.period, 1)
@@ -505,6 +507,34 @@ final class UsageDisplayTests: XCTestCase {
     @MainActor private func select(_ control: NSSegmentedControl, _ index: Int) {
         control.selectedSegment = index
         XCTAssertTrue(control.sendAction(control.action!, to: control.target))
+    }
+
+    @MainActor
+    func testTaskDetailsAreOptionalAndFollowTheSelectedPeriod() throws {
+        let (controller, _, _) = try usageWindow()
+        defer { controller.close() }
+        func task() throws -> NSStackView {
+            try XCTUnwrap(controller.breakdown.arrangedSubviews.last as? NSStackView)
+        }
+        select(controller.group, 1)
+        XCTAssertTrue(controller.chart.showsLegend)
+        let summary = try task()
+        XCTAssertEqual(summary.arrangedSubviews.count, 1)
+        XCTAssertTrue(summary.toolTip?.contains("≈ 12% of Claude Code’s weekly limit") == true)
+        XCTAssertTrue(summary.accessibilityLabel()?.contains("≈ 12%") == true)
+        XCTAssertTrue(controller.details.accessibilityPerformPress())
+        XCTAssertTrue(controller.details.isAccessibilityExpanded())
+        let detail = try XCTUnwrap(try task().arrangedSubviews.last as? NSTextField)
+        XCTAssertTrue(detail.stringValue.contains("≈ 12%"))
+        select(controller.period, 0)
+        XCTAssertFalse(try task().toolTip?.contains("weekly limit") == true)
+        select(controller.period, 1)
+        XCTAssertEqual(try task().arrangedSubviews.count, 2)
+        controller.details.performClick(nil)
+        XCTAssertFalse(controller.details.isAccessibilityExpanded())
+        XCTAssertEqual(try task().arrangedSubviews.count, 1)
+        select(controller.group, 0)
+        XCTAssertFalse(controller.chart.showsLegend)
     }
 
     @MainActor
@@ -533,7 +563,9 @@ final class UsageDisplayTests: XCTestCase {
             XCTAssertEqual(controller.limitsStack.frame.width, width, accuracy: 0.5)
             XCTAssertEqual(controller.chart.frame.width, width, accuracy: 0.5)
             XCTAssertEqual(controller.breakdown.frame.width, width, accuracy: 0.5)
-            XCTAssertGreaterThan(controller.breakdown.frame.height, 40)
+            let item = try XCTUnwrap(controller.breakdown.arrangedSubviews.last)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 22)
+            XCTAssertGreaterThanOrEqual(controller.breakdown.frame.height, item.frame.height)
             XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, 480)
         }
     }
@@ -562,7 +594,7 @@ final class UsageDisplayTests: XCTestCase {
             select(controller.period, 0)
             window.layoutIfNeeded()
             XCTAssertEqual(controller.breakdown.rows.map(\.title), Array(titles.reversed()))
-            let top = try XCTUnwrap(controller.breakdown.arrangedSubviews.dropFirst(2).first)
+            let top = try XCTUnwrap(controller.breakdown.arrangedSubviews.dropFirst().first)
             let context = index == 1 ? " Peak context 900" : ""
             XCTAssertEqual(top.accessibilityLabel(), "\(titles[1]), 900 weighted tokens, 90% of the total.\(context)")
             XCTAssertEqual(top.frame.width, controller.breakdown.frame.width)

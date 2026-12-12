@@ -8,19 +8,19 @@ final class UsageWindowController: NSWindowController {
     let headline = UsageLayout.label("", Theme.Font.display, Theme.Color.textPrimary, wraps: true)
     let chart = UsageWeekChart()
     let breakdown = UsageRowsView()
-    private let counts = UsageLayout.label("")
+    let details = UsageButton(title: "Details", kind: .secondary, size: .small, focusable: true)
+    private let counts = UsageLayout.label("", wraps: true)
+    private var showsDetails = false
     private let history = UsageLayout.column(spacing: Theme.Space.md)
     private let daily = UsageLayout.column()
     private let chartTitle = UsageLayout.label("", Theme.Font.title, Theme.Color.textPrimary, wraps: true)
-    private let estimate = UsageLayout.label("Daily changes come from Claude Code’s readings. Task shares are estimates based on each day’s usage.", wraps: true)
-    private let plan = UsageLayout.column(spacing: Theme.Space.sm)
     private var weekReadings: [QuotaReading]?
     private var report: UsageReport?
     private var names = UsageNames()
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 740, height: 880),
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true
         )
         window.title = "Token Usage"
@@ -40,29 +40,22 @@ final class UsageWindowController: NSWindowController {
         }
         let stack = UsageLayout.column(spacing: Theme.Space.xl)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-        let planTitle = UsageLayout.label("Plan limits", Theme.Font.display, Theme.Color.textPrimary)
-        let hint = UsageLayout.label("Most restrictive limit first")
-        UsageLayout.append(UsageLayout.row([planTitle, NSView(), hint]), to: plan)
-        UsageLayout.append(limitsStack, to: plan)
-        plan.isHidden = true
-        UsageLayout.append(plan, to: stack)
-        let totals = UsageLayout.column(spacing: Theme.Space.xs)
-        UsageLayout.append(headline, to: totals)
-        totals.addArrangedSubview(counts)
-        UsageLayout.append(UsageLayout.row([totals, NSView(), period]), to: stack)
-        history.addArrangedSubview(group)
+        UsageLayout.append(limitsStack, to: stack)
+        details.target = self
+        details.action = #selector(toggleDetails)
+        details.toolTip = "Session counts, token weights and task details"
+        details.setAccessibilityHelp(details.toolTip)
+        let totals = UsageLayout.column()
+        UsageLayout.append(UsageLayout.row([headline, details, NSView(), period]), to: totals)
+        UsageLayout.append(counts, to: totals)
+        UsageLayout.append(totals, to: stack)
+        UsageLayout.append(breakdown.header(group), to: history)
         UsageLayout.append(breakdown, to: history)
         UsageLayout.append(UsageLayout.rule(), to: daily)
         UsageLayout.append(UsageLayout.row([chartTitle, NSView(), metric]), to: daily)
         UsageLayout.append(chart, to: daily)
-        UsageLayout.append(estimate, to: daily)
         chart.heightAnchor.constraint(equalToConstant: 178).isActive = true
         UsageLayout.append(daily, to: history)
-        let note = UsageLayout.label(
-            "Nirux counts activity on this Mac \(UsageText.unitNote). For Opus, one output token counts as 5 and a cache read as 0.05. "
-            + "Codex and Antigravity use Opus prices. Each provider sets its own plan limits.", wraps: true
-        )
-        UsageLayout.append(note, to: history)
         UsageLayout.append(history, to: stack)
         let scroll = NSScrollView()
         UsageDocumentView.install(stack, in: scroll)
@@ -87,13 +80,20 @@ final class UsageWindowController: NSWindowController {
 
     func update(standings: [PlanStanding]) {
         limitsStack.show(standings)
-        plan.isHidden = standings.isEmpty
+    }
+
+    @objc private func toggleDetails() {
+        showsDetails.toggle()
+        details.title = showsDetails ? "Hide details" : "Details"
+        details.setAccessibilityExpanded(showsDetails)
+        renderReport()
     }
 
     @objc private func renderReport() {
         guard let report else {
-            headline.stringValue = "Reading the agents’ transcripts…"
+            headline.stringValue = "Reading usage…"
             counts.isHidden = true
+            details.isHidden = true
             history.isHidden = true
             return
         }
@@ -101,8 +101,10 @@ final class UsageWindowController: NSWindowController {
         let shown = isWeek ? report.week : report.day
         let empty = shown.total.calls == 0
         headline.stringValue = empty ? "No recorded usage" : "\(UsageText.tokens(shown.total.weightedTokens)) weighted tokens used"
-        counts.stringValue = UsageBreakdown.counts(shown.total)
-        counts.isHidden = false
+        details.isHidden = empty
+        counts.isHidden = !showsDetails || empty
+        counts.stringValue = UsageBreakdown.counts(shown.total) + " on this Mac\n"
+            + "All agents are measured \(UsageText.unitNote). For Opus, an output token counts as 5 and a cache read as 0.05."
         let starts = report.days.map(\.start)
         let week = isWeek ? weekReadings.flatMap {
             UsageWeek(rise: QuotaCalibration.dailyRise($0, dayStarts: starts), dayTasks: report.claudeDayTasks)
@@ -110,12 +112,14 @@ final class UsageWindowController: NSWindowController {
         history.isHidden = empty && week == nil
         let grouping = UsageBreakdown.allCases[safe: group.selectedSegment] ?? .agents
         let rows = grouping.rows(shown, names: names, week: week)
-        breakdown.show(rows, group: grouping, total: shown.total.weightedTokens)
         daily.isHidden = !isWeek
         metric.isHidden = week == nil || empty
         let quota = metric.selectedSegment == 1 || empty ? week : nil
-        chartTitle.stringValue = quota == nil ? "Weighted tokens by day" : "Claude Code · Weekly limit used per day"
-        estimate.isHidden = quota == nil
-        chart.show(days: report.days, week: quota, names: names.tasks.mapValues(\.title))
+        let agentsAreLegend = isWeek && grouping == .agents && quota == nil
+        breakdown.show(rows, group: grouping, total: shown.total.weightedTokens, details: showsDetails, asLegend: agentsAreLegend)
+        chartTitle.stringValue = quota == nil ? "Daily usage" : "Claude’s weekly limit by day"
+        chartTitle.toolTip = quota == nil ? "Weighted tokens used each day" : "Daily totals come from Claude Code. Task shares are estimates."
+        chart.setAccessibilityHelp(chartTitle.toolTip)
+        chart.show(days: report.days, week: quota, names: names.tasks.mapValues(\.title), showsLegend: !agentsAreLegend)
     }
 }

@@ -22,6 +22,7 @@ enum UsageBreakdown: String, CaseIterable {
         var tokens: Double
         var detail: String? = nil
         var points: Double? = nil
+        var source: UsageReport.Source? = nil
     }
 
     static func name(of source: UsageReport.Source) -> String {
@@ -38,7 +39,7 @@ enum UsageBreakdown: String, CaseIterable {
         switch self {
         case .agents:
             return UsageReport.Source.allCases.compactMap { source in
-                period.sources[source].map { Row(title: Self.name(of: source), tokens: $0.weightedTokens) }
+                period.sources[source].map { Row(title: Self.name(of: source), tokens: $0.weightedTokens, source: source) }
             }.sorted { $0.tokens > $1.tokens }
         case .tasks:
             let ranked = period.tasks.sorted { ($0.value.weightedTokens, $1.key) > ($1.value.weightedTokens, $0.key) }
