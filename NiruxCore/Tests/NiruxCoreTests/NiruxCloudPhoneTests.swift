@@ -89,6 +89,38 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.unreadable("the server’s code is not this iPhone’s")) { try await Self.pair(server) }
     }
 
+    /// A list reads its tasks' journals at once: they share one sign-in.
+    @Test func callsMadeAtOnceShareOneSignIn() async throws {
+        let server = Script([
+            "tasks": Array(repeating: .ok("[]"), count: 5),
+            "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(Self.token)]
+        ])
+        let link = PhoneLink(NiruxCloud.PairedPhone(Self.pairing), key: Self.key, token: nil, transport: server.answer) { Self.tokenNow }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<5 { group.addTask { _ = try await link.call { try await $0.tasks() } } }
+            try await group.waitForAll()
+        }
+        #expect(server.asked.filter { $0 != "tasks" } == ["challenge", "token"])
+    }
+
+    /// A call cancelled while it signs in leaves the calls waiting on it to sign in themselves.
+    @Test func aCancelledSignInFailsNoOtherCall() async throws {
+        let server = Script(["tasks": [.ok("[]")], "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(Self.token)]])
+        let stall = Stall()
+        let link = PhoneLink(NiruxCloud.PairedPhone(Self.pairing), key: Self.key, token: nil, transport: { request in
+            if request.url!.lastPathComponent == "challenge", await stall.take() { try await Task.sleep(for: .seconds(600)) }
+            return try await server.answer(request)
+        }) { Self.tokenNow }
+        let leader = Task { try await link.call { try await $0.tasks() } }
+        while await !stall.taken { await Task.yield() }
+        let follower = Task { try await link.call { try await $0.tasks() } }
+        while await link.waiting?.count != 1 { await Task.yield() }
+        leader.cancel()
+        _ = try await follower.value
+        #expect(server.asked == ["challenge", "token", "tasks"])
+        await #expect(throws: CancellationError.self) { try await leader.value }
+    }
+
     @Test func aSlowSignInAsksForANewChallenge() async throws {
         let server = Script([
             "tasks": [.ok("[]")],
@@ -134,6 +166,16 @@ struct NiruxCloudPhoneTests {
             await shown.add($0)
         }
         return (await shown.codes, end)
+    }
+}
+
+/// Holds the first request it is asked about.
+private actor Stall {
+    private(set) var taken = false
+
+    func take() -> Bool {
+        defer { taken = true }
+        return !taken
     }
 }
 
