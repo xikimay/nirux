@@ -50,6 +50,14 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
     /// The limits read, each with its forecast: the next reading holds them.
     private(set) var limits: [QuotaLimit] = []
     private(set) var standings: [PlanStanding] = []
+    /// Unlike the capsule, the Usage window also accounts for missing readings.
+    var usageStandings: [PlanStanding] {
+        guard enabled else { return [] }
+        return QuotaBalance.providers.map { agent in
+            standings.first { $0.agent == agent } ?? .unread(agent, claudeReports: claudeReports)
+        }
+    }
+
     private var enabled = false
     private var claudeReports = true
     private var claude: ClaudeUsageLimits?
@@ -168,6 +176,7 @@ final class TitleBarReadout: NSTitlebarAccessoryViewController, NSPopoverDelegat
         if popover.isShown { return popover.performClose(nil) }
         guard !standings.isEmpty, Date().timeIntervalSince1970 - popoverClosedAt >= Self.reopenDelay else { return }
         refreshPopover()
+        popover.animates = animates()
         presentPopover(popover, capsule.button)
     }
 

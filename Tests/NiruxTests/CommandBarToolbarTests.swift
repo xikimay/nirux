@@ -124,7 +124,7 @@ final class CommandBarToolbarTests: XCTestCase {
     /// width. The bar stays in the window at every width, left of it:
     /// never sent to the toolbar's » menu.
     func testTheBarStaysInNarrowWindowsLeftOfTheReadout() throws {
-        for (width, density): (CGFloat, ReadoutContent.Density) in [(1100, .names), (760, .names), (600, .troubles)] {
+        for (width, density): (CGFloat, ReadoutContent.Density) in [(1100, .balances), (760, .names), (600, .troubles)] {
             let (window, toolbar, shown) = window(width: width, indicators: true)
             defer { window.close() }
             let readout = try XCTUnwrap(shown)
@@ -144,7 +144,7 @@ final class CommandBarToolbarTests: XCTestCase {
         let now = Date().timeIntervalSince1970
         readout.update(limits: ClaudeUsageLimits(fiveHour: .init(usedPercentage: 100, resetsAt: now + 3600, reportedAt: now)), now: now)
         frameView.layoutSubtreeIfNeeded()
-        XCTAssertNotEqual(readout.capsule.content.density, .names)
+        XCTAssertNil(readout.capsule.content.agents.last?.name)
         XCTAssertEqual(readout.capsule.content.agents.map(\.ring.tone), [.out, .calm, .calm])
         try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
 
@@ -157,7 +157,7 @@ final class CommandBarToolbarTests: XCTestCase {
 
         window.setFrame(NSRect(x: 100, y: 100, width: 1100, height: 400), display: false)
         frameView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(readout.capsule.content.density, .names)
+        XCTAssertEqual(readout.capsule.content.density, .balances)
         XCTAssertEqual(readout.capsule.content.agents.map(\.name), ["Claude", "Codex", "agy"])
         try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
     }
@@ -169,14 +169,14 @@ final class CommandBarToolbarTests: XCTestCase {
         defer { window.close() }
         let readout = try XCTUnwrap(shown)
         let frameView = try XCTUnwrap(window.contentView?.superview)
-        XCTAssertEqual(readout.capsule.content.density, .names)
+        XCTAssertEqual(readout.capsule.content.density, .balances)
         // Toolbars of one identifier share their items: none is left for the next window.
         defer { toolbar.showIsland(nil) }
         let lead = LeadIslandView.Content(now: "Ship the rounding fix", toDos: 2, proposed: 1)
         toolbar.showIsland(lead)
         readout.fit()
         frameView.layoutSubtreeIfNeeded()
-        XCTAssertNotEqual(readout.capsule.content.density, .names)
+        XCTAssertNil(readout.capsule.content.agents.last?.name)
         XCTAssertTrue(toolbar.showIsland(lead), "the island is in view")
         try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
         XCTAssertLessThanOrEqual(
@@ -186,7 +186,7 @@ final class CommandBarToolbarTests: XCTestCase {
         toolbar.showIsland(nil)
         readout.fit()
         frameView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(readout.capsule.content.density, .names)
+        XCTAssertEqual(readout.capsule.content.density, .balances)
         try assertTheBarKeepsItsRoom(toolbar, beside: readout, in: window)
     }
 
