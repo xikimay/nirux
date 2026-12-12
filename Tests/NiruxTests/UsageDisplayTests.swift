@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Nirux
 
@@ -394,21 +395,19 @@ final class UsageDisplayTests: XCTestCase {
         ]
         let week = UsageReport(sessions: sessions, now: now).week
         let names = UsageNames(tasks: ["lead": .init(title: "Lead", isLead: true)], spaces: ["space": "Nirux"])
-        XCTAssertEqual(UsageReportText.headline(week), "1k tokens · 3 responses · 3 sessions")
-        XCTAssertEqual(UsageReportText.sections(week, names: names).map(\.title), ["By agent", "Causes (they overlap)", "Spaces"])
-        let rows = Dictionary(uniqueKeysWithValues: UsageReportText.sections(week, names: names).map { ($0.title, $0.rows) })
-        XCTAssertEqual(rows["By agent"], [["Claude", "900", "90%"], ["Codex", "100", "10%"]])
-        XCTAssertEqual(rows["Causes (they overlap)"], [["Leads", "600", "60%"]], "causes at zero are left out")
-        XCTAssertEqual(rows["Spaces"], [["Nirux", "1k", "100%"]])
-        // The tasks go to the table, in points of the weekly limit when calibrated.
+        XCTAssertEqual(UsageBreakdown.counts(week.total), "3 responses · 3 sessions")
+        func rows(_ group: UsageBreakdown) -> [UsageBreakdown.Row] {
+            group.rows(week, names: names, week: nil)
+        }
+        XCTAssertEqual(rows(.agents), [.init(title: "Claude Code", tokens: 900), .init(title: "Codex", tokens: 100)])
+        XCTAssertEqual(rows(.causes), [.init(title: "Leads", tokens: 600)], "causes at zero are left out")
+        XCTAssertEqual(rows(.spaces), [.init(title: "Nirux", tokens: 1_000)])
         let calibrated = UsageWeek(rise: [0, 0, 0, 0, 0, 0, 9], dayTasks: [[:], [:], [:], [:], [:], [:], ["lead": 600, "closed": 300]])
-        let table = UsageReportText.tableRows(week, names: names, week: calibrated)
+        let table = UsageBreakdown.tasks.rows(week, names: names, week: calibrated)
         XCTAssertEqual(table.map(\.title), ["Lead", "Closed task", "Outside tasks"])
         XCTAssertEqual(table.first?.points ?? 0, 6, accuracy: 0.001)
         XCTAssertEqual(table.first?.tokens, 600)
-        let view = UsageTasksTable()
-        view.show(table)
-        XCTAssertEqual(view.text(row: 2, column: "peak"), "", "what the rows leave out has no context of its own")
+        XCTAssertNil(table.last?.detail, "what the rows leave out has no context of its own")
     }
 
     /// A task's points are its share of each day's rise: the days before
@@ -425,7 +424,7 @@ final class UsageDisplayTests: XCTestCase {
         let report = UsageReport(sessions: [session], now: now)
         // The readings began today: 2 points, all of them today's million.
         let week = UsageWeek(rise: [0, 0, 0, 0, 0, 0, 2], dayTasks: report.claudeDayTasks)
-        let rows = UsageReportText.tableRows(report.week, names: UsageNames(), week: week)
+        let rows = UsageBreakdown.tasks.rows(report.week, names: UsageNames(), week: week)
         XCTAssertEqual(rows.first?.points ?? 0, 2, accuracy: 0.001)
     }
 
@@ -440,10 +439,11 @@ final class UsageDisplayTests: XCTestCase {
     func testTheUsageWindowSaysWhatEachRemedySaves() {
         let heavy = UsageEvent(timestamp: now - 60, model: "claude-opus-5-5", counts: TokenCounts(input: 1_000), contextTokens: 560_000)
         let week = UsageReport(sessions: [UsageSession(key: UsageSessionKey(.claude, "a"), events: [heavy, event(120, input: 1_000)])], now: now).week
-        let causes = UsageReportText.sections(week, names: UsageNames()).first { $0.title == "Causes (they overlap)" }?.rows
-        XCTAssertEqual(causes?.first, ["Context past 280k", "1k", "50%", "Compacting there saves ≈ 25%"])
-        let text = UsageWindowController.text(UsageReportText.sections(week, names: UsageNames())).string
-        XCTAssertTrue(text.contains("50%\nCompacting there saves ≈ 25%\n"), "a line of its own: after the columns, it was cut at the window's minimum width")
+        let causes = UsageBreakdown.causes.rows(week, names: UsageNames(), week: nil)
+        XCTAssertEqual(causes.first, .init(title: "Context past 280k", tokens: 1_000, detail: "Compacting there saves ≈ 25%"))
+        let view = UsageRowsView()
+        view.show(causes, group: .causes, total: week.total.weightedTokens)
+        XCTAssertTrue(view.arrangedSubviews.last?.accessibilityLabel()?.contains("50% of the total. Compacting there saves ≈ 25%") == true)
     }
 
     /// Each day's rise of Claude's weekly limit splits between tasks by
@@ -458,8 +458,6 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertNil(UsageWeek(rise: [0, 0, 0], dayTasks: [[:], [:], [:]]), "no readings, no points")
     }
 
-    /// The window shows the limits on top and, with the weekly readings,
-    /// the week in points of the limit rather than tokens.
     /// A window with a report, Claude's weekly limit and its readings.
     @MainActor
     private func usageWindow() throws -> (UsageWindowController, QuotaLimit, [QuotaReading]) {
@@ -473,7 +471,7 @@ final class UsageDisplayTests: XCTestCase {
         let limit = try XCTUnwrap(QuotaLimit(agent: .claude, length: 7 * 86_400, readings: readings, now: now))
         let controller = UsageWindowController()
         controller.update(report: UsageReport(sessions: [session], now: now), names: UsageNames(tasks: ["lead": .init(title: "Lead", isLead: true)], spaces: ["space": "Nirux"]))
-        controller.update(limits: [limit], now: now)
+        controller.update(standings: PlanStanding.all(limits: [limit], agy: nil, running: [], now: now, calendar: .current))
         controller.update(weekReadings: readings)
         return (controller, limit, readings)
     }
@@ -483,36 +481,43 @@ final class UsageDisplayTests: XCTestCase {
         let (controller, limit, _) = try usageWindow()
         defer { controller.close() }
         XCTAssertEqual(controller.limitsStack.arrangedSubviews.count, 1)
-        XCTAssertFalse(controller.weekChart.isHidden)
-        XCTAssertEqual(controller.weekChart.week?.days.last?.reduce(0, +), 12)
-        XCTAssertEqual(controller.tasksTable.text(row: 0, column: "task"), "Lead")
-        XCTAssertEqual(controller.tasksTable.text(row: 0, column: "points"), "≈ 12%")
+        XCTAssertFalse(controller.metric.isHidden)
+        XCTAssertNil(controller.chart.week, "weighted tokens by default")
+        select(controller.metric, 1)
+        XCTAssertEqual(controller.chart.week?.days.last?.reduce(0, +), 12)
+        XCTAssertTrue(controller.chart.accessibilityLabel()?.contains("12% of Claude Code’s weekly limit") == true)
+        select(controller.group, 1)
+        XCTAssertEqual(controller.breakdown.rows.first?.title, "Lead")
+        XCTAssertEqual(controller.breakdown.rows.first?.points, 12)
         let row = controller.limitsStack.arrangedSubviews.first
-        controller.update(limits: [limit], now: now)
-        XCTAssertIdentical(controller.limitsStack.arrangedSubviews.first, row, "the same words keep the same row: VoiceOver keeps its place")
-
-        controller.update(limits: [], now: now)
+        controller.update(standings: PlanStanding.all(limits: [limit], agy: nil, running: [], now: now, calendar: .current))
+        XCTAssertIdentical(controller.limitsStack.arrangedSubviews.first, row, "VoiceOver keeps its place")
+        select(controller.period, 0)
+        XCTAssertNil(controller.breakdown.rows.first?.points, "the day has no weekly estimate")
+        select(controller.period, 1)
+        controller.update(standings: [])
         controller.update(weekReadings: [])
-        XCTAssertTrue(controller.weekChart.isHidden, "without readings, the week by agent in tokens")
+        XCTAssertTrue(controller.metric.isHidden)
+        XCTAssertNil(controller.chart.week)
         XCTAssertTrue(controller.limitsStack.isHidden)
     }
 
-    /// Until the first read of the readings ends, the chart's place stays
-    /// empty: the agents' chart would show a moment before the week's.
-    @MainActor
-    func testTheUsageWindowShowsNoChartUntilItsReadingsAreRead() {
-        let controller = UsageWindowController()
-        defer { controller.close() }
-        controller.update(report: UsageReport(sessions: [], now: now), names: UsageNames())
-        XCTAssertTrue(controller.chart.isHidden)
-        XCTAssertFalse(controller.weekChart.isHidden)
-        XCTAssertNil(controller.weekChart.week)
-        controller.update(weekReadings: [])
-        XCTAssertFalse(controller.chart.isHidden, "no readings: the week by agent in tokens")
-        XCTAssertTrue(controller.weekChart.isHidden)
+    @MainActor private func select(_ control: NSSegmentedControl, _ index: Int) {
+        control.selectedSegment = index
+        XCTAssertTrue(control.sendAction(control.action!, to: control.target))
     }
 
-    /// The limit rows, the chart and the table follow the window's width,
+    @MainActor
+    func testReadingAndEmptyReportsAreDistinct() {
+        let controller = UsageWindowController()
+        defer { controller.close() }
+        XCTAssertTrue(controller.headline.stringValue.hasPrefix("Reading"))
+        controller.update(report: UsageReport(sessions: [], now: now), names: UsageNames())
+        XCTAssertEqual(controller.headline.stringValue, "No recorded usage")
+        XCTAssertTrue(controller.chart.isHiddenOrHasHiddenAncestor)
+    }
+
+    /// The limit rows, the chart and the breakdown follow the window’s width,
     /// and a short window scrolls rather than squeeze the text to nothing.
     @MainActor
     func testTheUsageWindowFollowsItsSizeAndScrolls() throws {
@@ -525,10 +530,88 @@ final class UsageDisplayTests: XCTestCase {
             window.layoutIfNeeded()
             XCTAssertEqual(scroll.frame.size, size, "nothing holds the window bigger")
             let width = try XCTUnwrap(scroll.documentView).frame.width - 40
-            XCTAssertEqual(controller.limitsStack.arrangedSubviews.first?.frame.width ?? 0, width, accuracy: 0.5)
-            XCTAssertEqual(controller.weekChart.frame.width, width, accuracy: 0.5)
-            XCTAssertEqual(controller.tasksTable.frame.width, width, accuracy: 0.5)
-            XCTAssertGreaterThan(controller.textView.frame.height, 60, "the agents, causes and spaces keep their lines")
+            XCTAssertEqual(controller.limitsStack.frame.width, width, accuracy: 0.5)
+            XCTAssertEqual(controller.chart.frame.width, width, accuracy: 0.5)
+            XCTAssertEqual(controller.breakdown.frame.width, width, accuracy: 0.5)
+            XCTAssertGreaterThan(controller.breakdown.frame.height, 40)
+            XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, 480)
         }
+    }
+
+    @MainActor
+    func testSwitchingPeriodReranksEachBreakdownWithoutHidingLongNamesFromVoiceOver() throws {
+        let title = String(repeating: "Enterprise migration ", count: 6)
+        let names = UsageNames(tasks: ["recent": .init(title: title), "older": .init(title: "Old task")],
+                               spaces: ["a": "Atlas", "b": "Orbit"])
+        let sessions = [
+            UsageSession(key: UsageSessionKey(.codex, "a"), attribution: UsageAttribution(spaceID: "a", taskID: "recent"),
+                         events: [event(300, input: 900)]),
+            UsageSession(key: UsageSessionKey(.claude, "b"), attribution: UsageAttribution(spaceID: "b", taskID: "older"),
+                         events: [event(90_000, input: 3_000), event(60, input: 100)])
+        ]
+        let controller = UsageWindowController()
+        defer { controller.close() }
+        controller.update(report: UsageReport(sessions: sessions, now: now), names: names)
+        controller.update(weekReadings: [])
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 560, height: 480))
+        for (index, titles) in [["Claude Code", "Codex"], ["Old task", title], ["Orbit", "Atlas"]].enumerated() {
+            select(controller.group, index)
+            select(controller.period, 1)
+            XCTAssertEqual(controller.breakdown.rows.map(\.title), titles)
+            select(controller.period, 0)
+            window.layoutIfNeeded()
+            XCTAssertEqual(controller.breakdown.rows.map(\.title), Array(titles.reversed()))
+            let top = try XCTUnwrap(controller.breakdown.arrangedSubviews.dropFirst(2).first)
+            let context = index == 1 ? " Peak context 900" : ""
+            XCTAssertEqual(top.accessibilityLabel(), "\(titles[1]), 900 weighted tokens, 90% of the total.\(context)")
+            XCTAssertEqual(top.frame.width, controller.breakdown.frame.width)
+            XCTAssertTrue(controller.chart.isHiddenOrHasHiddenAncestor)
+        }
+    }
+
+    @MainActor
+    func testUsageAccountsForUnreadAgentsAndKeepsTheOpenModelGroupThroughRefresh() throws {
+        let readout = TitleBarReadout()
+        readout.update(limits: nil, isReporting: false, now: now)
+        XCTAssertTrue(readout.standings.isEmpty)
+        XCTAssertEqual(readout.usageStandings.map(\.agent), [.claude, .codex, .agy])
+        XCTAssertTrue(readout.usageStandings[0].source.contains("isn’t reporting"))
+        let controller = UsageWindowController()
+        defer { controller.close() }
+        let window = try XCTUnwrap(controller.window)
+        window.setContentSize(NSSize(width: 560, height: 480))
+        func refresh(_ fraction: Double) {
+            readout.update(agy: AgyQuota(buckets: [
+                .init(group: "Gemini", window: "weekly", fraction: fraction, resetsAt: nil),
+                .init(group: "Other", window: "5h", fraction: 0, resetsAt: now + 3_600),
+                .init(group: "Other", window: "weekly", fraction: 0.9, resetsAt: nil)
+            ], reportedAt: now), now: now)
+            controller.update(standings: readout.usageStandings)
+            window.layoutIfNeeded()
+        }
+        refresh(0.7)
+        let group = try XCTUnwrap(controller.limitsStack.arrangedSubviews.last as? NSStackView)
+        XCTAssertEqual(group.arrangedSubviews.count, 2, "the exhausted window is always visible")
+        let toggle = try XCTUnwrap(group.subviews.compactMap { $0 as? NiruxButton }.first)
+        XCTAssertFalse(toggle.refusesFirstResponder)
+        XCTAssertTrue(toggle.accessibilityLabel()?.contains("70% left") == true)
+        XCTAssertTrue(window.makeFirstResponder(toggle))
+        let space = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        ))
+        toggle.keyDown(with: space)
+        XCTAssertEqual(group.arrangedSubviews.count, 3)
+        refresh(0.65)
+        XCTAssertIdentical(window.firstResponder, toggle)
+        XCTAssertTrue(toggle.isAccessibilityExpanded())
+        XCTAssertTrue(toggle.accessibilityLabel()?.contains("65% left") == true)
+        XCTAssertIdentical(controller.limitsStack.arrangedSubviews.last, group)
+        XCTAssertEqual(group.arrangedSubviews.count, 3)
+        XCTAssertTrue(toggle.accessibilityPerformPress())
+        XCTAssertEqual(group.arrangedSubviews.count, 2)
+        readout.update(limits: nil, enabled: false, now: now)
+        XCTAssertTrue(readout.usageStandings.isEmpty)
     }
 }
