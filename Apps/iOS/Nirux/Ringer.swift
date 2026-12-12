@@ -32,7 +32,8 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         guard let token, taken.map({ $0 != (device, token) }) ?? true else { return true }
         do {
             try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
-        } catch NiruxCloudClient.Failure.answered(409, _) {
+        } catch let refusal as NiruxCloudClient.Failure
+                    where refusal == .answered(status: 409, reason: "this server does not ring phones") || refusal.saysThePhoneIsGone {
             return true
         } catch {
             return false
