@@ -38,6 +38,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         } catch {
             return false
         }
+        guard token == self.token else { return false }
         taken = (device, token)
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         return true

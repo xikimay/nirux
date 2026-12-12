@@ -134,21 +134,21 @@ private struct TaskDestination: View {
     let id: String
     let list: TaskList
     let opening: String?
-    /// Whether the list was read again since this opened.
-    @State private var looked = false
+    /// The loads started when this asked the list again.
+    @State private var asked: Int?
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: opening)
-        } else if looked {
+        } else if let asked, list.landed > asked {
             ContentUnavailableView(
                 "No Such Task", systemImage: "questionmark.circle", description: Text(list.failure ?? "It may have been removed.")
             )
         } else {
-            // A task the list doesn't know yet, a ring's started since its last read maybe: read it once more.
+            // A task the list doesn't know yet, a ring's started since its last read maybe: read once more by a later load.
             ProgressView().task {
+                asked = list.loads
                 await list.load()
-                looked = true
             }
         }
     }

@@ -10,7 +10,10 @@ final class TaskList {
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
-    private(set) var loaded = false
+    /// The number of the last load that read the task list, or failed to:
+    /// 0 before the first.
+    private(set) var landed = 0
+    var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
     /// Waits whose answer is on its way.
@@ -25,8 +28,8 @@ final class TaskList {
     private var journals: [String: [NiruxCloud.Entry]] = [:]
     /// One key per wait: a second answer gets the first one's entry back.
     private var keys: [Asked: UUID] = [:]
-    /// The newest load: an older one ending later is dropped.
-    private var loads = 0
+    /// The loads started, the newest one's number: an older one ending later is dropped.
+    private(set) var loads = 0
 
     init(link: PhoneLink, gone: @escaping (String?) -> Void) {
         self.link = link
@@ -79,7 +82,7 @@ final class TaskList {
             let listed = try await link.call { try await $0.tasks() }
             guard !Task.isCancelled, load == loads else { return }
             tasks = listed
-            loaded = true
+            landed = load
             let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?
@@ -110,7 +113,7 @@ final class TaskList {
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             failure = reading(error)
-            loaded = true
+            landed = load
         }
     }
 
