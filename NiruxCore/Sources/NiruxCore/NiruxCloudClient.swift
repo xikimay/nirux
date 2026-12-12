@@ -7,11 +7,17 @@ public struct NiruxCloudClient: Sendable {
 
     public let server: URL
     public let token: NiruxCloud.ServiceToken
+    /// A paired phone's `DeviceToken`: Access lets the phones' service
+    /// token in, the server only with it.
+    public let bearer: String?
     private let transport: Transport
 
-    public init(server: URL, token: NiruxCloud.ServiceToken, transport: @escaping Transport = NiruxCloudClient.network) {
+    public init(
+        server: URL, token: NiruxCloud.ServiceToken, bearer: String? = nil, transport: @escaping Transport = NiruxCloudClient.network
+    ) {
         self.server = server
         self.token = token
+        self.bearer = bearer
         self.transport = transport
     }
 
@@ -125,7 +131,7 @@ public struct NiruxCloudClient: Sendable {
         return held.session
     }
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil, timeout: TimeInterval = 60
     ) async throws -> Answer {
         let url = server.appending(path: path)
@@ -138,6 +144,7 @@ public struct NiruxCloudClient: Sendable {
         }
         request.setValue(token.clientID, forHTTPHeaderField: "CF-Access-Client-Id")
         request.setValue(token.clientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
+        if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await transport(request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
@@ -267,6 +274,10 @@ extension NiruxCloud {
             case .refused:
                 return "Cloudflare Access refused the service token: it may have expired or been revoked (Zero Trust › Access › "
                     + "Service credentials), or a policy of \(name)’s Access application blocks it."
+            case .answered(403, "Cloudflare Access refused this request"):
+                return "\(name) refused this token. Once phones are set up there, it lets in only the tokens whose Client IDs "
+                    + "NIRUX_MAC_CLIENT_ID and NIRUX_PHONES_CLIENT_ID name: after making a new token, set its Client ID there too "
+                    + "(nirux-cloud’s deploy/README.md, Phones)."
             case .answered(let status, nil) where status == 404:
                 return "\(name) has no nirux-cloud API at this address (it answered 404): use the hostname your Cloudflare Tunnel "
                     + "sends to the server’s api service."

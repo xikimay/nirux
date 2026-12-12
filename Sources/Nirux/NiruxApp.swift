@@ -30,6 +30,10 @@ final class NiruxApp: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, NSMen
     var settingsCloudPane: CloudSettingsPane?
     /// Where Settings › Nirux Cloud keeps its token; tests use a service of their own.
     var cloudTokens: any CloudTokenStore = CloudTokenKeychain()
+    /// Where Settings › Nirux Cloud › Devices keeps the phones' token.
+    var phoneTokens: any CloudTokenStore = CloudTokenKeychain.phones()
+    /// How Devices reaches the server; tests answer for it.
+    var connectCloud: CloudDevicesSection.Connect = { NiruxCloudClient(server: $0, token: $1) }
     /// What the last Connect found, shown again when Settings reopens.
     var cloudCheck: CloudCheck?
     /// How Connect lists a server's tasks; tests answer for the server.

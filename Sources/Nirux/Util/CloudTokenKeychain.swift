@@ -7,9 +7,17 @@ import Security
 /// agent's environment.
 struct CloudTokenKeychain: CloudTokenStore, Sendable {
     let service: String
+    /// What Keychain Access shows the item as, before the server's name.
+    let label: String
 
-    init(service: String = CloudTokenKeychain.service()) {
+    init(service: String = CloudTokenKeychain.service(), label: String = "Nirux Cloud service token") {
         self.service = service
+        self.label = label
+    }
+
+    /// The phones' token (Settings › Nirux Cloud › Devices), apart from the Mac's.
+    static func phones() -> CloudTokenKeychain {
+        CloudTokenKeychain(service: service() + ".phones", label: "Nirux Cloud phones’ token")
     }
 
     /// The installed app's item: an app bundle on the real state. Any other
@@ -51,8 +59,8 @@ struct CloudTokenKeychain: CloudTokenStore, Sendable {
         let secret: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(token)]
         var status = SecItemUpdate(item(server) as CFDictionary, secret as CFDictionary)
         if status == errSecItemNotFound {
-            let label: [String: Any] = [kSecAttrLabel as String: "Nirux Cloud service token (\(server.host ?? server.absoluteString))"]
-            status = SecItemAdd(item(server).merging(secret) { $1 }.merging(label) { $1 } as CFDictionary, nil)
+            let named: [String: Any] = [kSecAttrLabel as String: "\(label) (\(server.host ?? server.absoluteString))"]
+            status = SecItemAdd(item(server).merging(secret) { $1 }.merging(named) { $1 } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure(status: status) }
     }

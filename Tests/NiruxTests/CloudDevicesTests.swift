@@ -1,0 +1,361 @@
+import AppKit
+import XCTest
+@testable import Nirux
+
+/// Settings › Nirux Cloud › Devices pairs a phone with the server: the
+/// phones' token apart from the Mac's, one QR code per pairing, Allow only
+/// with the code both screens show, a pairing still open cancelled when its
+/// sheet closes, Remove… only once the user says so.
+final class CloudDevicesTests: XCTestCase {
+    private let address = URL(string: "https://nirux.example.com")!
+    private let mac = NiruxCloud.ServiceToken(clientID: "mac.access", clientSecret: "m4c-s3cr3t")
+    private let phones = NiruxCloud.ServiceToken(clientID: "phones.access", clientSecret: "ph0nes-s3cr3t")
+
+    @MainActor
+    func testThePhonesTokenIsNeverTheMacsAndGetsThroughToTheServer() throws {
+        let (section, server, stores) = try devices(phonesSaved: false)
+        XCTAssertTrue(server.requests.isEmpty, "Settings builds the pane each time it opens: nothing asked before it shows")
+        section.phoneIDField.stringValue = mac.clientID
+        section.phoneSecretField.stringValue = "an0ther"
+        section.savePhonesToken()
+        XCTAssertEqual(
+            section.statusLabel.stringValue,
+            "That is this Mac’s token. Phones need a token of their own, so a QR code never carries the Mac’s."
+        )
+        XCTAssertFalse(stores.phones.hasToken(for: address))
+
+        section.phoneIDField.stringValue = phones.clientID
+        section.phoneSecretField.stringValue = phones.clientSecret
+        section.savePhonesToken()
+        waitUntil("the check, now “\(section.statusLabel.stringValue)”") {
+            section.statusLabel.stringValue == "Saved: phones get through to nirux.example.com."
+        }
+        XCTAssertEqual(try stores.phones.token(for: address), phones)
+        XCTAssertEqual(try stores.macs.token(for: address), mac)
+        XCTAssertEqual(section.phoneSecretField.stringValue, "")
+        let check = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual(check.url?.path, "/protocol")
+        XCTAssertEqual(check.value(forHTTPHeaderField: "CF-Access-Client-Id"), phones.clientID, "asked as a phone would")
+    }
+
+    @MainActor
+    func testAPhonePairsOnlyWithTheCodeBothScreensShow() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        guard case .showing(let code, _) = sheet.stage else { return XCTFail("no QR code: \(sheet.stage)") }
+        XCTAssertEqual([code.device, code.server.absoluteString], ["dev_0000000001", "https://nirux.example.com"])
+        XCTAssertEqual(code.token, phones, "the QR code carries the phones' token, never the Mac's")
+        XCTAssertEqual(NiruxCloud.PairingCode(url: code.url), code)
+        XCTAssertNotNil(sheet.qrView.image)
+        XCTAssertTrue(sheet.allowButton.isHidden)
+        section.addDevice()
+        XCTAssertEqual(server.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/devices" }.count, 1, "one pairing at a time")
+
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        XCTAssertEqual(sheet.codeLabel.stringValue, "123 456")
+        XCTAssertEqual(sheet.titleLabel.stringValue, "“Test iPhone” wants to pair")
+        XCTAssertFalse(sheet.allowButton.isHidden || sheet.denyButton.isHidden)
+        XCTAssertEqual(sheet.allowButton.keyEquivalent, "", "a stray Return never lets a phone in")
+        sheet.allow()
+        waitUntil("the pairing, now \(sheet.stage)") { sheet.stage == .paired("Test iPhone") }
+        let approval = try XCTUnwrap(server.requests.first { $0.url?.path == "/devices/dev_0000000001/approve" })
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(approval.httpBody)) as? [String: String], ["code": "123456"])
+        XCTAssertEqual(approval.value(forHTTPHeaderField: "CF-Access-Client-Id"), mac.clientID, "the Mac allows, with its own token")
+
+        sheet.close()
+        XCTAssertNil(section.sheet)
+        section.refresh()
+        waitUntil("the list") { section.paired.map(\.id) == ["dev_0000000001"] }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "a phone allowed stays")
+    }
+
+    @MainActor
+    func testAPollThatFailsKeepsThePairing() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.failingPolls = 2
+        waitUntil("two polls refused") { server.failingPolls == 0 }
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "only the user ends a pairing, or the server")
+    }
+
+    /// Past its expiry, a pairing that can't be read says why instead of a
+    /// code that no longer works; one the server no longer has has ended.
+    @MainActor
+    func testAPairingThatCantBeReadEndsWithItsExpiry() throws {
+        let (section, server, _) = try devices()
+        server.expiresAt = Date().addingTimeInterval(-1)
+        let sheet = try openSheet(section)
+        server.failingPolls = 1_000
+        waitUntil("the failure, now \(sheet.stage)") { if case .failed = sheet.stage { true } else { false } }
+        XCTAssertEqual(sheet.titleLabel.stringValue, "Pairing failed")
+        sheet.close()
+
+        server.failingPolls = 0
+        server.expiresAt = Date().addingTimeInterval(120)
+        let forgotten = try openSheet(section)
+        server.forgets = true
+        waitUntil("the end, now \(forgotten.stage)") { forgotten.stage == .ended }
+        forgotten.close()
+    }
+
+    /// Allow whose answer is lost, and the read after it: the sheet doesn't
+    /// say it failed, it follows the pairing until the server answers.
+    @MainActor
+    func testAnAllowWhoseAnswerIsLostFollowsTheServer() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        server.losesAllowsAnswer = true
+        sheet.allow()
+        waitUntil("the pairing, now \(sheet.stage)") { sheet.stage == .paired("Test iPhone") }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
+    }
+
+    @MainActor
+    func testAllowRacingTheClaimsExpiryEndsThePairing() throws {
+        let (section, server, _) = try devices()
+        let sheet = try openSheet(section)
+        server.device = .claimed
+        waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
+        server.claimExpiresFirst = true
+        sheet.allow()
+        waitUntil("the end, now \(sheet.stage)") { sheet.stage == .ended }
+        XCTAssertEqual(sheet.titleLabel.stringValue, "The pairing ended")
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
+    }
+
+    @MainActor
+    func testDenyEndsTheClaimAndClosingCancelsAPairingStillOpen() throws {
+        let (section, server, _) = try devices()
+        let denied = try openSheet(section)
+        server.device = .claimed
+        waitUntil("the claim, now \(denied.stage)") { if case .claimed = denied.stage { true } else { false } }
+        denied.deny()
+        waitUntil("the denial, now \(denied.stage)") { denied.stage == .denied }
+        XCTAssertTrue(server.requests.contains { $0.url?.path == "/devices/dev_0000000001/deny" })
+        denied.close()
+
+        server.device = .offered
+        let open = try openSheet(section)
+        open.close()
+        waitUntil("the cancel") { server.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/devices/dev_0000000001" } }
+        XCTAssertEqual(server.requests.filter { $0.httpMethod == "DELETE" }.count, 1, "the denied pairing was over already")
+    }
+
+    @MainActor
+    func testRemoveEndsAPhonesAccessOnceTheUserSaysSo() throws {
+        let (section, server, _) = try devices()
+        server.device = .approved
+        section.refresh()
+        waitUntil("the list") { section.paired.count == 1 }
+        XCTAssertEqual(section.list.arrangedSubviews.count, 1)
+        var answers = [false, true]
+        section.confirmRemove = { _, answer in answer(answers.removeFirst()) }
+        let phone = try XCTUnwrap(section.paired.first)
+        section.remove(phone)
+        section.refresh()
+        waitUntil("the second list") { server.requests.filter { $0.url?.path == "/devices" }.count == 2 }
+        XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" }, "not without the user's word")
+
+        section.remove(phone)
+        waitUntil("the list, now “\(section.statusLabel.stringValue)”") {
+            section.paired.isEmpty && section.statusLabel.stringValue == "No phone paired yet."
+        }
+        XCTAssertTrue(server.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/devices/dev_0000000001" })
+        XCTAssertTrue(section.list.arrangedSubviews.isEmpty)
+    }
+
+    @MainActor
+    func testAServerWithoutPhonesSaysHowToSetThemUp() throws {
+        let (section, server, _) = try devices()
+        server.spoken = #"{"version":5,"phones":false}"#
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = section.list
+        defer { window.contentView = nil }
+        waitUntil("the answer, now “\(section.statusLabel.stringValue)”") {
+            section.statusLabel.stringValue
+                == "nirux.example.com offers no pairing yet: set up phones on the server as nirux-cloud’s deploy/README.md says (Phones)."
+        }
+        XCTAssertFalse(server.requests.contains { $0.url?.path == "/devices" }, "an older server has no such route")
+    }
+
+    /// A server from before phones (protocol 4 has steps, not pairing): Devices
+    /// and Add a Device… say to update it, and ask it nothing it lacks.
+    @MainActor
+    func testAnOlderServerAsksForAnUpdate() throws {
+        let (section, server, _) = try devices()
+        server.spoken = #"{"version":4}"#
+        let update = "nirux.example.com runs a nirux-cloud from before phones: update nirux-cloud on the server, then pair."
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = section.list
+        defer { window.contentView = nil }
+        waitUntil("the answer, now “\(section.statusLabel.stringValue)”") { section.statusLabel.stringValue == update }
+
+        var shown: DevicePairingSheet?
+        section.present = { shown = $0; return true }
+        section.addDevice()
+        let sheet = try XCTUnwrap(shown)
+        waitUntil("the sheet's answer, now \(sheet.stage)") { if case .failed(update) = sheet.stage { true } else { false } }
+        XCTAssertFalse(server.requests.contains { $0.url?.path.hasPrefix("/devices") == true })
+        sheet.close()
+    }
+
+    // MARK: - Helpers
+
+    /// The section on its own, the Mac connected, the phones' token saved
+    /// unless not `phonesSaved`; `PairingServer` answers.
+    @MainActor
+    private func devices(phonesSaved: Bool = true) throws -> (CloudDevicesSection, PairingServer, (macs: MemoryTokens, phones: MemoryTokens)) {
+        let stores = (macs: MemoryTokens(), phones: MemoryTokens())
+        try stores.macs.save(mac, for: address)
+        if phonesSaved { try stores.phones.save(phones, for: address) }
+        let server = PairingServer()
+        let section = CloudDevicesSection(phones: stores.phones, macs: stores.macs, readServer: { [address] in address }) {
+            NiruxCloudClient(server: $0, token: $1, transport: server.answer)
+        }
+        _ = section.views
+        return (section, server, stores)
+    }
+
+    /// Add a Device…, with the sheet kept off screen, once it shows the QR code.
+    @MainActor
+    private func openSheet(_ section: CloudDevicesSection) throws -> DevicePairingSheet {
+        var shown: DevicePairingSheet?
+        section.present = { shown = $0; return true }
+        section.addDevice()
+        let sheet = try XCTUnwrap(shown)
+        XCTAssertTrue(section.sheet === sheet)
+        waitUntil("the QR code, now \(sheet.stage)") { if case .showing = sheet.stage { true } else { false } }
+        return sheet
+    }
+
+    private final class MemoryTokens: CloudTokenStore {
+        private var kept: [URL: NiruxCloud.ServiceToken] = [:]
+
+        func hasToken(for server: URL) -> Bool { kept[server] != nil }
+        func token(for server: URL) throws -> NiruxCloud.ServiceToken? { kept[server] }
+        func save(_ token: NiruxCloud.ServiceToken, for server: URL) throws { kept[server] = token }
+        func delete(for server: URL) throws { kept[server] = nil }
+    }
+
+    /// nirux-cloud's pairing routes, for one pairing in the state a test sets.
+    private final class PairingServer: @unchecked Sendable {
+        enum Stage: String { case offered, claimed, approved, denied, expired, revoked }
+
+        private let lock = NSLock()
+        private var kept: [URLRequest] = []
+        private var stage = Stage.offered
+        private var spokenProtocol = #"{"version":5,"phones":true}"#
+        private var refusedPolls = 0
+        private var expiresFirst = false
+        private var expiry = Date().addingTimeInterval(120)
+        private var forgotten = false
+        private var losesAnswer = false
+        /// The code the request being answered carries.
+        private var approvalCode: String?
+
+        var requests: [URLRequest] { lock.withLock { kept } }
+        var device: Stage {
+            get { lock.withLock { stage } }
+            set { lock.withLock { stage = newValue } }
+        }
+        /// What GET /protocol answers.
+        var spoken: String {
+            get { lock.withLock { spokenProtocol } }
+            set { lock.withLock { spokenProtocol = newValue } }
+        }
+        /// The next polls the server answers 503.
+        var failingPolls: Int {
+            get { lock.withLock { refusedPolls } }
+            set { lock.withLock { refusedPolls = newValue } }
+        }
+        var expiresAt: Date {
+            get { lock.withLock { expiry } }
+            set { lock.withLock { expiry = newValue } }
+        }
+        /// GET of the pairing answers 404, as for a pairing removed.
+        var forgets: Bool {
+            get { lock.withLock { forgotten } }
+            set { lock.withLock { forgotten = newValue } }
+        }
+        /// Allow lands, but its answer and the read after it are lost.
+        var losesAllowsAnswer: Bool {
+            get { lock.withLock { losesAnswer } }
+            set { lock.withLock { losesAnswer = newValue } }
+        }
+        /// The claim expires just before Allow reaches the server.
+        var claimExpiresFirst: Bool {
+            get { lock.withLock { expiresFirst } }
+            set { lock.withLock { expiresFirst = newValue } }
+        }
+
+        func answer(_ request: URLRequest) -> (Data, URLResponse) {
+            lock.withLock {
+                kept.append(request)
+                approvalCode = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }?["code"]
+                let (status, body) = route(request.httpMethod ?? "GET", request.url?.path ?? "")
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (Data(body.utf8), response)
+            }
+        }
+
+        private func route(_ method: String, _ path: String) -> (Int, String) {
+            let pairing = "/devices/dev_0000000001"
+            switch (method, path) {
+            case ("GET", "/protocol"):
+                return (200, spokenProtocol)
+            case ("POST", "/devices"):
+                stage = .offered
+                let secret = Data(repeating: 7, count: 32).base64EncodedString()
+                    .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+                return (201, #"{"id":"dev_0000000001","secret":"\#(secret)","expiresAt":"\#(iso(expiry))"}"#)
+            case ("GET", "/devices"):
+                return (200, stage == .approved ? "[\(shown)]" : "[]")
+            case ("GET", pairing):
+                if forgotten { return (404, #"{"error":"device not found"}"#) }
+                guard refusedPolls == 0 else {
+                    refusedPolls -= 1
+                    return (503, "")
+                }
+                return (200, shown)
+            case ("POST", pairing + "/approve"):
+                if expiresFirst { stage = .expired }
+                guard stage == .claimed, approvalCode == "123456" else {
+                    return (409, #"{"error":"this request is no longer waiting, or shows another code"}"#)
+                }
+                stage = .approved
+                if losesAnswer {
+                    refusedPolls = 1
+                    return (503, "")
+                }
+                return (200, shown)
+            case ("POST", pairing + "/deny"):
+                guard stage == .claimed else { return (409, #"{"error":"this request is no longer waiting"}"#) }
+                stage = .denied
+                return (200, shown)
+            case ("DELETE", pairing):
+                guard [.offered, .claimed, .approved].contains(stage) else {
+                    return (409, #"{"error":"this device is already removed, denied or expired"}"#)
+                }
+                stage = stage == .approved ? .revoked : .expired
+                return (200, shown)
+            default:
+                return (404, #"{"error":"not found"}"#)
+            }
+        }
+
+        private var shown: String {
+            let claimed = stage == .offered ? "" : #","name":"Test iPhone","code":"123456""#
+            return #"{"id":"dev_0000000001","state":"\#(stage.rawValue)"\#(claimed),"#
+                + #""createdAt":"2026-12-10T10:00:00.000Z","expiresAt":"\#(iso(expiry))"}"#
+        }
+
+        private func iso(_ date: Date) -> String {
+            date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+    }
+}
