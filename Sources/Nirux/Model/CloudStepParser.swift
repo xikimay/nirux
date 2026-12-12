@@ -1,27 +1,39 @@
 import Foundation
 import NiruxCore
 
-/// The steps a Claude transcript records as it grows (`TranscriptLineReader`),
+/// The steps an agent's transcript records as it grows (`TranscriptLineReader`),
 /// for Nirux Cloud: each tool the main thread calls, on its short target
-/// (`target`), and what Claude wrote before it. What Claude writes after
+/// (`target`), and what the agent wrote before it. What it writes after
 /// its last call is its final message, which the journal takes at the
 /// turn's end: it never becomes a step. Tool output isn't parsed; a line
-/// that looks like a secret is withheld.
+/// that looks like a secret is withheld. Claude's transcript, or the
+/// rollout of a Codex thread, whose completed items take the names of
+/// Claude's tools.
 struct CloudStepParser: TranscriptLineParser {
     private(set) var steps: [NiruxCloud.Step] = []
-    /// What Claude wrote since its last call: steps once it calls a tool.
+    /// What the agent wrote since its last call: steps once it calls a tool.
     private var unsent: [String] = []
+    private var agent = CodingAgent.claude
+    /// Codex: until a read reaches the rollout's end, each user message drops
+    /// the steps before it, so one read from its start keeps its latest turn's.
+    private var catchesUp = false
     private var cwd: String?
     private var home: String?
 
     init() {}
 
-    init(cwd: String?, home: String?) {
+    init(agent: CodingAgent = .claude, cwd: String?, home: String?) {
+        self.agent = agent
+        catchesUp = agent == .codex
         self.cwd = cwd
         self.home = home
     }
 
     mutating func consume(line: Data) {
+        if agent == .codex { consumeCodex(line) } else { consumeClaude(line) }
+    }
+
+    private mutating func consumeClaude(_ line: Data) {
         guard let object = line.withUnsafeBytes({ bytes in
             bytes.isEmpty || TranscriptSearch.isSkippablePrefix(bytes) || TranscriptSearch.isToolResult(bytes) ? nil : TranscriptSearch.object(bytes)
         }), object["isSidechain"] as? Bool != true else { return }
@@ -39,10 +51,7 @@ struct CloudStepParser: TranscriptLineParser {
                     if let text = part["text"] as? String { unsent.append(text) }
                 case "tool_use":
                     guard let name = part["name"] as? String else { continue }
-                    steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets($0).text) }
-                    unsent = []
-                    let target = Self.target(of: name, input: part["input"] as? [String: Any] ?? [:], cwd: cwd, home: home)
-                    steps += [NiruxCloud.Step(tool: name, target: target)].compactMap { $0 }
+                    called(name, input: part["input"] as? [String: Any] ?? [:])
                 default:
                     continue
                 }
@@ -50,6 +59,57 @@ struct CloudStepParser: TranscriptLineParser {
         default:
             return
         }
+    }
+
+    /// What Codex's turns completed (`item_completed`): a command, a file
+    /// changed, a web search or page, an MCP tool, an image viewed. Its
+    /// final answer, its reasoning and the calls behind each item aren't.
+    private mutating func consumeCodex(_ line: Data) {
+        guard line.range(of: Self.itemCompleted) != nil,
+              let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let payload = object["payload"] as? [String: Any], payload["type"] as? String == "item_completed",
+              let item = payload["item"] as? [String: Any] else { return }
+        let texts = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+        switch item["type"] as? String {
+        case "UserMessage":
+            if catchesUp { steps = [] }
+            unsent = []
+        case "AgentMessage" where item["phase"] as? String != "final_answer":
+            unsent += texts
+        case "CommandExecution":
+            called("Bash", input: ["command": Self.script(of: item["command"] as? [String] ?? [])])
+        case "FileChange":
+            for path in (item["changes"] as? [String: Any] ?? [:]).keys.sorted() { called("Edit", input: ["file_path": path]) }
+        case "McpToolCall":
+            guard let server = item["server"] as? String, let tool = item["tool"] as? String else { return }
+            called("mcp__\(server)__\(tool)", input: item["arguments"] as? [String: Any] ?? [:])
+        case "ImageView":
+            called("Read", input: ["file_path": item["path"] as? String ?? ""])
+        case "Extension" where item["kind"] as? String == "web.search":
+            let action = item["action"] as? [String: Any]
+            switch action?["type"] as? String {
+            case "search": called("WebSearch", input: ["query": item["query"] as? String ?? ""])
+            case "openPage", "findInPage": called("WebFetch", input: ["url": action?["url"] as? String ?? ""])
+            default: return
+            }
+        default:
+            return
+        }
+    }
+
+    private static let itemCompleted = Data(#""item_completed""#.utf8)
+
+    /// The script a Codex command runs: its shell's `-lc` one, or the
+    /// command as it reads.
+    private static func script(of command: [String]) -> String {
+        command.count == 3 && ["-c", "-lc"].contains(command[1]) ? command[2] : command.joined(separator: " ")
+    }
+
+    /// A tool called: what the agent wrote before it, then the call.
+    private mutating func called(_ tool: String, input: [String: Any]) {
+        defer { unsent = [] }
+        steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets($0).text) }
+        steps += [NiruxCloud.Step(tool: tool, target: Self.target(of: tool, input: input, cwd: cwd, home: home))].compactMap { $0 }
     }
 
     /// What a step says a call works on: a shell command's program alone,
@@ -71,8 +131,11 @@ struct CloudStepParser: TranscriptLineParser {
         return raw.map { TranscriptLastMessage.withholdingSecrets($0).text } ?? ""
     }
 
-    /// The steps read since the last call.
-    mutating func takeSteps() -> [NiruxCloud.Step] {
+    /// The steps read since the last call; none while a catch-up hasn't
+    /// read through (`readThrough`: the read reached the file's end).
+    mutating func takeSteps(readThrough: Bool) -> [NiruxCloud.Step] {
+        guard readThrough || !catchesUp else { return [] }
+        catchesUp = false
         defer { steps = [] }
         return steps
     }

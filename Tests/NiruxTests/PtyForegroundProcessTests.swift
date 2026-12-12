@@ -29,6 +29,37 @@ final class PtyForegroundProcessTests: XCTestCase {
         XCTAssertNil(NiruxShellView.filesHeld(byProcessesNamed: { $0 == "launchd" }))
     }
 
+    /// The rollouts Nirux Cloud may read a Codex's steps from: its own, or
+    /// under an npm install its native `codex`'s, never one a command of
+    /// it opened (`sleep`s holding them stand in, named by the snapshot).
+    func testRolloutsHeldByACodexAreItsOwnAndItsNativeCodexsOnly() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-rollouts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let names = ["node", "codex", "zsh"]
+        let rollouts = names.map { folder.appendingPathComponent("rollout-2026-12-11T09-30-00-\($0).jsonl") }
+        let holders = try rollouts.map { rollout in
+            try Data("{}\n".utf8).write(to: rollout)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["30"]
+            process.standardInput = try FileHandle(forReadingFrom: rollout)
+            try process.run()
+            return process
+        }
+        defer { holders.forEach { $0.terminate() } }
+        let pids = holders.map(\.processIdentifier)
+        let snapshot = ProcessSnapshot(entries: names.indices.map { index in
+            .init(
+                pid: pids[index], parentPID: index == 0 ? 1 : pids[index - 1], processGroupID: pids[0],
+                terminalForegroundProcessGroupID: pids[0], name: names[index], startedAt: TimeInterval(index), arguments: [names[index]]
+            )
+        })
+
+        let held = NiruxShellView.rollouts(heldBy: ProcessInstance(pid: pids[0], startedAt: 0), in: snapshot)
+        XCTAssertEqual(Set(held), Set(try rollouts.prefix(2).map { try XCTUnwrap($0.path.realPath) }))
+    }
+
     func testForegroundGroupSelectsCodexAfterBackgroundSibling() {
         let snapshot = ProcessSnapshot(entries: [
             .init(
