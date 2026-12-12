@@ -86,7 +86,9 @@ struct TasksTab: View {
             .refreshable { await list.load() }
             .onChange(of: opened, initial: true) {
                 guard let task = opened else { return }
-                // Why: pushed, not replaced: a task open underneath keeps its draft and sheet, one Back away.
+                // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
+                // underneath keeps its draft, one Back away.
+                (replying, reviewing, confirmingUnpair) = (nil, nil, false)
                 if path.last != task { path.append(task) }
                 opened = nil
             }

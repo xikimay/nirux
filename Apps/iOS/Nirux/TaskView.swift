@@ -65,6 +65,8 @@ struct TaskView: View {
                 refusal = nil
             }
         }
+        // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
+        .onDisappear { (reviewing, confirmingStop) = (nil, false) }
         .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
         } message: {
