@@ -7,6 +7,8 @@ import UIKit
 final class Phone {
     enum Stage {
         case unpaired(note: String?)
+        /// The Keychain couldn't give the pairing, locked maybe: read again on coming back.
+        case unread(note: String)
         case scanning
         case claiming
         /// Claimed: the Mac shows this code beside Allow.
@@ -14,9 +16,6 @@ final class Phone {
         case paired(PhoneLink)
         /// Telling the server, before forgetting the pairing here.
         case unpairing
-
-        /// Unpaired, with nothing to say.
-        var isBare: Bool { if case .unpaired(note: .none) = self { true } else { false } }
     }
 
     private(set) var stage: Stage
@@ -28,19 +27,16 @@ final class Phone {
         stage = Self.read(store)
     }
 
-    /// Reads the pairing again on coming back, once one couldn't be read:
-    /// the Keychain may have been locked when Nirux started.
     func reread() {
-        guard case .unpaired = stage else { return }
-        let read = Self.read(store)
-        if !read.isBare { stage = read }
+        guard case .unread = stage else { return }
+        stage = Self.read(store)
     }
 
     private static func read(_ store: PhoneStore) -> Stage {
         do {
             return try store.load().map { .paired(PhoneLink($0.phone, key: $0.key)) } ?? .unpaired(note: nil)
         } catch {
-            return .unpaired(
+            return .unread(
                 note: "Nirux couldn’t read this iPhone’s pairing: \(error.localizedDescription) Reopen Nirux; "
                     + "before pairing again, remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
             )
@@ -48,8 +44,10 @@ final class Phone {
     }
 
     func scan() {
-        guard case .unpaired = stage else { return }
-        stage = .scanning
+        switch stage {
+        case .unpaired, .unread: stage = .scanning
+        case .scanning, .claiming, .waiting, .paired, .unpairing: return
+        }
     }
 
     /// What the scanner read; only a Nirux pairing code is taken.
@@ -67,7 +65,7 @@ final class Phone {
         switch stage {
         case .scanning: claimed = false
         case .claiming, .waiting: claimed = true
-        case .unpaired, .paired, .unpairing: return
+        case .unpaired, .unread, .paired, .unpairing: return
         }
         pairing?.cancel()
         stage = .unpaired(note: claimed ? "Stopped here. \(Self.deny)" : nil)

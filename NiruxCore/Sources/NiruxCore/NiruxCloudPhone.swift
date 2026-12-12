@@ -70,25 +70,26 @@ extension NiruxCloudClient {
     /// Claims the pairing and hands `claimed` the code the Mac shows beside
     /// Allow, worked out here from the phone's own key, then asks again every
     /// `interval` until the Mac answers. A failure that may pass is asked
-    /// again for up to `patience` after the last answer: asked again with the
-    /// same key, a claim is the same.
+    /// again, up to `tries` failures in a row: asked again with the same key,
+    /// a claim is the same. Counted in tries, not time, so a phone locked for
+    /// a while still asks again on coming back.
     public func pair(
         _ pairing: NiruxCloud.PairingCode, key: any DeviceKey, name: String, every interval: Duration = .seconds(1),
-        patience: Duration = .seconds(150), claimed: @Sendable (_ code: String) async -> Void
+        tries: Int = 150, claimed: @Sendable (_ code: String) async -> Void
     ) async throws -> NiruxCloud.PhonePairing {
         let code = NiruxCloud.Pairing.code(publicKey: key.point)
-        let clock = ContinuousClock()
-        var answered = clock.now
+        var failed = 0
         var shown = false
         while true {
             let answer: NiruxCloud.DeviceClaimed
             do {
                 answer = try await claim(pairing, key: key, name: name)
-                answered = clock.now
+                failed = 0
             } catch let failure as Failure where failure.saysTheCodeRanOut {
                 return .expired
             } catch {
-                guard Self.mayPass(error, once: shown), clock.now - answered < patience else { throw error }
+                failed += 1
+                guard Self.mayPass(error, once: shown), failed < tries else { throw error }
                 try await Task.sleep(for: interval)
                 continue
             }

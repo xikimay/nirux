@@ -10,6 +10,7 @@ struct RootView: View {
         Group {
             switch phone.stage {
             case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
+            case .unread(let note): UnpairedView(note: note, scan: phone.scan)
             case .scanning: ScanView(phone: phone)
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
             case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)

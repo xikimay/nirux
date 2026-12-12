@@ -38,9 +38,10 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 403, reason: "no")) { try await Self.pair(server) }
     }
 
-    @Test func passingFailuresStopAtThePatience() async throws {
-        let server = Script(["claim": [Self.claim(), .status(502), .status(502)]])
-        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: .zero) }
+    @Test func passingFailuresStopAfterTheirTries() async throws {
+        let server = Script(["claim": [Self.claim(), .status(502), .status(502), Self.claim("approved")]])
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, tries: 2) }
+        #expect(server.asked.count == 3)
     }
 
     /// A code scanned after it ran out, or a pairing the server no longer
@@ -126,10 +127,10 @@ struct NiruxCloudPhoneTests {
         #expect(server.bearers == ["t1", "t1", nil, nil, "t2", nil, nil, "t3"])
     }
 
-    static func pair(_ server: Script, patience: Duration = .seconds(150)) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
+    static func pair(_ server: Script, tries: Int = 150) async throws -> (codes: [String], end: NiruxCloud.PhonePairing) {
         let client = NiruxCloudClient(server: pairing.server, token: pairing.token, transport: server.answer)
         let shown = Shown()
-        let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, patience: patience) {
+        let end = try await client.pair(pairing, key: key, name: "iPhone", every: .zero, tries: tries) {
             await shown.add($0)
         }
         return (await shown.codes, end)
