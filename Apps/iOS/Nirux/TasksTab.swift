@@ -86,7 +86,8 @@ struct TasksTab: View {
             .refreshable { await list.load() }
             .onChange(of: opened, initial: true) {
                 guard let task = opened else { return }
-                path = [task]
+                // Why: pushed, not replaced: a task open underneath keeps its draft and sheet, one Back away.
+                if path.last != task { path.append(task) }
                 opened = nil
             }
             .sheet(item: $replying) { replying in
