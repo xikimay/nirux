@@ -107,22 +107,30 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     private func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async {
         let awake = Awake { Self.note("Nirux may not have answered: iOS stopped it first. Open the task to see.", for: command, task: task, wait: wait) }
         defer { awake.end() }
-        let said: String? = switch Result(catching: { try PhoneStore().load() }) {
-        case .success(let saved?):
-            switch await Result(catching: {
-                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, openedAt: opened, of: task)
-            }) {
-            case .success(.sent): nil
-            case .success(.answeredBefore(let earlier)): "This wait already had your answer: \(earlier)."
-            case .success(.closed): "That wait already had an answer, or has closed."
-            case .success(.needsOwner): "Allowing a push or a merge takes Face ID: open the task to allow it."
-            case .failure(let error): "Nirux couldn’t answer: \(NiruxCloud.phoneDiagnosis(of: error, server: saved.phone.server))"
-            }
-        case .success(nil): "Nirux couldn’t answer: this iPhone is no longer paired. Open Nirux to pair it again."
-        case .failure(let error): "Nirux couldn’t answer: \(error.localizedDescription)"
+        let said: String?
+        switch Result(catching: { try PhoneStore().load() }) {
+        case .success(let saved?): said = await Self.said(answering: command, toRing: wait, openedAt: opened, of: task, through: PhoneLink(saved.phone, key: saved.key))
+        case .success(nil): said = "Nirux couldn’t answer: this iPhone is no longer paired. Open Nirux to pair it again."
+        case .failure(let error): said = "Nirux couldn’t answer: \(error.localizedDescription)"
         }
         guard let said else { return }
         try? await UNUserNotificationCenter.current().add(Self.note(said, for: command, task: task, wait: wait))
+    }
+
+    /// Why `command`, answering `task`'s `wait` through `link`, didn't go, if it didn't.
+    private static func said(
+        answering command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String, through link: PhoneLink
+    ) async -> String? {
+        do {
+            return switch try await link.answer(command, toRing: wait, openedAt: opened, of: task) {
+            case .sent: nil
+            case .answeredBefore(let earlier): "This wait already had your answer: \(earlier)."
+            case .closed: "That wait already had an answer, or has closed."
+            case .needsOwner: "Allowing a push or a merge takes Face ID: open the task to allow it."
+            }
+        } catch {
+            return "Nirux couldn’t answer: \(NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server))"
+        }
     }
 
     /// A notification that says how `command`, an answer to `task`'s `wait`, went, and opens the task.
