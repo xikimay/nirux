@@ -39,7 +39,7 @@ struct PermissionSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let refusal = refusal ?? list.refusals[wait.id] {
+            if let refusal = refusal ?? list.refusal(wait, in: task) {
                 Text(refusal).font(.footnote).foregroundStyle(.orange)
             }
             HStack(spacing: 12) {
@@ -51,7 +51,7 @@ struct PermissionSheet: View {
                 .buttonStyle(.glassProminent)
             }
             .controlSize(.large)
-            .disabled(list.answering.contains(wait.id) || !asks)
+            .disabled(list.isAnswering(wait, in: task) || !asks)
         }
         .padding(24)
         .padding(.top, 8)
@@ -59,13 +59,13 @@ struct PermissionSheet: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
-        .onChange(of: asks) { if !asks, !list.answering.contains(wait.id), refusal == nil { dismiss() } }
+        .onChange(of: asks) { if !asks, !list.isAnswering(wait, in: task), refusal == nil { dismiss() } }
     }
 
     private func decide(_ allow: Bool) {
         Task {
             let held = await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait)
-            refusal = held ? nil : list.refusals[wait.id]
+            refusal = held ? nil : list.refusal(wait, in: task)
             if held { dismiss() }
         }
     }

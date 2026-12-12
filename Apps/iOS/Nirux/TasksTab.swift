@@ -76,14 +76,14 @@ struct TasksTab: View {
             }
             .refreshable { await list.load() }
             .sheet(item: $replying) { replying in
-                ReplySheet(replying: replying, refusal: list.refusals[replying.wait.id]) { text in
+                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
                     await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait)
-                        ? nil : list.refusals[replying.wait.id]
+                        ? nil : list.refusal(replying.wait, in: replying.task)
                 }
             }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(
-                    task: reviewing.task, wait: reviewing.wait, list: list, asks: list.asks(reviewing.wait, among: list.waits(reviewing.task))
+                    task: reviewing.task, wait: reviewing.wait, list: list, asks: list.asks(reviewing.wait, in: reviewing.task, among: list.waits(reviewing.task))
                 )
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
@@ -179,7 +179,7 @@ private struct NeedsYouRow: View {
             TaskTitle(task: task)
             ForEach(list.waits(task), id: \.id) { wait in
                 ask(wait)
-                if let refusal = list.refusals[wait.id] {
+                if let refusal = list.refusal(wait, in: task) {
                     Text(refusal).font(.footnote).foregroundStyle(.orange)
                 }
             }
@@ -190,7 +190,7 @@ private struct NeedsYouRow: View {
     @ViewBuilder
     private func ask(_ wait: NiruxCloud.Wait) -> some View {
         switch wait.ask {
-        case _ where list.isAnswered(wait):
+        case _ where list.isAnswered(wait, in: task):
             Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -202,14 +202,14 @@ private struct NeedsYouRow: View {
                     Button("Deny", role: .destructive) { answer(wait, false) }.buttonStyle(.glass)
                     Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, true) }.buttonStyle(.glassProminent)
                 }
-                .disabled(list.answering.contains(wait.id))
+                .disabled(list.isAnswering(wait, in: task))
             }
         case .reply(let said):
             VStack(alignment: .leading, spacing: 6) {
                 Text(said ?? "The agent waits for your reply.").font(.subheadline).lineLimit(4)
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(wait) }
                     .buttonStyle(.glass)
-                    .disabled(list.answering.contains(wait.id))
+                    .disabled(list.isAnswering(wait, in: task))
             }
         }
     }
