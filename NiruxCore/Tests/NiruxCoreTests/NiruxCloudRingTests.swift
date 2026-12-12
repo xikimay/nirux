@@ -42,13 +42,36 @@ struct NiruxCloudRingTests {
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
-        #expect(try await link.answer(command, toRing: wait, of: "task_1", key: UUID()) == outcome)
+        #expect(try await link.answer(command, toRing: wait, openedAt: nil, of: "task_1", key: UUID()) == outcome)
         #expect(server.asked.contains("commands") == !kept.isEmpty)
+    }
+
+    /// A ring reads its task from just before its wait opened: one page, not the whole journal.
+    @Test func aRingReadsFromWhereItsWaitOpened() async throws {
+        let read = Read()
+        let client = NiruxCloudClient(server: NiruxCloudDevicesTests.server, token: NiruxCloudDevicesTests.phones, bearer: "t0ken") { request in
+            read.keep(request.url!)
+            return (Data("[]".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        _ = try await client.journal(of: "task_1", ringOpenedAt: 1234)
+        _ = try await client.journal(of: "task_1", ringOpenedAt: 40)
+        _ = try await client.journal(of: "task_1", ringOpenedAt: nil)
+        #expect(read.afters == ["1134", "0", "0"])
     }
 
     /// The task a ring opens reads back from the payload the phone writes for it.
     @Test func aPayloadThePhoneWritesReadsAsARing() {
         #expect(NiruxCloud.ringingTask(NiruxCloud.ringingPayload(task: "task_1")) == "task_1")
         #expect(NiruxCloud.ringingWait(["taskId": "task_1", "wait": "w1"]) == "w1")
+    }
+}
+
+/// The `after` each journal request asked for.
+private final class Read: @unchecked Sendable {
+    private let lock = NSLock()
+    private var urls: [URL] = []
+    func keep(_ url: URL) { lock.withLock { urls.append(url) } }
+    var afters: [String?] {
+        lock.withLock { urls.map { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value } }
     }
 }

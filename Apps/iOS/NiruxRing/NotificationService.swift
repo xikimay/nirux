@@ -13,13 +13,14 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         lock.withLock { held = (contentHandler, request.content) }
         let payload = request.content.userInfo
+        let opened = NiruxCloud.ringingOpened(payload)
         guard let task = NiruxCloud.ringingTask(payload), let wait = NiruxCloud.ringingWait(payload),
               let saved = try? PhoneStore().load()
         else { return hand(nil) }
         let link = PhoneLink(saved.phone, key: saved.key)
         Task {
             async let summary = try? link.call { try await $0.tasks() }.first { $0.id == task }
-            async let journal = try? link.call { try await $0.wholeJournal(task) }
+            async let journal = try? link.call { try await $0.journal(of: task, ringOpenedAt: opened) }
             hand(await NiruxCloud.ringing(of: wait, in: summary, journal: journal ?? []))
         }
     }

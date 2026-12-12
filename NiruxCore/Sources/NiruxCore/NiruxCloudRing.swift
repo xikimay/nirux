@@ -12,6 +12,11 @@ extension NiruxCloud {
         payload["wait"] as? String
     }
 
+    /// The journal's number where a ring's wait opened, carried as `opened`.
+    public static func ringingOpened(_ payload: [AnyHashable: Any]) -> Int? {
+        payload["opened"] as? Int
+    }
+
     /// A payload that reads as a ring of `task`, for a notification the phone writes itself.
     public static func ringingPayload(task: String) -> [String: String] {
         ["taskId": task]
@@ -49,6 +54,15 @@ extension NiruxCloud {
     }
 }
 
+extension NiruxCloudClient {
+    /// The journal a ring reads: from a little before its wait opened at
+    /// `opened`, or the whole of it when the ring doesn't say.
+    public func journal(of task: String, ringOpenedAt opened: Int?) async throws -> [NiruxCloud.Entry] {
+        // Why: the agent's question a reply waits for comes just before its wait; 100 entries hold it, in one request.
+        try await wholeJournal(task, after: max(0, (opened ?? 0) - 100))
+    }
+}
+
 extension PhoneLink {
     /// What became of an answer given from a ring's notification.
     public enum RingAnswer: Equatable, Sendable {
@@ -61,9 +75,11 @@ extension PhoneLink {
         case needsOwner
     }
 
-    /// Gives `command` to `task` while `wait` waits for it, once per `key`.
-    public func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String, key: UUID) async throws -> RingAnswer {
-        let journal = try await call { try await $0.wholeJournal(task) }
+    /// Gives `command` to `task` while `wait`, opened at `opened`, waits for it, once per `key`.
+    public func answer(
+        _ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String, key: UUID
+    ) async throws -> RingAnswer {
+        let journal = try await call { try await $0.journal(of: task, ringOpenedAt: opened) }
         guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
         guard !command.needsOwner(of: open) else { return .needsOwner }
         let written = try await call { try await $0.send(command, to: task, key: key) }

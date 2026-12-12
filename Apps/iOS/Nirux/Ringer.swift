@@ -90,13 +90,13 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         guard let task = NiruxCloud.ringingTask(payload) else { return }
         let wait = NiruxCloud.ringingWait(payload)
         switch (response.actionIdentifier, wait) {
-        case (Action.allow, let wait?): await answer(.permission(wait: wait, allow: true), toRing: wait, of: task)
-        case (Action.deny, let wait?): await answer(.permission(wait: wait, allow: false), toRing: wait, of: task)
+        case (Action.allow, let wait?): await answer(.permission(wait: wait, allow: true), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
+        case (Action.deny, let wait?): await answer(.permission(wait: wait, allow: false), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
         case (Action.reply, let wait?):
             guard let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty
             else { return }
-            await answer(.message(text, answers: wait), toRing: wait, of: task)
+            await answer(.message(text, answers: wait), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
         case (Action.review, _): opened = Opened(task: task, review: wait)
         default: opened = Opened(task: task, review: nil)
         }
@@ -104,11 +104,11 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
 
     /// Answers a ring from its notification, the app out of sight: a
     /// notification says so when the answer didn't go.
-    private func answer(_ command: NiruxCloud.Command, toRing wait: String, of task: String) async {
+    private func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async {
         let said: String? = switch Result(catching: { try PhoneStore().load() }) {
         case .success(let saved?):
             switch await Result(catching: {
-                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, of: task, key: UUID())
+                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, openedAt: opened, of: task, key: UUID())
             }) {
             case .success(.sent): nil
             case .success(.answeredBefore(let earlier)): "This wait already had your answer: \(earlier)."
@@ -123,7 +123,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         let note = UNMutableNotificationContent()
         note.body = said
         note.userInfo = NiruxCloud.ringingPayload(task: task)
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "answer \(wait)", content: note, trigger: nil))
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil))
     }
 
     private enum Action {
