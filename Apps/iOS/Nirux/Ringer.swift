@@ -105,6 +105,8 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     /// Answers a ring from its notification, the app out of sight: a
     /// notification says so when the answer didn't go.
     private func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async {
+        let awake = Awake { Self.note("Nirux may not have answered: iOS stopped it first. Open the task to see.", task: task, wait: wait) }
+        defer { awake.end() }
         let said: String? = switch Result(catching: { try PhoneStore().load() }) {
         case .success(let saved?):
             switch await Result(catching: {
@@ -120,10 +122,15 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         case .failure(let error): "Nirux couldn’t answer: \(error.localizedDescription)"
         }
         guard let said else { return }
+        try? await UNUserNotificationCenter.current().add(Self.note(said, task: task, wait: wait))
+    }
+
+    /// A notification that says how an answer to `task`'s `wait` went, and opens the task.
+    private static func note(_ said: String, task: String, wait: String) -> UNNotificationRequest {
         let note = UNMutableNotificationContent()
         note.body = said
         note.userInfo = NiruxCloud.ringingPayload(task: task)
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil))
+        return UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil)
     }
 
     private enum Action {
@@ -166,5 +173,24 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         else { return false }
         return entitlements["aps-environment"] as? String == "development"
         #endif
+    }
+}
+
+/// The app kept awake out of sight until `end()`, as long as iOS allows:
+/// `expired`'s notification says when iOS took the time back first.
+@MainActor private final class Awake {
+    private var lease = UIBackgroundTaskIdentifier.invalid
+
+    init(expired: @escaping @MainActor @Sendable () -> UNNotificationRequest) {
+        lease = UIApplication.shared.beginBackgroundTask(withName: "Answer a ring") { [weak self] in
+            UNUserNotificationCenter.current().add(expired(), withCompletionHandler: nil)
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard lease != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lease)
+        lease = .invalid
     }
 }

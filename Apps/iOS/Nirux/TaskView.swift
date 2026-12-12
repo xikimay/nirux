@@ -14,18 +14,16 @@ struct TaskView: View {
     @State private var refusal: String?
     @State private var confirmingStop = false
     @State private var reviewing: NiruxCloud.Wait?
-    /// A wait to show as soon as the journal has it.
-    let opening: String?
-    /// The wait `opening` named, once shown.
-    @State private var reviewed: String?
+    /// The ring tapped, whose wait shows once the journal has it: the task on screen takes it.
+    @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
     @State private var visible = false
 
-    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: String? = nil) {
+    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
-        self.opening = opening
+        _opening = opening
     }
 
     var body: some View {
@@ -56,9 +54,9 @@ struct TaskView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task { await live.follow(through: list) }
         .onChange(of: draft) { key = UUID() }
-        .onChange(of: live.digest, initial: true) { review(opening) }
-        .onChange(of: opening) { review(opening) }
-        .onChange(of: visible) { review(opening) }
+        .onChange(of: live.digest, initial: true) { review() }
+        .onChange(of: opening) { review() }
+        .onChange(of: visible) { review() }
         .onAppear { visible = true }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
@@ -77,11 +75,13 @@ struct TaskView: View {
         }
     }
 
-    /// Shows `wait`'s sheet once the journal has it, and once only.
-    private func review(_ wait: String?) {
-        guard visible, let wait, wait != reviewed, let open = live.digest.waits.first(where: { $0.id == wait && !$0.answered }) else { return }
-        reviewed = wait
-        reviewing = open
+    /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
+    private func review() {
+        guard visible, let ring = opening, ring.task == task.id else { return }
+        guard let wait = ring.review else { return opening = nil }
+        guard let found = live.digest.waits.first(where: { $0.id == wait }) else { return }
+        opening = nil
+        if !found.answered { reviewing = found }
     }
 
     /// The reply the agent waits for, if it waits for one.

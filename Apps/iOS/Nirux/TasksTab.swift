@@ -66,7 +66,7 @@ struct TasksTab: View {
                 }
                 section("Others", list.others) { task in NavigationLink(value: task.id) { TaskTitle(task: task) } }
             }
-            .taskDestinations(list, opening: opening)
+            .taskDestinations(list, opening: $opening)
             .overlay {
                 if !list.loaded {
                     ProgressView()
@@ -136,11 +136,11 @@ struct TasksTab: View {
 }
 
 extension View {
-    /// Opens a task by its id from the list's tasks, and `opening`, one of
-    /// its waits, over it.
-    func taskDestinations(_ list: TaskList, opening: Ringer.Opened? = nil) -> some View {
+    /// Opens a task by its id from the list's tasks, and the wait of the
+    /// ring `opening` over it.
+    func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
         navigationDestination(for: String.self) { id in
-            TaskDestination(id: id, list: list, opening: opening?.task == id ? opening?.review : nil)
+            TaskDestination(id: id, list: list, opening: opening)
         }
     }
 }
@@ -148,13 +148,13 @@ extension View {
 private struct TaskDestination: View {
     let id: String
     let list: TaskList
-    let opening: String?
+    @Binding var opening: Ringer.Opened?
     /// The loads started when this asked the list again.
     @State private var asked: Int?
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
-            TaskView(task: task, list: list, opening: opening)
+            TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {
