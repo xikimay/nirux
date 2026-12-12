@@ -40,7 +40,12 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     func offer(to link: PhoneLink) async -> Bool {
         let device = link.phone.device
         alertsOff = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
-        guard let token, taken.map({ $0 != (device, token) }) ?? true else { return true }
+        guard let token else {
+            // Why: iOS failed to give one (offline at launch): asked again on each pass until it does.
+            if unregistered != nil { UIApplication.shared.registerForRemoteNotifications() }
+            return unregistered == nil
+        }
+        guard taken.map({ $0 != (device, token) }) ?? true else { return true }
         do {
             try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
         } catch NiruxCloudClient.Failure.answered(409, "this server does not ring phones") {
