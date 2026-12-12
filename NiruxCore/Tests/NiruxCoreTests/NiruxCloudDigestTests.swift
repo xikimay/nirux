@@ -98,6 +98,8 @@ struct NiruxCloudDigestTests {
         ("Bash", "gh api repos/o/r/contents/app.swift --raw-field content=abc", true),
         ("Bash", "gh repo sync o/r --force", true),
         ("Bash", "gh release create v1", true),
+        ("Bash", "glab mr merge 12 --yes", true),
+        ("Bash", "hg push", true),
         ("Bash", "gh api repos/o/r/pulls", false),
         ("mcp__nirux__queue_merge", "#1134", true),
         ("mcp__github__create_or_update_file", #"{"path":"README.md"}"#, true),

@@ -128,7 +128,7 @@ public actor PhoneLink {
     private var held: NiruxCloud.DeviceToken?
     /// Calls waiting on the sign-in under way, nil when none is: calls made
     /// at once share one.
-    private var waiting: [CheckedContinuation<NiruxCloud.DeviceToken, any Error>]?
+    private(set) var waiting: [CheckedContinuation<NiruxCloud.DeviceToken?, any Error>]?
 
     public init(
         _ phone: NiruxCloud.PairedPhone, key: any DeviceKey, token: NiruxCloud.DeviceToken? = nil,
@@ -160,12 +160,17 @@ public actor PhoneLink {
     }
 
     private func signIn() async throws -> NiruxCloud.DeviceToken {
-        if waiting != nil { return try await withCheckedThrowingContinuation { waiting?.append($0) } }
+        if waiting != nil {
+            if let token = try await withCheckedThrowingContinuation({ waiting?.append($0) }) { return token }
+            return try await signIn()
+        }
         waiting = []
         let token: Result<NiruxCloud.DeviceToken, any Error>
         do { token = .success(try await askToken()) } catch { token = .failure(error) }
         if case .success(let fresh) = token { held = fresh }
-        for waiter in waiting ?? [] { waiter.resume(with: token) }
+        // Why: a sign-in cancelled with its caller fails no other call: each waiting one signs in again (nil).
+        let shared: Result<NiruxCloud.DeviceToken?, any Error> = if case .failure = token, Task.isCancelled { .success(nil) } else { token.map { $0 } }
+        for waiter in waiting ?? [] { waiter.resume(with: shared) }
         waiting = nil
         return try token.get()
     }

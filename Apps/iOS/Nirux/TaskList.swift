@@ -77,9 +77,13 @@ final class TaskList {
         let load = loads
         do {
             let listed = try await link.call { try await $0.tasks() }
+            guard !Task.isCancelled, load == loads else { return }
+            tasks = listed
+            loaded = true
             let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
-            // Why: a journal that can't be read keeps what was known of it, and the others still show.
-            let reads = await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
+            // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
+            var trouble: (any Error)?
+            await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
                 for (id, known) in followed {
                     group.addTask {
                         do {
@@ -89,23 +93,25 @@ final class TaskList {
                         }
                     }
                 }
-                var reads: [(id: String, journal: [NiruxCloud.Entry], error: (any Error)?)] = []
-                for await read in group { reads.append(read) }
-                return reads
+                for await read in group where load == loads {
+                    journals[read.id] = read.journal
+                    digests[read.id] = NiruxCloud.Digest(read.journal)
+                    trouble = trouble ?? read.error
+                }
             }
             guard !Task.isCancelled, load == loads else { return }
-            tasks = listed
-            journals = Dictionary(reads.map { ($0.id, $0.journal) }) { first, _ in first }
-            digests = journals.mapValues(NiruxCloud.Digest.init)
+            let kept = Set(followed.map(\.0))
+            journals = journals.filter { kept.contains($0.key) }
+            digests = digests.filter { kept.contains($0.key) }
             let open = Set(digests.flatMap { task, digest in digest.waits.map { Asked(task: task, wait: $0.id) } })
             sent.formIntersection(open)
             refusals = refusals.filter { open.contains($0.key) }
-            failure = reads.lazy.compactMap(\.error).first.map(reading)
+            failure = trouble.map(reading)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             failure = reading(error)
+            loaded = true
         }
-        if load == loads { loaded = true }
     }
 
     /// Answers `wait` of `task` once, while it still asks among `waits`,
