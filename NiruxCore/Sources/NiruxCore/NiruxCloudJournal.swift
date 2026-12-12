@@ -20,6 +20,8 @@ extension NiruxCloud {
     public enum Step: Equatable, Sendable {
         case tool(String, target: String)
         case text(String)
+        /// A kind a newer server has.
+        case unread(String)
 
         /// Fitted to what a server takes; nil without a name.
         public init?(tool: String, target: String) {
@@ -225,7 +227,7 @@ extension NiruxCloud.Step: Codable {
         switch try container.decode(String.self, forKey: .kind) {
         case "tool": self = try .tool(container.decode(String.self, forKey: .tool), target: container.decode(String.self, forKey: .target))
         case "text": self = try .text(container.decode(String.self, forKey: .text))
-        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "a step of kind \(kind)")
+        case let kind: self = .unread(kind)
         }
     }
 
@@ -239,6 +241,8 @@ extension NiruxCloud.Step: Codable {
         case .text(let text):
             try container.encode("text", forKey: .kind)
             try container.encode(text, forKey: .text)
+        case .unread(let kind):
+            throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "a step of kind \(kind) can't be written"))
         }
     }
 }
