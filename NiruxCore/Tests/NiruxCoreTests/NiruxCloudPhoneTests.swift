@@ -43,8 +43,16 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: .zero) }
     }
 
-    /// A connection cut is asked again; a server that can't be found, or a
-    /// phone offline, says so at once instead of waiting out the patience.
+    /// Once the Mac shows the code, the phone going offline for a moment
+    /// keeps the pairing: the claim still waits there.
+    @Test func aClaimShownOutlivesTheNetworkGoingAway() async throws {
+        let server = Script(["claim": [Self.claim(), .cut(.notConnectedToInternet), .cut(.cannotFindHost), Self.claim("approved")]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes == [Self.code] && end == .allowed)
+    }
+
+    /// Before the claim, a connection cut is asked again; a server that can't
+    /// be found, or a phone offline, says so at once.
     @Test func onlyACutConnectionIsAskedAgain() async throws {
         let cut = Script(["claim": [.cut(.networkConnectionLost), .cut(.timedOut), Self.claim("approved")]])
         #expect(try await Self.pair(cut).end == .allowed)

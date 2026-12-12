@@ -80,7 +80,7 @@ extension NiruxCloudClient {
                 answer = try await claim(pairing, key: key, name: name)
                 answered = clock.now
             } catch {
-                guard Self.mayPass(error), clock.now - answered < patience else { throw error }
+                guard Self.mayPass(error, once: shown), clock.now - answered < patience else { throw error }
                 try await Task.sleep(for: interval)
                 continue
             }
@@ -100,10 +100,12 @@ extension NiruxCloudClient {
     }
 
     /// The server failed, or the way to it was cut: not the phone's doing.
-    static func mayPass(_ error: any Error) -> Bool {
+    /// Once the Mac shows the code, any cut on the way may pass (the phone
+    /// moving from Wi-Fi to cellular): the claim it made still waits there.
+    static func mayPass(_ error: any Error, once claimed: Bool) -> Bool {
         if let failure = error as? Failure { return failure.isPassing }
-        guard let cut = error as? URLError else { return false }
-        return [.networkConnectionLost, .timedOut, .cannotConnectToHost].contains(cut.code)
+        guard let cut = error as? URLError, cut.code != .cancelled else { return false }
+        return claimed || [.networkConnectionLost, .timedOut, .cannotConnectToHost].contains(cut.code)
     }
 }
 

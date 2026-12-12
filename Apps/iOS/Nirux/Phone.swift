@@ -43,11 +43,13 @@ final class Phone {
     /// Stops pairing here. A claim the Mac shows can only be ended there:
     /// the phone has no way to withdraw it, and one on its way may arrive.
     func cancel() {
-        pairing?.cancel()
-        let claimed = switch stage {
-        case .claiming, .waiting: true
-        case .unpaired, .scanning, .paired: false
+        let claimed: Bool
+        switch stage {
+        case .scanning: claimed = false
+        case .claiming, .waiting: claimed = true
+        case .unpaired, .paired: return
         }
+        pairing?.cancel()
         stage = .unpaired(note: claimed ? "Stopped here. \(Self.deny)" : nil)
     }
 
