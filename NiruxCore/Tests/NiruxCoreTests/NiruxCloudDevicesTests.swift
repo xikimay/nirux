@@ -75,6 +75,35 @@ struct NiruxCloudDevicesTests {
     }
 }
 
+extension NiruxCloudDevicesTests {
+    /// What the iPhone app calls: claim with the QR code's secret, then sign in with the same key.
+    @Test func aPhoneClaimsWithTheQRCodeAndSignsInWithItsKey() async throws {
+        let sent = Seen()
+        let key = P256.Signing.PrivateKey()
+        let secret = Data(repeating: 7, count: 32).base64URL
+        let pairing = NiruxCloud.PairingCode(server: Self.server, device: "dev_0000000002", secret: secret, token: Self.phones)
+        let client = NiruxCloudClient(server: Self.server, token: Self.phones) { request in
+            sent.keep(request)
+            let answer: String = switch request.url!.path {
+            case "/devices/dev_0000000002/claim": #"{"state":"claimed","code":"654321"}"#
+            case "/devices/dev_0000000002/challenge": #"{"challenge":"c2","expiresAt":"2026-12-10T10:01:00.000Z"}"#
+            default: #"{"token":"t2","expiresAt":"2026-12-10T11:00:00.000Z"}"#
+            }
+            return (Data(answer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let claimed = try await client.claim(pairing, key: key, name: "iPhone")
+        let token = try await client.signIn("dev_0000000002", key: key)
+
+        #expect(claimed.code == "654321" && token.token == "t2")
+        let claim = try JSONSerialization.jsonObject(with: try #require(sent.requests.first?.httpBody)) as? [String: String]
+        #expect(claim?["proof"] == NiruxCloud.Pairing.proof(secret: secret, publicKey: key.point))
+        #expect(claim?["publicKey"].flatMap { Data(base64URL: $0) } == key.point)
+        let signIn = try JSONSerialization.jsonObject(with: try #require(sent.requests.last?.httpBody)) as? [String: String]
+        let signature = try P256.Signing.ECDSASignature(derRepresentation: try #require(signIn?["signature"].flatMap { Data(base64URL: $0) }))
+        #expect(key.publicKey.isValidSignature(signature, for: NiruxCloud.Pairing.signedText(device: "dev_0000000002", challenge: "c2")))
+    }
+}
+
 private final class Seen: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [URLRequest] = []
