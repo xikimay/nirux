@@ -12,6 +12,8 @@ struct PairedView: View {
     @Environment(\.scenePhase) private var phase
 
     private enum Shown { case tasks, board, inbox, search }
+    /// What starts the token's offers again: coming back, or a new token.
+    private struct Offer: Hashable { let active: Bool, token: Data? }
 
     init(phone: Phone, link: PhoneLink, ringer: Ringer) {
         self.phone = phone
@@ -31,7 +33,7 @@ struct PairedView: View {
             Tab(value: .search, role: .search) { SearchTab(list: list) }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .task(id: phase == .active ? ringer.token : nil) {
+        .task(id: Offer(active: phase == .active, token: ringer.token)) {
             guard phase == .active else { return }
             // Why: a token the server didn't take (a cut, a failed sign-in) is offered again, less and less often.
             var pause = Duration.seconds(5)

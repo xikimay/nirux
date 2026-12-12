@@ -43,13 +43,17 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         guard let token else {
             // Why: iOS failed to give one (offline at launch): asked again on each pass until it does.
             if unregistered != nil { UIApplication.shared.registerForRemoteNotifications() }
-            return unregistered == nil
+            return false
         }
         guard taken.map({ $0 != (device, token) }) ?? true else { return true }
         do {
             try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
         } catch NiruxCloudClient.Failure.answered(409, "this server does not ring phones") {
             serverSilent = "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones: its APNs key isn’t set (nirux-cloud’s deploy/README.md)."
+            return true
+        } catch NiruxCloudClient.Failure.answered(403, "a phone may not do this") {
+            // Why: a server older than ringing (nirux-cloud #30) keeps this route to its owner.
+            serverSilent = "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones yet: update its nirux-cloud."
             return true
         } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
             return true
