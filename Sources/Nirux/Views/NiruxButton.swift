@@ -6,7 +6,7 @@ import AppKit
 /// can't be undone, glass on glass chrome (macOS 26's own glass bezel; the
 /// secondary look on macOS 14 and 15). Never amber: amber is an agent
 /// waiting for the user. Nothing uses it yet.
-final class NiruxButton: NSButton {
+class NiruxButton: NSButton {
     enum Kind: CaseIterable, Sendable {
         case primary, secondary, quiet, danger, glass
     }
