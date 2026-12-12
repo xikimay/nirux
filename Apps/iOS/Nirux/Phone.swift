@@ -25,6 +25,13 @@ final class Phone {
     init(store: PhoneStore) {
         self.store = store
         stage = Self.read(store)
+        #if DEBUG && targetEnvironment(simulator)
+        // Why: the simulator has no camera; `-pairingLink nirux://pair?…` at launch scans that link.
+        if case .unpaired = stage, let link = UserDefaults.standard.string(forKey: "pairingLink") {
+            stage = .scanning
+            scanned(link)
+        }
+        #endif
     }
 
     func reread() {

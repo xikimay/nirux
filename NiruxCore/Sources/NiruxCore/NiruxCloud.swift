@@ -11,13 +11,16 @@ public enum NiruxCloud {
 
     /// A task of GET /tasks: the side holding it, the side that asked for it
     /// last, and what its agent does there ("working", "needs-you", "idle",
-    /// "stopped"; an older server says nothing).
+    /// "stopped"; an older server says nothing), with its agent (an `Agent`,
+    /// or one a newer server has) and the space it is in when the server says.
     public struct TaskSummary: Codable, Equatable, Sendable {
         public let id: String
         public let title: String
         public let owner: Side
         public let wanted: Side
         public let status: String?
+        public var agent: String?
+        public var space: Space?
     }
 
     /// Where a task's code lives on the server's side.
@@ -151,5 +154,18 @@ public enum NiruxCloud {
             cut.append(character)
         }
         return cut
+    }
+}
+
+extension NiruxCloud.TaskSummary {
+    /// A space this side can't read leaves the task readable, without its space.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id), title: try container.decode(String.self, forKey: .title),
+            owner: try container.decode(NiruxCloud.Side.self, forKey: .owner), wanted: try container.decode(NiruxCloud.Side.self, forKey: .wanted),
+            status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
+            space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space)
+        )
     }
 }
