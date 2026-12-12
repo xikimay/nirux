@@ -44,7 +44,7 @@ struct TasksTab: View {
                             if allow, wait.pushesOrMerges {
                                 reviewing = Replying(task: task, wait: wait)
                             } else {
-                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
                             }
                         } reply: { replying = Replying(task: task, wait: $0) }
                     }
@@ -82,20 +82,15 @@ struct TasksTab: View {
                 path = [task]
                 ringer.opened = nil
             }
-            .task {
-                while !Task.isCancelled {
-                    await list.load()
-                    try? await Task.sleep(for: .seconds(10))
-                }
-            }
             .sheet(item: $replying) { replying in
-                ReplySheet(replying: replying, refusal: list.refusals[replying.wait.id]) { text in
-                    await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait)
+                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
+                    await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait, among: list.waits(replying.task))
+                        ? nil : list.refusal(replying.wait, in: replying.task)
                 }
             }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(
-                    task: reviewing.task, wait: reviewing.wait, list: list, asks: list.asks(reviewing.wait, among: list.waits(reviewing.task))
+                    task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
                 )
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
@@ -191,7 +186,7 @@ private struct NeedsYouRow: View {
             TaskTitle(task: task)
             ForEach(list.waits(task), id: \.id) { wait in
                 ask(wait)
-                if let refusal = list.refusals[wait.id] {
+                if let refusal = list.refusal(wait, in: task) {
                     Text(refusal).font(.footnote).foregroundStyle(.orange)
                 }
             }
@@ -202,7 +197,7 @@ private struct NeedsYouRow: View {
     @ViewBuilder
     private func ask(_ wait: NiruxCloud.Wait) -> some View {
         switch wait.ask {
-        case _ where list.isAnswered(wait):
+        case _ where list.isAnswered(wait, in: task):
             Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -214,14 +209,14 @@ private struct NeedsYouRow: View {
                     Button("Deny", role: .destructive) { answer(wait, false) }.buttonStyle(.glass)
                     Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, true) }.buttonStyle(.glassProminent)
                 }
-                .disabled(list.answering.contains(wait.id))
+                .disabled(list.isAnswering(wait, in: task))
             }
         case .reply(let said):
             VStack(alignment: .leading, spacing: 6) {
                 Text(said ?? "The agent waits for your reply.").font(.subheadline).lineLimit(4)
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(wait) }
                     .buttonStyle(.glass)
-                    .disabled(list.answering.contains(wait.id))
+                    .disabled(list.isAnswering(wait, in: task))
             }
         }
     }
@@ -256,9 +251,11 @@ struct StepChips: View {
 private struct ReplySheet: View {
     let replying: TasksTab.Replying
     let refusal: String?
-    let send: (String) async -> Bool
+    /// Why the reply didn't hold, or nil once the server has it.
+    let send: (String) async -> String?
     @State private var text = ""
     @State private var sending = false
+    @State private var said: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -272,7 +269,7 @@ private struct ReplySheet: View {
                 } header: {
                     Text("Your reply")
                 } footer: {
-                    if let refusal { Text(refusal).foregroundStyle(.orange) }
+                    if let refusal = said ?? refusal { Text(refusal).foregroundStyle(.orange) }
                 }
             }
             .navigationTitle("Reply")
@@ -283,7 +280,8 @@ private struct ReplySheet: View {
                     Button("Send") {
                         sending = true
                         Task {
-                            if await send(text.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() }
+                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            if said == nil { dismiss() }
                             sending = false
                         }
                     }

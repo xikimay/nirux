@@ -24,16 +24,42 @@ extension NiruxCloud {
     }
 }
 
+extension NiruxCloud {
+    /// What `error` means on a phone, which holds the token its pairing gave
+    /// and nothing to set: the Mac's advice on tokens becomes pairing again.
+    public static func phoneDiagnosis(of error: Error, server: URL) -> String {
+        switch error {
+        case let cut as URLError where cut.code == .notConnectedToInternet:
+            "This iPhone is offline."
+        case NiruxCloudClient.Failure.signInAsked, NiruxCloudClient.Failure.refused,
+             NiruxCloudClient.Failure.answered(403, "Cloudflare Access refused this request"):
+            "\(name(server)) no longer takes the token this iPhone was paired with: check the phones’ token in your Mac’s "
+                + "Settings › Nirux Cloud › Devices, then pair this iPhone again."
+        default:
+            diagnosis(of: error, server: server)
+        }
+    }
+}
+
 extension NiruxCloudClient.Failure {
-    /// The server or the way to it failed, not the request: asking again may work.
+    /// The server or the way to it failed, or asked to wait, not the request:
+    /// asking again may work.
     var isPassing: Bool {
-        if case .answered(let status, _) = self { status >= 500 } else { false }
+        if case .answered(let status, _) = self { status >= 500 || [408, 429].contains(status) } else { false }
     }
 
     /// The server itself says it no longer knows this phone: removed on the
-    /// Mac, or never allowed. Anything else leaves the pairing be.
+    /// Mac or already here, or never allowed. Anything else leaves the pairing be.
     public var saysThePhoneIsGone: Bool {
-        self == .answered(status: 409, reason: "this device is not allowed") || self == .answered(status: 404, reason: "device not found")
+        [
+            Self.answered(status: 409, reason: "this device is not allowed"), .answered(status: 404, reason: "device not found"),
+            .answered(status: 409, reason: "this device is already removed, denied or expired")
+        ].contains(self)
+    }
+
+    /// The pairing ran out before this phone claimed it, or the server no longer has it.
+    var saysTheCodeRanOut: Bool {
+        [Self.answered(status: 409, reason: "this code has expired"), .answered(status: 404, reason: "device not found")].contains(self)
     }
 
     /// The token was asked for after the challenge expired: a slow network.
@@ -43,11 +69,13 @@ extension NiruxCloudClient.Failure {
 extension NiruxCloudClient {
     /// Claims the pairing and hands `claimed` the code the Mac shows beside
     /// Allow, worked out here from the phone's own key, then asks again every
-    /// `interval` until the Mac answers. A failed ask is asked again, up to
-    /// `patience` in a row: asked again with the same key, a claim is the same.
+    /// `interval` until the Mac answers. A failure that may pass is asked
+    /// again, up to `tries` failures in a row: asked again with the same key,
+    /// a claim is the same. Counted in tries, not time, so a phone locked for
+    /// a while still asks again on coming back.
     public func pair(
-        _ pairing: NiruxCloud.PairingCode, key: any DeviceKey, name: String, every interval: Duration = .seconds(1), patience: Int = 120,
-        claimed: @Sendable (_ code: String) async -> Void
+        _ pairing: NiruxCloud.PairingCode, key: any DeviceKey, name: String, every interval: Duration = .seconds(1),
+        tries: Int = 150, claimed: @Sendable (_ code: String) async -> Void
     ) async throws -> NiruxCloud.PhonePairing {
         let code = NiruxCloud.Pairing.code(publicKey: key.point)
         var failed = 0
@@ -57,9 +85,11 @@ extension NiruxCloudClient {
             do {
                 answer = try await claim(pairing, key: key, name: name)
                 failed = 0
+            } catch let failure as Failure where failure.saysTheCodeRanOut {
+                return .expired
             } catch {
-                guard failed < patience, (error as? Failure)?.isPassing ?? !(error is CancellationError) else { throw error }
                 failed += 1
+                guard Self.mayPass(error, once: shown), failed < tries else { throw error }
                 try await Task.sleep(for: interval)
                 continue
             }
@@ -77,6 +107,15 @@ extension NiruxCloudClient {
             try await Task.sleep(for: interval)
         }
     }
+
+    /// The server failed, or the way to it was cut: not the phone's doing.
+    /// Once the Mac shows the code, any cut on the way may pass (the phone
+    /// moving from Wi-Fi to cellular): the claim it made still waits there.
+    static func mayPass(_ error: any Error, once claimed: Bool) -> Bool {
+        if let failure = error as? Failure { return failure.isPassing }
+        guard let cut = error as? URLError, cut.code != .cancelled else { return false }
+        return claimed || [.networkConnectionLost, .timedOut, .cannotConnectToHost].contains(cut.code)
+    }
 }
 
 /// A paired phone's way to the server: its device token, asked for again
@@ -87,6 +126,9 @@ public actor PhoneLink {
     private let transport: NiruxCloudClient.Transport
     private let now: @Sendable () -> Date
     private var held: NiruxCloud.DeviceToken?
+    /// Calls waiting on the sign-in under way, nil when none is: calls made
+    /// at once share one.
+    private(set) var waiting: [CheckedContinuation<NiruxCloud.DeviceToken?, any Error>]?
 
     public init(
         _ phone: NiruxCloud.PairedPhone, key: any DeviceKey, token: NiruxCloud.DeviceToken? = nil,
@@ -101,9 +143,11 @@ public actor PhoneLink {
 
     /// Runs `body` signed in; a token the server refuses is replaced once.
     public func call<Answer: Sendable>(_ body: @Sendable (NiruxCloudClient) async throws -> Answer) async throws -> Answer {
+        let used = try await current()
         do {
-            return try await body(client(try await current()))
+            return try await body(client(used))
         } catch NiruxCloudClient.Failure.answered(401, _) {
+            if let held, held != used { return try await body(client(held)) }
             return try await body(client(try await signIn()))
         }
     }
@@ -116,14 +160,27 @@ public actor PhoneLink {
     }
 
     private func signIn() async throws -> NiruxCloud.DeviceToken {
-        let token: NiruxCloud.DeviceToken
-        do {
-            token = try await client(nil).signIn(phone.device, key: key)
-        } catch let failure as NiruxCloudClient.Failure where failure.saysTheChallengeExpired {
-            token = try await client(nil).signIn(phone.device, key: key)
+        if waiting != nil {
+            if let token = try await withCheckedThrowingContinuation({ waiting?.append($0) }) { return token }
+            return try await signIn()
         }
-        held = token
-        return token
+        waiting = []
+        let token: Result<NiruxCloud.DeviceToken, any Error>
+        do { token = .success(try await askToken()) } catch { token = .failure(error) }
+        if case .success(let fresh) = token { held = fresh }
+        // Why: a sign-in cancelled with its caller fails no other call: each waiting one signs in again (nil).
+        let shared: Result<NiruxCloud.DeviceToken?, any Error> = if case .failure = token, Task.isCancelled { .success(nil) } else { token.map { $0 } }
+        for waiter in waiting ?? [] { waiter.resume(with: shared) }
+        waiting = nil
+        return try token.get()
+    }
+
+    private func askToken() async throws -> NiruxCloud.DeviceToken {
+        do {
+            return try await client(nil).signIn(phone.device, key: key)
+        } catch let failure as NiruxCloudClient.Failure where failure.saysTheChallengeExpired {
+            return try await client(nil).signIn(phone.device, key: key)
+        }
     }
 
     private func client(_ token: NiruxCloud.DeviceToken?) -> NiruxCloudClient {

@@ -14,7 +14,7 @@ struct PairedView: View {
     init(phone: Phone, link: PhoneLink, ringer: Ringer) {
         self.phone = phone
         self.ringer = ringer
-        _list = State(initialValue: TaskList(link: link, gone: phone.forget))
+        _list = State(initialValue: TaskList(link: link) { [phone] in phone.forget(link, note: $0) })
     }
 
     var body: some View {
@@ -31,6 +31,12 @@ struct PairedView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .task(id: phase == .active ? ringer.token : nil) {
             if phase == .active { await ringer.offer(to: list.link) }
+        }
+        .task {
+            while !Task.isCancelled {
+                await list.load()
+                try? await Task.sleep(for: .seconds(10))
+            }
         }
         .onChange(of: ringer.opened, initial: true) { _, task in
             if task != nil { tab = .tasks }

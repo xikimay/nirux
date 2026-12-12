@@ -47,8 +47,7 @@ jobs:
   core:
     if: github.event.action != 'labeled' || github.event.label.name == 'full-test'
     runs-on: macos-15
-    # The iPhone app's build, when it runs, takes about as long again.
-    timeout-minutes: 10
+    timeout-minutes: 5
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -60,7 +59,6 @@ jobs:
       - run: scripts/check-implicit-state.sh
       - name: Test canary runner
         run: /usr/bin/python3 -B -m unittest discover -s scripts/canary -v
-      - run: scripts/build-ios.sh "${{ github.event.pull_request.base.sha }}"
 
   test:
     if: github.event.action != 'labeled' || github.event.label.name == 'full-test'

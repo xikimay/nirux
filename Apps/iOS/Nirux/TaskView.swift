@@ -57,7 +57,7 @@ struct TaskView: View {
             opening = nil
             reviewing = wait
         }
-        .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, asks: list.asks($0, among: live.digest.waits)) }
+        .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
             if refusal != nil, case .said(_, .user, let text)? = last, text == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -75,7 +75,7 @@ struct TaskView: View {
     /// The reply the agent waits for, if it waits for one.
     private var replyWait: NiruxCloud.Wait? {
         live.digest.waits.first { wait in
-            if case .reply = wait.ask { !list.isAnswered(wait) } else { false }
+            if case .reply = wait.ask { !list.isAnswered(wait, in: task) } else { false }
         }
     }
 
@@ -114,7 +114,7 @@ struct TaskView: View {
         sending = true
         Task {
             if let wait {
-                refusal = await list.answer(task, .message(text, answers: wait.id), wait: wait) ? nil : list.refusals[wait.id]
+                refusal = await list.answer(task, .message(text, answers: wait.id), wait: wait, among: live.digest.waits) ? nil : list.refusal(wait, in: task)
             } else {
                 refusal = await list.send(.message(text, answers: nil), to: task, key: key)
             }
@@ -151,7 +151,8 @@ private struct MomentRow: View {
             StepRun(steps: steps, skipped: skipped, isLast: isLast)
         case .asked(_, let wait, let tool, let summary, let allowed):
             PermissionCard(
-                tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list, review: review
+                tool: tool, summary: summary, allowed: allowed, wait: live.digest.waits.first { $0.id == wait }, task: task, list: list,
+                waits: live.digest.waits, review: review
             )
         }
     }
@@ -205,6 +206,8 @@ private struct PermissionCard: View {
     let wait: NiruxCloud.Wait?
     let task: NiruxCloud.TaskSummary
     let list: TaskList
+    /// The task's waits as the live journal says.
+    let waits: [NiruxCloud.Wait]
     let review: (NiruxCloud.Wait) -> Void
 
     var body: some View {
@@ -214,15 +217,15 @@ private struct PermissionCard: View {
             switch (allowed, wait) {
             case (true?, _): Label("Allowed", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green)
             case (false?, _): Label("Denied", systemImage: "xmark.circle").font(.footnote).foregroundStyle(.red)
-            case (nil, let wait?) where list.isAnswered(wait):
+            case (nil, let wait?) where list.isAnswered(wait, in: task):
                 Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
             case (nil, let wait?):
                 HStack {
                     Button("Deny", role: .destructive) { answer(wait, allow: false) }.buttonStyle(.glass)
                     Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, allow: true) }.buttonStyle(.glassProminent)
                 }
-                .disabled(list.answering.contains(wait.id))
-                if let refusal = list.refusals[wait.id] { Text(refusal).font(.footnote).foregroundStyle(.orange) }
+                .disabled(list.isAnswering(wait, in: task))
+                if let refusal = list.refusal(wait, in: task) { Text(refusal).font(.footnote).foregroundStyle(.orange) }
             case (nil, nil): Label("Ended without an answer", systemImage: "minus.circle").font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -235,7 +238,7 @@ private struct PermissionCard: View {
         if allow, wait.pushesOrMerges {
             review(wait)
         } else {
-            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+            Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits) }
         }
     }
 }

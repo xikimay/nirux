@@ -27,8 +27,10 @@ final class LiveTask {
     }
 
     /// Follows the journal until cancelled: reads what it missed in one go,
-    /// then the stream. A stream that falls silent opens again at once; one
-    /// that ends or fails without handing anything, after a growing pause.
+    /// then the stream. A stream that falls silent opens again at once, one
+    /// that ends after a second (a hop may end idle streams before the
+    /// server does), and one that fails without handing anything after a
+    /// growing pause.
     func follow(through list: TaskList) async {
         var pause = Duration.zero
         while !Task.isCancelled {
@@ -38,17 +40,20 @@ final class LiveTask {
                 take(try await list.link.call { [id] in try await $0.wholeJournal(id, after: before) })
                 trouble = nil
                 let start = journal.last?.seq ?? 0
-                try await list.link.call { [id] client in
-                    try await client.follow(id, after: start) { await self.take([$0]) }
+                do {
+                    try await list.link.call { [id] client in
+                        try await client.follow(id, after: start) { await self.take([$0]) }
+                    }
+                } catch let silence as URLError where silence.code == .timedOut {
+                    pause = .zero
+                    continue
                 }
-            } catch let silence as URLError where silence.code == .timedOut {
-                pause = .zero
-                continue
+                pause = .seconds(1)
             } catch {
                 guard !Task.isCancelled else { return }
                 trouble = list.reading(error)
+                pause = (journal.last?.seq ?? 0) > before ? .seconds(1) : min(max(pause * 2, .seconds(1)), .seconds(30))
             }
-            pause = (journal.last?.seq ?? 0) > before ? .seconds(1) : min(max(pause * 2, .seconds(1)), .seconds(30))
         }
     }
 

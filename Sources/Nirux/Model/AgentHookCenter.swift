@@ -34,9 +34,10 @@ final class AgentHookCenter {
     struct AppliedEvent {
         let event: AgentHookEvent
         let resolution: Resolution
-        /// What the column's Claude would restore to changed (another
-        /// session, or its first prompt) — the state file must learn it.
-        var claudeRestoreChanged = false
+        /// What the column's agent would restore to changed (Claude's
+        /// session or first prompt, the Codex thread a turn end proved):
+        /// the state file must learn it.
+        var restoreChanged = false
         /// The column's `claude`, when it confirmed it runs the event's
         /// session: the session history may record it.
         var claudeSessionAgent: ForegroundProcess?
@@ -61,12 +62,13 @@ final class AgentHookCenter {
     /// as they arrive.
     var readsFinalMessages: Bool { turnEndClassifier != nil || turnStatusWriter != nil || journalsFinalMessages }
     /// A space shows its tasks in Nirux Cloud (NiruxShellView+CloudJournal):
-    /// every Claude's final messages go to `onTurnSaid`, which keeps those
-    /// of the tasks shown.
+    /// every Claude's and Codex's final messages go to `onTurnSaid`, which
+    /// keeps those of the tasks shown.
     var journalsFinalMessages = false
-    /// A main-thread Claude turn end the column took, with its final
-    /// message, while `journalsFinalMessages`.
-    var onTurnSaid: ((Resolution, String) -> Void)?
+    /// A main-thread turn end the column took, with its final message and
+    /// its conversation (Claude's session, Codex's thread), while
+    /// `journalsFinalMessages`.
+    var onTurnSaid: ((Resolution, String, String?) -> Void)?
     /// A turn end's status line settled on its task
     /// (`WorkspaceState.settleTurnStatus`): its row and the state file
     /// should learn it.
@@ -248,7 +250,7 @@ final class AgentHookCenter {
         var event = event
         if !Self.keepsFinalMessage(readsFinalMessages: readsFinalMessages, foreground: nil) { event.finalMessage = nil }
         let resolution = event.agentUUID.flatMap { resolver?($0) }
-        var claudeRestoreChanged = false
+        var restoreChanged = false
         var claudeSessionAgent: ForegroundProcess?
         var isApprovalEligible = false
         if let resolution, let pty = resolution.column.pty {
@@ -272,7 +274,7 @@ final class AgentHookCenter {
                 case .accepted:
                     break
                 case .restoreChanged:
-                    claudeRestoreChanged = true
+                    restoreChanged = true
                 }
                 let isFromOwnClaude = resolution.column.isFromOwnClaude(
                     event, foregroundProcess: foregroundProcess, snapshot: processes
@@ -296,6 +298,11 @@ final class AgentHookCenter {
                     && isFromOwnClaude
             case .codex:
                 if Self.isNestedCodexHook(foregroundName: foregroundProcess?.name) { return nil }
+                // Before `apply`: a prompt's first turn end proves the thread its words belong to.
+                restoreChanged = resolution.column.captureCodexSession(
+                    sessionID: event.sessionID, soleInputDigest: event.soleInputDigest,
+                    emitterProcess: event.emitterProcess, snapshot: processes
+                )
             case .agy, .grok, .gemini, .opencode:
                 break
             }
@@ -317,7 +324,7 @@ final class AgentHookCenter {
         if let resolution, event.kind.statusSource == .hooks { _ = apply(event, to: resolution) }
         return resolution.map {
             AppliedEvent(
-                event: event, resolution: $0, claudeRestoreChanged: claudeRestoreChanged,
+                event: event, resolution: $0, restoreChanged: restoreChanged,
                 claudeSessionAgent: claudeSessionAgent
             )
         }
@@ -351,14 +358,18 @@ final class AgentHookCenter {
         let statusMessage = turnStatusWriter == nil ? nil : event.finalMessage
         let said = journalsFinalMessages ? event.finalMessage : nil
         if turnEndClassifier == nil { event.finalMessage = nil }
-        if let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
-           event.emitterProcess == nil || owner.claude == event.emitterProcess {
+        // Codex's turn ends are read again each heartbeat, and its answers wait in its queue.
+        if event.kind == .claude, let owner = resolution.workspace.cloudJournal?.questionOwner, owner.shellPID == pty.shellPID,
+           event.emitterProcess == nil || owner.process == event.emitterProcess {
             resolution.workspace.cloudJournal?.questionOwner?.turnEndedAt = nil
         }
         let outcome = pty.applyAgentHook(event, isUserFocused: resolution.isUserFocused)
-        if let said, event.kind == .claude, event.name == .stop, event.agentID == nil, pty.isCurrentTurnEnd(event.timestamp) {
-            onTurnSaid?(resolution, said)
+        let endsTurn = switch event.kind {
+        case .claude: event.name == .stop && event.agentID == nil && pty.isCurrentTurnEnd(event.timestamp)
+        case .codex: event.name == .turnComplete
+        case .agy, .grok, .gemini, .opencode: false
         }
+        if let said, endsTurn { onTurnSaid?(resolution, said, event.sessionID) }
         for request in outcome.abandonedApprovals {
             release(request, agentUUID: event.agentUUID)
         }

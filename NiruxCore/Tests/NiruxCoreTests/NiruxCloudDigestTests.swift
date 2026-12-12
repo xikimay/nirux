@@ -44,22 +44,47 @@ struct NiruxCloudDigestTests {
          {"seq":4,"type":"steps","data":{"steps":[{"kind":"tool","tool":"Edit","target":"b.swift"},{"kind":"todo","what":"x"}],"skipped":2}},
          {"seq":5,"type":"permission.requested","data":{"requestId":"w1","tool":"Bash","summary":"swift test"}},
          {"seq":6,"type":"permission.answered","data":{"requestId":"w1","allow":true}},
-         {"seq":7,"type":"steps","data":{"steps":[{"kind":"text","text":"Tested."}],"skipped":0}},
-         {"seq":8,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"git push"}}]
+         {"seq":7,"type":"wait.closed","data":{"wait":"w1","by":6}},
+         {"seq":8,"type":"steps","data":{"steps":[{"kind":"text","text":"Tested."}],"skipped":0}},
+         {"seq":9,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"git push"}},
+         {"seq":10,"type":"permission.answered","data":{"requestId":"w2","allow":true}},
+         {"seq":11,"type":"permission.requested","data":{"requestId":"w3","tool":"Bash","summary":"git push -f"}},
+         {"seq":12,"type":"permission.answered","data":{"requestId":"w3","allow":true}},
+         {"seq":13,"type":"wait.closed","data":{"wait":"w3"}}]
         """#)
         #expect(NiruxCloud.Digest(journal).steps == [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo"), .text("Tested.")])
         #expect(NiruxCloud.Moment.timeline(journal) == [
             .said(seq: 1, by: .user, text: "Go"),
             .run(seq: 2, steps: [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo")], skipped: 3),
             .asked(seq: 5, wait: "w1", tool: "Bash", summary: "swift test", allowed: true),
-            .run(seq: 7, steps: [.text("Tested.")], skipped: 0),
-            .asked(seq: 8, wait: "w2", tool: "Bash", summary: "git push", allowed: nil)
-        ])
+            .run(seq: 8, steps: [.text("Tested.")], skipped: 0),
+            .asked(seq: 9, wait: "w2", tool: "Bash", summary: "git push", allowed: nil),
+            .asked(seq: 11, wait: "w3", tool: "Bash", summary: "git push -f", allowed: nil)
+        ], "an answer shows once the agent got it: not while it waits, nor once the wait ended without it")
         #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
     }
 
-    /// Face ID guards what can't be taken back from a phone: a push or a
-    /// merge, however the command is written, or a GitHub tool that writes.
+    @Test func onlyAnAllowThatPushesAsksForTheOwner() {
+        let push = NiruxCloud.Wait(id: "w1", ask: .permission(tool: "Bash", summary: "git push"), answered: false)
+        let test = NiruxCloud.Wait(id: "w2", ask: .permission(tool: "Bash", summary: "swift test"), answered: false)
+        #expect(NiruxCloud.Command.permission(wait: "w1", allow: true).needsOwner(of: push))
+        #expect(!NiruxCloud.Command.permission(wait: "w1", allow: false).needsOwner(of: push))
+        #expect(!NiruxCloud.Command.permission(wait: "w2", allow: true).needsOwner(of: test))
+    }
+
+    /// The server keeps a wait's first answer under its key: sent again with
+    /// that key, another answer gets the first one back.
+    @Test func anEarlierAnswerIsToldApart() {
+        let allow = NiruxCloud.Command.permission(wait: "w1", allow: true)
+        #expect(NiruxCloud.EntryData.permissionAnswered(wait: "w1", allow: false).answer(otherThan: allow) == "Deny")
+        #expect(NiruxCloud.EntryData.permissionAnswered(wait: "w1", allow: true).answer(otherThan: allow) == nil)
+        let reply = NiruxCloud.Command.message("release", answers: "w2")
+        #expect(NiruxCloud.EntryData.message(from: .user, text: "main", answers: "w2").answer(otherThan: reply) == "“main”")
+        #expect(NiruxCloud.EntryData.message(from: .user, text: "release", answers: "w2").answer(otherThan: reply) == nil)
+    }
+
+    /// Face ID guards a push or a merge from a phone, however the command is
+    /// written, or a GitHub tool that writes.
     @Test(arguments: [
         ("Bash", "git push origin main", true),
         ("Bash", "git -C ../web push --force-with-lease", true),
@@ -69,6 +94,17 @@ struct NiruxCloudDigestTests {
         ("Bash", "gh api -X PUT repos/o/r/pulls/12/merge", true),
         ("Bash", "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc", true),
         ("Bash", "git merge origin/main", true),
+        ("Bash", "gh api -XPUT repos/o/r/contents/app.swift", true),
+        ("Bash", "gh api repos/o/r/contents/app.swift --raw-field content=abc", true),
+        ("Bash", "gh repo sync o/r --force", true),
+        ("Bash", "gh release create v1", true),
+        ("Bash", "glab mr merge 12 --yes", true),
+        ("Bash", "hg push", true),
+        ("Bash", "git send-pack origin HEAD:main", true),
+        ("Bash", "git town ship", true),
+        ("Bash", "git town sync", true),
+        ("Bash", "gt submit --stack", true),
+        ("Bash", "gh api repos/o/r/pulls", false),
         ("mcp__nirux__queue_merge", "#1134", true),
         ("mcp__github__create_or_update_file", #"{"path":"README.md"}"#, true),
         ("mcp__github__get_file_contents", #"{"path":"README.md"}"#, false),
@@ -118,6 +154,23 @@ struct NiruxCloudDigestTests {
         }
     }
 
+    /// An entry the phone can't read ends the stream instead of being
+    /// skipped: reading on starts after the last entry handed.
+    @Test func anEntryThatCantBeReadEndsTheStream() async throws {
+        let lines = [#"data: {"seq":3,"type":"task.status","data":{"status":"working"}}"#, #"data: {"seq":4,"type""#,
+                     #"data: {"seq":5,"type":"message","data":{"from":"agent","text":"Hi"}}"#]
+        let client = NiruxCloudClient(
+            server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret"),
+            follow: { request, line in
+                for text in lines { try await line(text) }
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+            }
+        )
+        var read: [Int] = []
+        await #expect(throws: DecodingError.self) { try await client.follow("task_0000000001", after: 2) { read.append($0.seq) } }
+        #expect(read == [3])
+    }
+
     /// A turn that ends without words never borrows the turn before's.
     @Test func aWaitWithoutWordsAsksForAReplyToNothing() throws {
         let digest = NiruxCloud.Digest(try Self.entries(#"""
@@ -140,11 +193,13 @@ struct NiruxCloudDigestTests {
         [{"id":"task_0000000001","title":"A","owner":"cloud","wanted":"cloud","status":"working","agent":"codex",
           "space":{"id":"s1","name":"Nirux","order":2}},
          {"id":"task_0000000002","title":"B","owner":"mac","wanted":"mac"},
-         {"id":"task_0000000003","title":"C","owner":"cloud","wanted":"cloud","agent":"a-newer-one"}]
+         {"id":"task_0000000003","title":"C","owner":"cloud","wanted":"cloud","agent":"a-newer-one"},
+         {"id":"task_0000000004","title":"D","owner":"mac","wanted":"mac","space":{"id":"s2","name":"Web","order":null}}]
         """#.utf8))
         #expect(tasks[0].space == NiruxCloud.Space(id: "s1", name: "Nirux", order: 2) && tasks[0].agent == "codex")
         #expect(tasks[1].space == nil && tasks[1].agent == nil && tasks[1].status == nil)
         #expect(tasks[2].agent == "a-newer-one", "an agent this Nirux doesn't know leaves the task readable")
+        #expect(tasks[3].title == "D" && tasks[3].space == nil, "a space it can't read leaves the task readable")
     }
 
     @Test(arguments: [

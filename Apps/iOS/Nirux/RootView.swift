@@ -5,15 +5,21 @@ import SwiftUI
 struct RootView: View {
     let phone: Phone
     let ringer: Ringer
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        switch phone.stage {
-        case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
-        case .scanning: ScanView(phone: phone)
-        case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
-        case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
-        case .paired(let link): PairedView(phone: phone, link: link, ringer: ringer)
+        Group {
+            switch phone.stage {
+            case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
+            case .unread(let note): UnpairedView(note: note, scan: phone.scan)
+            case .scanning: ScanView(phone: phone)
+            case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
+            case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
+            case .paired(let link): PairedView(phone: phone, link: link, ringer: ringer)
+            case .unpairing: WaitView(title: "Unpairing…", code: nil, cancel: nil)
+            }
         }
+        .onChange(of: phase) { if phase == .active { phone.reread() } }
     }
 }
 
@@ -93,7 +99,7 @@ extension ScanView {
 private struct WaitView: View {
     let title: String
     let code: String?
-    let cancel: () -> Void
+    let cancel: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 20) {
@@ -108,7 +114,9 @@ private struct WaitView: View {
                 ProgressView()
             }
             Spacer()
-            Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)
+            if let cancel {
+                Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)
+            }
         }
         .padding(32)
     }
