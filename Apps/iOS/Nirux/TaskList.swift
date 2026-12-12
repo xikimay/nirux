@@ -124,7 +124,7 @@ final class TaskList {
         }
         answering.insert(asked)
         defer { answering.remove(asked) }
-        if case .permission(_, true) = command, wait.pushesOrMerges {
+        if command.needsOwner(of: wait) {
             switch await OwnerCheck.run(reason: "Let the agent of “\(task.title)” push or merge.") {
             case .confirmed: break
             case .cancelled: return false
@@ -143,13 +143,7 @@ final class TaskList {
             return false
         }
         sent.insert(asked)
-        refusals[asked] = switch written.data {
-        case .permissionAnswered(_, let allow) where command != .permission(wait: wait.id, allow: allow):
-            "This wait already had your answer: \(allow ? "Allow" : "Deny")."
-        case .message(_, let text, _) where command != .message(text, answers: wait.id):
-            "This wait already had your answer: “\(text)”."
-        default: nil
-        }
+        refusals[asked] = written.data.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
         Task { await load() }
         return refusals[asked] == nil
     }

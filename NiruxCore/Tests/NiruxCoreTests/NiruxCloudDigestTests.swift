@@ -44,18 +44,43 @@ struct NiruxCloudDigestTests {
          {"seq":4,"type":"steps","data":{"steps":[{"kind":"tool","tool":"Edit","target":"b.swift"},{"kind":"todo","what":"x"}],"skipped":2}},
          {"seq":5,"type":"permission.requested","data":{"requestId":"w1","tool":"Bash","summary":"swift test"}},
          {"seq":6,"type":"permission.answered","data":{"requestId":"w1","allow":true}},
-         {"seq":7,"type":"steps","data":{"steps":[{"kind":"text","text":"Tested."}],"skipped":0}},
-         {"seq":8,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"git push"}}]
+         {"seq":7,"type":"wait.closed","data":{"wait":"w1","by":6}},
+         {"seq":8,"type":"steps","data":{"steps":[{"kind":"text","text":"Tested."}],"skipped":0}},
+         {"seq":9,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"git push"}},
+         {"seq":10,"type":"permission.answered","data":{"requestId":"w2","allow":true}},
+         {"seq":11,"type":"permission.requested","data":{"requestId":"w3","tool":"Bash","summary":"git push -f"}},
+         {"seq":12,"type":"permission.answered","data":{"requestId":"w3","allow":true}},
+         {"seq":13,"type":"wait.closed","data":{"wait":"w3"}}]
         """#)
         #expect(NiruxCloud.Digest(journal).steps == [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo"), .text("Tested.")])
         #expect(NiruxCloud.Moment.timeline(journal) == [
             .said(seq: 1, by: .user, text: "Go"),
             .run(seq: 2, steps: [.tool("Read", target: "a.swift"), .tool("Edit", target: "b.swift"), .unread("todo")], skipped: 3),
             .asked(seq: 5, wait: "w1", tool: "Bash", summary: "swift test", allowed: true),
-            .run(seq: 7, steps: [.text("Tested.")], skipped: 0),
-            .asked(seq: 8, wait: "w2", tool: "Bash", summary: "git push", allowed: nil)
-        ])
+            .run(seq: 8, steps: [.text("Tested.")], skipped: 0),
+            .asked(seq: 9, wait: "w2", tool: "Bash", summary: "git push", allowed: nil),
+            .asked(seq: 11, wait: "w3", tool: "Bash", summary: "git push -f", allowed: nil)
+        ], "an answer shows once the agent got it: not while it waits, nor once the wait ended without it")
         #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
+    }
+
+    @Test func onlyAnAllowThatPushesAsksForTheOwner() {
+        let push = NiruxCloud.Wait(id: "w1", ask: .permission(tool: "Bash", summary: "git push"), answered: false)
+        let test = NiruxCloud.Wait(id: "w2", ask: .permission(tool: "Bash", summary: "swift test"), answered: false)
+        #expect(NiruxCloud.Command.permission(wait: "w1", allow: true).needsOwner(of: push))
+        #expect(!NiruxCloud.Command.permission(wait: "w1", allow: false).needsOwner(of: push))
+        #expect(!NiruxCloud.Command.permission(wait: "w2", allow: true).needsOwner(of: test))
+    }
+
+    /// The server keeps a wait's first answer under its key: sent again with
+    /// that key, another answer gets the first one back.
+    @Test func anEarlierAnswerIsToldApart() {
+        let allow = NiruxCloud.Command.permission(wait: "w1", allow: true)
+        #expect(NiruxCloud.EntryData.permissionAnswered(wait: "w1", allow: false).answer(otherThan: allow) == "Deny")
+        #expect(NiruxCloud.EntryData.permissionAnswered(wait: "w1", allow: true).answer(otherThan: allow) == nil)
+        let reply = NiruxCloud.Command.message("release", answers: "w2")
+        #expect(NiruxCloud.EntryData.message(from: .user, text: "main", answers: "w2").answer(otherThan: reply) == "“main”")
+        #expect(NiruxCloud.EntryData.message(from: .user, text: "release", answers: "w2").answer(otherThan: reply) == nil)
     }
 
     /// Face ID guards a push or a merge from a phone, however the command is

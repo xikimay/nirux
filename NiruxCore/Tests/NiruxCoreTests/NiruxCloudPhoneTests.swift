@@ -89,6 +89,20 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.unreadable("the server’s code is not this iPhone’s")) { try await Self.pair(server) }
     }
 
+    /// A list reads its tasks' journals at once: they share one sign-in.
+    @Test func callsMadeAtOnceShareOneSignIn() async throws {
+        let server = Script([
+            "tasks": Array(repeating: .ok("[]"), count: 5),
+            "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(Self.token)]
+        ])
+        let link = PhoneLink(NiruxCloud.PairedPhone(Self.pairing), key: Self.key, token: nil, transport: server.answer) { Self.tokenNow }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<5 { group.addTask { _ = try await link.call { try await $0.tasks() } } }
+            try await group.waitForAll()
+        }
+        #expect(server.asked.filter { $0 != "tasks" } == ["challenge", "token"])
+    }
+
     @Test func aSlowSignInAsksForANewChallenge() async throws {
         let server = Script([
             "tasks": [.ok("[]")],

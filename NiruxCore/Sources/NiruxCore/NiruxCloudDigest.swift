@@ -42,7 +42,7 @@ extension NiruxCloud {
         /// Steps in a row, as many entries as they took, and how many were
         /// never sent.
         case run(seq: Int, steps: [Step], skipped: Int)
-        /// `allowed`: the answer, once there is one.
+        /// `allowed`: the answer the agent got, once it has one.
         case asked(seq: Int, wait: String, tool: String, summary: String, allowed: Bool?)
 
         /// The number of its first entry.
@@ -53,8 +53,13 @@ extension NiruxCloud {
         }
 
         public static func timeline(_ journal: [Entry]) -> [Moment] {
-            let answers = Dictionary(journal.compactMap { entry -> (String, Bool)? in
-                if case .permissionAnswered(let wait, let allow) = entry.data { (wait, allow) } else { nil }
+            let answers = Dictionary(journal.compactMap { entry -> (Int, Bool)? in
+                if case .permissionAnswered(_, let allow) = entry.data { (entry.seq, allow) } else { nil }
+            }) { first, _ in first }
+            // Why: an answer written is not one the agent got: the runner closes the wait by the one it delivered, if any.
+            let got = Dictionary(journal.compactMap { entry -> (String, Bool)? in
+                guard case .waitClosed(let wait, let by?) = entry.data, let allow = answers[by] else { return nil }
+                return (wait, allow)
             }) { first, _ in first }
             return journal.reduce(into: []) { moments, entry in
                 switch entry.data {
@@ -66,7 +71,7 @@ extension NiruxCloud {
                         moments.append(.run(seq: entry.seq, steps: steps, skipped: skipped))
                     }
                 case .permissionRequested(let wait, let tool, let summary):
-                    moments.append(.asked(seq: entry.seq, wait: wait, tool: tool, summary: summary, allowed: answers[wait]))
+                    moments.append(.asked(seq: entry.seq, wait: wait, tool: tool, summary: summary, allowed: got[wait]))
                 default: break
                 }
             }
@@ -125,6 +130,26 @@ extension NiruxCloud {
         case message(String, answers: String?)
         case permission(wait: String, allow: Bool)
         case stop
+    }
+}
+
+extension NiruxCloud.Command {
+    /// An Allow of a wait that pushes or merges, which the phone sends only
+    /// once Face ID says it's the owner.
+    public func needsOwner(of wait: NiruxCloud.Wait) -> Bool {
+        if case .permission(_, true) = self { wait.pushesOrMerges } else { false }
+    }
+}
+
+extension NiruxCloud.EntryData {
+    /// The answer this entry, written for `command`, holds instead: the
+    /// wait's earlier one, which the server keeps under the same key.
+    public func answer(otherThan command: NiruxCloud.Command) -> String? {
+        switch self {
+        case .permissionAnswered(let wait, let allow) where command != .permission(wait: wait, allow: allow): allow ? "Allow" : "Deny"
+        case .message(_, let text, let answers) where command != .message(text, answers: answers): "“\(text)”"
+        default: nil
+        }
     }
 }
 

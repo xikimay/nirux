@@ -126,6 +126,9 @@ public actor PhoneLink {
     private let transport: NiruxCloudClient.Transport
     private let now: @Sendable () -> Date
     private var held: NiruxCloud.DeviceToken?
+    /// Calls waiting on the sign-in under way, nil when none is: calls made
+    /// at once share one.
+    private var waiting: [CheckedContinuation<NiruxCloud.DeviceToken, any Error>]?
 
     public init(
         _ phone: NiruxCloud.PairedPhone, key: any DeviceKey, token: NiruxCloud.DeviceToken? = nil,
@@ -140,9 +143,11 @@ public actor PhoneLink {
 
     /// Runs `body` signed in; a token the server refuses is replaced once.
     public func call<Answer: Sendable>(_ body: @Sendable (NiruxCloudClient) async throws -> Answer) async throws -> Answer {
+        let used = try await current()
         do {
-            return try await body(client(try await current()))
+            return try await body(client(used))
         } catch NiruxCloudClient.Failure.answered(401, _) {
+            if let held, held != used { return try await body(client(held)) }
             return try await body(client(try await signIn()))
         }
     }
@@ -155,14 +160,22 @@ public actor PhoneLink {
     }
 
     private func signIn() async throws -> NiruxCloud.DeviceToken {
-        let token: NiruxCloud.DeviceToken
+        if waiting != nil { return try await withCheckedThrowingContinuation { waiting?.append($0) } }
+        waiting = []
+        let token: Result<NiruxCloud.DeviceToken, any Error>
+        do { token = .success(try await askToken()) } catch { token = .failure(error) }
+        if case .success(let fresh) = token { held = fresh }
+        for waiter in waiting ?? [] { waiter.resume(with: token) }
+        waiting = nil
+        return try token.get()
+    }
+
+    private func askToken() async throws -> NiruxCloud.DeviceToken {
         do {
-            token = try await client(nil).signIn(phone.device, key: key)
+            return try await client(nil).signIn(phone.device, key: key)
         } catch let failure as NiruxCloudClient.Failure where failure.saysTheChallengeExpired {
-            token = try await client(nil).signIn(phone.device, key: key)
+            return try await client(nil).signIn(phone.device, key: key)
         }
-        held = token
-        return token
     }
 
     private func client(_ token: NiruxCloud.DeviceToken?) -> NiruxCloudClient {
