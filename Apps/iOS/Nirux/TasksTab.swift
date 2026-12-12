@@ -42,7 +42,7 @@ struct TasksTab: View {
                             if allow, wait.pushesOrMerges {
                                 reviewing = Replying(task: task, wait: wait)
                             } else {
-                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) }
+                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
                             }
                         } reply: { replying = Replying(task: task, wait: $0) }
                     }
@@ -77,13 +77,13 @@ struct TasksTab: View {
             .refreshable { await list.load() }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
-                    await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait)
+                    await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait, among: list.waits(replying.task))
                         ? nil : list.refusal(replying.wait, in: replying.task)
                 }
             }
             .sheet(item: $reviewing) { reviewing in
                 PermissionSheet(
-                    task: reviewing.task, wait: reviewing.wait, list: list, asks: list.asks(reviewing.wait, in: reviewing.task, among: list.waits(reviewing.task))
+                    task: reviewing.task, wait: reviewing.wait, list: list, waits: list.waits(reviewing.task)
                 )
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {

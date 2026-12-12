@@ -7,9 +7,9 @@ struct PermissionSheet: View {
     let task: NiruxCloud.TaskSummary
     let wait: NiruxCloud.Wait
     let list: TaskList
-    /// Whether the wait still asks: answered elsewhere or closed, it ends
-    /// the sheet.
-    let asks: Bool
+    /// The task's waits, the freshest known: the wait answered elsewhere or
+    /// closed ends the sheet.
+    let waits: [NiruxCloud.Wait]
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 320
     /// Why this sheet's answer didn't hold, kept once the wait has closed.
@@ -62,9 +62,11 @@ struct PermissionSheet: View {
         .onChange(of: asks) { if !asks, !list.isAnswering(wait, in: task), refusal == nil { dismiss() } }
     }
 
+    private var asks: Bool { list.asks(wait, in: task, among: waits) }
+
     private func decide(_ allow: Bool) {
         Task {
-            let held = await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait)
+            let held = await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: waits)
             refusal = held ? nil : list.refusal(wait, in: task)
             if held { dismiss() }
         }

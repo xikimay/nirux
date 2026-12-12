@@ -156,3 +156,16 @@ public enum NiruxCloud {
         return cut
     }
 }
+
+extension NiruxCloud.TaskSummary {
+    /// A space this side can't read leaves the task readable, without its space.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id), title: try container.decode(String.self, forKey: .title),
+            owner: try container.decode(NiruxCloud.Side.self, forKey: .owner), wanted: try container.decode(NiruxCloud.Side.self, forKey: .wanted),
+            status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
+            space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space)
+        )
+    }
+}

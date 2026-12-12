@@ -58,8 +58,8 @@ struct NiruxCloudDigestTests {
         #expect(journal[3].data == .steps([.tool("Edit", target: "b.swift"), .unread("todo")], skipped: 2))
     }
 
-    /// Face ID guards what can't be taken back from a phone: a push or a
-    /// merge, however the command is written, or a GitHub tool that writes.
+    /// Face ID guards a push or a merge from a phone, however the command is
+    /// written, or a GitHub tool that writes.
     @Test(arguments: [
         ("Bash", "git push origin main", true),
         ("Bash", "git -C ../web push --force-with-lease", true),
@@ -162,11 +162,13 @@ struct NiruxCloudDigestTests {
         [{"id":"task_0000000001","title":"A","owner":"cloud","wanted":"cloud","status":"working","agent":"codex",
           "space":{"id":"s1","name":"Nirux","order":2}},
          {"id":"task_0000000002","title":"B","owner":"mac","wanted":"mac"},
-         {"id":"task_0000000003","title":"C","owner":"cloud","wanted":"cloud","agent":"a-newer-one"}]
+         {"id":"task_0000000003","title":"C","owner":"cloud","wanted":"cloud","agent":"a-newer-one"},
+         {"id":"task_0000000004","title":"D","owner":"mac","wanted":"mac","space":{"id":"s2","name":"Web","order":null}}]
         """#.utf8))
         #expect(tasks[0].space == NiruxCloud.Space(id: "s1", name: "Nirux", order: 2) && tasks[0].agent == "codex")
         #expect(tasks[1].space == nil && tasks[1].agent == nil && tasks[1].status == nil)
         #expect(tasks[2].agent == "a-newer-one", "an agent this Nirux doesn't know leaves the task readable")
+        #expect(tasks[3].title == "D" && tasks[3].space == nil, "a space it can't read leaves the task readable")
     }
 
     @Test(arguments: [

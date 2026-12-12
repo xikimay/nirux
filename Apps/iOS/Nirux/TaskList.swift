@@ -108,15 +108,18 @@ final class TaskList {
         if load == loads { loaded = true }
     }
 
-    /// Answers `wait` of `task` once, allowing a push or a merge only
-    /// once Face ID says it's the owner; whether the server has this answer.
+    /// Answers `wait` of `task` once, while it still asks among `waits`,
+    /// the freshest known; allows a push or a merge only once Face ID says
+    /// it's the owner. Whether the server has this answer.
     @discardableResult
-    func answer(_ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait) async -> Bool {
+    func answer(
+        _ task: NiruxCloud.TaskSummary, _ command: NiruxCloud.Command, wait: NiruxCloud.Wait, among waits: [NiruxCloud.Wait]
+    ) async -> Bool {
         let asked = Asked(task, wait)
         guard !answering.contains(asked) else { return false }
-        // Why: a sheet holds the wait it opened with; one answered elsewhere since takes no second answer.
-        guard !isAnswered(wait, in: task), waits(task).first(where: { $0.id == wait.id })?.answered != true else {
-            refusals[asked] = "This wait already has an answer."
+        // Why: a sheet holds the wait it opened with; one answered or closed since takes no answer the agent won't read.
+        guard asks(wait, in: task, among: waits) else {
+            refusals[asked] = "This wait already has an answer, or has closed."
             return false
         }
         answering.insert(asked)
