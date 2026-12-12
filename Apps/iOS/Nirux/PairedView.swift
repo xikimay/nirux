@@ -8,7 +8,7 @@ struct PairedView: View {
     @State private var list: TaskList
     @State private var tab = Shown.tasks
     /// The task of a notification tapped, until the Tasks tab opens it.
-    @State private var opened: String?
+    @State private var opened: Ringer.Opened?
     @Environment(\.scenePhase) private var phase
 
     private enum Shown { case tasks, board, inbox, search }
@@ -48,10 +48,10 @@ struct PairedView: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .onChange(of: ringer.opened, initial: true) { _, task in
-            guard let task else { return }
+        .onChange(of: ringer.opened, initial: true) { _, ring in
+            guard let ring else { return }
             tab = .tasks
-            opened = task
+            opened = ring
             ringer.opened = nil
         }
     }

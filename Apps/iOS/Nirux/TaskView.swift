@@ -14,14 +14,16 @@ struct TaskView: View {
     @State private var refusal: String?
     @State private var confirmingStop = false
     @State private var reviewing: NiruxCloud.Wait?
-    /// A wait to show as soon as the journal has it.
-    @State private var opening: String?
+    /// The ring tapped, whose wait shows once the journal has it: the task on screen takes it.
+    @Binding var opening: Ringer.Opened?
+    /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
+    @State private var visible = false
 
-    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: String? = nil) {
+    init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
-        _opening = State(initialValue: opening)
+        _opening = opening
     }
 
     var body: some View {
@@ -52,11 +54,10 @@ struct TaskView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task { await live.follow(through: list) }
         .onChange(of: draft) { key = UUID() }
-        .onChange(of: live.digest, initial: true) { _, digest in
-            guard let wait = digest.waits.first(where: { $0.id == opening }) else { return }
-            opening = nil
-            reviewing = wait
-        }
+        .onChange(of: live.digest, initial: true) { review() }
+        .onChange(of: opening) { review() }
+        .onChange(of: visible) { review() }
+        .onAppear { visible = true }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
@@ -66,12 +67,21 @@ struct TaskView: View {
             }
         }
         // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-        .onDisappear { (reviewing, confirmingStop) = (nil, false) }
+        .onDisappear { (reviewing, confirmingStop, visible) = (nil, false, false) }
         .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
         } message: {
             Text("The agent stops where it is. You can say more afterwards.")
         }
+    }
+
+    /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
+    private func review() {
+        guard visible, let ring = opening, ring.task == task.id else { return }
+        guard let wait = ring.review else { return opening = nil }
+        guard let found = live.digest.waits.first(where: { $0.id == wait }) else { return }
+        opening = nil
+        if !found.answered { reviewing = found }
     }
 
     /// The reply the agent waits for, if it waits for one.
