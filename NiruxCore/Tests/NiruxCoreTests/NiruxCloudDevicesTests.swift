@@ -76,6 +76,38 @@ struct NiruxCloudDevicesTests {
 }
 
 extension NiruxCloudDevicesTests {
+    /// A ring's payload, as nirux-cloud's apps/api/src/edge/apns.ts writes
+    /// it, opens its task.
+    @Test func aRingNamesItsTask() throws {
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(#"""
+        {"aps":{"alert":{"body":"A task needs you"},"sound":"default","thread-id":"task_1"},"taskId":"task_1"}
+        """#.utf8)) as? [AnyHashable: Any])
+        #expect(NiruxCloud.ringingTask(payload) == "task_1")
+        #expect(NiruxCloud.ringingTask(["aps": [:]]) == nil)
+    }
+
+    /// The server rings a phone at the APNs address it's given, as lowercase
+    /// hex; one without an APNs key says so.
+    @Test func aPhoneSaysWhereItRings() async throws {
+        let sent = Seen()
+        let answering = { (status: Int, body: String) in
+            NiruxCloudClient(server: Self.server, token: Self.phones, bearer: "t0ken") { request in
+                sent.keep(request)
+                return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        try await answering(204, "").ringHere("dev_0000000001", token: Data([0x0A, 0xFF, 0x00]), sandbox: true)
+        await #expect(throws: NiruxCloudClient.Failure.answered(status: 409, reason: "this server does not ring phones")) {
+            try await answering(409, #"{"error":"this server does not ring phones"}"#).ringHere("dev_0000000001", token: Data([1]), sandbox: false)
+        }
+        let request = try #require(sent.requests.first)
+        #expect("\(request.httpMethod ?? "") \(request.url?.path ?? "")" == "PUT /devices/dev_0000000001/push")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer t0ken")
+        let body = try JSONSerialization.jsonObject(with: try #require(request.httpBody)) as? [String: Any]
+        #expect(body?["token"] as? String == "0aff00")
+        #expect(body?["sandbox"] as? Bool == true)
+    }
+
     /// What the iPhone app calls: claim with the QR code's secret, then sign in with the same key.
     @Test func aPhoneClaimsWithTheQRCodeAndSignsInWithItsKey() async throws {
         let sent = Seen()

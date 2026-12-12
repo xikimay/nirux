@@ -4,6 +4,7 @@ import SwiftUI
 
 struct RootView: View {
     let phone: Phone
+    let ringer: Ringer
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -14,11 +15,23 @@ struct RootView: View {
             case .scanning: ScanView(phone: phone)
             case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
             case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
-            case .paired(let link): PairedView(phone: phone, link: link)
+            case .paired(let link): PairedView(phone: phone, link: link, ringer: ringer)
             case .unpairing: WaitView(title: "Unpairing…", code: nil, cancel: nil)
             }
         }
         .onChange(of: phase) { if phase == .active { phone.reread() } }
+        .onChange(of: ringer.opened != nil && !holdsAPairing, initial: true) { _, stale in
+            if stale { ringer.opened = nil }
+        }
+    }
+
+    /// Whether a pairing shows, or may once the Keychain is read: where a
+    /// ring tapped opens its task.
+    private var holdsAPairing: Bool {
+        switch phone.stage {
+        case .paired, .unread: true
+        case .unpaired, .scanning, .claiming, .waiting, .unpairing: false
+        }
     }
 }
 

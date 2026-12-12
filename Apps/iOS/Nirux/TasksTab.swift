@@ -5,6 +5,10 @@ import SwiftUI
 struct TasksTab: View {
     @Bindable var list: TaskList
     let phone: Phone
+    /// The task of a notification tapped, opened once it's set.
+    @Binding var opened: String?
+    /// Why this iPhone won't ring, when it won't.
+    let silence: String?
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
@@ -12,9 +16,11 @@ struct TasksTab: View {
     /// The wait to show once its task opens.
     private let opening: String?
 
-    init(list: TaskList, phone: Phone) {
+    init(list: TaskList, phone: Phone, opened: Binding<String?>, silence: String?) {
         self.list = list
         self.phone = phone
+        _opened = opened
+        self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
         _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
         opening = UserDefaults.standard.string(forKey: "openWait")
@@ -35,6 +41,9 @@ struct TasksTab: View {
             List {
                 if let failure = list.failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if let silence {
+                    Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
                 }
                 section("Needs You", list.needsYou) { task in
                     NavigationLink(value: task.id) {
@@ -75,6 +84,14 @@ struct TasksTab: View {
                 }
             }
             .refreshable { await list.load() }
+            .onChange(of: opened, initial: true) {
+                guard let task = opened else { return }
+                // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
+                // underneath keeps its draft, one Back away.
+                (replying, reviewing, confirmingUnpair) = (nil, nil, false)
+                if path.last != task { path.append(task) }
+                opened = nil
+            }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
                     await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait, among: list.waits(replying.task))
@@ -126,15 +143,29 @@ private struct TaskDestination: View {
     let id: String
     let list: TaskList
     let opening: String?
+    /// The loads started when this asked the list again.
+    @State private var asked: Int?
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: opening)
-        } else if list.loaded {
+        } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
+        } else if let asked, list.landed > asked {
+            ContentUnavailableView {
+                Label("Couldn’t Read the Tasks", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(list.failure ?? "")
+            } actions: {
+                Button("Try Again") { self.asked = nil }
+            }
         } else {
-            // Opened before the list ever showed.
-            ProgressView().task { await list.load() }
+            // A task the list doesn't know yet, a ring's started since its last read maybe: read once more by a later load.
+            // Why: the load outlives this view, which TaskView replaces once the list has the task.
+            ProgressView().onAppear {
+                asked = list.loads
+                Task { await list.load() }
+            }
         }
     }
 }

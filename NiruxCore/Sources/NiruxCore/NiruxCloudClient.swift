@@ -149,6 +149,12 @@ public struct NiruxCloudClient: Sendable {
         }
     }
 
+    /// Sends a request the server answers without a body.
+    func perform(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws {
+        let (data, response) = try await transport(try request(method, path, query: [], body: body, timeout: 60))
+        try Self.check(response, data)
+    }
+
     /// Hands each entry of a task's journal after number `after` to `each`
     /// as the server writes it, until the server or the network ends the
     /// stream, or the task writes nothing for `idle` seconds
