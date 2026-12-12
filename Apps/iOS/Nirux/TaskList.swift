@@ -13,6 +13,8 @@ final class TaskList {
     /// The number of the last load that read the task list, or failed to:
     /// 0 before the first.
     private(set) var landed = 0
+    /// The number of the last load that read the task list.
+    private(set) var listed = 0
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
@@ -82,7 +84,7 @@ final class TaskList {
             let listed = try await link.call { try await $0.tasks() }
             guard !Task.isCancelled, load == loads else { return }
             tasks = listed
-            landed = load
+            (landed, self.listed) = (load, load)
             let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?

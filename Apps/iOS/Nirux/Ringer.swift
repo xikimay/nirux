@@ -13,6 +13,11 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     /// The token a paired phone's server took last: offered again only
     /// once it changes.
     private var taken: (device: String, token: Data)?
+    /// Why this iPhone won't ring, when it won't.
+    var silence: String? { unregistered ?? serverSilent ?? (alertsOff ? "Notifications are off for Nirux: turn them on in Settings › Notifications › Nirux." : nil) }
+    private var unregistered: String?
+    private var serverSilent: String?
+    private var alertsOff = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -22,6 +27,11 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         token = deviceToken
+        unregistered = nil
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        unregistered = "iOS gave Nirux no address to ring this iPhone at: \(error.localizedDescription)"
     }
 
     /// Gives `link`'s server the APNs token, then asks the user to allow
@@ -29,18 +39,21 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     /// settled: false when the token should be offered again.
     func offer(to link: PhoneLink) async -> Bool {
         let device = link.phone.device
+        alertsOff = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
         guard let token, taken.map({ $0 != (device, token) }) ?? true else { return true }
         do {
             try await link.call { try await $0.ringHere(device, token: token, sandbox: Self.sandbox) }
-        } catch let refusal as NiruxCloudClient.Failure
-                    where refusal == .answered(status: 409, reason: "this server does not ring phones") || refusal.saysThePhoneIsGone {
+        } catch NiruxCloudClient.Failure.answered(409, "this server does not ring phones") {
+            serverSilent = "\(NiruxCloud.name(link.phone.server)) doesn’t ring phones: its APNs key isn’t set (nirux-cloud’s deploy/README.md)."
+            return true
+        } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
             return true
         } catch {
             return false
         }
         guard token == self.token else { return false }
-        taken = (device, token)
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        (taken, serverSilent) = ((device, token), nil)
+        alertsOff = !((try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false)
         return true
     }
 

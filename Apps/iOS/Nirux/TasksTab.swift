@@ -7,6 +7,8 @@ struct TasksTab: View {
     let phone: Phone
     /// The task of a notification tapped, opened once it's set.
     @Binding var opened: String?
+    /// Why this iPhone won't ring, when it won't.
+    let silence: String?
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
@@ -14,10 +16,11 @@ struct TasksTab: View {
     /// The wait to show once its task opens.
     private let opening: String?
 
-    init(list: TaskList, phone: Phone, opened: Binding<String?>) {
+    init(list: TaskList, phone: Phone, opened: Binding<String?>, silence: String?) {
         self.list = list
         self.phone = phone
         _opened = opened
+        self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
         _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
         opening = UserDefaults.standard.string(forKey: "openWait")
@@ -38,6 +41,9 @@ struct TasksTab: View {
             List {
                 if let failure = list.failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if let silence {
+                    Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
                 }
                 section("Needs You", list.needsYou) { task in
                     NavigationLink(value: task.id) {
@@ -140,10 +146,16 @@ private struct TaskDestination: View {
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: opening)
+        } else if let asked, list.listed > asked {
+            ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {
-            ContentUnavailableView(
-                "No Such Task", systemImage: "questionmark.circle", description: Text(list.failure ?? "It may have been removed.")
-            )
+            ContentUnavailableView {
+                Label("Couldn’t Read the Tasks", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(list.failure ?? "")
+            } actions: {
+                Button("Try Again") { self.asked = nil }
+            }
         } else {
             // A task the list doesn't know yet, a ring's started since its last read maybe: read once more by a later load.
             ProgressView().task {

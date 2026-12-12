@@ -21,7 +21,7 @@ struct PairedView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksTab(list: list, phone: phone, opened: $opened) }
+            Tab("Tasks", systemImage: "checklist", value: .tasks) { TasksTab(list: list, phone: phone, opened: $opened, silence: ringer.silence) }
             Tab("Board", systemImage: "square.grid.2x2", value: .board) {
                 ContentUnavailableView("Board", systemImage: "square.grid.2x2", description: Text("Your spaces’ board comes to the iPhone later."))
             }
