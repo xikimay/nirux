@@ -158,9 +158,10 @@ private struct TaskDestination: View {
             }
         } else {
             // A task the list doesn't know yet, a ring's started since its last read maybe: read once more by a later load.
-            ProgressView().task {
+            // Why: the load outlives this view, which TaskView replaces once the list has the task.
+            ProgressView().onAppear {
                 asked = list.loads
-                await list.load()
+                Task { await list.load() }
             }
         }
     }

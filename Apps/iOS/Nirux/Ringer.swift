@@ -49,6 +49,10 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
             return true
         } catch {
+            // Why: offered again either way; a failure that won't pass on its own is said meanwhile.
+            if !Task.isCancelled, !((error as? NiruxCloudClient.Failure)?.isPassing ?? (error is URLError)) {
+                serverSilent = "This iPhone may not ring: \(NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server))"
+            }
             return false
         }
         guard token == self.token else { return false }
