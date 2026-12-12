@@ -72,22 +72,29 @@ final class TaskList {
         do {
             let listed = try await link.call { try await $0.tasks() }
             let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
-            let read = try await withThrowingTaskGroup(of: (String, [NiruxCloud.Entry]).self) { [link] group in
+            // Why: a journal that can't be read keeps what was known of it, and the others still show.
+            let reads = await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
                 for (id, known) in followed {
-                    group.addTask { (id, known + (try await link.call { try await $0.wholeJournal(id, after: known.last?.seq ?? 0) })) }
+                    group.addTask {
+                        do {
+                            return (id, known + (try await link.call { try await $0.wholeJournal(id, after: known.last?.seq ?? 0) }), nil)
+                        } catch {
+                            return (id, known, error)
+                        }
+                    }
                 }
-                var read: [String: [NiruxCloud.Entry]] = [:]
-                for try await (id, journal) in group { read[id] = journal }
-                return read
+                var reads: [(id: String, journal: [NiruxCloud.Entry], error: (any Error)?)] = []
+                for await read in group { reads.append(read) }
+                return reads
             }
-            guard load == loads else { return }
+            guard !Task.isCancelled, load == loads else { return }
             tasks = listed
-            journals = read
-            digests = read.mapValues(NiruxCloud.Digest.init)
+            journals = Dictionary(reads.map { ($0.id, $0.journal) }) { first, _ in first }
+            digests = journals.mapValues(NiruxCloud.Digest.init)
             let open = Set(digests.values.flatMap(\.waits).map(\.id))
             sent.formIntersection(open)
             refusals = refusals.filter { open.contains($0.key) }
-            failure = nil
+            failure = reads.lazy.compactMap(\.error).first.map(reading)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
             failure = reading(error)
@@ -122,8 +129,12 @@ final class TaskList {
         }
         sent.insert(wait.id)
         refusals[wait.id] = nil
-        if case .permissionAnswered(_, let allow) = written.data, command != .permission(wait: wait.id, allow: allow) {
+        switch written.data {
+        case .permissionAnswered(_, let allow) where command != .permission(wait: wait.id, allow: allow):
             refusals[wait.id] = "This wait already had your answer: \(allow ? "Allow" : "Deny")."
+        case .message(_, let text, _) where command != .message(text, answers: wait.id):
+            refusals[wait.id] = "This wait already had your answer: “\(text)”."
+        default: break
         }
         await load()
         return refusals[wait.id] == nil

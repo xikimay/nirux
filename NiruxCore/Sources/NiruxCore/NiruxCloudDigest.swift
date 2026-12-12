@@ -85,8 +85,9 @@ extension NiruxCloud {
             /// A permission that pushes or merges, which the phone allows
             /// only once Face ID says it is its owner. Asking too often is the
             /// safe side: a command naming git, gh or GitHub and a push, a
-            /// merge or a ref it writes counts wherever the words stand, and so
-            /// does a GitHub tool that isn't a read. Aliases and scripts escape.
+            /// merge, a release, a repo sync, or an API call or a ref it writes
+            /// counts wherever the words stand, and so does a GitHub tool that
+            /// isn't a read. Aliases and scripts escape.
             public var pushesOrMerges: Bool {
                 guard case .permission(let tool, let summary) = self else { return false }
                 let name = tool.lowercased()
@@ -97,8 +98,10 @@ extension NiruxCloud {
                 }
                 let words = Set(summary.lowercased().split { !$0.isLetter && !$0.isNumber })
                 guard !words.isDisjoint(with: ["git", "gh", "hub", "github"]) else { return false }
-                return !words.isDisjoint(with: ["push", "merge", "merges"])
-                    || words.contains("refs") && !words.isDisjoint(with: ["patch", "put", "post", "delete"])
+                let writes: Set<Substring> = ["patch", "put", "post", "delete"]
+                return !words.isDisjoint(with: ["push", "merge", "merges", "release"]) || words.isSuperset(of: ["repo", "sync"])
+                    || words.contains("refs") && !words.isDisjoint(with: writes)
+                    || words.contains("api") && !words.isDisjoint(with: writes.union(["f", "field", "input", "xpatch", "xput", "xpost", "xdelete"]))
             }
         }
 

@@ -38,12 +38,14 @@ final class LiveTask {
                 take(try await list.link.call { [id] in try await $0.wholeJournal(id, after: before) })
                 trouble = nil
                 let start = journal.last?.seq ?? 0
-                try await list.link.call { [id] client in
-                    try await client.follow(id, after: start) { await self.take([$0]) }
+                do {
+                    try await list.link.call { [id] client in
+                        try await client.follow(id, after: start) { await self.take([$0]) }
+                    }
+                } catch let silence as URLError where silence.code == .timedOut {
+                    pause = .zero
+                    continue
                 }
-            } catch let silence as URLError where silence.code == .timedOut {
-                pause = .zero
-                continue
             } catch {
                 guard !Task.isCancelled else { return }
                 trouble = list.reading(error)
