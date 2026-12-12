@@ -20,6 +20,18 @@ struct RootView: View {
             }
         }
         .onChange(of: phase) { if phase == .active { phone.reread() } }
+        .onChange(of: ringer.opened != nil && !holdsAPairing, initial: true) { _, stale in
+            if stale { ringer.opened = nil }
+        }
+    }
+
+    /// Whether a pairing shows, or may once the Keychain is read: where a
+    /// ring tapped opens its task.
+    private var holdsAPairing: Bool {
+        switch phone.stage {
+        case .paired, .unread: true
+        case .unpaired, .scanning, .claiming, .waiting, .unpairing: false
+        }
     }
 }
 
