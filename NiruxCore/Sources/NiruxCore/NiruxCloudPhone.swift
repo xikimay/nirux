@@ -24,6 +24,23 @@ extension NiruxCloud {
     }
 }
 
+extension NiruxCloud {
+    /// What `error` means on a phone, which holds the token its pairing gave
+    /// and nothing to set: the Mac's advice on tokens becomes pairing again.
+    public static func phoneDiagnosis(of error: Error, server: URL) -> String {
+        switch error {
+        case let cut as URLError where cut.code == .notConnectedToInternet:
+            "This iPhone is offline."
+        case NiruxCloudClient.Failure.signInAsked, NiruxCloudClient.Failure.refused,
+             NiruxCloudClient.Failure.answered(403, "Cloudflare Access refused this request"):
+            "\(name(server)) no longer takes the token this iPhone was paired with: check the phones’ token in your Mac’s "
+                + "Settings › Nirux Cloud › Devices, then pair this iPhone again."
+        default:
+            diagnosis(of: error, server: server)
+        }
+    }
+}
+
 extension NiruxCloudClient.Failure {
     /// The server or the way to it failed, not the request: asking again may work.
     var isPassing: Bool {

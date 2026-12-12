@@ -51,7 +51,7 @@ final class Phone {
         stage = .unpaired(note: claimed ? "Stopped here. \(Self.deny)" : nil)
     }
 
-    private static let deny = "If your Mac asks to allow this iPhone, choose Deny."
+    private static let deny = "If your Mac asks to allow this iPhone, choose Deny; if it lists it under Devices, remove it there."
 
     /// Unpairs here at once, then on the server; when the server can't be
     /// told, says to remove the phone on the Mac.
@@ -83,7 +83,7 @@ final class Phone {
             do {
                 key = try PhoneKey.make()
             } catch {
-                return stage = .unpaired(note: NiruxCloud.diagnosis(of: error, server: code.server))
+                return stage = .unpaired(note: NiruxCloud.phoneDiagnosis(of: error, server: code.server))
             }
             let phone = NiruxCloud.PairedPhone(code)
             let link = PhoneLink(phone, key: key.signer)
@@ -104,14 +104,15 @@ final class Phone {
                         stage = .paired(link)
                     } catch {
                         abandon()
-                        stage = .unpaired(note: NiruxCloud.diagnosis(of: error, server: code.server))
+                        stage = .unpaired(note: "\(NiruxCloud.phoneDiagnosis(of: error, server: code.server)) \(Self.deny)")
                     }
                 case .denied: stage = .unpaired(note: "Your Mac denied this pairing.")
                 case .expired: stage = .unpaired(note: "The code ran out, or your Mac cancelled it. Show a new code on your Mac, then scan it.")
                 }
             } catch {
-                guard !Task.isCancelled else { return abandon() }
-                stage = .unpaired(note: "\(NiruxCloud.diagnosis(of: error, server: code.server)) \(Self.deny)")
+                abandon()
+                guard !Task.isCancelled else { return }
+                stage = .unpaired(note: "\(NiruxCloud.phoneDiagnosis(of: error, server: code.server)) \(Self.deny)")
             }
         }
     }

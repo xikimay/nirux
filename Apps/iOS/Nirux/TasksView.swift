@@ -53,7 +53,7 @@ struct TasksView: View {
             phone.forget(note: "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
         } catch is CancellationError {
         } catch {
-            failure = NiruxCloud.diagnosis(of: error, server: link.phone.server)
+            failure = NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)
         }
     }
 }
