@@ -75,15 +75,10 @@ struct TasksTab: View {
                 }
             }
             .refreshable { await list.load() }
-            .task {
-                while !Task.isCancelled {
-                    await list.load()
-                    try? await Task.sleep(for: .seconds(10))
-                }
-            }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusals[replying.wait.id]) { text in
                     await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait)
+                        ? nil : list.refusals[replying.wait.id]
                 }
             }
             .sheet(item: $reviewing) { reviewing in
@@ -249,9 +244,11 @@ struct StepChips: View {
 private struct ReplySheet: View {
     let replying: TasksTab.Replying
     let refusal: String?
-    let send: (String) async -> Bool
+    /// Why the reply didn't hold, or nil once the server has it.
+    let send: (String) async -> String?
     @State private var text = ""
     @State private var sending = false
+    @State private var said: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -265,7 +262,7 @@ private struct ReplySheet: View {
                 } header: {
                     Text("Your reply")
                 } footer: {
-                    if let refusal { Text(refusal).foregroundStyle(.orange) }
+                    if let refusal = said ?? refusal { Text(refusal).foregroundStyle(.orange) }
                 }
             }
             .navigationTitle("Reply")
@@ -276,7 +273,8 @@ private struct ReplySheet: View {
                     Button("Send") {
                         sending = true
                         Task {
-                            if await send(text.trimmingCharacters(in: .whitespacesAndNewlines)) { dismiss() }
+                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            if said == nil { dismiss() }
                             sending = false
                         }
                     }

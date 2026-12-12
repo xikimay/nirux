@@ -12,6 +12,8 @@ struct PermissionSheet: View {
     let asks: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 320
+    /// Why this sheet's answer didn't hold, kept once the wait has closed.
+    @State private var refusal: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -37,7 +39,7 @@ struct PermissionSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if let refusal = list.refusals[wait.id] {
+            if let refusal = refusal ?? list.refusals[wait.id] {
                 Text(refusal).font(.footnote).foregroundStyle(.orange)
             }
             HStack(spacing: 12) {
@@ -57,10 +59,14 @@ struct PermissionSheet: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
-        .onChange(of: asks) { if !asks { dismiss() } }
+        .onChange(of: asks) { if !asks, !list.answering.contains(wait.id), refusal == nil { dismiss() } }
     }
 
     private func decide(_ allow: Bool) {
-        Task { if await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait) { dismiss() } }
+        Task {
+            let held = await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait)
+            refusal = held ? nil : list.refusals[wait.id]
+            if held { dismiss() }
+        }
     }
 }

@@ -161,10 +161,10 @@ public struct NiruxCloudClient: Sendable {
         )
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (response, body) = try await follower(request) { line in
-            // Each entry is one data line, its JSON holding its number.
-            guard line.hasPrefix("data:"),
-                  let entry = try? JSONDecoder().decode(NiruxCloud.Entry.self, from: Data(line.dropFirst(5).utf8)) else { return }
-            try await each(entry)
+            // Each entry is one data line, its JSON holding its number. One that can't be read ends the
+            // stream: skipped, it would be lost, since reading on starts after the last entry handed.
+            guard line.hasPrefix("data:") else { return }
+            try await each(try JSONDecoder().decode(NiruxCloud.Entry.self, from: Data(line.dropFirst(5).utf8)))
         }
         try Self.check(response, body)
     }

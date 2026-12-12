@@ -123,6 +123,23 @@ struct NiruxCloudDigestTests {
         }
     }
 
+    /// An entry the phone can't read ends the stream instead of being
+    /// skipped: reading on starts after the last entry handed.
+    @Test func anEntryThatCantBeReadEndsTheStream() async throws {
+        let lines = [#"data: {"seq":3,"type":"task.status","data":{"status":"working"}}"#, #"data: {"seq":4,"type""#,
+                     #"data: {"seq":5,"type":"message","data":{"from":"agent","text":"Hi"}}"#]
+        let client = NiruxCloudClient(
+            server: URL(string: "https://nirux.example.com")!, token: .init(clientID: "id", clientSecret: "secret"),
+            follow: { request, line in
+                for text in lines { try await line(text) }
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+            }
+        )
+        var read: [Int] = []
+        await #expect(throws: DecodingError.self) { try await client.follow("task_0000000001", after: 2) { read.append($0.seq) } }
+        #expect(read == [3])
+    }
+
     /// A turn that ends without words never borrows the turn before's.
     @Test func aWaitWithoutWordsAsksForAReplyToNothing() throws {
         let digest = NiruxCloud.Digest(try Self.entries(#"""

@@ -23,6 +23,12 @@ struct PairedView: View {
             Tab(role: .search) { SearchTab(list: list) }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .task {
+            while !Task.isCancelled {
+                await list.load()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
     }
 }
 

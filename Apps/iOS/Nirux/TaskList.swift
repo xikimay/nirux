@@ -128,16 +128,17 @@ final class TaskList {
             return false
         }
         sent.insert(wait.id)
-        refusals[wait.id] = nil
-        switch written.data {
+        let earlier: String? = switch written.data {
         case .permissionAnswered(_, let allow) where command != .permission(wait: wait.id, allow: allow):
-            refusals[wait.id] = "This wait already had your answer: \(allow ? "Allow" : "Deny")."
+            "This wait already had your answer: \(allow ? "Allow" : "Deny")."
         case .message(_, let text, _) where command != .message(text, answers: wait.id):
-            refusals[wait.id] = "This wait already had your answer: “\(text)”."
-        default: break
+            "This wait already had your answer: “\(text)”."
+        default: nil
         }
         await load()
-        return refusals[wait.id] == nil
+        // Why: set after the load, which drops the refusals of waits the agent has closed meanwhile.
+        refusals[wait.id] = earlier
+        return earlier == nil
     }
 
     /// Sends `command` to `task`, once per `key`; why it didn’t go.
