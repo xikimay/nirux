@@ -1,6 +1,17 @@
+import CryptoKit
 import Foundation
 
 extension NiruxCloud {
+    /// The key every answer this phone gives `task`'s `wait` goes under,
+    /// from a ring or the app: the server keeps the first and hands it back
+    /// to the others.
+    public static func answerKey(task: String, wait: String) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("nirux answer \(task) \(wait)".utf8)).prefix(16))
+        // Why: a version 8 UUID (RFC 9562), which the server's z.uuid() takes.
+        (bytes[6], bytes[8]) = (bytes[6] & 0x0F | 0x80, bytes[8] & 0x3F | 0x80)
+        return bytes.withUnsafeBytes { $0.loadUnaligned(as: UUID.self) }
+    }
+
     /// The task a ring is about: nirux-cloud's APNs payload carries it as
     /// `taskId`, beside `aps`.
     public static func ringingTask(_ payload: [AnyHashable: Any]) -> String? {
@@ -75,17 +86,15 @@ extension PhoneLink {
         case needsOwner
     }
 
-    /// Gives `command` to `task` while `wait`, opened at `opened`, waits for it, once per `key`.
-    public func answer(
-        _ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String, key: UUID
-    ) async throws -> RingAnswer {
+    /// Gives `command` to `task` while `wait`, opened at `opened`, waits for it.
+    public func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async throws -> RingAnswer {
         let journal = try await call { try await $0.journal(of: task, ringOpenedAt: opened) }
         guard let open = NiruxCloud.Digest(journal).waits.first(where: { $0.id == wait && !$0.answered }) else { return .closed }
         guard !command.needsOwner(of: open) else { return .needsOwner }
-        let written = try await call { try await $0.send(command, to: task, key: key) }
+        let written = try await call { try await $0.send(command, to: task, key: NiruxCloud.answerKey(task: task, wait: wait)) }
         // Why: the server takes every answer while the wait is open, and the agent the first: one given
-        // elsewhere while this read the journal stands.
-        let after = try await call { try await $0.journal(of: task, ringOpenedAt: opened) }
+        // elsewhere while this read the journal stands. This one went, even when the check can't be read.
+        let after = (try? await call { try await $0.journal(of: task, ringOpenedAt: opened) }) ?? []
         let first = after.first { $0.data.answers(wait) } ?? written
         return first.data.answer(otherThan: command).map(RingAnswer.answeredBefore) ?? .sent
     }

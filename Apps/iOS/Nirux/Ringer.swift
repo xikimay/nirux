@@ -105,12 +105,12 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     /// Answers a ring from its notification, the app out of sight: a
     /// notification says so when the answer didn't go.
     private func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async {
-        let awake = Awake { Self.note("Nirux may not have answered: iOS stopped it first. Open the task to see.", task: task, wait: wait) }
+        let awake = Awake { Self.note("Nirux may not have answered: iOS stopped it first. Open the task to see.", for: command, task: task, wait: wait) }
         defer { awake.end() }
         let said: String? = switch Result(catching: { try PhoneStore().load() }) {
         case .success(let saved?):
             switch await Result(catching: {
-                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, openedAt: opened, of: task, key: UUID())
+                try await PhoneLink(saved.phone, key: saved.key).answer(command, toRing: wait, openedAt: opened, of: task)
             }) {
             case .success(.sent): nil
             case .success(.answeredBefore(let earlier)): "This wait already had your answer: \(earlier)."
@@ -122,13 +122,14 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         case .failure(let error): "Nirux couldn’t answer: \(error.localizedDescription)"
         }
         guard let said else { return }
-        try? await UNUserNotificationCenter.current().add(Self.note(said, task: task, wait: wait))
+        try? await UNUserNotificationCenter.current().add(Self.note(said, for: command, task: task, wait: wait))
     }
 
-    /// A notification that says how an answer to `task`'s `wait` went, and opens the task.
-    private static func note(_ said: String, task: String, wait: String) -> UNNotificationRequest {
+    /// A notification that says how `command`, an answer to `task`'s `wait`, went, and opens the task.
+    private static func note(_ said: String, for command: NiruxCloud.Command, task: String, wait: String) -> UNNotificationRequest {
         let note = UNMutableNotificationContent()
-        note.body = said
+        // Why: a reply typed in a notification is kept nowhere else.
+        note.body = if case .message(let text, _) = command { "\(said)\nYour reply: “\(text)”" } else { said }
         note.userInfo = NiruxCloud.ringingPayload(task: task)
         return UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil)
     }
@@ -154,7 +155,10 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
             case .review: [review, deny]
             case .reply: [reply]
             }
-            return UNNotificationCategory(identifier: answers.rawValue, actions: actions, intentIdentifiers: [])
+            // Why: a locked phone that hides previews says only what APNs carried, not the agent's command.
+            return UNNotificationCategory(
+                identifier: answers.rawValue, actions: actions, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "A task needs you"
+            )
         })
     }()
 

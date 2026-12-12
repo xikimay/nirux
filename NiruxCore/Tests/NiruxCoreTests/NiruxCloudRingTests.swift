@@ -48,8 +48,17 @@ struct NiruxCloudRingTests {
         let link = PhoneLink(
             NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
         ) { NiruxCloudPhoneTests.tokenNow }
-        #expect(try await link.answer(command, toRing: wait, openedAt: nil, of: "task_1", key: UUID()) == outcome)
+        #expect(try await link.answer(command, toRing: wait, openedAt: nil, of: "task_1") == outcome)
         #expect(server.asked.contains("commands") == !mine.isEmpty)
+    }
+
+    /// Every answer to one wait goes under one key the server takes, and another wait's under another.
+    @Test func answersToOneWaitShareAKey() {
+        let key = NiruxCloud.answerKey(task: "task_1", wait: "w1")
+        #expect(key == NiruxCloud.answerKey(task: "task_1", wait: "w1"))
+        #expect(key != NiruxCloud.answerKey(task: "task_1", wait: "w2"))
+        #expect(key != NiruxCloud.answerKey(task: "task_2", wait: "w1"))
+        #expect(key.uuidString.wholeMatch(of: /[0-9A-F]{8}-[0-9A-F]{4}-8[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}/) != nil)
     }
 
     /// A ring reads its task from just before its wait opened: one page, not the whole journal.
