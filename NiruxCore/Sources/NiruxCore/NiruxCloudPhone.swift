@@ -57,6 +57,11 @@ extension NiruxCloudClient.Failure {
         ].contains(self)
     }
 
+    /// The pairing ran out before this phone claimed it, or the server no longer has it.
+    var saysTheCodeRanOut: Bool {
+        [Self.answered(status: 409, reason: "this code has expired"), .answered(status: 404, reason: "device not found")].contains(self)
+    }
+
     /// The token was asked for after the challenge expired: a slow network.
     var saysTheChallengeExpired: Bool { self == .answered(status: 409, reason: "this challenge is used or expired") }
 }
@@ -80,6 +85,8 @@ extension NiruxCloudClient {
             do {
                 answer = try await claim(pairing, key: key, name: name)
                 answered = clock.now
+            } catch let failure as Failure where failure.saysTheCodeRanOut {
+                return .expired
             } catch {
                 guard Self.mayPass(error, once: shown), clock.now - answered < patience else { throw error }
                 try await Task.sleep(for: interval)

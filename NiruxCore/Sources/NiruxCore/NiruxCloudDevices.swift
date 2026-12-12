@@ -217,7 +217,8 @@ extension NiruxCloudClient {
     }
 
     public func deviceChallenge(_ id: String) async throws -> NiruxCloud.DeviceChallenge {
-        try await send("POST", "devices/\(id)/challenge")
+        // Why: a phone signs in before its calls, Unpair's included: one stuck on its way mustn't hold it for a minute.
+        try await send("POST", "devices/\(id)/challenge", timeout: 10)
     }
 
     /// Claims the pairing the QR code carries with the phone's key; asked
@@ -238,6 +239,6 @@ extension NiruxCloudClient {
 
     /// A token for the challenge signed with the key that claimed (DER).
     public func deviceToken(_ id: String, challenge: String, signature: Data) async throws -> NiruxCloud.DeviceToken {
-        try await send("POST", "devices/\(id)/token", body: ["challenge": challenge, "signature": signature.base64URL])
+        try await send("POST", "devices/\(id)/token", body: ["challenge": challenge, "signature": signature.base64URL], timeout: 10)
     }
 }

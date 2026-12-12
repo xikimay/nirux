@@ -43,6 +43,15 @@ struct NiruxCloudPhoneTests {
         await #expect(throws: NiruxCloudClient.Failure.answered(status: 502, reason: nil)) { try await Self.pair(server, patience: .zero) }
     }
 
+    /// A code scanned after it ran out, or a pairing the server no longer
+    /// has, ends as expired rather than as an error.
+    @Test(arguments: [(409, "this code has expired"), (404, "device not found")])
+    func aCodeThatRanOutEndsAsExpired(status: Int, reason: String) async throws {
+        let server = Script(["claim": [.status(status, #"{"error":"\#(reason)"}"#)]])
+        let (codes, end) = try await Self.pair(server)
+        #expect(codes.isEmpty && end == .expired)
+    }
+
     /// Once the Mac shows the code, the phone going offline for a moment
     /// keeps the pairing: the claim still waits there.
     @Test func aClaimShownOutlivesTheNetworkGoingAway() async throws {

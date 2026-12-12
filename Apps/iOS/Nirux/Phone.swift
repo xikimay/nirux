@@ -12,6 +12,8 @@ final class Phone {
         /// Claimed: the Mac shows this code beside Allow.
         case waiting(code: String)
         case paired(PhoneLink)
+        /// Telling the server, before forgetting the pairing here.
+        case unpairing
 
         /// Unpaired, with nothing to say.
         var isBare: Bool { if case .unpaired(note: .none) = self { true } else { false } }
@@ -65,7 +67,7 @@ final class Phone {
         switch stage {
         case .scanning: claimed = false
         case .claiming, .waiting: claimed = true
-        case .unpaired, .paired: return
+        case .unpaired, .paired, .unpairing: return
         }
         pairing?.cancel()
         stage = .unpaired(note: claimed ? "Stopped here. \(Self.deny)" : nil)
@@ -73,24 +75,21 @@ final class Phone {
 
     private static let deny = "If your Mac asks to allow this iPhone, choose Deny; if it lists it under Devices, remove it there."
 
-    /// Unpairs here at once, then on the server; when the server can't be
-    /// told, says to remove the phone on the Mac, even over the scanner.
+    /// Tells the server, then forgets here; when the server can't be told,
+    /// says to remove the phone on the Mac.
     func unpair() async {
         guard case .paired(let link) = stage else { return }
-        forget(link, note: nil)
+        stage = .unpairing
+        var note: String?
         do {
             _ = try await link.call { [device = link.phone.device] in try await $0.removeDevice(device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
-            switch stage {
-            case .unpaired(note: .none), .scanning: break
-            case .unpaired(note: .some), .claiming, .waiting, .paired: return
-            }
-            stage = .unpaired(
-                note: "Unpaired here, but \(NiruxCloud.name(link.phone.server)) couldn’t be told: "
-                    + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
-            )
+            note = "Unpaired here, but \(NiruxCloud.name(link.phone.server)) couldn’t be told: "
+                + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
         }
+        store.delete()
+        stage = .unpaired(note: note)
     }
 
     /// The server no longer knows the phone `link` pairs, or it was
