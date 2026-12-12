@@ -150,13 +150,13 @@ final class CloudJournalFlowTests: XCTestCase {
     func testCodexsStepsComeFromItsThreadsRollout() throws {
         let folder = try rolloutFolder()
         let rollout = RolloutFile(in: folder, startedAt: "09-30-00"), subagent = RolloutFile(in: folder, startedAt: "09-31-00")
-        try rollout.append([
-            CodexRollout.user("Ship it"),
-            CodexRollout.said("Checking the login page."),
-            CodexRollout.ran("curl -H 'Authorization: Bearer abc123def' https://api.example.com"),
-        ])
         try subagent.append([CodexRollout.user("Check the tests"), CodexRollout.ran("swift test")])
         try withCodexTask(prompt: "Ship it", beforeWorker: rollout.held() + "\n" + subagent.held(on: 4)) { harness, task, cloud, _ in
+            try rollout.append([
+                CodexRollout.user("Ship it"),
+                CodexRollout.said("Checking the login page."),
+                CodexRollout.ran("curl -H 'Authorization: Bearer abc123def' https://api.example.com"),
+            ])
             let shell = harness.shell
             cloud.version = 4
             try show(task, true)
@@ -193,6 +193,7 @@ final class CloudJournalFlowTests: XCTestCase {
         let folder = try rolloutFolder()
         let rollout = RolloutFile(in: folder, startedAt: "09-30-00"), older = RolloutFile(in: folder, startedAt: "08-00-00")
         try rollout.append([CodexRollout.user("Ship it"), CodexRollout.ran("make")])
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: rollout.url.path)
         let holds = rollout.held() + "\n" + older.held(on: 4)
         try withTask(.codex, beforeWorker: holds, workerCommand: { $0.command(named: "codex", arguments: ["resume", rollout.thread]) }) { harness, task, cloud, _ in
             cloud.version = 4
@@ -1736,13 +1737,13 @@ private struct RolloutFile {
     /// Named as one started at `time` today.
     init(in folder: URL, startedAt time: String) {
         url = folder.appendingPathComponent("rollout-2026-12-11T\(time)-\(thread).jsonl")
-        FileManager.default.createFile(atPath: url.path, contents: nil)
     }
 
-    /// The shell line that opens it on `descriptor` for the Codex launched next.
-    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)<" + NiruxShellView.shellQuotedArgument(url.path) }
+    /// The shell line that opens it on `descriptor`, made if need be, for the Codex launched next.
+    func held(on descriptor: Int = 3) -> String { "exec \(descriptor)>>" + NiruxShellView.shellQuotedArgument(url.path) }
 
     func append(_ items: [[String: Any]]) throws {
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()

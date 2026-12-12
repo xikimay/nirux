@@ -276,8 +276,8 @@ extension NiruxShellView {
     /// The reader of the rollout of `codex`'s thread, a file it holds open
     /// (an npm install: the native `codex` it runs): the proven thread's, or
     /// before Codex proves one (at its first turn's end) the oldest it
-    /// holds. A resumed thread's is read from where it ends, another's from
-    /// the start of its latest turn.
+    /// holds. A file it started is read from the start of its latest turn;
+    /// one it took up (a resumed thread), from where it ended.
     private func codexStepReader(
         of column: ColumnState, codex: ForegroundProcess, held: CloudStepReader?, snapshot: ProcessSnapshot, in workspace: WorkspaceState
     ) -> CloudStepReader? {
@@ -286,9 +286,10 @@ extension NiruxShellView {
         let rollouts = Self.rollouts(heldBy: codex.instance, in: snapshot).filter(isRollout)
         guard let path = rollouts.min(by: { ($0 as NSString).lastPathComponent < ($1 as NSString).lastPathComponent }) else { return nil }
         if let held, held.path == path { return held }
+        let created = (try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date
+        let started = created.map { $0.timeIntervalSince1970 >= codex.instance.startedAt } ?? false
         return CloudStepReader(
-            path: path, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()),
-            tailBytes: CodexLaunch.resumedThread(of: codex) == nil ? nil : 1
+            path: path, parser: CloudStepParser(agent: .codex, cwd: workspace.cwd, home: NSHomeDirectory()), tailBytes: started ? nil : 1
         )
     }
 
