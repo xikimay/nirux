@@ -20,10 +20,10 @@ struct NiruxCloudPhoneTests {
 
     /// Failed asks are asked again, the first claim too; the pairing ends at Allow, before any sign-in.
     @Test func aPairingWaitsForTheMac() async throws {
-        let server = Script(["claim": [.status(503), Self.claim(), .status(503), Self.claim(), Self.claim("approved")]])
+        let server = Script(["claim": [.status(503), Self.claim(), .status(429), .status(408), Self.claim(), Self.claim("approved")]])
         let (codes, end) = try await Self.pair(server)
         #expect(codes == [Self.code] && end == .allowed)
-        #expect(server.asked == ["claim", "claim", "claim", "claim", "claim"])
+        #expect(server.asked == ["claim", "claim", "claim", "claim", "claim", "claim"])
     }
 
     @Test(arguments: [("denied", NiruxCloud.PhonePairing.denied), ("expired", .expired), ("revoked", .expired)])

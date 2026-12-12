@@ -42,9 +42,10 @@ extension NiruxCloud {
 }
 
 extension NiruxCloudClient.Failure {
-    /// The server or the way to it failed, not the request: asking again may work.
+    /// The server or the way to it failed, or asked to wait, not the request:
+    /// asking again may work.
     var isPassing: Bool {
-        if case .answered(let status, _) = self { status >= 500 } else { false }
+        if case .answered(let status, _) = self { status >= 500 || [408, 429].contains(status) } else { false }
     }
 
     /// The server itself says it no longer knows this phone: removed on the
