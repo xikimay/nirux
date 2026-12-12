@@ -223,7 +223,7 @@ final class DevicePairingSheet: NSObject {
             let left = max(0, Int(expiresAt.timeIntervalSinceNow.rounded()))
             (title, detail) = (
                 "Scan with your iPhone",
-                "Open Nirux on your iPhone, tap Pair, and scan this code there: never with another app. "
+                "Open Nirux on your iPhone, tap Scan the Code, and scan this code there: never with another app. "
                     + "It works once, for \(left / 60):\(String(format: "%02d", left % 60)) more."
             )
         case .claimed(let device):
