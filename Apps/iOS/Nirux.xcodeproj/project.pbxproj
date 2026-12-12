@@ -6,18 +6,63 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXTargetDependency section */
+		A1C0DE000000000000000020 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1C0DE000000000000000018 /* NiruxRing */;
+			targetProxy = A1C0DE000000000000000017 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1C0DE000000000000000019 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1C0DE000000000000000013 /* NiruxRing.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		A1C0DE000000000000000017 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1C0DE00000000000000000C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1C0DE000000000000000018;
+			remoteInfo = NiruxRing;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXBuildFile section */
 		A1C0DE000000000000000001 /* NiruxCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000002 /* NiruxCore */; };
+		A1C0DE000000000000000013 /* NiruxRing.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1C0DE000000000000000014 /* NiruxRing.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A1C0DE000000000000000015 /* NiruxCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000016 /* NiruxCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A1C0DE000000000000000003 /* Nirux.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nirux.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1C0DE000000000000000014 /* NiruxRing.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NiruxRing.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A1C0DE000000000000000004 /* Nirux */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Nirux;
+			sourceTree = "<group>";
+		};
+		A1C0DE00000000000000001A /* NiruxRing */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NiruxRing;
+			sourceTree = "<group>";
+		};
+		A1C0DE00000000000000001B /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -31,6 +76,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE00000000000000001C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1C0DE000000000000000015 /* NiruxCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -38,6 +91,8 @@
 			isa = PBXGroup;
 			children = (
 				A1C0DE000000000000000004 /* Nirux */,
+				A1C0DE00000000000000001A /* NiruxRing */,
+				A1C0DE00000000000000001B /* Shared */,
 				A1C0DE000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -46,6 +101,7 @@
 			isa = PBXGroup;
 			children = (
 				A1C0DE000000000000000003 /* Nirux.app */,
+				A1C0DE000000000000000014 /* NiruxRing.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,13 +116,16 @@
 				A1C0DE00000000000000000A /* Sources */,
 				A1C0DE000000000000000005 /* Frameworks */,
 				A1C0DE00000000000000000B /* Resources */,
+				A1C0DE000000000000000019 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1C0DE000000000000000020 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A1C0DE000000000000000004 /* Nirux */,
+				A1C0DE00000000000000001B /* Shared */,
 			);
 			name = Nirux;
 			packageProductDependencies = (
@@ -75,6 +134,30 @@
 			productName = Nirux;
 			productReference = A1C0DE000000000000000003 /* Nirux.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A1C0DE000000000000000018 /* NiruxRing */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE00000000000000001F /* Build configuration list for PBXNativeTarget "NiruxRing" */;
+			buildPhases = (
+				A1C0DE00000000000000001D /* Sources */,
+				A1C0DE00000000000000001C /* Frameworks */,
+				A1C0DE00000000000000001E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE00000000000000001A /* NiruxRing */,
+				A1C0DE00000000000000001B /* Shared */,
+			);
+			name = NiruxRing;
+			packageProductDependencies = (
+				A1C0DE000000000000000016 /* NiruxCore */,
+			);
+			productName = NiruxRing;
+			productReference = A1C0DE000000000000000014 /* NiruxRing.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -87,6 +170,9 @@
 				LastUpgradeCheck = 2620;
 				TargetAttributes = {
 					A1C0DE000000000000000008 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+					A1C0DE000000000000000018 = {
 						CreatedOnToolsVersion = 26.2;
 					};
 				};
@@ -109,6 +195,7 @@
 			projectRoot = "";
 			targets = (
 				A1C0DE000000000000000008 /* Nirux */,
+				A1C0DE000000000000000018 /* NiruxRing */,
 			);
 		};
 /* End PBXProject section */
@@ -121,10 +208,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE00000000000000001E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A1C0DE00000000000000000A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE00000000000000001D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -227,6 +328,54 @@
 			};
 			name = Release;
 		};
+		A1C0DE000000000000000021 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NiruxRing.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = E4FGQ8FW7P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "NiruxRing-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.xikimay.nirux.ring;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A1C0DE000000000000000022 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = NiruxRing.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = E4FGQ8FW7P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "NiruxRing-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.xikimay.nirux.ring;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -248,6 +397,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1C0DE00000000000000001F /* Build configuration list for PBXNativeTarget "NiruxRing" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000021 /* Debug */,
+				A1C0DE000000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -259,6 +417,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		A1C0DE000000000000000002 /* NiruxCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NiruxCore;
+		};
+		A1C0DE000000000000000016 /* NiruxCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = NiruxCore;
 		};

@@ -15,13 +15,15 @@ struct TaskView: View {
     @State private var confirmingStop = false
     @State private var reviewing: NiruxCloud.Wait?
     /// A wait to show as soon as the journal has it.
-    @State private var opening: String?
+    let opening: String?
+    /// The wait `opening` named, once shown.
+    @State private var reviewed: String?
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: String? = nil) {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
-        _opening = State(initialValue: opening)
+        self.opening = opening
     }
 
     var body: some View {
@@ -52,11 +54,8 @@ struct TaskView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task { await live.follow(through: list) }
         .onChange(of: draft) { key = UUID() }
-        .onChange(of: live.digest, initial: true) { _, digest in
-            guard let wait = digest.waits.first(where: { $0.id == opening }) else { return }
-            opening = nil
-            reviewing = wait
-        }
+        .onChange(of: live.digest, initial: true) { review(opening) }
+        .onChange(of: opening) { review(opening) }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
@@ -72,6 +71,13 @@ struct TaskView: View {
         } message: {
             Text("The agent stops where it is. You can say more afterwards.")
         }
+    }
+
+    /// Shows `wait`'s sheet once the journal has it, and once only.
+    private func review(_ wait: String?) {
+        guard let wait, wait != reviewed, let open = live.digest.waits.first(where: { $0.id == wait }) else { return }
+        reviewed = wait
+        reviewing = open
     }
 
     /// The reply the agent waits for, if it waits for one.

@@ -1,0 +1,52 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import NiruxCore
+
+/// What a ring shows once the phone reads its task, and the answers given from it.
+struct NiruxCloudRingTests {
+    static let journal = #"""
+    [{"seq":1,"type":"message","data":{"from":"agent","text":"Which branch?"}},
+     {"seq":2,"type":"wait.opened","data":{"wait":"w1"}},
+     {"seq":3,"type":"permission.requested","data":{"requestId":"w2","tool":"Bash","summary":"swift test"}},
+     {"seq":4,"type":"permission.requested","data":{"requestId":"w3","tool":"Bash","summary":"git push origin main"}},
+     {"seq":5,"type":"permission.requested","data":{"requestId":"w4","tool":"Write","summary":"notes.md"}},
+     {"seq":6,"type":"permission.answered","data":{"requestId":"w4","allow":true}}]
+    """#
+
+    @Test func aRingShowsItsWaitAndTheAnswersItTakes() throws {
+        let entries = try NiruxCloudDigestTests.entries(Self.journal)
+        let task = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(#"{"id":"task_1","title":"Fix the tests","owner":"cloud","wanted":"cloud"}"#.utf8))
+        #expect(NiruxCloud.ringing(of: "w1", in: task, journal: entries) == .init(title: "Fix the tests", body: "Which branch?", answers: .reply))
+        #expect(NiruxCloud.ringing(of: "w2", in: task, journal: entries) == .init(title: "Fix the tests", body: "Asks to use Bash: swift test", answers: .allowOrDeny))
+        #expect(NiruxCloud.ringing(of: "w3", in: nil, journal: entries) == .init(title: "A task needs you", body: "Asks to use Bash: git push origin main", answers: .review))
+        #expect(NiruxCloud.ringing(of: "w4", in: task, journal: entries) == nil, "an answered wait rings no more")
+        #expect(NiruxCloud.ringing(of: "w9", in: task, journal: entries) == nil)
+    }
+
+    /// An answer from a ring goes only while its wait waits, and an Allow that pushes only through the app.
+    @Test(arguments: [
+        (NiruxCloud.Command.permission(wait: "w3", allow: false), "w3", PhoneLink.RingAnswer.sent),
+        (.message("main", answers: "w1"), "w1", .sent),
+        (.permission(wait: "w3", allow: true), "w3", .needsOwner),
+        (.permission(wait: "w4", allow: false), "w4", .closed)
+    ])
+    func anAnswerFromARingGoesWhileItsWaitWaits(command: NiruxCloud.Command, wait: String, outcome: PhoneLink.RingAnswer) async throws {
+        let server = Script([
+            "challenge": [.ok(#"{"challenge":"c1","expiresAt":"x"}"#)], "token": [.ok(NiruxCloudPhoneTests.token)],
+            "journal": [.ok(Self.journal), .ok("[]")],
+            "commands": [.ok(#"{"seq":7,"type":"permission.answered","data":{"requestId":"w3","allow":false}}"#)]
+        ])
+        let link = PhoneLink(
+            NiruxCloud.PairedPhone(NiruxCloudPhoneTests.pairing), key: NiruxCloudPhoneTests.key, token: nil, transport: server.answer
+        ) { NiruxCloudPhoneTests.tokenNow }
+        #expect(try await link.answer(command, toRing: wait, of: "task_1") == outcome)
+        #expect(server.asked.contains("commands") == (outcome == .sent))
+    }
+
+    /// The task a ring opens reads back from the payload the phone writes for it.
+    @Test func aPayloadThePhoneWritesReadsAsARing() {
+        #expect(NiruxCloud.ringingTask(NiruxCloud.ringingPayload(task: "task_1")) == "task_1")
+        #expect(NiruxCloud.ringingWait(["taskId": "task_1", "wait": "w1"]) == "w1")
+    }
+}
