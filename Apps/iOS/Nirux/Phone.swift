@@ -12,6 +12,9 @@ final class Phone {
         /// Claimed: the Mac shows this code beside Allow.
         case waiting(code: String)
         case paired(PhoneLink)
+
+        /// Unpaired, with nothing to say.
+        var isBare: Bool { if case .unpaired(note: .none) = self { true } else { false } }
     }
 
     private(set) var stage: Stage
@@ -20,10 +23,25 @@ final class Phone {
 
     init(store: PhoneStore) {
         self.store = store
+        stage = Self.read(store)
+    }
+
+    /// Reads the pairing again on coming back, once one couldn't be read:
+    /// the Keychain may have been locked when Nirux started.
+    func reread() {
+        guard case .unpaired = stage else { return }
+        let read = Self.read(store)
+        if !read.isBare { stage = read }
+    }
+
+    private static func read(_ store: PhoneStore) -> Stage {
         do {
-            stage = try store.load().map { .paired(PhoneLink($0.phone, key: $0.key)) } ?? .unpaired(note: nil)
+            return try store.load().map { .paired(PhoneLink($0.phone, key: $0.key)) } ?? .unpaired(note: nil)
         } catch {
-            stage = .unpaired(note: "Nirux couldn’t read this iPhone’s pairing: \(error.localizedDescription) Reopen Nirux, or pair it again.")
+            return .unpaired(
+                note: "Nirux couldn’t read this iPhone’s pairing: \(error.localizedDescription) Reopen Nirux; "
+                    + "before pairing again, remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
+            )
         }
     }
 
@@ -56,15 +74,18 @@ final class Phone {
     private static let deny = "If your Mac asks to allow this iPhone, choose Deny; if it lists it under Devices, remove it there."
 
     /// Unpairs here at once, then on the server; when the server can't be
-    /// told, says to remove the phone on the Mac.
+    /// told, says to remove the phone on the Mac, even over the scanner.
     func unpair() async {
         guard case .paired(let link) = stage else { return }
-        forget(note: nil)
+        forget(link, note: nil)
         do {
             _ = try await link.call { [device = link.phone.device] in try await $0.removeDevice(device) }
         } catch let failure as NiruxCloudClient.Failure where failure.saysThePhoneIsGone {
         } catch {
-            guard case .unpaired(note: .none) = stage else { return }
+            switch stage {
+            case .unpaired(note: .none), .scanning: break
+            case .unpaired(note: .some), .claiming, .waiting, .paired: return
+            }
             stage = .unpaired(
                 note: "Unpaired here, but \(NiruxCloud.name(link.phone.server)) couldn’t be told: "
                     + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
@@ -72,8 +93,10 @@ final class Phone {
         }
     }
 
-    /// The server no longer knows this phone, or it was unpaired.
-    func forget(note: String?) {
+    /// The server no longer knows the phone `link` pairs, or it was
+    /// unpaired; a link already gone leaves the phone as it is.
+    func forget(_ link: PhoneLink, note: String?) {
+        guard case .paired(let current) = stage, current === link else { return }
         store.delete()
         stage = .unpaired(note: note)
     }

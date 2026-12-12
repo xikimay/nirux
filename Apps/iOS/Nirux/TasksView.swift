@@ -50,9 +50,9 @@ struct TasksView: View {
             tasks = try await link.call { try await $0.tasks() }
             failure = nil
         } catch let refusal as NiruxCloudClient.Failure where refusal.saysThePhoneIsGone {
-            phone.forget(note: "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
-        } catch is CancellationError {
+            phone.forget(link, note: "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
         } catch {
+            guard !Task.isCancelled else { return }
             failure = NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)
         }
     }

@@ -4,15 +4,19 @@ import SwiftUI
 
 struct RootView: View {
     let phone: Phone
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        switch phone.stage {
-        case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
-        case .scanning: ScanView(phone: phone)
-        case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
-        case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
-        case .paired(let link): TasksView(phone: phone, link: link)
+        Group {
+            switch phone.stage {
+            case .unpaired(let note): UnpairedView(note: note, scan: phone.scan)
+            case .scanning: ScanView(phone: phone)
+            case .claiming: WaitView(title: "Pairing…", code: nil, cancel: phone.cancel)
+            case .waiting(let code): WaitView(title: "Check the code on your Mac", code: code, cancel: phone.cancel)
+            case .paired(let link): TasksView(phone: phone, link: link)
+            }
         }
+        .onChange(of: phase) { if phase == .active { phone.reread() } }
     }
 }
 

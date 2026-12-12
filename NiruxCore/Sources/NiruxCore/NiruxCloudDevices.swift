@@ -205,7 +205,7 @@ extension NiruxCloudClient {
 
     /// Cancels an offer or a claim, or removes a paired phone at once.
     public func removeDevice(_ id: String) async throws -> NiruxCloud.Device {
-        try await send("DELETE", "devices/\(id)")
+        try await send("DELETE", "devices/\(id)", timeout: 10)
     }
 
     /// The phone's side: claims the pairing with its key; asked again, says
