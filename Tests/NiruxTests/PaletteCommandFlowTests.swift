@@ -647,7 +647,7 @@ final class PaletteCommandFlowTests: UIFlowTestCase {
             XCTAssertEqual(controller.headline.stringValue, "2k weighted tokens used")
             controller.period.selectedSegment = 0
             NSApp.sendAction(try XCTUnwrap(controller.period.action), to: controller.period.target, from: controller.period)
-            XCTAssertEqual(controller.headline.stringValue, "500 weighted tokens")
+            XCTAssertEqual(controller.headline.stringValue, "500 weighted tokens used")
         }
     }
 
