@@ -20,7 +20,11 @@ final class CloudSettingsPane: NSObject {
     private(set) lazy var allSpacesBox = SettingsForm.checkbox("Show all my spaces", target: self, action: #selector(allSpacesAction(_:)))
     private(set) lazy var view = build()
     /// The status changed height: the window fits the pane again.
-    var onResize: (() -> Void)?
+    var onResize: (() -> Void)? {
+        didSet { devices?.onResize = onResize }
+    }
+    /// Devices: phones paired with the server, when the app gives the phones' Keychain.
+    let devices: CloudDevicesSection?
     /// Asks before Disconnect deletes the token; tests answer for the user.
     lazy var confirmDisconnect: (URL, @escaping (Bool) -> Void) -> Void = { [weak self] server, answer in
         self?.askToDisconnect(server, answer: answer)
@@ -50,8 +54,10 @@ final class CloudSettingsPane: NSObject {
         keychain: any CloudTokenStore, readServer: @escaping () -> URL?, writeServer: @escaping (URL?) -> Bool,
         listTasks: @escaping ListTasks, openPage: @escaping (URL) -> Void, tasksOnline: @escaping (URL) -> Int = { _ in 0 },
         lastCheck: @escaping () -> CloudCheck? = { nil }, noteCheck: @escaping (CloudCheck) -> Void = { _ in },
-        readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true }
+        readAllSpaces: @escaping () -> Bool = { false }, writeAllSpaces: @escaping (Bool) -> Bool = { _ in true },
+        devices: CloudDevicesSection? = nil
     ) {
+        self.devices = devices
         self.keychain = keychain
         self.readServer = readServer
         self.writeServer = writeServer
@@ -107,6 +113,7 @@ final class CloudSettingsPane: NSObject {
         clientIDField.stringValue = ""
         clientSecretField.stringValue = ""
         showControls()
+        devices?.serverChanged()
         startCheck(server, token, note: leftBehind.map {
             "The Keychain kept the token of \(Self.name($0)): delete “Nirux Cloud service token” for it in Keychain Access. "
         } ?? "", failure: "Saved, but ")
@@ -133,9 +140,12 @@ final class CloudSettingsPane: NSObject {
                 Self.log(error, "delete")
                 return self.show("The Keychain didn’t delete the token: \(error.localizedDescription) \(Self.name(server)) stays connected; try again.")
             }
+            let phonesKept = self.devices?.forget(server) == false
             self.addressField.stringValue = ""
             self.showControls()
-            self.show("Disconnected: the token is no longer in the Keychain.")
+            self.devices?.serverChanged()
+            self.show("Disconnected: the token is no longer in the Keychain." + (phonesKept
+                ? " The Keychain kept the phones’ token: delete “Nirux Cloud phones’ token” for it in Keychain Access." : ""))
         }
     }
 
@@ -212,6 +222,7 @@ final class CloudSettingsPane: NSObject {
     private func forget(_ server: URL) -> Bool {
         do {
             try keychain.delete(for: server)
+            devices?.forget(server)
             return true
         } catch {
             Self.log(error, "delete")
@@ -300,6 +311,7 @@ final class CloudSettingsPane: NSObject {
                 )
             ],
             [grid, buttons, statusLabel],
+            devices?.views ?? [],
             [
                 allSpacesBox,
                 SettingsForm.hint(

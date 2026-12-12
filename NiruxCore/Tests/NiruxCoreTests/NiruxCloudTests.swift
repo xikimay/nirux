@@ -59,6 +59,7 @@ struct NiruxCloudTests {
         #expect(say(NiruxCloudClient.Failure.answered(status: 404, reason: "task not found")) == "The server answered 404: task not found.")
         #expect(say(NiruxCloudClient.Failure.answered(status: 530, reason: nil)).contains("the tunnel or the server is down"))
         #expect(say(NiruxCloudClient.Failure.answered(status: 409, reason: "not the owner")) == "The server answered 409: not the owner.")
+        #expect(say(NiruxCloudClient.Failure.answered(status: 403, reason: "Cloudflare Access refused this request")).contains("NIRUX_MAC_CLIENT_ID"))
         #expect(say(NiruxCloudClient.Failure.unreadable("no id")).hasPrefix("nirux.example.com answered, but not as a nirux-cloud server"))
         #expect(say(NiruxCloudClient.Failure.keyTaken) == "The server holds another entry under this key.")
         #expect(!NiruxCloudClient.Failure.keyTaken.saysTheTaskWasNotTaken)

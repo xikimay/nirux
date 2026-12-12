@@ -1,0 +1,84 @@
+import CryptoKit
+import Foundation
+import NiruxCore
+import Testing
+
+struct NiruxCloudDevicesTests {
+    static let server = URL(string: "https://nirux.example.com")!
+    static let phones = NiruxCloud.ServiceToken(clientID: "phones.access", clientSecret: "ph0nes")
+    /// P-256's generator point: the vectors of nirux-cloud's keys.test.ts.
+    static let generator = Data(base64URL: "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU")!
+
+    @Test func thePhoneProvesTheSecretAndShowsTheCodeAsTheServerChecksThem() {
+        let secret = Data(repeating: 7, count: 32).base64URL
+        #expect(NiruxCloud.Pairing.proof(secret: secret, publicKey: Self.generator) == "AeyP0WPkYcdLWMUs8dP2Xz2rRI4jQ3gQgxzbqpiRFbs")
+        #expect(NiruxCloud.Pairing.code(publicKey: Self.generator) == "777187")
+        #expect(NiruxCloud.Pairing.proof(secret: "not base64!", publicKey: Self.generator) == nil)
+    }
+
+    @Test func theQRCodeCarriesThePairingToThePhone() throws {
+        let code = NiruxCloud.PairingCode(
+            server: Self.server, device: "dev_0000000001", secret: Data(repeating: 1, count: 32).base64URL, token: Self.phones
+        )
+        #expect(code.url.scheme == "nirux" && code.url.host == "pair")
+        #expect(NiruxCloud.PairingCode(url: code.url) == code)
+        let tampered = { (name: String, value: String) -> URL in
+            var parts = try #require(URLComponents(url: code.url, resolvingAgainstBaseURL: false))
+            parts.queryItems = parts.queryItems?.map { $0.name == name ? URLQueryItem(name: name, value: value) : $0 }
+            return try #require(parts.url)
+        }
+        #expect(NiruxCloud.PairingCode(url: try tampered("server", "http://nirux.example.com")) == nil, "never a token in the clear")
+        #expect(NiruxCloud.PairingCode(url: try tampered("secret", "c2hvcnQ")) == nil)
+        #expect(NiruxCloud.PairingCode(url: try tampered("key", "")) == nil)
+        #expect(NiruxCloud.PairingCode(url: URL(string: "https://pair?device=x")!) == nil)
+    }
+
+    @Test func aPairedPhoneSignsInWithItsKeyAndCarriesItsToken() async throws {
+        let sent = Seen()
+        let key = P256.Signing.PrivateKey()
+        let client = NiruxCloudClient(server: Self.server, token: Self.phones) { request in
+            sent.keep(request)
+            let answer: String = switch request.url!.path {
+            case "/devices/dev_0000000001/claim": #"{"state":"approved","code":"123456"}"#
+            case "/devices/dev_0000000001/challenge": #"{"challenge":"c","expiresAt":"2026-12-10T10:01:00.000Z"}"#
+            case "/devices/dev_0000000001/token": #"{"token":"t0ken","expiresAt":"2026-12-10T11:00:00.000Z"}"#
+            default: "[]"
+            }
+            return (Data(answer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let publicKey = key.publicKey.x963Representation
+        let claimed = try await client.claimDevice("dev_0000000001", publicKey: publicKey, proof: "p", name: "iPhone")
+        let challenge = try await client.deviceChallenge("dev_0000000001")
+        let text = NiruxCloud.Pairing.signedText(device: "dev_0000000001", challenge: challenge.challenge)
+        let signature = try key.signature(for: text).derRepresentation
+        let token = try await client.deviceToken("dev_0000000001", challenge: challenge.challenge, signature: signature)
+        _ = try await NiruxCloudClient(server: Self.server, token: Self.phones, bearer: token.token, transport: { request in
+            sent.keep(request)
+            return (Data("[]".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }).tasks()
+
+        #expect(claimed.state == .approved && claimed.code == "123456")
+        #expect(String(data: text, encoding: .utf8) == "nirux device token\ndev_0000000001\nc")
+        let requests = sent.requests
+        #expect(requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" } == [
+            "POST /devices/dev_0000000001/claim", "POST /devices/dev_0000000001/challenge",
+            "POST /devices/dev_0000000001/token", "GET /tasks"
+        ])
+        let claim = try JSONSerialization.jsonObject(with: try #require(requests[0].httpBody)) as? [String: String]
+        #expect(claim?["publicKey"].flatMap { Data(base64URL: $0) } == publicKey)
+        let signIn = try JSONSerialization.jsonObject(with: try #require(requests[2].httpBody)) as? [String: String]
+        let sent2 = try #require(signIn?["signature"].flatMap { Data(base64URL: $0) })
+        #expect(key.publicKey.isValidSignature(try P256.Signing.ECDSASignature(derRepresentation: sent2), for: text))
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(requests[3].value(forHTTPHeaderField: "Authorization") == "Bearer t0ken")
+        #expect(requests[3].value(forHTTPHeaderField: "CF-Access-Client-Id") == "phones.access")
+    }
+}
+
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [URLRequest] = []
+
+    var requests: [URLRequest] { lock.withLock { kept } }
+    func keep(_ request: URLRequest) { lock.withLock { kept.append(request) } }
+}
