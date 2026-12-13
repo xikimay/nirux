@@ -31,12 +31,28 @@ extension NiruxCloud {
         switch error {
         case let cut as URLError where cut.code == .notConnectedToInternet:
             "This iPhone is offline."
-        case NiruxCloudClient.Failure.signInAsked, NiruxCloudClient.Failure.refused,
-             NiruxCloudClient.Failure.answered(403, "Cloudflare Access refused this request"):
+        case _ where refusesTheToken(error):
             "\(name(server)) no longer takes the token this iPhone was paired with: check the phones’ token in your Mac’s "
                 + "Settings › Nirux Cloud › Devices, then pair this iPhone again."
         default:
             diagnosis(of: error, server: server)
+        }
+    }
+
+    /// `phoneDiagnosis` while the phone pairs: a token refused is the one the code carried.
+    public static func pairingDiagnosis(of error: Error, server: URL) -> String {
+        guard refusesTheToken(error) else { return phoneDiagnosis(of: error, server: server) }
+        return "\(name(server)) refused the phones’ token this code carried: check it in your Mac’s Settings › Nirux Cloud › "
+            + "Devices, then show a new code."
+    }
+
+    private static func refusesTheToken(_ error: Error) -> Bool {
+        switch error {
+        case NiruxCloudClient.Failure.signInAsked, NiruxCloudClient.Failure.refused,
+             NiruxCloudClient.Failure.answered(403, "Cloudflare Access refused this request"):
+            true
+        default:
+            false
         }
     }
 }
