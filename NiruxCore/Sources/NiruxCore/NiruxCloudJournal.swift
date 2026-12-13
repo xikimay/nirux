@@ -53,6 +53,7 @@ extension NiruxCloud {
         case status(String)
         /// The Claude conversation the agent runs.
         case session(String)
+        case role(NiruxCloud.Role?)
         /// The space the task is in, as its owner names it last.
         case space(NiruxCloud.Space)
         /// What the agent did since the last steps, in order; `skipped`:
@@ -161,6 +162,7 @@ extension NiruxCloud.EntryData: Codable {
         var allow: Bool?
         var wait: String?
         var by: Int?
+        var role: NiruxCloud.Role?
         var space: NiruxCloud.Space?
         var steps: [NiruxCloud.Step]?
         var skipped: Int?
@@ -179,6 +181,8 @@ extension NiruxCloud.EntryData: Codable {
             return fields.status.map(Self.status)
         case "agent.session":
             return fields.id.map(Self.session)
+        case "task.role":
+            return .role(fields.role)
         case "task.space":
             return fields.space.map(Self.space)
         case "steps":
@@ -205,6 +209,7 @@ extension NiruxCloud.EntryData: Codable {
         switch self {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
+        case .role(let role): ("task.role", Fields(role: role))
         case .space(let space): ("task.space", Fields(space: space))
         case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
         case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
@@ -223,7 +228,11 @@ extension NiruxCloud.EntryData: Codable {
         }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(written.type, forKey: .type)
-        try container.encode(fields, forKey: .data)
+        if case .role(nil) = self {
+            try container.encode(["role": NiruxCloud.Role?.none], forKey: .data)
+        } else {
+            try container.encode(fields, forKey: .data)
+        }
     }
 }
 

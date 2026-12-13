@@ -64,6 +64,9 @@ struct TasksView: View {
                 .listRowInsets(EdgeInsets())
                 ForEach(groups) { group in
                     Section {
+                        ForEach(group.agents, id: \.id) { task in
+                            NavigationLink(value: task.id) { row(task) }
+                        }
                         ForEach(group.tasks, id: \.id) { task in NavigationLink(value: task.id) { row(task) } }
                     } header: {
                         if list.shownSpace == nil || groups.count > 1 || group.space?.id != list.shownSpace?.id {
@@ -148,7 +151,7 @@ struct TasksView: View {
                     Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
                 }
             } reply: { replying = Replying(task: task, wait: $0) }
-        } else if TaskList.status(task) == .working {
+        } else if task.role == nil, TaskList.status(task) == .working {
             VStack(alignment: .leading, spacing: 8) {
                 TaskTitle(task: task)
                 StepChips(steps: list.digests[task.id]?.steps ?? [])
@@ -222,15 +225,18 @@ struct TaskTitle: View {
     let task: NiruxCloud.TaskSummary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(task.title).font(.headline)
-            Text(Self.line(task, status: TaskList.status(task))).font(.footnote).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            if let role = task.role { AgentBadge(role: role) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title).font(.headline)
+                Text(Self.line(task, status: TaskList.status(task))).font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
     /// "Claude online · idle": the agent, where it runs, and its status.
     static func line(_ task: NiruxCloud.TaskSummary, status: NiruxCloud.Status?) -> String {
-        let agent = task.agentName
+        let agent = task.role?.kind == .lead ? "Lead · " + task.agentName : task.agentName
         let place = task.owner == .mac ? "on your Mac" : "online"
         let said = switch status {
         case .working?: " · working"

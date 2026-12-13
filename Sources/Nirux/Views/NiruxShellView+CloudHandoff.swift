@@ -473,7 +473,25 @@ extension NiruxShellView {
         cloudNewsReading = true
         Task { [self] in
             defer { cloudNewsReading = false }
-            for task in running { await readNews(of: task.id, on: task.server, client: task.client) }
+            for task in running {
+                await readNews(of: task.id, on: task.server, client: task.client)
+                await updateOnlineRole(of: task.id, on: task.server, client: task.client)
+            }
+        }
+    }
+
+    private func updateOnlineRole(of id: String, on server: URL, client: NiruxCloudClient) async {
+        guard let task = workspaces.first(where: { $0.cloudTask?.server == server && $0.cloudTask?.id == id }),
+              !task.isLead, let summary = cloudStatuses[id], summary.owner == .cloud, summary.wanted == .cloud,
+              cloudJournalCenter.showsAllSpaces || showsTasksInCloud(inSpace: task.profileID) == true,
+              speaksMacTasks(server, client: client, now: Date()),
+              (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol else { return }
+        let role = Self.cloudRole(of: task)
+        if summary.role != role {
+            _ = try? await client.append(.role(role), to: id, key: UUID())
+        }
+        if let space = cloudSpace(of: task), summary.space != space {
+            _ = try? await client.append(.space(space), to: id, key: UUID())
         }
     }
 

@@ -57,6 +57,7 @@ final class TaskList {
     /// The tasks of a space, or of none.
     struct Group: Identifiable {
         let space: NiruxCloud.Space?
+        let agents: [NiruxCloud.TaskSummary]
         let tasks: [NiruxCloud.TaskSummary]
         var id: String? { space?.id }
     }
@@ -74,7 +75,10 @@ final class TaskList {
             + found.filter { !isAsking($0) && Self.status($0) != .working }
         return (spaces.map(Optional.some) + [nil]).compactMap { space in
             let tasks = ranked.filter { $0.space?.id == space?.id }
-            return tasks.isEmpty ? nil : Group(space: space, tasks: tasks)
+            guard !tasks.isEmpty else { return nil }
+            let agents = tasks.filter { $0.role?.kind == .lead } + tasks.filter { $0.role?.kind == .agent }
+            let others = tasks.filter { $0.role == nil }
+            return Group(space: space, agents: agents, tasks: others)
         }
     }
 

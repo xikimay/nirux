@@ -9,6 +9,21 @@ public struct AgentCharacter: Codable, Hashable, Sendable {
 
     public enum Light: String, Codable, CaseIterable, Sendable {
         case coral, sky, lime, cyan, sand, pink, periwinkle, cream, mint, lilac
+
+        public var rgb: UInt32 {
+            switch self {
+            case .coral: 0xF28B7D
+            case .sky: 0x82B8F5
+            case .lime: 0xBBD46E
+            case .cyan: 0x5EC6D0
+            case .sand: 0xE6BC7E
+            case .pink: 0xF191BE
+            case .periwinkle: 0x9EA0F6
+            case .cream: 0xEAE4D6
+            case .mint: 0x72D4B2
+            case .lilac: 0xC89CF0
+            }
+        }
     }
 
     public var shape: Shape
