@@ -180,9 +180,10 @@ final class MergeQueueShellTests: XCTestCase {
         let entries = [MQ.entry(52, head: MQ.sha("a")), MQ.entry(54, head: MQ.sha("b"))]
         XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, startedByLead: true))
         XCTAssertTrue(waitUntil("the Lead hears #54 left") { !left().isEmpty })
-        XCTAssertEqual(left(), [MergeQueue.leadLeftNotice(repository: "acme/widgets", left: [
+        let notice = try XCTUnwrap(MergeQueue.leadLeftNotice(repository: "acme/widgets", left: [
             (number: 54, reason: MergeQueue.StopReason(kind: .conflict, message: ""))
-        ])])
+        ]))
+        XCTAssertEqual(left(), ["[Nirux Mission] " + notice])
         shell.mergeQueueDidChange(projectID: "project")
         XCTAssertEqual(left().count, 1, "once")
         queue.stop()
