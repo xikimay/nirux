@@ -708,6 +708,10 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(MergeQueue.Forecast(.composed(left)).text, "Forecast on the running train: #18 conflicts with what the running "
             + "train lands in Sources/App.swift; #20 conflicts with #16; git merges #16. The next train is composed anew once this one "
             + "has landed.")
+        // A Stop: the Lead hears which ones never rode.
+        let stopped = MergeQueue.Phase.stopped(MergeQueue.StopReason(kind: .checks, message: "Red."))
+        XCTAssertEqual(MergeQueue.leadEndNotice(repository: "acme/widgets", phase: stopped, isLeads: true, merged: [12], waiting: [16, 18],
+                                                current: 14)?.hasSuffix(" #16, #18 waited for the next train: queue them again."), true)
         let unread = MergeQueue.Forecast(.notFetched("git couldn’t fetch the commits: no route to host."))
         XCTAssertFalse(unread.leavesOut)
         XCTAssertEqual(unread.text, "No forecast on the running train: git couldn’t fetch the commits: no route to host.")

@@ -47,7 +47,7 @@ extension MergeQueue {
     /// stop that waiting can't fix (an agent busy, GitHub not answering) asks
     /// for no new queue.
     static func leadEndNotice(
-        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], current: Int?
+        repository: String, phase: Phase, isLeads: Bool, merged: [Int], left: [Int] = [], waiting: [Int] = [], current: Int?
     ) -> String? {
         guard isLeads else { return nil }
         switch phase {
@@ -60,8 +60,10 @@ extension MergeQueue {
             }
             let landed = merged.isEmpty ? "" : " " + merged.map { "#\($0)" }.joined(separator: ", ")
                 + " landed: close their tasks with close_task."
+            let waited = waiting.isEmpty ? "" : " " + waiting.map { "#\($0)" }.joined(separator: ", ")
+                + " waited for the next train: queue \(waiting.count == 1 ? "it" : "them") again."
             return "The merge queue of \(repository) stopped" + (current.map { " on #\($0)" } ?? "")
-                + " (\(reason.kind.rawValue))." + next + landed
+                + " (\(reason.kind.rawValue))." + next + landed + waited
         case .finished:
             let leftIt = left.isEmpty ? "" : " " + left.map { "#\($0)" }.joined(separator: ", ")
                 + " left it, an agent still busy: queue it again once that agent is back at its prompt."

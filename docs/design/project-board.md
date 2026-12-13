@@ -968,7 +968,7 @@ drivers and attributes don't apply, nor a proxy set only in git's
 configuration; a github.com entry in `~/.netrc` signs git in before gh is
 asked. A saved queue stopped on a PR that holds another reads as none in an
 older Nirux. A PR GitHub calls CONFLICTING still can't be selected in the
-sheet, even when git would merge it. Past 12 PRs, a conflict costs the PRs
+sheet (section 3.10). Past 12 PRs, a conflict costs the PRs
 that come after it in the order. The push is tested against local
 repositories, not against GitHub. A train with a PR that changes a workflow
 needs the `workflow` scope on gh's token (gh asks for it when it signs git in
@@ -988,6 +988,49 @@ Rejected:
   one run.
 - **A speculative train** built on one that hasn't landed. The first one's
   merge is a new commit, so the strict rule runs the second again.
+
+### 3.10 Pull requests added while a train runs
+
+A train's cycle takes 50 to 90 minutes, and pull requests get ready meanwhile.
+A queue that runs a train takes them, for the train after it:
+
+- **Confirmed like a Start.** `queue_merge` with the cadence `train` while a
+  train runs reads the same things and passes the same checks as a Lead's
+  Start (permission, reviews, paths, checks, the base's last run), or opens
+  the sheet where the Lead can't start a queue. On the Board, the Merge
+  station of a pull request the queue doesn't hold stays open: it joins the
+  list, the queue's line counts what waits ("2 to add to the next train"),
+  and the repository's menu opens the same sheet (Add 2 to the Next Train…),
+  with the train's cadence alone. The queue's own pull requests can't be
+  taken out of the list.
+- **The train that runs isn't changed.** The engine takes them as an event
+  (`MergeQueue.Event.add`): new entries, in the last batch still to ride or
+  in one more. Its train, its batch, its branch and its pull request stay as
+  they are, and nothing is sent to GitHub for them.
+- **Composed on the real tip.** Once the trains before it have landed and
+  their post-merge run is read, the batch is checked again, each pull request
+  at its confirmed head, and git composes it on the base's tip as it is then
+  (section 3.9). A head that moved since stops the queue there, as at any
+  train's start.
+- **A forecast, on this Mac only.** When pull requests are added, git tries
+  the next batch on the commit of the train that runs, in a third repository
+  (`<name>.forecast.git`: a train being composed or pushed keeps its own).
+  Nothing is pushed and nothing is decided by it: the journal has the result,
+  and the space's Lead, or the user, hears of a pull request that doesn't
+  merge there, while its agent has the train's time to fix it. There is none
+  before the train is published.
+- **Stop.** The entries that waited stay in the saved queue and in the next
+  Start's list. A Lead hears which ones didn't ride.
+
+Not done: a second train's checks running while the first one's post-merge
+run goes on. It would shorten the cycle and put fewer pull requests in each
+run, the opposite of what a train is for. A pull request GitHub calls
+CONFLICTING stays out of the list. That verdict comes from GitHub's test
+merge of the head into the base, and none of the false conflicts of section
+3.9 did: they were `POST merges` into a train's branch, of pull requests
+GitHub called MERGEABLE. Until a case shows otherwise, such a pull request
+waits for its agent, not for the composer to say the same once a train has
+landed.
 
 ## 4. Guardrails
 

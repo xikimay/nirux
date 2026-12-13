@@ -1051,6 +1051,9 @@ extension NiruxShellView {
                                              numbers: fresh, parent: parent, answer: answer)
             }
             fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub) }
+            // The queue stays the Lead's, which hears its end.
+            let proposalKey = space.id + " " + chosen.gitHub.ownerAndName
+            leadQueueProposals[proposalKey]?.append(contentsOf: fresh)
             requestMergeQueueStart(board: board, section: chosen.section.id)
             guard mergeQueueConfirmation != nil else {
                 return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)

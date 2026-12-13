@@ -156,7 +156,8 @@ extension NiruxShellView {
             }.map(\.number)
             guard was?.isActive == true, let text = MergeQueue.leadEndNotice(
                 repository: repository, phase: engine.phase, isLeads: isLeads,
-                merged: engine.entries.filter { $0.step == .done }.map(\.number), left: left, current: current
+                merged: engine.entries.filter { $0.step == .done }.map(\.number), left: left,
+                waiting: engine.cadence == .train ? engine.entries.filter { $0.step == .waiting }.map(\.number) : [], current: current
             ), let lead = leadMissionParent(inSpace: projectID) else { continue }
             tellProposer(lead, text)
         }
