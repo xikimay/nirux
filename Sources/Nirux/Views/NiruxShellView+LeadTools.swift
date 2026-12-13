@@ -1191,6 +1191,7 @@ extension NiruxShellView {
                 return answer("The Lead couldn’t add to the running train. " + refusal.message + " Queue them once it ends.", true)
             }
             mergeQueueDidChange(projectID: key.projectID)
+            forecastNextTrain(controller)
             answer("Added " + numbers.map { "#\($0)" }.joined(separator: ", ") + " to " + settings.repository
                 + "'s running queue: they ride the train after the one running, composed on " + settings.baseBranch
                 + "’s tip once it has landed. The running train isn’t changed.", false)

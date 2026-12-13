@@ -260,6 +260,23 @@ final class MergeQueueController {
         return nil
     }
 
+    /// git's trial of the next batch on the commit of the train that runs:
+    /// on this Mac, nothing pushed, noted in the journal. `completion` gets
+    /// its words when a pull request doesn't merge there.
+    func forecast(then completion: @escaping @MainActor @Sendable (String?) -> Void) {
+        guard let driver, let request = driver.engine.forecastRequest else { return completion(nil) }
+        let client = self.client
+        let folders = local.folders()
+        let settings = driver.engine.settings
+        MergeQueueDriver.runOffMain({ client.compose(request, folders: folders, settings: settings) }, then: { [weak self] answer in
+            guard let self, self.driver === driver, self.isRunning else { return }
+            let forecast = MergeQueue.Forecast(answer)
+            let note = MergeQueue.Note(number: nil, step: "forecast", message: forecast.text)
+            self.write(lines: [MergeQueue.Journal.line(note, at: self.clock.date())], saved: nil)
+            completion(forecast.leavesOut ? forecast.text : nil)
+        })
+    }
+
     /// A new list (`isNewOrder`: its order is the user's if it isn't by
     /// number), or the list with pull requests removed: the user's order
     /// stays theirs until the list is empty, which starts over by number.

@@ -28,6 +28,9 @@ extension MergeQueue {
         /// The head of every open pull request of the repository.
         let open: [Int: String]
         let identity: Identity
+        /// A trial, never published: composed in a repository of its own,
+        /// since a train being composed or pushed keeps its.
+        var isForecast = false
     }
 
     struct Composition: Equatable, Sendable {
@@ -53,6 +56,36 @@ extension MergeQueue {
         let leftOut: [LeftOut]
         /// The commits the train brings to the base: the riders' and its own merges.
         let commits: Set<String>
+    }
+
+    /// What a trial of the next train's pull requests says, on the commit of
+    /// the train that runs.
+    struct Forecast: Equatable, Sendable {
+        let text: String
+        /// git left one out: worth its agent's time before that train.
+        let leavesOut: Bool
+
+        init(_ answer: CompositionAnswer) {
+            switch answer {
+            case .composed(let composition):
+                let files = { (paths: [String]) in paths.isEmpty ? "" : " in \(WorktreeCleanup.summarized(paths))" }
+                let numbers = { (list: [Int]) in list.map { "#\($0)" }.joined(separator: ", ") }
+                let left = composition.leftOut.map { left in
+                    switch left.reason {
+                    case .conflictsWithBase(let paths): "#\(left.number) conflicts with what the running train lands\(files(paths))"
+                    case .conflicts(let others, let paths): "#\(left.number) conflicts with \(numbers(others))\(files(paths))"
+                    case .needs(let other): "#\(left.number) holds the head of #\(other), which doesn’t ride with it"
+                    }
+                }
+                let merged = composition.parts.isEmpty ? [] : ["git merges \(numbers(composition.parts.map(\.number)))"]
+                leavesOut = !left.isEmpty
+                text = "Forecast on the running train: \((left + merged).joined(separator: "; ")). The next train is composed anew "
+                    + "once this one has landed."
+            case .notFetched(let message), .failed(let message):
+                leavesOut = false
+                text = "No forecast on the running train: \(message)"
+            }
+        }
     }
 
     enum CompositionAnswer: Equatable, Sendable {
@@ -131,13 +164,14 @@ extension MergeQueue {
 
         /// Its repository on this Mac for `settings`, signed in to GitHub as gh is.
         static func installed(
-            folders: [String], settings: BoardConfig.QueueSettings, dryRun: Bool, tools: WorktreeCleanup.Tools = .installed
+            folders: [String], settings: BoardConfig.QueueSettings, dryRun: Bool, forecast: Bool = false,
+            tools: WorktreeCleanup.Tools = .installed
         ) -> Composer {
             let repository = settings.gitHubRepository
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("nirux-train", isDirectory: true)
                 .appendingPathComponent(repository.owner, isDirectory: true)
-                .appendingPathComponent(repository.name + (dryRun ? ".dry-run.git" : ".git"), isDirectory: true)
+                .appendingPathComponent(repository.name + (forecast ? ".forecast.git" : dryRun ? ".dry-run.git" : ".git"), isDirectory: true)
             let clones = ProjectBoard.readLocal(folders: folders, tools: tools).repositories
                 .filter { $0.remotes.contains { $0.hasOwnerAndName(of: repository) } }
             // gh's token only, asked by git: never on a command line.

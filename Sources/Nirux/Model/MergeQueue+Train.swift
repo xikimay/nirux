@@ -357,13 +357,8 @@ extension MergeQueue.Engine {
         waited.removeAll { open[$0] == nil }
         let first = waited.compactMap { number in riders.first { entries[$0].number == number } }
         let order = first + riders.filter { !first.contains($0) }
-        let owner = settings.repository.prefix { $0 != "/" }
         let request = MergeQueue.CompositionRequest(
-            base: tip,
-            riders: order.map { entries[$0] }.map { entry in
-                .init(number: entry.number, head: entry.confirmedHead, message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
-            },
-            waited: first.count, open: open, identity: identity
+            base: tip, riders: order.map { rider(entries[$0]) }, waited: first.count, open: open, identity: identity
         )
         note("Composing a train of \(Self.numbers(order.map { entries[$0].number })) on \(settings.baseBranch) at \(Self.short(tip))")
         read([.composition(request)], for: .train(.compose(request)))
@@ -855,6 +850,25 @@ extension MergeQueue.Engine {
         entries += confirmed.map(MergeQueue.Entry.init)
         if groups.count > 1 { groups[groups.count - 1] += added } else { groups.append(added) }
         note("Added \(Self.numbers(confirmed.map(\.number))) for the train after this one")
+    }
+
+    /// A pull request to merge, under the message GitHub gives its merge.
+    private func rider(_ entry: MergeQueue.Entry) -> MergeQueue.CompositionRequest.Rider {
+        let owner = settings.repository.prefix { $0 != "/" }
+        return .init(number: entry.number, head: entry.confirmedHead,
+                     message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
+    }
+
+    /// A trial of the next batch on the commit of the train that runs: none
+    /// before that train is published, or with no batch after it.
+    var forecastRequest: MergeQueue.CompositionRequest? {
+        guard let head = train?.parts.last?.commit, groups.count > 1 else { return nil }
+        let next = groups[1].map { entries[$0] }
+        return MergeQueue.CompositionRequest(
+            base: head, riders: next.map(rider), waited: 0,
+            open: Dictionary(next.map { ($0.number, $0.confirmedHead) }, uniquingKeysWith: { first, _ in first }),
+            identity: MergeQueue.Identity(name: "Nirux forecast", email: "forecast@nirux.invalid"), isForecast: true
+        )
     }
 
     // MARK: Answers

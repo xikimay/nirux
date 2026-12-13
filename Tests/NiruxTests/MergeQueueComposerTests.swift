@@ -248,6 +248,13 @@ final class MergeQueueComposerTests: XCTestCase {
         ])
     }
 
+    func testAForecastAndADryRunComposeInRepositoriesOfTheirOwn() {
+        let directories = [(false, false), (true, false), (false, true), (true, true)].map { dryRun, forecast in
+            MergeQueue.Composer.installed(folders: [], settings: MQ.settings(), dryRun: dryRun, forecast: forecast).directory.lastPathComponent
+        }
+        XCTAssertEqual(directories, ["widgets.git", "widgets.dry-run.git", "widgets.forecast.git", "widgets.forecast.git"])
+    }
+
     func testGitFailingIsNotAConflict() throws {
         let one = try head("feat/1", ["a.txt": "a\n"])
         // A fetch that fails is a read GitHub didn't answer: the queue tries it again.

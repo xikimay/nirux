@@ -381,9 +381,21 @@ extension NiruxShellView {
         if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation) : controller.start(confirmation) {
             return panel.showError(refusal.message)
         }
+        if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
         dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
         panel.dismiss()
         mergeQueueDidChange(projectID: panel.projectID)
+    }
+
+    /// git's trial of what a running train's queue was just given: the
+    /// space's Lead, or the user, hears of a pull request that won't merge
+    /// on that train, while its agent has the train's time to fix it.
+    func forecastNextTrain(_ controller: MergeQueueController) {
+        let projectID = controller.projectID
+        controller.forecast { [weak self] conflict in
+            guard let self, let conflict else { return }
+            if let lead = self.leadMissionParent(inSpace: projectID) { self.tellProposer(lead, conflict) } else { self.showToast(conflict) }
+        }
     }
 
     /// The boards on screen; the others draw when they show again.

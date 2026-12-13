@@ -667,8 +667,15 @@ final class MergeQueueTrainTests: XCTestCase {
         var queue = queue()
         queue.run(&github) { $0.pendingReads?.contains(.checks(TrainGitHub.commit(2))) == true }
         let running = try XCTUnwrap(queue.engine.train)
+        XCTAssertNil(queue.engine.forecastRequest, "no batch after the train")
 
         queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)]))
+        XCTAssertEqual(queue.engine.forecastRequest, MergeQueue.CompositionRequest(
+            base: TrainGitHub.commit(2),
+            riders: [.init(number: 16, head: c, message: "Merge pull request #16 from acme/feat/16"),
+                     .init(number: 18, head: d, message: "Merge pull request #18 from acme/feat/18")],
+            waited: 0, open: [16: c, 18: d], identity: .init(name: "Nirux forecast", email: "forecast@nirux.invalid"), isForecast: true
+        ), "a trial on the commit of the train that runs, in a repository of its own")
         XCTAssertEqual(queue.engine.train?.parts, running.parts, "the train running stays as it is")
         XCTAssertEqual(queue.engine.train?.branch, running.branch)
         XCTAssertEqual(queue.engine.riders.map { queue.engine.entries[$0].number }, [12, 14])
@@ -685,6 +692,25 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [16, 18]])
         XCTAssertEqual(github.requests.last?.base, queue.engine.pastTrains.first?.mergeCommit, "composed on the base's tip once the train landed")
         XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done, .done, .done])
+    }
+
+    func testAForecastNamesWhatWontMergeOnTheRunningTrain() {
+        let merged = MergeQueue.Composition(base: a, head: b, tree: "t", parts: [.init(number: 16, commit: b)], leftOut: [], commits: [])
+        XCTAssertEqual(MergeQueue.Forecast(.composed(merged)), MergeQueue.Forecast(.composed(merged)))
+        XCTAssertFalse(MergeQueue.Forecast(.composed(merged)).leavesOut)
+        XCTAssertEqual(MergeQueue.Forecast(.composed(merged)).text, "Forecast on the running train: git merges #16. The next train is "
+            + "composed anew once this one has landed.")
+        let left = MergeQueue.Composition(base: a, head: b, tree: "t", parts: [.init(number: 16, commit: b)], leftOut: [
+            .init(number: 18, reason: .conflictsWithBase(paths: ["Sources/App.swift"])),
+            .init(number: 20, reason: .conflicts(with: [16], paths: [])),
+        ], commits: [])
+        XCTAssertTrue(MergeQueue.Forecast(.composed(left)).leavesOut)
+        XCTAssertEqual(MergeQueue.Forecast(.composed(left)).text, "Forecast on the running train: #18 conflicts with what the running "
+            + "train lands in Sources/App.swift; #20 conflicts with #16; git merges #16. The next train is composed anew once this one "
+            + "has landed.")
+        let unread = MergeQueue.Forecast(.notFetched("git couldn’t fetch the commits: no route to host."))
+        XCTAssertFalse(unread.leavesOut)
+        XCTAssertEqual(unread.text, "No forecast on the running train: git couldn’t fetch the commits: no route to host.")
     }
 
     func testOnlyARunningTrainTakesPullRequestsAndAHeadThatMovedStopsBeforeItsTrain() throws {
