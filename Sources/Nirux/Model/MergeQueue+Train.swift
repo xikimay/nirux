@@ -349,9 +349,15 @@ extension MergeQueue.Engine {
 
     // MARK: Compose: git merges the batch on the base's tip, one push publishes it
 
+    /// The order a train of `batch` is composed in: those that already left
+    /// one for a conflict with its riders come first, `waited` of them.
+    private func waitedFirst(_ batch: [Int]) -> (order: [Int], waited: Int) {
+        let first = waited.compactMap { number in batch.first { entries[$0].number == number } }
+        return (first + batch.filter { !first.contains($0) }, first.count)
+    }
+
     /// The base's tip, every open pull request's head and gh's account:
-    /// what git composes the train from. Those that already left a train
-    /// for a conflict with its riders come first.
+    /// what git composes the train from.
     private mutating func trainBaseRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult]) {
         guard case .branch(let tip)? = answers[.branch(settings.baseBranch)], let open = answers.openHeads,
               case .viewer(let identity)? = answers[.viewer]
@@ -365,10 +371,9 @@ extension MergeQueue.Engine {
                 + "list that may miss others."))
         }
         waited.removeAll { open[$0] == nil }
-        let first = waited.compactMap { number in riders.first { entries[$0].number == number } }
-        let order = first + riders.filter { !first.contains($0) }
+        let (order, first) = waitedFirst(riders)
         let request = MergeQueue.CompositionRequest(
-            base: tip, riders: order.map { rider(entries[$0]) }, waited: first.count, open: open, identity: identity
+            base: tip, riders: order.map { rider(entries[$0]) }, waited: first, open: open, identity: identity
         )
         note("Composing a train of \(Self.numbers(order.map { entries[$0].number })) on \(settings.baseBranch) at \(Self.short(tip))")
         read([.composition(request)], for: .train(.compose(request)))
@@ -930,13 +935,15 @@ extension MergeQueue.Engine {
                      message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
     }
 
-    /// A trial of the added batch on the commit of the train that runs: none
-    /// before that train is published, or with nothing added.
+    /// A trial of the added batch on the commit of the train that runs, in
+    /// the order its train is composed in: none before that train is
+    /// published, or with nothing added.
     var forecastRequest: MergeQueue.CompositionRequest? {
         guard let head = train?.parts.last?.commit, !nextBatch.isEmpty else { return nil }
-        let next = nextBatch.map { entries[$0] }
+        let (order, first) = waitedFirst(nextBatch)
+        let next = order.map { entries[$0] }
         return MergeQueue.CompositionRequest(
-            base: head, riders: next.map(rider), waited: 0,
+            base: head, riders: next.map(rider), waited: first,
             open: Dictionary(next.map { ($0.number, $0.confirmedHead) }, uniquingKeysWith: { first, _ in first }),
             identity: MergeQueue.Identity(name: "Nirux forecast", email: "forecast@nirux.invalid"), isForecast: true
         )

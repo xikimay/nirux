@@ -1029,8 +1029,11 @@ A queue that runs a train takes them, for a train after it:
 - **A forecast, on this Mac only.** When pull requests are added, git tries
   the added batch on the commit of the train that runs, in a repository of
   its own, gone with its answer (`<name>.forecast-<id>.git`: a train being
-  composed or pushed keeps its, and two forecasts never share one). Nothing
-  is pushed and nothing is decided by it. The journal and the user have git's
+  composed or pushed keeps its, and two forecasts never share one), in the
+  order its train will be composed in: one that already left a train for a
+  conflict comes first there too, by the same rule. Nothing is pushed and
+  nothing is decided by it. A trial that ends after its batch was confirmed
+  again, or became the train, says nothing. The journal and the user have git's
   words; the Lead hears which pull requests don't merge there in Nirux's
   words, since a file's name is a pull request's text. A conflict with what
   the running train lands can only be resolved once it has landed: the

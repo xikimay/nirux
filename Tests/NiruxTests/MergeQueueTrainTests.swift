@@ -704,6 +704,115 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done, .done, .done])
     }
 
+    func testAForecastTriesTheBatchInTheOrderItsTrainIsComposedIn() throws {
+        var github = TrainGitHub(world: world())
+        // #14 clashes with #12; once fixed at e, the two added before it clash with it.
+        github.clashes = [b: a, c: e, d: e]
+        var queue = queue()
+        queue.run(&github) { $0.pendingReads?.contains(.checks(TrainGitHub.commit(1))) == true }
+        XCTAssertEqual(queue.engine.waited, [14])
+        queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)]))
+        github.world.push(14, head: e)
+        queue.send(.add([MQ.entry(14, head: e)]))
+
+        let trial = try XCTUnwrap(queue.engine.forecastRequest)
+        XCTAssertEqual(trial.riders.map(\.number), [14, 16, 18], "the one that waited comes first, as in its train")
+        XCTAssertEqual(trial.waited, 1)
+        let answer = try XCTUnwrap(github.world(for: [.composition(trial)]).compositions[trial])
+        XCTAssertEqual(MergeQueue.Forecast(answer).left, [16, 18])
+        XCTAssertEqual(queue.engine.waited, [14], "a trial changes nothing")
+
+        queue.drive(&github)
+        let composed = try XCTUnwrap(github.requests.last)
+        XCTAssertEqual(composed.riders, trial.riders)
+        XCTAssertEqual(composed.waited, trial.waited)
+        XCTAssertEqual(queue.engine.entries.filter { $0.step == .done }.map(\.number), [12, 14], "as the trial said")
+    }
+
+    /// git's word on a batch since confirmed again, or since become the
+    /// train, reaches no one.
+    @MainActor
+    func testAForecastThatEndsAfterItsBatchChangedSaysNothing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("nirux-train-forecast-\(UUID().uuidString)")
+        defer {
+            MergeQueueController.waitForFiles()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let pending = MQ.checks(MQ.checkRun(id: 9, status: "IN_PROGRESS", conclusion: nil))
+        var github = TrainGitHub(world: world())
+        github.conflicts = [c]
+        github.world.checks[TrainGitHub.commit(1)] = pending
+        let client = TrainClient(github)
+        let queue = MergeQueueController(
+            projectID: "project", repository: MQ.widgets, client: client,
+            local: MergeQueueLocalAccess(folders: { [] }, busyAgents: { _, _ in [] }, reviewTasks: { [] }),
+            stateDirectory: root.appendingPathComponent("state"), lockFolder: root.appendingPathComponent("locks")
+        )
+        queue.beginActivity = { NSObject() }
+        queue.endActivity = { _ in }
+        let time = MergeQueueFlowTests.VirtualClock()
+        let waits = HeldWaits()
+        queue.clock.now = { time.now }
+        queue.clock.after = { delay, work in
+            time.advance(delay)
+            waits.hold(work)
+        }
+        func advance(to state: String, _ isThere: () -> Bool) {
+            waitUntil(state) {
+                if isThere() { return true }
+                waits.end()
+                return false
+            }
+        }
+        let files = try XCTUnwrap(MergeQueue.Files(projectID: "project", repository: MQ.widgets,
+                                                    stateDirectory: root.appendingPathComponent("state"), dryRun: false))
+        func forecasts() -> [String] {
+            MergeQueueController.waitForFiles()
+            return files.recentEntries().filter { $0.step == "forecast" }.map(\.result)
+        }
+        let heard = Asked()
+        func forecast(_ name: String) {
+            queue.forecast { heard.add(name + ($0.map { " tells of \($0.left)" } ?? " says nothing")) }
+        }
+
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(12, head: a)], cadence: .train))
+        advance(to: "train #900 open") { queue.engine?.train?.number == 900 }
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: c)]))
+        let first = try XCTUnwrap(queue.engine?.forecastRequest)
+        client.hold(first)
+        forecast("first")
+
+        // Its agent pushes a fix, confirmed while git still tries the old head.
+        client.update { $0.world.push(16, head: e) }
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(16, head: e)]))
+        forecast("second")
+        waitUntil("the second trial to end") { heard.all.count == 1 }
+        client.release(first)
+        waitUntil("the first trial to end") { heard.all.count == 2 }
+        XCTAssertEqual(heard.all, ["second says nothing", "first says nothing"], "the first would tell of #16 at its old head")
+        let merges = "Forecast on the running train: git merges #16. Their train is composed anew once those before it have landed."
+        XCTAssertEqual(forecasts(), [merges])
+
+        // The train lands and the batch becomes the next one while git tries it again.
+        let third = try XCTUnwrap(queue.engine?.forecastRequest)
+        client.hold(third)
+        forecast("third")
+        client.update {
+            $0.world.checks[TrainGitHub.commit(1)] = MQ.checks(MQ.checkRun(id: 1))
+            $0.world.defaultChecks = pending
+        }
+        advance(to: "train #901 open") { queue.engine?.train?.number == 901 }
+        XCTAssertEqual(queue.engine?.nextBatch, [])
+        client.update { $0.conflicts.insert(e) }
+        client.release(third)
+        waitUntil("the third trial to end") { heard.all.count == 3 }
+        XCTAssertEqual(heard.all.last, "third says nothing", "it would tell of #16 on a train that landed")
+        XCTAssertEqual(forecasts(), [merges])
+
+        queue.stop()
+        advance(to: "the queue to stop") { !queue.isRunning }
+    }
+
     func testAForecastNamesWhatWontMergeOnTheRunningTrain() {
         let merged = MergeQueue.Composition(base: a, head: b, tree: "t", parts: [.init(number: 16, commit: b)], leftOut: [], commits: [])
         XCTAssertEqual(MergeQueue.Forecast(.composed(merged)).left, [])
@@ -1500,7 +1609,14 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     private var made: [MergeQueue.Mutation] = []
     private var clones: [[String]] = []
 
+    /// Compositions git doesn't answer before `release`.
+    private var held: [MergeQueue.CompositionRequest: DispatchSemaphore] = [:]
+
     init(_ github: TrainGitHub) { self.github = github }
+
+    func update(_ change: (inout TrainGitHub) -> Void) { lock.withLock { change(&github) } }
+    func hold(_ request: MergeQueue.CompositionRequest) { lock.withLock { held[request] = DispatchSemaphore(value: 0) } }
+    func release(_ request: MergeQueue.CompositionRequest) { lock.withLock { held.removeValue(forKey: request) }?.signal() }
 
     var mutations: [MergeQueue.Mutation] { lock.withLock { made } }
     /// The folders each train was composed with.
@@ -1516,7 +1632,8 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     func compose(
         _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
     ) -> MergeQueue.CompositionAnswer {
-        lock.withLock {
+        lock.withLock { held[request] }?.wait()
+        return lock.withLock {
             clones.append(folders)
             return github.world(for: [.composition(request)]).compositions[request] ?? .failed("unscripted")
         }
@@ -1530,6 +1647,23 @@ private final class TrainClient: MergeQueueGitHub, @unchecked Sendable {
     }
 
     func commandLine(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> String { "gh \(mutation)" }
+}
+
+/// The queue's waits between two looks, each over when the test says.
+private final class HeldWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [@MainActor @Sendable () -> Void] = []
+
+    func hold(_ work: @escaping @MainActor @Sendable () -> Void) { lock.withLock { held.append(work) } }
+
+    @MainActor
+    func end() {
+        let due = lock.withLock {
+            defer { held = [] }
+            return held
+        }
+        due.forEach { $0() }
+    }
 }
 
 private final class Asked: @unchecked Sendable {
