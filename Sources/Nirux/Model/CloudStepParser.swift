@@ -108,7 +108,7 @@ struct CloudStepParser: TranscriptLineParser {
     /// A tool called: what the agent wrote before it, then the call.
     private mutating func called(_ tool: String, input: [String: Any]) {
         defer { unsent = [] }
-        steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets($0).text) }
+        steps += unsent.compactMap { NiruxCloud.Step(text: TranscriptLastMessage.withholdingSecrets(CloudReplyPictures.shared($0)).text) }
         steps += [NiruxCloud.Step(tool: tool, target: Self.target(of: tool, input: input, cwd: cwd, home: home))].compactMap { $0 }
     }
 
@@ -128,7 +128,7 @@ struct CloudStepParser: TranscriptLineParser {
         default:
             AgentToolInput.summary(toolName: tool, input: input, cwd: cwd, home: home)
         }
-        return raw.map { TranscriptLastMessage.withholdingSecrets($0).text } ?? ""
+        return raw.map { TranscriptLastMessage.withholdingSecrets(CloudReplyPictures.shared($0)).text } ?? ""
     }
 
     /// The steps read since the last call; none while a catch-up hasn't

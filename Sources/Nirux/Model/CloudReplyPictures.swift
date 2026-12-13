@@ -33,6 +33,13 @@ enum CloudReplyPictures {
         }
     }
 
+    static func shared(_ text: String) -> String {
+        guard text.contains("nirux-reply-") else { return text }
+        return text.components(separatedBy: .newlines).map {
+            $0.contains("nirux-reply-") ? "[attached image]" : $0
+        }.joined(separator: "\n")
+    }
+
     static func words(_ reply: NiruxCloud.Runner.Reply) -> String? {
         guard case .text(let raw, let images) = reply else { return nil }
         if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !images.isEmpty { return "" }

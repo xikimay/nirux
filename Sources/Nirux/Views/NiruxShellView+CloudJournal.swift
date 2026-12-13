@@ -134,7 +134,7 @@ extension NiruxShellView {
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
             guard !cloudJournalCenter.pasting.contains(line.key) else { continue }
-            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol, started == .claude {
+            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol, started == .claude || started == .codex {
                 line = line.after(.agent(.speaks(Self.cloudProtocol)))
             }
             var owner = workspace.cloudJournal?.questionOwner
@@ -165,7 +165,8 @@ extension NiruxShellView {
             if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }) {
                 if CloudReplyPictures.words(answer.reply) == nil {
                     line = line.after(.agent(.skips(seq: answer.seq)))
-                } else if case .text(_, let images) = answer.reply, !images.isEmpty, let taskID = line.taskID {
+                } else if started != .codex || pending == nil,
+                          case .text(_, let images) = answer.reply, !images.isEmpty, let taskID = line.taskID {
                     fetchPictures(images, for: answer.seq, on: line.key, task: taskID, client: client, now: now)
                 }
             } else {
@@ -254,7 +255,7 @@ extension NiruxShellView {
         guard ownsTurn else { return }
         let line = journal.line
         let done = takesCloudSteps(journal.server) ? cloudSteps(after: line, of: worker, pty: pty, foreground: front, snapshot: snapshot, in: workspace) : line
-        workspace.cloudJournal?.line = done.after(.agent(.said(words)))
+        workspace.cloudJournal?.line = done.after(.agent(.said(CloudReplyPictures.shared(words))))
     }
 
     private func takesCloudSteps(_ server: URL) -> Bool {

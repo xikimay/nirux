@@ -471,7 +471,7 @@ final class CloudJournalFlowTests: XCTestCase {
             let file = try XCTUnwrap(worker.input.components(separatedBy: .newlines)
                 .first(where: { $0.contains(id.uuidString) })?.components(separatedBy: "\u{1B}").first)
             let url = URL(fileURLWithPath: file)
-            defer { try? FileManager.default.removeItem(at: url) }
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
             XCTAssertEqual(try Data(contentsOf: url), image)
             XCTAssertEqual(worker.input.components(separatedBy: id.uuidString).count, 2)
         }
@@ -520,6 +520,7 @@ final class CloudJournalFlowTests: XCTestCase {
     func testACodexTaskTakesItsAnswersThroughItsQueue() throws {
         let thread = UUID().uuidString
         try withCodexTask(prompt: "Ship it") { harness, task, cloud, worker in
+            cloud.version = 7
             let shell = harness.shell
             try show(task, true)
             AgentHookCenter.shared.resolver = { [weak shell] in shell?.resolveAgentColumn(uuid: $0) }
@@ -610,18 +611,35 @@ final class CloudJournalFlowTests: XCTestCase {
                 handed.append(request)
                 finish = done
             }
-            let tag = cloud.answer("Tag v2", to: third)
+            let photo = UUID()
+            let path = "/tasks/task_1/images/\(photo.uuidString.lowercased())"
+            let pixel = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
+            cloud.pictures[path] = pixel
+            let tag = cloud.answer("Tag v2", to: third, images: [photo])
             sync(harness, until: "the answer on its way") { finish != nil }
             for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
             XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.headline, "Handing the answer from Nirux Cloud to Codex")
             let saved = try XCTUnwrap(Persistence.load()?.workspaces.first { $0.id == task.id }?.cloudJournal)
             XCTAssertEqual(saved.pendingPaste, tag)
+            XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
+            let queued = try XCTUnwrap(handed.last?.message)
+            XCTAssertTrue(queued.hasSuffix("Tag v2"))
+            let file = try XCTUnwrap(queued.components(separatedBy: .newlines).first { $0.hasSuffix("\(photo.uuidString).png") })
+            let folder = URL(fileURLWithPath: file).deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, 0o700)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: file)), pixel)
+            XCTAssertEqual(CloudStepParser.target(of: "Read", input: ["file_path": file], cwd: task.cwd, home: nil), "[attached image]")
+            shell.cloudJournalCenter.pictures.removeAll()
             task.cloudJournal = saved.relaunched
             shell.cloudJournalCenter.pasting.removeAll()
             sync(harness, until: "an answer found handed after a relaunch counts as given") { closed(third)?["by"] as? Int == tag }
             finish?(.queued)
-
-            let fourth = try turn(saying: "Anything else?")
+            let decoded = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: URL(fileURLWithPath: file))))
+            XCTAssertEqual(decoded.pixelsWide, 1)
+            XCTAssertEqual(cloud.requests.filter { $0 == "GET \(path)" }.count, 1)
+            let fourth = try turn(saying: "Anything else?\n" + file)
+            XCTAssertFalse(cloud.entries.contains { String(describing: $0.fields).contains(folder.lastPathComponent) })
             says(.working)
             says(.idle)
             sync(harness, until: "a turn started at the Mac, even one stopped at once, closes the question unanswered") { closed(fourth) != nil }
@@ -640,7 +658,7 @@ final class CloudJournalFlowTests: XCTestCase {
             }
             XCTAssertNil(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.answer, "nothing to click")
             XCTAssertEqual(handed.map(\.thread), Array(repeating: thread, count: 4))
-            XCTAssertEqual(handed.map(\.message), ["Yes, deploy", "Deploy to staging", "eu-west", "Tag v2"], "each once")
+            XCTAssertEqual(handed.map(\.message), ["Yes, deploy", "Deploy to staging", "eu-west", queued], "each once")
             XCTAssertFalse(worker.input.contains("deploy"), "never typed")
 
             XCTAssertEqual(kill(codex.instance.pid, SIGKILL), 0)
