@@ -356,6 +356,40 @@ final class CloudHandoffFlowTests: XCTestCase {
         }
     }
 
+    func testLiveJournalRefreshesAWaitAndStopsWithTheTask() throws {
+        try withClaudeTask { harness, task, cloud, _, _ in
+            let shell = harness.shell
+            let (messages, input) = AsyncStream<String>.makeStream()
+            defer { input.finish() }
+            cloud.live = true
+            input.onTermination = { result in
+                if case .cancelled = result { Task { @MainActor in cloud.readerCancelled = true } }
+            }
+            harness.shell.sideEffects.cloudLive = { _, _, receive in
+                for await text in messages { try await receive(text) }
+            }
+            shell.sendOnline(task)
+            harness.waitUntil("journal read on the Mac") {
+                guard let id = task.cloudTask?.id else { return false }
+                return shell.cloudJournalRead[id]?.seq == 2 && !shell.cloudNewsReading && shell.cloudWatches[Self.server] != nil
+            }
+            let id = try XCTUnwrap(task.cloudTask?.id)
+            cloud.written.append(("wait.opened", ["wait": "turn-1"]))
+            for (index, type) in ["task.created", "agent.session", "wait.opened"].enumerated() {
+                input.yield(#"{"type":"entry","entry":{"taskId":"\#(id)","seq":\#(index + 1),"type":"\#(type)"}}"#)
+            }
+            harness.waitUntil("a live signal re-reads the new wait") {
+                shell.cloudJournalRead[id]?.seq == 3 && !shell.cloudNewsReading
+            }
+            shell.sideEffects.cloudToken = { _ in nil }
+            shell.refreshCloudStatuses()
+            harness.waitUntil("the token was removed") {
+                !shell.cloudStatusesRefreshing && shell.cloudWatches.isEmpty
+            }
+            harness.waitUntil("the socket was cancelled") { cloud.readerCancelled }
+        }
+    }
+
     // MARK: - Helpers
 
     /// A task the server runs gives the banner a task here gives for each
@@ -496,6 +530,8 @@ private final class FakeCloud {
     private(set) var requests = 0
     var sessionIDs: [String] { imports.compactMap { ($0["session"] as? [String: Any])?["id"] as? String } }
     var reachable = true
+    var live = false
+    var readerCancelled = false
     var beforeImport: (() throws -> Void)?
     var refuseImport: (() -> Void)?
     var hideImport = false
@@ -521,6 +557,7 @@ private final class FakeCloud {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         let method = request.httpMethod ?? "GET"
+        if method == "GET", parts == ["protocol"] { return try reply(live ? ["liveMac": "nirux.journal.v2"] : [:]) }
         if method == "GET", parts == ["tasks"] {
             tasks.keys.forEach(settle)
             var listed = tasks.map { ["id": $0.key, "title": $0.value.title, "owner": $0.value.owner, "wanted": $0.value.wanted] }

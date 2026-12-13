@@ -181,7 +181,7 @@ public struct NiruxCloudClient: Sendable {
         try Self.check(response, body)
     }
 
-    private func request(
+    func request(
         _ method: String, _ path: String, query: [URLQueryItem], body: (any Encodable)?, timeout: TimeInterval
     ) throws -> URLRequest {
         let url = server.appending(path: path)
@@ -378,7 +378,7 @@ extension NiruxCloud {
     }
 }
 
-private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
+final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
