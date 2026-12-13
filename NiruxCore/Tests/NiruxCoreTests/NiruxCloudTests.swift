@@ -19,6 +19,18 @@ struct NiruxCloudTests {
         #expect(read("") == nil && read("https://") == nil)
     }
 
+    @Test(arguments: [
+        ("", true), ("facture", true), ("FACTURES studio", true), ("codex mac", true),
+        ("Codex online", false), ("cloud", false), ("export claude", false), ("REGLEES", true), ("réglage", false),
+    ])
+    func aSearchFindsATaskByEachOfItsWords(query: String, found: Bool) throws {
+        let task = try JSONDecoder().decode(NiruxCloud.TaskSummary.self, from: Data(#"""
+            {"id":"t1","title":"Export des factures réglées","owner":"mac","wanted":"mac","agent":"codex",
+             "space":{"id":"s1","name":"Studio","order":0}}
+            """#.utf8))
+        #expect(task.matches(query) == found)
+    }
+
     @Test func aReadingIsNewsForTheWaitsItLeavesOpen() {
         let entries = { (data: [NiruxCloud.EntryData]) in data.enumerated().map { NiruxCloud.Entry(seq: $0.offset + 3, data: $0.element) } }
         let read = { NiruxCloud.Reading(seq: 2).next(entries($0)).news }
