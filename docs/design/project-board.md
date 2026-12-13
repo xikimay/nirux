@@ -391,19 +391,20 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   the last merge made is the one verified before the queue finishes.
 - **Train** lands the batch with one CI run and one merge into the base: one
   writer on the base. It needs the merge method `merge`. Each PR must be open
-  at its confirmed head, free of conflicts, with idle agents and no red check;
-  its required checks aren't awaited, since the train runs them. Nirux composes the train on GitHub: a
-  branch `nirux-train/<UTC time>` at the base's tip (`POST git/refs`), then
-  one merge commit per PR head in the confirmed order (`POST merges`, made by
-  `web-flow`, each verified on top of the previous one). A PR that conflicts
-  (CONFLICTING at preflight, or GitHub's 409 while composing) leaves the
-  train, which lands the others; the queue then stops on it, so Ask Agent to
-  Resolve offers its agent a merge of the base that now holds them. A pull
+  at its confirmed head, with idle agents and no red check; its required
+  checks aren't awaited, since the train runs them. git composes the train on
+  this Mac and one push publishes it (section 3.9): a new branch
+  `nirux-train/<UTC time>` whose first-parent line from the base's tip holds
+  one merge commit per PR head. A PR git can't merge leaves the train, which
+  lands the others; the queue then stops on it, so Ask Agent to Resolve offers
+  its agent a merge of the base that now holds them. A PR that holds the
+  commits of an open PR outside the train leaves it too, with nothing to
+  resolve: it rides with that one, or after it. A pull
   request of the train into the base runs the
   required checks once, on a commit up to date by construction, so the strict
   "up to date" rule stays. Before merging it, the queue checks the base still
-  sits at the train's tip and every PR is still at its head, then merges it
-  pinned to its head. A required check only cancelled on the train (no runner
+  sits at the train's tip, every PR is still at its head and no other open PR
+  sits at a commit the train holds, then merges it pinned to its head. A required check only cancelled on the train (no runner
   came in GitHub's wait) runs again, once, after its run's other jobs end.
   Other failures of one workflow run go to the CI triage (ci-failure-triage.md,
   rules only, no model) when it was on at Start: likely flaky, the run's failed
@@ -414,8 +415,9 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   halves, one at a time, the first half first (`nirux-train/<UTC time>-2`,
   `-3`…), each on the base's tip as it is then. A PR alone on a red train
   leaves it, and the halves after it still ride; the queue stops on it at the
-  end, a conflict first. PRs that left a red train for a conflict ride again
-  with its batch: they may conflict only with a PR that won't land. A batch
+  end, a conflict first. PRs that left a red train for a conflict, or for a
+  rider whose head they hold, ride again with its batch: that rider may not
+  land. A batch
   whose PRs all left lets the next one ride. A Start's batch of one stops the
   queue, and so does a required check cancelled again after its rerun (no
   runner came). A train whose head has the tree of a train that failed holds
@@ -427,11 +429,13 @@ The sheet opens in **Standard** every time. Three opt-in cadences apply to this 
   train at once. A stop the train finds itself (red
   checks, the base moved, a push) closes the train's PR first; a user Stop or
   GitHub not answering leaves it open, and the stop names it (by its branch
-  while GitHub hasn't shown its number). A Stop while the train is still being
-  composed deletes its branch; when GitHub doesn't answer, the stop names it. The PRs' heads
+  while GitHub hasn't shown its number). A Stop while git
+  composes leaves nothing on GitHub; one while the train is pushed deletes
+  its branch if git reported it created, and names it otherwise. The PRs' heads
   never change. GitHub marks each PR merged
-  once its head lands, with the train's merge commit for it: observed on a
-  throwaway base (#779–#792), not documented. So the queue reads every PR and
+  once its head lands ([indirect merges][indirect-merges]), with the train's
+  merge commit for it (observed on a throwaway base, #779–#792). So the queue
+  reads the landed commit, whose tree must be the train's, then every PR, and
   stops loudly if one doesn't read merged within 3 minutes. The post-merge
   workflow runs once per train, on its merge. Nirux deletes the train's
   branch once it landed, or when the train stops before it has a pull request
@@ -576,8 +580,9 @@ when the branch is behind.
 
 ### 3.3 Conflicts
 
-A PR conflicts when its update returns 422 and a re-read says CONFLICTING, or
-when preflight reads CONFLICTING. Nirux never resolves conflicts itself. The
+A PR conflicts when its update returns 422 and a re-read says CONFLICTING,
+when preflight reads CONFLICTING, or when git can't merge it into a train
+(section 3.9). Nirux never resolves conflicts itself. The
 queue stops, and the repository’s Journal offers **Ask Agent to Resolve**, including after relaunch:
 
 - On click, Nirux focuses the agent's column and types a prepared prompt
@@ -878,6 +883,99 @@ pull request.
   the status bar, the quit question, and a journal line that says the mutation
   wasn't sent. The badge, the banner and the status bar say why this build is
   one ("This build: not the notarized release (…)", "NIRUX_STATE_DIR is set").
+
+### 3.9 The train composed by git
+
+Until 2026-12-13 a train was composed on GitHub: `POST git/refs`, then one
+`POST merges` per PR, whose 409 read as a conflict. Replayed with git on the
+same commits, 5 of the 6 PRs the journal shows leaving a train for a conflict
+merge cleanly: one whose file a rider had renamed, four whose head had two
+merge bases with the train (a stack whose branches had each merged the
+base). The train of 2026-12-13 (#1169) landed 2 of its 6 PRs for it. Why
+GitHub refused them isn't documented: a merge on one merge base that doesn't
+follow renames reproduces all five, which stays a hypothesis. So a train has
+one merge engine, git's, and what git merged is what is pushed, tested and
+landed.
+
+**Composition** (`MergeQueue.Composer`; for the engine a read, which the
+queue's client answers off the main thread, so a test's client runs no git):
+
+- It works in a bare repository of Nirux's own, made anew for each train in
+  the temporary folder. The objects of the Board's local clones are borrowed
+  (`objects/info/alternates`), so only what they lack is fetched: by commit,
+  over HTTPS, signed in through `gh auth git-credential` (no token on a
+  command line or in the journal). No ref is written there. Every command
+  names that repository in its environment and runs under git's default
+  settings: Nirux's environment and the user's and the system's
+  configuration are set aside. No checkout, index, ref or setting of the
+  user's is read for a merge, and none is written.
+- `git merge-tree --write-tree` (git 2.38) merges each head into the train's
+  tip: exit 0 is a tree, 1 a conflict, anything else git failing, which
+  composes nothing. `git commit-tree` records it with the parents [tip,
+  head] and the message GitHub gives a merge: the first-parent line
+  `cancel-rider-runs.sh` and the workflows read. The commits are by gh's
+  account under its GitHub no-reply address (`gh api user`), unsigned;
+  GitHub (`web-flow`) made and signed them before.
+- When every PR merges in the order, that is the train. On a conflict only,
+  each PR is tried alone on the base and each pair together, and
+  `MergeTrain.riders` (NiruxCore, no git) picks among the sets those trials
+  allow: first the PRs a train left before for a conflict with its riders,
+  then the most PRs, then the order. The pairs are a hint: the set is merged
+  for real, and of the two trains git made, that one and the one in order,
+  the better is kept. Past 12 PRs there is no search: the train in order.
+- A PR rides only with the open PRs whose head it holds. Riders among them
+  merge before it whatever the order; one outside the train (a draft, a PR
+  into another branch, one not selected) keeps it out, since landing it would
+  mark that one merged without its checks. Riders at one head share a merge.
+  The open heads come from one REST listing, read whole; one that misses a
+  rider composes nothing.
+- A PR left out says why: the files in conflict with the base, the riders it
+  conflicts with and the files, or the PR it holds. git never picks a side of
+  a conflict. Only a conflict with riders makes it wait: the queue's
+  `waited` list, saved with it, puts it first in the next train it is queued
+  for, so a later PR can't keep it out twice.
+
+**Publication** is the train's only write before its pull request: `git push
+--porcelain --force-with-lease=refs/heads/<branch>: <url>
+<commit>:refs/heads/<branch>`. The lease on no commit makes the push create
+the branch or fail, where a plain push would fast-forward a branch already
+there. The branch is the train's, to open and later delete, only when git
+reports it created (`*`). Already there at that commit (`=`), rejected, or
+found at another commit after an answer that never came: the queue stops and
+leaves it as it is. A dry run composes for real and stops before the push.
+
+**Guards.** The train's tree and the commits it brings are kept from the
+composition. Before the merge the queue lists the open heads again and stops
+if a PR outside the train sits at one of those commits; after it, the landed
+commit's tree must be the train's.
+
+**Measured** on the commits of 2026-12-13 (base e04c513cf; #1162, #1163,
+#1165 to #1168): all six ride, where GitHub's merges kept two, in 0.4 s with
+a local clone and 6.6 s without (the whole history is fetched). With a
+seventh PR first in the order, in conflict with the stack of four, six ride
+in 0.8 s; in order, three would. Composing on GitHub took about 2.7 s per PR
+(#1032: 27 s for 10). A search is at most 12 trials alone, 66 pairs and 4,096
+sets. None of this promises how long a train takes: its CI run does.
+
+**Limits.** A base that requires signed commits refuses a train. Merge
+drivers and attributes don't apply, nor a proxy set only in git's
+configuration. A PR GitHub calls CONFLICTING still can't be selected in the
+sheet, even when git would merge it. Past 12 PRs, a conflict costs the PRs
+that come after it in the order. The push is tested against local
+repositories, not against GitHub.
+
+Rejected:
+
+- **Simulating with git, then composing on GitHub.** Two engines: a merge
+  git finds clean says nothing of what `POST merges` answers.
+- **GitHub's stacked pull requests** (public preview). One linear chain,
+  kept linear by rebases and force pushes, with the required checks on every
+  level; Actions can keep the expensive jobs for the top of a stack, with
+  rules written for it ([Optimizing CI for stacked pull
+  requests][stacks-ci]). A train takes unrelated PRs and stacks alike, with
+  one run.
+- **A speculative train** built on one that hasn't landed. The first one's
+  merge is a new commit, so the strict rule runs the second again.
 
 ## 4. Guardrails
 
@@ -1226,7 +1324,13 @@ Checked on 2026-09-27 with `gh` 2.100.0.
   `gh api repos/xikimay/nirux/branches/main/protection` (not protected)
 - `.github/workflows/nightly.yml` (concurrency, stale-commit guard,
   `KEEP_DATED_RELEASES`) and `.github/workflows/tests.yml`
+- Section 3.9, checked on 2026-12-13 with git 2.54.0: [pull request merges,
+  indirect merges][indirect-merges], [Optimizing CI for stacked pull
+  requests][stacks-ci], `git merge-tree --help`, `git push --help`
+  (`--force-with-lease`, `--porcelain`)
 
 [update-branch]: https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch
 [rerun]: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs
 [rate-limits]: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+[indirect-merges]: https://docs.github.com/en/pull-requests/reference/pull-request-merges#indirect-merges
+[stacks-ci]: https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/optimizing-ci-for-stacked-pull-requests

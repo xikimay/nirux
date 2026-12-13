@@ -133,8 +133,10 @@ final class MergeQueueDriver {
     }
 
     private nonisolated static func isLocal(_ read: MergeQueue.Read) -> Bool {
-        if case .local = read { return true }
-        return false
+        switch read {
+        case .local, .composition: true
+        default: false
+        }
     }
 
     /// Reads in order, stopping at the first failure.
@@ -148,9 +150,13 @@ final class MergeQueueDriver {
         var fetched = Fetched()
         for read in reads {
             let result: Result<Void, GitHub.CLI.Failure>
-            if case .local(let branch, let head) = read {
+            switch read {
+            case .local(let branch, let head):
                 result = inspect(folders, branch, head, settings, client).map { fetched.inspections[read] = $0 }
-            } else {
+            case .composition(let request):
+                fetched.answers[read] = .composition(client.compose(request, folders: folders, settings: settings))
+                result = .success(())
+            default:
                 result = client.read(read, settings: settings).map { fetched.answers[read] = $0 }
             }
             if case .failure(let error) = result {
