@@ -82,6 +82,7 @@ extension NiruxShellView {
                 let snapshot = self.readsProcesses()
                 self.refreshStuckAgents(snapshot: snapshot)
                 self.syncCloudJournalsAway(snapshot: snapshot)
+                self.refreshCloudStatuses()
             }
         }
         stuckWatchTimer?.tolerance = 3
