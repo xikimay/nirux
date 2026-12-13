@@ -132,3 +132,28 @@ struct RequestBody: View {
         Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
     }
 }
+
+struct PermissionNotice: View {
+    let conflict: PermissionConflict
+    let acknowledge: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(conflict.recorded ? "Allow was already recorded" : "Deny was already recorded", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .symbolRenderingMode(.multicolor)
+                let chosen = conflict.chosen ? "Allow" : "Deny"
+                Text("You chose \(chosen) for \(conflict.tool) in “\(conflict.title)”.").font(.footnote)
+                Text(conflict.summary).font(.caption.monospaced()).lineLimit(2).foregroundStyle(.secondary)
+                Text("Request \(conflict.id.wait)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button("OK", action: acknowledge).buttonStyle(.glass)
+        }
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(.horizontal)
+    }
+}

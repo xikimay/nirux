@@ -24,6 +24,12 @@ final class TaskList {
     private var answering: Set<Asked> = []
     /// Why a wait's answer didn't go, until it goes.
     private var refusals: [Asked: String] = [:]
+    private(set) var permissionConflicts: [PermissionConflict] = []
+
+    func acknowledge(_ conflict: PermissionConflict) {
+        permissionConflicts.removeAll { $0.id == conflict.id }
+    }
+
     /// The space picked: nil for all of them.
     var space: String?
 
@@ -212,6 +218,13 @@ final class TaskList {
             return false
         }
         sent.insert(asked)
+        if case .permission(let id, let chosen) = command,
+           case .permissionAnswered(id, let recorded) = written.data, chosen != recorded,
+           case .permission(let tool, let summary) = wait.ask {
+            permissionConflicts.append(PermissionConflict(
+                id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
+            ))
+        }
         refusals[asked] = written.data.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
         Task { await load() }
         return refusals[asked] == nil

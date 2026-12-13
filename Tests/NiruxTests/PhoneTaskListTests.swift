@@ -9,7 +9,8 @@ final class PhoneTaskListTests: XCTestCase {
     private let server = TaskServer()
 
     private func files() -> NoteFiles {
-        NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!)
+        // Why: macOS can deny complete protection even in a writable temporary directory.
+        NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!, protection: [])
     }
 
     private func list(device: String = "one", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
@@ -22,6 +23,42 @@ final class PhoneTaskListTests: XCTestCase {
         let list = TaskList(link: link, gone: gone)
         list.notes.restore(phone, in: storage ?? files())
         return list
+    }
+
+    func testTheRecordedPermissionSurvivesPagingAndImmediateClosureUntilAcknowledged() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let permission = #"{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}"#
+        let question = #"{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}"#
+        let closed = #"{"seq":4,"type":"wait.closed","data":{"wait":"p1","by":3}}"#
+        for (chosen, recorded) in [(false, true), (true, false), (true, true), (false, false)] {
+            let list = try list()
+            await server.serve(["a": "[\(permission),\(question)]"])
+            await list.load()
+            let groups = list.groups(.all, matching: "")
+            let request = try XCTUnwrap(list.page(in: groups, selected: nil)?.request)
+            XCTAssertEqual(request.id, Asked(task: "a", wait: "p1"))
+            let result = #"{"seq":3,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
+            await server.record(result, then: "[\(permission),\(question),\(result),\(closed)]")
+            let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: chosen)
+            let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
+            XCTAssertEqual(accepted, chosen == recorded)
+            XCTAssertEqual(list.page(in: groups, selected: request.id)?.request.wait.id, "w1")
+            try await waitUntil("the permission closed") { list.waits(request.task).map(\.id) == ["w1"] }
+            XCTAssertNil(list.refusal(request.wait, in: request.task))
+            XCTAssertEqual(list.page(in: groups, selected: request.id)?.total, 1)
+            if chosen != recorded {
+                let conflict = try XCTUnwrap(list.permissionConflicts.first)
+                XCTAssertEqual(conflict.id, request.id)
+                XCTAssertEqual(conflict.title, "A")
+                XCTAssertEqual(conflict.summary, "swift test")
+                XCTAssertEqual(conflict.chosen, chosen)
+                XCTAssertEqual(conflict.recorded, recorded)
+                list.acknowledge(conflict)
+            }
+            XCTAssertTrue(list.permissionConflicts.isEmpty)
+            let sent = await server.commands
+            XCTAssertEqual(sent, 1)
+        }
     }
 
     func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {
@@ -46,6 +83,7 @@ final class PhoneTaskListTests: XCTestCase {
         let reordered = [TaskList.Group(space: nil, agents: [], tasks: list.tasks.reversed())]
         XCTAssertEqual(list.page(in: reordered, selected: third.request.id)?.number, 1)
         list.toggleFollow(third.request.task)
+        defer { list.notes.finishSaving() }
         let followed = list.groups(.followed, matching: "")
         let only = try XCTUnwrap(list.page(in: followed, selected: first.request.id))
         XCTAssertEqual(only.request.id, third.request.id)
@@ -97,6 +135,7 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertNotNil(first.failure)
         first.notes.finishSaving()
         let next = try list()
+        defer { next.notes.finishSaving() }
         await server.history(2)
         await next.load()
         XCTAssertEqual(next.journal(of: task).count, 2)
@@ -109,6 +148,7 @@ final class PhoneTaskListTests: XCTestCase {
     func testAFollowBeforeTheTaskStopsKeepsItsLastMessageUnread() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try list()
+        defer { first.notes.finishSaving() }
         await first.load()
         let task = try XCTUnwrap(first.tasks.first)
         first.toggleFollow(task)
@@ -198,6 +238,15 @@ private actor TaskServer {
     private var count: Int? = 2
     private var journals: [String: String] = [:]
 
+    private var recorded: String?
+    private(set) var commands = 0
+
+    func record(_ answer: String, then journal: String) {
+        recorded = answer
+        commands = 0
+        journals["a"] = journal
+    }
+
     func serve(_ pages: [String: String]) { journals = pages }
 
     func list(_ listing: Listing) { self.listing = listing }
@@ -210,6 +259,9 @@ private actor TaskServer {
             (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         switch url.lastPathComponent {
+        case "commands":
+            commands += 1
+            return response(try XCTUnwrap(recorded))
         case "tasks":
             if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
             let owner = listing == .unknownOwner ? "future" : "mac"

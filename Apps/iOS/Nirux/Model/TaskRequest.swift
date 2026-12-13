@@ -34,3 +34,13 @@ extension TaskList {
         return RequestPage(requests, selected: selected) { isAnswered($0.wait, in: $0.task) }
     }
 }
+
+/// The request may close before the user sees which decision won.
+struct PermissionConflict: Identifiable {
+    let id: Asked
+    let title: String
+    let tool: String
+    let summary: String
+    let chosen: Bool
+    let recorded: Bool
+}

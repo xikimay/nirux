@@ -84,6 +84,12 @@ struct TasksView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let conflict = list.permissionConflicts.first {
+                    PermissionNotice(conflict: conflict) { list.acknowledge(conflict) }
+                        .id(conflict.id)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !inline, let page = list.page(in: groups, selected: selected) {
                     RequestCard(
