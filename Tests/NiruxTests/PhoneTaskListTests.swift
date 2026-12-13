@@ -43,8 +43,9 @@ final class PhoneTaskListTests: XCTestCase {
             let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
             XCTAssertEqual(accepted, chosen == recorded)
             XCTAssertEqual(list.page(in: groups, selected: request.id)?.request.wait.id, "w1")
-            try await waitUntil("the permission closed") { list.waits(request.task).map(\.id) == ["w1"] }
-            XCTAssertNil(list.refusal(request.wait, in: request.task))
+            try await waitUntil("the permission closed and the refresh cleared its refusal") {
+                list.waits(request.task).map(\.id) == ["w1"] && list.refusal(request.wait, in: request.task) == nil
+            }
             XCTAssertEqual(list.page(in: groups, selected: request.id)?.total, 1)
             if chosen != recorded {
                 let conflict = try XCTUnwrap(list.permissionConflicts.first)
