@@ -448,6 +448,28 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAnOverlongImageReplyLeavesTheWaitOpenForACorrection() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            let wait = try question(in: task, harness, cloud)
+            let id = UUID()
+            let bad = cloud.answer(String(repeating: "🌕", count: 7_601), to: wait, images: [id])
+            sync(harness, until: "the Mac declines the incompatible answer") {
+                harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.headline == "Image reply too long"
+            }
+            XCTAssertFalse(cloud.requests.contains { $0.contains("/images/") })
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            XCTAssertFalse(worker.input.contains("🌕"))
+            let correction = cloud.answer("Use the corrected answer", to: wait)
+            sync(harness, until: "only the corrected answer reaches the agent") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == correction }
+                    && worker.input.contains("Use the corrected answer")
+            }
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == bad })
+            XCTAssertNil(harness.shell.cloudAnswerWait(task, snapshot: harness.shownReading()))
+        }
+    }
+
     func testAPhotoReplyReachesOnlyItsTurnWithTheDownloadedFile() throws {
         try withClaudeTask { harness, task, cloud, worker in
             cloud.version = 7

@@ -2,6 +2,7 @@ import Foundation
 import NiruxCore
 
 enum CloudReplyPictures {
+    case tooLong(stop: String)
     case fetching(Int)
     case ready(Int, [URL])
     case failed(Int, retryAt: Date)
@@ -23,8 +24,18 @@ enum CloudReplyPictures {
         }
     }
 
-    static func fetch(_ ids: [UUID], task: String, client: NiruxCloudClient, under directory: URL) async throws -> [URL] {
-        let folder = directory.appending(path: "nirux-reply-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private static func header(in folder: URL, names: [String]) -> String {
+        "Open these images in \(folder.path) in order: \(names.joined(separator: ", "))\n\n"
+    }
+
+    static func fetch(
+        _ ids: [UUID], task: String, client: NiruxCloudClient, under directory: URL, fallback: URL = URL(fileURLWithPath: "/tmp")
+    ) async throws -> [URL] {
+        let name = "nirux-reply-\(UUID().uuidString)"
+        let preferred = directory.appending(path: name, directoryHint: .isDirectory)
+        let longest = header(in: preferred, names: ids.map { "\($0.uuidString).jpeg" })
+        let fits = longest.unicodeScalars.count + NiruxCloud.Picture.maxCaption <= TypedPromptSanitizer.maxCharacters
+        let folder = fits ? preferred : fallback.appending(path: name, directoryHint: .isDirectory)
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
@@ -66,8 +77,7 @@ enum CloudReplyPictures {
         let full = "Images attached to this reply (open each file):\n\(files)\n\n\(text)"
         if full.unicodeScalars.count <= TypedPromptSanitizer.maxCharacters { return full }
         let folder = first.deletingLastPathComponent()
-        let names = paths.map(\.lastPathComponent).joined(separator: ", ")
-        let short = "Open these images in \(folder.path) in order: \(names)\n\n\(text)"
+        let short = header(in: folder, names: paths.map(\.lastPathComponent)) + text
         return short.unicodeScalars.count <= TypedPromptSanitizer.maxCharacters ? short : nil
     }
 }

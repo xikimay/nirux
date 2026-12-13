@@ -11,9 +11,11 @@ final class CloudReplyPicturesTests: XCTestCase {
             return (Data([1]), response)
         }
         let limit = NiruxCloud.Picture.maxCaption
-        for count in [1, 4] {
+        let temporary = FileManager.default.temporaryDirectory
+        let long = temporary.appending(path: String(repeating: "directory/", count: 40))
+        for (count, root) in [(1, temporary), (4, temporary), (4, long)] {
             let ids = (0..<count).map { _ in UUID() }
-            let files = try await CloudReplyPictures.fetch(ids, task: "task_1", client: client, under: FileManager.default.temporaryDirectory)
+            let files = try await CloudReplyPictures.fetch(ids, task: "task_1", client: client, under: root, fallback: temporary)
             let folder = try XCTUnwrap(files.first?.deletingLastPathComponent())
             defer { try? FileManager.default.removeItem(at: folder) }
             let ready = CloudReplyPictures.ready(9, files)

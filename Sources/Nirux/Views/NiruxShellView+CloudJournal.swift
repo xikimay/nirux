@@ -163,13 +163,18 @@ extension NiruxShellView {
             }
             if takesSpaces, let space = cloudSpace(of: workspace) { line = line.after(.agent(.space(space))) }
             if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }) {
-                if CloudReplyPictures.words(answer.reply) == nil {
+                if case .text(let text, let images) = answer.reply, !images.isEmpty, !NiruxCloud.Picture.captionFits(text) {
+                    cloudJournalCenter.pictures[line.key] = .tooLong(stop: answer.stop)
+                    line = line.after(.agent(.skips(seq: answer.seq)))
+                } else if CloudReplyPictures.words(answer.reply) == nil {
                     line = line.after(.agent(.skips(seq: answer.seq)))
                 } else if started != .codex || pending == nil,
-                          case .text(let text, let images) = answer.reply, !images.isEmpty, NiruxCloud.Picture.captionFits(text),
+                          case .text(_, let images) = answer.reply, !images.isEmpty,
                           let taskID = line.taskID {
                     fetchPictures(images, for: answer.seq, on: line.key, task: taskID, client: client, now: now)
                 }
+            } else if case .tooLong(let stop) = cloudJournalCenter.pictures[line.key] {
+                if line.runner?.waits.contains(stop) != true { cloudJournalCenter.pictures[line.key] = nil }
             } else {
                 cloudJournalCenter.pictures[line.key] = nil
             }
@@ -195,7 +200,13 @@ extension NiruxShellView {
             return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
                                     headline: headline, detail: "waiting for Nirux Cloud", tone: .needsYou)
         }
-        guard let owner = journal.questionOwner, let answers = journal.line.runner?.toGive, !answers.isEmpty else { return nil }
+        guard let owner = journal.questionOwner, let answers = journal.line.runner?.toGive else { return nil }
+        if case .tooLong(let stop) = cloudJournalCenter.pictures[journal.line.key],
+           journal.line.runner?.waits.contains(stop) == true, !answers.contains(where: { $0.stop == stop }) {
+            return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Image reply too long",
+                                    detail: "Not delivered. Answer on this Mac.", tone: .needsYou)
+        }
+        guard !answers.isEmpty else { return nil }
         func waiting(_ reason: String) -> SidebarCloudLine {
             SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server),
                              headline: "Answer from Nirux Cloud waits", detail: reason, tone: .needsYou)
@@ -204,10 +215,6 @@ extension NiruxShellView {
         guard !snapshot.isEmpty else { return waiting("Waiting to identify the terminal reader") }
         guard let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
             return waiting("Waiting to confirm \(name)’s turn")
-        }
-        if let end = owner.turnEndedAt, let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(end) }),
-           case .text(let text, let ids) = answer.reply, !ids.isEmpty, !NiruxCloud.Picture.captionFits(text) {
-            return waiting("Reply too long for images. Shorten it or send the images separately.")
         }
         if case .failed(let seq, _) = cloudJournalCenter.pictures[journal.line.key], answers.contains(where: { $0.seq == seq }) {
             return waiting("Couldn’t load the images. Retrying…")
