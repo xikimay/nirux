@@ -120,7 +120,7 @@ final class NiruxShellView: NSView {
     var compactsAtTurnEnd: [UUID: String] = [:]
     /// The title bar's limits, held forecasts included, and the folder of
     /// their readings log, while the option is on: the Usage window's.
-    var usageWindowQuota: (() -> (limits: [QuotaLimit], readings: String)?)?
+    var usageWindowQuota: (() -> (standings: [PlanStanding], readings: String)?)?
     /// What holds a column's claude (nil: none runs there), for the queued
     /// compactions and their offer; a test sets its own.
     lazy var claudeHoldings: (WorkspaceState, ColumnState, ProcessSnapshot) -> LeadHoldings? = { [weak self] workspace, column, snapshot in
@@ -688,9 +688,12 @@ final class NiruxShellView: NSView {
 
     // MARK: - Heartbeat
 
+    static let heartbeatInterval: TimeInterval = 2
+    static let heartbeatTolerance: TimeInterval = 0.2
+
     func startHeartbeat() {
         guard heartbeatTimer == nil else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.heartbeatInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isHeartbeatSnapshotInFlight else { return }
                 self.isHeartbeatSnapshotInFlight = true
@@ -708,7 +711,7 @@ final class NiruxShellView: NSView {
                 }
             }
         }
-        timer.tolerance = 0.2
+        timer.tolerance = Self.heartbeatTolerance
         heartbeatTimer = timer
     }
 
@@ -1036,6 +1039,7 @@ final class NiruxShellView: NSView {
                 self.clearAllAgentAttention()
                 self.resumeGitRefresh()
                 self.stopStuckWatch()
+                self.stopCloudJournalsAway()
                 self.startHeartbeat()
                 self.forEachEditorColumn { $0.resumeFileWatch() }
             }
@@ -1049,6 +1053,7 @@ final class NiruxShellView: NSView {
                 if AgentHookCenter.shared.approvalsEnabled { self.updateSidebar() }
                 self.stopHeartbeat()
                 self.startStuckWatch()
+                self.followCloudJournalsAway(soon: true)
                 self.forEachEditorColumn { $0.pauseFileWatch() }
             }
         }

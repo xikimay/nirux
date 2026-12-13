@@ -97,7 +97,7 @@ final class TitleBarReadoutTests: XCTestCase {
         let claude = try XCTUnwrap(standings(claude: 60, step: 5).first)
         let verdict = PlanVerdict([claude, partly], now: now, calendar: utc)
         XCTAssertEqual(verdict.agent, .claude)
-        XCTAssertEqual(verdict.advice, "Antigravity has room: start the next task there.")
+        XCTAssertEqual(verdict.advice, "Antigravity has room for the next task.")
 
         // Every group closed: back once the first of them has all its full windows reset.
         let geminiFull = AgyQuota.Bucket(group: "Gemini Models", window: "5h", fraction: 0, resetsAt: now + 3 * hour)
@@ -221,7 +221,7 @@ final class TitleBarReadoutTests: XCTestCase {
             ReadoutCapsule.content(fitting: room, standings: stopping, showsCup: true, now: now, calendar: utc)
         }
         let full = content(.greatestFiniteMagnitude)
-        XCTAssertEqual(full.density, .names)
+        XCTAssertEqual(full.density, .balances)
         XCTAssertEqual(full.agents.map(\.phrase), ["stops ≈ 14:40"])
         let fullWidth = ReadoutCapsule.width(of: full)
 

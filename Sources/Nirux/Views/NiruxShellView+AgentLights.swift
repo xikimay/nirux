@@ -97,6 +97,7 @@ extension NiruxShellView {
         let moves = agentLightsMayMove
         if !moves {
             if workspaceSwitch.isSwitching { endWorkspaceSwitch() }
+            titleBarReadout?.capsule.stopMotion()
             stillUnderGlass()
             stillSpaceCrossing()
             stillSpacePlan()

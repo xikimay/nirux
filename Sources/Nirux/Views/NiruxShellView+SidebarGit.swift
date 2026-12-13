@@ -616,6 +616,8 @@ extension NiruxShellView {
         settleHookClaims(after: events.map(\.event))
         updateSidebar(snapshot: snapshot)
         if changed { saveState(snapshot: snapshot) }
+        // What a hook says in the background goes on the server at once.
+        followCloudJournalsAway(soon: true)
         // After this drain: a turn that ended may have freed a Mission
         // agent's prompt for a message waiting to be typed, or a wake.
         // Codex's turn end too: it may prove the thread its OSC `done` came before.

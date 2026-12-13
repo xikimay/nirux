@@ -38,8 +38,8 @@ struct QuotaRing: Equatable {
         switch tone {
         case .calm: Theme.Color.lineStrong
         case .stops: Theme.Color.error.withAlphaComponent(0.3)
-        case .out: Theme.Color.error.withAlphaComponent(0.6)
-        case .faint: Theme.Color.textDisabled
+        case .out: Theme.Color.error
+        case .faint: Theme.Color.textTertiary
         }
     }
 }

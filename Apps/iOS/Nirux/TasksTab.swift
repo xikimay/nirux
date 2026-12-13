@@ -5,28 +5,28 @@ import SwiftUI
 struct TasksTab: View {
     @Bindable var list: TaskList
     let phone: Phone
-    /// The task of a notification tapped, opened once it's set.
-    @Binding var opened: String?
+    /// The ring tapped, its task opened once it's set.
+    @Binding var opened: Ringer.Opened?
     /// Why this iPhone won't ring, when it won't.
     let silence: String?
     @State private var replying: Replying?
     @State private var reviewing: Replying?
     @State private var confirmingUnpair = false
     @State private var path: [String]
-    /// The wait to show once its task opens.
-    private let opening: String?
+    /// The wait to show once its task opens, while that task is open.
+    @State private var opening: Ringer.Opened?
 
-    init(list: TaskList, phone: Phone, opened: Binding<String?>, silence: String?) {
+    init(list: TaskList, phone: Phone, opened: Binding<Ringer.Opened?>, silence: String?) {
         self.list = list
         self.phone = phone
         _opened = opened
         self.silence = silence
         #if DEBUG && targetEnvironment(simulator)
-        _path = State(initialValue: UserDefaults.standard.string(forKey: "openTask").map { [$0] } ?? [])
-        opening = UserDefaults.standard.string(forKey: "openWait")
+        let task = UserDefaults.standard.string(forKey: "openTask")
+        _path = State(initialValue: task.map { [$0] } ?? [])
+        _opening = State(initialValue: task.map { Ringer.Opened(task: $0, review: UserDefaults.standard.string(forKey: "openWait")) })
         #else
         _path = State(initialValue: [])
-        opening = nil
         #endif
     }
 
@@ -66,7 +66,7 @@ struct TasksTab: View {
                 }
                 section("Others", list.others) { task in NavigationLink(value: task.id) { TaskTitle(task: task) } }
             }
-            .taskDestinations(list, opening: opening)
+            .taskDestinations(list, opening: $opening)
             .overlay {
                 if !list.loaded {
                     ProgressView()
@@ -85,12 +85,16 @@ struct TasksTab: View {
             }
             .refreshable { await list.load() }
             .onChange(of: opened, initial: true) {
-                guard let task = opened else { return }
+                guard let ring = opened else { return }
                 // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
                 // underneath keeps its draft, one Back away.
                 (replying, reviewing, confirmingUnpair) = (nil, nil, false)
-                if path.last != task { path.append(task) }
+                opening = ring
+                if path.last != ring.task { path.append(ring.task) }
                 opened = nil
+            }
+            .onChange(of: path) {
+                if let task = opening?.task, !path.contains(task) { opening = nil }
             }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
@@ -132,23 +136,25 @@ struct TasksTab: View {
 }
 
 extension View {
-    /// Opens a task by its id from the list's tasks, and `opening`, one of
-    /// its waits, over it.
-    func taskDestinations(_ list: TaskList, opening: String? = nil) -> some View {
-        navigationDestination(for: String.self) { id in TaskDestination(id: id, list: list, opening: opening) }
+    /// Opens a task by its id from the list's tasks, and the wait of the
+    /// ring `opening` over it.
+    func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
+        navigationDestination(for: String.self) { id in
+            TaskDestination(id: id, list: list, opening: opening)
+        }
     }
 }
 
 private struct TaskDestination: View {
     let id: String
     let list: TaskList
-    let opening: String?
+    @Binding var opening: Ringer.Opened?
     /// The loads started when this asked the list again.
     @State private var asked: Int?
 
     var body: some View {
         if let task = list.tasks.first(where: { $0.id == id }) {
-            TaskView(task: task, list: list, opening: opening)
+            TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))
         } else if let asked, list.landed > asked {

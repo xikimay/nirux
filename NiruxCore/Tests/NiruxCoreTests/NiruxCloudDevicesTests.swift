@@ -80,9 +80,11 @@ extension NiruxCloudDevicesTests {
     /// it, opens its task.
     @Test func aRingNamesItsTask() throws {
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(#"""
-        {"aps":{"alert":{"body":"A task needs you"},"sound":"default","thread-id":"task_1"},"taskId":"task_1"}
+        {"aps":{"alert":{"body":"A task needs you"},"sound":"default","thread-id":"task_1","mutable-content":1},"taskId":"task_1","wait":"w1","opened":7}
         """#.utf8)) as? [AnyHashable: Any])
         #expect(NiruxCloud.ringingTask(payload) == "task_1")
+        #expect(NiruxCloud.ringingWait(payload) == "w1")
+        #expect(NiruxCloud.ringingOpened(payload) == 7)
         #expect(NiruxCloud.ringingTask(["aps": [:]]) == nil)
     }
 

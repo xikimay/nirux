@@ -2,7 +2,6 @@ import AppKit
 
 /// A share as a hair bar, in the meters' look.
 final class QuotaShareBar: NSView {
-    static let height: CGFloat = 4
     var ink = Theme.Color.textSecondary
     var share: Double = 0 {
         didSet { if share != oldValue { needsDisplay = true } }

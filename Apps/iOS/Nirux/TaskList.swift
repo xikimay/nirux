@@ -28,8 +28,6 @@ final class TaskList {
     let link: PhoneLink
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
-    /// One key per wait: a second answer gets the first one's entry back.
-    private var keys: [Asked: UUID] = [:]
     /// The loads started, the newest one's number: an older one ending later is dropped.
     private(set) var loads = 0
 
@@ -144,11 +142,9 @@ final class TaskList {
                 return false
             }
         }
-        let key = keys[asked] ?? UUID()
-        keys[asked] = key
         let written: NiruxCloud.Entry
         do {
-            written = try await link.call { try await $0.send(command, to: task.id, key: key) }
+            written = try await link.call { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }
         } catch {
             refusals[asked] = "The answer didn’t go. " + reading(error)
             return false

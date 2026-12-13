@@ -89,17 +89,22 @@ This readout is off by default. With **Settings › Agents › Claude Code › S
 - **A ring** is what is left of the limit that stops that agent first, drawn from 12 o'clock: for Claude and Codex, the 5-hour window or the week, whichever fills first at the current pace; for Antigravity, the lowest window of a model group that still has room. A full window closes its own model group only, and a disabled window opens nothing: Antigravity is out once a group is closed and none is open. A window with no share to show (past its reset, say) never leads over one that has; where no open group has one, the ring is dashed and gives no room. A reading with no share at all counts as no reading.
 - **Red comes with a time.** `stops ≈ 16:40`: at the pace of its latest responses, the limit fills at about that time, before it resets. `back 18:00`: the limit is full until then (`out` where Antigravity gives no reset time). A forecast always carries `≈`. Nothing is red, and nothing is amber, for a limit that is merely high.
 - **A dashed ring** is a reading too old to trust (older than 30 minutes for a 5-hour window, than a day for a week, than ten minutes for Antigravity, whose reading goes after thirty), or an agent that runs in Nirux and hasn't reported a limit yet. That ring waits ten minutes, then goes until a reading comes: an agent on an API key reports no plan limit. An agent that neither runs here nor has a reading shows no ring, and neither does Claude while a status line of your own keeps its limits from Nirux.
-- **In a narrow window** the names go and the rings stay. An agent in trouble keeps its name and a shorter phrase (`≈ 16:40`), then its name alone, while they fit. The readout leaves the command bar and the Lead island their room.
-- Hover the readout for one line per agent. VoiceOver reads it as one button, the agents in trouble first.
+- **In a wide window** the percentage beside each calm ring shows how much is left. As the window narrows, percentages give way first, then names. An agent in trouble keeps its name and a shorter phrase (`≈ 16:40`), then its name alone, while they fit.
+- Hover for one line per agent. VoiceOver reads the capsule as one button, the agents in trouble first.
 
-![The readout in six states: three grey rings named Claude, Codex and agy while nothing fills; Claude's ring red with "stops ≈ 14:40"; Claude's ring red and empty with "back 15:00"; dashed rings for a stale reading and an agent that hasn't reported; beside the Lead island at 900 pt, Claude named and the other rings alone; the same at 600 pt](images/readout-after.png)
+Open the capsule to compare plans. **Window** gives the limit that matters most, **Resets** the reported reset time and **Left** the remaining share. A red `Stops ≈ 14:40` beside a 15:00 reset means a possible 20-minute pause. Hover the warning for alternatives.
 
-Click the readout for its panel:
+Expand an agent to see its other windows. Exhausted groups stay visible at **0%**. A stale reading shows its age. Hover a row for the full reading or **No data** for its source.
 
-- The first line says whether you can keep working, or which agent stops and when, and which agents have room for the next task: those whose every limit is freshly read and far from full (for Antigravity, every window of a group still open, one past its reset counting as refilled).
-- **What to do** lists the tasks that spent the most of Claude's session over the last 30 minutes, each with its actions (Compact, Fresh start), while the first line is about Claude. Otherwise the same list reads **What spends Claude's session**.
-- **Plan limits** lists each agent with the limit that stops it first, or where its reading comes from while it has none. Click an agent to see its other limits; one that is full (a closed model group of Antigravity's, say) shows without a click.
-- **Usage…** opens the Usage window (⇧⌘U).
+**Claude Code · 30 min** ranks tasks by their share of recent Claude Code activity. Hover for weighted tokens and the estimated share of the 5-hour limit when available. **Compact**, **Compact at turn end**, **Fresh start** and budget actions stay on the tasks that offer them.
+
+![The title bar at three widths and the panel with a predicted stop, a full model group, an exhausted plan and missing or stale readings](images/readout-after.png)
+
+**Usage…** or ⇧⌘U opens **Token Usage**. With the plan readout on, the same rows appear here for all three agents. The time selector changes the history below them. Choose **24 Hours** or **7 Days**, then **Agents**, **Tasks**, **Spaces** or **Causes**. The numbers and bars in this list show weighted tokens used and each row’s share of the total. Causes can overlap.
+
+**Details** shows session counts, token weights and extra task information. The daily chart starts in weighted tokens and uses the agent bars as its legend. When Claude Code’s weekly limit has risen, **Claude quota** shows the portion used each day. The split between tasks is an estimate. Hover a day for its breakdown.
+
+![Token Usage with three plan balances and seven days of weighted tokens grouped by agent](images/token-usage.png)
 
 A ring sweeps to its new level and a phrase fades in only while **Settings › Appearance › Animate the interface** is on and macOS doesn't reduce motion. Otherwise they change at once.
 

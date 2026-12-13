@@ -5,6 +5,8 @@ import AppKit
 struct ReadoutContent: Equatable {
     /// How much each agent says; the richest that fits the window shows.
     enum Density: CaseIterable {
+        /// Space for the balance beside each healthy ring.
+        case balances
         /// Every agent's name, a trouble's phrase in full.
         case names
         /// Rings; an agent in trouble keeps its name and a shorter phrase.
@@ -19,8 +21,8 @@ struct ReadoutContent: Equatable {
         let agent: CodingAgent
         let ring: QuotaRing
         let name: String?
-        /// "stops ≈ 16:40", while in trouble.
         let phrase: String?
+        var showsWarning: Bool { phrase != nil && (ring.tone == .out || ring.tone == .stops) }
     }
 
     var showsCup = false
@@ -33,11 +35,17 @@ extension ReadoutContent {
         self.showsCup = showsCup
         self.density = density
         agents = standings.map { standing in
-            let isNamed = density == .names || (standing.isInTrouble && density != .rings)
-            return Agent(
-                agent: standing.agent, ring: QuotaRing(standing), name: isNamed ? standing.shortName : nil,
-                phrase: isNamed && density != .troubleNames ? standing.phrase(short: density != .names, now: now, calendar: calendar) : nil
-            )
+            let named = density == .balances || density == .names || (standing.isInTrouble && density != .rings)
+            let phrase: String?
+            switch density {
+            case .balances where !standing.isInTrouble:
+                phrase = standing.leading.map { $0.stale ? "Stale" : $0.value } ?? "No data"
+            case .balances, .names, .troubles:
+                phrase = standing.phrase(short: density == .troubles, now: now, calendar: calendar)
+            case .troubleNames, .rings:
+                phrase = nil
+            }
+            return Agent(agent: standing.agent, ring: QuotaRing(standing), name: named ? standing.shortName : nil, phrase: phrase)
         }
     }
 }
@@ -55,8 +63,8 @@ final class ReadoutCapsule: NSView {
     private static let trailingMargin = Theme.Space.md
     private static let cupSide: CGFloat = 16
     private static let dividerHeight: CGFloat = 14
-    private static var nameFont: NSFont { Theme.Font.buttonSmall }
-    private static var phraseFont: NSFont { Theme.Font.captionDigits }
+    private static var nameFont: NSFont { Theme.Font.bodyEmphasized }
+    private static var phraseFont: NSFont { Theme.Font.bodyDigits }
 
     @MainActor
     private struct Segment {
@@ -84,7 +92,7 @@ final class ReadoutCapsule: NSView {
     private let glass: GlassView
     let cup = ReadoutCapsule.makeCup()
     private let divider = NSView()
-    let button = NiruxButton(title: "", kind: .quiet)
+    let button = NiruxButton(title: "", kind: .quiet, focusable: true)
     private var segments: [CodingAgent: Segment] = [:]
 
     init(level: InterfaceTransparency) {
@@ -143,14 +151,17 @@ final class ReadoutCapsule: NSView {
     }
 
     private static func spacing(_ density: ReadoutContent.Density) -> CGFloat {
-        density == .names ? Theme.Space.md : Theme.Space.sm
+        density == .names || density == .balances ? Theme.Space.md : Theme.Space.sm
     }
 
     /// While `animates` says so, a ring's new share sweeps and a new phrase
     /// fades in; else everything shows at once.
     func show(_ content: ReadoutContent) {
-        guard content != self.content else { return }
         let animated = animates()
+        guard content != self.content else {
+            if !animated { stopMotion() }
+            return
+        }
         let before = self.content
         self.content = content
         let isCapsule = !content.agents.isEmpty
@@ -169,15 +180,12 @@ final class ReadoutCapsule: NSView {
             segments[agent.agent] = segment
             segment.ring.show(agent.ring)
             segment.name.stringValue = agent.name ?? ""
-            segment.name.textColor = switch agent.ring.tone {
-            case .stops, .out: Theme.Color.textPrimary
-            case .faint: Theme.Color.textTertiary
-            case .calm: Theme.Color.textSecondary
-            }
+            segment.name.textColor = agent.ring.tone == .faint ? Theme.Color.textSecondary : Theme.Color.textPrimary
+            segment.phrase.textColor = agent.showsWarning ? Theme.Color.error : Theme.Color.textSecondary
             segment.phrase.stringValue = agent.phrase ?? ""
             segment.phrase.layer?.removeAnimation(forKey: Self.unfoldKey)
-            let wasSilent = before.agents.first { $0.agent == agent.agent }?.phrase == nil
-            if animated, agent.phrase != nil, wasSilent, let layer = segment.phrase.layer {
+            let warned = before.agents.first { $0.agent == agent.agent }?.showsWarning == true
+            if animated, agent.showsWarning, !warned, let layer = segment.phrase.layer {
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0
                 fade.toValue = 1
@@ -189,11 +197,17 @@ final class ReadoutCapsule: NSView {
         needsLayout = true
     }
 
+    func stopMotion() {
+        for segment in segments.values {
+            segment.ring.arc.removeAnimation(forKey: QuotaRingView.sweepKey)
+            segment.phrase.layer?.removeAnimation(forKey: Self.unfoldKey)
+        }
+    }
+
     private func makeSegment(_ ring: QuotaRing) -> Segment {
         let segment = Segment(ring: QuotaRingView(ring, animates: { [weak self] in self?.animates() == true }))
         segment.name.font = Self.nameFont
         segment.phrase.font = Self.phraseFont
-        segment.phrase.textColor = Theme.Color.error
         for label in [segment.name, segment.phrase] {
             label.wantsLayer = true
             label.setAccessibilityElement(false)

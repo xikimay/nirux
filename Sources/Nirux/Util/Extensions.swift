@@ -16,6 +16,10 @@ extension NSColor {
 extension NSEvent {
     /// Return or Enter.
     var isReturn: Bool { [0x24, 0x4C].contains(keyCode) }
+    var pressesControl: Bool {
+        (keyCode == 49 || isReturn) && modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
+
     /// Return held down: never a press, or a key held on one screen would
     /// press the default button of the next.
     var isHeldReturn: Bool { type == .keyDown && isARepeat && isReturn }

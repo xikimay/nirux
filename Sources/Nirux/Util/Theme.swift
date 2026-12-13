@@ -136,6 +136,8 @@ enum Theme {
         /// Times, counts and line numbers that change in place: digits of
         /// one width, so the text beside them doesn't shift.
         static var captionDigits: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular) }
+        static var bodyDigits: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium) }
+        static var value: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold) }
         /// Section labels only, uppercased and tracked by `labelKern`.
         static var label: NSFont { NSFont.systemFont(ofSize: 10, weight: .semibold) }
         static let labelKern: CGFloat = 0.6

@@ -26,6 +26,9 @@ final class CloudJournalCenter {
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
     var protocolRequests: [URL: UUID] = [:]
+    /// The next sync while Nirux is in the background, and the activity
+    /// that keeps App Nap from putting off one due soon.
+    var awayTick: (id: UUID, at: Date, activity: NSObjectProtocol?)?
     /// Lines whose step is on its way.
     var performing: Set<String> = []
     /// Lines whose answer is on its way: pasted, or handed to Codex.
@@ -37,6 +40,9 @@ final class CloudJournalCenter {
     /// When each line's journal is read next, for the turn end its agent
     /// waits at (`since`, when it ended).
     var reads: [String: (since: TimeInterval, next: Date)] = [:]
+    /// The column each line follows and its agent, as its last sync found
+    /// them in the foreground there.
+    var workers: [UUID: (column: UUID, agent: ForegroundProcess)] = [:]
     /// Where each line reads its Claude's steps, from a server that takes
     /// them on.
     var stepReaders: [UUID: CloudStepReader] = [:]
@@ -156,6 +162,7 @@ extension NiruxShellView {
                Self.cloudPaste(for: answer) == nil {
                 line = line.after(.agent(.skips(seq: answer.seq)))
             }
+            cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, let front) = agent { (column.id, front) } else { nil }
             workspace.cloudJournal = CloudJournal(
                 server: server, title: workspace.title, agent: started, line: line, questionOwner: owner, pendingPaste: pending, cwd: workspace.cwd
             )
@@ -313,6 +320,7 @@ extension NiruxShellView {
         guard var journal = workspace.cloudJournal else { return }
         workspace.cloudJournal = nil
         cloudJournalCenter.stepReaders[journal.line.key] = nil
+        cloudJournalCenter.workers[journal.line.key] = nil
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }
@@ -388,6 +396,101 @@ extension NiruxShellView {
         NiruxApp.publishAccountMarker(readsFinalMessages: hooks.readsFinalMessages, triagesCI: NiruxApp.currentTriageCIFailures())
     }
 
+    /// While Nirux is in the background, without its heartbeat, the journals
+    /// sync once `soon` (going there, a hook, a read back, a chain of writes
+    /// ended, an answer typed or handed to Codex, the token or the protocol
+    /// read) while
+    /// a task shows there, or when one is due (`awayDue`); the away watch
+    /// (`syncCloudJournalsAway`) looks at the rest. App Nap waits for a
+    /// sync due within the watch's interval; the process table is read off
+    /// the main thread.
+    func followCloudJournalsAway(soon: Bool = false) {
+        let center = cloudJournalCenter
+        let now = Date()
+        let dues = workspaces.compactMap { task in
+            task.cloudJournal.flatMap { journal in
+                let worker = center.workers[journal.line.key]
+                let pty = worker.flatMap { worker in task.columns.first { $0.id == worker.column } }?.pty
+                let works = switch worker?.agent.interactiveAgent {
+                case .codex?: pty?.programStatus(of: worker?.agent)?.state == .working
+                default: pty?.cachedAgentState == .working
+                }
+                return awayDue(journal, works: works, now: now)
+            }
+        } + center.retiring.compactMap { awayDue($0, works: false, now: now) }
+        let shows = !center.retiring.isEmpty || workspaces.contains { showsInCloud($0) == true }
+        guard stuckWatchTimer != nil,
+              let due = (dues + (soon && shows ? [now.addingTimeInterval(Self.heartbeatInterval)] : [])).min(),
+              center.awayTick.map({ due < $0.at || $0.at <= now }) ?? true
+        else { return }
+        stopCloudJournalsAway()
+        let tick = UUID()
+        let wait = due.timeIntervalSince(now)
+        let activity = wait < Self.stuckWatchInterval
+            ? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Tasks shown in Nirux Cloud") : nil
+        center.awayTick = (tick, due, activity)
+        let timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, center.awayTick?.id == tick else { return }
+                // On its way: a sync planned meanwhile replaces it, and it still syncs.
+                center.awayTick?.at = .distantFuture
+                let read = self.readsProcesses
+                Self.processSnapshotQueue.async { [weak self] in
+                    let snapshot = read()
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.stuckWatchTimer != nil else { return }
+                            if center.awayTick?.id == tick { self.stopCloudJournalsAway() }
+                            self.syncCloudJournals(snapshot: self.newest(snapshot))
+                            self.followCloudJournalsAway()
+                        }
+                    }
+                }
+            }
+        }
+        timer.tolerance = max(Self.heartbeatTolerance, wait / 10)
+    }
+
+    func stopCloudJournalsAway() {
+        let center = cloudJournalCenter
+        if let activity = center.awayTick?.activity { ProcessInfo.processInfo.endActivity(activity) }
+        center.awayTick = nil
+    }
+
+    /// The away watch's pass.
+    func syncCloudJournalsAway(snapshot: ProcessSnapshot) {
+        guard stuckWatchTimer != nil else { return }
+        syncCloudJournals(snapshot: snapshot)
+        followCloudJournalsAway()
+    }
+
+    /// When `journal` moves next, in the background: at the heartbeat's
+    /// pace while the agent it follows `works`, at its next read while the
+    /// agent waits at a stop, at its retry after a step failed, never before a retry, a
+    /// turned-down token or the server's protocol allows; nil when only the
+    /// away watch needs to look: no read went, no token, or a server that
+    /// keeps no Mac tasks.
+    private func awayDue(_ journal: CloudJournal, works: Bool, now: Date) -> Date? {
+        let center = cloudJournalCenter
+        let id = journal.line.key.uuidString
+        let soon = now.addingTimeInterval(Self.heartbeatInterval)
+        if let answer = center.tokens[journal.server]?.answer, (try? answer.get()) == nil { return nil }
+        let version = center.protocols[journal.server]
+        guard version.map({ $0 >= 2 }) ?? true else { return nil }
+        let retry = center.retryAt[id].flatMap { $0 > now ? $0 : nil }
+        let due: Date? = switch journal.line.step {
+        case nil, .launch?: nil
+        case _ where works: soon
+        case .read? where journal.line.runner?.waits.isEmpty == false:
+            center.reads[id].flatMap { $0.next > now ? max(soon, $0.next) : nil } ?? retry
+        case .read?: nil
+        case .start?, .write?, .resume?: retry
+        }
+        let asked = version == nil ? center.retryAt[journal.server.absoluteString] : nil
+        let holds = [center.retryAt[id], asked, center.turnedDown[journal.server]?.until]
+        return due.map { ([$0] + holds).compactMap { $0 }.max() ?? $0 }
+    }
+
     /// What the last run left: the journals still retiring, and whether
     /// every space shows.
     func restoreCloudJournals(from persisted: PersistedState?) {
@@ -416,11 +519,12 @@ extension NiruxShellView {
         if center.tokens[server].map({ now.timeIntervalSince($0.readAt) >= 60 }) ?? true {
             guard center.tokenReads[server] == nil else { return nil }
             center.tokens[server] = nil
-            center.tokenReads[server] = Task { [read = sideEffects.cloudToken] in
+            center.tokenReads[server] = Task { [weak self, read = sideEffects.cloudToken] in
                 let result = await Task.detached { Result { try read(server) } }.value
                 guard !Task.isCancelled else { return }
                 center.tokens[server] = (result, Date())
                 center.tokenReads[server] = nil
+                self?.followCloudJournalsAway(soon: true)
             }
             return nil
         }
@@ -496,12 +600,12 @@ extension NiruxShellView {
             switch reply {
             case .success(let version):
                 center.protocols[server] = version
-                guard version < Self.cloudProtocol else { return }
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
-                center.retryAt[id] = Date().addingTimeInterval(600)
+                if version < Self.cloudProtocol { center.retryAt[id] = Date().addingTimeInterval(600) }
             case .failure(let error):
                 if !noteTurnedDown(error, sentWith: client.token, to: server) { center.retryAt[id] = Date().addingTimeInterval(60) }
             }
+            followCloudJournalsAway(soon: true)
         }
         return speaks
     }
@@ -668,6 +772,7 @@ extension NiruxShellView {
             } else if result.written == 0 { journal.pendingPaste = held.pendingPaste }
             updateCloudJournal(journal)
             saveState()
+            followCloudJournalsAway(soon: true)
         }
     }
 
@@ -720,6 +825,7 @@ extension NiruxShellView {
         journal.line = journal.line.after(.agent(event))
         updateCloudJournal(journal)
         saveState()
+        followCloudJournalsAway(soon: true)
     }
 
     /// One request at a time per line. Writes follow each other at once.
@@ -739,7 +845,9 @@ extension NiruxShellView {
             center.reads[id] = (waitsSince, now.addingTimeInterval(min(max(waited / 10, 2), 300)))
         }
         center.performing.insert(id)
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "A task's journal on Nirux Cloud")
         Task { [weak self] in
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             let event: NiruxCloud.Line.Event?
             do {
                 event = try await self?.cloudEvent(of: step, on: key, client: client)
@@ -752,12 +860,21 @@ extension NiruxShellView {
                 Self.cloudJournalLogger.error("\(id, privacy: .public): step failed: \(error.localizedDescription, privacy: .public)")
             }
             center.performing.remove(id)
-            guard let self, let event, var journal = cloudJournal(key) else { return }
+            guard let self else { return }
+            guard let event, var journal = cloudJournal(key) else {
+                // In the background, a retry waits for no due sync.
+                followCloudJournalsAway()
+                return
+            }
             journal.apply(event)
             updateCloudJournal(journal)
+            // Lost in a crash, its task would start a second time.
+            if case .started = event { saveState() }
             switch journal.line.step {
             case .write?, .resume?, .start?: performCloudStep(of: key, client: client, waitsSince: waitsSince, now: Date())
-            case .launch?, .read?, nil: break
+            // In the background, its first read and what a read brought wait for no due sync.
+            case .read?: followCloudJournalsAway(soon: true)
+            case .launch?, nil: break
             }
         }
     }

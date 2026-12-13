@@ -3,13 +3,19 @@ import SwiftUI
 import UserNotifications
 
 /// Rings this iPhone when a task needs its user: gives the server the APNs
-/// token, and opens the task of a notification tapped.
+/// token, answers from a ring's notification, and opens the task of one tapped.
 @MainActor @Observable
 final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificationCenterDelegate {
     /// The APNs token, once iOS hands one.
     private(set) var token: Data?
-    /// The task of the notification tapped last, until it shows.
-    var opened: String?
+    /// A task a ring opens, and the wait whose sheet it opens over it.
+    struct Opened: Equatable {
+        let task: String
+        let review: String?
+    }
+
+    /// The ring tapped last, until its task shows.
+    var opened: Opened?
     /// The token a paired phone's server took last: offered again only
     /// once it changes.
     private var taken: (device: String, token: Data)?
@@ -22,6 +28,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(Self.categories)
         application.registerForRemoteNotifications()
         return true
     }
@@ -79,8 +86,89 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        opened = NiruxCloud.ringingTask(response.notification.request.content.userInfo)
+        let payload = response.notification.request.content.userInfo
+        guard let task = NiruxCloud.ringingTask(payload) else { return }
+        let wait = NiruxCloud.ringingWait(payload)
+        switch (response.actionIdentifier, wait) {
+        case (Action.allow, let wait?): await answer(.permission(wait: wait, allow: true), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
+        case (Action.deny, let wait?): await answer(.permission(wait: wait, allow: false), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
+        case (Action.reply, let wait?):
+            guard let text = (response as? UNTextInputNotificationResponse)?.userText.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty
+            else { return }
+            await answer(.message(text, answers: wait), toRing: wait, openedAt: NiruxCloud.ringingOpened(payload), of: task)
+        case (Action.review, _): opened = Opened(task: task, review: wait)
+        default: opened = Opened(task: task, review: nil)
+        }
     }
+
+    /// Answers a ring from its notification, the app out of sight: a
+    /// notification says so when the answer didn't go.
+    private func answer(_ command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String) async {
+        let awake = Awake { Self.note("Nirux may not have answered: iOS stopped it first. Open the task to see.", for: command, task: task, wait: wait) }
+        defer { awake.end() }
+        let said: String?
+        switch Result(catching: { try PhoneStore().load() }) {
+        case .success(let saved?): said = await Self.said(answering: command, toRing: wait, openedAt: opened, of: task, through: PhoneLink(saved.phone, key: saved.key))
+        case .success(nil): said = "Nirux couldn’t answer: this iPhone is no longer paired. Open Nirux to pair it again."
+        case .failure(let error): said = "Nirux couldn’t answer: \(error.localizedDescription)"
+        }
+        guard let said else { return }
+        try? await UNUserNotificationCenter.current().add(Self.note(said, for: command, task: task, wait: wait))
+    }
+
+    /// Why `command`, answering `task`'s `wait` through `link`, didn't go, if it didn't.
+    private static func said(
+        answering command: NiruxCloud.Command, toRing wait: String, openedAt opened: Int?, of task: String, through link: PhoneLink
+    ) async -> String? {
+        do {
+            return switch try await link.answer(command, toRing: wait, openedAt: opened, of: task) {
+            case .sent: nil
+            case .answeredBefore(let earlier): "This wait already had your answer: \(earlier)."
+            case .closed: "That wait already had an answer, or has closed."
+            case .needsOwner: "Allowing a push or a merge takes Face ID: open the task to allow it."
+            }
+        } catch {
+            return "Nirux couldn’t answer: \(NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server))"
+        }
+    }
+
+    /// A notification that says how `command`, an answer to `task`'s `wait`, went, and opens the task.
+    private static func note(_ said: String, for command: NiruxCloud.Command, task: String, wait: String) -> UNNotificationRequest {
+        let note = UNMutableNotificationContent()
+        // Why: a reply typed in a notification is kept nowhere else.
+        note.body = if case .message(let text, _) = command { "\(said)\nYour reply: “\(text)”" } else { said }
+        note.userInfo = NiruxCloud.ringingPayload(task: task)
+        return UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil)
+    }
+
+    private enum Action {
+        static let allow = "nirux.allow"
+        static let deny = "nirux.deny"
+        static let review = "nirux.review"
+        static let reply = "nirux.reply"
+    }
+
+    /// A ring's buttons, by the answers its wait takes.
+    private static let categories: Set<UNNotificationCategory> = {
+        let allow = UNNotificationAction(identifier: Action.allow, title: "Allow", options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: Action.deny, title: "Deny", options: [.authenticationRequired, .destructive])
+        let review = UNNotificationAction(identifier: Action.review, title: "Review…", options: [.foreground])
+        let reply = UNTextInputNotificationAction(
+            identifier: Action.reply, title: "Reply", options: [.authenticationRequired], textInputButtonTitle: "Send", textInputPlaceholder: "Your answer"
+        )
+        return Set(NiruxCloud.Ringing.Answers.allCases.map { answers in
+            let actions = switch answers {
+            case .allowOrDeny: [allow, deny]
+            case .review: [review, deny]
+            case .reply: [reply]
+            }
+            // Why: a locked phone that hides previews says only what APNs carried, not the agent's command.
+            return UNNotificationCategory(
+                identifier: answers.rawValue, actions: actions, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "A task needs you"
+            )
+        })
+    }()
 
     /// Whether APNs reaches this build through Apple's sandbox: one Xcode
     /// signed for development. TestFlight and the App Store strip the profile.
@@ -97,5 +185,24 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
         else { return false }
         return entitlements["aps-environment"] as? String == "development"
         #endif
+    }
+}
+
+/// The app kept awake out of sight until `end()`, as long as iOS allows:
+/// `expired`'s notification says when iOS took the time back first.
+@MainActor private final class Awake {
+    private var lease = UIBackgroundTaskIdentifier.invalid
+
+    init(expired: @escaping @MainActor @Sendable () -> UNNotificationRequest) {
+        lease = UIApplication.shared.beginBackgroundTask(withName: "Answer a ring") { [weak self] in
+            UNUserNotificationCenter.current().add(expired(), withCompletionHandler: nil)
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard lease != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(lease)
+        lease = .invalid
     }
 }

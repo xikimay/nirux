@@ -77,7 +77,12 @@ extension NiruxShellView {
     func startStuckWatch() {
         guard stuckWatchTimer == nil else { return }
         stuckWatchTimer = Timer.scheduledTimer(withTimeInterval: Self.stuckWatchInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshStuckAgents() }
+            Task { @MainActor in
+                guard let self else { return }
+                let snapshot = self.readsProcesses()
+                self.refreshStuckAgents(snapshot: snapshot)
+                self.syncCloudJournalsAway(snapshot: snapshot)
+            }
         }
         stuckWatchTimer?.tolerance = 3
     }

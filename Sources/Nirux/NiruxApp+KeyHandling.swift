@@ -245,15 +245,14 @@ extension NiruxApp {
             else { window.selectNextKeyView(nil) }
             return nil
         }
-        let pressesControl = (event.keyCode == 49 || event.isReturn)
-            && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if let toggle = event.window?.firstResponder as? SidebarSectionToggleView, toggle.takesKeyboard {
-            guard pressesControl else { return event }
+            guard event.pressesControl else { return event }
             if !event.isARepeat { toggle.keyDown(with: event) }
             return nil
         }
-        if let button = shell.sidebar.finishedCloseButton, event.window?.firstResponder === button {
-            guard pressesControl else { return event }
+        if let button = event.window?.firstResponder as? NSButton,
+           button === shell.sidebar.finishedCloseButton || button === shell.titleBarReadout?.capsule.button {
+            guard event.pressesControl else { return event }
             if !event.isARepeat { button.performClick(nil) }
             return nil
         }

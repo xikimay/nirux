@@ -1,18 +1,31 @@
 import AppKit
 
-/// Claude's week in points of its weekly limit (`UsageWeek`): a bar per
-/// day, its segments by task in the chart palette's order, the rest in a
-/// neutral grey; the legend above, each day's total over its bar, its split
-/// in the tooltip.
-final class UsageWeekChart: NSView, NSViewToolTipOwner {
-    private static let legendHeight: CGFloat = 22
-    private static let labelHeight: CGFloat = 16
-    private static let gap: CGFloat = 2
-    private static let radius = Theme.Radius.chartBar
+private extension UsageReport.Source {
+    var chartColor: NSColor {
+        guard let index = Self.allCases.firstIndex(of: self) else { return Theme.Color.accent }
+        return Theme.Color.chartSeries[index]
+    }
+}
 
+/// Both charts use the same seven columns. Only their unit and series differ.
+final class UsageWeekChart: NSView, NSViewToolTipOwner {
+    private struct Series: Equatable {
+        var name: String
+        var color: NSColor
+    }
+
+    private struct Day: Equatable {
+        var name: String
+        var parts: [Double]
+        var total: Double { parts.reduce(0, +) }
+    }
+
+    private var legendHeight: CGFloat { showsLegend ? 30 : 0 }
+    private(set) var showsLegend = true
+    private static let labelHeight: CGFloat = 22
+    private var series: [Series] = []
+    private var days: [Day] = []
     private(set) var week: UsageWeek?
-    private var dayStarts: [TimeInterval] = []
-    private var names: [String: String] = [:]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -23,28 +36,46 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ week: UsageWeek?, dayStarts: [TimeInterval], names: [String: String]) {
-        guard week != self.week || dayStarts != self.dayStarts || names != self.names else { return }
+    func show(days: [UsageReport.Day], week: UsageWeek?, names: [String: String], showsLegend: Bool) {
+        let series: [Series]
+        let parts: [[Double]]
+        if let week {
+            series = week.tasks.enumerated().map { index, id in
+                Series(name: id.isEmpty ? "Other" : names[id] ?? "Closed task",
+                       color: id.isEmpty ? Theme.Color.textTertiary : Theme.Color.chartSeries[index])
+            }
+            parts = week.days
+        } else {
+            let sources = UsageReport.Source.allCases.filter { source in days.contains { $0.sources[source] != nil } }
+            series = sources.map { Series(name: UsageBreakdown.name(of: $0), color: $0.chartColor) }
+            parts = days.map { day in sources.map { day.sources[$0] ?? 0 } }
+        }
+        let columns = zip(days, parts).map { day, values in
+            let date = Date(timeIntervalSince1970: day.start)
+            let label = Calendar.current.isDateInToday(date) ? "Today" : date.formatted(.dateTime.weekday(.abbreviated).day())
+            return Day(name: label, parts: values)
+        }
+        guard self.days != columns || self.series != series || self.week != week || self.showsLegend != showsLegend else { return }
+        self.showsLegend = showsLegend
         self.week = week
-        self.dayStarts = dayStarts
-        self.names = names
+        self.days = columns
+        self.series = series
         needsDisplay = true
         updateToolTips()
-        setAccessibilityLabel("Claude's weekly limit, day by day: " + zip(dayStarts, week?.days ?? []).map { start, parts in
-            "\(Self.dayName(start)) \(Self.percent(parts.reduce(0, +)))"
-        }.joined(separator: ", "))
+        setAccessibilityLabel(columns.map { description($0) }.joined(separator: "\n"))
     }
 
-    func name(of task: String) -> String { task.isEmpty ? "Other" : names[task] ?? "Closed task" }
-
-    private func color(at index: Int, of week: UsageWeek) -> NSColor {
-        week.tasks[index].isEmpty ? Theme.Color.textTertiary : Theme.Color.chartSeries[index % Theme.Color.chartSeries.count]
+    private func amount(_ value: Double) -> String {
+        guard week != nil else { return UsageText.tokens(value) }
+        return value > 0 && value < 1 ? "<1%" : "\(Int(value.rounded()))%"
     }
 
-    private static func percent(_ points: Double) -> String { "\(Int(points.rounded()))%" }
-
-    private static func dayName(_ start: TimeInterval) -> String {
-        Date(timeIntervalSince1970: start).formatted(.dateTime.weekday(.abbreviated).day())
+    private func description(_ day: Day) -> String {
+        let total = week == nil ? "\(amount(day.total)) weighted tokens" : "\(amount(day.total)) of Claude Code’s weekly limit"
+        let lines = zip(series, day.parts).filter { $0.1 > 0 }.map { series, value in
+            series.name + " " + (week == nil ? "" : "≈ ") + amount(value)
+        }
+        return ([day.name + " · " + total] + lines).joined(separator: "\n")
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -53,68 +84,71 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
     }
 
     private func columns() -> [NSRect] {
-        guard !dayStarts.isEmpty else { return [] }
-        let width = bounds.width / CGFloat(dayStarts.count)
-        return dayStarts.indices.map { NSRect(x: CGFloat($0) * width, y: 0, width: width, height: bounds.height - Self.legendHeight) }
+        guard !days.isEmpty, bounds.height > legendHeight else { return [] }
+        let width = bounds.width / CGFloat(days.count)
+        return days.indices.map { NSRect(x: CGFloat($0) * width, y: 0, width: width, height: bounds.height - legendHeight) }
     }
 
     private func updateToolTips() {
         removeAllToolTips()
         for column in columns() { addToolTip(column, owner: self, userData: nil) }
+        if showsLegend { addToolTip(legend, owner: self, userData: nil) }
     }
 
+    private var legend: NSRect { NSRect(x: 0, y: bounds.height - legendHeight, width: bounds.width, height: legendHeight) }
+
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        guard let week, let index = columns().firstIndex(where: { $0.contains(point) }), let parts = week.days[safe: index] else { return "" }
-        let lines = zip(week.tasks, parts).filter { $0.1 >= 0.5 }.map { "\(name(of: $0.0)): ≈ \(Self.percent($0.1))" }
-        return (["\(Self.dayName(dayStarts[index])): ≈ \(Self.percent(parts.reduce(0, +))) of the weekly limit"] + lines).joined(separator: "\n")
+        if legend.contains(point) { return series.map(\.name).joined(separator: "\n") }
+        guard let index = columns().firstIndex(where: { $0.contains(point) }) else { return "" }
+        return description(days[index])
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let week else { return }
-        drawLegend(week)
-        let peak = week.days.map { $0.reduce(0, +) }.max() ?? 0
-        let ink: [NSAttributedString.Key: Any] = [.font: Theme.Font.captionDigits, .foregroundColor: Theme.Color.textSecondary]
-        let plotHeight = bounds.height - Self.legendHeight - Self.labelHeight * 2
-        for (index, (column, parts)) in zip(columns(), week.days).enumerated() {
-            let barWidth = min(36, column.width * 0.5)
-            let x = column.midX - barWidth / 2
+        if showsLegend { drawLegend() }
+        let peak = days.map(\.total).max() ?? 0
+        let radius = Theme.Radius.chartBar
+        let plotHeight = bounds.height - legendHeight - Self.labelHeight * 2
+        let scale = peak > 0 ? plotHeight / peak : 0
+        for (column, day) in zip(columns(), days) {
+            let width = min(44, column.width * 0.52)
+            let x = column.midX - width / 2
             var y = Self.labelHeight
-            let total = parts.reduce(0, +)
-            let barHeight = peak > 0 ? plotHeight * CGFloat(total / peak) : 0
             NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: NSRect(x: x, y: y - Self.radius, width: barWidth, height: barHeight + Self.radius),
-                         xRadius: Self.radius, yRadius: Self.radius).addClip()
-            for (segment, value) in parts.enumerated() where peak > 0 {
-                let height = plotHeight * CGFloat(value / peak)
-                if height > Self.gap {
-                    color(at: segment, of: week).setFill()
-                    NSRect(x: x, y: y, width: barWidth, height: height - Self.gap).fill()
-                }
+            NSBezierPath(roundedRect: NSRect(x: x, y: y - radius, width: width, height: day.total * scale + radius),
+                         xRadius: radius, yRadius: radius).addClip()
+            for (series, value) in zip(series, day.parts) where value > 0 {
+                let height = value * scale
+                series.color.setFill()
+                NSRect(x: x, y: y, width: width, height: max(0, height - min(1, height / 4))).fill()
                 y += height
             }
             NSGraphicsContext.restoreGraphicsState()
-            if total >= 0.5 { Self.center(Self.percent(total), in: NSRect(x: column.minX, y: y, width: column.width, height: Self.labelHeight), ink) }
-            let start = dayStarts[index]
-            let label = Calendar.current.isDateInToday(Date(timeIntervalSince1970: start)) ? "Today" : Self.dayName(start)
-            Self.center(label, in: NSRect(x: column.minX, y: 0, width: column.width, height: Self.labelHeight), ink)
+            center(day.name, in: column, y: 0, font: Theme.Font.body, color: Theme.Color.textSecondary)
+            center(day.total > 0 ? amount(day.total) : "—", in: column, y: y, font: Theme.Font.bodyDigits, color: Theme.Color.textPrimary)
         }
     }
 
-    private func drawLegend(_ week: UsageWeek) {
-        let y = bounds.height - Self.legendHeight + 6
+    private func center(_ string: String, in column: NSRect, y: CGFloat, font: NSFont, color: NSColor) {
+        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+        let size = text.size()
+        text.draw(at: NSPoint(x: column.midX - size.width / 2, y: y + (Self.labelHeight - size.height) / 2))
+    }
+
+    private func drawLegend() {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let attributes: [NSAttributedString.Key: Any] = [.font: Theme.Font.caption, .foregroundColor: Theme.Color.textSecondary, .paragraphStyle: paragraph]
-        let entries = week.tasks.indices.filter { index in week.days.contains { ($0[safe: index] ?? 0) >= 0.5 } }.map { index in
-            (index, NSAttributedString(string: name(of: week.tasks[index]), attributes: attributes))
-        }
-        let swatch: CGFloat = 12
-        let widths = Self.legendWidths(entries.map { swatch + ceil($0.1.size().width) + Theme.Space.md }, fitting: bounds.width)
+        let entries = series.map { NSAttributedString(string: $0.name, attributes: [
+            .font: Theme.Font.body, .foregroundColor: Theme.Color.textSecondary, .paragraphStyle: paragraph
+        ]) }
+        let widths = Self.legendWidths(entries.map { 14 + ceil($0.size().width) + Theme.Space.md }, fitting: bounds.width)
         var x: CGFloat = 0
-        for ((index, text), width) in zip(entries, widths) {
-            color(at: index, of: week).setFill()
-            NSBezierPath(roundedRect: NSRect(x: x, y: y + 2, width: 8, height: 8), xRadius: Theme.Radius.chartSwatch, yRadius: Theme.Radius.chartSwatch).fill()
-            text.draw(in: NSRect(x: x + swatch, y: y - 1, width: max(0, width - swatch - Theme.Space.md), height: ceil(text.size().height)))
+        for (index, text) in entries.enumerated() {
+            let width = widths[index]
+            series[index].color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: legend.midY - 5, width: 10, height: 10),
+                         xRadius: Theme.Radius.chartSwatch, yRadius: Theme.Radius.chartSwatch).fill()
+            let height = ceil(text.size().height)
+            text.draw(in: NSRect(x: x + 14, y: legend.midY - height / 2, width: max(0, width - 14 - Theme.Space.md), height: height))
             x += width
         }
     }
@@ -134,82 +168,75 @@ final class UsageWeekChart: NSView, NSViewToolTipOwner {
         }
         return widths.map { min($0, cap) }
     }
-
-    private static func center(_ string: String, in rect: NSRect, _ attributes: [NSAttributedString.Key: Any]) {
-        let text = NSAttributedString(string: string, attributes: attributes)
-        let size = text.size()
-        text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.minY + (rect.height - size.height) / 2))
-    }
 }
 
-/// The Usage window's tasks: each one's points of Claude's weekly limit
-/// (when the readings calibrate them), its tokens, peak context and
-/// subagents.
-final class UsageTasksTable: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
-    struct Row: Equatable {
-        var title: String
-        var points: Double?
-        var tokens: Double
-        var peakContext: Int
-        var subagents: Int
-    }
-
-    private static let columns: [(id: String, title: String, width: CGFloat)] = [
-        ("task", "Task", 230), ("points", "≈ Week", 70), ("tokens", "Tokens", 70), ("peak", "Peak context", 90), ("subagents", "Subagents", 70)
-    ]
-
-    let table = NSTableView()
-    private(set) var rows: [Row] = []
+/// A single scrolling document keeps the numbers in view even with long names.
+final class UsageRowsView: NSStackView {
+    private(set) var rows: [UsageBreakdown.Row] = []
+    private var group: UsageBreakdown?
+    private var total: Double = 0
+    private var showsDetails = false
+    private var asLegend = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for column in Self.columns {
-            let tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
-            tableColumn.title = column.title
-            tableColumn.width = column.width
-            table.addTableColumn(tableColumn)
-        }
-        table.dataSource = self
-        table.delegate = self
-        table.backgroundColor = .clear
-        table.usesAlternatingRowBackgroundColors = false
-        table.style = .plain
-        documentView = table
-        drawsBackground = false
-        hasVerticalScroller = true
+        orientation = .vertical
+        alignment = .leading
+        spacing = Theme.Space.sm
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ rows: [Row]) {
-        guard rows != self.rows else { return }
-        self.rows = rows
-        table.reloadData()
+    func header(_ control: NSSegmentedControl) -> NSStackView {
+        UsageLayout.row([control, NSView(), number("Tokens", width: 72), number("Share", width: 58)])
     }
 
-    /// A cell's words, for tests and VoiceOver alike.
-    func text(row: Int, column: String) -> String {
-        guard let item = rows[safe: row] else { return "" }
-        switch column {
-        case "task": return item.title
-        case "points": return item.points.map { "≈ \(max(1, Int($0.rounded())))%" } ?? "—"
-        case "tokens": return UsageText.tokens(item.tokens)
-        case "peak": return item.peakContext > 0 ? UsageText.tokens(item.peakContext) : ""
-        default: return item.subagents > 0 ? "\(item.subagents)" : ""
+    func show(_ rows: [UsageBreakdown.Row], group: UsageBreakdown, total: Double, details: Bool = false, asLegend: Bool = false) {
+        guard rows != self.rows || group != self.group || total != self.total || showsDetails != details || self.asLegend != asLegend else { return }
+        self.asLegend = asLegend
+        showsDetails = details
+        self.rows = rows
+        self.group = group
+        self.total = total
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !rows.isEmpty else {
+            addArrangedSubview(UsageLayout.label("No \(group.rawValue.lowercased()) recorded for this period."))
+            return
+        }
+        UsageLayout.append(UsageLayout.rule(), to: self)
+        if group == .causes { addArrangedSubview(UsageLayout.label("Causes can overlap")) }
+        for row in rows {
+            let share = UsageText.share(row.tokens, of: total)
+            let label = UsageLayout.label(row.title, Theme.Font.listTitle, Theme.Color.textPrimary, wraps: true)
+            label.maximumNumberOfLines = 2
+            label.cell?.truncatesLastVisibleLine = true
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let fraction = total > 0 ? row.tokens / total : 0
+            let color = asLegend ? row.source?.chartColor : nil
+            let meter = UsageLayout.meter(fraction, width: 112, ink: color ?? Theme.Color.accent)
+            let tokens = UsageText.tokens(row.tokens)
+            let line = UsageLayout.row([label, meter, number(tokens, width: 72, bold: true), number(share, width: 58, bold: true)])
+            line.heightAnchor.constraint(greaterThanOrEqualToConstant: 22).isActive = true
+            let item = UsageLayout.column(spacing: 2)
+            UsageLayout.append(line, to: item)
+            let points = row.points.map { "≈ \(max(1, Int($0.rounded())))% of Claude Code’s weekly limit" }
+            let detail = [row.detail, points].compactMap { $0 }.joined(separator: " · ")
+            if !detail.isEmpty && (details || group == .causes) { UsageLayout.append(UsageLayout.label(detail, wraps: true), to: item) }
+            item.setAccessibilityElement(true)
+            item.setAccessibilityRole(.staticText)
+            let summary = "\(row.title), \(tokens) weighted tokens, \(share) of the total."
+            item.toolTip = detail.isEmpty ? summary : summary + "\n" + detail
+            item.setAccessibilityLabel(detail.isEmpty ? summary : summary + " " + detail)
+            item.setAccessibilityChildren([])
+            UsageLayout.append(item, to: self)
         }
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let id = tableColumn?.identifier.rawValue else { return nil }
-        let label = NSTextField(labelWithString: text(row: row, column: id))
-        label.font = id == "task" ? Theme.Font.caption : Theme.Font.captionDigits
-        label.textColor = id == "task" ? Theme.Color.textPrimary : Theme.Color.textSecondary
-        label.lineBreakMode = .byTruncatingTail
-        label.alignment = id == "task" ? .left : .right
-        if id == "points" { label.toolTip = "Its share of Claude’s week, estimated from the weekly limit’s readings" }
-        return label
+    private func number(_ text: String, width: CGFloat, bold: Bool = false) -> NSTextField {
+        let field = UsageLayout.label(text, bold ? Theme.Font.bodyDigits : Theme.Font.body, bold ? Theme.Color.textPrimary : Theme.Color.textSecondary)
+        field.alignment = .right
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return field
     }
 }
