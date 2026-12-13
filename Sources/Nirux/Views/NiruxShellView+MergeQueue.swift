@@ -325,10 +325,11 @@ extension NiruxShellView {
 
     /// Start: the sheet reads the queued pull requests on GitHub as they
     /// are now, then shows what will happen. Every Start opens a new one.
-    /// `again`: pull requests of a running train's queue to confirm again
-    /// with what the list adds (they wait for a later train, or left one).
+    /// `leadAsks`: what the Lead asked to add to a running train. Those
+    /// its queue has already (they wait for a later train, or left one) are
+    /// confirmed again.
     func requestMergeQueueStart(
-        board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard, again: [Int] = []
+        board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard, leadAsks: [Int] = []
     ) {
         // Already open: in front, which says it.
         if let open = mergeQueueConfirmation { return open.focus() }
@@ -347,11 +348,13 @@ extension NiruxShellView {
         guard !controller.runsElsewhere else {
             return showToast("Another Nirux runs this repository’s queue: wait until it ends")
         }
-        let numbers = joins ? controller.additions + again : controller.selection(for: settings.gitHubRepository)
+        let numbers = joins ? controller.additions + leadAsks.filter { !controller.additions.contains($0) }
+            : controller.selection(for: settings.gitHubRepository)
         guard !numbers.isEmpty else { return showToast("Add pull requests to the queue first") }
         let panel = MergeQueueConfirmationPanel(
             projectID: board.projectID, repository: settings.gitHubRepository, isDryRun: controller.isDryRun,
-            numbers: numbers, dryRunReason: controller.dryRunReason, joinsRunningTrain: joins
+            numbers: numbers, dryRunReason: controller.dryRunReason, joinsRunningTrain: joins,
+            isLeadsAddition: joins && !leadAsks.isEmpty
         )
         panel.onStart = { [weak self, weak panel] confirmation in
             guard let self, let panel else { return }
@@ -401,9 +404,7 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        // The Lead's when it proposed one of these (`queue_merge` with auto-start off).
-        let proposed = leadQueueProposals[panel.projectID + " " + panel.repository.ownerAndName] ?? []
-        let byLead = confirmation.joinsRunningTrain && confirmation.entries.contains { proposed.contains($0.number) }
+        let byLead = confirmation.joinsRunningTrain && panel.isLeadsAddition
         let wasLeads = byLead || isLeadsQueue(controller)
         if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: byLead) : controller.start(confirmation) {
             return panel.showError(refusal.message)

@@ -1036,8 +1036,9 @@ A queue that runs a train takes them, for a train after it:
   the running train lands can only be resolved once it has landed: the
   forecast says early which pull request will need that. There is none before
   the train is published.
-- **Whose queue.** A queue the Lead adds to, or one of the Lead's the user
-  adds to, is the Lead's: it hears its end.
+- **Whose queue.** A queue the Lead adds to, itself or in the sheet it
+  opened, or one of the Lead's the user adds to, is the Lead's: it hears its
+  end.
 - **Stop.** The entries that waited stay in the saved queue and in the next
   Start's list. When the queue stops on its own, a Lead hears which ones
   never rode.

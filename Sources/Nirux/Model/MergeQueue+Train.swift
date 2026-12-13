@@ -325,7 +325,7 @@ extension MergeQueue.Engine {
                 locals.append((index: index, local: local))
                 continue
             }
-            guard !pastTrains.isEmpty else { return stop(refusal, on: index) }
+            guard isUnderway else { return stop(refusal, on: index) }
             drop(index, refusal)
         }
         guard !locals.isEmpty else { return batchLeft(now: now) }
@@ -333,6 +333,11 @@ extension MergeQueue.Engine {
         guard !isHeld else { return }
         for index in riders { entries[index].step = .inTrain }
         read([.branch(settings.baseBranch), .openHeads, .viewer], for: .train(.base))
+    }
+
+    /// Past the Start's first look: a train was made, or a pull request left.
+    private var isUnderway: Bool {
+        !pastTrains.isEmpty || entries.contains { if case .stopped = $0.step { true } else { false } }
     }
 
     /// Why a pull request's own checks keep it out of a train.

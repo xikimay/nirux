@@ -771,6 +771,22 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertTrue(moved.requests.isEmpty)
     }
 
+    func testWhenTheStartsBatchLeftWithoutATrainOnePullRequestsProblemStillLeavesTheOthersToRide() throws {
+        var github = TrainGitHub(world: world())
+        github.conflicts = [a]
+        var queue = queue([12])
+        queue.run(&github) { $0.pendingReads?.contains { if case .composition = $0 { true } else { false } } == true }
+        queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)]))
+        github.world.push(16, head: e)
+        queue.drive(&github)
+
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12], [18]])
+        XCTAssertEqual(queue.stopReason?.kind, .conflict, "what Ask Agent to Resolve offers first")
+        XCTAssertEqual(queue.stopReason?.message.hasSuffix(" #16 left the train too. Train #900 landed #18."), true,
+                       queue.stopReason?.message ?? "")
+        XCTAssertEqual(queue.engine.entries.filter { $0.step == .done }.map(\.number), [18])
+    }
+
     func testAPullRequestThatLeftATrainRidesAgainOnceConfirmedAtItsNewHead() throws {
         var github = TrainGitHub(world: world())
         github.conflicts = [b]

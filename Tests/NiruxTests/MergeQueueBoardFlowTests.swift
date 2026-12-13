@@ -286,6 +286,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertNil(shell.mergeQueueConfirmation, "added: the sheet is gone")
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
             XCTAssertEqual(queue.additions, [])
+            XCTAssertEqual(sheet.isLeadsAddition, false, "the user's own")
             XCTAssertEqual(shell.leadQueueProposals[board.projectID + " acme/widgets"], [14, 12], "still the Lead's, which started it")
         }
     }
