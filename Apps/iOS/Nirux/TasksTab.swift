@@ -97,9 +97,8 @@ struct TasksTab: View {
                 if let task = opening?.task, !path.contains(task) { opening = nil }
             }
             .sheet(item: $replying) { replying in
-                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task)) { text in
-                    await list.answer(replying.task, .message(text, answers: replying.wait.id), wait: replying.wait, among: list.waits(replying.task))
-                        ? nil : list.refusal(replying.wait, in: replying.task)
+                ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task), link: list.link) { text, pictures in
+                    await list.reply(text, pictures: pictures, to: replying.task, target: .wait(replying.wait)) { list.waits(replying.task) }
                 }
             }
             .sheet(item: $reviewing) { reviewing in
@@ -281,8 +280,9 @@ struct StepChips: View {
 private struct ReplySheet: View {
     let replying: TasksTab.Replying
     let refusal: String?
-    /// Why the reply didn't hold, or nil once the server has it.
-    let send: (String) async -> String?
+    let link: PhoneLink
+    let send: (String, [NiruxCloud.Picture]) async -> String?
+    @State private var photos = ReplyPhotos()
     @State private var text = ""
     @State private var sending = false
     @State private var said: String?
@@ -295,13 +295,16 @@ private struct ReplySheet: View {
                     Section("\(replying.task.title) asks") { Text(said) }
                 }
                 Section {
+                    ReplyPhotoPreviews(photos: $photos)
                     TextField("Reply", text: $text, axis: .vertical).lineLimit(3...8)
+                    ReplyPhotoPicker(photos: $photos, link: link)
                 } header: {
                     Text("Your reply")
                 } footer: {
                     if let refusal = said ?? refusal { Text(refusal).foregroundStyle(.orange) }
                 }
             }
+            .disabled(sending)
             .navigationTitle("Reply")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -310,12 +313,12 @@ private struct ReplySheet: View {
                     Button("Send") {
                         sending = true
                         Task {
-                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines), photos.pictures)
                             if said == nil { dismiss() }
                             sending = false
                         }
                     }
-                    .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(sending || !photos.canSend(text))
                 }
             }
         }

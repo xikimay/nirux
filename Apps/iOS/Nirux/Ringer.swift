@@ -137,7 +137,7 @@ final class Ringer: NSObject, UIApplicationDelegate, @MainActor UNUserNotificati
     private static func note(_ said: String, for command: NiruxCloud.Command, task: String, wait: String) -> UNNotificationRequest {
         let note = UNMutableNotificationContent()
         // Why: a reply typed in a notification is kept nowhere else.
-        note.body = if case .message(let text, _) = command { "\(said)\nYour reply: “\(text)”" } else { said }
+        note.body = if case .message(let text, _, _) = command { "\(said)\nYour reply: “\(text)”" } else { said }
         note.userInfo = NiruxCloud.ringingPayload(task: task)
         return UNNotificationRequest(identifier: "answer \(task) \(wait)", content: note, trigger: nil)
     }

@@ -305,7 +305,7 @@ final class CloudJournalFlowTests: XCTestCase {
             shell.syncCloudJournalsAway(snapshot: harness.shownReading())
             harness.waitUntil("the away watch's pass written, before that read", timeout: 10) { task.cloudJournal?.line.kept.isEmpty == true }
             inFront()
-            center.protocols[Self.server] = nil
+            center.recheck(Self.server)
             shell.cloudJournalSaid("Back again", of: nil, by: column, in: task)
             goAway()
             harness.waitUntil("written once its server's protocol is known, before the away watch", timeout: 15) {
@@ -445,6 +445,35 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the task shown after the stale reply") { cloud.entries.contains { $0.type == "task.status" } }
             XCTAssertEqual(center.protocols[server], NiruxShellView.cloudProtocol)
             XCTAssertNil(center.retryAt[server.absoluteString])
+        }
+    }
+
+    func testAPhotoReplyReachesOnlyItsTurnWithTheDownloadedFile() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            harness.shell.cloudJournalCenter.retryDelay = 0
+            let wait = try question(in: task, harness, cloud)
+            let id = UUID()
+            let image = Data([137, 80, 78, 71])
+            let path = "/tasks/task_1/images/\(id.uuidString.lowercased())"
+            XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
+            cloud.answer("/clear", to: wait, images: [id])
+            let answer = cloud.answer("", to: wait, images: [id])
+            sync(harness, until: "the photo is requested") { cloud.requests.contains("GET \(path)") }
+            XCTAssertFalse(worker.input.contains(id.uuidString))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            cloud.pictures[path] = image
+            sync(harness, until: "the photo reaches the waiting agent") {
+                cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
+                    && worker.input.contains("\(id.uuidString).png")
+            }
+            XCTAssertFalse(worker.input.contains("/clear"))
+            let file = try XCTUnwrap(worker.input.components(separatedBy: .newlines)
+                .first(where: { $0.contains(id.uuidString) })?.components(separatedBy: "\u{1B}").first)
+            let url = URL(fileURLWithPath: file)
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(try Data(contentsOf: url), image)
+            XCTAssertEqual(worker.input.components(separatedBy: id.uuidString).count, 2)
         }
     }
 
@@ -1949,6 +1978,7 @@ private final class JournalCloud {
     }
 
     var version = 2
+    var pictures: [String: Data] = [:]
     /// Out: each request fails as a lost connection does.
     var isDown = false
     var taskDeleted = false
@@ -1967,8 +1997,10 @@ private final class JournalCloud {
 
     /// A screen answers `wait` with `text`; its number.
     @discardableResult
-    func answer(_ text: String, to wait: String) -> Int {
-        entries.append(Entry(seq: entries.count + 1, type: "message", fields: ["from": "user", "text": text, "answers": wait]))
+    func answer(_ text: String, to wait: String, images: [UUID] = []) -> Int {
+        entries.append(Entry(seq: entries.count + 1, type: "message", fields: [
+            "from": "user", "text": text, "answers": wait, "images": images.map(\.uuidString)
+        ]))
         return entries.count
     }
 
@@ -1987,6 +2019,9 @@ private final class JournalCloud {
             (try JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         func json(_ entry: Entry) -> [String: Any] { ["seq": entry.seq, "type": entry.type, "data": entry.fields] }
+        if let picture = pictures[url.path], method == "GET" {
+            return (picture, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!)
+        }
         switch (method, parts) {
         case ("GET", ["protocol"]):
             return try reply(["version": version])

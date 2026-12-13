@@ -380,3 +380,58 @@ private final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
         nil
     }
 }
+
+extension NiruxCloud {
+    public struct Picture: Identifiable, Equatable, Sendable {
+        public static let firstProtocol = 7
+        public static let perMessage = 4
+        public static let maxBytes = 1_000_000
+        public static let maxSide = 2_000
+
+        public enum Format: String, Sendable {
+            case jpeg = "image/jpeg"
+            case png = "image/png"
+            case gif = "image/gif"
+            case webp = "image/webp"
+
+            public var fileExtension: String { String(rawValue.dropFirst("image/".count)) }
+        }
+
+        public let id: UUID
+        public let format: Format
+        public let bytes: Data
+
+        public init?(id: UUID, format: Format, bytes: Data) {
+            guard !bytes.isEmpty, bytes.count <= Self.maxBytes else { return nil }
+            self.id = id
+            self.format = format
+            self.bytes = bytes
+        }
+    }
+}
+
+extension NiruxCloudClient {
+    public func upload(_ image: NiruxCloud.Picture, to taskID: String) async throws {
+        var request = try request("PUT", Self.imagePath(image.id, of: taskID), query: [], body: nil, timeout: 30)
+        request.setValue(image.format.rawValue, forHTTPHeaderField: "Content-Type")
+        request.httpBody = image.bytes
+        let (body, response) = try await transport(request)
+        try Self.check(response, body)
+    }
+
+    public func image(_ id: UUID, of taskID: String) async throws -> NiruxCloud.Picture {
+        var request = try request("GET", Self.imagePath(id, of: taskID), query: [], body: nil, timeout: 20)
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        let (body, response) = try await transport(request)
+        try Self.check(response, body)
+        guard let format = response.mimeType.flatMap(NiruxCloud.Picture.Format.init(rawValue:)),
+              let image = NiruxCloud.Picture(id: id, format: format, bytes: body) else {
+            throw Failure.unreadable("the reply’s image is missing, too large or in an unknown format")
+        }
+        return image
+    }
+
+    private static func imagePath(_ id: UUID, of taskID: String) -> String {
+        "tasks/\(taskID)/images/\(id.uuidString.lowercased())"
+    }
+}

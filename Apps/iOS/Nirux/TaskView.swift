@@ -8,6 +8,7 @@ struct TaskView: View {
     let list: TaskList
     @State private var live: LiveTask
     @State private var draft = ""
+    @State private var photos = ReplyPhotos()
     /// One key per message: sent again after a failure, it is written once.
     @State private var key = UUID()
     @State private var sending = false
@@ -54,6 +55,7 @@ struct TaskView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task { await live.follow(through: list) }
         .onChange(of: draft) { key = UUID() }
+        .onChange(of: photos.pictures.map(\.id)) { key = UUID() }
         .onChange(of: live.digest, initial: true) { review() }
         .onChange(of: opening) { review() }
         .onChange(of: visible) { review() }
@@ -61,7 +63,9 @@ struct TaskView: View {
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
-            if refusal != nil, case .said(_, .user, let text)? = last, text == draft.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if refusal != nil, case .said(_, .user, let text, let ids)? = last,
+               text == draft.trimmingCharacters(in: .whitespacesAndNewlines), ids == photos.pictures.map(\.id) {
+                photos = ReplyPhotos()
                 draft = ""
                 refusal = nil
             }
@@ -99,7 +103,9 @@ struct TaskView: View {
             if let note = refusal ?? live.trouble.map({ "Not live: \($0)" }) {
                 Text(note).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 4)
             }
+            ReplyPhotoPreviews(photos: $photos).disabled(sending)
             HStack(alignment: .bottom, spacing: 8) {
+                ReplyPhotoPicker(photos: $photos, link: list.link).disabled(!canSay || sending)
                 TextField(canSay ? (replyWait == nil ? "Message" : "Reply") : "Answer when the agent asks", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(.horizontal, 16)
@@ -112,7 +118,7 @@ struct TaskView: View {
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
-                    .disabled(!canSay || sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSay || sending || !photos.canSend(draft))
             }
         }
         .padding(.horizontal)
@@ -122,16 +128,15 @@ struct TaskView: View {
     private func send() {
         let typed = draft
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wait = replyWait
+        let target = replyWait.map(TaskList.ReplyTarget.wait) ?? .message(key)
+        let pictures = photos.pictures
         sending = true
         Task {
-            if let wait {
-                refusal = await list.answer(task, .message(text, answers: wait.id), wait: wait, among: live.digest.waits) ? nil : list.refusal(wait, in: task)
-            } else {
-                refusal = await list.send(.message(text, answers: nil), to: task, key: key)
+            refusal = await list.reply(text, pictures: pictures, to: task, target: target) { live.digest.waits }
+            if refusal == nil {
+                if draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
+                photos = ReplyPhotos()
             }
-            // What was typed while it went stays.
-            if refusal == nil, draft.hasPrefix(typed) { draft = String(draft.dropFirst(typed.count)) }
             sending = false
         }
     }
@@ -147,15 +152,17 @@ private struct MomentRow: View {
 
     var body: some View {
         switch moment {
-        case .said(_, .user, let text):
-            Text(text)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.accentColor.opacity(0.15), in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 48)
-                .textSelection(.enabled)
-        case .said(_, .agent, let text):
+        case .said(_, .user, let text, let images):
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task.id, list: list) }
+                if !text.isEmpty { Text(text).textSelection(.enabled) }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.accentColor.opacity(0.15), in: .rect(cornerRadius: 18))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
+        case .said(_, .agent, let text, _):
             Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)

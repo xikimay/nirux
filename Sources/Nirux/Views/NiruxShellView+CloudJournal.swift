@@ -33,6 +33,7 @@ final class CloudJournalCenter {
     var performing: Set<String> = []
     /// Lines whose answer is on its way: pasted, or handed to Codex.
     var pasting: Set<UUID> = []
+    var pictures: [UUID: CloudReplyPictures] = [:]
     /// When a failed request may go again, per line or server.
     var retryAt: [String: Date] = [:]
     /// How long a failed step waits; tests make it short.
@@ -133,6 +134,9 @@ extension NiruxShellView {
             var line = workspace.cloudJournal?.line ?? NiruxCloud.Line(key: UUID())
             if line.step == .launch { line = line.after(.launched(keys: UUID())) }
             guard !cloudJournalCenter.pasting.contains(line.key) else { continue }
+            if (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Picture.firstProtocol, started == .claude {
+                line = line.after(.agent(.speaks(Self.cloudProtocol)))
+            }
             var owner = workspace.cloudJournal?.questionOwner
             var pending = workspace.cloudJournal?.pendingPaste
             var waitsSince: TimeInterval?
@@ -158,9 +162,14 @@ extension NiruxShellView {
                 if line.runner?.waits.isEmpty == false { waitsSince = owner?.turnEndedAt }
             }
             if takesSpaces, let space = cloudSpace(of: workspace) { line = line.after(.agent(.space(space))) }
-            if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
-               Self.cloudPaste(for: answer) == nil {
-                line = line.after(.agent(.skips(seq: answer.seq)))
+            if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }) {
+                if CloudReplyPictures.words(answer.reply) == nil {
+                    line = line.after(.agent(.skips(seq: answer.seq)))
+                } else if case .text(_, let images) = answer.reply, !images.isEmpty, let taskID = line.taskID {
+                    fetchPictures(images, for: answer.seq, on: line.key, task: taskID, client: client, now: now)
+                }
+            } else {
+                cloudJournalCenter.pictures[line.key] = nil
             }
             cloudJournalCenter.workers[line.key] = if case .foreground(let column, _, let front) = agent { (column.id, front) } else { nil }
             workspace.cloudJournal = CloudJournal(
@@ -194,6 +203,9 @@ extension NiruxShellView {
         guard let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
             return waiting("Waiting to confirm \(name)’s turn")
         }
+        if case .failed(let seq, _) = cloudJournalCenter.pictures[journal.line.key], answers.contains(where: { $0.seq == seq }) {
+            return waiting("Couldn’t load the images. Retrying…")
+        }
         if journal.agent == .codex {
             switch agent {
             case .foreground:
@@ -207,8 +219,8 @@ extension NiruxShellView {
         guard let endedAt = owner.turnEndedAt else {
             return waiting("Waiting to confirm \(name)’s turn")
         }
-        guard let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }),
-              Self.cloudPaste(for: answer) != nil else { return nil }
+        guard let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(endedAt) }) else { return nil }
+        guard cloudPaste(for: answer, on: journal.line.key) != nil else { return nil }
         let again = journal.pendingPaste == answer.seq
         if cloudJournalCenter.pasting.contains(journal.line.key) {
             return SidebarCloudLine(mark: .needsYou, place: CloudSettingsPane.name(journal.server), headline: "Pasting answer from Nirux Cloud")
@@ -321,6 +333,7 @@ extension NiruxShellView {
         workspace.cloudJournal = nil
         cloudJournalCenter.stepReaders[journal.line.key] = nil
         cloudJournalCenter.workers[journal.line.key] = nil
+        cloudJournalCenter.pictures[journal.line.key] = nil
         journal.retiredAt = Date()
         cloudJournalCenter.retiring.append(journal)
     }
@@ -478,11 +491,13 @@ extension NiruxShellView {
         let version = center.protocols[journal.server]
         guard version.map({ $0 >= 2 }) ?? true else { return nil }
         let retry = center.retryAt[id].flatMap { $0 > now ? $0 : nil }
+        let pictureRetry: Date? = if case .failed(_, let at) = center.pictures[journal.line.key] { max(soon, at) } else { nil }
+        let read = center.reads[id].flatMap { $0.next > now ? max(soon, $0.next) : nil } ?? retry
         let due: Date? = switch journal.line.step {
         case nil, .launch?: nil
         case _ where works: soon
         case .read? where journal.line.runner?.waits.isEmpty == false:
-            center.reads[id].flatMap { $0.next > now ? max(soon, $0.next) : nil } ?? retry
+            [read, pictureRetry].compactMap { $0 }.min()
         case .read?: nil
         case .start?, .write?, .resume?: retry
         }
@@ -610,8 +625,7 @@ extension NiruxShellView {
         return speaks
     }
 
-    /// The newest protocol this Nirux writes: 3 takes spaces, 4 steps.
-    static let cloudProtocol = 4
+    static let cloudProtocol = 7
 
     private enum CloudAgent {
         case foreground(ColumnState, PtySession, ForegroundProcess)
@@ -712,22 +726,37 @@ extension NiruxShellView {
         }
     }
 
-    /// The words `answer` gives its agent: none for a choice, or for what
-    /// it would run as a command.
-    private static func cloudWords(for answer: NiruxCloud.Runner.Answer) -> String? {
-        guard case .text(let words) = answer.reply, let typed = TypedPromptSanitizer.sanitize(words),
-              !TypedPromptSanitizer.readsAsCommand(typed) else { return nil }
-        return typed
+    private func fetchPictures(_ images: [UUID], for seq: Int, on key: UUID, task: String, client: NiruxCloudClient, now: Date) {
+        let center = cloudJournalCenter
+        guard center.pictures[key]?.needsFetch(seq, now: now) != false else { return }
+        center.pictures[key] = .fetching(seq)
+        Task { [weak self] in
+            let result: CloudReplyPictures
+            do {
+                let paths = try await CloudReplyPictures.fetch(images, task: task, client: client, under: FileManager.default.temporaryDirectory)
+                result = .ready(seq, paths)
+            } catch {
+                result = .failed(seq, retryAt: Date().addingTimeInterval(center.retryDelay))
+            }
+            guard case .fetching(seq) = center.pictures[key] else {
+                if case .ready(_, let paths) = result, let first = paths.first {
+                    try? FileManager.default.removeItem(at: first.deletingLastPathComponent())
+                }
+                return
+            }
+            center.pictures[key] = result
+            self?.followCloudJournalsAway(soon: true)
+        }
     }
 
-    private static func cloudPaste(for answer: NiruxCloud.Runner.Answer) -> String? {
-        cloudWords(for: answer).flatMap(TypedPromptSanitizer.bracketedPaste(for:))
+    private func cloudPaste(for answer: NiruxCloud.Runner.Answer, on key: UUID) -> String? {
+        CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]).flatMap(TypedPromptSanitizer.bracketedPaste(for:))
     }
 
     private func giveCloudAnswer(in workspace: WorkspaceState, pty: PtySession, foreground: ForegroundProcess, heartbeat: ProcessSnapshot, clicked: CloudAnswerLink? = nil) {
         guard foreground.interactiveAgent == .claude, let held = workspace.cloudJournal, let owner = held.questionOwner, let end = owner.turnEndedAt,
               let answer = held.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
-              let paste = Self.cloudPaste(for: answer), !cloudJournalCenter.pasting.contains(held.line.key), !pty.isPasting,
+              let paste = cloudPaste(for: answer, on: held.line.key), !cloudJournalCenter.pasting.contains(held.line.key), !pty.isPasting,
               (held.pendingPaste == answer.seq) == (clicked?.again == true),
               clicked == nil || clicked?.sequence == answer.seq else { return }
         func canPaste(_ reading: ProcessSnapshot, clicked: Bool) -> Bool {
@@ -788,7 +817,7 @@ extension NiruxShellView {
         if let handed = held.pendingPaste { return settleHanded(.gives(seq: handed), on: key) }
         guard let end = held.questionOwner?.turnEndedAt,
               let answer = held.line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }),
-              let words = Self.cloudWords(for: answer), !missionWaits.codexQueuing.contains(column.id)
+              let words = CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]), !missionWaits.codexQueuing.contains(column.id)
         else { return }
         workspace.cloudJournal?.pendingPaste = answer.seq
         guard saveState(snapshot: heartbeat) else {
@@ -913,7 +942,7 @@ extension NiruxShellView {
                 }
             }
             let entries = try await client.wholeJournal(taskID)
-            if let pending, case .message(.user, _, let name?) = entries.first(where: { $0.seq == pending })?.data {
+            if let pending, case .message(.user, _, let name?, _) = entries.first(where: { $0.seq == pending })?.data {
                 stops = [.init(name: name)]
             }
             // Closed waits already received their paste, even if the user hasn't submitted it.
