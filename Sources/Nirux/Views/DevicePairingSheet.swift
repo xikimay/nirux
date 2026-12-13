@@ -10,18 +10,34 @@ final class DevicePairingSheet: NSObject {
     enum Stage: Equatable {
         case asking
         case showing(NiruxCloud.PairingCode, expiresAt: Date)
-        case claimed(NiruxCloud.Device)
+        /// `note`: why Allow or Deny didn't reach the server, when it didn't.
+        case claimed(NiruxCloud.Device, note: String?)
+        /// Allow or Deny went out; the server hasn't settled the pairing yet.
+        /// `failure`: why the answer got no reply, when it got none.
+        case answered(NiruxCloud.Device, failure: String?)
+        /// Allow or Deny went out, and the server couldn't be read until the
+        /// claim's expiry: what it took is unknown.
+        case unanswered(String)
         case paired(String)
         case denied
         /// Expired, or removed from another screen.
         case ended
         case failed(String)
 
-        /// Whether the server still holds a pairing that closing cancels.
+        /// Whether the server may still move the pairing on.
         var isOpen: Bool {
             switch self {
+            case .asking, .showing, .claimed, .answered: true
+            case .unanswered, .paired, .denied, .ended, .failed: false
+            }
+        }
+
+        /// Whether closing cancels the pairing: not once Allow or Deny went
+        /// out, which the server may have taken.
+        var cancels: Bool {
+            switch self {
             case .asking, .showing, .claimed: true
-            case .paired, .denied, .ended, .failed: false
+            case .answered, .unanswered, .paired, .denied, .ended, .failed: false
             }
         }
     }
@@ -39,18 +55,17 @@ final class DevicePairingSheet: NSObject {
     var onClose: (() -> Void)?
 
     private let client: NiruxCloudClient
-    private let phones: NiruxCloud.ServiceToken
+    /// The server as phones reach it, with the token the QR code hands them.
+    private let phones: NiruxCloudClient
     private var pairing: String?
     private var watch: Task<Void, Never>?
-    /// Allow's or Deny's answer is on its way: closing leaves the pairing to it.
-    private var settling = false
     /// The QR code shown, made once per pairing.
     private var qr: (url: URL, image: NSImage?)?
     private(set) var stage: Stage = .asking {
         didSet { show() }
     }
 
-    init(client: NiruxCloudClient, phones: NiruxCloud.ServiceToken) {
+    init(client: NiruxCloudClient, phones: NiruxCloudClient) {
         self.client = client
         self.phones = phones
         super.init()
@@ -67,13 +82,13 @@ final class DevicePairingSheet: NSObject {
     }
 
     func allow() {
-        guard case .claimed(let device) = stage, let code = device.code else { return }
-        settle(device.id) { try await $0.approveDevice(device.id, code: code) }
+        guard case .claimed(let device, _) = stage, let code = device.code else { return }
+        settle(device) { try await $0.approveDevice(device.id, code: code) }
     }
 
     func deny() {
-        guard case .claimed(let device) = stage else { return }
-        settle(device.id) { try await $0.denyDevice(device.id) }
+        guard case .claimed(let device, _) = stage else { return }
+        settle(device) { try await $0.denyDevice(device.id) }
     }
 
     /// Ends the sheet; a pairing still open on the server is cancelled.
@@ -85,18 +100,23 @@ final class DevicePairingSheet: NSObject {
     }
 
     private func cancelOpenPairing() {
-        guard stage.isOpen, !settling, let pairing else { return }
+        guard stage.cancels, let pairing else { return }
         remove(pairing)
     }
 
-    /// Asks for a pairing, when the server pairs phones, then follows it.
+    /// Asks for a pairing, when phones get through to the server, then follows it.
     private func follow() async {
-        let offer: NiruxCloud.DeviceOffer
         do {
-            if let obstacle = try await client.phones().obstacle(client.server) {
+            if let obstacle = try await phones.phones().obstacle(client.server) {
                 if !Task.isCancelled { stage = .failed(obstacle) }
                 return
             }
+        } catch {
+            if !Task.isCancelled { stage = .failed("Phones don’t get through yet. " + NiruxCloud.diagnosis(of: error, server: client.server)) }
+            return
+        }
+        let offer: NiruxCloud.DeviceOffer
+        do {
             offer = try await client.offerDevice()
         } catch {
             if !Task.isCancelled { stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server)) }
@@ -104,15 +124,15 @@ final class DevicePairingSheet: NSObject {
         }
         guard !Task.isCancelled else { return remove(offer.id) }
         pairing = offer.id
-        let code = NiruxCloud.PairingCode(server: client.server, device: offer.id, secret: offer.secret, token: phones)
+        let code = NiruxCloud.PairingCode(server: client.server, device: offer.id, secret: offer.secret, token: phones.token)
         let expiresAt = Self.date(offer.expiresAt) ?? Date().addingTimeInterval(120)
         stage = .showing(code, expiresAt: expiresAt)
         await poll(offer.id, until: expiresAt)
     }
 
     /// Reads where the pairing stands each second until it settles. A read
-    /// that fails is asked again until the pairing would have expired anyway;
-    /// one the server no longer has has ended.
+    /// that fails is asked again until the pairing would have expired anyway,
+    /// then left to the server; one the server says it no longer has has ended.
     private func poll(_ id: String, until expiry: Date) async {
         var ends = expiry
         while stage.isOpen, (try? await Task.sleep(for: .seconds(1))) != nil {
@@ -121,12 +141,13 @@ final class DevicePairingSheet: NSObject {
                 device = try await client.device(id)
             } catch {
                 guard !Task.isCancelled else { return }
-                if case .answered(404, _)? = error as? NiruxCloudClient.Failure {
+                if error as? NiruxCloudClient.Failure == .answered(status: 404, reason: "device not found") {
                     stage = .ended
                 } else if ends.timeIntervalSinceNow > 0 {
                     show()
+                } else if case .answered = stage {
+                    stage = .unanswered(NiruxCloud.diagnosis(of: error, server: client.server))
                 } else {
-                    cancelOpenPairing()
                     stage = .failed(NiruxCloud.diagnosis(of: error, server: client.server))
                 }
                 continue
@@ -137,36 +158,62 @@ final class DevicePairingSheet: NSObject {
         }
     }
 
-    /// Allow or Deny: the poll stops, so only the server moves the sheet on.
-    /// When the answer fails, the pairing is read again: the server may have
-    /// taken it, or the claim expired meanwhile; a claim still waiting ends.
-    /// When the read fails too, the sheet follows the pairing again.
-    private func settle(_ id: String, _ answer: @escaping @Sendable (NiruxCloudClient) async throws -> NiruxCloud.Device) {
+    /// Allow or Deny, sent whether or not the sheet stays open. One that
+    /// didn't reach the server can be asked again; one the API refused, on a
+    /// claim still waiting, ends it, so the phone can scan a new code; any
+    /// other may still land, so only the server settles it. Until it does,
+    /// or the claim expires, the sheet follows the pairing.
+    private func settle(_ device: NiruxCloud.Device, _ answer: @escaping @Sendable (NiruxCloudClient) async throws -> NiruxCloud.Device) {
         watch?.cancel()
-        settling = true
-        allowButton.isEnabled = false
-        denyButton.isEnabled = false
-        Task { [weak self, client] in
-            let failure: String?
+        stage = .answered(device, failure: nil)
+        let sent = Task { [client] in try await answer(client) }
+        watch = Task { [weak self, client] in
             let now: NiruxCloud.Device?
+            let failure: Error?
             do {
-                (now, failure) = (try await answer(client), nil)
+                (now, failure) = (try await sent.value, nil)
             } catch {
-                (now, failure) = (try? await client.device(id), NiruxCloud.diagnosis(of: error, server: client.server))
+                (now, failure) = (try? await client.device(device.id), error)
             }
-            guard let self else { return }
-            self.settling = false
-            guard let failure else {
-                if let now { self.apply(now) }
+            guard let self, !Task.isCancelled else { return }
+            if let now { self.apply(now) }
+            guard case .answered = self.stage else { return }
+            if let failure {
+                let reason = NiruxCloud.diagnosis(of: failure, server: client.server)
+                switch Unanswered(failure) {
+                case .unsent: self.stage = .claimed(device, note: reason)
+                case .refused where now?.state == .claimed:
+                    self.remove(device.id)
+                    return self.stage = .failed(reason)
+                case .refused, .unknown: self.stage = .answered(device, failure: reason)
+                }
+            }
+            await self.poll(device.id, until: Self.date(device.expiresAt) ?? Date())
+        }
+    }
+
+    /// What an answer that failed did to the pairing.
+    private enum Unanswered {
+        /// It never left the Mac, Access or the API's token gate stopped it, or
+        /// the way to the API answered: nothing changed.
+        case unsent
+        /// The API refused it, saying why; an earlier send may still have landed.
+        case refused
+        /// It may have landed.
+        case unknown
+
+        init(_ error: Error) {
+            if let cut = error as? URLError {
+                self = [.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost].contains(cut.code) ? .unsent : .unknown
                 return
             }
-            if let now, now.state != .claimed { return self.apply(now) }
-            guard now == nil, case .claimed(let device) = self.stage else {
-                self.cancelOpenPairing()
-                return self.stage = .failed(failure)
+            switch error as? NiruxCloudClient.Failure {
+            case .signInAsked?, .refused?, .answered(403, "Cloudflare Access refused this request")?, .answered(408, _)?,
+                 .answered(429, _)?, .answered(400..<500, nil)?:
+                self = .unsent
+            case .answered(400..<500, _?)?: self = .refused
+            default: self = .unknown
             }
-            self.show()
-            self.watch = Task { [weak self] in await self?.poll(id, until: Self.date(device.expiresAt) ?? Date()) }
         }
     }
 
@@ -175,12 +222,17 @@ final class DevicePairingSheet: NSObject {
     }
 
     /// Where the server says the pairing stands; a claim keeps the code it
-    /// showed first, and a pairing settled stays so.
+    /// showed first, an answer sent waits for the server to settle it, and
+    /// a pairing settled stays so.
     private func apply(_ device: NiruxCloud.Device) {
         guard stage.isOpen else { return }
         switch device.state {
         case .offered: show()
-        case .claimed: if case .claimed = stage {} else if device.code != nil { stage = .claimed(device) }
+        case .claimed:
+            switch stage {
+            case .claimed, .answered: show()
+            default: if device.code != nil { stage = .claimed(device, note: nil) }
+            }
         case .approved: stage = .paired(device.name ?? "Your phone")
         case .denied: stage = .denied
         case .expired, .revoked: stage = .ended
@@ -226,14 +278,22 @@ final class DevicePairingSheet: NSObject {
                 "Open Nirux on your iPhone, tap Scan the Code, and scan this code there: never with another app. "
                     + "It works once, for \(left / 60):\(String(format: "%02d", left % 60)) more."
             )
-        case .claimed(let device):
+        case .claimed(let device, _), .answered(let device, _):
             code = device.code.map { "\($0.prefix(3)) \($0.dropFirst(3))" } ?? ""
-            (title, detail) = (
-                "“\(device.name ?? "A phone")” wants to pair",
-                "Allow it only if your iPhone shows the same code. It can then follow and answer your tasks on "
-                    + "\(NiruxCloud.name(client.server)), until you remove it here."
-            )
-            buttons.allow = true
+            let name = NiruxCloud.name(client.server)
+            title = "“\(device.name ?? "A phone")” wants to pair"
+            switch stage {
+            case .answered(_, let failure):
+                detail = failure.map { "\($0) Waiting to see whether \(name) took your answer…" } ?? "Waiting for \(name) to take your answer…"
+                buttons.close = "Close"
+            case .claimed(_, let note?):
+                detail = "\(note) Answer again only if your iPhone still shows the same code."
+                buttons.allow = true
+            default:
+                detail = "Allow it only if your iPhone shows the same code. It can then follow and answer your tasks on \(name), "
+                    + "until you remove it here."
+                buttons.allow = true
+            }
         case .paired(let name):
             (title, detail) = ("Paired", "\(name) can now reach \(NiruxCloud.name(client.server)).")
             buttons.close = "Done"
@@ -243,6 +303,12 @@ final class DevicePairingSheet: NSObject {
         case .ended:
             (title, detail) = ("The pairing ended", "No phone was allowed in time, or the pairing was removed: show a new code to try again.")
             buttons = (false, true, "Close")
+        case .unanswered(let reason):
+            (title, detail) = (
+                "No answer from \(NiruxCloud.name(client.server))",
+                "\(reason) It may have taken your answer: Devices lists the phones it let in."
+            )
+            buttons.close = "Close"
         case .failed(let reason):
             (title, detail) = ("Pairing failed", reason)
             buttons = (false, true, "Close")

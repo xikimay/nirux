@@ -124,7 +124,7 @@ final class CloudDevicesSection: NSObject {
             return show("The Keychain didn’t read the phones’ token: \(error.localizedDescription)")
         }
         guard let phonesToken = token else { return show("Enter the phones’ Client ID and Client Secret first, then Save.") }
-        let sheet = DevicePairingSheet(client: client, phones: phonesToken)
+        let sheet = DevicePairingSheet(client: client, phones: connect(server, phonesToken))
         sheet.onClose = { [weak self] in
             self?.sheet = nil
             if self?.list.window != nil { self?.refresh() }
