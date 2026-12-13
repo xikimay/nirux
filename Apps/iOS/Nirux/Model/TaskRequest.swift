@@ -43,4 +43,12 @@ struct PermissionConflict: Identifiable {
     let summary: String
     let chosen: Bool
     let recorded: Bool
+
+    static func decision(in error: Error) -> Bool? {
+        switch error {
+        case NiruxCloudClient.Failure.answered(409, "Allow was already recorded"): true
+        case NiruxCloudClient.Failure.answered(409, "Deny was already recorded"): false
+        default: nil
+        }
+    }
 }

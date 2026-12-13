@@ -30,36 +30,62 @@ final class PhoneTaskListTests: XCTestCase {
         let permission = #"{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}"#
         let question = #"{"seq":2,"type":"wait.opened","data":{"wait":"w1"}}"#
         let closed = #"{"seq":4,"type":"wait.closed","data":{"wait":"p1","by":3}}"#
-        for (chosen, recorded) in [(false, true), (true, false), (true, true), (false, false)] {
-            let list = try list()
-            await server.serve(["a": "[\(permission),\(question)]"])
-            await list.load()
-            let groups = list.groups(.all, matching: "")
-            let request = try XCTUnwrap(list.page(in: groups, selected: nil)?.request)
-            XCTAssertEqual(request.id, Asked(task: "a", wait: "p1"))
-            let result = #"{"seq":3,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
-            await server.record(result, then: "[\(permission),\(question),\(result),\(closed)]")
-            let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: chosen)
-            let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
-            XCTAssertEqual(accepted, chosen == recorded)
-            XCTAssertEqual(list.page(in: groups, selected: request.id)?.request.wait.id, "w1")
-            try await waitUntil("the permission closed and the refresh cleared its refusal") {
-                list.waits(request.task).map(\.id) == ["w1"] && list.refusal(request.wait, in: request.task) == nil
+        for status in [200, 409] {
+            for (chosen, recorded) in [(false, true), (true, false), (true, true), (false, false)] {
+                let list = try list()
+                await server.serve(["a": "[\(permission),\(question)]"])
+                await list.load()
+                let groups = list.groups(.all, matching: "")
+                let request = try XCTUnwrap(list.page(in: groups, selected: nil)?.request)
+                XCTAssertEqual(request.id, Asked(task: "a", wait: "p1"))
+                let result = #"{"seq":3,"type":"permission.answered","data":{"requestId":"p1","allow":\#(recorded)}}"#
+                let decision = recorded ? "Allow" : "Deny"
+                let refusal = #"{"error":"\#(decision) was already recorded"}"#
+                await server.record(status == 200 ? result : refusal, status: status, then: "[\(permission),\(question),\(result),\(closed)]")
+                let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: chosen)
+                let waits = list.waits(request.task)
+                let accepted = await list.answer(request.task, command, wait: request.wait, among: waits)
+                XCTAssertEqual(accepted, chosen == recorded)
+                XCTAssertTrue(list.isAnswered(request.wait, in: request.task))
+                let repeated = await list.answer(request.task, command, wait: request.wait, among: waits)
+                XCTAssertFalse(repeated)
+                XCTAssertEqual(list.page(in: groups, selected: request.id)?.request.wait.id, "w1")
+                try await waitUntil("the permission closed and the refresh cleared its refusal") {
+                    list.waits(request.task).map(\.id) == ["w1"] && list.refusal(request.wait, in: request.task) == nil
+                }
+                XCTAssertEqual(list.page(in: groups, selected: request.id)?.total, 1)
+                if chosen != recorded {
+                    let conflict = try XCTUnwrap(list.permissionConflicts.first)
+                    XCTAssertEqual(conflict.id, request.id)
+                    XCTAssertEqual(conflict.title, "A")
+                    XCTAssertEqual(conflict.summary, "swift test")
+                    XCTAssertEqual(conflict.chosen, chosen)
+                    XCTAssertEqual(conflict.recorded, recorded)
+                    list.acknowledge(conflict)
+                }
+                XCTAssertTrue(list.permissionConflicts.isEmpty)
+                let sent = await server.commands
+                XCTAssertEqual(sent, 1)
             }
-            XCTAssertEqual(list.page(in: groups, selected: request.id)?.total, 1)
-            if chosen != recorded {
-                let conflict = try XCTUnwrap(list.permissionConflicts.first)
-                XCTAssertEqual(conflict.id, request.id)
-                XCTAssertEqual(conflict.title, "A")
-                XCTAssertEqual(conflict.summary, "swift test")
-                XCTAssertEqual(conflict.chosen, chosen)
-                XCTAssertEqual(conflict.recorded, recorded)
-                list.acknowledge(conflict)
-            }
-            XCTAssertTrue(list.permissionConflicts.isEmpty)
-            let sent = await server.commands
-            XCTAssertEqual(sent, 1)
         }
+    }
+
+    func testAGenericConflictDoesNotInventAPermissionDecision() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let journal = #"[{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}]"#
+        await server.serve(["a": journal])
+        await list.load()
+        let request = try XCTUnwrap(list.page(in: list.groups(.all, matching: ""), selected: nil)?.request)
+        await server.record(#"{"error":"this permission request is no longer open"}"#, status: 409, then: journal)
+        let command = NiruxCloud.Command.permission(wait: request.wait.id, allow: false)
+        let accepted = await list.answer(request.task, command, wait: request.wait, among: list.waits(request.task))
+        XCTAssertFalse(accepted)
+        XCTAssertFalse(list.isAnswered(request.wait, in: request.task))
+        XCTAssertNotNil(list.refusal(request.wait, in: request.task))
+        XCTAssertTrue(list.permissionConflicts.isEmpty)
+        let sent = await server.commands
+        XCTAssertEqual(sent, 1)
     }
 
     func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {
@@ -239,11 +265,11 @@ private actor TaskServer {
     private var count: Int? = 2
     private var journals: [String: String] = [:]
 
-    private var recorded: String?
+    private var recorded: (text: String, status: Int)?
     private(set) var commands = 0
 
-    func record(_ answer: String, then journal: String) {
-        recorded = answer
+    func record(_ answer: String, status: Int, then journal: String) {
+        recorded = (answer, status)
         commands = 0
         journals["a"] = journal
     }
@@ -262,7 +288,8 @@ private actor TaskServer {
         switch url.lastPathComponent {
         case "commands":
             commands += 1
-            return response(try XCTUnwrap(recorded))
+            let result = try XCTUnwrap(recorded)
+            return response(result.text, result.status)
         case "tasks":
             if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
             let owner = listing == .unknownOwner ? "future" : "mac"
