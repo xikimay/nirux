@@ -431,6 +431,22 @@ final class BoardStagesFactsTests: XCTestCase {
         XCTAssertEqual(try phrase(watched: moved), "Auto · Waiting for checks")
     }
 
+    func testWhileATrainRunsTheListTakesPullRequestsForTheTrainAfterIt() {
+        var state = queue(.running(isStopping: false), [entry(12, step: .preflight), entry(13, "next", step: .preflight)],
+                          selection: [12, 13, 20])
+        XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state).list, whileRunning, "a queue that isn’t a train takes none")
+        state.takesAdditions = true
+        state.additions = [20]
+        XCTAssertEqual(BoardStages.queue(of: 20, head: head, in: state), BoardStages.Queue(list: .open, order: 3), "after the queue’s own")
+        XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state), BoardStages.Queue(list: .open), "it may join the list")
+        XCTAssertEqual(BoardStages.queue(of: 12, head: head, in: state).list, whileRunning, "the queue’s own stay")
+        XCTAssertEqual(BoardStagesView.runningQueue(id: "w", title: "w", state: state)?.status, "Auto · 1 to add to the next train")
+        XCTAssertEqual(BoardStagesView.sectionQueue(state, proposed: 0).status, "Auto · 1 to add to the next train")
+        state.isConfirming = true
+        XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state).list,
+                       .locked("The confirmation sheet is open: change the list once it closes."))
+    }
+
     func testARunningQueueSaysEachPullRequestsPlaceAndStep() {
         let steps: [(MergeQueue.Step, BoardStages.QueueStep?)] = [
             (.preflight, .checks("Checking")), (.updating(from: head), .checks("Updating branch")),

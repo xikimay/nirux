@@ -75,6 +75,37 @@ final class MergeQueueBoardTests: XCTestCase {
     }
 
     @MainActor
+    func testATrainThatRunsTakesPullRequestsForTheTrainAfterItAndKeepsItsOwn() {
+        let queue = controller()
+        let widgets = MQ.widgets
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))], cadence: .train))
+        XCTAssertTrue(queue.takesAdditions)
+        queue.addToSelection(9, repository: widgets)
+        queue.addToSelection(3, repository: widgets)
+        XCTAssertEqual(queue.additions, [3, 9])
+        queue.removeFromSelection(7)
+        queue.removeFromSelection(3)
+        XCTAssertEqual(queue.selection(for: widgets), [7, 9], "the queue’s own stay in the list")
+
+        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(7, head: MQ.sha("a"))]),
+                       .invalidEntry("#7 is already in this queue."))
+        XCTAssertEqual(queue.add(settings: MQ.settings(postMergeWorkflow: nil), entries: [MQ.entry(9, head: MQ.sha("b"))]),
+                       .invalidSettings(["Board Settings changed since this queue started: add these once it ends."]))
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [7])
+        XCTAssertNil(queue.add(settings: MQ.settings(), entries: [MQ.entry(11, head: MQ.sha("c")), MQ.entry(9, head: MQ.sha("b"))]))
+        XCTAssertEqual(queue.engine?.entries.map(\.number), [7, 11, 9])
+        XCTAssertEqual(queue.selection(for: widgets), [7, 11, 9], "as confirmed")
+        XCTAssertEqual(queue.additions, [])
+        queue.clearSelection()
+        XCTAssertEqual(queue.selection(for: widgets), [7, 11, 9])
+
+        queue.stop()
+        XCTAssertFalse(queue.takesAdditions)
+        XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(13, head: MQ.sha("d"))]),
+                       .invalidEntry("The queue isn’t running."))
+    }
+
+    @MainActor
     func testPruningAndClearingNotifyOnceAndResetOrderOnlyWhenEmpty() {
         let queue = controller()
         queue.proposeSelection([12, 7, 9], repository: MQ.widgets)
