@@ -138,8 +138,15 @@ extension MergeQueue {
             }
             return Composer(
                 directory: directory, remote: remote(settings.repository), remoteOptions: signIn ?? [],
-                alternates: clones.compactMap(\.commonDir).map { $0 + "/objects" }, tools: tools
+                alternates: clones.compactMap(\.commonDir).filter(holdsWholeHistory).map { $0 + "/objects" }, tools: tools
             )
+        }
+
+        /// A shallow or partial clone lacks objects that git, borrowing from
+        /// it, would take for present and never fetch.
+        static func holdsWholeHistory(_ commonDir: String) -> Bool {
+            let packs = (try? FileManager.default.contentsOfDirectory(atPath: commonDir + "/objects/pack")) ?? []
+            return !FileManager.default.fileExists(atPath: commonDir + "/shallow") && !packs.contains { $0.hasSuffix(".promisor") }
         }
 
         // MARK: Compose
@@ -156,8 +163,8 @@ extension MergeQueue {
 
         /// Every rider merged in order when git merges them all. On a
         /// conflict, each one is tried alone and each pair together; the
-        /// riders those trials allow are merged in turn, and the better of
-        /// the two trains git really made is kept.
+        /// riders those trials allow are merged first, then the others in
+        /// turn, and the better of the two trains git really made is kept.
         private func composed(_ request: CompositionRequest) throws -> Composition {
             try start()
             let heads = request.riders.map(\.head)
@@ -182,15 +189,17 @@ extension MergeQueue {
                     barred: Set(links.stowaway.keys).union(hints.base.keys)
                 )
                 if let picked = MergeTrain.riders(of: candidates), Set(picked) != Set(first.riders) {
-                    let second = try attempt(picked, request: request, links: links)
+                    // The pairs are a hint: what they allow may still conflict together, and what they ruled out may then merge.
+                    let second = try attempt(picked + all.filter { !picked.contains($0) }, request: request, links: links)
                     if MergeTrain.isBetter(second.riders.sorted(), than: first.riders.sorted(), waited: request.waited) { chosen = second }
                 }
             }
             let riding = Set(chosen.riders)
             let number = { (index: Int) in request.riders[index].number }
             let leftOut = all.filter { !riding.contains($0) }.map { index -> Composition.LeftOut in
-                let seen = chosen.conflicts[index] ?? first.conflicts[index]
-                let paired = chosen.riders.filter { hints.pairs[MergeTrain.Pair(index, $0)] != nil }
+                let seen = chosen.conflicts[index]
+                // Of the riders merged before it, those it is known not to merge with; none known: all of them.
+                let paired = (seen?.after ?? []).filter { hints.pairs[MergeTrain.Pair(index, $0)] != nil }
                 let reason: Composition.Reason
                 if let stowaway = links.stowaway[index] {
                     reason = .needs(stowaway)
@@ -202,7 +211,7 @@ extension MergeQueue {
                     reason = .conflicts(with: paired.map(number),
                                         paths: Set(paired.flatMap { hints.pairs[MergeTrain.Pair(index, $0)] ?? [] }).sorted())
                 } else {
-                    reason = .conflicts(with: (seen?.after ?? chosen.riders).map(number), paths: seen?.paths ?? [])
+                    reason = .conflicts(with: (seen?.after ?? []).map(number), paths: seen?.paths ?? [])
                 }
                 return Composition.LeftOut(number: number(index), reason: reason)
             }
@@ -308,7 +317,7 @@ extension MergeQueue {
             } catch {
                 throw Failure(message: "Nirux couldn’t prepare \(directory.path): \(error.localizedDescription).")
             }
-            let made = git(["init", "--quiet", "--bare"])
+            let made = git(["init", "--quiet", "--bare", "--template="])
             guard made.status == 0 else { throw Failure(message: "git couldn’t make \(directory.path): \(WorktreeCleanup.output(of: made)).") }
             let borrowed = alternates.filter { FileManager.default.fileExists(atPath: $0) }
             guard !borrowed.isEmpty else { return }
@@ -332,25 +341,30 @@ extension MergeQueue {
             }
         }
 
-        private func isolated(as identity: Identity? = nil) -> WorktreeCleanup.Tools {
-            var tools = tools
-            tools.environment.merge([
-                "GIT_DIR": directory.path, "GIT_COMMON_DIR": directory.path, "GIT_OBJECT_DIRECTORY": directory.path + "/objects",
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES": "", "GIT_NAMESPACE": "", "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": "",
-                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+        /// Nirux's environment without what steers git (a terminal's or a
+        /// hook's `GIT_*`), then git pointed at this repository, with no
+        /// configuration or attributes file but its defaults.
+        private func environment(as identity: Identity?) -> BoundedProcess.Environment {
+            var variables = ProcessInfo.processInfo.environment.merging(tools.environment) { _, given in given }
+                .filter { !$0.key.hasPrefix("GIT_") && $0.key != CanaryChannel.tokenKey }
+            variables.merge([
+                "GIT_DIR": directory.path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+                // Unset, git reads ~/.config/git/attributes whatever the global configuration is.
+                "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": "/dev/null",
                 "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/usr/bin/false", "LC_ALL": "C"
-            ]) { _, isolation in isolation }
+            ]) { _, own in own }
             if let identity {
-                tools.environment.merge([
+                variables.merge([
                     "GIT_AUTHOR_NAME": identity.name, "GIT_AUTHOR_EMAIL": identity.email,
                     "GIT_COMMITTER_NAME": identity.name, "GIT_COMMITTER_EMAIL": identity.email
                 ]) { _, own in own }
             }
-            return tools
+            return .replaced(variables)
         }
 
         private func git(_ arguments: [String], identity: Identity? = nil, timeout: TimeInterval? = nil) -> GitResult {
-            WorktreeCleanup.git(arguments, in: directory.deletingLastPathComponent().path, tools: isolated(as: identity), timeout: timeout)
+            WorktreeCleanup.git(arguments, in: directory.deletingLastPathComponent().path, tools: tools, timeout: timeout,
+                                environment: environment(as: identity))
         }
 
         private func lines(_ arguments: [String], identity: Identity? = nil) throws -> [String] {

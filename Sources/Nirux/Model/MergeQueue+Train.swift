@@ -850,10 +850,11 @@ extension MergeQueue.Engine {
                     return read([.branch(trainBranch)], after: MergeQueue.Limits.mergeConfirmInterval,
                                 for: .train(.published(composition, result: result)))
                 }
-                // Another commit there: someone else's branch, left as it is.
-                let why = tip.map { "it is at \(Self.short($0)), which this queue didn’t push" } ?? Self.describe(result)
-                return stop(MergeQueue.StopReason(kind: .train, message: "The train’s branch \(trainBranch) wasn’t published at "
-                    + "\(Self.short(composition.head)): \(why)."))
+                // Another commit there: someone else's branch, left as it is. None: the push may still land.
+                let pushed = Self.short(composition.head)
+                let found = tip.map { "The train’s branch \(trainBranch) is at \(Self.short($0)), which this queue didn’t push at \(pushed): it is left as it is." }
+                return stop(MergeQueue.StopReason(kind: .train, message: found ?? "GitHub doesn’t show the train’s branch \(trainBranch), "
+                    + "pushed at \(pushed) (\(Self.describe(result))). If it appears there, nothing uses it: delete it."))
             }
             note("The push got no clear answer, and \(trainBranch) is at the train’s commit")
             return published(composition)

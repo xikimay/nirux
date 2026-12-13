@@ -449,8 +449,8 @@ final class MergeQueueTrainTests: XCTestCase {
         foreign.world.branches[branch] = c
         second.mutated(.uncertain("git timed out"))
         second.drive(&foreign)
-        XCTAssertEqual(second.stopReason?.message, "The train’s branch \(branch) wasn’t published at 0000002: it is at ccccccc, which "
-            + "this queue didn’t push.")
+        XCTAssertEqual(second.stopReason?.message, "The train’s branch \(branch) is at ccccccc, which this queue didn’t push at 0000002: "
+            + "it is left as it is.")
         XCTAssertEqual(foreign.world.branches[branch], c)
         XCTAssertEqual(second.mutations.count, 1)
 
@@ -470,7 +470,8 @@ final class MergeQueueTrainTests: XCTestCase {
         let start = fourth.now
         fourth.mutated(.uncertain("git timed out"))
         fourth.drive(&never)
-        XCTAssertEqual(fourth.stopReason?.message, "The train’s branch \(branch) wasn’t published at 0000002: no clear answer: git timed out.")
+        XCTAssertEqual(fourth.stopReason?.message, "GitHub doesn’t show the train’s branch \(branch), pushed at 0000002 (no clear answer: "
+            + "git timed out). If it appears there, nothing uses it: delete it.")
         XCTAssertGreaterThanOrEqual(fourth.now - start, MergeQueue.Limits.mergeConfirm)
     }
 

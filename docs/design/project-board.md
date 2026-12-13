@@ -902,13 +902,15 @@ queue's client answers off the main thread, so a test's client runs no git):
 
 - It works in a bare repository of Nirux's own, made anew for each train in
   the temporary folder. The objects of the Board's local clones are borrowed
-  (`objects/info/alternates`), so only what they lack is fetched: by commit,
+  (`objects/info/alternates`; never a shallow or a partial clone's, which
+  lacks objects git would take for present), so only what they lack is fetched: by commit,
   over HTTPS, signed in through `gh auth git-credential` (no token on a
   command line or in the journal). No ref is written there. Every command
-  names that repository in its environment and runs under git's default
-  settings: Nirux's environment and the user's and the system's
-  configuration are set aside. No checkout, index, ref or setting of the
-  user's is read for a merge, and none is written.
+  runs in an environment that names that repository and holds no other
+  `GIT_*` variable of Nirux's, a terminal's or a hook's, under git's default
+  settings: the user's and the system's configuration and attributes files
+  are set aside. No checkout, index, ref or setting of the user's is read for
+  a merge, and none is written.
 - `git merge-tree --write-tree` (git 2.38) merges each head into the train's
   tip: exit 0 is a tree, 1 a conflict, anything else git failing, which
   composes nothing. `git commit-tree` records it with the parents [tip,
@@ -920,9 +922,10 @@ queue's client answers off the main thread, so a test's client runs no git):
   each PR is tried alone on the base and each pair together, and
   `MergeTrain.riders` (NiruxCore, no git) picks among the sets those trials
   allow: first the PRs a train left before for a conflict with its riders,
-  then the most PRs, then the order. The pairs are a hint: the set is merged
-  for real, and of the two trains git made, that one and the one in order,
-  the better is kept. Past 12 PRs there is no search: the train in order.
+  then the most PRs, then the order. The pairs are a hint: that set is merged
+  for real, then the others are tried on it in turn, and of the two trains
+  git made, that one and the one in order, the better is kept. Past 12 PRs
+  there is no search: the train in order.
 - A PR rides only with the open PRs whose head it holds. Riders among them
   merge before it whatever the order; one outside the train (a draft, a PR
   into another branch, one not selected) keeps it out, since landing it would
@@ -959,7 +962,9 @@ sets. None of this promises how long a train takes: its CI run does.
 
 **Limits.** A base that requires signed commits refuses a train. Merge
 drivers and attributes don't apply, nor a proxy set only in git's
-configuration. A PR GitHub calls CONFLICTING still can't be selected in the
+configuration; a github.com entry in `~/.netrc` signs git in before gh is
+asked. A saved queue stopped on a PR that holds another reads as none in an
+older Nirux. A PR GitHub calls CONFLICTING still can't be selected in the
 sheet, even when git would merge it. Past 12 PRs, a conflict costs the PRs
 that come after it in the order. The push is tested against local
 repositories, not against GitHub.

@@ -154,6 +154,46 @@ final class MergeQueueComposerTests: XCTestCase {
         XCTAssertEqual(try train(["show", composition.head + ":list.txt"]) + "\n", list([3: "change 1"]))
     }
 
+    /// The pairs are a hint: pull requests that merge two by two may not
+    /// merge together, and one the pairs ruled out may then ride.
+    func testAConflictOfThreeThatNoPairShowsIsFoundOnTheRealTrain() throws {
+        // #1 rewrites half the file and #2 renames it: on both, git no longer finds the file #6 edits.
+        let rewritten = try head("feat/1", ["list.txt": list(Dictionary(uniqueKeysWithValues: (1...10).map { ($0, "rewritten \($0)") }))])
+        let renamed = try head("feat/2", ["list.txt": nil, "items.txt": list([12: "renamed 12", 13: "renamed 13"])])
+        let edited = try head("feat/6", ["list.txt": list([18: "six"]), "other.txt": "six\n"])
+        for pair in [[(1, rewritten), (2, renamed)], [(1, rewritten), (6, edited)], [(2, renamed), (6, edited)]] {
+            XCTAssertEqual(try compose(request(pair)).leftOut, [], "\(pair.map(\.0)) merge")
+        }
+        XCTAssertEqual(try compose(request([(1, rewritten), (2, renamed), (6, edited)])).leftOut,
+                       [.init(number: 6, reason: .conflicts(with: [1, 2], paths: ["list.txt"]))])
+
+        // #9 is first and conflicts with four; #7 only with #6, which the pairs prefer to it.
+        let third = try head("feat/3", ["h1.txt": "three\n"])
+        let fourth = try head("feat/4", ["h2.txt": "four\n"])
+        let first = try head("feat/9", ["list.txt": list([1: "nine", 12: "nine"]), "h1.txt": "nine\n", "h2.txt": "nine\n"])
+        let last = try head("feat/7", ["other.txt": "seven\n"])
+        let composition = try compose(request([(9, first), (1, rewritten), (2, renamed), (3, third), (4, fourth), (6, edited), (7, last)]))
+        XCTAssertEqual(composition.parts.map(\.number), [1, 2, 3, 4, 7], "#7 rides once #6 is found not to")
+        XCTAssertEqual(composition.leftOut.map(\.number), [9, 6])
+        guard case .conflicts(with: [1, 2, 3, 4], let paths)? = composition.leftOut.first?.reason else {
+            return XCTFail("\(String(describing: composition.leftOut.first))")
+        }
+        XCTAssertTrue(Set(["h1.txt", "h2.txt", "list.txt"]).isSubset(of: paths), "\(paths)")
+        XCTAssertEqual(composition.leftOut.last?.reason, .conflicts(with: [1, 2, 3, 4], paths: ["list.txt"]),
+                       "the conflict git found on the train, not the pair with #7, which merged after")
+    }
+
+    func testAShallowOrPartialCloneLendsNoObjects() throws {
+        try commit(["b.txt": "b\n"])
+        try git(["config", "uploadpack.allowFilter", "true"])
+        for (name, option) in [("shallow", "--depth=1"), ("partial", "--filter=blob:none")] {
+            try BranchReviewRepositoryTestCase.git(["clone", "-q", option, "file://" + forge, root + "/" + name], at: root, environment: authoring)
+        }
+        XCTAssertTrue(MergeQueue.Composer.holdsWholeHistory(forge + "/.git"))
+        XCTAssertFalse(MergeQueue.Composer.holdsWholeHistory(root + "/shallow/.git"), "git would take the commits it lacks for present")
+        XCTAssertFalse(MergeQueue.Composer.holdsWholeHistory(root + "/partial/.git"), "and the files a partial clone left on its remote")
+    }
+
     func testAConflictWithTheBaseIsToldFromOneWithARider() throws {
         let behind = try head("feat/1", ["list.txt": list([3: "rider"])])
         let free = try head("feat/2", ["a.txt": "a\n"])
@@ -230,6 +270,12 @@ final class MergeQueueComposerTests: XCTestCase {
         let settings = root + "/gitconfig"
         try "[merge]\n\trenames = false\n[user]\n\tname = Mallory\n\temail = mallory@example.com\n[commit]\n\tgpgSign = true\n"
             .write(toFile: settings, atomically: true, encoding: .utf8)
+
+        // A union merge would join both sides of a conflict without a word.
+        let one = try head("feat/3", ["list.txt": list([3: "three"])])
+        let other = try head("feat/4", ["list.txt": list([3: "four"])])
+        try FileManager.default.createDirectory(atPath: root + "/home/.config/git", withIntermediateDirectories: true)
+        try "* merge=union\n".write(toFile: root + "/home/.config/git/attributes", atomically: true, encoding: .utf8)
         let state = { [self] in
             try [git(["for-each-ref"]), git(["status", "--porcelain=v2", "--branch"]), git(["stash", "list"]),
                  String(contentsOfFile: forge + "/.git/config", encoding: .utf8),
@@ -238,14 +284,18 @@ final class MergeQueueComposerTests: XCTestCase {
         let before = try state()
 
         let hostile = composer(environment: [
-            "GIT_DIR": forge + "/.git", "GIT_OBJECT_DIRECTORY": root + "/nowhere", "GIT_CONFIG_GLOBAL": settings,
+            "HOME": root + "/home", "XDG_CONFIG_HOME": root + "/home/.config",
+            "GIT_DIR": forge + "/.git", "GIT_WORK_TREE": forge, "GIT_INDEX_FILE": forge + "/.git/index",
+            "GIT_OBJECT_DIRECTORY": root + "/nowhere", "GIT_SHALLOW_FILE": root + "/nowhere", "GIT_ATTR_SOURCE": "feat/1",
+            "GIT_TEMPLATE_DIR": root + "/nowhere", "GIT_CONFIG_GLOBAL": settings,
             "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "merge.renames", "GIT_CONFIG_VALUE_0": "false",
             "GIT_AUTHOR_NAME": "Mallory", "GIT_COMMITTER_EMAIL": "mallory@example.com",
         ])
-        guard case .composed(let composition) = hostile.compose(try request([(1, renamed), (2, edited)])) else {
+        guard case .composed(let composition) = hostile.compose(try request([(1, renamed), (2, edited), (3, one), (4, other)])) else {
             return XCTFail("the environment broke the composition")
         }
-        XCTAssertEqual(composition.leftOut, [], "renames are followed whatever merge.renames says")
+        XCTAssertEqual(composition.leftOut, [.init(number: 4, reason: .conflicts(with: [3], paths: ["list.txt"]))],
+                       "renames are followed whatever merge.renames says, and no attributes file merges a conflict away")
         XCTAssertEqual(try train(["log", "-1", "--format=%an <%ae> %cn <%ce>", composition.head]),
                        "Queue Tester <7+tester@users.noreply.github.com> Queue Tester <7+tester@users.noreply.github.com>")
         XCTAssertEqual(try state(), before)
