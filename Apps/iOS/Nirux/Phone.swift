@@ -141,7 +141,7 @@ final class Phone {
             } catch {
                 abandon()
                 guard !Task.isCancelled else { return }
-                stage = .unpaired(note: "\(NiruxCloud.phoneDiagnosis(of: error, server: code.server)) \(Self.deny)")
+                stage = .unpaired(note: "\(NiruxCloud.pairingDiagnosis(of: error, server: code.server)) \(Self.deny)")
             }
         }
     }
