@@ -1032,8 +1032,10 @@ A queue that runs a train takes them, for a train after it:
   composed or pushed keeps its, and two forecasts never share one), in the
   order its train will be composed in: one that already left a train for a
   conflict comes first there too, by the same rule. Nothing is pushed and
-  nothing is decided by it. A trial that ends after its batch was confirmed
-  again, or became the train, says nothing. The journal and the user have git's
+  nothing is decided by it. A trial that ends once its batch or the running
+  train is another (confirmed again, become the train, a red train's half now
+  running) says nothing, and none is run again before the next addition. The
+  journal and the user have git's
   words; the Lead hears which pull requests don't merge there in Nirux's
   words, since a file's name is a pull request's text. A conflict with what
   the running train lands can only be resolved once it has landed: the

@@ -266,8 +266,8 @@ final class MergeQueueController {
 
     /// git's trial of the added batch on the commit of the train that runs:
     /// on this Mac, nothing pushed, noted in the journal. `completion` gets
-    /// it when a pull request doesn't merge there. A trial that ends after
-    /// its batch was confirmed again, or became the train, says nothing.
+    /// it when a pull request doesn't merge there. A trial that ends once
+    /// its batch or the running train is another says nothing.
     func forecast(then completion: @escaping @MainActor @Sendable (MergeQueue.Forecast?) -> Void) {
         guard let driver, let request = driver.engine.forecastRequest else { return completion(nil) }
         let client = self.client
