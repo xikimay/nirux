@@ -205,6 +205,8 @@ extension NiruxShellView {
         var state = ProjectBoard.QueueState(isDryRun: controller.isDryRun, dryRunReason: controller.dryRunReason)
         state.hasJournalFile = controller.hasJournalFile
         state.selection = controller.selection(for: controller.queueRepository)
+        state.takesAdditions = controller.takesAdditions
+        state.additions = controller.additions
         state.isConfirming = mergeQueueConfirmation != nil
         state.selectionBusyReason = mergeQueueSelectionBusy
         let shown: (entries: [MergeQueue.Entry], workflow: String?)?
@@ -316,15 +318,17 @@ extension NiruxShellView {
             return showToast(problem.hasSuffix(".") ? String(problem.dropLast()) : problem)
         }
         let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository)
-        guard !controller.isRunning else { return showToast("The merge queue is already running") }
+        // A train that runs takes what the list holds more than its queue, for the train after it.
+        let joins = controller.takesAdditions
+        guard joins || !controller.isRunning else { return showToast("The merge queue is already running") }
         guard !controller.runsElsewhere else {
             return showToast("Another Nirux runs this repository’s queue: wait until it ends")
         }
-        let numbers = controller.selection(for: settings.gitHubRepository)
+        let numbers = joins ? controller.additions : controller.selection(for: settings.gitHubRepository)
         guard !numbers.isEmpty else { return showToast("Add pull requests to the queue first") }
         let panel = MergeQueueConfirmationPanel(
             projectID: board.projectID, repository: settings.gitHubRepository, isDryRun: controller.isDryRun,
-            numbers: numbers, dryRunReason: controller.dryRunReason
+            numbers: numbers, dryRunReason: controller.dryRunReason, joinsRunningTrain: joins
         )
         panel.onStart = { [weak self, weak panel] confirmation in
             guard let self, let panel else { return }
@@ -341,9 +345,9 @@ extension NiruxShellView {
                 controller?.removeFromSelection(candidate.number)
             }
             var confirmation = MergeQueue.confirmation(reading)
-            confirmation.select(cadence)
+            if joins { confirmation.joinRunningTrain() } else { confirmation.select(cadence) }
             panel.update(confirmation)
-            if let reason = confirmation.refusal(for: cadence) { panel.showError(reason) }
+            if let reason = confirmation.refusal(for: joins ? .train : cadence) { panel.showError(reason) }
         }
         panel.onDismiss = { [weak self, weak panel] in
             // A sheet closed while it reads: the reads still to come don't run.
@@ -374,7 +378,7 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        if let refusal = controller.start(confirmation) {
+        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation) : controller.start(confirmation) {
             return panel.showError(refusal.message)
         }
         dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
