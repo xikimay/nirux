@@ -52,7 +52,6 @@ final class TaskList {
 
     var shown: [NiruxCloud.TaskSummary] { tasks.filter { shownSpace == nil || $0.space?.id == shownSpace?.id } }
 
-    /// What the list keeps: every task, or those asking the user something.
     enum Filter: Hashable { case all, followed, needsYou }
 
     func toggleFollow(_ task: NiruxCloud.TaskSummary) {
@@ -207,7 +206,6 @@ final class TaskList {
             return false
         }
         sent.insert(asked)
-        notes.value.edit("", in: task.id, wait: wait.id)
         refusals[asked] = written.data.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
         Task { await load() }
         return refusals[asked] == nil

@@ -378,11 +378,15 @@ private struct ReplySheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") {
+                        let submitted = text
                         sending = true
                         Task {
                             said = await send(text.trimmingCharacters(in: .whitespacesAndNewlines))
                             if said == nil { dismiss() }
                             sending = false
+                            if said == nil, replying.notes.value.text(replying.task.id, wait: replying.wait.id) == submitted {
+                                replying.notes.value.edit("", in: replying.task.id, wait: replying.wait.id)
+                            }
                         }
                     }
                     .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -424,7 +428,6 @@ extension NiruxCloud.Step {
         }
     }
 }
-
 
 struct FollowButton: View {
     let list: TaskList

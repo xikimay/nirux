@@ -37,6 +37,10 @@ public struct PhoneNotes: Codable, Equatable, Sendable {
 
     public func hasDraft(_ task: String) -> Bool { drafts[task] != nil }
 
+    public func draftReplies(_ task: String) -> [String] {
+        drafts[task]?.keys.filter { !$0.isEmpty }.sorted() ?? []
+    }
+
     public mutating func edit(_ text: String, in task: String, wait: String? = nil) {
         drafts[task, default: [:]][wait ?? ""] = text.isEmpty ? nil : text
         if drafts[task]?.isEmpty == true { drafts[task] = nil }
