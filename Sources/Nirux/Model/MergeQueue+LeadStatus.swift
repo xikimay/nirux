@@ -73,6 +73,29 @@ extension MergeQueue {
         }
     }
 
+    /// What the Lead hears when pull requests leave a train of its queue
+    /// that goes on: its end may be trains away. Its own words only.
+    static func leadLeftNotice(repository: String, left: [(number: Int, reason: StopReason)]) -> String? {
+        guard !left.isEmpty else { return nil }
+        let one = left.count == 1
+        return "The merge queue of \(repository) goes on without "
+            + left.map { "#\($0.number) (\($0.reason.kind.rawValue))" }.joined(separator: ", ")
+            + ": merge_queue_status has why. Queue \(one ? "it" : "each") again with queue_merge, cadence train, once it can ride "
+            + "(a conflict: its agent merged the base after the train landed; a red check: a fix is pushed; a busy agent: it is back "
+            + "at its prompt): \(one ? "it rides" : "they ride") this queue's next train."
+    }
+
+    /// What the Lead hears of a forecast that leaves pull requests out. Its
+    /// own words only: the journal has git's, with the files.
+    static func leadForecastNotice(repository: String, left: [Int]) -> String? {
+        guard !left.isEmpty else { return nil }
+        let one = left.count == 1
+        return "Forecast for \(repository): on the running train, git doesn’t merge "
+            + left.map { "#\($0)" }.joined(separator: ", ") + " with the rest of the next one (merge_queue_status has the files). "
+            + "Unless that changes, \(one ? "it leaves" : "they leave") the next train: once the running one has landed, "
+            + "\(one ? "its agent merges" : "their agents merge") the base, then queue_merge \(one ? "it" : "them") again with cadence train."
+    }
+
     private static func phaseDescription(_ status: SavedQueue.Status) -> String {
         switch status {
         case .running: "running"

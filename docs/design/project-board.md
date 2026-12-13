@@ -992,7 +992,7 @@ Rejected:
 ### 3.10 Pull requests added while a train runs
 
 A train's cycle takes 50 to 90 minutes, and pull requests get ready meanwhile.
-A queue that runs a train takes them, for the train after it:
+A queue that runs a train takes them, for a train after it:
 
 - **Confirmed like a Start.** `queue_merge` with the cadence `train` while a
   train runs reads the same things and passes the same checks as a Lead's
@@ -1002,25 +1002,45 @@ A queue that runs a train takes them, for the train after it:
   list, the queue's line counts what waits ("2 to add to the next train"),
   and the repository's menu opens the same sheet (Add 2 to the Next Train…),
   with the train's cadence alone. The queue's own pull requests can't be
-  taken out of the list.
+  taken out of the list, and a train's own pull request is never taken.
 - **The train that runs isn't changed.** The engine takes them as an event
-  (`MergeQueue.Event.add`): new entries, in the last batch still to ride or
-  in one more. Its train, its batch, its branch and its pull request stay as
-  they are, and nothing is sent to GitHub for them.
+  (`MergeQueue.Event.add`): new entries, in one batch of their own
+  (`nextBatch`) that rides once every batch before it has. A red train's
+  halves ride before it: what was added never shares a train with a half that
+  already failed. The train, its batch, its branch and its pull request stay
+  as they are, and nothing is sent to GitHub for an addition.
 - **Composed on the real tip.** Once the trains before it have landed and
   their post-merge run is read, the batch is checked again, each pull request
   at its confirmed head, and git composes it on the base's tip as it is then
-  (section 3.9). A head that moved since stops the queue there, as at any
-  train's start.
+  (section 3.9).
+- **One pull request's problem is its own.** A Start stops on a pull request
+  that fails its first check: the user was just shown it. A train later, one
+  whose head moved, that closed, or whose own check turned red leaves its
+  train, and the others ride; the queue stops on it once they landed, as for
+  a conflict. A red train of one pull request no longer stops the queue when
+  others were added: they ride.
+- **Queued again.** A pull request pushed to while it waits, or that left a
+  train and was fixed, is confirmed again the same way: it rides the added
+  batch at the head it has then. One that left for a conflict or a red run of
+  its own is refused at the head it left with; one whose agent was busy
+  isn't. The Lead hears of a pull request that left a train when it
+  leaves: the queue's end may be trains away. From the Board, such a pull
+  request waits for the queue's end.
 - **A forecast, on this Mac only.** When pull requests are added, git tries
-  the next batch on the commit of the train that runs, in a third repository
-  (`<name>.forecast.git`: a train being composed or pushed keeps its own).
-  Nothing is pushed and nothing is decided by it: the journal has the result,
-  and the space's Lead, or the user, hears of a pull request that doesn't
-  merge there, while its agent has the train's time to fix it. There is none
-  before the train is published.
+  the added batch on the commit of the train that runs, in a repository of
+  its own, gone with its answer (`<name>.forecast-<id>.git`: a train being
+  composed or pushed keeps its, and two forecasts never share one). Nothing
+  is pushed and nothing is decided by it. The journal and the user have git's
+  words; the Lead hears which pull requests don't merge there in Nirux's
+  words, since a file's name is a pull request's text. A conflict with what
+  the running train lands can only be resolved once it has landed: the
+  forecast says early which pull request will need that. There is none before
+  the train is published.
+- **Whose queue.** A queue the Lead adds to, or one of the Lead's the user
+  adds to, is the Lead's: it hears its end.
 - **Stop.** The entries that waited stay in the saved queue and in the next
-  Start's list. A Lead hears which ones didn't ride.
+  Start's list. When the queue stops on its own, a Lead hears which ones
+  never rode.
 
 Not done: a second train's checks running while the first one's post-merge
 run goes on. It would shorten the cycle and put fewer pull requests in each

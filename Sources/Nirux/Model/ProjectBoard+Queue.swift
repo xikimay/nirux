@@ -37,6 +37,8 @@ extension ProjectBoard {
         var takesAdditions = false
         /// Those of the list the running queue doesn't hold yet.
         var additions: [Int] = []
+        /// The running train's own pull request: never a rider.
+        var trainNumber: Int?
         /// Why board.json can't start a queue.
         var startProblems: [String] = []
         /// The confirmation sheet is open.

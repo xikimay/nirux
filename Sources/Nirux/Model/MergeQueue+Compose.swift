@@ -29,7 +29,8 @@ extension MergeQueue {
         let open: [Int: String]
         let identity: Identity
         /// A trial, never published: composed in a repository of its own,
-        /// since a train being composed or pushed keeps its.
+        /// gone with its answer. A train being composed or pushed keeps its,
+        /// and another trial may run.
         var isForecast = false
     }
 
@@ -61,9 +62,10 @@ extension MergeQueue {
     /// What a trial of the next train's pull requests says, on the commit of
     /// the train that runs.
     struct Forecast: Equatable, Sendable {
+        /// git's words, files included: for the journal and the user.
         let text: String
-        /// git left one out: worth its agent's time before that train.
-        let leavesOut: Bool
+        /// Those git left out.
+        let left: [Int]
 
         init(_ answer: CompositionAnswer) {
             switch answer {
@@ -78,11 +80,11 @@ extension MergeQueue {
                     }
                 }
                 let merged = composition.parts.isEmpty ? [] : ["git merges \(numbers(composition.parts.map(\.number)))"]
-                leavesOut = !left.isEmpty
-                text = "Forecast on the running train: \((left + merged).joined(separator: "; ")). The next train is composed anew "
-                    + "once this one has landed."
+                self.left = composition.leftOut.map(\.number)
+                text = "Forecast on the running train: \((left + merged).joined(separator: "; ")). Their train is composed anew "
+                    + "once those before it have landed."
             case .notFetched(let message), .failed(let message):
-                leavesOut = false
+                left = []
                 text = "No forecast on the running train: \(message)"
             }
         }
@@ -171,7 +173,8 @@ extension MergeQueue {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("nirux-train", isDirectory: true)
                 .appendingPathComponent(repository.owner, isDirectory: true)
-                .appendingPathComponent(repository.name + (forecast ? ".forecast.git" : dryRun ? ".dry-run.git" : ".git"), isDirectory: true)
+                .appendingPathComponent(repository.name + (forecast ? ".forecast-\(UUID().uuidString).git" : dryRun ? ".dry-run.git" : ".git"),
+                                        isDirectory: true)
             let clones = ProjectBoard.readLocal(folders: folders, tools: tools).repositories
                 .filter { $0.remotes.contains { $0.hasOwnerAndName(of: repository) } }
             // gh's token only, asked by git: never on a command line.
@@ -194,6 +197,7 @@ extension MergeQueue {
         // MARK: Compose
 
         func compose(_ request: CompositionRequest) -> CompositionAnswer {
+            defer { if request.isForecast { try? FileManager.default.removeItem(at: directory) } }
             do {
                 return .composed(try composed(request))
             } catch let failure as Failure {

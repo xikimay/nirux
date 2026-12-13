@@ -248,11 +248,21 @@ final class MergeQueueComposerTests: XCTestCase {
         ])
     }
 
-    func testAForecastAndADryRunComposeInRepositoriesOfTheirOwn() {
-        let directories = [(false, false), (true, false), (false, true), (true, true)].map { dryRun, forecast in
+    func testAForecastComposesInARepositoryOfItsOwnAndLeavesNone() throws {
+        let installed = { (dryRun: Bool, forecast: Bool) in
             MergeQueue.Composer.installed(folders: [], settings: MQ.settings(), dryRun: dryRun, forecast: forecast).directory.lastPathComponent
         }
-        XCTAssertEqual(directories, ["widgets.git", "widgets.dry-run.git", "widgets.forecast.git", "widgets.forecast.git"])
+        XCTAssertEqual([installed(false, false), installed(true, false)], ["widgets.git", "widgets.dry-run.git"])
+        let trials = [installed(false, true), installed(true, true)]
+        XCTAssertTrue(trials.allSatisfy { $0.hasPrefix("widgets.forecast-") && $0.hasSuffix(".git") }, "\(trials)")
+        XCTAssertNotEqual(trials[0], trials[1], "two trials at once never share one")
+
+        var trial = try request([(1, try head("feat/1", ["a.txt": "a\n"]))])
+        trial.isForecast = true
+        let composer = composer()
+        guard case .composed(let composition) = composer.compose(trial) else { return XCTFail("the trial didn't compose") }
+        XCTAssertEqual(composition.parts.map(\.number), [1])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: composer.directory.path), "gone with its answer")
     }
 
     func testGitFailingIsNotAConflict() throws {

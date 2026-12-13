@@ -203,6 +203,93 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
+    /// A train that runs, started by the Lead with #14: git never fetches, so it stays at its composition.
+    @MainActor
+    private func withRunningTrain(
+        _ body: (NiruxShellView, ProjectBoardController, MergeQueueController, FakeQueueClient) throws -> Void
+    ) throws {
+        let client = FakeQueueClient()
+        try withBoard(queueClient: client) { shell, board in
+            var green = MQ.World()
+            for (number, head) in [(12, Self.a), (14, Self.b)] {
+                green.pullRequests[number] = MQ.pullRequest(number, head: head)
+                green.details[number] = MergeQueue.PullRequestDetails(title: "Change \(number)", files: ["Sources/\(number).swift"],
+                                                                     hasMoreFiles: false, head: head, baseBranch: "main", allPathsKnown: true)
+                green.checks[head] = MQ.checks(MQ.checkRun(id: number))
+            }
+            green.baseRuns = [MQ.run(1, head: Self.a)]
+            green.unscriptedComposition = .notFetched("offline")
+            client.update { $0 = green }
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            let started = try callQueueTool(#"{"prs":[14],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(started.isError, started.text)
+            let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
+            XCTAssertEqual(queue.engine?.cadence, .train)
+            try body(shell, board, queue, client)
+            XCTAssertTrue(queue.isRunning, String(describing: queue.engine?.phase))
+            XCTAssertEqual(queue.engine.map { engine in engine.riders.map { engine.entries[$0].number } }, [14], "the train keeps its batch")
+            XCTAssertFalse(client.mutations.contains { if case .publishTrain = $0 { true } else { false } })
+        }
+    }
+
+    /// queue_merge while a train runs: the checks of a Start, then the pull
+    /// request waits in the running queue for the train after it.
+    @MainActor
+    func testTheLeadAddsToARunningTrainAfterTheChecksOfAStart() throws {
+        try withRunningTrain { shell, board, queue, client in
+            let standard = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
+            XCTAssertTrue(standard.isError)
+            XCTAssertTrue(standard.text.contains("is running"), standard.text)
+
+            client.update { $0.checks[Self.a] = MQ.checks(MQ.checkRun(id: 12, conclusion: "FAILURE")) }
+            let red = try callQueueTool(#"{"prs":[12],"cadence":"train"}"#, shell: shell)
+            XCTAssertTrue(red.isError, red.text)
+            XCTAssertTrue(red.text.hasPrefix("The Lead couldn’t add to the running train."), red.text)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14])
+
+            client.update { $0.checks[Self.a] = MQ.checks(MQ.checkRun(id: 12)) }
+            let added = try callQueueTool(#"{"prs":[14,12],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(added.isError, added.text)
+            XCTAssertTrue(added.text.hasPrefix("acme/widgets's running queue has #12 for the train after the one running"), added.text)
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            XCTAssertEqual(queue.selection, [14, 12])
+            XCTAssertEqual(shell.leadQueueProposals[board.projectID + " acme/widgets"], [14, 12], "the Lead's queue, with what it took")
+
+            // Asked again, the one that waits is read again; the train's own isn't.
+            let again = try callQueueTool(#"{"prs":[14,12],"cadence":"train"}"#, shell: shell)
+            XCTAssertFalse(again.isError, again.text)
+            XCTAssertTrue(again.text.hasPrefix("acme/widgets's running queue has #12 "), again.text)
+            XCTAssertEqual(queue.engine?.entries.count, 2)
+            let own = try callQueueTool(#"{"prs":[14],"cadence":"train"}"#, shell: shell)
+            XCTAssertTrue(own.text.contains("already in"), own.text)
+        }
+    }
+
+    /// On the Board: the list takes a pull request while a train runs, and
+    /// the repository's menu confirms it in a sheet of the train's cadence.
+    @MainActor
+    func testTheBoardAddsToARunningTrainThroughTheSheet() throws {
+        try withRunningTrain { shell, board, queue, _ in
+            shell.addToMergeQueue(12, board: board, section: nil)
+            XCTAssertEqual(queue.additions, [12])
+            waitUntil("the menu offers it") {
+                board.view.stages.content?.sections.first?.menu.contains(.addToTrain(count: 1, blocked: nil)) == true
+            }
+            shell.requestMergeQueueStart(board: board, section: nil)
+            let sheet = try XCTUnwrap(shell.mergeQueueConfirmation)
+            waitUntil("the sheet read GitHub") { sheet.confirmation != nil }
+            XCTAssertEqual(sheet.confirmation?.joinsRunningTrain, true)
+            XCTAssertEqual(sheet.confirmation?.entries.map(\.number), [12])
+            XCTAssertEqual(sheet.cadencePicker?.itemTitles, ["Train"])
+            XCTAssertEqual(sheet.startButton?.title, "Add to Next Train")
+            try click(try XCTUnwrap(sheet.startButton))
+            XCTAssertNil(shell.mergeQueueConfirmation, "added: the sheet is gone")
+            XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
+            XCTAssertEqual(queue.additions, [])
+            XCTAssertEqual(shell.leadQueueProposals[board.projectID + " acme/widgets"], [14, 12], "still the Lead's, which started it")
+        }
+    }
+
     @MainActor
     func testLeadAutoStartOptInIgnoresOnlyMissingLocalReview() throws {
         let client = FakeQueueClient()

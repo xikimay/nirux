@@ -134,31 +134,48 @@ extension NiruxShellView {
         updateMergeQueueStatusBar()
         keepAwake?.update(mergeQueueRunning: !runningMergeQueues.isEmpty)
         settleMergeQueueQuit()
-        noticeLeadOfEndedQueues(projectID: projectID)
+        noticeLeadOfQueues(projectID: projectID)
     }
 
-    /// A queue the space's Lead started ended without a person's word: it
-    /// hears it once, as it happens, though no user wakes it.
     /// A queue is the Lead's when it started it, or the user started what it
-    /// proposed (`queue_merge` with auto-start off). Each run tells its end
-    /// once.
-    private func noticeLeadOfEndedQueues(projectID: String) {
+    /// proposed (`queue_merge` with auto-start off).
+    private func isLeadsQueue(_ controller: MergeQueueController) -> Bool {
+        guard let engine = controller.engine else { return false }
+        let proposal = Set(leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] ?? [])
+        return engine.startedByLead || (!proposal.isEmpty && Set(engine.entries.map(\.number)).isSubset(of: proposal))
+    }
+
+    /// A running train's queue the Lead adds to, or one of the Lead's the
+    /// user adds to, is the Lead's with what it took: its list is the queue's.
+    func keepLeadsQueue(_ controller: MergeQueueController, wasLeads: Bool) {
+        guard wasLeads, let engine = controller.engine else { return }
+        leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] = engine.entries.map(\.number)
+    }
+
+    /// A queue of the space's Lead ended without a person's word, or goes on
+    /// without pull requests that left a train: it hears it once, as it
+    /// happens, though no user wakes it.
+    private func noticeLeadOfQueues(projectID: String) {
         for controller in mergeQueues(of: projectID) {
             guard let engine = controller.engine else { continue }
-            let was = mergeQueuePhases.updateValue(engine.phase, forKey: ObjectIdentifier(controller))
+            let stopped = engine.entries.compactMap { entry in
+                if case .stopped(let reason) = entry.step { (number: entry.number, reason: reason) } else { nil }
+            }
+            // Only a train goes on without a pull request it could take again.
+            let left = engine.phase.isActive && engine.cadence == .train ? stopped : []
+            let heard = mergeQueuesHeard.updateValue((engine.phase, Set(left.map(\.number))), forKey: ObjectIdentifier(controller))
             let repository = controller.queueRepository.ownerAndName
-            let proposal = Set(leadQueueProposals[projectID + " " + repository] ?? [])
-            let isLeads = engine.startedByLead || (!proposal.isEmpty && Set(engine.entries.map(\.number)).isSubset(of: proposal))
             let current = engine.current.flatMap { engine.entries[safe: $0]?.number }
-            let left = engine.entries.filter { entry in
-                guard entry.number != current, case .stopped = entry.step else { return false }
-                return true
-            }.map(\.number)
-            guard was?.isActive == true, let text = MergeQueue.leadEndNotice(
-                repository: repository, phase: engine.phase, isLeads: isLeads,
-                merged: engine.entries.filter { $0.step == .done }.map(\.number), left: left,
-                waiting: engine.cadence == .train ? engine.entries.filter { $0.step == .waiting }.map(\.number) : [], current: current
-            ), let lead = leadMissionParent(inSpace: projectID) else { continue }
+            let text = engine.phase.isActive
+                ? MergeQueue.leadLeftNotice(repository: repository, left: left.filter { heard?.left.contains($0.number) != true })
+                : MergeQueue.leadEndNotice(
+                    repository: repository, phase: engine.phase, isLeads: true,
+                    merged: engine.entries.filter { $0.step == .done }.map(\.number),
+                    left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden, current: current
+                )
+            guard heard?.phase.isActive == true, isLeadsQueue(controller), let text, let lead = leadMissionParent(inSpace: projectID) else {
+                continue
+            }
             tellProposer(lead, text)
         }
     }
@@ -208,6 +225,7 @@ extension NiruxShellView {
         state.selection = controller.selection(for: controller.queueRepository)
         state.takesAdditions = controller.takesAdditions
         state.additions = controller.additions
+        state.trainNumber = controller.isRunning ? controller.engine?.train?.number : nil
         state.isConfirming = mergeQueueConfirmation != nil
         state.selectionBusyReason = mergeQueueSelectionBusy
         let shown: (entries: [MergeQueue.Entry], workflow: String?)?
@@ -307,7 +325,11 @@ extension NiruxShellView {
 
     /// Start: the sheet reads the queued pull requests on GitHub as they
     /// are now, then shows what will happen. Every Start opens a new one.
-    func requestMergeQueueStart(board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard) {
+    /// `again`: pull requests of a running train's queue to confirm again
+    /// with what the list adds (they wait for a later train, or left one).
+    func requestMergeQueueStart(
+        board: ProjectBoardController, section id: String?, cadence: MergeQueue.Cadence = .standard, again: [Int] = []
+    ) {
         // Already open: in front, which says it.
         if let open = mergeQueueConfirmation { return open.focus() }
         guard mergeQueueQuit == nil else { return showToast("Nirux is stopping the merge queue to quit") }
@@ -325,7 +347,7 @@ extension NiruxShellView {
         guard !controller.runsElsewhere else {
             return showToast("Another Nirux runs this repository’s queue: wait until it ends")
         }
-        let numbers = joins ? controller.additions : controller.selection(for: settings.gitHubRepository)
+        let numbers = joins ? controller.additions + again : controller.selection(for: settings.gitHubRepository)
         guard !numbers.isEmpty else { return showToast("Add pull requests to the queue first") }
         let panel = MergeQueueConfirmationPanel(
             projectID: board.projectID, repository: settings.gitHubRepository, isDryRun: controller.isDryRun,
@@ -379,23 +401,36 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation) : controller.start(confirmation) {
+        // The Lead's when it proposed one of these (`queue_merge` with auto-start off).
+        let proposed = leadQueueProposals[panel.projectID + " " + panel.repository.ownerAndName] ?? []
+        let byLead = confirmation.joinsRunningTrain && confirmation.entries.contains { proposed.contains($0.number) }
+        let wasLeads = byLead || isLeadsQueue(controller)
+        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: byLead) : controller.start(confirmation) {
             return panel.showError(refusal.message)
         }
-        if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
+        if confirmation.joinsRunningTrain {
+            keepLeadsQueue(controller, wasLeads: wasLeads)
+            forecastNextTrain(controller)
+        }
         dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
         panel.dismiss()
         mergeQueueDidChange(projectID: panel.projectID)
     }
 
     /// git's trial of what a running train's queue was just given: the
-    /// space's Lead, or the user, hears of a pull request that won't merge
-    /// on that train, while its agent has the train's time to fix it.
+    /// Lead whose queue it is, or the user, hears early of a pull request
+    /// that won't merge on that train.
     func forecastNextTrain(_ controller: MergeQueueController) {
         let projectID = controller.projectID
-        controller.forecast { [weak self] conflict in
-            guard let self, let conflict else { return }
-            if let lead = self.leadMissionParent(inSpace: projectID) { self.tellProposer(lead, conflict) } else { self.showToast(conflict) }
+        let repository = controller.queueRepository.ownerAndName
+        controller.forecast { [weak self, weak controller] forecast in
+            guard let self, let controller, let forecast else { return }
+            if self.isLeadsQueue(controller), let lead = self.leadMissionParent(inSpace: projectID),
+               let notice = MergeQueue.leadForecastNotice(repository: repository, left: forecast.left) {
+                self.tellProposer(lead, notice)
+            } else {
+                self.showToast(forecast.text)
+            }
         }
     }
 

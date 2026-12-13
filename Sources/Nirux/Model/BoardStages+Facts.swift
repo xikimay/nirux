@@ -444,7 +444,7 @@ extension BoardStages {
         guard let state else { return Queue() }
         let proposed = nextStartList(state, knownMerged: merged).firstIndex(of: number).map { $0 + 1 }
         // While a train runs, what its queue doesn't hold may still join the list, after its own.
-        let joins = state.takesAdditions && !state.entries.contains { $0.number == number }
+        let joins = state.takesAdditions && number != state.trainNumber && !state.entries.contains { $0.number == number }
         let added = state.additions.firstIndex(of: number).map { state.entries.count + $0 + 1 }
         var queue = Queue(list: listLock(state, joins: joins).map(QueueList.locked) ?? .open,
                           order: joins ? added : state.isLocked ? nil : proposed)

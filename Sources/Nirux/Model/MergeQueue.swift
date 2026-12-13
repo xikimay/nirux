@@ -359,7 +359,7 @@ extension MergeQueue {
         case stop
         case stopByLead
         /// Pull requests confirmed while a train runs.
-        case add([ConfirmedEntry])
+        case add([ConfirmedEntry], byLead: Bool = false)
         case read(requestID: Int, Result<[Read: ReadResult], ReadFailure>)
         case mutated(requestID: Int, MutationResult)
     }

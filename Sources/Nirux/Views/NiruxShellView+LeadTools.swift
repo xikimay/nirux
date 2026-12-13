@@ -1039,10 +1039,10 @@ extension NiruxShellView {
         let controller = mergeQueue(projectID: space.id, repository: chosen.gitHub)
         controller.refreshSavedForLead()
         let automatic = controller.client.allowsLeadStart && enabled
-        if controller.takesAdditions, cadence == .train {
-            // What the running queue holds already is its own; the rest waits for the train after it.
-            let held = Set(controller.engine?.entries.map(\.number) ?? [])
-            let fresh = numbers.filter { !held.contains($0) }
+        if controller.takesAdditions, cadence == .train, let engine = controller.engine {
+            // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
+            // it rides at the head it has now.
+            let fresh = numbers.filter { !engine.holds($0) }
             guard !fresh.isEmpty else {
                 return answer(numbers.map { "#\($0)" }.joined(separator: ", ") + " already in \(chosen.name)'s running queue.", false)
             }
@@ -1050,16 +1050,16 @@ extension NiruxShellView {
                 return readLeadQueueAddition(controller, board: board, section: chosen.section, settings: settings,
                                              numbers: fresh, parent: parent, answer: answer)
             }
+            let again = fresh.filter { number in engine.entries.contains { $0.number == number } }
             fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub) }
-            // The queue stays the Lead's, which hears its end.
-            let proposalKey = space.id + " " + chosen.gitHub.ownerAndName
-            leadQueueProposals[proposalKey]?.append(contentsOf: fresh)
-            requestMergeQueueStart(board: board, section: chosen.section.id)
+            // Confirmed in the sheet, these make the queue the Lead's, which hears its end.
+            leadQueueProposals[space.id + " " + chosen.gitHub.ownerAndName, default: []] += fresh
+            requestMergeQueueStart(board: board, section: chosen.section.id, again: again)
             guard mergeQueueConfirmation != nil else {
                 return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
             }
             return answer("The sheet that adds to \(chosen.name)'s running train is open with "
-                + controller.additions.map { "#\($0)" }.joined(separator: ", ")
+                + (controller.additions + again).map { "#\($0)" }.joined(separator: ", ")
                 + ". They ride the train after the one running once the user confirms.", false)
         }
         guard !controller.isRunning, !controller.runsElsewhere, !controller.isRepositoryBusy(chosen.gitHub) else {
@@ -1191,12 +1191,13 @@ extension NiruxShellView {
                 reading, numbers: numbers,
                 allowWithoutLocalReview: SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueueWithoutLocalReview
             ) {
-                return answer("The Lead couldn’t add to the running train. " + refusal.message + " Queue them once it ends.", true)
+                return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
             }
+            keepLeadsQueue(controller, wasLeads: true)
             mergeQueueDidChange(projectID: key.projectID)
             forecastNextTrain(controller)
-            answer("Added " + numbers.map { "#\($0)" }.joined(separator: ", ") + " to " + settings.repository
-                + "'s running queue: they ride the train after the one running, composed on " + settings.baseBranch
+            answer(settings.repository + "'s running queue has " + numbers.map { "#\($0)" }.joined(separator: ", ")
+                + " for the train after the one running, composed on " + settings.baseBranch
                 + "’s tip once it has landed. The running train isn’t changed.", false)
         }
     }

@@ -439,6 +439,9 @@ final class BoardStagesFactsTests: XCTestCase {
         state.additions = [20]
         XCTAssertEqual(BoardStages.queue(of: 20, head: head, in: state), BoardStages.Queue(list: .open, order: 3), "after the queue’s own")
         XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state), BoardStages.Queue(list: .open), "it may join the list")
+        state.trainNumber = 99
+        XCTAssertEqual(BoardStages.queue(of: 99, head: head, in: state).list, whileRunning, "never the train’s own pull request")
+        state.trainNumber = nil
         XCTAssertEqual(BoardStages.queue(of: 12, head: head, in: state).list, whileRunning, "the queue’s own stay")
         XCTAssertEqual(BoardStagesView.runningQueue(id: "w", title: "w", state: state)?.status, "Auto · 1 to add to the next train")
         XCTAssertEqual(BoardStagesView.sectionQueue(state, proposed: 0).status, "Auto · 1 to add to the next train")

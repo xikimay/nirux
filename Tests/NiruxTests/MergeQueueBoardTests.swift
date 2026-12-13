@@ -102,7 +102,7 @@ final class MergeQueueBoardTests: XCTestCase {
         queue.stop()
         XCTAssertFalse(queue.takesAdditions)
         XCTAssertEqual(queue.add(settings: MQ.settings(), entries: [MQ.entry(13, head: MQ.sha("d"))]),
-                       .invalidEntry("The queue isn’t running."))
+                       .invalidEntry("The train ended before these were added: Cancel, then start a queue with them."))
     }
 
     @MainActor

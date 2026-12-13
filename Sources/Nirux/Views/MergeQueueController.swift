@@ -174,7 +174,8 @@ final class MergeQueueController {
     /// "Add to Queue": by number, oldest first, until the user reorders.
     /// Another repository's pull request is refused.
     func addToSelection(_ number: Int, repository: GitHubRepository) {
-        guard !isRunning || takesAdditions, !runsElsewhere, repository == queueRepository, !selection.contains(number) else { return }
+        guard !isRunning || takesAdditions, !runsElsewhere, repository == queueRepository, !selection.contains(number),
+              number != engine?.train?.number else { return }
         selection.append(number)
         if !isSelectionReordered { selection.sort() }
         onChange?()
@@ -228,10 +229,10 @@ final class MergeQueueController {
     /// Adds a confirmed list to the running train's queue, which rides
     /// them in the train after it. Returns why not, if it can't.
     @discardableResult
-    func add(_ confirmation: MergeQueue.Confirmation) -> StartRefusal? {
+    func add(_ confirmation: MergeQueue.Confirmation, byLead: Bool = false) -> StartRefusal? {
         guard confirmation.canStart else { return .invalidSettings(confirmation.refusals) }
         if let reason = confirmation.refusal(for: .train) { return .invalidSettings([reason]) }
-        return add(settings: confirmation.settings, entries: confirmation.entries)
+        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: byLead)
     }
 
     /// As `startFromLead`, for a train that runs: the same checks.
@@ -245,25 +246,28 @@ final class MergeQueueController {
         ) {
             return .invalidSettings([reason])
         }
-        return add(settings: confirmation.settings, entries: confirmation.entries)
+        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: true)
     }
 
-    func add(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry]) -> StartRefusal? {
-        guard let driver, isRunning else { return .invalidEntry("The queue isn’t running.") }
+    func add(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], byLead: Bool = false) -> StartRefusal? {
+        guard let driver, isRunning else {
+            return .invalidEntry("The train ended before these were added: Cancel, then start a queue with them.")
+        }
         guard settings == driver.engine.settings else {
             return .invalidSettings(["Board Settings changed since this queue started: add these once it ends."])
         }
         if let problem = driver.engine.problem(adding: entries) { return .invalidEntry(problem) }
-        let added = entries.map(\.number)
-        setSelection(selection.filter { !added.contains($0) } + added)
-        driver.send(.add(entries))
+        // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
+        let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
+        setSelection(selection.filter { !fresh.contains($0) } + fresh)
+        driver.send(.add(entries, byLead: byLead))
         return nil
     }
 
-    /// git's trial of the next batch on the commit of the train that runs:
+    /// git's trial of the added batch on the commit of the train that runs:
     /// on this Mac, nothing pushed, noted in the journal. `completion` gets
-    /// its words when a pull request doesn't merge there.
-    func forecast(then completion: @escaping @MainActor @Sendable (String?) -> Void) {
+    /// it when a pull request doesn't merge there.
+    func forecast(then completion: @escaping @MainActor @Sendable (MergeQueue.Forecast?) -> Void) {
         guard let driver, let request = driver.engine.forecastRequest else { return completion(nil) }
         let client = self.client
         let folders = local.folders()
@@ -273,7 +277,7 @@ final class MergeQueueController {
             let forecast = MergeQueue.Forecast(answer)
             let note = MergeQueue.Note(number: nil, step: "forecast", message: forecast.text)
             self.write(lines: [MergeQueue.Journal.line(note, at: self.clock.date())], saved: nil)
-            completion(forecast.leavesOut ? forecast.text : nil)
+            completion(forecast.left.isEmpty ? nil : forecast)
         })
     }
 
