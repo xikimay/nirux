@@ -56,7 +56,7 @@ final class MergeQueueComposerTests: XCTestCase {
         XCTAssertEqual(composition.base, base)
         XCTAssertEqual(composition.parts.map(\.number), [1, 2])
         XCTAssertEqual(composition.parts.last?.commit, composition.head)
-        XCTAssertEqual(composition.commits, [one, two])
+        XCTAssertEqual(composition.commits, [one, two, composition.parts[0].commit, composition.head], "its riders' commits and its own merges")
         // The shape .github/workflows and cancel-rider-runs.sh read: each head the second parent of a merge.
         XCTAssertEqual(try train(["rev-list", "--first-parent", "--parents", "\(base)..\(composition.head)"]), """
         \(composition.head) \(composition.parts[0].commit) \(two)

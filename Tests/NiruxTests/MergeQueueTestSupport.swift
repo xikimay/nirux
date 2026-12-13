@@ -12,7 +12,7 @@ enum MQ {
         compose: { request, _, _ in
             let parts = request.riders.enumerated().map { MergeQueue.Train.Part(number: $1.number, commit: String(format: "%040x", $0 + 1)) }
             return .composed(MergeQueue.Composition(base: request.base, head: parts.last?.commit ?? request.base, tree: sha("7"),
-                                                    parts: parts, leftOut: [], commits: Set(request.riders.map(\.head))))
+                                                    parts: parts, leftOut: [], commits: Set(request.riders.map(\.head) + parts.map(\.commit))))
         },
         publish: { _, _, _ in .uncertain("a test pushes nothing") }
     )

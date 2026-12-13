@@ -206,17 +206,22 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertTrue(body.contains("- #14 at \(b)\n- #12 at \(a)"), body)
     }
 
+    /// A rider's head, a merge the train made, or its tip under another number than its own pull request's.
     func testAnOpenPullRequestAtACommitOfTheTrainStopsItBeforeTheMerge() throws {
-        var github = TrainGitHub(world: world())
-        github.opensAfterOpen = [20: a]
-        var queue = queue()
-        queue.drive(&github)
-        let reason = try XCTUnwrap(queue.stopReason)
-        XCTAssertEqual(reason.kind, .train)
-        XCTAssertTrue(reason.message.hasPrefix("#20 is open at a commit train #900 holds, and it isn’t one of its pull requests: landing "
-            + "the train would mark #20 merged unchecked."), reason.message)
-        XCTAssertEqual(queue.mutations.suffix(2), [.closePullRequest(number: 900), .deleteBranch(name: branch)], "no merge of the train")
-        XCTAssertEqual(github.world.pullRequests[20]?.state, .open)
+        for commit in [a, TrainGitHub.commit(1), TrainGitHub.commit(2)] {
+            var github = TrainGitHub(world: world())
+            github.opensAfterOpen = [20: commit]
+            var queue = queue()
+            queue.drive(&github)
+            let reason = try XCTUnwrap(queue.stopReason)
+            XCTAssertEqual(reason.kind, .train)
+            XCTAssertTrue(reason.message.hasPrefix("#20 is open at a commit train #900 holds, and it isn’t one of its pull requests: "
+                + "landing the train would mark #20 merged unchecked."), reason.message)
+            XCTAssertEqual(queue.mutations.suffix(2), [.closePullRequest(number: 900), .deleteBranch(name: branch)])
+            XCTAssertFalse(queue.mutations.contains { if case .merge = $0 { true } else { false } }, "no merge of the train")
+            XCTAssertEqual(github.world.pullRequests[20]?.state, .open)
+            XCTAssertEqual(github.world.pullRequests[12]?.state, .open)
+        }
     }
 
     func testTheBaseMustHoldTheFilesTheTrainsChecksRanOn() throws {
@@ -441,7 +446,8 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(first.mutations.count, 1, "no pull request opened from it, no deletion")
         XCTAssertEqual(taken.world.branches[branch], c)
 
-        // The push's answer is lost: the branch's tip says whether it is the train.
+        // The push's answer is lost: wherever the branch then is, nothing says who created it.
+        let answer = "its push at 0000002 answered: no clear answer: git timed out"
         let isPush = { (queue: MQ.Harness) in if case .publishTrain? = queue.pendingMutation { true } else { false } }
         var foreign = TrainGitHub(world: world())
         var second = queue()
@@ -449,20 +455,31 @@ final class MergeQueueTrainTests: XCTestCase {
         foreign.world.branches[branch] = c
         second.mutated(.uncertain("git timed out"))
         second.drive(&foreign)
-        XCTAssertEqual(second.stopReason?.message, "The train’s branch \(branch) is at ccccccc, which this queue didn’t push at 0000002: "
-            + "it is left as it is.")
+        XCTAssertEqual(second.stopReason?.message, "The train’s branch \(branch) is at ccccccc, which this queue didn’t push (\(answer)). "
+            + "It is left as it is.")
         XCTAssertEqual(foreign.world.branches[branch], c)
         XCTAssertEqual(second.mutations.count, 1)
 
-        var late = TrainGitHub(world: world())
-        var third = queue()
-        third.run(&late, until: isPush)
-        _ = late.apply(try XCTUnwrap(third.pendingMutation))
-        late.hidesBranchReads = 3
-        third.mutated(.uncertain("git timed out"))
-        third.drive(&late)
-        XCTAssertEqual(third.phase, .finished, String(describing: third.stopReason))
-        XCTAssertTrue(third.noted("The push got no clear answer, and \(branch) is at the train’s commit"))
+        // At the train's commit: this push, or a branch already there that git would have answered "=" for.
+        for isOwn in [true, false] {
+            var same = TrainGitHub(world: world())
+            var third = queue()
+            third.run(&same, until: isPush)
+            if isOwn {
+                _ = same.apply(try XCTUnwrap(third.pendingMutation))
+                same.hidesBranchReads = 3
+            } else {
+                same.world.branches[branch] = TrainGitHub.commit(2)
+            }
+            third.mutated(.uncertain("git timed out"))
+            third.drive(&same)
+            XCTAssertEqual(third.stopReason?.kind, .train)
+            XCTAssertEqual(third.stopReason?.message, "The train’s branch \(branch) is on GitHub at that commit, but \(answer). Nothing "
+                + "says this queue created it, so it is left as it is: delete it if nothing else uses it.")
+            XCTAssertEqual(third.mutations.count, 1, "no pull request opened from it, no merge, no deletion")
+            XCTAssertNil(same.world.pullRequests[900])
+            XCTAssertEqual(same.world.branches[branch], TrainGitHub.commit(2))
+        }
 
         var never = TrainGitHub(world: world())
         var fourth = queue()
@@ -470,8 +487,8 @@ final class MergeQueueTrainTests: XCTestCase {
         let start = fourth.now
         fourth.mutated(.uncertain("git timed out"))
         fourth.drive(&never)
-        XCTAssertEqual(fourth.stopReason?.message, "GitHub doesn’t show the train’s branch \(branch), pushed at 0000002 (no clear answer: "
-            + "git timed out). If it appears there, nothing uses it: delete it.")
+        XCTAssertEqual(fourth.stopReason?.message, "GitHub doesn’t show the train’s branch \(branch): \(answer). If it appears there, "
+            + "nothing uses it: delete it.")
         XCTAssertGreaterThanOrEqual(fourth.now - start, MergeQueue.Limits.mergeConfirm)
     }
 
@@ -1032,7 +1049,7 @@ final class MergeQueueTrainTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         saved.save(to: url)
         var kept = try XCTUnwrap(saved.train)
-        XCTAssertEqual(kept.commits, [a, b])
+        XCTAssertEqual(kept.commits, [a, b, TrainGitHub.commit(1), TrainGitHub.commit(2)])
         kept.commits = []
         XCTAssertEqual(MergeQueue.SavedQueue.load(from: url)?.train, kept, "its commits guard a merge, which no saved queue makes")
     }
@@ -1230,7 +1247,7 @@ private struct TrainGitHub {
                 partCommits[rider.head] = commit
                 lastMerge = commit
                 parts.append(.init(number: rider.number, commit: commit))
-                commits.formUnion([rider.head] + (holds[rider.head].map { [$0] } ?? []))
+                commits.formUnion([rider.head, commit] + (holds[rider.head].map { [$0] } ?? []))
                 merged[rider.head] = rider.number
                 tip = commit
             }

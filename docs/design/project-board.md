@@ -944,12 +944,14 @@ queue's client answers off the main thread, so a test's client runs no git):
 the branch or fail, where a plain push would fast-forward a branch already
 there. The branch is the train's, to open and later delete, only when git
 reports it created (`*`). Already there at that commit (`=`), rejected, or
-found at another commit after an answer that never came: the queue stops and
-leaves it as it is. A dry run composes for real and stops before the push.
+an answer that never came, wherever the branch then is (even at the train's
+commit, which doesn't say who created it): the queue stops, says where the
+branch is and leaves it as it is. A dry run composes for real and stops before the push.
 
-**Guards.** The train's tree and the commits it brings are kept from the
-composition. Before the merge the queue lists the open heads again and stops
-if a PR outside the train sits at one of those commits; after it, the landed
+**Guards.** The train's tree and the commits it brings to the base, the
+riders' and its own merges, are kept from the composition. Before the merge
+the queue lists the open heads again and stops if a PR other than the
+riders and the train's own sits at one of those commits; after it, the landed
 commit's tree must be the train's.
 
 **Measured** on the commits of 2026-12-13 (base e04c513cf; #1162, #1163,

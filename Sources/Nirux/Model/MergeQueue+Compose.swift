@@ -51,7 +51,7 @@ extension MergeQueue {
         /// In the order they merged, each with the train's commit that holds its head.
         let parts: [Train.Part]
         let leftOut: [LeftOut]
-        /// The riders' commits the base lacks.
+        /// The commits the train brings to the base: the riders' and its own merges.
         let commits: Set<String>
     }
 
@@ -220,7 +220,7 @@ extension MergeQueue {
                 tree: try line(["rev-parse", "--verify", chosen.tip + "^{tree}"]),
                 parts: chosen.riders.map { Train.Part(number: number($0), commit: chosen.commits[$0] ?? chosen.tip) },
                 leftOut: leftOut,
-                commits: chosen.riders.reduce(into: Set<String>()) { $0.formUnion(brings[$1]) }
+                commits: Set(try lines(["rev-list", chosen.tip, "--not", request.base]))
             )
         }
 

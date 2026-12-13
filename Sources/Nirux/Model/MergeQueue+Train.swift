@@ -43,8 +43,8 @@ extension MergeQueue {
         var rerunOf: Int?
         /// Its head's tree: the files its checks run on.
         var tree: String?
-        /// The commits its pull requests bring to the base. Not saved: a
-        /// queue never resumes.
+        /// The commits it brings to the base, its own merges included. Not
+        /// saved: a queue never resumes.
         var commits: Set<String> = []
         var step = Step.composing
 
@@ -126,8 +126,8 @@ extension MergeQueue.Engine {
         case base
         case compose(MergeQueue.CompositionRequest)
         case publish(MergeQueue.Composition)
-        /// The push got no clear answer: the branch's tip says whether it is this train.
-        case published(MergeQueue.Composition, result: MergeQueue.MutationResult)
+        /// The push got no clear answer: where the branch is then, for the stop.
+        case unclearPush(head: String, result: MergeQueue.MutationResult)
         case open
         case opened(MergeQueue.MutationResult)
         case checks(head: String)
@@ -165,7 +165,7 @@ extension MergeQueue.Engine {
         let numbers = Self.numbers(riders.map { entries[$0].number })
         guard let train else {
             switch purpose {
-            case .train(.compose)?, .train(.publish)?, .train(.published)?: return "composing a train of \(numbers)"
+            case .train(.compose)?, .train(.publish)?, .train(.unclearPush)?: return "composing a train of \(numbers)"
             default: return "checking \(numbers) for a train"
             }
         }
@@ -276,7 +276,7 @@ extension MergeQueue.Engine {
     }
 
     func trainUnconfirmedMutation(_ step: TrainPurpose) -> MergeQueue.Mutation? {
-        if case .published(let composition, _) = step { return .publishTrain(branch: trainBranch, commit: composition.head) }
+        if case .unclearPush(let head, _) = step { return .publishTrain(branch: trainBranch, commit: head) }
         guard let train else { return nil }
         switch step {
         case .opened: return openMutation(train)
@@ -421,8 +421,8 @@ extension MergeQueue.Engine {
         }
     }
 
-    /// The branch is on GitHub and this queue created it: the train's, to
-    /// delete on a stop.
+    /// git reported the branch created: the train's, to open and to delete
+    /// on a stop.
     private mutating func published(_ composition: MergeQueue.Composition) {
         train = MergeQueue.Train(composition, branch: trainBranch)
         note("Published the train \(trainBranch) at \(Self.short(composition.head))")
@@ -843,21 +843,27 @@ extension MergeQueue.Engine {
         case .compose(let request):
             guard case .composition(let answer)? = answers[.composition(request)] else { return missingAnswer() }
             return composed(answer, now: now)
-        case .published(let composition, let result):
+        case .unclearPush(let head, let result):
             guard case .branch(let tip)? = answers[.branch(trainBranch)] else { return missingAnswer() }
-            guard tip == composition.head else {
-                if tip == nil, now - clocks.step < MergeQueue.Limits.mergeConfirm {
-                    return read([.branch(trainBranch)], after: MergeQueue.Limits.mergeConfirmInterval,
-                                for: .train(.published(composition, result: result)))
-                }
-                // Another commit there: someone else's branch, left as it is. None: the push may still land.
-                let pushed = Self.short(composition.head)
-                let found = tip.map { "The train’s branch \(trainBranch) is at \(Self.short($0)), which this queue didn’t push at \(pushed): it is left as it is." }
-                return stop(MergeQueue.StopReason(kind: .train, message: found ?? "GitHub doesn’t show the train’s branch \(trainBranch), "
-                    + "pushed at \(pushed) (\(Self.describe(result))). If it appears there, nothing uses it: delete it."))
+            if tip == nil, now - clocks.step < MergeQueue.Limits.mergeConfirm {
+                return read([.branch(trainBranch)], after: MergeQueue.Limits.mergeConfirmInterval,
+                            for: .train(.unclearPush(head: head, result: result)))
             }
-            note("The push got no clear answer, and \(trainBranch) is at the train’s commit")
-            return published(composition)
+            // Where the branch is never says who created it: without git's word, it isn't the train's to open or delete.
+            let push = "its push at \(Self.short(head)) answered: \(Self.describe(result))"
+            let found: String
+            switch tip {
+            case head?:
+                found = "The train’s branch \(trainBranch) is on GitHub at that commit, but \(push). Nothing says this queue created "
+                    + "it, so it is left as it is: delete it if nothing else uses it."
+            case let other?:
+                found = "The train’s branch \(trainBranch) is at \(Self.short(other)), which this queue didn’t push (\(push)). "
+                    + "It is left as it is."
+            case nil:
+                found = "GitHub doesn’t show the train’s branch \(trainBranch): \(push). If it appears there, nothing uses it: "
+                    + "delete it."
+            }
+            return stop(MergeQueue.StopReason(kind: .train, message: found))
         case .openedWhileStopping(let message):
             guard case .pullRequests(let found)? = answers[.pullRequests(head: trainBranch)] else { return missingAnswer() }
             let base = settings.baseBranch
@@ -956,7 +962,7 @@ extension MergeQueue.Engine {
                   let comparison = answers.comparison(base: commit, head: settings.baseBranch)
             else { return missingAnswer() }
             postMergeFailed(run, commit: commit, baseRuns: runs, comparison: comparison, subject: train.name)
-        case .preflight, .base, .compose, .publish, .published, .openedWhileStopping, .open, .land, .close, .redClose, .leave,
+        case .preflight, .base, .compose, .publish, .unclearPush, .openedWhileStopping, .open, .land, .close, .redClose, .leave,
              .deleteLanded, .cleanup, .rerun:
             missingAnswer()
         }
@@ -973,7 +979,7 @@ extension MergeQueue.Engine {
                 // Not this queue's branch: left as it is.
                 return stop(MergeQueue.StopReason(kind: .train, message: "git didn’t create the train’s branch \(trainBranch): \(message)."))
             case .uncertain, .rateLimited, .dryRun:
-                return read([.branch(trainBranch)], for: .train(.published(composition, result: result)))
+                return read([.branch(trainBranch)], for: .train(.unclearPush(head: composition.head, result: result)))
             }
         }
         guard let train else { return missingAnswer() }
