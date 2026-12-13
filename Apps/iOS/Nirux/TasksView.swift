@@ -56,7 +56,7 @@ struct TasksView: View {
                 }
                 Picker("Show", selection: $filter) {
                     Text("All").tag(TaskList.Filter.all)
-                    let needing = list.shown.count(where: list.needsYou)
+                    let needing = list.found(query).count(where: list.needsYou)
                     Text(needing == 0 ? "Needs You" : "Needs You · \(needing)").tag(TaskList.Filter.needsYou)
                 }
                 .pickerStyle(.segmented)

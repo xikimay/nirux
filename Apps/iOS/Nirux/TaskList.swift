@@ -61,11 +61,15 @@ final class TaskList {
         var id: String? { space?.id }
     }
 
-    /// The tasks `filter` keeps and `query` finds, of the space shown or,
-    /// searched, of all: by space in the sidebar's order, those of none last;
-    /// in each, what asks the user first, then what works.
+    /// What `query` finds: in every space while it says something, else in the space shown.
+    func found(_ query: String) -> [NiruxCloud.TaskSummary] {
+        (query.contains { !$0.isWhitespace } ? tasks : shown).filter { $0.matches(query) }
+    }
+
+    /// The tasks `query` finds and `filter` keeps, by space in the sidebar's
+    /// order, those of none last; in each, what asks the user first, then what works.
     func groups(_ filter: Filter, matching query: String) -> [Group] {
-        let found = (query.contains { !$0.isWhitespace } ? tasks : shown).filter { (filter == .all || isAsking($0)) && $0.matches(query) }
+        let found = found(query).filter { filter == .all || isAsking($0) }
         let ranked = found.filter(isAsking) + found.filter { !isAsking($0) && Self.status($0) == .working }
             + found.filter { !isAsking($0) && Self.status($0) != .working }
         return (spaces.map(Optional.some) + [nil]).compactMap { space in
