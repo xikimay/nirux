@@ -18,6 +18,7 @@ struct TaskView: View {
     @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
     @State private var visible = false
+    @Environment(\.scenePhase) private var phase
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
@@ -46,6 +47,7 @@ struct TaskView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(TaskTitle.line(task, status: live.status ?? TaskList.status(task)))
         .toolbar {
+            FollowButton(list: list, task: task)
             if task.owner == .cloud, (live.status ?? TaskList.status(task)) == .working {
                 Button("Stop", systemImage: "stop.fill") { confirmingStop = true }
             }
@@ -57,7 +59,15 @@ struct TaskView: View {
         .onChange(of: live.digest, initial: true) { review() }
         .onChange(of: opening) { review() }
         .onChange(of: visible) { review() }
-        .onAppear { visible = true }
+        .onAppear {
+            draft = list.notes.value.text(task.id)
+            visible = true
+            markRead()
+        }
+        .onChange(of: draft) { list.notes.value.edit(draft, in: task.id) }
+        .onChange(of: live.journal.last?.seq) { markRead() }
+        .onChange(of: phase) { markRead() }
+        .onChange(of: list.notes.value.follows(task.id)) { markRead() }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
@@ -73,6 +83,11 @@ struct TaskView: View {
         } message: {
             Text("The agent stops where it is. You can say more afterwards.")
         }
+    }
+
+    private func markRead() {
+        guard visible, phase == .active, let seq = live.journal.last?.seq else { return }
+        list.notes.value.read(task.id, through: seq)
     }
 
     /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.

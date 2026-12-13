@@ -37,6 +37,7 @@ struct TasksView: View {
     struct Replying: Identifiable {
         let task: NiruxCloud.TaskSummary
         let wait: NiruxCloud.Wait
+        let notes: LocalNotes
         var id: String { wait.id }
     }
 
@@ -51,12 +52,18 @@ struct TasksView: View {
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
+                if let failure = list.notes.failure {
+                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
                 if let silence {
                     Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
                 }
                 Picker("Show", selection: $filter) {
                     Text("All").tag(TaskList.Filter.all)
-                    let needing = list.found(query).count(where: list.needsYou)
+                    let found = list.found(query)
+                    let news = found.count(where: list.hasNews)
+                    Text(news == 0 ? "Following" : "Following · \(news)").tag(TaskList.Filter.followed)
+                    let needing = found.count(where: list.needsYou)
                     Text(needing == 0 ? "Needs You" : "Needs You · \(needing)").tag(TaskList.Filter.needsYou)
                 }
                 .pickerStyle(.segmented)
@@ -64,10 +71,21 @@ struct TasksView: View {
                 .listRowInsets(EdgeInsets())
                 ForEach(groups) { group in
                     Section {
-                        ForEach(group.agents, id: \.id) { task in
-                            NavigationLink(value: task.id) { row(task) }
+                        ForEach(group.agents + group.tasks, id: \.id) { task in
+                            NavigationLink(value: task.id) {
+                                row(task)
+                                Spacer(minLength: 4)
+                                if list.notes.value.hasDraft(task.id) {
+                                    Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityLabel("Draft")
+                                }
+                                if list.hasNews(task) {
+                                    Circle().fill(Color.accentColor).frame(width: 9, height: 9).accessibilityLabel("New activity")
+                                } else if list.notes.value.follows(task.id) {
+                                    Image(systemName: "star.fill").foregroundStyle(.secondary).accessibilityLabel("Following")
+                                }
+                            }
+                            .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
                         }
-                        ForEach(group.tasks, id: \.id) { task in NavigationLink(value: task.id) { row(task) } }
                     } header: {
                         if list.shownSpace == nil || groups.count > 1 || group.space?.id != list.shownSpace?.id {
                             Text(group.space?.name ?? "No Space")
@@ -83,6 +101,11 @@ struct TasksView: View {
                     Group {
                         if !query.isEmpty {
                             ContentUnavailableView.search(text: query)
+                        } else if filter == .followed {
+                            ContentUnavailableView(
+                                "No Followed Tasks", systemImage: "star",
+                                description: Text("Swipe right on a task or tap its star to follow it here. Notifications stay the same.")
+                            )
                         } else if filter == .needsYou {
                             ContentUnavailableView(
                                 "Nothing Needs You", systemImage: "checkmark.circle",
@@ -134,7 +157,10 @@ struct TasksView: View {
                 )
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
-                Button("Unpair", role: .destructive) { Task { await phone.unpair() } }
+                Button("Unpair", role: .destructive) {
+                    list.notes.erase()
+                    Task { await phone.unpair() }
+                }
             } message: {
                 Text("To use Nirux here again, pair it from your Mac.")
             }
@@ -146,11 +172,11 @@ struct TasksView: View {
         if list.isAsking(task) {
             NeedsYouRow(task: task, list: list) { wait, allow in
                 if allow, wait.pushesOrMerges {
-                    reviewing = Replying(task: task, wait: wait)
+                    reviewing = Replying(task: task, wait: wait, notes: list.notes)
                 } else {
                     Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
                 }
-            } reply: { replying = Replying(task: task, wait: $0) }
+            } reply: { replying = Replying(task: task, wait: $0, notes: list.notes) }
         } else if task.role == nil, TaskList.status(task) == .working {
             VStack(alignment: .leading, spacing: 8) {
                 TaskTitle(task: task)
@@ -363,6 +389,10 @@ private struct ReplySheet: View {
                 }
             }
         }
+        .onAppear { text = replying.notes.value.text(replying.task.id, wait: replying.wait.id) }
+        .onChange(of: text) {
+            replying.notes.value.edit(text, in: replying.task.id, wait: replying.wait.id)
+        }
         .presentationDetents([.medium, .large])
     }
 }
@@ -391,6 +421,19 @@ extension NiruxCloud.Step {
         case "grep", "glob", "search": "magnifyingglass"
         case let web where web.hasPrefix("web"): "globe"
         default: "hammer"
+        }
+    }
+}
+
+
+struct FollowButton: View {
+    let list: TaskList
+    let task: NiruxCloud.TaskSummary
+
+    var body: some View {
+        let following = list.notes.value.follows(task.id)
+        Button(following ? "Unfollow" : "Follow", systemImage: following ? "star.fill" : "star") {
+            list.toggleFollow(task)
         }
     }
 }
