@@ -74,19 +74,8 @@ struct TasksView: View {
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.agents + group.tasks, id: \.id) { task in
-                            NavigationLink(value: task.id) {
-                                row(task)
-                                Spacer(minLength: 4)
-                                if list.notes.value.hasDraft(task.id) {
-                                    Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityLabel("Draft")
-                                }
-                                if list.hasNews(task) {
-                                    Circle().fill(Color.accentColor).frame(width: 9, height: 9).accessibilityLabel("New activity")
-                                } else if list.notes.value.follows(task.id) {
-                                    Image(systemName: "star.fill").foregroundStyle(.secondary).accessibilityLabel("Following")
-                                }
-                            }
-                            .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
+                            row(task)
+                                .swipeActions(edge: .leading) { FollowButton(list: list, task: task) }
                         }
                     } header: {
                         if list.shownSpace == nil || groups.count > 1 || group.space?.id != list.shownSpace?.id {
@@ -186,26 +175,29 @@ struct TasksView: View {
         replying = Replying(task: request.task, wait: request.wait, notes: list.notes)
     }
 
-    @ViewBuilder
     private func row(_ task: NiruxCloud.TaskSummary) -> some View {
-        if list.isAsking(task) {
-            VStack(alignment: .leading, spacing: 10) {
-                TaskTitle(task: task)
+        VStack(alignment: .leading, spacing: 10) {
+            NavigationLink(value: task.id) {
+                TaskTitle(task: task, received: list.isAsking(task) && !list.needsYou(task))
+                Spacer(minLength: 4)
+                if list.notes.value.hasDraft(task.id) {
+                    Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityLabel("Draft")
+                }
+                if list.hasNews(task) {
+                    Circle().fill(Color.accentColor).frame(width: 9, height: 9).accessibilityLabel("New activity")
+                } else if list.notes.value.follows(task.id) {
+                    Image(systemName: "star.fill").foregroundStyle(.secondary).accessibilityLabel("Following")
+                }
+            }
+            if list.isAsking(task) {
                 if inline {
                     ForEach(list.requests(task)) { request in
                         RequestBody(request: request, list: list, review: review, reply: reply)
                     }
-                } else if !list.needsYou(task) {
-                    Label("Answer received", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
                 }
-            }
-        } else if task.role == nil, TaskList.status(task) == .working {
-            VStack(alignment: .leading, spacing: 8) {
-                TaskTitle(task: task)
+            } else if task.role == nil, TaskList.status(task) == .working {
                 StepChips(steps: list.digests[task.id]?.steps ?? [])
             }
-        } else {
-            TaskTitle(task: task)
         }
     }
 
@@ -271,13 +263,15 @@ private struct TaskDestination: View {
 
 struct TaskTitle: View {
     let task: NiruxCloud.TaskSummary
+    var received = false
 
     var body: some View {
         HStack(spacing: 10) {
             if let role = task.role { AgentBadge(role: role) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title).font(.headline)
-                Text(Self.line(task, status: TaskList.status(task))).font(.footnote).foregroundStyle(.secondary)
+                let line = Self.line(task, status: received ? nil : TaskList.status(task))
+                Text(received ? "\(line) · answer received" : line).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }

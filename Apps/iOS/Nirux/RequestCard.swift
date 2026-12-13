@@ -30,12 +30,13 @@ struct RequestCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Open the task")
-                Button(folded ? "Expand request" : "Collapse request", systemImage: folded ? "chevron.up" : "chevron.down") {
-                    folded.toggle()
+                Button { folded.toggle() } label: {
+                    Image(systemName: folded ? "chevron.up" : "chevron.down")
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
-                .labelStyle(.iconOnly)
+                .accessibilityLabel(folded ? "Expand request" : "Collapse request")
                 .buttonStyle(.borderless)
-                .frame(minWidth: 44, minHeight: 44)
             }
             if !folded {
                 RequestBody(request: page.request, list: list, review: review, reply: reply)
