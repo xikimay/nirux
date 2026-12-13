@@ -80,6 +80,7 @@ struct ShellSideEffects {
     }
     var sharesTerminalInput: (ProcessSnapshot, ProcessInstance) -> Bool = { $0.sharesTerminalInput($1) }
     /// How Nirux Cloud's API is reached.
+    var cloudLive: NiruxCloudClient.Live = NiruxCloudClient.live
     var cloudTransport: NiruxCloudClient.Transport = NiruxCloudClient.network
     /// The longest archive the server takes, in base64 (`NiruxCloud.maxArchiveLength`).
     var cloudArchiveLimit = NiruxCloud.maxArchiveLength
