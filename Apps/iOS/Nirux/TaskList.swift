@@ -15,6 +15,8 @@ final class TaskList {
     private(set) var landed = 0
     /// The number of the last load that read the task list.
     private(set) var listed = 0
+    /// When a load last read the task list.
+    private(set) var readAt: Date?
     var loaded: Bool { landed > 0 }
     /// Waits answered from here, until the agent closes them.
     private var sent: Set<Asked> = []
@@ -28,6 +30,8 @@ final class TaskList {
     let link: PhoneLink
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
+    /// Tasks whose journal the last load couldn't read: their waits may be old.
+    private var unread: Set<String> = []
     /// The loads started, the newest one's number: an older one ending later is dropped.
     private(set) var loads = 0
 
@@ -47,12 +51,28 @@ final class TaskList {
 
     var shown: [NiruxCloud.TaskSummary] { tasks.filter { shownSpace == nil || $0.space?.id == shownSpace?.id } }
 
-    /// Tasks with a wait open, or that say they need the user.
-    var needsYou: [NiruxCloud.TaskSummary] { shown.filter(needsYou) }
+    /// What the list keeps: every task, or those asking the user something.
+    enum Filter: Hashable { case all, needsYou }
 
-    var working: [NiruxCloud.TaskSummary] { shown.filter { !needsYou($0) && Self.status($0) == .working } }
+    /// The tasks of a space, or of none.
+    struct Group: Identifiable {
+        let space: NiruxCloud.Space?
+        let tasks: [NiruxCloud.TaskSummary]
+        var id: String? { space?.id }
+    }
 
-    var others: [NiruxCloud.TaskSummary] { shown.filter { !needsYou($0) && Self.status($0) != .working } }
+    /// The tasks `filter` keeps and `query` finds, of the space shown or,
+    /// searched, of all: by space in the sidebar's order, those of none last;
+    /// in each, what asks the user first, then what works.
+    func groups(_ filter: Filter, matching query: String) -> [Group] {
+        let found = (query.contains { !$0.isWhitespace } ? tasks : shown).filter { (filter == .all || isAsking($0)) && $0.matches(query) }
+        let ranked = found.filter(isAsking) + found.filter { !isAsking($0) && Self.status($0) == .working }
+            + found.filter { !isAsking($0) && Self.status($0) != .working }
+        return (spaces.map(Optional.some) + [nil]).compactMap { space in
+            let tasks = ranked.filter { $0.space?.id == space?.id }
+            return tasks.isEmpty ? nil : Group(space: space, tasks: tasks)
+        }
+    }
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.waits ?? [] }
 
@@ -73,7 +93,18 @@ final class TaskList {
 
     static func status(_ task: NiruxCloud.TaskSummary) -> NiruxCloud.Status? { task.status.flatMap(NiruxCloud.Status.init(rawValue:)) }
 
-    private func needsYou(_ task: NiruxCloud.TaskSummary) -> Bool { !waits(task).isEmpty || Self.status(task) == .needsYou }
+    /// Needs the user, or holds waits its agent has yet to close: answered,
+    /// they stay where the user answered them, saying so.
+    func isAsking(_ task: NiruxCloud.TaskSummary) -> Bool { needsYou(task) || !waits(task).isEmpty }
+
+    /// A wait not answered yet; else the task says it needs the user, with no
+    /// wait read, or with waits that may be old.
+    func needsYou(_ task: NiruxCloud.TaskSummary) -> Bool {
+        let waits = waits(task)
+        if waits.contains(where: { !isAnswered($0, in: task) }) { return true }
+        // Why: each question opens a wait, and the open ones are all there is; a needs-you over answered waits is the agent yet to read.
+        return Self.status(task) == .needsYou && (waits.isEmpty || unread.contains(task.id))
+    }
 
     func load() async {
         loads += 1
@@ -82,7 +113,7 @@ final class TaskList {
             let listed = try await link.call { try await $0.tasks() }
             guard !Task.isCancelled, load == loads else { return }
             tasks = listed
-            (landed, self.listed) = (load, load)
+            (landed, self.listed, readAt) = (load, load, .now)
             let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?
@@ -99,6 +130,7 @@ final class TaskList {
                 for await read in group where load == loads {
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
+                    if read.error == nil { unread.remove(read.id) } else { unread.insert(read.id) }
                     trouble = trouble ?? read.error
                 }
             }
@@ -109,6 +141,7 @@ final class TaskList {
             let open = Set(digests.flatMap { task, digest in digest.waits.map { Asked(task: task, wait: $0.id) } })
             sent.formIntersection(open)
             refusals = refusals.filter { open.contains($0.key) }
+            unread.formIntersection(kept)
             failure = trouble.map(reading)
         } catch {
             guard !Task.isCancelled, load == loads else { return }

@@ -21,6 +21,16 @@ public enum NiruxCloud {
         public let status: String?
         public var agent: String?
         public var space: Space?
+
+        /// "An agent" when the record names none this knows.
+        public var agentName: String { agent.flatMap(Agent.init(rawValue:))?.name ?? "An agent" }
+
+        /// Whether each word of `query` is in the task's title, space, agent
+        /// or place, whatever their case and accents.
+        public func matches(_ query: String) -> Bool {
+            let said = [title, space?.name ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud"]
+            return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in said.contains { $0.localizedStandardContains(word) } }
+        }
     }
 
     /// Where a task's code lives on the server's side.

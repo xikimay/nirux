@@ -1,8 +1,9 @@
 import NiruxCore
 import SwiftUI
 
-/// The tasks of one space or all: what needs the user first, then what works.
-struct TasksTab: View {
+/// Every task of the space picked, or of all, in one list: filtered to
+/// what needs the user, or searched by pulling down or with the magnifier.
+struct TasksView: View {
     @Bindable var list: TaskList
     let phone: Phone
     /// The ring tapped, its task opened once it's set.
@@ -15,6 +16,9 @@ struct TasksTab: View {
     @State private var path: [String]
     /// The wait to show once its task opens, while that task is open.
     @State private var opening: Ringer.Opened?
+    @State private var filter = TaskList.Filter.all
+    @State private var query = ""
+    @State private var searching = false
 
     init(list: TaskList, phone: Phone, opened: Binding<Ringer.Opened?>, silence: String?) {
         self.list = list
@@ -37,53 +41,72 @@ struct TasksTab: View {
     }
 
     var body: some View {
+        let groups = list.groups(filter, matching: query)
         NavigationStack(path: $path) {
             List {
                 if let failure = list.failure {
-                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    // Why: only a list that didn't read leaves all of it old; a journal that didn't says so itself.
+                    let old = list.listed < list.landed ? list.readAt : nil
+                    Label(failure + (old.map { " Last read \($0.formatted(.relative(presentation: .named)))." } ?? ""),
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
                 }
                 if let silence {
                     Label(silence, systemImage: "bell.slash").foregroundStyle(.secondary)
                 }
-                section("Needs You", list.needsYou) { task in
-                    NavigationLink(value: task.id) {
-                        NeedsYouRow(task: task, list: list) { wait, allow in
-                            if allow, wait.pushesOrMerges {
-                                reviewing = Replying(task: task, wait: wait)
-                            } else {
-                                Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
-                            }
-                        } reply: { replying = Replying(task: task, wait: $0) }
-                    }
+                Picker("Show", selection: $filter) {
+                    Text("All").tag(TaskList.Filter.all)
+                    let needing = list.shown.count(where: list.needsYou)
+                    Text(needing == 0 ? "Needs You" : "Needs You · \(needing)").tag(TaskList.Filter.needsYou)
                 }
-                section("Working", list.working) { task in
-                    NavigationLink(value: task.id) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            TaskTitle(task: task)
-                            StepChips(steps: list.digests[task.id]?.steps ?? [])
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.tasks, id: \.id) { task in NavigationLink(value: task.id) { row(task) } }
+                    } header: {
+                        if list.shownSpace == nil || groups.count > 1 || group.space?.id != list.shownSpace?.id {
+                            Text(group.space?.name ?? "No Space")
                         }
                     }
                 }
-                section("Others", list.others) { task in NavigationLink(value: task.id) { TaskTitle(task: task) } }
             }
             .taskDestinations(list, opening: $opening)
             .overlay {
                 if !list.loaded {
                     ProgressView()
-                } else if list.shown.isEmpty && list.failure == nil {
-                    ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Tasks you start in Nirux Cloud show here."))
+                } else if groups.isEmpty && list.failure == nil {
+                    Group {
+                        if !query.isEmpty {
+                            ContentUnavailableView.search(text: query)
+                        } else if filter == .needsYou {
+                            ContentUnavailableView(
+                                "Nothing Needs You", systemImage: "checkmark.circle",
+                                description: Text("Your agents’ questions and permission requests show here.")
+                            )
+                        } else {
+                            ContentUnavailableView("No Tasks", systemImage: "tray", description: Text("Tasks you start in Nirux Cloud show here."))
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
             }
-            .navigationTitle(list.shownSpace?.name ?? "Tasks")
+            .navigationTitle("Tasks")
+            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Tasks, spaces, agents")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { spaceMenu }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button("Search", systemImage: "magnifyingglass") { searching = true }
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu("More", systemImage: "ellipsis") {
+                        Button("Refresh", systemImage: "arrow.clockwise") { Task { await list.load() } }
                         Button("Unpair This iPhone", systemImage: "iphone.slash", role: .destructive) { confirmingUnpair = true }
                     }
                 }
             }
-            .refreshable { await list.load() }
             .onChange(of: opened, initial: true) {
                 guard let ring = opened else { return }
                 // Why: the ring tapped is what the user asked to see: what's up over the list closes, and a task open
@@ -115,6 +138,26 @@ struct TasksTab: View {
         }
     }
 
+    @ViewBuilder
+    private func row(_ task: NiruxCloud.TaskSummary) -> some View {
+        if list.isAsking(task) {
+            NeedsYouRow(task: task, list: list) { wait, allow in
+                if allow, wait.pushesOrMerges {
+                    reviewing = Replying(task: task, wait: wait)
+                } else {
+                    Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
+                }
+            } reply: { replying = Replying(task: task, wait: $0) }
+        } else if TaskList.status(task) == .working {
+            VStack(alignment: .leading, spacing: 8) {
+                TaskTitle(task: task)
+                StepChips(steps: list.digests[task.id]?.steps ?? [])
+            }
+        } else {
+            TaskTitle(task: task)
+        }
+    }
+
     private var spaceMenu: some View {
         Menu {
             Picker("Space", selection: Binding { list.shownSpace?.id } set: { list.space = $0 }) {
@@ -122,16 +165,15 @@ struct TasksTab: View {
                 ForEach(list.spaces, id: \.id) { Text($0.name).tag(Optional($0.id)) }
             }
         } label: {
-            Label("Spaces", systemImage: "square.stack.3d.up")
+            HStack(spacing: 6) {
+                Image(systemName: "square.stack.3d.up")
+                Text(list.shownSpace?.name ?? "All Spaces")
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
         }
+        .accessibilityLabel("Space")
+        .accessibilityValue(list.shownSpace?.name ?? "All Spaces")
         .disabled(list.spaces.isEmpty)
-    }
-
-    @ViewBuilder
-    private func section(_ title: String, _ tasks: [NiruxCloud.TaskSummary], row: @escaping (NiruxCloud.TaskSummary) -> some View) -> some View {
-        if !tasks.isEmpty {
-            Section(title) { ForEach(tasks, id: \.id, content: row) }
-        }
     }
 }
 
@@ -186,20 +228,16 @@ struct TaskTitle: View {
         }
     }
 
-    /// "Claude online · idle": the agent, where it runs, and a status the
-    /// sections don't already say.
+    /// "Claude online · idle": the agent, where it runs, and its status.
     static func line(_ task: NiruxCloud.TaskSummary, status: NiruxCloud.Status?) -> String {
-        let agent = switch task.agent.flatMap(NiruxCloud.Agent.init(rawValue:)) {
-        case .claude?: "Claude"
-        case .codex?: "Codex"
-        case .agy?: "Antigravity"
-        case nil: "An agent"
-        }
+        let agent = task.agentName
         let place = task.owner == .mac ? "on your Mac" : "online"
         let said = switch status {
+        case .working?: " · working"
+        case .needsYou?: " · needs you"
         case .idle?: " · idle"
         case .stopped?: " · stopped"
-        default: ""
+        case nil: ""
         }
         return "\(agent) \(place)\(said)"
     }
@@ -279,7 +317,7 @@ struct StepChips: View {
 }
 
 private struct ReplySheet: View {
-    let replying: TasksTab.Replying
+    let replying: TasksView.Replying
     let refusal: String?
     /// Why the reply didn't hold, or nil once the server has it.
     let send: (String) async -> String?
