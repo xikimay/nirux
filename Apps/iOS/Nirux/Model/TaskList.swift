@@ -240,7 +240,7 @@ final class TaskList {
 }
 
 /// A wait of a task: a wait's id is unique only within its task.
-private struct Asked: Hashable {
+struct Asked: Hashable {
     let task: String
     let wait: String
 

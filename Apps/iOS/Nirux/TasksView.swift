@@ -19,6 +19,8 @@ struct TasksView: View {
     @State private var filter = TaskList.Filter.all
     @State private var query = ""
     @State private var searching = false
+    @State private var selected: Asked?
+    @State private var folded = false
 
     init(list: TaskList, phone: Phone, opened: Binding<Ringer.Opened?>, silence: String?) {
         self.list = list
@@ -38,7 +40,7 @@ struct TasksView: View {
         let task: NiruxCloud.TaskSummary
         let wait: NiruxCloud.Wait
         let notes: LocalNotes
-        var id: String { wait.id }
+        var id: Asked { Asked(task, wait) }
     }
 
     var body: some View {
@@ -91,6 +93,14 @@ struct TasksView: View {
                             Text(group.space?.name ?? "No Space")
                         }
                     }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !inline, let page = list.page(in: groups, selected: selected) {
+                    RequestCard(
+                        page: page, list: list, selected: $selected, folded: $folded,
+                        open: { path.append($0) }, review: review, reply: reply
+                    )
                 }
             }
             .taskDestinations(list, opening: $opening)
@@ -166,16 +176,29 @@ struct TasksView: View {
         }
     }
 
+    private var inline: Bool { filter == .needsYou || searching || !query.isEmpty }
+
+    private func review(_ request: TaskRequest) {
+        reviewing = Replying(task: request.task, wait: request.wait, notes: list.notes)
+    }
+
+    private func reply(_ request: TaskRequest) {
+        replying = Replying(task: request.task, wait: request.wait, notes: list.notes)
+    }
+
     @ViewBuilder
     private func row(_ task: NiruxCloud.TaskSummary) -> some View {
         if list.isAsking(task) {
-            NeedsYouRow(task: task, list: list) { wait, allow in
-                if allow, wait.pushesOrMerges {
-                    reviewing = Replying(task: task, wait: wait, notes: list.notes)
-                } else {
-                    Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
+            VStack(alignment: .leading, spacing: 10) {
+                TaskTitle(task: task)
+                if inline {
+                    ForEach(list.requests(task)) { request in
+                        RequestBody(request: request, list: list, review: review, reply: reply)
+                    }
+                } else if !list.needsYou(task) {
+                    Label("Answer received", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.secondary)
                 }
-            } reply: { replying = Replying(task: task, wait: $0, notes: list.notes) }
+            }
         } else if task.role == nil, TaskList.status(task) == .working {
             VStack(alignment: .leading, spacing: 8) {
                 TaskTitle(task: task)
@@ -271,53 +294,6 @@ struct TaskTitle: View {
         case nil: ""
         }
         return "\(agent) \(place)\(said)"
-    }
-}
-
-private struct NeedsYouRow: View {
-    let task: NiruxCloud.TaskSummary
-    let list: TaskList
-    let answer: (NiruxCloud.Wait, Bool) -> Void
-    let reply: (NiruxCloud.Wait) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TaskTitle(task: task)
-            ForEach(list.waits(task), id: \.id) { wait in
-                ask(wait)
-                if let refusal = list.refusal(wait, in: task) {
-                    Text(refusal).font(.footnote).foregroundStyle(.orange)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    @ViewBuilder
-    private func ask(_ wait: NiruxCloud.Wait) -> some View {
-        switch wait.ask {
-        case _ where list.isAnswered(wait, in: task):
-            Label("Answered: the agent goes on once it reads it.", systemImage: "checkmark.circle")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        case .permission(let tool, let summary):
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
-                Text(summary).font(.caption.monospaced()).lineLimit(4).foregroundStyle(.secondary)
-                HStack {
-                    Button("Deny", role: .destructive) { answer(wait, false) }.buttonStyle(.glass)
-                    Button(wait.pushesOrMerges ? "Allow…" : "Allow") { answer(wait, true) }.buttonStyle(.glassProminent)
-                }
-                .disabled(list.isAnswering(wait, in: task))
-            }
-        case .reply(let said):
-            VStack(alignment: .leading, spacing: 6) {
-                Text(said ?? "The agent waits for your reply.").font(.subheadline).lineLimit(4)
-                Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(wait) }
-                    .buttonStyle(.glass)
-                    .disabled(list.isAnswering(wait, in: task))
-            }
-        }
     }
 }
 

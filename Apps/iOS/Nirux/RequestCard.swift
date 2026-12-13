@@ -1,0 +1,133 @@
+import NiruxCore
+import SwiftUI
+
+struct RequestCard: View {
+    let page: RequestPage
+    let list: TaskList
+    @Binding var selected: Asked?
+    @Binding var folded: Bool
+    let open: (String) -> Void
+    let review: (TaskRequest) -> Void
+    let reply: (TaskRequest) -> Void
+
+    var body: some View {
+        let task = page.request.task
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button { open(task.id) } label: {
+                    HStack(spacing: 8) {
+                        if let role = task.role {
+                            AgentBadge(role: role)
+                        } else {
+                            Image(systemName: "bubble.left").foregroundStyle(.tint)
+                        }
+                        Text(task.title).font(.subheadline.weight(.semibold))
+                        Text(task.agentName).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Open the task")
+                Button(folded ? "Expand request" : "Collapse request", systemImage: folded ? "chevron.up" : "chevron.down") {
+                    folded.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            if !folded {
+                RequestBody(request: page.request, list: list, review: review, reply: reply)
+                    .id(page.request.id)
+                if let next = page.next {
+                    Divider()
+                    Button { selected = next.id } label: {
+                        HStack {
+                            Text("\(page.number) of \(page.total)").monospacedDigit()
+                            Spacer()
+                            Text("Next · \(next.task.title)").lineLimit(1)
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .accessibilityHint("Show the next request")
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, folded ? 6 : 14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .onChange(of: page.request.id, initial: true) { selected = page.request.id }
+    }
+}
+
+struct RequestBody: View {
+    let request: TaskRequest
+    let list: TaskList
+    let review: (TaskRequest) -> Void
+    let reply: (TaskRequest) -> Void
+    @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let task = request.task
+        let wait = request.wait
+        let compact = vertical == .compact || typeSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 10) {
+            if list.isAnswered(wait, in: task) {
+                Label("Answer received. Waiting for the agent to read it.", systemImage: "checkmark.circle")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else if list.isAnswering(wait, in: task) {
+                ProgressView("Sending answer…")
+            } else {
+                switch wait.ask {
+                case .permission(let tool, let summary):
+                    Button { review(request) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
+                            Text(summary).font(.caption.monospaced()).lineLimit(compact ? 1 : 3).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Review the full request")
+                    HStack(spacing: 12) {
+                        Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
+                            .buttonStyle(.glass)
+                        Button {
+                            if wait.pushesOrMerges { review(request) } else { decide(true) }
+                        } label: {
+                            Label(wait.pushesOrMerges ? "Review…" : "Allow", systemImage: wait.pushesOrMerges ? "faceid" : "checkmark")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
+                case .reply(let said):
+                    Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(compact ? 1 : 3)
+                    let draft = list.notes.value.text(task.id, wait: wait.id)
+                    Button { reply(request) } label: {
+                        Label(draft.isEmpty ? "Reply" : "Resume Draft", systemImage: "arrowshape.turn.up.left")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+            }
+            if let refusal = list.refusal(wait, in: task) {
+                Text(refusal).font(.footnote).foregroundStyle(.orange)
+            }
+        }
+        .controlSize(.large)
+    }
+
+    private func decide(_ allow: Bool) {
+        let task = request.task
+        let wait = request.wait
+        Task { await list.answer(task, .permission(wait: wait.id, allow: allow), wait: wait, among: list.waits(task)) }
+    }
+}

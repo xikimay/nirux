@@ -24,6 +24,44 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
+    func testRequestCardKeepsTheTaskAndWaitTogetherThroughFilteringAndAnswersFromElsewhere() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let ask = #"{"seq":1,"type":"wait.opened","data":{"wait":"w"}}"#
+        let permission = #"{"seq":2,"type":"permission.requested","data":{"requestId":"p","tool":"Bash","summary":"git push"}}"#
+        let done = #"{"seq":3,"type":"message","data":{"from":"user","text":"ok","answers":"w"}}"#
+        let denied = #"{"seq":4,"type":"permission.answered","data":{"requestId":"p","allow":false}}"#
+        await server.serve(["a": "[\(ask),\(permission)]", "b": "[\(ask)]"])
+        await list.load()
+        let groups = list.groups(.all, matching: "")
+        let first = try XCTUnwrap(list.page(in: groups, selected: nil))
+        XCTAssertEqual(first.total, 3)
+        XCTAssertEqual(first.request.id, Asked(task: "a", wait: "w"))
+        let second = try XCTUnwrap(list.page(in: groups, selected: first.next?.id))
+        XCTAssertEqual(second.number, 2)
+        XCTAssertTrue(second.request.wait.pushesOrMerges)
+        let third = try XCTUnwrap(list.page(in: groups, selected: second.next?.id))
+        XCTAssertEqual(third.request.id, Asked(task: "b", wait: "w"))
+        XCTAssertEqual(third.next?.id, first.request.id)
+        let reordered = [TaskList.Group(space: nil, agents: [], tasks: list.tasks.reversed())]
+        XCTAssertEqual(list.page(in: reordered, selected: third.request.id)?.number, 1)
+        list.toggleFollow(third.request.task)
+        let followed = list.groups(.followed, matching: "")
+        let only = try XCTUnwrap(list.page(in: followed, selected: first.request.id))
+        XCTAssertEqual(only.request.id, third.request.id)
+        XCTAssertNil(only.next)
+        await server.serve(["a": "[\(ask),\(permission),\(done)]", "b": "[\(ask),\(done)]"])
+        await list.load()
+        let last = try XCTUnwrap(list.page(in: groups, selected: third.request.id))
+        XCTAssertEqual(last.total, 1)
+        XCTAssertEqual(last.request.id, second.request.id)
+        await server.serve(["a": "[\(ask),\(permission),\(done),\(denied)]", "b": "[\(ask),\(done)]"])
+        await list.load()
+        let receipt = try XCTUnwrap(list.page(in: groups, selected: last.request.id))
+        XCTAssertTrue(list.isAnswered(receipt.request.wait, in: receipt.request.task))
+        XCTAssertNil(list.page(in: [], selected: receipt.request.id))
+    }
+
     func testAnUnreadableTaskKeepsBothDraftsAndItsFollowAcrossRelaunchUntilACompleteListDropsIt() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try list()
@@ -158,6 +196,9 @@ private actor TaskServer {
     private var listing = Listing.all
     private var stopped = false
     private var count: Int? = 2
+    private var journals: [String: String] = [:]
+
+    func serve(_ pages: [String: String]) { journals = pages }
 
     func list(_ listing: Listing) { self.listing = listing }
     func stop() { stopped = true }
@@ -177,6 +218,7 @@ private actor TaskServer {
             let b = #"{"id":"b","title":"B","owner":"cloud","wanted":"cloud","status":"working"}"#
             return response(listing == .removed ? "[\(b)]" : "[\(a),\(b)]")
         case "journal":
+            if let page = journals[url.deletingLastPathComponent().lastPathComponent] { return response(page) }
             guard url.path.contains("/a/") else { return response("[]") }
             guard let count else { throw URLError(.notConnectedToInternet) }
             let messages = (1...count).map { #"{"seq":\#($0),"type":"message","data":{"from":"agent","text":"Hello"}}"# }

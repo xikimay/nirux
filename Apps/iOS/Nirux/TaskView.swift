@@ -74,7 +74,7 @@ struct TaskView: View {
         .onChange(of: live.journal.last?.seq) { markRead() }
         .onChange(of: phase) { markRead() }
         .onChange(of: list.notes.value.follows(task.id)) { markRead() }
-        .sheet(isPresented: $showingDrafts) {
+        .sheet(isPresented: $showingDrafts, onDismiss: review) {
             NavigationStack {
                 List {
                     ForEach(list.notes.value.draftReplies(task.id), id: \.self) { wait in
@@ -117,6 +117,7 @@ struct TaskView: View {
     /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
     private func review() {
         guard visible, let ring = opening, ring.task == task.id else { return }
+        if showingDrafts { return showingDrafts = false }
         guard let wait = ring.review else { return opening = nil }
         guard let found = live.digest.waits.first(where: { $0.id == wait }) else { return }
         opening = nil
