@@ -73,14 +73,17 @@ struct NiruxCloudPhoneTests {
         }
     }
 
-    /// A phone has no Mac to check and no token to type: it says so in its own words.
+    /// A phone has no Mac to check and no token to type: it says so in its own
+    /// words, and while it pairs, a token refused is the one the code carried.
     @Test func aPhoneSaysWhatFailedInItsOwnWords() {
         let server = Self.pairing.server
         #expect(NiruxCloud.phoneDiagnosis(of: URLError(.notConnectedToInternet), server: server) == "This iPhone is offline.")
         let token: [NiruxCloudClient.Failure] = [.signInAsked, .refused, .answered(status: 403, reason: "Cloudflare Access refused this request")]
         #expect(token.allSatisfy { NiruxCloud.phoneDiagnosis(of: $0, server: server).hasSuffix("then pair this iPhone again.") })
+        #expect(token.allSatisfy { NiruxCloud.pairingDiagnosis(of: $0, server: server).hasSuffix("then show a new code.") })
         let lost = URLError(.cannotFindHost)
         #expect(NiruxCloud.phoneDiagnosis(of: lost, server: server) == NiruxCloud.diagnosis(of: lost, server: server))
+        #expect(NiruxCloud.pairingDiagnosis(of: lost, server: server) == NiruxCloud.phoneDiagnosis(of: lost, server: server))
     }
 
     /// The phone shows the code of its own key: a server answering for another key ends the pairing.

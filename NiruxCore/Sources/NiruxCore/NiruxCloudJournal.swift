@@ -8,6 +8,14 @@ extension NiruxCloud {
     /// The agents a task's record can name (packages/protocol's Agent).
     public enum Agent: String, Codable, Sendable {
         case claude, codex, agy
+
+        public var name: String {
+            switch self {
+            case .claude: "Claude"
+            case .codex: "Codex"
+            case .agy: "Antigravity"
+            }
+        }
     }
 
     /// How a task's agent stands (packages/protocol's TaskStatus).

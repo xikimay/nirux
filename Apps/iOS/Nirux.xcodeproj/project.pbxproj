@@ -279,7 +279,7 @@
 				CODE_SIGN_ENTITLEMENTS = Nirux.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = E4FGQ8FW7P;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -307,7 +307,7 @@
 				CODE_SIGN_ENTITLEMENTS = Nirux.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = E4FGQ8FW7P;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Nirux;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -333,7 +333,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = NiruxRing.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = E4FGQ8FW7P;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "NiruxRing-Info.plist";
@@ -357,7 +357,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = NiruxRing.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = E4FGQ8FW7P;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "NiruxRing-Info.plist";

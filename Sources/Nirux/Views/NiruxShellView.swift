@@ -255,6 +255,8 @@ final class NiruxShellView: NSView {
     /// Where the reading of each task online's journal stands, by its id
     /// there: the next reading goes on from it (`readNews`).
     var cloudJournalRead: [String: NiruxCloud.Reading] = [:]
+    var cloudWatches: [URL: CloudJournalWatch] = [:]
+    var cloudLivePending = false
     var cloudStatusesRefreshing = false
     var cloudNewsReading = false
     var cloudCleanupRunning = false
