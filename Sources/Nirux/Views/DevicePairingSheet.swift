@@ -51,8 +51,9 @@ final class DevicePairingSheet: NSObject {
     let denyButton = NSButton(title: "Deny", target: nil, action: nil)
     let againButton = NSButton(title: "Show a New Code", target: nil, action: nil)
     let closeButton = NSButton(title: "Cancel", target: nil, action: nil)
-    /// The sheet closed: Settings lists the phones again.
     var onClose: (() -> Void)?
+    /// Close can list the phones before an answer reaches the server.
+    var onRefresh: (() -> Void)?
 
     private let client: NiruxCloudClient
     /// The server as phones reach it, with the token the QR code hands them.
@@ -97,6 +98,7 @@ final class DevicePairingSheet: NSObject {
         cancelOpenPairing()
         panel.sheetParent?.endSheet(panel)
         onClose?()
+        onRefresh?()
     }
 
     private func cancelOpenPairing() {
@@ -167,15 +169,20 @@ final class DevicePairingSheet: NSObject {
         watch?.cancel()
         stage = .answered(device, failure: nil)
         let sent = Task { [client] in try await answer(client) }
-        watch = Task { [weak self, client] in
+        watch = Task { [weak self, client, onRefresh] in
             let now: NiruxCloud.Device?
             let failure: Error?
             do {
                 (now, failure) = (try await sent.value, nil)
             } catch {
-                (now, failure) = (try? await client.device(device.id), error)
+                now = Task.isCancelled ? nil : try? await client.device(device.id)
+                failure = error
             }
-            guard let self, !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                onRefresh?()
+                return
+            }
+            guard let self else { return }
             if let now { self.apply(now) }
             guard case .answered = self.stage else { return }
             if let failure {

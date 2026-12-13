@@ -223,22 +223,37 @@ final class CloudDevicesTests: XCTestCase {
         waitUntil("the pairing, now \(sheet.stage)") { sheet.stage == .paired("Test iPhone") }
     }
 
-    /// Closed while Allow is on its way, the sheet lets Allow land and does
-    /// nothing more behind a sheet no longer shown.
     @MainActor
     func testASheetClosedWhileAllowIsOnItsWayLetsItLand() throws {
+        try checkLateAllow(losesReply: false)
+        try checkLateAllow(losesReply: true)
+    }
+
+    @MainActor
+    private func checkLateAllow(losesReply: Bool) throws {
         let (section, server, _) = try devices()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.contentView = section.list
+        defer { window.contentView = nil }
+        waitUntil("the initial list") { section.statusLabel.stringValue == "No phone paired yet." }
         let sheet = try openSheet(section)
         server.device = .claimed
         waitUntil("the claim, now \(sheet.stage)") { if case .claimed = sheet.stage { true } else { false } }
         server.holdsAllow = true
+        server.losesAllowsAnswer = losesReply
         sheet.allow()
         waitUntil("Allow on its way") { server.allowHeld }
+        let beforeClose = server.requests.count
+        var listed = false
+        section.onResize = { listed = true }
         sheet.close()
+        XCTAssertNil(section.sheet)
+        waitUntil("Close listed the phones before Allow landed") { listed }
+        XCTAssertTrue(section.paired.isEmpty)
         server.holdsAllow = false
-        waitUntil("Allow landed") { server.device == .approved }
-        section.refresh()
-        waitUntil("the list") { section.paired.map(\.id) == ["dev_0000000001"] }
+        waitUntil("the approved phone to appear automatically (lost reply: \(losesReply))") { section.paired.map(\.id) == ["dev_0000000001"] }
+        XCTAssertEqual(section.list.arrangedSubviews.count, 1)
+        XCTAssertFalse(server.requests.dropFirst(beforeClose).contains { $0.httpMethod == "GET" && $0.url?.path == "/devices/dev_0000000001" })
         guard case .answered = sheet.stage else { return XCTFail("a closed sheet moved on: \(sheet.stage)") }
         XCTAssertFalse(server.requests.contains { $0.httpMethod == "DELETE" })
     }
