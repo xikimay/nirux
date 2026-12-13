@@ -128,6 +128,9 @@ final class TaskList {
         if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
             return "This wait already has an answer, or has closed."
         }
+        if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
+            return "This reply is too long to include images. Shorten it or remove the images. Your draft is still here."
+        }
         do {
             for picture in pictures {
                 try await link.call { try await $0.upload(picture, to: task.id) }

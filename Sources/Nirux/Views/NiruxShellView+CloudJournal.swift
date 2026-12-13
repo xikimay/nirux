@@ -166,7 +166,8 @@ extension NiruxShellView {
                 if CloudReplyPictures.words(answer.reply) == nil {
                     line = line.after(.agent(.skips(seq: answer.seq)))
                 } else if started != .codex || pending == nil,
-                          case .text(_, let images) = answer.reply, !images.isEmpty, let taskID = line.taskID {
+                          case .text(let text, let images) = answer.reply, !images.isEmpty, NiruxCloud.Picture.captionFits(text),
+                          let taskID = line.taskID {
                     fetchPictures(images, for: answer.seq, on: line.key, task: taskID, client: client, now: now)
                 }
             } else {
@@ -203,6 +204,10 @@ extension NiruxShellView {
         guard !snapshot.isEmpty else { return waiting("Waiting to identify the terminal reader") }
         guard let agent = cloudAgent(in: task, snapshot: snapshot), let pty = agent.column?.pty else {
             return waiting("Waiting to confirm \(name)’s turn")
+        }
+        if let end = owner.turnEndedAt, let answer = answers.first(where: { $0.stop == Self.cloudTurnStop(end) }),
+           case .text(let text, let ids) = answer.reply, !ids.isEmpty, !NiruxCloud.Picture.captionFits(text) {
+            return waiting("Reply too long for images. Shorten it or send the images separately.")
         }
         if case .failed(let seq, _) = cloudJournalCenter.pictures[journal.line.key], answers.contains(where: { $0.seq == seq }) {
             return waiting("Couldn’t load the images. Retrying…")
@@ -778,7 +783,8 @@ extension NiruxShellView {
             return
         }
         // A hook, foreground change or new terminal reader can arrive during the save.
-        guard AgentHookCenter.shared.drain(), canPaste(readsProcesses(), clicked: clicked != nil) else {
+        guard AgentHookCenter.shared.drain(), canPaste(readsProcesses(), clicked: clicked != nil),
+              cloudPaste(for: answer, on: held.line.key) == paste else {
             workspace.cloudJournal?.pendingPaste = held.pendingPaste
             saveState()
             return
@@ -823,6 +829,11 @@ extension NiruxShellView {
         workspace.cloudJournal?.pendingPaste = answer.seq
         guard saveState(snapshot: heartbeat) else {
             workspace.cloudJournal?.pendingPaste = nil
+            return
+        }
+        guard CloudReplyPictures.prompt(answer, pictures: cloudJournalCenter.pictures[key]) == words else {
+            workspace.cloudJournal?.pendingPaste = nil
+            saveState()
             return
         }
         let title = MissionPromptText.quoted(workspace.title)

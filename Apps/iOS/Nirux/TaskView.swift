@@ -8,10 +8,10 @@ struct TaskView: View {
     let list: TaskList
     @State private var live: LiveTask
     @State private var draft = ""
-    @State private var photos = ReplyPhotos()
     /// One key per message: sent again after a failure, it is written once.
     @State private var key = UUID()
     @State private var sending = false
+    @State private var photos = ReplyPhotos()
     @State private var refusal: String?
     @State private var confirmingStop = false
     @State private var reviewing: NiruxCloud.Wait?

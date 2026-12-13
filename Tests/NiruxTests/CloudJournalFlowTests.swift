@@ -462,6 +462,26 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the photo is requested") { cloud.requests.contains("GET \(path)") }
             XCTAssertFalse(worker.input.contains(id.uuidString))
             XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
+            let shell = harness.shell
+            let key = try XCTUnwrap(task.cloudJournal?.line.key)
+            let shares = shell.sideEffects.sharesTerminalInput
+            shell.sideEffects.sharesTerminalInput = { _, _ in true }
+            cloud.pictures[path] = image
+            sync(harness, until: "the files wait for exclusive input") {
+                if case .ready(answer, _) = shell.cloudJournalCenter.pictures[key] { true } else { false }
+            }
+            guard case .ready(_, let paths) = shell.cloudJournalCenter.pictures[key] else { return XCTFail() }
+            let missing = try XCTUnwrap(paths.first)
+            try FileManager.default.removeItem(at: missing)
+            defer { try? FileManager.default.removeItem(at: missing.deletingLastPathComponent()) }
+            let requests = cloud.requests.count
+            cloud.pictures[path] = nil
+            shell.sideEffects.sharesTerminalInput = shares
+            sync(harness, until: "the missing attachment is requested again") {
+                cloud.requests.dropFirst(requests).contains("GET \(path)")
+            }
+            XCTAssertFalse(worker.input.contains(id.uuidString))
+            XCTAssertFalse(cloud.entries.contains { $0.type == "wait.closed" })
             cloud.pictures[path] = image
             sync(harness, until: "the photo reaches the waiting agent") {
                 cloud.entries.contains { $0.type == "wait.closed" && $0.fields["by"] as? Int == answer }
@@ -615,7 +635,8 @@ final class CloudJournalFlowTests: XCTestCase {
             let path = "/tasks/task_1/images/\(photo.uuidString.lowercased())"
             let pixel = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
             cloud.pictures[path] = pixel
-            let tag = cloud.answer("Tag v2", to: third, images: [photo])
+            let caption = String(repeating: "界", count: NiruxCloud.Picture.maxCaption - 6) + "Tag v2"
+            let tag = cloud.answer(caption, to: third, images: [photo])
             sync(harness, until: "the answer on its way") { finish != nil }
             for _ in 0..<3 { shell.syncCloudJournals(snapshot: harness.shownReading()) }
             XCTAssertEqual(shell.cloudAnswerWait(task, snapshot: harness.shownReading())?.headline, "Handing the answer from Nirux Cloud to Codex")
@@ -623,7 +644,7 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(saved.pendingPaste, tag)
             XCTAssertEqual(cloud.entries.filter { $0.type == "side.speaks" }.compactMap { $0.fields["protocol"] as? Int }, [7])
             let queued = try XCTUnwrap(handed.last?.message)
-            XCTAssertTrue(queued.hasSuffix("Tag v2"))
+            XCTAssertTrue(queued.hasSuffix(caption))
             let file = try XCTUnwrap(queued.components(separatedBy: .newlines).first { $0.hasSuffix("\(photo.uuidString).png") })
             let folder = URL(fileURLWithPath: file).deletingLastPathComponent()
             defer { try? FileManager.default.removeItem(at: folder) }

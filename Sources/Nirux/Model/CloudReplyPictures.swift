@@ -8,9 +8,18 @@ enum CloudReplyPictures {
 
     func needsFetch(_ seq: Int, now: Date) -> Bool {
         switch self {
-        case .fetching(seq), .ready(seq, _): false
+        case .fetching(seq): false
+        case .ready(seq, let paths): !Self.readable(paths)
         case .failed(seq, let retry): retry <= now
         default: true
+        }
+    }
+
+    private static func readable(_ paths: [URL]) -> Bool {
+        paths.allSatisfy {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: $0.path)
+            return attributes?[.type] as? FileAttributeType == .typeRegular && (attributes?[.size] as? Int ?? 0) > 0
+                && FileManager.default.isReadableFile(atPath: $0.path)
         }
     }
 
@@ -48,10 +57,17 @@ enum CloudReplyPictures {
     }
 
     static func prompt(_ answer: NiruxCloud.Runner.Answer, pictures: Self?) -> String? {
-        guard let text = words(answer.reply), case .text(_, let ids) = answer.reply else { return nil }
+        guard let text = words(answer.reply), case .text(let raw, let ids) = answer.reply else { return nil }
         guard !ids.isEmpty else { return text }
-        guard case .ready(answer.seq, let paths) = pictures, paths.count == ids.count else { return nil }
-        let files = paths.map { $0.path }.joined(separator: "\n")
-        return TypedPromptSanitizer.sanitize("Images attached to this reply (open each file):\n\(files)\n\n\(text)")
+        guard NiruxCloud.Picture.captionFits(raw),
+              case .ready(answer.seq, let paths) = pictures, paths.count == ids.count,
+              let first = paths.first, readable(paths) else { return nil }
+        let files = paths.map(\.path).joined(separator: "\n")
+        let full = "Images attached to this reply (open each file):\n\(files)\n\n\(text)"
+        if full.unicodeScalars.count <= TypedPromptSanitizer.maxCharacters { return full }
+        let folder = first.deletingLastPathComponent()
+        let names = paths.map(\.lastPathComponent).joined(separator: ", ")
+        let short = "Open these images in \(folder.path) in order: \(names)\n\n\(text)"
+        return short.unicodeScalars.count <= TypedPromptSanitizer.maxCharacters ? short : nil
     }
 }

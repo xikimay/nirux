@@ -388,6 +388,13 @@ extension NiruxCloud {
         public static let maxBytes = 1_000_000
         public static let maxSide = 2_000
 
+        /// Leave room for the private file references in an 8,000-scalar Mac prompt.
+        public static let maxCaption = 7_600
+
+        public static func captionFits(_ text: String) -> Bool {
+            text.unicodeScalars.prefix(maxCaption + 1).count <= maxCaption
+        }
+
         public enum Format: String, Sendable {
             case jpeg = "image/jpeg"
             case png = "image/png"
