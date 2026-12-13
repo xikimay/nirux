@@ -43,9 +43,14 @@ let package = Package(
             name: "NiruxTestBootstrap",
             path: "Tests/NiruxTestBootstrap"
         ),
+        .target(
+            name: "NiruxPhoneModel",
+            dependencies: [.product(name: "NiruxCore", package: "NiruxCore")],
+            path: "Apps/iOS/Nirux/Model"
+        ),
         .testTarget(
             name: "NiruxTests",
-            dependencies: ["Nirux", "NiruxTestBootstrap"],
+            dependencies: ["Nirux", "NiruxTestBootstrap", "NiruxPhoneModel"],
             path: "Tests/NiruxTests"
         )
     ]

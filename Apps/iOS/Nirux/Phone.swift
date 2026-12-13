@@ -82,8 +82,9 @@ final class Phone {
 
     /// Tells the server, then forgets here; when the server can't be told,
     /// says to remove the phone on the Mac.
-    func unpair() async {
+    func unpair(notes: LocalNotes) async {
         guard case .paired(let link) = stage else { return }
+        let cleanup = notes.erase()
         stage = .unpairing
         var note: String?
         do {
@@ -94,6 +95,7 @@ final class Phone {
                 + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
         }
         store.delete()
+        if let cleanup { note = [note, cleanup].compactMap { $0 }.joined(separator: " ") }
         stage = .unpaired(note: note)
     }
 

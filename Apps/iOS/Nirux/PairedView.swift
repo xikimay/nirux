@@ -37,6 +37,7 @@ struct PairedView: View {
                     try? await Task.sleep(for: .seconds(10))
                 }
             }
+            .onChange(of: phase) { if phase == .background { list.notes.finishSaving() } }
             .onChange(of: ringer.opened, initial: true) { _, ring in
                 guard let ring else { return }
                 opened = ring

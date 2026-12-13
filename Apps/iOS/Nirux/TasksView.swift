@@ -158,8 +158,7 @@ struct TasksView: View {
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
-                    list.notes.erase()
-                    Task { await phone.unpair() }
+                    Task { await phone.unpair(notes: list.notes) }
                 }
             } message: {
                 Text("To use Nirux here again, pair it from your Mac.")

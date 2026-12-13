@@ -55,7 +55,8 @@ final class TaskList {
     enum Filter: Hashable { case all, followed, needsYou }
 
     func toggleFollow(_ task: NiruxCloud.TaskSummary) {
-        notes.value.toggle(task.id, through: journals[task.id]?.last?.seq ?? 0)
+        let position = unread.contains(task.id) ? nil : journals[task.id].map { $0.last?.seq ?? 0 }
+        notes.value.toggle(task.id, through: position)
     }
 
     func hasNews(_ task: NiruxCloud.TaskSummary) -> Bool {
@@ -132,10 +133,10 @@ final class TaskList {
         loads += 1
         let load = loads
         do {
-            let listed = try await link.call { try await $0.tasks() }
+            let (listed, complete) = try await link.call { try await $0.taskListing() }
             guard !Task.isCancelled, load == loads else { return }
             tasks = listed
-            notes.value.keep(Set(listed.map(\.id)))
+            if complete { notes.value.keep(Set(listed.map(\.id))) }
             (landed, self.listed, readAt) = (load, load, .now)
             let followed = listed.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
@@ -153,7 +154,12 @@ final class TaskList {
                 for await read in group where load == loads {
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
-                    if read.error == nil { unread.remove(read.id) } else { unread.insert(read.id) }
+                    if read.error == nil {
+                        unread.remove(read.id)
+                        notes.value.startIfNeeded(read.id, through: read.journal.last?.seq ?? 0)
+                    } else {
+                        unread.insert(read.id)
+                    }
                     trouble = trouble ?? read.error
                 }
             }
@@ -225,8 +231,8 @@ final class TaskList {
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
-            notes.erase()
-            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
+            let reason = "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices."
+            gone(notes.erase().map { reason + " " + $0 } ?? reason)
             return "Your Mac removed this iPhone."
         }
         return NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)
