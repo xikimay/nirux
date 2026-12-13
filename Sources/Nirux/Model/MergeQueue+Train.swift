@@ -917,6 +917,7 @@ extension MergeQueue.Engine {
             }
             entries[index] = MergeQueue.Entry(entry)
         }
+        addedByLead = addedByLead || (byLead && !(added.isEmpty && moved.isEmpty))
         let who = byLead ? ", by Lead" : ""
         if !added.isEmpty { note("Added \(Self.numbers(added)) for the train after this one\(who)") }
         if !moved.isEmpty { note("Confirmed \(Self.numbers(moved)) again at \(moved.count == 1 ? "its" : "their") new head\(who)") }

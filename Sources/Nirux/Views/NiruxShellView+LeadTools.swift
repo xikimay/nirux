@@ -1190,7 +1190,6 @@ extension NiruxShellView {
             ) {
                 return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
             }
-            keepLeadsQueue(controller, wasLeads: true)
             mergeQueueDidChange(projectID: key.projectID)
             forecastNextTrain(controller)
             answer(settings.repository + "'s running queue has " + numbers.map { "#\($0)" }.joined(separator: ", ")

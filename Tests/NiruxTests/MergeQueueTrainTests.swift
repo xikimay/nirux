@@ -689,9 +689,12 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(queue.engine.entries.count, 4, "none twice")
         // Pushed to while it waits, then confirmed again: it rides at its new head.
         github.world.push(18, head: e)
+        XCTAssertFalse(queue.engine.addedByLead, "the user's additions")
         queue.send(.add([MQ.entry(18, head: e)], byLead: true))
         XCTAssertTrue(queue.noted("Confirmed #18 again at its new head, by Lead"))
+        XCTAssertTrue(queue.engine.addedByLead)
         XCTAssertEqual(queue.engine.entries.count, 4)
+        XCTAssertEqual(queue.engine.startCount, 2, "the Start's own, whatever was added")
 
         queue.drive(&github)
         XCTAssertEqual(queue.phase, .finished, String(describing: queue.stopReason))

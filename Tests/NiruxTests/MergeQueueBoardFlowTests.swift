@@ -236,7 +236,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     /// request waits in the running queue for the train after it.
     @MainActor
     func testTheLeadAddsToARunningTrainAfterTheChecksOfAStart() throws {
-        try withRunningTrain { shell, board, queue, client in
+        try withRunningTrain { shell, _, queue, client in
             let standard = try callQueueTool(#"{"prs":[12]}"#, shell: shell)
             XCTAssertTrue(standard.isError)
             XCTAssertTrue(standard.text.contains("is running"), standard.text)
@@ -253,7 +253,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertTrue(added.text.hasPrefix("acme/widgets's running queue has #12 for the train after the one running"), added.text)
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
             XCTAssertEqual(queue.selection, [14, 12])
-            XCTAssertEqual(shell.leadQueueProposals[board.projectID + " acme/widgets"], [14, 12], "the Lead's queue, with what it took")
+            XCTAssertEqual(queue.engine?.addedByLead, true, "its own too, whoever started it")
 
             // Asked again, the one that waits is read again; the train's own isn't.
             let again = try callQueueTool(#"{"prs":[14,12],"cadence":"train"}"#, shell: shell)
@@ -286,8 +286,8 @@ final class MergeQueueBoardFlowTests: XCTestCase {
             XCTAssertNil(shell.mergeQueueConfirmation, "added: the sheet is gone")
             XCTAssertEqual(queue.engine?.entries.map(\.number), [14, 12])
             XCTAssertEqual(queue.additions, [])
-            XCTAssertEqual(sheet.isLeadsAddition, false, "the user's own")
-            XCTAssertEqual(shell.leadQueueProposals[board.projectID + " acme/widgets"], [14, 12], "still the Lead's, which started it")
+            XCTAssertEqual(sheet.isLeadsAddition, false)
+            XCTAssertEqual(queue.engine?.addedByLead, false, "the user's own addition")
         }
     }
 

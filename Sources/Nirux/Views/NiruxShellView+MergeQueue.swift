@@ -137,19 +137,14 @@ extension NiruxShellView {
         noticeLeadOfQueues(projectID: projectID)
     }
 
-    /// A queue is the Lead's when it started it, or the user started what it
-    /// proposed (`queue_merge` with auto-start off).
+    /// A queue is the Lead's when it started it or added to it, or the user
+    /// started what it proposed (`queue_merge` with auto-start off): what
+    /// anyone added since doesn't change whose it is.
     private func isLeadsQueue(_ controller: MergeQueueController) -> Bool {
         guard let engine = controller.engine else { return false }
         let proposal = Set(leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] ?? [])
-        return engine.startedByLead || (!proposal.isEmpty && Set(engine.entries.map(\.number)).isSubset(of: proposal))
-    }
-
-    /// A running train's queue the Lead adds to, or one of the Lead's the
-    /// user adds to, is the Lead's with what it took: its list is the queue's.
-    func keepLeadsQueue(_ controller: MergeQueueController, wasLeads: Bool) {
-        guard wasLeads, let engine = controller.engine else { return }
-        leadQueueProposals[controller.projectID + " " + controller.queueRepository.ownerAndName] = engine.entries.map(\.number)
+        let started = Set(engine.entries.prefix(engine.startCount).map(\.number))
+        return engine.startedByLead || engine.addedByLead || (!proposal.isEmpty && started.isSubset(of: proposal))
     }
 
     /// A queue of the space's Lead ended without a person's word, or goes on
@@ -404,15 +399,11 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: panel.projectID, repository: panel.repository)
         guard controller.isDryRun == confirmation.isDryRun else { return panel.showError("Cancel, then Start again.") }
-        let byLead = confirmation.joinsRunningTrain && panel.isLeadsAddition
-        let wasLeads = byLead || isLeadsQueue(controller)
-        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: byLead) : controller.start(confirmation) {
+        if let refusal = confirmation.joinsRunningTrain ? controller.add(confirmation, byLead: panel.isLeadsAddition)
+            : controller.start(confirmation) {
             return panel.showError(refusal.message)
         }
-        if confirmation.joinsRunningTrain {
-            keepLeadsQueue(controller, wasLeads: wasLeads)
-            forecastNextTrain(controller)
-        }
+        if confirmation.joinsRunningTrain { forecastNextTrain(controller) }
         dismissedMergeQueueNotices.remove(MergeQueueKey(projectID: panel.projectID, repository: panel.repository))
         panel.dismiss()
         mergeQueueDidChange(projectID: panel.projectID)

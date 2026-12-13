@@ -49,7 +49,7 @@ final class MergeQueueConfirmationPanel: NSObject {
     /// Why this build is a dry run, under the banner, when it is known.
     let dryRunReason: String?
     /// The Lead asked for these additions (`queue_merge` with auto-start
-    /// off): confirmed, the queue is its own.
+    /// off): confirmed, the queue is its own too.
     let isLeadsAddition: Bool
 
     init(
