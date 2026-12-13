@@ -127,6 +127,10 @@ extension MergeQueue {
             case .idle, .stopped, .finished: return false
             }
         }
+
+        var isPaused: Bool {
+            if case .paused = self { true } else { false }
+        }
     }
 
     /// Why the queue, or a pull request, stopped. `kind` is for code (the
@@ -354,6 +358,8 @@ extension MergeQueue {
         case start
         case stop
         case stopByLead
+        /// Pull requests confirmed while a train runs.
+        case add([ConfirmedEntry])
         case read(requestID: Int, Result<[Read: ReadResult], ReadFailure>)
         case mutated(requestID: Int, MutationResult)
     }

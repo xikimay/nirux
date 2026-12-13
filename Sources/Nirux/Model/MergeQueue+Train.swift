@@ -834,6 +834,29 @@ extension MergeQueue.Engine {
         trainStart(now: now)
     }
 
+    // MARK: Pull requests confirmed while a train runs
+
+    /// Why these can't join the queue as it runs, if they can't.
+    func problem(adding confirmed: [MergeQueue.ConfirmedEntry]) -> String? {
+        guard cadence == .train else { return "Only a train takes pull requests while it runs." }
+        guard phase == .running || phase.isPaused, !groups.isEmpty else { return "The queue isn’t running." }
+        guard !confirmed.isEmpty else { return "No pull request to add." }
+        let queued = confirmed.map(\.number).filter { number in entries.contains { $0.number == number } }
+        guard queued.isEmpty else { return "\(Self.numbers(queued)) \(queued.count == 1 ? "is" : "are") already in this queue." }
+        return MergeQueue.ConfirmedEntry.problem(in: confirmed)
+    }
+
+    /// They ride after the train: with the last batch still to ride, or as
+    /// one more, on the base's tip as it is then. The train and its batch
+    /// stay as they are.
+    mutating func add(_ confirmed: [MergeQueue.ConfirmedEntry]) {
+        guard problem(adding: confirmed) == nil else { return }
+        let added = Array(entries.count..<entries.count + confirmed.count)
+        entries += confirmed.map(MergeQueue.Entry.init)
+        if groups.count > 1 { groups[groups.count - 1] += added } else { groups.append(added) }
+        note("Added \(Self.numbers(confirmed.map(\.number))) for the train after this one")
+    }
+
     // MARK: Answers
 
     mutating func trainObserved(_ answers: [MergeQueue.Read: MergeQueue.ReadResult], _ step: TrainPurpose, now: TimeInterval) {

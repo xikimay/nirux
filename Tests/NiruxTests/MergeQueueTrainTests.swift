@@ -660,6 +660,53 @@ final class MergeQueueTrainTests: XCTestCase {
             + "too. Train #900 landed #12.")
     }
 
+// MARK: Pull requests confirmed while a train runs
+
+    func testPullRequestsAddedWhileATrainRunsRideTheNextOneOnTheBasesNewTip() throws {
+        var github = TrainGitHub(world: world())
+        var queue = queue()
+        queue.run(&github) { $0.pendingReads?.contains(.checks(TrainGitHub.commit(2))) == true }
+        let running = try XCTUnwrap(queue.engine.train)
+
+        queue.send(.add([MQ.entry(16, head: c), MQ.entry(18, head: d)]))
+        XCTAssertEqual(queue.engine.train?.parts, running.parts, "the train running stays as it is")
+        XCTAssertEqual(queue.engine.train?.branch, running.branch)
+        XCTAssertEqual(queue.engine.riders.map { queue.engine.entries[$0].number }, [12, 14])
+        XCTAssertTrue(queue.noted("Added #16, #18 for the train after this one"))
+        XCTAssertEqual(queue.mutations.count, 2, "nothing sent for them: the train's push and its pull request")
+        // A Stop leaves them in the saved queue, for the next Start's list.
+        XCTAssertEqual(MergeQueue.SavedQueue(engine: queue.engine, dryRun: false, savedAt: Date()).entries.map(\.number), [12, 14, 16, 18])
+
+        queue.send(.add([MQ.entry(18, head: d)]))
+        XCTAssertEqual(queue.engine.entries.count, 4, "none twice")
+
+        queue.drive(&github)
+        XCTAssertEqual(queue.phase, .finished, String(describing: queue.stopReason))
+        XCTAssertEqual(github.requests.map { $0.riders.map(\.number) }, [[12, 14], [16, 18]])
+        XCTAssertEqual(github.requests.last?.base, queue.engine.pastTrains.first?.mergeCommit, "composed on the base's tip once the train landed")
+        XCTAssertEqual(queue.engine.entries.map(\.step), [.done, .done, .done, .done])
+    }
+
+    func testOnlyARunningTrainTakesPullRequestsAndAHeadThatMovedStopsBeforeItsTrain() throws {
+        var github = TrainGitHub(world: world())
+        var queue = queue()
+        XCTAssertEqual(queue.engine.problem(adding: []), "No pull request to add.")
+        XCTAssertEqual(queue.engine.problem(adding: [MQ.entry(14, head: b), MQ.entry(16, head: c)]), "#14 is already in this queue.")
+        XCTAssertEqual(queue.engine.problem(adding: [MQ.entry(16, head: "")]), "#16 has no confirmed head commit.")
+        var standard = MQ.Harness(entries: [MQ.entry(12, head: a)])
+        standard.start()
+        XCTAssertEqual(standard.engine.problem(adding: [MQ.entry(16, head: c)]), "Only a train takes pull requests while it runs.")
+
+        queue.run(&github) { $0.pendingReads?.contains(.checks(TrainGitHub.commit(2))) == true }
+        queue.send(.add([MQ.entry(16, head: c)]))
+        github.world.push(16, head: d)
+        queue.drive(&github)
+        XCTAssertEqual(queue.engine.entries.prefix(2).map(\.step), [.done, .done], "the train it was added to wait for landed")
+        XCTAssertNotNil(queue.stopReason)
+        XCTAssertEqual(github.requests.count, 1, "no train composed from a head nobody confirmed")
+        XCTAssertEqual(queue.engine.problem(adding: [MQ.entry(18, head: d)]), "The queue isn’t running.")
+    }
+
     func testARedBatchRidesAgainInTwoHalvesAndAPullRequestAloneGetsARunOfItsOwn() throws {
         var github = TrainGitHub(world: world())
         github.failing = [c]

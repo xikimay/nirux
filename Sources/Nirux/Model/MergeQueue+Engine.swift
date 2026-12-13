@@ -167,6 +167,8 @@ extension MergeQueue {
                 userStop(message: "Stopped by the user.")
             case .stopByLead:
                 userStop(message: "Stopped by Lead.")
+            case .add(let confirmed):
+                add(confirmed)
             case .read(let id, let result):
                 guard let request, id == request.id, case .read(let reads, _) = request.action, let purpose else { break }
                 self.request = nil
