@@ -8,7 +8,11 @@ final class PhoneTaskListTests: XCTestCase {
     private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private let server = TaskServer()
 
-    private func list(device: String = "one", gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+    private func files() -> NoteFiles {
+        NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!)
+    }
+
+    private func list(device: String = "one", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
         let phone = NiruxCloud.PairedPhone(.init(
             server: URL(string: "https://example.invalid")!, device: device, secret: "unused",
             token: .init(clientID: "test", clientSecret: "test")
@@ -16,7 +20,7 @@ final class PhoneTaskListTests: XCTestCase {
         let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
         let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try await server.answer($0) })
         let list = TaskList(link: link, gone: gone)
-        list.notes.restore(phone, in: root)
+        list.notes.restore(phone, in: storage ?? files())
         return list
     }
 
@@ -76,20 +80,44 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertTrue(first.hasNews(task))
     }
 
-    func testADeletionFailureIsReportedAndCanBeRetriedWithoutResumingWrites() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let notes = try list().notes
-        notes.value.edit("private", in: "a")
-        let warning = notes.erase { _ in throw CocoaError(.fileWriteNoPermission) }
-        XCTAssertNotNil(warning)
-        XCTAssertEqual(notes.failure, warning)
-        XCTAssertEqual(notes.value, PhoneNotes())
-        notes.value.edit("late", in: "a")
-        notes.finishSaving()
-        XCTAssertEqual(try list().notes.value.text("a"), "private")
-        XCTAssertNil(notes.erase())
-        XCTAssertEqual(try list().notes.value, PhoneNotes())
-        XCTAssertNil(try list().notes.erase())
+    func testAnUnpairRetriesOnlyItsOwnFileAfterLosingTheListAndRelaunching() async throws {
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: root.lastPathComponent)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let other = try list(device: "two")
+        other.notes.value.edit("preserve", in: "b")
+        other.notes.finishSaving()
+        for remote in [false, true] {
+            let storage = files()
+            var removed = false
+            var paired: TaskList? = try list(storage: storage) { _ in removed = true }
+            weak var old = paired
+            let file = storage.file(for: try XCTUnwrap(paired?.link.phone))
+            paired?.notes.value.edit("private", in: "a")
+            paired?.notes.finishSaving()
+            let directory = storage.directory.path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory) }
+            if remote {
+                await server.list(.revoked)
+                await paired?.load()
+                XCTAssertTrue(removed)
+            } else {
+                paired?.notes.erase()
+            }
+            paired = nil
+            XCTAssertNil(old)
+            XCTAssertTrue(storage.needsCleanup)
+            let restarted = files()
+            XCTAssertTrue(restarted.needsCleanup)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory)
+            if remote { restarted.retry() }
+            XCTAssertFalse(files().needsCleanup)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertEqual(try list(device: "two").notes.value.text("b"), "preserve")
+        }
     }
 
     func testAnUnreadableFileIsNeverOverwrittenAndEitherUnpairRemovesOnlyThatPairing() async throws {

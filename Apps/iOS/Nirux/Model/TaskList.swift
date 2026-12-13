@@ -231,8 +231,8 @@ final class TaskList {
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
-            let reason = "Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices."
-            gone(notes.erase().map { reason + " " + $0 } ?? reason)
+            notes.erase()
+            gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
             return "Your Mac removed this iPhone."
         }
         return NiruxCloud.phoneDiagnosis(of: error, server: link.phone.server)

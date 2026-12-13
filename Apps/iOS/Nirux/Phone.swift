@@ -19,10 +19,12 @@ final class Phone {
     }
 
     private(set) var stage: Stage
+    let noteFiles: NoteFiles
     private let store: PhoneStore
     private var pairing: Task<Void, Never>?
 
-    init(store: PhoneStore) {
+    init(store: PhoneStore, noteFiles: NoteFiles) {
+        self.noteFiles = noteFiles
         self.store = store
         stage = Self.read(store)
         #if DEBUG && targetEnvironment(simulator)
@@ -35,6 +37,7 @@ final class Phone {
     }
 
     func reread() {
+        noteFiles.retry()
         guard case .unread = stage else { return }
         stage = Self.read(store)
     }
@@ -84,7 +87,7 @@ final class Phone {
     /// says to remove the phone on the Mac.
     func unpair(notes: LocalNotes) async {
         guard case .paired(let link) = stage else { return }
-        let cleanup = notes.erase()
+        notes.erase()
         stage = .unpairing
         var note: String?
         do {
@@ -95,7 +98,6 @@ final class Phone {
                 + "remove this iPhone on your Mac, in Settings › Nirux Cloud › Devices."
         }
         store.delete()
-        if let cleanup { note = [note, cleanup].compactMap { $0 }.joined(separator: " ") }
         stage = .unpaired(note: note)
     }
 

@@ -19,6 +19,16 @@ struct RootView: View {
             case .unpairing: WaitView(title: "Unpairing…", code: nil, cancel: nil)
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if phone.noteFiles.needsCleanup {
+                VStack(spacing: 8) {
+                    Label("Couldn’t remove drafts and follows from a previous pairing.", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                    Button("Retry Removal") { phone.noteFiles.retry() }.buttonStyle(.glass)
+                }
+                .padding()
+            }
+        }
         .onChange(of: phase) { if phase == .active { phone.reread() } }
         .onChange(of: ringer.opened != nil && !holdsAPairing, initial: true) { _, stale in
             if stale { ringer.opened = nil }

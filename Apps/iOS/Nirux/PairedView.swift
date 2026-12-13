@@ -31,7 +31,7 @@ struct PairedView: View {
                 }
             }
             .task {
-                list.notes.restore(list.link.phone, in: .applicationSupportDirectory)
+                list.notes.restore(list.link.phone, in: phone.noteFiles)
                 while !Task.isCancelled {
                     await list.load()
                     try? await Task.sleep(for: .seconds(10))

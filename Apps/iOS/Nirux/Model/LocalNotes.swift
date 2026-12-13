@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NiruxCore
 import Observation
@@ -6,7 +5,7 @@ import Observation
 @MainActor @Observable
 final class LocalNotes {
     private enum File {
-        case unopened, readOnly(URL), writable(URL), erased
+        case unopened, readOnly(NoteFiles, URL), writable(NoteFiles, URL), erased
     }
 
     private var file = File.unopened
@@ -14,7 +13,7 @@ final class LocalNotes {
     private(set) var failure: String?
     var value = PhoneNotes() {
         didSet {
-            guard case .writable(let url) = file, value != oldValue else { return }
+            guard case .writable(_, let url) = file, value != oldValue else { return }
             saves.async { [weak self, value] in
                 let saved: Bool
                 do {
@@ -31,13 +30,11 @@ final class LocalNotes {
         }
     }
 
-    func restore(_ phone: NiruxCloud.PairedPhone, in root: URL) {
+    func restore(_ phone: NiruxCloud.PairedPhone, in files: NoteFiles) {
         guard case .unopened = file else { return }
-        let pairing = Data((phone.server.absoluteString + "\n" + phone.device).utf8)
-        let name = SHA256.hash(data: pairing).map { String(format: "%02x", $0) }.joined()
-        var directory = root.appending(path: "TaskNotes", directoryHint: .isDirectory)
-        let url = directory.appending(path: name)
-        file = .readOnly(url)
+        var directory = files.directory
+        let url = files.file(for: phone)
+        file = .readOnly(files, url)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var properties = URLResourceValues()
@@ -46,7 +43,7 @@ final class LocalNotes {
             do {
                 value = try JSONDecoder().decode(PhoneNotes.self, from: Data(contentsOf: url))
             } catch CocoaError.fileReadNoSuchFile {}
-            file = .writable(url)
+            file = .writable(files, url)
             failure = nil
         } catch {
             failure = "Couldn’t open follows and drafts on this iPhone."
@@ -55,23 +52,16 @@ final class LocalNotes {
 
     func finishSaving() { saves.sync {} }
 
-    @discardableResult
-    func erase(removing remove: (URL) throws -> Void = FileManager.default.removeItem(at:)) -> String? {
+    func erase() {
         let previous = file
         file = .erased
         value = PhoneNotes()
         failure = nil
         switch previous {
         case .unopened, .erased: break
-        case .writable(let url), .readOnly(let url):
-            do {
-                try saves.sync { try remove(url) }
-            } catch CocoaError.fileNoSuchFile {
-            } catch {
-                file = .readOnly(url)
-                failure = "Couldn’t remove this pairing’s follows and drafts from this iPhone."
-            }
+        case .writable(let files, let url), .readOnly(let files, let url):
+            finishSaving()
+            files.retire(url)
         }
-        return failure
     }
 }
