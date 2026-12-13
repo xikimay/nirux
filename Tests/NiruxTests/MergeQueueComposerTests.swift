@@ -250,10 +250,13 @@ final class MergeQueueComposerTests: XCTestCase {
 
     func testGitFailingIsNotAConflict() throws {
         let one = try head("feat/1", ["a.txt": "a\n"])
-        guard case .failed(let unknown) = composer().compose(try request([(1, one), (2, String(repeating: "f", count: 40))])) else {
-            return XCTFail("a commit the remote lacks composed a train")
+        // A fetch that fails is a read GitHub didn't answer: the queue tries it again.
+        let missing = composer().compose(try request([(1, one), (2, String(repeating: "f", count: 40))]))
+        guard case .notFetched(let unknown) = missing, case .failure(.noAnswer(let retried)) = missing.read else {
+            return XCTFail("a commit the remote lacks composed a train, or stopped the queue: \(missing)")
         }
         XCTAssertTrue(unknown.hasPrefix("git couldn’t fetch the commits"), unknown)
+        XCTAssertEqual(retried, unknown)
 
         try git(["switch", "-q", "--orphan", "elsewhere"])
         let unrelated = try commit(["z.txt": "z\n"])
@@ -417,7 +420,8 @@ final class MergeQueueComposerTests: XCTestCase {
     private func compose(_ request: MergeQueue.CompositionRequest) throws -> MergeQueue.Composition {
         switch composer().compose(request) {
         case .composed(let composition): return composition
-        case .failed(let message): throw NSError(domain: "composer", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        case .failed(let message), .notFetched(let message):
+            throw NSError(domain: "composer", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
         }
     }
 }

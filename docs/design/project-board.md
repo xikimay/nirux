@@ -905,7 +905,8 @@ queue's client answers off the main thread, so a test's client runs no git):
   (`objects/info/alternates`; never a shallow or a partial clone's, which
   lacks objects git would take for present), so only what they lack is fetched: by commit,
   over HTTPS, signed in through `gh auth git-credential` (no token on a
-  command line or in the journal). No ref is written there. Every command
+  command line or in the journal). A fetch that fails is tried again like a
+  read GitHub didn't answer (section 4). No ref is written there. Every command
   runs in an environment that names that repository and holds no other
   `GIT_*` variable of Nirux's, a terminal's or a hook's, under git's default
   settings: the user's and the system's configuration and attributes files
@@ -945,8 +946,8 @@ the branch or fail, where a plain push would fast-forward a branch already
 there. The branch is the train's, to open and later delete, only when git
 reports it created (`*`). Already there at that commit (`=`), rejected, or
 an answer that never came, wherever the branch then is (even at the train's
-commit, which doesn't say who created it): the queue stops, says where the
-branch is and leaves it as it is. A dry run composes for real and stops before the push.
+commit, which doesn't say who created it): the queue stops at once, says
+where the branch is and leaves it as it is. A dry run composes for real and stops before the push.
 
 **Guards.** The train's tree and the commits it brings to the base, the
 riders' and its own merges, are kept from the composition. Before the merge
@@ -969,7 +970,11 @@ asked. A saved queue stopped on a PR that holds another reads as none in an
 older Nirux. A PR GitHub calls CONFLICTING still can't be selected in the
 sheet, even when git would merge it. Past 12 PRs, a conflict costs the PRs
 that come after it in the order. The push is tested against local
-repositories, not against GitHub.
+repositories, not against GitHub. A train with a PR that changes a workflow
+needs the `workflow` scope on gh's token (gh asks for it when it signs git in
+over HTTPS): without it GitHub rejects the push, and the queue stops with
+GitHub's words. Two dry runs of one repository at once (two debug builds)
+share the composition repository: one of them stops, unable to compose.
 
 Rejected:
 

@@ -247,11 +247,11 @@ final class MergeQueueTrainTests: XCTestCase {
         XCTAssertEqual(partial.requests, [])
 
         var failing = TrainGitHub(world: self.world())
-        failing.gitFailure = "git couldn’t fetch the commits: no route to host."
+        failing.gitFailure = "git couldn’t write the merge of #12: no space left on device."
         var second = queue()
         second.drive(&failing)
         XCTAssertEqual(second.stopReason?.kind, .train)
-        XCTAssertEqual(second.stopReason?.message, "Nirux couldn’t compose the train: git couldn’t fetch the commits: no route to host. "
+        XCTAssertEqual(second.stopReason?.message, "Nirux couldn’t compose the train: git couldn’t write the merge of #12: no space left on device. "
             + "Nothing was published.")
         XCTAssertEqual(second.mutations, [])
         XCTAssertEqual(second.engine.entries.map(\.step.isActive), [false, false])
@@ -467,7 +467,6 @@ final class MergeQueueTrainTests: XCTestCase {
             third.run(&same, until: isPush)
             if isOwn {
                 _ = same.apply(try XCTUnwrap(third.pendingMutation))
-                same.hidesBranchReads = 3
             } else {
                 same.world.branches[branch] = TrainGitHub.commit(2)
             }
@@ -484,12 +483,10 @@ final class MergeQueueTrainTests: XCTestCase {
         var never = TrainGitHub(world: world())
         var fourth = queue()
         fourth.run(&never, until: isPush)
-        let start = fourth.now
         fourth.mutated(.uncertain("git timed out"))
         fourth.drive(&never)
         XCTAssertEqual(fourth.stopReason?.message, "GitHub doesn’t show the train’s branch \(branch): \(answer). If it appears there, "
             + "nothing uses it: delete it.")
-        XCTAssertGreaterThanOrEqual(fourth.now - start, MergeQueue.Limits.mergeConfirm)
     }
 
     func testAStopAfterGitHubRefusedToOpenTheTrainDeletesItsBranchAtOnce() throws {
@@ -1177,7 +1174,6 @@ private struct TrainGitHub {
     /// The first read of the train's pull request misses it.
     var hidesTrainOnce = false
     /// Reads of a train's branch that don't show it yet.
-    var hidesBranchReads = 0
     /// The train head's checks at each read of them, then the world's.
     var trainChecks: [MergeQueue.CommitChecks] = []
     /// Each head's merge commit in the train.
@@ -1210,10 +1206,6 @@ private struct TrainGitHub {
         if hidesTrainOnce, reads.contains(where: { if case .pullRequests = $0 { true } else { false } }) {
             hidesTrainOnce = false
             shown.pullRequests[trainNumber] = nil
-        }
-        if hidesBranchReads > 0, case .branch(let name)? = reads.first, name != "main" {
-            hidesBranchReads -= 1
-            shown.branches[name] = nil
         }
         if let head = world.pullRequests[trainNumber]?.headOid, reads.contains(.checks(head)), !trainChecks.isEmpty {
             shown.checks[head] = trainChecks.removeFirst()

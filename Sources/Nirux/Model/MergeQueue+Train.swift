@@ -375,7 +375,7 @@ extension MergeQueue.Engine {
         let composition: MergeQueue.Composition
         switch answer {
         case .composed(let made): composition = made
-        case .failed(let message):
+        case .failed(let message), .notFetched(let message):
             return stop(MergeQueue.StopReason(kind: .train, message: "Nirux couldn’t compose the train: \(message) Nothing was published."))
         }
         for left in composition.leftOut {
@@ -845,10 +845,6 @@ extension MergeQueue.Engine {
             return composed(answer, now: now)
         case .unclearPush(let head, let result):
             guard case .branch(let tip)? = answers[.branch(trainBranch)] else { return missingAnswer() }
-            if tip == nil, now - clocks.step < MergeQueue.Limits.mergeConfirm {
-                return read([.branch(trainBranch)], after: MergeQueue.Limits.mergeConfirmInterval,
-                            for: .train(.unclearPush(head: head, result: result)))
-            }
             // Where the branch is never says who created it: without git's word, it isn't the train's to open or delete.
             let push = "its push at \(Self.short(head)) answered: \(Self.describe(result))"
             let found: String

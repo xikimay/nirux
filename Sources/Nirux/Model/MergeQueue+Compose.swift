@@ -57,8 +57,15 @@ extension MergeQueue {
 
     enum CompositionAnswer: Equatable, Sendable {
         case composed(Composition)
+        /// The remote gave no commits: nothing was merged.
+        case notFetched(String)
         /// git failed: nothing to publish.
         case failed(String)
+
+        /// As a read's answer: a fetch that failed is tried again like a read GitHub didn't answer.
+        var read: Result<ReadResult, GitHub.CLI.Failure> {
+            if case .notFetched(let message) = self { .failure(.noAnswer(message)) } else { .success(.composition(self)) }
+        }
     }
 
     /// Composes a train with git alone, then publishes it as a new branch.
@@ -81,6 +88,7 @@ extension MergeQueue {
 
         private struct Failure: Error {
             let message: String
+            var isFetch = false
         }
 
         private enum Trial {
@@ -155,7 +163,7 @@ extension MergeQueue {
             do {
                 return .composed(try composed(request))
             } catch let failure as Failure {
-                return .failed(failure.message)
+                return failure.isFetch ? .notFetched(failure.message) : .failed(failure.message)
             } catch {
                 return .failed(error.localizedDescription)
             }
@@ -335,7 +343,9 @@ extension MergeQueue {
             let wanted = commits.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
             let fetched = git(remoteOptions + ["-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote] + wanted,
                               timeout: Self.networkTimeout)
-            guard fetched.status == 0 else { throw Failure(message: "git couldn’t fetch the commits: \(WorktreeCleanup.output(of: fetched)).") }
+            guard fetched.status == 0 else {
+                throw Failure(message: "git couldn’t fetch the commits: \(WorktreeCleanup.output(of: fetched)).", isFetch: true)
+            }
             for commit in wanted where git(["cat-file", "-e", commit + "^{commit}"]).status != 0 {
                 throw Failure(message: "The fetch didn’t bring commit \(WorktreeCleanup.short(commit)).")
             }

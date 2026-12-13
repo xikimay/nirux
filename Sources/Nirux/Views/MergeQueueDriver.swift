@@ -154,8 +154,7 @@ final class MergeQueueDriver {
             case .local(let branch, let head):
                 result = inspect(folders, branch, head, settings, client).map { fetched.inspections[read] = $0 }
             case .composition(let request):
-                fetched.answers[read] = .composition(client.compose(request, folders: folders, settings: settings))
-                result = .success(())
+                result = client.compose(request, folders: folders, settings: settings).read.map { fetched.answers[read] = $0 }
             default:
                 result = client.read(read, settings: settings).map { fetched.answers[read] = $0 }
             }
