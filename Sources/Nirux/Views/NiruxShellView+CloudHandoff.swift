@@ -442,14 +442,19 @@ extension NiruxShellView {
     /// rows; nothing while no task is online.
     func refreshCloudStatuses() {
         let servers = Set(workspaces.compactMap { $0.cloudTask?.id == nil ? nil : $0.cloudTask?.server })
-        guard !cloudStatusesRefreshing, !servers.isEmpty else { return }
+        guard !cloudStatusesRefreshing else { return }
+        guard !servers.isEmpty else {
+            cloudWatches.removeAll()
+            return
+        }
         cloudStatusesRefreshing = true
         Task { [self] in
             defer {
                 cloudStatusesRefreshing = false
                 updateSidebar()
+                refreshIfCloudChanged()
             }
-            var running: [(id: String, server: URL, client: NiruxCloudClient)] = []
+            var running: [OnlineJournal] = []
             for server in servers {
                 let held = workspaces.compactMap { $0.cloudTask?.server == server ? $0.cloudTask?.id : nil }
                 guard let client = try? cloudClient(for: server), let tasks = try? await client.handoffTasks() else {
@@ -468,15 +473,26 @@ extension NiruxShellView {
 
     /// One reading of the journals at a time, apart from the statuses: a
     /// reading still going when the next refresh comes is left to finish.
-    private func readNews(_ running: [(id: String, server: URL, client: NiruxCloudClient)]) {
-        guard !cloudNewsReading, !running.isEmpty else { return }
+    private func readNews(_ running: [OnlineJournal]) {
+        guard !running.isEmpty else {
+            cloudWatches.removeAll()
+            return
+        }
+        guard !cloudNewsReading else {
+            cloudLivePending = true
+            return
+        }
         cloudNewsReading = true
         Task { [self] in
-            defer { cloudNewsReading = false }
+            defer {
+                cloudNewsReading = false
+                refreshIfCloudChanged()
+            }
             for task in running {
                 await readNews(of: task.id, on: task.server, client: task.client)
                 await updateOnlineRole(of: task.id, on: task.server, client: task.client)
             }
+            reconcileCloudWatches(running.filter { cloudStatuses[$0.id]?.wanted == .cloud && cloudStatuses[$0.id]?.owner == .cloud })
         }
     }
 
