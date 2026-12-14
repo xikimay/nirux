@@ -61,6 +61,8 @@ extension MergeQueue {
         let settings: BoardConfig.QueueSettings
         let cadence: Cadence
         let startedByLead: Bool
+        /// The Start's entries come first: those after were added while a train ran.
+        let startCount: Int
         /// The branch of a Train cadence's first train: new for each Start.
         let firstTrainBranch: String
         /// The CI triage was on at Start: a red train may be rerun once.
@@ -77,6 +79,11 @@ extension MergeQueue {
         /// The batches still to ride, by entry, the train's own first: a red
         /// train's batch rides again in two halves.
         var groups: [[Int]]
+        /// The batch after all of `groups`: pull requests confirmed while a
+        /// train ran. A red train's halves ride before it, never with it.
+        var nextBatch: [Int] = []
+        /// The Lead added pull requests while a train ran: the queue is its own too.
+        var addedByLead = false
         /// Why a train failed, by the tree it ran on: the same files fail the same way.
         var redTrees: [String: StopReason] = [:]
         /// The open pull requests a train left for a conflict with its
@@ -111,6 +118,7 @@ extension MergeQueue {
             self.triagesFlakes = triagesFlakes
             self.settings = settings
             self.entries = entries.map(Entry.init)
+            startCount = entries.count
             groups = [Array(entries.indices)]
         }
 
@@ -167,6 +175,8 @@ extension MergeQueue {
                 userStop(message: "Stopped by the user.")
             case .stopByLead:
                 userStop(message: "Stopped by Lead.")
+            case .add(let confirmed, let byLead):
+                add(confirmed, byLead: byLead)
             case .read(let id, let result):
                 guard let request, id == request.id, case .read(let reads, _) = request.action, let purpose else { break }
                 self.request = nil

@@ -33,6 +33,12 @@ extension ProjectBoard {
         var workflow: String?
         /// What the next Start proposes, in order.
         var selection: [Int] = []
+        /// A train runs here: the list takes pull requests for the train after it.
+        var takesAdditions = false
+        /// Those of the list the running queue doesn't hold yet.
+        var additions: [Int] = []
+        /// The running train's own pull request: never a rider.
+        var trainNumber: Int?
         /// Why board.json can't start a queue.
         var startProblems: [String] = []
         /// The confirmation sheet is open.

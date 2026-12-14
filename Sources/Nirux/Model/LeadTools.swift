@@ -267,6 +267,8 @@ enum LeadTools {
                 description: """
                     Queue these pull requests of one repository in the given order. By default the user confirms in a sheet. \
                     If this space allows the Lead to start the queue, it starts directly when every safety check passes. \
+                    While a train runs, a train's pull requests join its queue after the same checks: they ride the train after it. \
+                    One pushed to while it waits, or that left a train and is fixed, is queued again the same way. \
                     For What's New, first label one `new` when it brings a feature users will notice, `internal` when they \
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,

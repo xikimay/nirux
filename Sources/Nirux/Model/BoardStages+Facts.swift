@@ -443,7 +443,11 @@ extension BoardStages {
     static func queue(of number: Int, head: String?, in state: ProjectBoard.QueueState?, merged: Set<Int> = []) -> Queue {
         guard let state else { return Queue() }
         let proposed = nextStartList(state, knownMerged: merged).firstIndex(of: number).map { $0 + 1 }
-        var queue = Queue(list: listLock(state).map(QueueList.locked) ?? .open, order: state.isLocked ? nil : proposed)
+        // While a train runs, what its queue doesn't hold may still join the list, after its own.
+        let joins = state.takesAdditions && number != state.trainNumber && !state.entries.contains { $0.number == number }
+        let added = state.additions.firstIndex(of: number).map { state.entries.count + $0 + 1 }
+        var queue = Queue(list: listLock(state, joins: joins).map(QueueList.locked) ?? .open,
+                          order: joins ? added : state.isLocked ? nil : proposed)
         if state.isDryRun {
             queue.dryRun = "Dry run: this build doesn’t change GitHub." + (state.dryRunReason.map { " This build: \($0)." } ?? "")
         }
@@ -502,9 +506,9 @@ extension BoardStages {
         return queue
     }
 
-    private static func listLock(_ state: ProjectBoard.QueueState) -> String? {
+    private static func listLock(_ state: ProjectBoard.QueueState, joins: Bool) -> String? {
         if state.run == .elsewhere { return "Another Nirux runs this repository’s queue: wait until it ends." }
-        if state.isRunning { return "The queue is running: change the list once it stops." }
+        if state.isRunning, !joins { return "The queue is running: change the list once it stops." }
         return state.isConfirming ? "The confirmation sheet is open: change the list once it closes." : nil
     }
 
