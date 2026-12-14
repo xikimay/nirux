@@ -31,12 +31,16 @@ enum CIStatusTool {
         var checkout: @Sendable (String) -> GitContext?
         /// Whether a commit is a folder's HEAD or one of its ancestors.
         var holds: @Sendable (_ folder: String, _ commit: String) -> Bool
+        /// The commit a folder's branch was last pushed as (its `@{push}`).
+        var pushed: @Sendable (String) -> String?
         var sleep: @Sendable (TimeInterval) -> Void
         var now: @Sendable () -> TimeInterval
 
         static let live = Effects(
             gh: GitHub.CLI.installed, checkout: { GitDetect.context(at: $0) },
             holds: { GitCommand.output(["merge-base", "--is-ancestor", $1, "HEAD"], cwd: $0, timeout: 10) != nil },
+            pushed: { GitCommand.output(["rev-parse", "--verify", "--quiet", "@{push}"], cwd: $0, timeout: 10)?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() },
             sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime }
         )
     }
@@ -101,7 +105,9 @@ enum CIStatusTool {
         var pullRequest = first.pullRequest
         // Only the checkout's own pull request waits on its pushes.
         let localHead = first.isCheckouts ? checkout?.identity.head?.lowercased() : nil
-        let gap = { (pullRequest: PRInfo) in headGap(localHead, pullRequest) { effects.holds(folder, $0) } }
+        let gap = { (pullRequest: PRInfo) in
+            headGap(localHead, pullRequest, pushed: { effects.pushed(folder) }, holds: { effects.holds(folder, $0) })
+        }
         var readAt: TimeInterval = 0
         var failure: String?
         while elapsed < TimeInterval(wait), isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap) {
@@ -172,26 +178,31 @@ enum CIStatusTool {
 
     /// The checkout's HEAD where it isn't the pull request's head.
     enum HeadGap: Equatable {
-        /// Past it: a push GitHub doesn't show yet, or none made.
+        /// Pushed, and not on GitHub's pull request yet.
+        case pushed(String)
+        /// Past it, not pushed.
         case unpushed(String)
         /// Behind it or apart: GitHub's head moved on (Update branch), or the
-        /// branch was rewritten.
+        /// branch was rewritten and not pushed.
         case apart(String)
     }
 
-    static func headGap(_ localHead: String?, _ pullRequest: PRInfo, holds: (String) -> Bool) -> HeadGap? {
+    static func headGap(
+        _ localHead: String?, _ pullRequest: PRInfo, pushed: () -> String?, holds: (String) -> Bool
+    ) -> HeadGap? {
         guard let localHead, let pullRequestHead = pullRequest.headRefOid?.lowercased(), localHead != pullRequestHead else { return nil }
+        if pushed() == localHead { return .pushed(localHead) }
         return CITriage.isCommitName(pullRequestHead) && holds(pullRequestHead) ? .unpushed(localHead) : .apart(localHead)
     }
 
     /// Whether a wait goes on: a check runs or waits for a runner, or, while
-    /// it settles, GitHub shows no check yet or a head the checkout is past.
+    /// it settles, GitHub shows no check yet or not the checkout's push.
     static func isAwaited(_ pullRequest: PRInfo, settling: Bool, gap: (PRInfo) -> HeadGap?) -> Bool {
         guard pullRequest.state == .open else { return false }
         if pullRequest.checks.contains(where: { Standing.awaited.contains(standing(of: $0)) }) { return true }
         guard settling else { return false }
         if pullRequest.checks.isEmpty { return true }
-        if case .unpushed = gap(pullRequest) { return true }
+        if case .pushed = gap(pullRequest) { return true }
         return false
     }
 
@@ -265,8 +276,10 @@ enum CIStatusTool {
             lines.append("Reading GitHub again failed (\(stale.failure)): this is what it said \(stale.age) s ago.")
         }
         switch gap {
+        case .pushed(let head)?:
+            lines.append("GitHub doesn't show your push of \(short(head)) on the pull request yet: these checks don't test it.")
         case .unpushed(let head)?:
-            lines.append("Your checkout's HEAD \(short(head)) is past the pull request's head: push it, or call again once GitHub has it.")
+            lines.append("Your checkout's HEAD \(short(head)) is past the pull request's head: push it.")
         case .apart(let head)?:
             lines.append("Your checkout's HEAD is \(short(head)), not the pull request's head: these checks don't test it.")
         case nil: break
@@ -321,7 +334,7 @@ enum CIStatusTool {
         case .failure(let refusal):
             return ": run \(run.id) couldn't be read: \(refusal.text)"
         case .success(let reading):
-            let lines = reading.jobs[check.name] ?? []
+            let lines = reading.jobs[check.name] ?? ["Not red in this attempt: a new one may be running."]
             return ": run \(run.id), attempt \(reading.attempt)" + (reading.note.map { " (\($0))" } ?? "")
                 + lines.map { "\n    " + $0 }.joined()
         }

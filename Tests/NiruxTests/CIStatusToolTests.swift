@@ -26,6 +26,8 @@ final class CIStatusToolTests: XCTestCase {
         var checkout: GitContext? = CIStatusToolTests.checkout(head: CIStatusToolTests.head)
         /// Commits the checkout's HEAD holds besides itself.
         var ancestors: Set<String> = []
+        /// What the branch was last pushed as.
+        var pushed: String?
     }
 
     private static func checkout(head: String) -> GitContext {
@@ -91,6 +93,7 @@ final class CIStatusToolTests: XCTestCase {
             },
             checkout: { _ in world.checkout },
             holds: { _, commit in commit == world.checkout?.identity.head || world.ancestors.contains(commit) },
+            pushed: { _ in world.pushed },
             sleep: { calls.sleep($0) }, now: { calls.now }
         )
         let context = NiruxMCPServer.Context(
@@ -215,19 +218,23 @@ final class CIStatusToolTests: XCTestCase {
         XCTAssertEqual(calls.sleeps, [], "no wait asked")
     }
 
-    /// The log of a run that tested another commit is still read, and says so.
-    func testARunOfAnotherCommitSaysSo() {
+    /// The log of a run that tested another commit is still read, and says
+    /// so; a red check whose job isn't red in the run's attempt may have
+    /// started again.
+    func testARunThatMovedOnSaysSo() {
         let world = World(
-            pullRequests: [Self.pullRequest([Self.check("test", run: 7, conclusion: "FAILURE")])],
-            runViews: [7: Self.runView(head: Self.pushed, [("test", "failure", "Run tests")])],
+            pullRequests: [Self.pullRequest([Self.check("test", run: 7, conclusion: "FAILURE"), Self.check("ui", run: 7, conclusion: "FAILURE")])],
+            runViews: [7: Self.runView(head: Self.pushed, [("test", "failure", "Run tests"), ("ui", "", nil)])],
             logs: [7: Self.log(["##[error]The operation was canceled."])]
         )
         XCTAssertEqual(call([:], world).text, """
-            PR #52 (open) at aaaaaaa: 1 failed.
+            PR #52 (open) at aaaaaaa: 2 failed.
             Failed:
             - Tests / test: run 7, attempt 1 (it tested bbbbbbb, not the head)
                 Failed step: Run tests
                 error: The operation was canceled.
+            - Tests / ui: run 7, attempt 1 (it tested bbbbbbb, not the head)
+                Not red in this attempt: a new one may be running.
             """)
     }
 
@@ -270,26 +277,36 @@ final class CIStatusToolTests: XCTestCase {
     }
 
     /// Just after a push, GitHub may still show the last head's checks, then
-    /// none: the wait gives it a minute, not longer, as a push may never come.
-    /// A checkout behind GitHub's head has nothing to push.
+    /// none: the wait gives it a minute, not longer. A force push too. A HEAD
+    /// not pushed isn't waited for.
     func testAWaitGivesAPushAMinuteToShow() {
         var world = World(pullRequests: [Self.passing, Self.pullRequest([], head: Self.pushed), Self.pullRequest(
             [Self.check("lint", run: 10, conclusion: "SUCCESS")], head: Self.pushed
         )])
         world.checkout = Self.checkout(head: Self.pushed)
-        world.ancestors = [Self.head]
+        world.pushed = Self.pushed
         let calls = Calls()
         XCTAssertEqual(call(["wait": 600], world, calls).text, "PR #52 (open) at bbbbbbb: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
 
         world.pullRequests = [Self.passing]
+        let notShown = Calls()
+        XCTAssertEqual(call(["wait": 600], world, notShown).text, """
+            PR #52 (open) at aaaaaaa: 1 passed.
+            GitHub doesn't show your push of bbbbbbb on the pull request yet: these checks don't test it.
+            Passed: Tests / lint
+            """)
+        XCTAssertEqual(notShown.sleeps, [30, 30])
+
+        world.pushed = Self.head
+        world.ancestors = [Self.head]
         let unpushed = Calls()
         XCTAssertEqual(call(["wait": 600], world, unpushed).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
-            Your checkout's HEAD bbbbbbb is past the pull request's head: push it, or call again once GitHub has it.
+            Your checkout's HEAD bbbbbbb is past the pull request's head: push it.
             Passed: Tests / lint
             """)
-        XCTAssertEqual(unpushed.sleeps, [30, 30])
+        XCTAssertEqual(unpushed.sleeps, [])
 
         world.ancestors = []
         let behind = Calls()
@@ -348,7 +365,7 @@ final class CIStatusToolTests: XCTestCase {
         world.pullRequests = [Self.passing]
         XCTAssertEqual(call(["pull_request": 52], world).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
-            Your checkout's HEAD bbbbbbb is past the pull request's head: push it, or call again once GitHub has it.
+            Your checkout's HEAD bbbbbbb is past the pull request's head: push it.
             Passed: Tests / lint
             """)
         for arguments: [String: Any] in [["wait": 601], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": "52"], ["since": 1]] {
