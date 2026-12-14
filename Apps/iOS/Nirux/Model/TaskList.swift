@@ -24,9 +24,16 @@ final class TaskList {
     private var answering: Set<Asked> = []
     /// Why a wait's answer didn't go, until it goes.
     private var refusals: [Asked: String] = [:]
+    private(set) var permissionConflicts: [PermissionConflict] = []
+
+    func acknowledge(_ conflict: PermissionConflict) {
+        permissionConflicts.removeAll { $0.id == conflict.id }
+    }
+
     /// The space picked: nil for all of them.
     var space: String?
 
+    let notes = LocalNotes()
     let link: PhoneLink
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
@@ -51,12 +58,21 @@ final class TaskList {
 
     var shown: [NiruxCloud.TaskSummary] { tasks.filter { shownSpace == nil || $0.space?.id == shownSpace?.id } }
 
-    /// What the list keeps: every task, or those asking the user something.
-    enum Filter: Hashable { case all, needsYou }
+    enum Filter: Hashable { case all, followed, needsYou }
+
+    func toggleFollow(_ task: NiruxCloud.TaskSummary) {
+        let position = unread.contains(task.id) ? nil : journals[task.id].map { $0.last?.seq ?? 0 }
+        notes.value.toggle(task.id, through: position)
+    }
+
+    func hasNews(_ task: NiruxCloud.TaskSummary) -> Bool {
+        notes.value.hasNews(task.id, in: journal(of: task))
+    }
 
     /// The tasks of a space, or of none.
     struct Group: Identifiable {
         let space: NiruxCloud.Space?
+        let agents: [NiruxCloud.TaskSummary]
         let tasks: [NiruxCloud.TaskSummary]
         var id: String? { space?.id }
     }
@@ -69,12 +85,21 @@ final class TaskList {
     /// The tasks `query` finds and `filter` keeps, by space in the sidebar's
     /// order, those of none last; in each, what asks the user first, then what works.
     func groups(_ filter: Filter, matching query: String) -> [Group] {
-        let found = found(query).filter { filter == .all || isAsking($0) }
+        let found = found(query).filter { task in
+            switch filter {
+            case .all: true
+            case .followed: notes.value.follows(task.id)
+            case .needsYou: isAsking(task)
+            }
+        }
         let ranked = found.filter(isAsking) + found.filter { !isAsking($0) && Self.status($0) == .working }
             + found.filter { !isAsking($0) && Self.status($0) != .working }
         return (spaces.map(Optional.some) + [nil]).compactMap { space in
             let tasks = ranked.filter { $0.space?.id == space?.id }
-            return tasks.isEmpty ? nil : Group(space: space, tasks: tasks)
+            guard !tasks.isEmpty else { return nil }
+            let agents = tasks.filter { $0.role?.kind == .lead } + tasks.filter { $0.role?.kind == .agent }
+            let others = tasks.filter { $0.role == nil }
+            return Group(space: space, agents: agents, tasks: others)
         }
     }
 
@@ -114,11 +139,12 @@ final class TaskList {
         loads += 1
         let load = loads
         do {
-            let listed = try await link.call { try await $0.tasks() }
+            let (listed, complete) = try await link.call { try await $0.taskListing() }
             guard !Task.isCancelled, load == loads else { return }
             tasks = listed
+            if complete { notes.value.keep(Set(listed.map(\.id))) }
             (landed, self.listed, readAt) = (load, load, .now)
-            let followed = listed.filter { Self.status($0) != .stopped }.map { ($0.id, journals[$0.id] ?? []) }
+            let followed = listed.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?
             await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
@@ -134,7 +160,12 @@ final class TaskList {
                 for await read in group where load == loads {
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
-                    if read.error == nil { unread.remove(read.id) } else { unread.insert(read.id) }
+                    if read.error == nil {
+                        unread.remove(read.id)
+                        notes.value.startIfNeeded(read.id, through: read.journal.last?.seq ?? 0)
+                    } else {
+                        unread.insert(read.id)
+                    }
                     trouble = trouble ?? read.error
                 }
             }
@@ -151,6 +182,38 @@ final class TaskList {
             guard !Task.isCancelled, load == loads else { return }
             failure = reading(error)
             landed = load
+        }
+    }
+
+    enum ReplyTarget {
+        case wait(NiruxCloud.Wait)
+        case message(UUID)
+    }
+
+    func reply(
+        _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
+    ) async -> String? {
+        if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
+            return "This wait already has an answer, or has closed."
+        }
+        if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
+            return "This reply is too long to include images. Shorten it or remove the images. Your draft is still here."
+        }
+        do {
+            for picture in pictures {
+                try await link.call { try await $0.upload(picture, to: task.id) }
+            }
+        } catch {
+            return "The photos didn’t go. " + reading(error)
+        }
+        let ids = pictures.map(\.id)
+        switch target {
+        case .message(let key):
+            return await send(.message(text, answers: nil, images: ids), to: task, key: key)
+        case .wait(let wait):
+            let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
+            if await answer(task, message, wait: wait, among: waits()) { return nil }
+            return refusal(wait, in: task) ?? "An answer is already on its way."
         }
     }
 
@@ -179,15 +242,26 @@ final class TaskList {
                 return false
             }
         }
-        let written: NiruxCloud.Entry
+        let written: NiruxCloud.EntryData
         do {
-            written = try await link.call { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }
+            written = try await link.call { try await $0.send(command, to: task.id, key: NiruxCloud.answerKey(task: task.id, wait: wait.id)) }.data
         } catch {
-            refusals[asked] = "The answer didn’t go. " + reading(error)
-            return false
+            if case .permission(let id, _) = command, let decision = PermissionConflict.decision(in: error) {
+                written = .permissionAnswered(wait: id, allow: decision)
+            } else {
+                refusals[asked] = "The answer didn’t go. " + reading(error)
+                return false
+            }
         }
         sent.insert(asked)
-        refusals[asked] = written.data.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
+        if case .permission(let id, let chosen) = command,
+           case .permissionAnswered(id, let recorded) = written, chosen != recorded,
+           case .permission(let tool, let summary) = wait.ask {
+            permissionConflicts.append(PermissionConflict(
+                id: asked, title: task.title, tool: tool, summary: summary, chosen: chosen, recorded: recorded
+            ))
+        }
+        refusals[asked] = written.answer(otherThan: command).map { "This wait already had your answer: \($0)." }
         Task { await load() }
         return refusals[asked] == nil
     }
@@ -206,6 +280,7 @@ final class TaskList {
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
+            notes.erase()
             gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
             return "Your Mac removed this iPhone."
         }
@@ -214,7 +289,7 @@ final class TaskList {
 }
 
 /// A wait of a task: a wait's id is unique only within its task.
-private struct Asked: Hashable {
+struct Asked: Hashable {
     let task: String
     let wait: String
 

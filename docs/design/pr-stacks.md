@@ -82,6 +82,9 @@ call.
   targets the base, so a 6-PR stack takes 6 Retarget + Start. v2, its own PR:
   the engine retargets the next entry in preflight when its base is the head
   of a PR it just merged in this run, then updates it as usual.
+- **A train takes pull requests built on each other whole** (2026-12-13,
+  project-board.md section 3.9), once each targets the base: the ones whose
+  head another holds merge first, and one never rides without them.
 - **Retarget has no confirmation sheet.** It changes no code and can be
   undone. Its tooltip says what it does. A second click while the first runs
   sends the same change again, harmless.

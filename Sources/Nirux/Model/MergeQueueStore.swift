@@ -65,8 +65,11 @@ extension MergeQueue {
         /// A mutating call sent whose effect GitHub hasn't shown yet: "merge
         /// of #52 at abc1234".
         var inFlight: String?
+        /// The engine's `waited`, for the next Start.
+        var waited: [Int]?
 
         init(engine: Engine, dryRun: Bool, savedAt: Date) {
+            waited = engine.waited.isEmpty ? nil : engine.waited
             startedByLead = engine.startedByLead
             cadence = engine.cadence
             repository = engine.settings.repository

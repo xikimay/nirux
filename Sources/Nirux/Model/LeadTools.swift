@@ -267,6 +267,8 @@ enum LeadTools {
                 description: """
                     Queue these pull requests of one repository in the given order. By default the user confirms in a sheet. \
                     If this space allows the Lead to start the queue, it starts directly when every safety check passes. \
+                    While a train runs, a train's pull requests join its queue after the same checks: they ride the train after it. \
+                    One pushed to while it waits, or that left a train and is fixed, is queued again the same way. \
                     For What's New, first label one `new` when it brings a feature users will notice, `internal` when they \
                     won't see it at all; the branch sorts the rest (fix/ is Fixed, else Better).
                     """,
@@ -281,7 +283,7 @@ enum LeadTools {
                             in common, merged without updating.
                             """
                     ],
-                    "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
+                    "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order. A train merges one built on another after it, and first those a train left for a conflict with its riders."],
                     "replace": ["type": "boolean", "default": false, "description": "Replace the idle Board selection only when the user asks. Requires Lead auto-start."],
                     "repo": queueRepoArgument
                 ],

@@ -29,8 +29,14 @@ public struct NiruxCloudClient: Sendable {
 
     /// The tasks this Nirux can read; one it can't (a newer server's) is left out.
     public func tasks() async throws -> [NiruxCloud.TaskSummary] {
+        try await taskListing().tasks
+    }
+
+    /// Missing tasks can be forgotten only when every row was understood.
+    public func taskListing() async throws -> (tasks: [NiruxCloud.TaskSummary], complete: Bool) {
         let listed: [Readable<NiruxCloud.TaskSummary>] = try await send("GET", "tasks", timeout: 15)
-        return listed.compactMap(\.value)
+        let tasks = listed.compactMap(\.value)
+        return (tasks, tasks.count == listed.count)
     }
 
     /// Ownership checks need a complete list, including tasks Settings could skip.
@@ -378,5 +384,67 @@ final class StayOnServer: NSObject, URLSessionTaskDelegate, Sendable {
         newRequest request: URLRequest
     ) async -> URLRequest? {
         nil
+    }
+}
+
+extension NiruxCloud {
+    public struct Picture: Identifiable, Equatable, Sendable {
+        public static let firstProtocol = 7
+        public static let perMessage = 4
+        public static let maxBytes = 1_000_000
+        public static let maxSide = 2_000
+
+        /// Leave room for the private file references in an 8,000-scalar Mac prompt.
+        public static let maxCaption = 7_600
+
+        public static func captionFits(_ text: String) -> Bool {
+            text.unicodeScalars.prefix(maxCaption + 1).count <= maxCaption
+        }
+
+        public enum Format: String, Sendable {
+            case jpeg = "image/jpeg"
+            case png = "image/png"
+            case gif = "image/gif"
+            case webp = "image/webp"
+
+            public var fileExtension: String { String(rawValue.dropFirst("image/".count)) }
+        }
+
+        public let id: UUID
+        public let format: Format
+        public let bytes: Data
+
+        public init?(id: UUID, format: Format, bytes: Data) {
+            guard !bytes.isEmpty, bytes.count <= Self.maxBytes else { return nil }
+            self.id = id
+            self.format = format
+            self.bytes = bytes
+        }
+    }
+}
+
+extension NiruxCloudClient {
+    public func upload(_ image: NiruxCloud.Picture, to taskID: String) async throws {
+        var request = try request("PUT", Self.imagePath(image.id, of: taskID), query: [], body: nil, timeout: 30)
+        request.setValue(image.format.rawValue, forHTTPHeaderField: "Content-Type")
+        request.httpBody = image.bytes
+        let (body, response) = try await transport(request)
+        try Self.check(response, body)
+    }
+
+    public func image(_ id: UUID, of taskID: String) async throws -> NiruxCloud.Picture {
+        var request = try request("GET", Self.imagePath(id, of: taskID), query: [], body: nil, timeout: 20)
+        request.setValue("image/*", forHTTPHeaderField: "Accept")
+        let (body, response) = try await transport(request)
+        try Self.check(response, body)
+        guard let format = response.mimeType.flatMap(NiruxCloud.Picture.Format.init(rawValue:)),
+              let image = NiruxCloud.Picture(id: id, format: format, bytes: body) else {
+            throw Failure.unreadable("the reply’s image is missing, too large or in an unknown format")
+        }
+        return image
+    }
+
+    private static func imagePath(_ id: UUID, of taskID: String) -> String {
+        "tasks/\(taskID)/images/\(id.uuidString.lowercased())"
     }
 }

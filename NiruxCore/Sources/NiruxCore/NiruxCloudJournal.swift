@@ -53,13 +53,15 @@ extension NiruxCloud {
         case status(String)
         /// The Claude conversation the agent runs.
         case session(String)
+        case role(NiruxCloud.Role?)
         /// The space the task is in, as its owner names it last.
         case space(NiruxCloud.Space)
         /// What the agent did since the last steps, in order; `skipped`:
         /// steps before them a full line dropped unwritten.
         case steps([Step], skipped: Int)
         /// `answers`: the wait a user's message answers, when it names one.
-        case message(from: Author, text: String, answers: String?)
+        case message(from: Author, text: String, answers: String?, images: [UUID] = [])
+        case speaks(Side, version: Int)
         /// Opens the wait `wait`: the agent asks to use `tool`.
         case permissionRequested(wait: String, tool: String, summary: String)
         case permissionAnswered(wait: String, allow: Bool)
@@ -130,7 +132,7 @@ extension NiruxCloud {
             let open = Set(openWaits(entries))
             let read = entries.reduce(into: (said: said, news: [News]())) { read, entry in
                 switch entry.data {
-                case .message(.agent, let text, _):
+                case .message(.agent, let text, _, _):
                     read.said = text
                 case .waitOpened(let wait):
                     if open.contains(wait) { read.news.append(.turnEnded(message: read.said)) }
@@ -155,12 +157,16 @@ extension NiruxCloud.EntryData: Codable {
         var from: NiruxCloud.Author?
         var text: String?
         var answers: String?
+        var images: [UUID]?
+        var side: NiruxCloud.Side?
+        var `protocol`: Int?
         var requestId: String?
         var tool: String?
         var summary: String?
         var allow: Bool?
         var wait: String?
         var by: Int?
+        var role: NiruxCloud.Role?
         var space: NiruxCloud.Space?
         var steps: [NiruxCloud.Step]?
         var skipped: Int?
@@ -179,13 +185,20 @@ extension NiruxCloud.EntryData: Codable {
             return fields.status.map(Self.status)
         case "agent.session":
             return fields.id.map(Self.session)
+        case "task.role":
+            return .role(fields.role)
         case "task.space":
             return fields.space.map(Self.space)
         case "steps":
             return fields.steps.map { .steps($0, skipped: fields.skipped ?? 0) }
         case "message":
             guard let from = fields.from, let text = fields.text else { return nil }
-            return .message(from: from, text: text, answers: fields.answers)
+            let images = fields.images ?? []
+            guard images.count <= NiruxCloud.Picture.perMessage, Set(images).count == images.count else { return nil }
+            return .message(from: from, text: text, answers: fields.answers, images: images)
+        case "side.speaks":
+            guard let side = fields.side, let version = fields.protocol else { return nil }
+            return .speaks(side, version: version)
         case "permission.requested":
             guard let wait = fields.requestId, let tool = fields.tool, let summary = fields.summary else { return nil }
             return .permissionRequested(wait: wait, tool: tool, summary: summary)
@@ -205,9 +218,12 @@ extension NiruxCloud.EntryData: Codable {
         switch self {
         case .status(let status): ("task.status", Fields(status: status))
         case .session(let id): ("agent.session", Fields(id: id))
+        case .role(let role): ("task.role", Fields(role: role))
         case .space(let space): ("task.space", Fields(space: space))
         case .steps(let steps, let skipped): ("steps", Fields(steps: steps, skipped: skipped))
-        case .message(let from, let text, let answers): ("message", Fields(from: from, text: text, answers: answers))
+        case .message(let from, let text, let answers, let images):
+            ("message", Fields(from: from, text: text, answers: answers, images: images.isEmpty ? nil : images))
+        case .speaks(let side, let version): ("side.speaks", Fields(side: side, protocol: version))
         case .permissionRequested(let wait, let tool, let summary):
             ("permission.requested", Fields(requestId: wait, tool: tool, summary: summary))
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
@@ -223,7 +239,11 @@ extension NiruxCloud.EntryData: Codable {
         }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(written.type, forKey: .type)
-        try container.encode(fields, forKey: .data)
+        if case .role(nil) = self {
+            try container.encode(["role": NiruxCloud.Role?.none], forKey: .data)
+        } else {
+            try container.encode(fields, forKey: .data)
+        }
     }
 }
 

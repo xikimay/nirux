@@ -436,14 +436,14 @@ final class MergeQueueGitHubTests: XCTestCase {
             .hasPrefix("not the notarized release (OSStatus -67050: "))
 
         let dryRun = MergeQueue.client(environment: [:], bundleURL: installed, signature: .notRelease(errSecCSReqFailed),
-                                       live: live)
+                                       live: { _ in live })
         XCTAssertTrue(dryRun.isDryRun)
         XCTAssertFalse(dryRun.allowsLeadStart)
         let override = MergeQueue.client(environment: ["NIRUX_MERGE_QUEUE_LIVE": "1"], bundleURL: installed,
-                                         signature: adHoc(), live: live)
+                                         signature: adHoc(), live: { _ in live })
         XCTAssertFalse(override.isDryRun)
         XCTAssertFalse(override.allowsLeadStart)
-        XCTAssertTrue(MergeQueue.client(environment: [:], bundleURL: installed, signature: release(), live: live).allowsLeadStart)
+        XCTAssertTrue(MergeQueue.client(environment: [:], bundleURL: installed, signature: release(), live: { _ in live }).allowsLeadStart)
         let mutation = MergeQueue.Mutation.merge(number: 52, head: MQ.sha("a"), method: .merge)
         guard case .dryRun(let command, let reason) = dryRun.mutate(mutation, settings: settings) else {
             return XCTFail("a dry run sent a mutation")

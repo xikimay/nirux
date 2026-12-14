@@ -96,18 +96,23 @@ final class BoardStagesView: NSView {
     /// An item of a repository header's menu.
     enum SectionMenuItem: Equatable {
         case clearQueue(repository: GitHubRepository, blocked: String?)
+        /// While a train runs: confirm what the list holds for the train after it.
+        case addToTrain(count: Int, blocked: String?)
         case boardSettings
         /// Focuses the main checkout's workspace, or opens a shell there.
         case openMainCheckout(path: String)
 
         var blocked: String? {
-            if case .clearQueue(_, let reason) = self { return reason }
-            return nil
+            switch self {
+            case .clearQueue(_, let reason), .addToTrain(_, let reason): return reason
+            case .boardSettings, .openMainCheckout: return nil
+            }
         }
 
         var title: String {
             switch self {
             case .clearQueue: return "Clear Queue"
+            case .addToTrain(let count, _): return "Add \(count) to the Next Train…"
             case .boardSettings: return "Board Settings…"
             case .openMainCheckout: return "Open Main Checkout"
             }

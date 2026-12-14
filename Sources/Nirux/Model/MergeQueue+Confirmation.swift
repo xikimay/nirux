@@ -1,4 +1,5 @@
 import Foundation
+import NiruxCore
 
 // MARK: - The confirmation sheet (docs/design/project-board.md, section 4)
 
@@ -130,9 +131,11 @@ extension MergeQueue {
         /// A train only takes green pull requests: why not, when one is red.
         let trainRefusal: String?
         private(set) var cadence: Cadence = .standard
+        /// A train runs: these join its queue, for the train after it.
+        private(set) var joinsRunningTrain = false
 
         var offeredCadences: [Cadence] {
-            Cadence.allCases.filter { Self.unavailability(of: $0, settings: settings) == nil }
+            joinsRunningTrain ? [.train] : Cadence.allCases.filter { Self.unavailability(of: $0, settings: settings) == nil }
         }
 
         func refusal(for cadence: Cadence) -> String? {
@@ -158,7 +161,8 @@ extension MergeQueue {
 
         /// Why a cadence can't be chosen: "Train unavailable. …".
         var unavailableNotes: [String] {
-            [Cadence.expressDisjoint, .train].compactMap { cadence in refusal(for: cadence).map { "\(cadence.title) unavailable. " + $0 } }
+            (joinsRunningTrain ? [.train] : [Cadence.expressDisjoint, .train])
+                .compactMap { cadence in refusal(for: cadence).map { "\(cadence.title) unavailable. " + $0 } }
         }
 
         mutating func select(_ cadence: Cadence) {
@@ -166,7 +170,13 @@ extension MergeQueue {
             self.cadence = cadence
         }
 
-        var canStart: Bool { refusals.isEmpty && !items.isEmpty }
+        /// Only a train's cadence joins one that runs: nothing to confirm where a train refuses these.
+        mutating func joinRunningTrain() {
+            joinsRunningTrain = true
+            select(.train)
+        }
+
+        var canStart: Bool { refusals.isEmpty && !items.isEmpty && (!joinsRunningTrain || cadence == .train) }
         var entries: [ConfirmedEntry] { items.map(\.entry) }
 
         /// Moves an item up (-1) or down (+1): the user's order, never
@@ -180,7 +190,8 @@ extension MergeQueue {
         var summary: String {
             let count = items.count
             if cadence == .train {
-                let lands = "land \(count) pull request\(count == 1 ? "" : "s") into \(settings.baseBranch) in one train: one run "
+                let train = joinsRunningTrain ? "the train after the one running" : "one train"
+                let lands = "land \(count) pull request\(count == 1 ? "" : "s") into \(settings.baseBranch) in \(train): one run "
                     + "of the required checks" + (settings.postMergeWorkflow.map { ", then \($0) once" } ?? "")
                 return isDryRun ? "A real queue would \(lands). This dry run changes nothing on GitHub." : "The queue will \(lands)."
             }
@@ -249,14 +260,22 @@ extension MergeQueue {
             let base = settings.baseBranch
             let checks = "\(settings.requiredChecks.joined(separator: ", ")) (up to \(settings.checksTimeoutMinutes) minutes)"
             return [
-                "In one train, in this order:",
+                joinsRunningTrain ? "In the train after the one running, on \(base)’s tip once it has landed (the one running isn’t changed):"
+                    : "In one train:",
                 "• Check each pull request: open, at the head shown here, none of its checks red. Its required checks aren’t "
                     + "awaited: the train runs them.",
-                "• On GitHub, start a branch nirux-train/… at the tip of \(base) and merge each head into it. The heads stay as "
-                    + "shown: no branch update, rebase or force push.",
-                "• Open a pull request of the train into \(base) and wait for its required checks: \(checks).",
+                "• On this Mac, merge each head with git on the tip of \(base), in a repository of Nirux’s own: no checkout, "
+                    + "branch or setting of yours changes, and the heads stay as shown (no branch update, rebase or force push). "
+                    + "They merge in this order, those a train left for a conflict with its riders first, and one built on "
+                    + "another after it. The merge commits are by gh’s GitHub account, unsigned.",
+                "• On a conflict, as many pull requests as merge together ride (past \(MergeTrain.searchLimit), those that "
+                    + "merge in that order). The others leave the train, named with the files; git never picks a side. So does "
+                    + "one that holds the commits of an open pull request outside the train.",
+                "• Push the train to GitHub as a new branch nirux-train/… (never over a branch already there), open its pull "
+                    + "request into \(base) and wait for its required checks: \(checks).",
                 "• Merge it with a merge commit, pinned to its head (gh pr merge --merge --match-head-commit), if \(base) hasn’t "
-                    + "moved and each pull request is still at its head. Each pull request then reads merged; the queue checks it.",
+                    + "moved, each pull request is still at its head and no other open pull request sits at one of its commits. "
+                    + "Each pull request then reads merged; the queue checks it, and that \(base) holds the files the checks ran on.",
                 "• A red train closes, and its pull requests ride again in two halves, one train at a time. A pull request alone "
                     + "on a red train leaves it; the others still ride.",
                 settings.postMergeWorkflow.map { "• Then wait up to \(settings.postMergeTimeoutMinutes) minutes for \($0), after each train that lands." }
