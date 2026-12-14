@@ -705,7 +705,7 @@ final class MissionDeliveryTests: XCTestCase {
         let result = try XCTUnwrap(store.accept(childEvent(.completed, heavy, at: 30), enabled: true))
         let typed = try XCTUnwrap(MissionPromptText.text(for: result, childTitle: String(repeating: "t", count: 300), parentTitle: nil))
         XCTAssertLessThanOrEqual(typed.unicodeScalars.count, TypedPromptSanitizer.maxCharacters)
-        XCTAssertTrue(typed.hasSuffix(MissionPromptText.cutNote), String(typed.suffix(40)))
+        XCTAssertTrue(typed.hasSuffix(MissionPromptText.cutMark), "a parent other than the Lead has no read_thread: " + String(typed.suffix(40)))
     }
 
     /// A list repeats a long question or result cut, and says so.
@@ -713,7 +713,7 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertEqual(MissionPromptText.listed("Done.", limit: 10), "Done.")
         XCTAssertEqual(
             MissionPromptText.listed("Merged #12 and #13.", limit: 10),
-            "Merged #1… (10 more characters; read_thread has it whole)"
+            "Merged #1… (10 more characters cut; the Lead's read_thread has it whole)"
         )
     }
 

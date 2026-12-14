@@ -146,7 +146,8 @@ sessions that used them; each agent shortened it and ran the command again.
   and says how many it left out; `read_thread` adds the open question and
   the result whole when its summary cut them (`TaskThread.wholeMessages`).
 - Typed, a question's or a result's words give way only past the scalars
-  Nirux types, ending on `MissionPromptText.cutNote`; a question keeps the
+  Nirux types, ending on `MissionPromptText.cutNote` for the Lead (which
+  has read_thread) and `cutMark` for another parent; a question keeps the
   line that names it. The reply popover scrolls a question taller than
   `maxQuestionHeight`.
 - A turn's last line sent on as its question stays at 500

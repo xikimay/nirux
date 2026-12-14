@@ -118,10 +118,11 @@ extension TaskThread {
     /// The open question and the result the summary cut, whole: where
     /// list_tasks and a typed message that gave way send the reader.
     static func wholeMessages(_ events: [Event]) -> [String] {
-        let open = questions(in: events).last(where: \.isOpen)?.asked.text
-        let result = events.last { $0.kind == .result }?.text
-        return [("Open question, whole", open, 200), ("Result, whole", result, 280)].compactMap { label, text, shown in
-            text.map(MissionPromptText.quoted).flatMap { $0.count > shown ? label + " · " + $0 : nil }
+        let open = questions(in: events).filter(\.isOpen).suffix(3).map { ("Open question \($0.asked.ref ?? ""), whole", $0.asked.text, 200) }
+        let result = events.last { $0.kind == .result }.map { ("Result, whole", $0.text, 280) }
+        return (open + [result].compactMap { $0 }).compactMap { label, text, shown in
+            guard let text, MissionPromptText.quoted(text).count > shown else { return nil }
+            return label + " · " + DailyPass.quote(text, maxLength: MissionEventCLI.maxMessageLength)
         }
     }
 }
