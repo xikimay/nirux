@@ -185,6 +185,38 @@ final class TaskList {
         }
     }
 
+    enum ReplyTarget {
+        case wait(NiruxCloud.Wait)
+        case message(UUID)
+    }
+
+    func reply(
+        _ text: String, pictures: [NiruxCloud.Picture], to task: NiruxCloud.TaskSummary, target: ReplyTarget, waits: () -> [NiruxCloud.Wait]
+    ) async -> String? {
+        if case .wait(let wait) = target, !asks(wait, in: task, among: waits()) || isAnswering(wait, in: task) {
+            return "This wait already has an answer, or has closed."
+        }
+        if !pictures.isEmpty, !NiruxCloud.Picture.captionFits(text) {
+            return "This reply is too long to include images. Shorten it or remove the images. Your draft is still here."
+        }
+        do {
+            for picture in pictures {
+                try await link.call { try await $0.upload(picture, to: task.id) }
+            }
+        } catch {
+            return "The photos didn’t go. " + reading(error)
+        }
+        let ids = pictures.map(\.id)
+        switch target {
+        case .message(let key):
+            return await send(.message(text, answers: nil, images: ids), to: task, key: key)
+        case .wait(let wait):
+            let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
+            if await answer(task, message, wait: wait, among: waits()) { return nil }
+            return refusal(wait, in: task) ?? "An answer is already on its way."
+        }
+    }
+
     /// Answers `wait` of `task` once, while it still asks among `waits`,
     /// the freshest known; allows a push or a merge only once Face ID says
     /// it's the owner. Whether the server has this answer.
