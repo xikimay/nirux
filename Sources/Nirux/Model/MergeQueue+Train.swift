@@ -4,12 +4,13 @@ import Foundation
 
 extension MergeQueue {
     /// The batch a Train cadence lands: a branch of Nirux's at the base's
-    /// tip, one merge commit per pull request on it, made by GitHub, and the
-    /// pull request that lands it. The pull requests' heads never change:
-    /// each reads merged once the train brings its head into the base, which
-    /// the queue checks rather than assumes.
+    /// tip, one merge commit per pull request on it, made by git on this Mac
+    /// and pushed at once, and the pull request that lands it. The pull
+    /// requests' heads never change: each reads merged once the train brings
+    /// its head into the base, which the queue checks rather than assumes.
     struct Train: Equatable, Codable, Sendable {
         enum Step: Equatable, Codable, Sendable {
+            /// Its branch is on GitHub, its pull request not opened yet.
             case composing
             case opening
             case waitingForChecks
@@ -40,9 +41,16 @@ extension MergeQueue {
         var mergeCommit: String?
         /// The workflow run its one rerun went to.
         var rerunOf: Int?
-        /// Its head's tree, once read.
+        /// Its head's tree: the files its checks run on.
         var tree: String?
+        /// The commits it brings to the base, its own merges included. Not
+        /// saved: a queue never resumes.
+        var commits: Set<String> = []
         var step = Step.composing
+
+        private enum CodingKeys: String, CodingKey {
+            case branch, base, head, parts, number, mergeCommit, rerunOf, tree, step
+        }
 
         /// Its part for this pull request, once the train landed.
         func landedPart(_ number: Int) -> Part? {
@@ -103,16 +111,23 @@ extension MergeQueue {
     }
 }
 
+extension MergeQueue.Train {
+    /// A train git composed, published as `branch`.
+    init(_ composition: MergeQueue.Composition, branch: String) {
+        self.init(branch: branch, base: composition.base, head: composition.head, parts: composition.parts, tree: composition.tree,
+                  commits: composition.commits)
+    }
+}
+
 extension MergeQueue.Engine {
     /// Why a train request was sent.
     enum TrainPurpose: Equatable, Sendable {
         case preflight
         case base
-        case create(base: String)
-        case created(base: String, result: MergeQueue.MutationResult)
-        case part(index: Int, from: String)
-        case partTip(index: Int, from: String, result: MergeQueue.MutationResult)
-        case partCommit(index: Int, from: String, tip: String)
+        case compose(MergeQueue.CompositionRequest)
+        case publish(MergeQueue.Composition)
+        /// The push got no clear answer: where the branch is then, for the stop.
+        case unclearPush(head: String, result: MergeQueue.MutationResult)
         case open
         case opened(MergeQueue.MutationResult)
         case checks(head: String)
@@ -148,7 +163,12 @@ extension MergeQueue.Engine {
     /// "waiting for the checks of train #781 (#12, #14)".
     var trainStatusText: String {
         let numbers = Self.numbers(riders.map { entries[$0].number })
-        guard let train else { return "checking \(numbers) for a train" }
+        guard let train else {
+            switch purpose {
+            case .train(.compose)?, .train(.publish)?, .train(.unclearPush)?: return "composing a train of \(numbers)"
+            default: return "checking \(numbers) for a train"
+            }
+        }
         if case .train(.baseRunWait)? = purpose {
             return "\(train.name) waiting for the \(GitHub.workflowLabel(settings.postMergeWorkflow)) on "
                 + "\(settings.baseBranch) before merging (\(numbers))"
@@ -176,7 +196,7 @@ extension MergeQueue.Engine {
     /// pushed to it.
     func trainCleanup(for reason: MergeQueue.StopReason) -> MergeQueue.Mutation? {
         switch purpose {
-        case .train(.cleanup)?, .train(.leave)?, .train(.partCommit)?: return nil
+        case .train(.cleanup)?, .train(.leave)?: return nil
         default: break
         }
         // A push to the train's own branch: its head isn't the queue's any more.
@@ -256,10 +276,9 @@ extension MergeQueue.Engine {
     }
 
     func trainUnconfirmedMutation(_ step: TrainPurpose) -> MergeQueue.Mutation? {
-        if case .created(let base, _) = step { return .createBranch(name: trainBranch, commit: base) }
+        if case .unclearPush(let head, _) = step { return .publishTrain(branch: trainBranch, commit: head) }
         guard let train else { return nil }
         switch step {
-        case .partTip(let index, _, _): return partMutation(index, into: train.branch)
         case .opened: return openMutation(train)
         case .landConfirm(let head, _, _): return train.number.map { .merge(number: $0, head: head, method: .merge) }
         default: return nil
@@ -286,8 +305,9 @@ extension MergeQueue.Engine {
     }
 
     /// Each pull request must be open on the base, at its confirmed head,
-    /// free of conflicts, its agents idle and none of its checks red. Its
-    /// required checks aren't awaited: the train runs them on its code.
+    /// its agents idle and none of its checks red. Its required checks
+    /// aren't awaited: the train runs them on its code. Conflicts are git's
+    /// to find when it composes the train.
     private mutating func trainPreflightRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult], now: TimeInterval) {
         var locals: [(index: Int, local: MergeQueue.LocalState)] = []
         for index in riders {
@@ -299,10 +319,6 @@ extension MergeQueue.Engine {
             guard pullRequest.headOid == entry.confirmedHead else {
                 return stop(changed(index: index, head: pullRequest.headOid), on: index)
             }
-            if pullRequest.mergeable == "CONFLICTING" {
-                drop(index, conflict(pullRequest))
-                continue
-            }
             let verdict = MergeQueue.candidateVerdict(checks, settings: settings, cadence: cadence)
             if let refusal = trainRefusal(verdict, entry: entry, url: pullRequest.url) { return stop(refusal, on: index) }
             locals.append((index: index, local: local))
@@ -311,7 +327,7 @@ extension MergeQueue.Engine {
         let isHeld = holdForLocal(locals, now: now) { engine in engine.trainPreflight(after: MergeQueue.Limits.pollInterval) }
         guard !isHeld else { return }
         for index in riders { entries[index].step = .inTrain }
-        read([.branch(settings.baseBranch)], for: .train(.base))
+        read([.branch(settings.baseBranch), .openHeads, .viewer], for: .train(.base))
     }
 
     /// Why a pull request's own checks keep it out of a train.
@@ -321,82 +337,111 @@ extension MergeQueue.Engine {
             + "#\(entry.number) at \(Self.short(entry.confirmedHead)): any red check keeps it out of a train, required or not.", url: url)
     }
 
-    // MARK: Compose: the base's tip, then one merge per pull request
+    // MARK: Compose: git merges the batch on the base's tip, one push publishes it
 
+    /// The base's tip, every open pull request's head and gh's account:
+    /// what git composes the train from. Those that already left a train
+    /// for a conflict with its riders come first.
     private mutating func trainBaseRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult]) {
-        guard case .branch(let tip)? = answers[.branch(settings.baseBranch)] else { return missingAnswer() }
+        guard case .branch(let tip)? = answers[.branch(settings.baseBranch)], let open = answers.openHeads,
+              case .viewer(let identity)? = answers[.viewer]
+        else { return missingAnswer() }
         guard let tip else {
             return stop(MergeQueue.StopReason(kind: .github, message: "GitHub doesn’t know \(settings.baseBranch)."))
         }
-        mutate(.createBranch(name: trainBranch, commit: tip), for: .train(.create(base: tip)))
-    }
-
-    /// The next pull request's head merged into the train, in the confirmed
-    /// order; then the train's pull request.
-    private mutating func mergeNextPart(now: TimeInterval) {
-        guard let train else { return missingAnswer() }
-        guard !riders.isEmpty else { return batchLeft(now: now) }
-        guard let index = riders.first(where: { index in
-            !train.parts.contains { $0.number == entries[index].number }
-        }) else { return openTrain() }
-        mutate(partMutation(index, into: train.branch), for: .train(.part(index: index, from: train.head)))
-    }
-
-    private func partMutation(_ index: Int, into branch: String) -> MergeQueue.Mutation {
-        let entry = entries[index]
-        let owner = settings.repository.prefix { $0 != "/" }
-        return .mergeIntoBranch(branch: branch, head: entry.confirmedHead,
-                                message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
-    }
-
-    /// GitHub's merge of the pull request's head: on top of the train's
-    /// previous head, made by GitHub (`web-flow`).
-    private mutating func partCommitRead(_ commit: MergeQueue.CommitInfo, index: Int, from: String, tip: String, now: TimeInterval) {
-        guard let train else { return missingAnswer() }
-        let entry = entries[index]
-        guard commit.committerLogin == "web-flow", commit.parents == [from, entry.confirmedHead] else {
-            return stop(MergeQueue.StopReason(kind: .train, message: "The train’s branch \(train.branch) moved to "
-                + "\(Self.short(tip)), which isn’t GitHub’s merge of #\(entry.number) into \(Self.short(from)): someone else "
-                + "pushed to it.", url: compareURL(from, tip)))
+        if let unlisted = riders.map({ entries[$0] }).first(where: { open[$0.number] != $0.confirmedHead }) {
+            return stop(MergeQueue.StopReason(kind: .github, message: "GitHub’s list of open pull requests doesn’t show "
+                + "#\(unlisted.number) at \(Self.short(unlisted.confirmedHead)), the head just checked: no train is composed from a "
+                + "list that may miss others."))
         }
-        self.train?.parts.append(MergeQueue.Train.Part(number: entry.number, commit: tip))
-        self.train?.head = tip
-        self.train?.tree = commit.tree
-        note("Merged #\(entry.number) into the train as \(Self.short(tip))")
-        mergeNextPart(now: now)
+        waited.removeAll { open[$0] == nil }
+        let first = waited.compactMap { number in riders.first { entries[$0].number == number } }
+        let order = first + riders.filter { !first.contains($0) }
+        let owner = settings.repository.prefix { $0 != "/" }
+        let request = MergeQueue.CompositionRequest(
+            base: tip,
+            riders: order.map { entries[$0] }.map { entry in
+                .init(number: entry.number, head: entry.confirmedHead, message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
+            },
+            waited: first.count, open: open, identity: identity
+        )
+        note("Composing a train of \(Self.numbers(order.map { entries[$0].number })) on \(settings.baseBranch) at \(Self.short(tip))")
+        read([.composition(request)], for: .train(.compose(request)))
+    }
+
+    /// git's train: the pull requests it left out leave the batch, the
+    /// others are published as one branch, in the order git merged them.
+    private mutating func composed(_ answer: MergeQueue.CompositionAnswer, now: TimeInterval) {
+        let composition: MergeQueue.Composition
+        switch answer {
+        case .composed(let made): composition = made
+        case .failed(let message), .notFetched(let message):
+            return stop(MergeQueue.StopReason(kind: .train, message: "Nirux couldn’t compose the train: \(message) Nothing was published."))
+        }
+        for left in composition.leftOut {
+            guard let index = riders.first(where: { entries[$0].number == left.number }) else { return missingAnswer() }
+            if case .conflicts = left.reason, !waited.contains(left.number) { waited.append(left.number) }
+            drop(index, leftOut(left))
+        }
+        let merged = composition.parts.compactMap { part in riders.first { entries[$0].number == part.number } }
+        guard merged.count == composition.parts.count, Set(merged) == Set(riders) else { return missingAnswer() }
+        // A red train's halves then follow the order git merged in.
+        groups[0] = merged + groups[0].filter { !merged.contains($0) }
+        guard !merged.isEmpty else { return batchLeft(now: now) }
+        let batch = Self.numbers(merged.map { entries[$0].number })
+        let on = "\(settings.baseBranch) at \(Self.short(composition.base))"
+        guard composition.head != composition.base else {
+            return stop(MergeQueue.StopReason(kind: .train, message: "\(on) already holds the head of \(batch): nothing to land."))
+        }
+        // Several pull requests split without a run; one alone leaves only on a run of its own.
+        if let red = redTrees[composition.tree], merged.count > 1 {
+            note("\(batch) on \(on) gives the files of a red train: not run again")
+            return ride(after: red.appending(" \(batch) on \(on) gives the same files, so it wasn’t run again."), now: now)
+        }
+        note("Composed \(batch) on \(on) as \(Self.short(composition.head))")
+        mutate(.publishTrain(branch: trainBranch, commit: composition.head), for: .train(.publish(composition)))
+    }
+
+    /// Why git left a pull request out. A conflict with the train's other
+    /// pull requests is with the base too once the train lands, so its
+    /// agent resolves it by merging the base then.
+    private func leftOut(_ left: MergeQueue.Composition.LeftOut) -> MergeQueue.StopReason {
+        let url = "https://\(settings.gitHubRepository.host)/\(settings.repository)/pull/\(left.number)"
+        let base = settings.baseBranch
+        let files = { (paths: [String]) in paths.isEmpty ? "" : " in \(WorktreeCleanup.summarized(paths))" }
+        switch left.reason {
+        case .conflictsWithBase(let paths):
+            return MergeQueue.StopReason(kind: .conflict, message: "#\(left.number) conflicts with \(base)\(files(paths)).", url: url)
+        case .conflicts(let others, let paths):
+            return MergeQueue.StopReason(kind: .conflict, message: "#\(left.number) conflicts with \(Self.numbers(others)), merged in "
+                + "this train\(files(paths)): it merges on \(base) alone.", url: url)
+        case .needs(let other):
+            return MergeQueue.StopReason(kind: .dependency, message: "#\(left.number) holds the head of #\(other), which isn’t in this "
+                + "train: landing it would land #\(other) unchecked. It rides with #\(other), or once #\(other) landed.", url: url)
+        }
+    }
+
+    /// git reported the branch created: the train's, to open and to delete
+    /// on a stop.
+    private mutating func published(_ composition: MergeQueue.Composition) {
+        train = MergeQueue.Train(composition, branch: trainBranch)
+        note("Published the train \(trainBranch) at \(Self.short(composition.head))")
+        openTrain()
     }
 
     private mutating func openTrain() {
         guard let train else { return missingAnswer() }
-        // Several pull requests split without a run; one alone leaves only on a run of its own.
-        if let tree = train.tree, let red = redTrees[tree], riders.count > 1 {
-            let batch = Self.numbers(riders.map { entries[$0].number })
-            note("\(batch) on \(settings.baseBranch) at \(Self.short(train.base)) gives the files of a red train: not run again")
-            return redTrain(red.appending(" \(batch) on \(settings.baseBranch) at \(Self.short(train.base)) gives the same files, so "
-                + "it wasn’t run again."))
-        }
         self.train?.step = .opening
         mutate(openMutation(train), for: .train(.open))
     }
 
     private func openMutation(_ train: MergeQueue.Train) -> MergeQueue.Mutation {
         let list = riders.map { "- #\(entries[$0].number) at \(entries[$0].confirmedHead)" }.joined(separator: "\n")
-        let body = "Nirux’s merge queue lands these pull requests in one CI run, merged in this order on "
+        let body = "Nirux’s merge queue lands these pull requests in one CI run, merged by git in this order on "
             + "\(settings.baseBranch) at \(train.base):\n\n\(list)\n\nTheir heads don’t change: each one reads merged once this "
             + "pull request is merged."
         return .openPullRequest(base: settings.baseBranch, head: train.branch,
                                 title: "Merge train: \(Self.numbers(riders.map { entries[$0].number }))", body: body)
-    }
-
-    /// GitHub's 409: a conflict with the base, or with the pull requests
-    /// merged before it, which are on the base too once the train lands, so
-    /// its agent resolves it by merging the base then.
-    private func partConflict(_ index: Int, after parts: [MergeQueue.Train.Part]) -> MergeQueue.StopReason {
-        let number = entries[index].number
-        let url = "https://\(settings.gitHubRepository.host)/\(settings.repository)/pull/\(number)"
-        let with = parts.isEmpty ? settings.baseBranch
-            : "\(settings.baseBranch) or with \(Self.numbers(parts.map(\.number))), merged before it in the train"
-        return MergeQueue.StopReason(kind: .conflict, message: "#\(number) conflicts with \(with).", url: url)
     }
 
     /// Why the train's pull request can't go on; one no longer open is left
@@ -523,7 +568,7 @@ extension MergeQueue.Engine {
         guard let number = train?.number else { return missingAnswer() }
         current = nil
         train?.step = .merging
-        var reads: [MergeQueue.Read] = [.pullRequest(number), .checks(head), .compare(base: settings.baseBranch, head: head)]
+        var reads: [MergeQueue.Read] = [.pullRequest(number), .checks(head), .compare(base: settings.baseBranch, head: head), .openHeads]
         for entry in riders.map({ entries[$0] }) {
             reads += [.pullRequest(entry.number), .local(branch: entry.branch, head: entry.confirmedHead)]
         }
@@ -532,11 +577,13 @@ extension MergeQueue.Engine {
     }
 
     /// Everything again before the merge: the train's pull request, its
-    /// checks, the base still at the tip it was built on, and each pull
-    /// request still open at its confirmed head with its agents idle.
+    /// checks, the base still at the tip it was built on, each pull request
+    /// still open at its confirmed head with its agents idle, and no other
+    /// open pull request at a commit the train holds.
     private mutating func trainMergeChecksRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult], head: String, now: TimeInterval) {
         guard let train, let number = train.number, let pullRequest = answers.pullRequest(number),
-              let checks = answers.checks(head), let comparison = answers.comparison(base: settings.baseBranch, head: head)
+              let checks = answers.checks(head), let comparison = answers.comparison(base: settings.baseBranch, head: head),
+              let open = answers.openHeads
         else { return missingAnswer() }
         if landedOutside(pullRequest, now: now) { return }
         if let problem = trainProblem(pullRequest) { return stop(problem) }
@@ -579,10 +626,18 @@ extension MergeQueue.Engine {
             engine.trainMergeChecks(head: head, after: MergeQueue.Limits.pollInterval)
         }
         guard !isHeld else { return }
-        guard pullRequest.mergeable == "MERGEABLE" else {
+        let riding = Set(riders.map { entries[$0].number } + [number])
+        if let other = open.filter({ !riding.contains($0.key) && train.commits.contains($0.value) }).keys.min() {
+            return stop(MergeQueue.StopReason(kind: .train, message: "#\(other) is open at a commit \(train.name) holds, and it isn’t "
+                + "one of its pull requests: landing the train would mark #\(other) merged unchecked. Queue it with them, or close it.",
+                url: "https://\(settings.gitHubRepository.host)/\(settings.repository)/pull/\(other)"))
+        }
+        guard pullRequest.mergeable == "MERGEABLE", open[number] == head else {
             guard let delay = unknownDelay(now: now) else {
+                let why = pullRequest.mergeable == "MERGEABLE" ? "its list of open pull requests doesn’t show it"
+                    : "mergeable: \(pullRequest.mergeable)"
                 return stop(MergeQueue.StopReason(kind: .merge, message: "GitHub still can’t say whether \(train.name) can merge "
-                    + "(mergeable: \(pullRequest.mergeable)) after 2 minutes."))
+                    + "(\(why)) after 2 minutes."))
             }
             return trainMergeChecks(head: head, after: delay)
         }
@@ -639,15 +694,20 @@ extension MergeQueue.Engine {
     private mutating func trainLanded(_ commit: String, now: TimeInterval) {
         train?.step = .verifying(commit)
         clocks.step = now
-        read(riders.map { .pullRequest(entries[$0].number) }, for: .train(.landed(commit: commit)))
+        read([.commit(commit)] + riders.map { .pullRequest(entries[$0].number) }, for: .train(.landed(commit: commit)))
     }
 
-    /// GitHub marks a pull request merged once its head reaches the base.
-    /// That is observed, not documented: a pull request that doesn't read
-    /// merged in time stops the queue loudly.
+    /// The base now holds the files the train's checks ran on, and GitHub
+    /// marks a pull request merged once its head reaches the base: one that
+    /// doesn't read merged in time stops the queue loudly.
     private mutating func trainLandedRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult], commit: String, now: TimeInterval) {
-        guard let train else { return missingAnswer() }
+        guard let train, let landed = answers.commit(commit) else { return missingAnswer() }
         current = nil
+        guard landed.tree == train.tree else {
+            return stop(MergeQueue.StopReason(kind: .merge, message: "\(train.name) landed as \(Self.short(commit)), whose files aren’t "
+                + "those its checks ran on: check \(settings.baseBranch) before anything else lands.",
+                url: "https://\(settings.gitHubRepository.host)/\(settings.repository)/commit/\(commit)"))
+        }
         var open: [Int] = []
         for index in entries.indices where entries[index].step == .inTrain {
             let entry = entries[index]
@@ -681,7 +741,7 @@ extension MergeQueue.Engine {
                 for index in entries.indices where open.contains(entries[index].number) { entries[index].step = .stopped(reason) }
                 return stop(reason)
             }
-            return read(open.map { .pullRequest($0) }, after: MergeQueue.Limits.mergeConfirmInterval,
+            return read([.commit(commit)] + open.map { .pullRequest($0) }, after: MergeQueue.Limits.mergeConfirmInterval,
                         for: .train(.landed(commit: commit)))
         }
         note("\(Self.numbers(entries.filter { $0.step == .done }.map(\.number))) read merged")
@@ -728,14 +788,14 @@ extension MergeQueue.Engine {
 
     /// Once a red train is closed and its branch gone: several pull requests
     /// ride again in two halves, one alone leaves the train. Those that left
-    /// it for a conflict ride again too: it may have been with a pull request
-    /// that won't land.
+    /// it for a conflict with its riders, or for one of them they hold, ride
+    /// again too: that rider may not land.
     private mutating func ride(after red: MergeQueue.StopReason, now: TimeInterval) {
         let batch = riders
         if batch.count == 1 { drop(batch[0], red) }
         let again = (groups.first ?? []).filter { index in
             guard case .stopped(let reason) = entries[index].step else { return true }
-            return reason.kind == .conflict
+            return reason.kind == .conflict || reason.kind == .dependency
         }
         for index in again { entries[index].step = .waiting }
         let half = (again.count + 1) / 2
@@ -780,21 +840,26 @@ extension MergeQueue.Engine {
         switch step {
         case .preflight: return trainPreflightRead(answers, now: now)
         case .base: return trainBaseRead(answers)
-        case .created(let base, let result):
+        case .compose(let request):
+            guard case .composition(let answer)? = answers[.composition(request)] else { return missingAnswer() }
+            return composed(answer, now: now)
+        case .unclearPush(let head, let result):
             guard case .branch(let tip)? = answers[.branch(trainBranch)] else { return missingAnswer() }
-            guard tip == base else {
-                if tip == nil, result == .sent || result.isUncertain, now - clocks.step < MergeQueue.Limits.mergeConfirm {
-                    return read([.branch(trainBranch)], after: MergeQueue.Limits.mergeConfirmInterval,
-                                for: .train(.created(base: base, result: result)))
-                }
-                let why = tip.map { "it is at \(Self.short($0))" } ?? Self.describe(result)
-                return stop(MergeQueue.StopReason(kind: .train, message: "GitHub didn’t create the train’s branch \(trainBranch) "
-                    + "at \(Self.short(base)): \(why)."))
+            // Where the branch is never says who created it: without git's word, it isn't the train's to open or delete.
+            let push = "its push at \(Self.short(head)) answered: \(Self.describe(result))"
+            let found: String
+            switch tip {
+            case head?:
+                found = "The train’s branch \(trainBranch) is on GitHub at that commit, but \(push). Nothing says this queue created "
+                    + "it, so it is left as it is: delete it if nothing else uses it."
+            case let other?:
+                found = "The train’s branch \(trainBranch) is at \(Self.short(other)), which this queue didn’t push (\(push)). "
+                    + "It is left as it is."
+            case nil:
+                found = "GitHub doesn’t show the train’s branch \(trainBranch): \(push). If it appears there, nothing uses it: "
+                    + "delete it."
             }
-            // Only a branch the queue created is ever the train's, to delete.
-            train = MergeQueue.Train(branch: trainBranch, base: base, head: base)
-            note("Composing the train \(trainBranch) on \(settings.baseBranch) at \(Self.short(base))")
-            return mergeNextPart(now: now)
+            return stop(MergeQueue.StopReason(kind: .train, message: found))
         case .openedWhileStopping(let message):
             guard case .pullRequests(let found)? = answers[.pullRequests(head: trainBranch)] else { return missingAnswer() }
             let base = settings.baseBranch
@@ -812,30 +877,6 @@ extension MergeQueue.Engine {
         }
         guard let train else { return missingAnswer() }
         switch step {
-        case .partTip(let index, let from, let result):
-            guard case .branch(let tip)? = answers[.branch(train.branch)] else { return missingAnswer() }
-            guard let tip else {
-                return stop(MergeQueue.StopReason(kind: .train, message: "The train’s branch \(train.branch) is gone."))
-            }
-            guard tip != from else {
-                // A merge may take a moment to show; still none: GitHub had
-                // nothing to merge, the head is in the train already.
-                if result == .sent || result.isUncertain, now - clocks.step < MergeQueue.Limits.mergeConfirm {
-                    return read([.branch(train.branch)], after: MergeQueue.Limits.mergeConfirmInterval,
-                                for: .train(.partTip(index: index, from: from, result: result)))
-                }
-                guard result == .sent else {
-                    return stop(MergeQueue.StopReason(kind: .train, message: "GitHub didn’t merge #\(entries[index].number) into the "
-                        + "train: \(Self.describe(result))."), on: index)
-                }
-                note("Its head is in the train already")
-                self.train?.parts.append(MergeQueue.Train.Part(number: entries[index].number, commit: from))
-                return mergeNextPart(now: now)
-            }
-            read([.commit(tip)], for: .train(.partCommit(index: index, from: from, tip: tip)))
-        case .partCommit(let index, let from, let tip):
-            guard let commit = answers.commit(tip) else { return missingAnswer() }
-            partCommitRead(commit, index: index, from: from, tip: tip, now: now)
         case .opened(let result):
             guard case .pullRequests(let found)? = answers[.pullRequests(head: train.branch)] else { return missingAnswer() }
             guard let pullRequest = found.first(where: { $0.isOpen && $0.baseRefName == settings.baseBranch }) else {
@@ -917,7 +958,7 @@ extension MergeQueue.Engine {
                   let comparison = answers.comparison(base: commit, head: settings.baseBranch)
             else { return missingAnswer() }
             postMergeFailed(run, commit: commit, baseRuns: runs, comparison: comparison, subject: train.name)
-        case .preflight, .base, .create, .created, .openedWhileStopping, .part, .open, .land, .close, .redClose, .leave,
+        case .preflight, .base, .compose, .publish, .unclearPush, .openedWhileStopping, .open, .land, .close, .redClose, .leave,
              .deleteLanded, .cleanup, .rerun:
             missingAnswer()
         }
@@ -925,11 +966,17 @@ extension MergeQueue.Engine {
 
     /// Whatever GitHub answered a train's call, a read says what it did.
     mutating func trainMutated(_ result: MergeQueue.MutationResult, _ step: TrainPurpose, now: TimeInterval) {
-        if case .create(let base) = step {
+        if case .publish(let composition) = step {
             clocks.step = now
-            // GitHub created it: the train's, to delete on a stop, even before it shows.
-            if result == .sent { train = MergeQueue.Train(branch: trainBranch, base: base, head: base) }
-            return read([.branch(trainBranch)], for: .train(.created(base: base, result: result)))
+            switch result {
+            case .sent:
+                return published(composition)
+            case .refused(_, let message):
+                // Not this queue's branch: left as it is.
+                return stop(MergeQueue.StopReason(kind: .train, message: "git didn’t create the train’s branch \(trainBranch): \(message)."))
+            case .uncertain, .rateLimited, .dryRun:
+                return read([.branch(trainBranch)], for: .train(.unclearPush(head: composition.head, result: result)))
+            }
         }
         guard let train else { return missingAnswer() }
         switch step {
@@ -940,13 +987,6 @@ extension MergeQueue.Engine {
         case .deleteLanded(let commit):
             if result != .sent { note("Nirux couldn’t delete the train’s branch \(train.branch): \(Self.describe(result))") }
             trainPostMerge(commit, now: now)
-        case .part(let index, let from):
-            clocks.step = now
-            if case .refused(409?, _) = result {
-                drop(index, partConflict(index, after: train.parts))
-                return mergeNextPart(now: now)
-            }
-            read([.branch(train.branch)], for: .train(.partTip(index: index, from: from, result: result)))
         case .open:
             clocks.step = now
             read([.pullRequests(head: train.branch)], for: .train(.opened(result)))
