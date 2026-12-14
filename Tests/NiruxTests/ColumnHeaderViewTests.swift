@@ -293,6 +293,31 @@ final class ColumnHeaderViewTests: XCTestCase {
         XCTAssertEqual(header.currentMenu().items.first?.title, "Find in Terminal…")
     }
 
+    func testSpinningTitlesUpdateTheHeaderWithoutRequestingProcessReads() throws {
+        let workspace = WorkspaceState(cwd: "/tmp")
+        let column = try XCTUnwrap(workspace.columns.first)
+        var refreshes = 0
+        var reads = 0
+        func snapshot() -> ProcessSnapshot {
+            reads += 1
+            return ProcessSnapshot(entries: [])
+        }
+        workspace.onMetadataChanged = { refreshes += 1 }
+        workspace.onColumnTitleChanged = { $0.updateHeaderTitle(snapshot: snapshot()) }
+        let notify = try XCTUnwrap(column.onTitleChanged)
+        for i in 0..<12 {
+            let title = "✳ Working \(i)"
+            column.terminalTitle = title
+            notify()
+            XCTAssertEqual(column.header?.title, title)
+        }
+        XCTAssertEqual(refreshes, 0)
+        XCTAssertEqual(reads, 0)
+        column.terminalTitle = "zsh"
+        notify()
+        XCTAssertEqual(reads, 1)
+    }
+
     /// A shell's name says nothing, a login shell's or one Nirux doesn't
     /// start: the bar names what runs in front.
     func testAShellsTitleNamesNothing() {
