@@ -1,42 +1,92 @@
 import NiruxCore
 import SwiftUI
 
+/// The Mac character view's palette on the phone.
+enum Theme {
+    enum Color {
+        static let accent = UIColor(rgb: 0x78A3F7)
+        static let working = UIColor(rgb: 0x4CC38A)
+        static let waiting = UIColor(rgb: 0xF5A623)
+        static let error = UIColor(rgb: 0xF0656B)
+        static let characterGlass = UIColor.white.withAlphaComponent(0.14)
+        static let characterRim = ([0.85, 0.18, 0.32] as [CGFloat]).map { UIColor.white.withAlphaComponent($0) }
+        static let characterShine = UIColor.white.withAlphaComponent(0.42)
+        static let characterLids = UIColor.white.withAlphaComponent(0.5)
+
+        static func characterLight(_ light: AgentCharacter.Light) -> UIColor { UIColor(rgb: light.rgb) }
+    }
+}
+
+private extension UIColor {
+    convenience init(rgb: UInt32) {
+        self.init(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+}
+
 struct AgentBadge: View {
-    let role: NiruxCloud.Role
-    @ScaledMetric private var side = 34.0
+    let character: AgentCharacter?
+    let state: CharacterState
+    let side: CGFloat
+    var moves = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        switch role.kind {
-        case .lead: badge(.lead, light: .accentColor)
-        case .agent:
-            if let character = role.character {
-                let rgb = character.light.rgb
-                let color = Color(
-                    red: Double(rgb >> 16) / 255,
-                    green: Double((rgb >> 8) & 255) / 255,
-                    blue: Double(rgb & 255) / 255
-                )
-                badge(.agent(character), light: color)
+        Group {
+            if let character {
+                Portrait(character: character, state: state, side: side, moves: moves && !reduceMotion && phase == .active)
+                    .id(character)
             } else {
-                Image(systemName: "person.crop.circle").frame(width: side, height: side).accessibilityLabel("Agent")
+                Image(systemName: "person.crop.circle")
+                    .resizable().scaledToFit().padding(side * 0.12)
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .frame(width: side, height: side)
+        .accessibilityLabel("Agent")
+    }
+}
+
+private struct Portrait: UIViewRepresentable {
+    let character: AgentCharacter
+    let state: CharacterState
+    let side: CGFloat
+    let moves: Bool
+
+    @MainActor final class Coordinator {
+        var blinking: Task<Void, Never>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> AgentCharacterView {
+        AgentCharacterView(.agent(character), state: state, side: side, moves: moves)
+    }
+
+    func updateUIView(_ view: AgentCharacterView, context: Context) {
+        let previous = view.state
+        view.moves = moves
+        view.state = state
+        view.play(from: previous, since: CACurrentMediaTime())
+
+        let coordinator = context.coordinator
+        guard moves, state.looksAround else {
+            coordinator.blinking?.cancel()
+            coordinator.blinking = nil
+            return
+        }
+        guard coordinator.blinking == nil else { return }
+        coordinator.blinking = Task { @MainActor [weak view] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(Double.random(in: 2.6...6.4))) } catch { return }
+                guard let view, view.moves, view.state.looksAround else { return }
+                view.blink(since: CACurrentMediaTime())
             }
         }
     }
 
-    private func badge(_ figure: GlassFigure, light: Color) -> some View {
-        Canvas { context, size in
-            context.scaleBy(x: size.width / GlassFigure.unit, y: size.height / GlassFigure.unit)
-            let path = Path(figure.outline)
-            let fill = Gradient(colors: [.white.opacity(0.9), light, light.opacity(0.55)])
-            context.fill(path, with: .linearGradient(fill, startPoint: .zero, endPoint: CGPoint(x: 8, y: 32)))
-            context.stroke(path, with: .color(light), lineWidth: 0.8)
-            for eye in figure.eyeCentres {
-                let radius = figure.eye.radius
-                let dot = CGRect(x: eye.x - radius, y: eye.y - radius, width: radius * 2, height: radius * 2)
-                context.fill(Path(ellipseIn: dot), with: .color(.black.opacity(0.8)))
-            }
-        }
-        .frame(width: side, height: side)
-        .accessibilityLabel(figure == .lead ? "Lead" : "Agent")
+    static func dismantleUIView(_ view: AgentCharacterView, coordinator: Coordinator) {
+        view.moves = false
+        coordinator.blinking?.cancel()
     }
 }

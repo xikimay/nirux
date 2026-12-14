@@ -50,18 +50,13 @@ final class TaskList {
     /// The tasks' spaces, in the sidebar's order.
     var spaces: [NiruxCloud.Space] {
         Dictionary(tasks.compactMap(\.space).map { ($0.id, $0) }) { _, last in last }.values
-            .sorted { ($0.order, $0.name) < ($1.order, $1.name) }
+            .sorted { ($0.order, $0.name, $0.id) < ($1.order, $1.name, $1.id) }
     }
 
     /// The space shown: the one picked while it still has tasks.
     var shownSpace: NiruxCloud.Space? {
         guard let space else { return nil }
         return tasks.last { $0.space?.id == space }?.space
-    }
-
-    var shown: [NiruxCloud.TaskSummary] {
-        guard let id = shownSpace?.id else { return tasks }
-        return tasks.filter { $0.space?.id == id }
     }
 
     enum Filter: Hashable { case all, followed, needsYou }
@@ -75,38 +70,69 @@ final class TaskList {
         notes.value.hasNews(task.id, in: journal(of: task))
     }
 
-    /// The tasks of a space, or of none.
+    struct Home {
+        let agents: [NiruxCloud.TaskSummary]
+        let groups: [Group]
+        var isEmpty: Bool { agents.isEmpty && groups.isEmpty }
+        var ordered: [NiruxCloud.TaskSummary] { agents + groups.flatMap(\.tasks) }
+    }
+
     struct Group: Identifiable {
         let space: NiruxCloud.Space?
-        let agents: [NiruxCloud.TaskSummary]
         let tasks: [NiruxCloud.TaskSummary]
         var id: String? { space?.id }
     }
 
-    /// What `query` finds: in every space while it says something, else in the space shown.
+    /// A search reaches outside the selected space.
     func found(_ query: String) -> [NiruxCloud.TaskSummary] {
-        guard query.contains(where: { !$0.isWhitespace }) else { return shown }
-        return tasks.filter { $0.matches(query) }
+        if query.contains(where: { !$0.isWhitespace }) { return tasks.filter { $0.matches(query) } }
+        guard let shownSpace else { return tasks }
+        return tasks.filter { $0.space?.id == shownSpace.id }
     }
 
-    /// The tasks `query` finds and `filter` keeps, by space in the sidebar's
-    /// order, those of none last; in each, what asks the user first, then what works.
-    func groups(_ filter: Filter, matching query: String) -> [Group] {
-        let found = found(query).filter { task in
+    func home(_ filter: Filter, matching query: String) -> Home {
+        let kept = found(query).filter { task in
             switch filter {
             case .all: true
             case .followed: notes.value.follows(task.id)
             case .needsYou: isAsking(task)
             }
         }
-        let ranked = found.filter(isAsking) + found.filter { !isAsking($0) && Self.status($0) == .working }
-            + found.filter { !isAsking($0) && Self.status($0) != .working }
-        return (spaces.map(Optional.some) + [nil]).compactMap { space in
-            let tasks = ranked.filter { $0.space?.id == space?.id }
-            guard !tasks.isEmpty else { return nil }
-            let agents = tasks.filter { $0.role?.kind == .lead } + tasks.filter { $0.role?.kind == .agent }
-            let others = tasks.filter { $0.role == nil }
-            return Group(space: space, agents: agents, tasks: others)
+        let bySpace = Dictionary(grouping: kept, by: { $0.space?.id })
+        var agents: [NiruxCloud.TaskSummary] = []
+        var groups: [Group] = []
+        for space in spaces.map(Optional.some) + [nil] {
+            guard let rows = bySpace[space?.id] else { continue }
+            agents += rows.filter { $0.role?.kind == .agent }
+            let ordinary = rows.filter { $0.role == nil }
+            if !ordinary.isEmpty {
+                groups.append(Group(space: space, tasks: ordinary.sorted { activity($0).priority < activity($1).priority }))
+            }
+        }
+        return Home(agents: agents.sorted { activity($0).priority < activity($1).priority }, groups: groups)
+    }
+
+    enum Activity {
+        case asking, received, working, idle, stopped, unknown
+
+        var priority: Int {
+            switch self {
+            case .asking: 0
+            case .received: 1
+            case .working: 2
+            case .idle, .stopped, .unknown: 3
+            }
+        }
+    }
+
+    func activity(_ task: NiruxCloud.TaskSummary) -> Activity {
+        if needsYou(task) { return .asking }
+        if !waits(task).isEmpty { return .received }
+        return switch Self.status(task) {
+        case .working: .working
+        case .idle: .idle
+        case .stopped: .stopped
+        case .needsYou, nil: .unknown
         }
     }
 
@@ -148,10 +174,11 @@ final class TaskList {
         do {
             let (listed, complete) = try await link.call { try await $0.taskListing() }
             guard !Task.isCancelled, load == loads else { return }
-            tasks = listed
-            if complete { notes.value.keep(Set(listed.map(\.id))) }
+            var ids: Set<String> = []
+            tasks = listed.filter { $0.role?.kind != .lead && ids.insert($0.id).inserted }
+            if complete { notes.value.keep(ids) }
             (landed, self.listed, readAt) = (load, load, .now)
-            let followed = listed.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
+            let followed = tasks.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?
             await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
