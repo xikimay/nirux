@@ -338,6 +338,107 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         }
     }
 
+    /// A train paused for want of a runner goes on from the Board's button, or when the Lead asks for its pull
+    /// requests again: no second confirmation, and nothing composed, opened or run again.
+    @MainActor
+    func testAPausedTrainIsResumedFromTheBoardAndByTheLeadWithoutASheet() throws {
+        let client = FakeQueueClient()
+        try withBoard(queueClient: client) { shell, board in
+            let queue = shell.mergeQueue(projectID: board.projectID, repository: MQ.widgets)
+            let settings = try XCTUnwrap(board.sections.first.flatMap { board.loaded(for: $0)?.queueSettings })
+            let head = MQ.sha("9")
+            let reason = MergeQueue.StopReason(kind: .runner, message: "GitHub gave no runner to Tests / test of train #900.")
+            let engine = MergeQueue.Engine(settings: settings, entries: [MQ.entry(12, head: Self.a), MQ.entry(14, head: Self.b)],
+                                           cadence: .train)
+            var paused = MergeQueue.SavedQueue(engine: engine, dryRun: false, savedAt: Date())
+            paused.status = .stopped
+            paused.stopReason = reason
+            for index in paused.entries.indices { paused.entries[index].step = .stopped(reason) }
+            paused.train = MergeQueue.Train(
+                branch: "nirux-train/paused", base: MQ.sha("0"), head: head,
+                parts: [.init(number: 12, commit: MQ.sha("7")), .init(number: 14, commit: head)],
+                number: 900, commits: [MQ.sha("7"), head, Self.a, Self.b], step: .waitingForChecks
+            )
+            client.update {
+                $0.pullRequests[12] = MQ.pullRequest(12, head: Self.a, branch: "feat/login")
+                $0.pullRequests[14] = MQ.pullRequest(14, head: Self.b, branch: "feat/api")
+                $0.pullRequests[900] = MQ.pullRequest(900, head: head, branch: "nirux-train/paused")
+                $0.checks[head] = MQ.checks(MQ.checkRun(id: 1, status: "IN_PROGRESS", conclusion: nil))
+            }
+            let header = try self.header(of: board)
+            @MainActor func pause() throws {
+                MergeQueueController.waitForFiles()
+                paused.save(to: try XCTUnwrap(queue.files?.state))
+                queue.reloadSaved()
+                queue.onChange?()
+                waitUntil("Resume on the Board") { header.startButton.title == "Resume Train #900" }
+            }
+            @MainActor func resumed() {
+                XCTAssertNil(shell.mergeQueueConfirmation, "no second confirmation")
+                XCTAssertTrue(queue.isRunning)
+                waitUntil("the train's checks read again") { client.reads.contains(.checks(head)) }
+                XCTAssertEqual(queue.engine?.train?.number, 900)
+                XCTAssertEqual(queue.engine?.entries.map(\.step), [.inTrain, .inTrain])
+            }
+            let ask = #"{"prs":[12,14],"cadence":"train"}"#
+
+            try pause()
+            XCTAssertEqual(queue.selection, [12, 14])
+            // A Lead that may not start queues leaves it to the user.
+            let told = try callQueueTool(ask, shell: shell)
+            XCTAssertFalse(told.isError, told.text)
+            XCTAssertTrue(told.text.hasSuffix("waits to be resumed with #12, #14: tell the user, who presses Resume on the Board."), told.text)
+            XCTAssertFalse(queue.isRunning)
+            try BoardStagesClicks.click(header.startButton)
+            resumed()
+            shell.stopMergeQueue(board: board, section: nil)
+            waitUntil("the queue stopped") { !queue.isRunning }
+            XCTAssertNil(queue.resumableTrain, "a queue the user stopped is never resumed")
+
+            try pause()
+            shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
+            let answer = try callQueueTool(ask, shell: shell)
+            XCTAssertFalse(answer.isError, answer.text)
+            XCTAssertTrue(answer.text.hasPrefix("Resumed "), answer.text)
+            resumed()
+            XCTAssertEqual(queue.engine?.addedByLead, true, "the Lead hears of the end of what it resumed")
+            shell.stopMergeQueue(board: board, section: nil)
+            waitUntil("the queue stopped again") { !queue.isRunning }
+
+            // With other Board Settings the train isn't the Lead's to resume: its call is a Start like any other.
+            var other = paused
+            other.requiredChecks = ["another"]
+            MergeQueueController.waitForFiles()
+            other.save(to: try XCTUnwrap(queue.files?.state))
+            queue.reloadSaved()
+            let ordinary = try callQueueTool(ask, shell: shell)
+            XCTAssertTrue(ordinary.text.hasPrefix("The user is preparing acme/widgets's queue (#12, #14)"), ordinary.text)
+            XCTAssertFalse(queue.isRunning)
+
+            // A train the Lead resumed that often already is the user's to resume.
+            paused.train?.resumes = MergeQueue.Limits.leadResumes
+            try pause()
+            let capped = try callQueueTool(ask, shell: shell)
+            XCTAssertTrue(capped.isError, capped.text)
+            XCTAssertTrue(capped.text.hasSuffix("was 3 times already: tell the user, who presses Resume on the Board."), capped.text)
+            XCTAssertFalse(queue.isRunning)
+
+            // Stop Queue and Quit leaves a train that waits for its checks as it is: the next launch offers to resume it.
+            try BoardStagesClicks.click(header.startButton)
+            resumed()
+            var confirm: ((Bool) -> Void)?
+            shell.sideEffects.comeToFront = {}
+            shell.sideEffects.confirmQuitWithMergeQueue = { _, _, _, _, answer in confirm = answer }
+            var quits: [Bool] = []
+            XCTAssertEqual(shell.mergeQueueTerminateReply { quits.append($0) }, .terminateLater)
+            waitUntil("the question") { confirm != nil }
+            confirm?(true)
+            waitUntil("the quit") { quits == [true] }
+            XCTAssertEqual(queue.saved?.stopReason?.kind, .interrupted)
+            XCTAssertEqual(queue.resumableTrain?.number, 900)
+        }
+    }
+
     @MainActor
     func testLeadStatusAndStopFollowAnInFlightMergeThroughItsJournal() throws {
         var world = MQ.World()

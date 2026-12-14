@@ -133,6 +133,8 @@ enum MQ {
         var compositions: [MergeQueue.CompositionRequest: MergeQueue.CompositionAnswer] = [:]
         /// git's answer to any other request.
         var unscriptedComposition = MergeQueue.CompositionAnswer.failed("unscripted composition")
+        /// The Actions jobs GitHub knows, by check run.
+        var jobs: [Int: MergeQueue.Job] = [:]
 
         func answer(_ read: MergeQueue.Read) -> MergeQueue.ReadResult? {
             switch read {
@@ -163,6 +165,7 @@ enum MQ {
             case .triage: return .triage(triage)
             case .openHeads: return .openHeads(openHeads ?? pullRequests.filter(\.value.isOpen).mapValues(\.headOid))
             case .viewer: return .viewer(viewer)
+            case .jobs(let ids): return .jobs(jobs.filter { ids.contains($0.key) })
             case .composition(let request): return compositions[request].map { .composition($0) }
             case .pullRequests(let head):
                 return .pullRequests(pullRequests.values.filter { $0.headRefName == head }.sorted { $0.number > $1.number })

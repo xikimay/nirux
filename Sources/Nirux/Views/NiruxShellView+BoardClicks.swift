@@ -16,7 +16,7 @@ extension NiruxShellView {
         }
         stages.onStart = { [weak self, weak board] id in
             guard let self, let board else { return }
-            self.requestMergeQueueStart(board: board, section: id)
+            self.startOrResumeMergeQueue(board: board, section: id)
         }
         stages.onJournal = { [weak self, weak board] id in
             guard let self, let board, let window = board.view.window, window.attachedSheet == nil else { return }

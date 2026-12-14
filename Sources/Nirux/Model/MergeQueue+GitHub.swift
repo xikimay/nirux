@@ -352,7 +352,15 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
                          MergeQueue.parsePullRequest).map { .pullRequest($0) }
         case .pullRequestDetails(let number):
             return parse(call(Self.pullRequestDetailsArguments(repository: repository, number: number)),
-                         MergeQueue.parsePullRequestDetails).map { .pullRequestDetails($0) }
+                         MergeQueue.parsePullRequestDetails).map { details in
+                // GraphQL names a renamed file's new path only: REST has both. A list that can't be read changes nothing.
+                guard !details.allPathsKnown, !details.hasMoreFiles, details.head != nil,
+                      let files = try? call(Self.pullRequestFilesArguments(repository: repository, number: number)).get(),
+                      let after = try? call(Self.pullRequestHeadArguments(repository: repository, number: number)).get()
+                else { return .pullRequestDetails(details) }
+                let head = String(data: after, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .pullRequestDetails(MergeQueue.completing(details, files: files, headAfter: GitHub.objectID(head)))
+            }
         case .checks(let sha):
             return call(Self.checksArguments(repository: repository, sha: sha)).flatMap { output in
                 MergeQueue.parseChecks(output, sha: sha).map { .checks($0) }
@@ -383,6 +391,20 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             return .failure(.unreadable("the CI triage isn’t a GitHub read"))
         case .composition:
             return .failure(.unreadable("a train is composed on this Mac, not read from GitHub"))
+        case .jobs(let checkRuns):
+            var jobs: [Int: MergeQueue.Job] = [:]
+            for id in checkRuns {
+                let job = call(Self.jobArguments(repository: repository, job: id)).flatMap { job in
+                    parse(call(Self.annotationsArguments(repository: repository, checkRun: id))) { MergeQueue.parseJob(job, failures: $0) }
+                }
+                switch job {
+                case .success(let job): jobs[id] = job
+                // Another app's check run, or a job GitHub no longer keeps: nothing known of it.
+                case .failure(.refused(404?, _)): continue
+                case .failure(let error): return .failure(error)
+                }
+            }
+            return .success(.jobs(jobs))
         case .openHeads:
             return parse(call(Self.openHeadsArguments(repository: repository)), MergeQueue.parseOpenHeads).map { .openHeads($0) }
         case .viewer:
@@ -496,6 +518,16 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         GitHub.CLI.graphQL(pullRequestDetailsQuery, strings: GitHub.CLI.repositoryVariables(repository), integers: [("number", number)])
     }
 
+    /// REST's list of its files, a page: it holds a renamed file's old path, which GraphQL doesn't.
+    static func pullRequestFilesArguments(repository: String, number: Int) -> [String] {
+        ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)/files?per_page=\(MergeQueue.PullRequestDetails.maxFiles)",
+         "--jq", "[.[] | {filename, previous_filename, status}]"]
+    }
+
+    static func pullRequestHeadArguments(repository: String, number: Int) -> [String] {
+        ["api", "--hostname", GitHub.host, "repos/\(repository)/pulls/\(number)", "--jq", ".head.sha"]
+    }
+
     static func checksArguments(repository: String, sha: String) -> [String] {
         GitHub.CLI.graphQL(checksQuery, strings: GitHub.CLI.repositoryVariables(repository) + [("oid", sha)])
     }
@@ -521,6 +553,18 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     }
 
     static let viewerArguments = ["api", "--hostname", GitHub.host, "user", "--jq", "{id, login, name}"]
+
+    /// An Actions job has its check run's id.
+    static func jobArguments(repository: String, job: Int) -> [String] {
+        ["api", "--hostname", GitHub.host, "repos/\(repository)/actions/jobs/\(job)",
+         "--jq", #"{conclusion, steps: (.steps | length), runner: ((.runner_id // 0) != 0 or (.runner_name // "") != "")}"#]
+    }
+
+    /// Its failure annotations: GitHub's own word on a job it cancelled.
+    static func annotationsArguments(repository: String, checkRun: Int) -> [String] {
+        ["api", "--hostname", GitHub.host, "repos/\(repository)/check-runs/\(checkRun)/annotations?per_page=100",
+         "--jq", #"[.[] | select(.annotation_level == "failure") | .message]"#]
+    }
 
     /// The runs on the base whatever their event (a manual dispatch shares
     /// the nightly's concurrency group), or the push runs of a merge commit.

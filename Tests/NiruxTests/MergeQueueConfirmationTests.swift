@@ -66,12 +66,22 @@ final class MergeQueueConfirmationTests: XCTestCase {
         changed.details?.head = c
         var renamed = second
         renamed.details?.allPathsKnown = false
+        // A renamed file's old path is changed as much as its new one.
+        var fromWorkflows = second
+        fromWorkflows.details?.movedFrom = [".github/workflows/old.yml"]
+        var fromShared = second
+        fromShared.details?.movedFrom = ["Sources/Café.swift"]
+        var moved = second
+        moved.details?.movedFrom = ["Sources/Old.swift"]
+        XCTAssertNil(MergeQueue.confirmation(reading([first, moved], settings: MQ.settings(postMergeWorkflow: nil))).expressRefusal)
         let cases: [(MergeQueue.ConfirmationReading.Candidate, String)] = [
             (collision, "PR #12 and #14 both touch Sources/Café.swift."),
             (folded, "PR #12 and #14 both touch sources/CAFE\u{301}.SWIFT."),
             (unknown, "The changed files for the confirmed head of #14 are unknown."),
             (changed, "The changed files for the confirmed head of #14 are unknown."),
             (renamed, "GitHub didn’t identify every changed path for #14."),
+            (fromWorkflows, "#14 changes .github/workflows/old.yml."),
+            (fromShared, "PR #12 and #14 both touch Sources/Café.swift."),
             (candidate(14, head: b, hasMoreFiles: true), "#14 changes more than 100 files."),
             (candidate(14, head: b, files: (1...101).map(String.init)), "#14 changes more than 100 files."),
             (candidate(14, head: b, files: [".GitHub/Workflows/test.yml"]), "#14 changes .GitHub/Workflows/test.yml."),

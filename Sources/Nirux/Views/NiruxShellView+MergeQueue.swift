@@ -166,7 +166,8 @@ extension NiruxShellView {
                 : MergeQueue.leadEndNotice(
                     repository: repository, phase: engine.phase, isLeads: true,
                     merged: engine.entries.filter { $0.step == .done }.map(\.number),
-                    left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden, current: current
+                    left: stopped.map(\.number).filter { $0 != current }, waiting: engine.notRidden, current: current,
+                    resumes: controller.saved?.resumableTrain != nil
                 )
             guard heard?.phase.isActive == true, isLeadsQueue(controller), let text, let lead = leadMissionParent(inSpace: projectID) else {
                 continue
@@ -221,6 +222,7 @@ extension NiruxShellView {
         state.takesAdditions = controller.takesAdditions
         state.additions = controller.additions
         state.trainNumber = controller.isRunning ? controller.engine?.train?.number : nil
+        state.resumes = controller.resumableTrain?.number
         state.isConfirming = mergeQueueConfirmation != nil
         state.selectionBusyReason = mergeQueueSelectionBusy
         let shown: (entries: [MergeQueue.Entry], workflow: String?)?
@@ -314,6 +316,23 @@ extension NiruxShellView {
         alert.informativeText = "Stop it from the board or the status bar, then delete the space."
         runModal(alert)
         return true
+    }
+
+    /// The Board's Start. A train that waited for its checks when a pause
+    /// or a quit stopped its queue goes on as it was confirmed; anything
+    /// else, other Board Settings included, opens the confirmation sheet.
+    func startOrResumeMergeQueue(board: ProjectBoardController, section id: String?) {
+        guard mergeQueueConfirmation == nil, mergeQueueQuit == nil, let section = board.section(id: id),
+              let settings = board.loaded(for: section)?.queueSettings,
+              case let controller = mergeQueue(projectID: board.projectID, repository: settings.gitHubRepository),
+              controller.resumableTrain != nil
+        else { return requestMergeQueueStart(board: board, section: id) }
+        guard let refusal = controller.resume(settings: settings) else {
+            dismissedMergeQueueNotices.remove(controller.key)
+            return mergeQueueDidChange(projectID: board.projectID)
+        }
+        showToast(refusal.message)
+        requestMergeQueueStart(board: board, section: id)
     }
 
     // MARK: Start: the confirmation sheet
@@ -590,7 +609,7 @@ extension NiruxShellView {
             : "Quitting stops \(one ? "the queue before its" : "the queues before their") next command. A merge or a "
                 + "branch update already sent to GitHub finishes first: Nirux waits for its answer, "
                 + "\(Int(Self.mergeQueueQuitTimeout)) seconds at most. Nothing resumes by itself at the "
-                + "next launch: the board shows where \(one ? "it" : "each") stopped.")
+                + "next launch: the board shows where \(one ? "it" : "each") stopped, and offers to resume a train that waited for its checks.")
         let confirm = one ? "Stop Queue and Quit" : "Stop Queues and Quit"
         // Quit from the Dock while Nirux is hidden: the question must show.
         sideEffects.comeToFront()
@@ -604,7 +623,7 @@ extension NiruxShellView {
             // No new queue starts from here on.
             self.mergeQueueConfirmation?.dismiss()
             // A queue that stops at once answers through `settleMergeQueueQuit`.
-            for controller in self.runningMergeQueues { controller.stop() }
+            for controller in self.runningMergeQueues { controller.stop(quitting: true) }
             guard !self.runningMergeQueues.isEmpty else { return self.answerMergeQueueQuit(quit, true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.mergeQueueQuitTimeout) { [weak self] in
                 guard let self, self.mergeQueueQuit === quit, !quit.isAnswered else { return }

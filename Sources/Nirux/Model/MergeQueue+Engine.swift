@@ -26,6 +26,10 @@ extension MergeQueue {
         static let mergeConfirmInterval: TimeInterval = 5
         /// A red train's rerun waits this long at most for its run's other jobs.
         static let rerunJobsWait: TimeInterval = 10 * 60
+        /// The wait before each rerun of jobs GitHub gave no runner; after the last one, the train pauses.
+        static let runnerWaits: [TimeInterval] = [0, 2 * 60, 5 * 60, 10 * 60, 15 * 60]
+        /// How many times a Lead resumes the same train by itself; then a person does.
+        static let leadResumes = 3
         /// The CI triage's answer on a red train, at most this long after it is asked.
         static let triageTimeout: TimeInterval = 3 * 60
         /// After a train lands, each of its pull requests must read MERGED within this.
@@ -122,6 +126,63 @@ extension MergeQueue {
             groups = [Array(entries.indices)]
         }
 
+        /// What a queue knows beyond what its board shows: a Resume goes on with it as it was.
+        struct Memory: Codable, Equatable, Sendable {
+            let startCount: Int
+            let firstTrainBranch: String
+            let pastTrains: [Train]
+            let groups: [[Int]]
+            let nextBatch: [Int]
+            let addedByLead: Bool
+            let redTrees: [String: StopReason]
+            let baseRunsFailedAtStart: Set<String>
+            /// Failed checks a rerun sent before the stop replaces: they don't count while the new ones come.
+            let replacedChecks: Set<Int>
+        }
+
+        var memory: Memory {
+            Memory(startCount: startCount, firstTrainBranch: firstTrainBranch, pastTrains: pastTrains, groups: groups, nextBatch: nextBatch,
+                   addedByLead: addedByLead, redTrees: redTrees, baseRunsFailedAtStart: baseRunsFailedAtStart,
+                   replacedChecks: clocks.replacedChecks)
+        }
+
+        /// `saved`'s train taken up where a stop left it (`SavedQueue.resumableTrain`), its queue as it was: its pull
+        /// requests back in it, those behind it still to ride unless `selection` dropped them. A Lead that resumes it
+        /// hears of its end.
+        init?(resuming saved: SavedQueue, settings: BoardConfig.QueueSettings, selection: [Int], byLead: Bool, triagesFlakes: Bool) {
+            guard var train = saved.resumableTrain, let reason = saved.stopReason, let memory = saved.memory,
+                  (memory.groups.joined() + memory.nextBatch).allSatisfy(saved.entries.indices.contains) else { return nil }
+            // What the list leaves out leaves the queue, as at a Start: the entries after it move up.
+            let kept = saved.entries.indices.filter { saved.entries[$0].step != .waiting || selection.contains(saved.entries[$0].number) }
+            let place = Dictionary(uniqueKeysWithValues: zip(kept, kept.indices))
+            let riding = Set(train.parts.map(\.number))
+            var entries = kept.map { saved.entries[$0] }
+            for index in entries.indices where entries[index].step == .stopped(reason) && riding.contains(entries[index].number) {
+                entries[index].step = .inTrain
+            }
+            let groups = memory.groups.map { $0.compactMap { place[$0] } }
+            guard let batch = groups.first, batch.contains(where: { entries[$0].step == .inTrain }) else { return nil }
+            train.step = .waitingForChecks
+            train.runnerReruns = 0
+            train.resumes += 1
+            waited = saved.waited ?? []
+            startedByLead = saved.startedByLead ?? false
+            cadence = .train
+            startCount = kept.filter { $0 < memory.startCount }.count
+            firstTrainBranch = memory.firstTrainBranch
+            self.triagesFlakes = triagesFlakes
+            self.settings = settings
+            self.entries = entries
+            self.groups = [batch] + groups.dropFirst().filter { !$0.isEmpty }
+            nextBatch = memory.nextBatch.compactMap { place[$0] }
+            pastTrains = memory.pastTrains
+            redTrees = memory.redTrees
+            addedByLead = memory.addedByLead || byLead
+            baseRunsFailedAtStart = memory.baseRunsFailedAtStart
+            clocks.replacedChecks = memory.replacedChecks
+            self.train = train
+        }
+
         var currentEntry: Entry? { current.map { entries[$0] } }
 
         /// A mutation sent whose effect GitHub hasn't shown yet: in flight,
@@ -175,6 +236,10 @@ extension MergeQueue {
                 userStop(message: "Stopped by the user.")
             case .stopByLead:
                 userStop(message: "Stopped by Lead.")
+            case .quit:
+                quitStop()
+            case .resume:
+                resumeTrain(now: now)
             case .add(let confirmed, let byLead):
                 add(confirmed, byLead: byLead)
             case .read(let id, let result):
@@ -279,6 +344,10 @@ extension MergeQueue {
             var redSince: TimeInterval?
             /// Failed check runs a rerun replaces: pending until their new run shows.
             var replacedChecks: Set<Int> = []
+            /// Whether GitHub gave no runner to a cancelled check run, once asked.
+            var gotNoRunner: [Int: Bool] = [:]
+            /// The check runs whose rerun the train waits for, GitHub having given them no runner, and since when.
+            var runnerWait: RunnerWait?
             /// The head whose full run a label asked for, and whether an
             /// unclear answer was asked again.
             var fullRunAsked: String?
@@ -289,9 +358,15 @@ extension MergeQueue {
             var leftOverAutoMergeCalledOff = false
             var secondaryLimits = 0
 
+            struct RunnerWait: Equatable, Sendable {
+                let jobs: Set<Int>
+                var since: TimeInterval
+            }
+
             /// A pause for a rate limit doesn't count toward any timeout.
             mutating func shift(by seconds: TimeInterval) {
                 step += seconds
+                runnerWait?.since += seconds
                 readFailingSince = readFailingSince.map { $0 + seconds }
                 agentBusySince = agentBusySince.map { $0 + seconds }
                 unknownSince = unknownSince.map { $0 + seconds }
@@ -354,7 +429,7 @@ extension MergeQueue {
                 reason = StopReason(kind: reason.kind, message: reason.message + " The \(Self.describe(mutation)) was sent "
                     + "and GitHub didn’t show its effect yet: check \(shown) on GitHub.", url: reason.url)
             }
-            if cadence == .train { reason = reason.appending(trainLeftover) }
+            if cadence == .train { reason = reason.appending(leavesTrainToResume(reason) ? train?.resumeHint : trainLeftover) }
             note("Stopped: \(reason.message)")
             request = nil
             purpose = nil
@@ -362,6 +437,19 @@ extension MergeQueue {
             if let current, entries[current].step != .done { entries[current].step = .stopped(reason) }
             if cadence == .train { settleTrainEntries(after: reason) }
             phase = .stopped(reason)
+        }
+
+        /// The stop leaves the train as it is, for a Resume (`SavedQueue.resumableTrain`).
+        func leavesTrainToResume(_ reason: StopReason) -> Bool {
+            SavedQueue.resumableStops.contains(reason.kind) && train?.canResume == true
+        }
+
+        /// Nirux quits: a train that only waits for its checks stays as it is, to resume. Anything else stops as on Stop.
+        private mutating func quitStop() {
+            guard phase == .running || phase.isPaused, request?.isMutation != true, cadence == .train, let train, train.canResume else {
+                return userStop(message: "Stopped by the user.")
+            }
+            stop(StopReason(kind: .interrupted, message: "Nirux quit while \(train.stepDescription(workflow: settings.postMergeWorkflow))."))
         }
 
         /// Stop: at once, unless a mutating call runs. A read's late answer
