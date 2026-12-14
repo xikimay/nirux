@@ -32,6 +32,22 @@ final class ScrollbackSearchTests: XCTestCase {
         }
     }
 
+    func testByteScanMatchesScalarSearchInOrderIncludingOverlaps() {
+        let line = Array(String(repeating: "Abab[aB{abà", count: 10).utf8)
+        let lower = line.map(ASCIICaseScan.lowercased)
+        for size in 1...33 {
+            for offset in 0...65 {
+                let pattern = Array(lower[offset..<(offset + size)])
+                let expected = (0...(lower.count - size)).filter { lower[$0...].starts(with: pattern) }
+                var found: [Int] = []
+                line.withUnsafeBufferPointer { bytes in
+                    ASCIICaseScan.forEachMatch(of: pattern, in: bytes) { found.append($0); return true }
+                }
+                XCTAssertEqual(found, expected, "size \(size), offset \(offset)")
+            }
+        }
+    }
+
     func testTheLimitKeepsTheNewestMatchesAndTheTotalCountsThemAll() {
         let text = (1...10).map { "hit \($0)" }.joined(separator: "\n")
         let result = search("hit", text, limit: 3)

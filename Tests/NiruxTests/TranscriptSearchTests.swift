@@ -146,6 +146,27 @@ final class TranscriptSearchTests: XCTestCase {
         }
     }
 
+    func testMessageFilterKeepsEverythingTheParserCanRead() throws {
+        let samples = [
+            #"{"type":"user","message":{"content":[],"content":"second"}}"#,
+            #"{"type":"user","message":{"content":"first","content":[]}}"#,
+            #"{"type":"user","message":{"content":"typed"},"message":{"content":[]}}"#,
+            #"{"type":"assistant","message":{"content":"answer"}}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"queued"}}"#,
+            #"{"type":"user","message":{"cont\u0065nt":"escaped"}}"#
+        ]
+        for sample in samples {
+            for encoding in [String.Encoding.utf8, .utf16, .utf32LittleEndian] {
+                let data = try XCTUnwrap(sample.data(using: encoding))
+                let object = try XCTUnwrap(data.withUnsafeBytes(TranscriptSearch.object))
+                if TranscriptSearch.message(in: object) != nil {
+                    XCTAssertTrue(data.withUnsafeBytes(TranscriptSearch.mayContainMessage), sample)
+                }
+            }
+        }
+    }
+
     func testTheNewestMatchesAreKeptAndAllCounted() throws {
         let path = try write(
             try (1...7).map { try prompt("needle \($0)", at: "2026-10-04T10:00:0\($0)Z") }, trailingNewline: false

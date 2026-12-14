@@ -133,8 +133,8 @@ final class HistorySearchTests: XCTestCase {
     }
 
     func testMixedTextFoldsAcrossBlockBoundaries() {
-        let suffix = "ÉCOLE e\u{301}té Straße 📎 Σ"
-        let foldedSuffix = HistorySearch.Folding.folded(suffix)
+        let suffix = "ÉCOLE e\u{301}té Straße 📎 Σ ПРИВЕТ 東京 ÉTÉ"
+        let foldedSuffix = Array("ecole ete strasse 📎 σ привет 東京 ete".utf8)
         for offset in 0...65 {
             let prefix = String(repeating: "A", count: offset)
             let expected = Array(prefix.lowercased().utf8) + foldedSuffix + Array(prefix.lowercased().utf8)

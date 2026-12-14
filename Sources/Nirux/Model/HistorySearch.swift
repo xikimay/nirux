@@ -356,18 +356,14 @@ extension HistorySearch {
         /// Lazily built 256-scalar pages of the BMP so cold ASCII searches build 0 pages.
         private static let pageCache = OSAllocatedUnfairLock(initialState: [Int: [[UInt8]?]]())
 
-        private static func foldedBMP(_ value: UInt32) -> [UInt8]? {
-            let pageIndex = Int(value >> 8)
-            let slot = Int(value & 0xFF)
-            if let page = pageCache.withLock({ $0[pageIndex] }) {
-                return page[slot]
-            }
+        private static func foldedPage(_ pageIndex: Int) -> [[UInt8]?] {
+            if let page = pageCache.withLock({ $0[pageIndex] }) { return page }
             let base = UInt32(pageIndex << 8)
             let built: [[UInt8]?] = (0..<UInt32(256)).map { offset in
                 Unicode.Scalar(base + offset).flatMap(fold)
             }
             pageCache.withLock { $0[pageIndex] = built }
-            return built[slot]
+            return built
         }
 
         static func isPureASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
@@ -414,6 +410,7 @@ extension HistorySearch {
         static func fold(_ bytes: UnsafeRawBufferPointer, into out: inout [UInt8]) {
             out.removeAll(keepingCapacity: true)
             out.reserveCapacity(bytes.count)
+            var page: (index: Int, entries: [[UInt8]?])?
             var index = 0
             let count = bytes.count
             while index < count {
@@ -439,7 +436,9 @@ extension HistorySearch {
                     index += 1
                     continue
                 }
-                if let folded = foldedBMP(value) {
+                let pageIndex = Int(value >> 8)
+                if page?.index != pageIndex { page = (pageIndex, foldedPage(pageIndex)) }
+                if let folded = page?.entries[Int(value & 0xFF)] {
                     out.append(contentsOf: folded)
                 } else {
                     out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<index + length]))

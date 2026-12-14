@@ -10,7 +10,11 @@ final class HistorySearchBenchmarkTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let transcripts = try Self.corpus(in: folder)
+        try measureQueries(in: Self.corpus(in: folder, withTools: true), label: "tools")
+        try measureQueries(in: Self.corpus(in: folder, withTools: false), label: "messages")
+    }
+
+    private func measureQueries(in transcripts: [HistorySearch.Transcript], label: String) throws {
         for (text, expected) in [("10x", 0), ("workspace", 192), ("\"décision finale\"", 192), ("merge queue", 96)] {
             var samples: [Double] = []
             for _ in 0..<20 {
@@ -25,24 +29,29 @@ final class HistorySearchBenchmarkTests: XCTestCase {
                 XCTAssertEqual(result.total, expected)
             }
             samples.sort()
-            print("history_search \(text) median \((samples[9] + samples[10]) / 2) ms, p95 \(samples[18]) ms")
+            print("history_search \(label) \(text) median \((samples[9] + samples[10]) / 2) ms, p95 \(samples[18]) ms")
         }
     }
 
-    static func corpus(in folder: URL) throws -> [HistorySearch.Transcript] {
+    private static func corpus(in folder: URL, withTools: Bool) throws -> [HistorySearch.Transcript] {
         let french = "La sélection s’affiche dans l’éditeur. Voilà un exemple en français. "
         let english = "Selecting a file opens the editor in a new column. Here is a sample from the project. "
         let source = "    if let current = selection { render(current, theme: theme) } // Open file in workspace\n"
         let excerpt = String(repeating: source, count: 48)
         let outputs = [english, french].map { String(repeating: excerpt + String(repeating: $0, count: 4), count: 6) }
+        let messages = withTools ? [french, english] : [french, english, "Открыть файл в новой вкладке. ", "在新标签页中打开文件。"]
         return try (0..<12).map { session in
             var lines = [try HistorySearchTests.line(["type": "ai-title", "aiTitle": "Projet \(session)"])]
             for turn in 0..<256 {
                 let time = String(format: "2026-10-%02dT12:%02d:%02d.123Z", session + 1, turn / 60, turn % 60)
-                var note = turn.isMultiple(of: 2) ? french : english
+                var note = messages[turn % messages.count]
                 if turn.isMultiple(of: 32) { note += "DÉCISION FINALE pour le workspace. " }
                 if turn.isMultiple(of: 64) { note += "Merge queue " }
                 lines.append(try HistorySearchTests.prompt(note, at: time))
+                if !withTools {
+                    lines.append(try HistorySearchTests.answer(String(repeating: note, count: 16), at: time))
+                    continue
+                }
                 lines.append(try HistorySearchTests.line([
                     "type": "assistant", "message": ["content": [
                         ["type": "thinking", "thinking": String(repeating: note, count: 3)],
