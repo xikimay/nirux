@@ -182,4 +182,23 @@ extension MergeQueue {
         guard ids.count == parents.count else { return nil }
         return CommitInfo(sha: sha, committerLogin: json["committer"] as? String, parents: ids, tree: GitHub.objectID(json["tree"]))
     }
+
+    /// The open pull requests filter's lines, `<number> <head>`: nil when a line is anything else.
+    static func parseOpenHeads(_ data: Data) -> [Int: String]? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var heads: [Int: String] = [:]
+        for line in text.split(separator: "\n") {
+            let fields = line.split(separator: " ")
+            guard fields.count == 2, let number = Int(fields[0]), let head = GitHub.objectID(String(fields[1])) else { return nil }
+            heads[number] = head
+        }
+        return heads
+    }
+
+    /// The account filter's `{id, login, name}`: the name GitHub shows, else the login.
+    static func parseViewer(_ data: Data) -> Identity? {
+        guard let json = object(data), let id = json["id"] as? Int, let login = json["login"] as? String, !login.isEmpty else { return nil }
+        let name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return Identity(name: name ?? login, email: "\(id)+\(login)@users.noreply.\(GitHub.host)")
+    }
 }

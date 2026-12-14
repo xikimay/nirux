@@ -54,6 +54,7 @@ extension MergeQueue {
         case .stopped(let reason) where reason.kind != .user:
             let next = switch reason.kind {
             case .agentBusy: " Its agent stayed busy: queue it again only once that agent is back at its prompt."
+            case .dependency: " It holds another open pull request's commits: queue the two together, or it once that one landed."
             case .github: " GitHub didn't answer: nothing to fix, merge_queue_status has the journal."
             default: " Read merge_queue_status, fix what stopped it, then queue_merge again."
             }

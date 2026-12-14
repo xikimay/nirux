@@ -7,6 +7,16 @@ import XCTest
 enum MQ {
     static let widgets = GitHubRepository(owner: "acme", name: "widgets")
 
+    /// git for a client's train where every rider merges: nothing runs.
+    static let git = GitHubCLIQueueClient.Git(
+        compose: { request, _, _ in
+            let parts = request.riders.enumerated().map { MergeQueue.Train.Part(number: $1.number, commit: String(format: "%040x", $0 + 1)) }
+            return .composed(MergeQueue.Composition(base: request.base, head: parts.last?.commit ?? request.base, tree: sha("7"),
+                                                    parts: parts, leftOut: [], commits: Set(request.riders.map(\.head) + parts.map(\.commit))))
+        },
+        publish: { _, _, _ in .uncertain("a test pushes nothing") }
+    )
+
     static func settings(
         requiredChecks: [String] = ["test"],
         postMergeWorkflow: String? = "nightly.yml",
@@ -116,6 +126,11 @@ enum MQ {
         var baseMergeQueue = false
         /// The CI triage's answer on any failed run.
         var triage = MergeQueue.TriageAnswer.off
+        /// Every open pull request's head; nil: those of `pullRequests`.
+        var openHeads: [Int: String]?
+        var viewer = MergeQueue.Identity(name: "Queue Tester", email: "7+tester@users.noreply.github.com")
+        /// git's trains, by what they were composed from.
+        var compositions: [MergeQueue.CompositionRequest: MergeQueue.CompositionAnswer] = [:]
 
         func answer(_ read: MergeQueue.Read) -> MergeQueue.ReadResult? {
             switch read {
@@ -144,6 +159,9 @@ enum MQ {
             case .local(let branch, _): return .local(locals[branch] ?? local)
             case .branch(let name): return .branch(name == "main" ? mainTip : branches[name])
             case .triage: return .triage(triage)
+            case .openHeads: return .openHeads(openHeads ?? pullRequests.filter(\.value.isOpen).mapValues(\.headOid))
+            case .viewer: return .viewer(viewer)
+            case .composition(let request): return compositions[request].map { .composition($0) }
             case .pullRequests(let head):
                 return .pullRequests(pullRequests.values.filter { $0.headRefName == head }.sorted { $0.number > $1.number })
             }
@@ -300,6 +318,12 @@ final class FakeQueueClient: MergeQueueGitHub, @unchecked Sendable {
             recordedReads.append(read)
             return world.answer(read).map { .success($0) } ?? .failure(.noAnswer("unscripted \(read)"))
         }
+    }
+
+    func compose(
+        _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
+    ) -> MergeQueue.CompositionAnswer {
+        lock.withLock { world.compositions[request] ?? .failed("unscripted composition") }
     }
 
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult {

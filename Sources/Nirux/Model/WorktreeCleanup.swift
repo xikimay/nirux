@@ -673,34 +673,37 @@ enum WorktreeCleanup {
     }
 
     static func git(
-        _ arguments: [String], in directory: String, tools: Tools, timeout: TimeInterval? = nil, input: Data? = nil
+        _ arguments: [String], in directory: String, tools: Tools, timeout: TimeInterval? = nil, input: Data? = nil,
+        environment: BoundedProcess.Environment? = nil
     ) -> GitResult {
-        run(executable: tools.gitPath, arguments: arguments, in: directory, tools: tools, timeout: timeout, input: input)
+        run(executable: tools.gitPath, arguments: arguments, in: directory, tools: tools, timeout: timeout, input: input,
+            environment: environment)
     }
 
     /// Reads never take optional locks (`git status` would rewrite the
     /// index); writes take the locks they need regardless. Output that
-    /// isn't UTF-8 fails the run rather than reading as empty.
+    /// isn't UTF-8 fails the run rather than reading as empty. The child
+    /// gets Nirux's environment with the tools' over it, or `environment`.
     static func run(
         executable: String, arguments: [String], in directory: String, tools: Tools, timeout: TimeInterval? = nil,
-        input: Data? = nil
+        input: Data? = nil, environment: BoundedProcess.Environment? = nil
     ) -> GitResult {
         let name = (executable as NSString).lastPathComponent
-        guard let result = BoundedProcess.run(
+        guard let result = BoundedProcess.execute(
             executableURL: URL(fileURLWithPath: executable),
             arguments: arguments,
             currentDirectoryURL: URL(fileURLWithPath: directory),
-            environment: tools.runEnvironment,
+            environment: environment ?? .inherited(adding: tools.runEnvironment),
             standardInput: input,
             timeout: timeout ?? tools.timeout,
             captureStandardError: true
-        ) else {
+        ), result.stop == nil, let status = result.terminationStatus else {
             return GitResult(status: -1, stdout: "", stderr: "\(name) could not start or timed out")
         }
         let stderr = String(data: result.standardError, encoding: .utf8) ?? ""
         guard let stdout = String(data: result.standardOutput, encoding: .utf8) else {
             return GitResult(status: -1, stdout: "", stderr: "\(name) printed output that isn't UTF-8\n\(stderr)")
         }
-        return GitResult(status: result.terminationStatus, stdout: stdout, stderr: stderr)
+        return GitResult(status: status, stdout: stdout, stderr: stderr)
     }
 }

@@ -144,6 +144,8 @@ extension MergeQueue {
             case notMergeable
             case changed
             case conflict
+            /// It holds the head of an open pull request that doesn't ride with it.
+            case dependency
             case agentBusy
             case local
             case update
@@ -228,6 +230,12 @@ extension MergeQueue {
         /// The CI triage's verdict on a failed run of a pull request: not a
         /// GitHub read, the driver asks the app.
         case triage(run: Int, pullRequest: Int, checks: [String])
+        /// The head of every open pull request, drafts and other bases included.
+        case openHeads
+        /// gh's account, as the author of a train's merge commits.
+        case viewer
+        /// A train composed by git on this Mac: not a GitHub read, the driver runs it.
+        case composition(CompositionRequest)
     }
 
     enum ReadResult: Equatable, Sendable {
@@ -246,6 +254,9 @@ extension MergeQueue {
         case branch(String?)
         case pullRequests([PullRequestSnapshot])
         case triage(TriageAnswer)
+        case openHeads([Int: String])
+        case viewer(Identity)
+        case composition(CompositionAnswer)
     }
 
     /// What the app's CI triage said of a failed run.
@@ -286,10 +297,8 @@ extension MergeQueue {
         case merge(number: Int, head: String, method: BoardConfig.MergeMethod)
         /// `gh pr merge <n> --disable-auto`.
         case disarmAutoMerge(number: Int)
-        /// `POST git/refs`: a new branch at a commit; GitHub refuses an existing one.
-        case createBranch(name: String, commit: String)
-        /// `POST merges`: GitHub merges a commit into a branch, refusing a conflict (409).
-        case mergeIntoBranch(branch: String, head: String, message: String)
+        /// `git push` of a train composed here, as a new branch: refused when the branch is already there.
+        case publishTrain(branch: String, commit: String)
         /// `POST pulls`.
         case openPullRequest(base: String, head: String, title: String, body: String)
         /// `PATCH pulls/{n}` to `closed`: a train's pull request left behind by a stop.
