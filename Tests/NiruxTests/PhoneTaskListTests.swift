@@ -25,6 +25,22 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
+    func testSpaceSelectionFallsBackToAllAndSearchSpansSpaces() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        await server.list(.spaces)
+        await list.load()
+        list.space = "s"
+        XCTAssertEqual(list.shownSpace?.name, "Renamed")
+        XCTAssertEqual(list.found("  ").map(\.id), ["a", "c"])
+        XCTAssertEqual(list.found("outside").map(\.id), ["b"])
+        XCTAssertEqual(list.groups(.all, matching: "").flatMap(\.tasks).map(\.id), ["a", "c"])
+        await server.list(.all)
+        await list.load()
+        XCTAssertNil(list.shownSpace)
+        XCTAssertEqual(list.shown.map(\.id), ["a", "b"])
+    }
+
     func testTheRecordedPermissionSurvivesPagingAndImmediateClosureUntilAcknowledged() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let permission = #"{"seq":1,"type":"permission.requested","data":{"requestId":"p1","tool":"Bash","summary":"swift test"}}"#
@@ -259,7 +275,7 @@ final class PhoneTaskListTests: XCTestCase {
 }
 
 private actor TaskServer {
-    enum Listing { case all, unknownOwner, removed, revoked }
+    enum Listing { case all, unknownOwner, removed, revoked, spaces }
     private var listing = Listing.all
     private var stopped = false
     private var count: Int? = 2
@@ -291,6 +307,13 @@ private actor TaskServer {
             let result = try XCTUnwrap(recorded)
             return response(result.text, result.status)
         case "tasks":
+            if listing == .spaces {
+                return response("""
+                    [{"id":"a","owner":"mac","wanted":"mac","title":"A","space":{"id":"s","name":"Old","order":1}},
+                     {"id":"b","owner":"mac","wanted":"mac","title":"Outside"},
+                     {"id":"c","owner":"mac","wanted":"mac","title":"C","space":{"id":"s","name":"Renamed","order":1}}]
+                    """)
+            }
             if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
             let owner = listing == .unknownOwner ? "future" : "mac"
             let status = stopped ? "stopped" : "working"

@@ -54,9 +54,15 @@ final class TaskList {
     }
 
     /// The space shown: the one picked while it still has tasks.
-    var shownSpace: NiruxCloud.Space? { spaces.first { $0.id == space } }
+    var shownSpace: NiruxCloud.Space? {
+        guard let space else { return nil }
+        return tasks.last { $0.space?.id == space }?.space
+    }
 
-    var shown: [NiruxCloud.TaskSummary] { tasks.filter { shownSpace == nil || $0.space?.id == shownSpace?.id } }
+    var shown: [NiruxCloud.TaskSummary] {
+        guard let id = shownSpace?.id else { return tasks }
+        return tasks.filter { $0.space?.id == id }
+    }
 
     enum Filter: Hashable { case all, followed, needsYou }
 
@@ -79,7 +85,8 @@ final class TaskList {
 
     /// What `query` finds: in every space while it says something, else in the space shown.
     func found(_ query: String) -> [NiruxCloud.TaskSummary] {
-        (query.contains { !$0.isWhitespace } ? tasks : shown).filter { $0.matches(query) }
+        guard query.contains(where: { !$0.isWhitespace }) else { return shown }
+        return tasks.filter { $0.matches(query) }
     }
 
     /// The tasks `query` finds and `filter` keeps, by space in the sidebar's
