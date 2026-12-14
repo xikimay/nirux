@@ -202,18 +202,20 @@ extension LocalCheckpoints {
         while suffix < common - prefix, old[old.count - suffix - 1] == new[new.count - suffix - 1] { suffix += 1 }
         let left = old[prefix..<old.count - suffix], right = new[prefix..<new.count - suffix]
 
-        // Bound the quadratic worst case. A large replacement still yields an exact hunk.
-        var removed = Set(left.indices), added = Set(right.indices)
-        if left.count + right.count <= 1_200 {
-            let edits = right.difference(from: left)
-            removed.removeAll()
-            added.removeAll()
-            for edit in edits {
+        // A complete rewrite has no common subsequence. Skip the quadratic
+        // search in that case, and keep the existing cap for large edits.
+        let size = left.count + right.count
+        var removed = Set<Int>(), added = Set<Int>()
+        if size <= 1_200, size < 128 || !Set(left).isDisjoint(with: right) {
+            for edit in right.difference(from: left) {
                 switch edit {
                 case let .remove(offset, _, _): removed.insert(prefix + offset)
                 case let .insert(offset, _, _): added.insert(prefix + offset)
                 }
             }
+        } else {
+            removed = Set(left.indices)
+            added = Set(right.indices)
         }
         var edits: [(kind: Character, bytes: Data)] = []
         var i = 0, j = 0
