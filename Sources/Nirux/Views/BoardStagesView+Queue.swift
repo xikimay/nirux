@@ -77,7 +77,8 @@ extension BoardStagesView {
 
     private nonisolated static func runningStatus(_ state: ProjectBoard.QueueState) -> String {
         let owner = state.run == .running(isStopping: true) ? "Stopping" : "Auto"
-        return [owner, state.status].compactMap { $0 }.joined(separator: " · ")
+        let toAdd = state.additions.isEmpty ? nil : "\(state.additions.count) to add to the next train"
+        return [owner, state.status, toAdd].compactMap { $0 }.joined(separator: " · ")
     }
 
     private nonisolated static func elsewhere(_ state: ProjectBoard.QueueState) -> String {

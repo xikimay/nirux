@@ -131,9 +131,11 @@ extension MergeQueue {
         /// A train only takes green pull requests: why not, when one is red.
         let trainRefusal: String?
         private(set) var cadence: Cadence = .standard
+        /// A train runs: these join its queue, for the train after it.
+        private(set) var joinsRunningTrain = false
 
         var offeredCadences: [Cadence] {
-            Cadence.allCases.filter { Self.unavailability(of: $0, settings: settings) == nil }
+            joinsRunningTrain ? [.train] : Cadence.allCases.filter { Self.unavailability(of: $0, settings: settings) == nil }
         }
 
         func refusal(for cadence: Cadence) -> String? {
@@ -159,7 +161,8 @@ extension MergeQueue {
 
         /// Why a cadence can't be chosen: "Train unavailable. …".
         var unavailableNotes: [String] {
-            [Cadence.expressDisjoint, .train].compactMap { cadence in refusal(for: cadence).map { "\(cadence.title) unavailable. " + $0 } }
+            (joinsRunningTrain ? [.train] : [Cadence.expressDisjoint, .train])
+                .compactMap { cadence in refusal(for: cadence).map { "\(cadence.title) unavailable. " + $0 } }
         }
 
         mutating func select(_ cadence: Cadence) {
@@ -167,7 +170,13 @@ extension MergeQueue {
             self.cadence = cadence
         }
 
-        var canStart: Bool { refusals.isEmpty && !items.isEmpty }
+        /// Only a train's cadence joins one that runs: nothing to confirm where a train refuses these.
+        mutating func joinRunningTrain() {
+            joinsRunningTrain = true
+            select(.train)
+        }
+
+        var canStart: Bool { refusals.isEmpty && !items.isEmpty && (!joinsRunningTrain || cadence == .train) }
         var entries: [ConfirmedEntry] { items.map(\.entry) }
 
         /// Moves an item up (-1) or down (+1): the user's order, never
@@ -181,7 +190,8 @@ extension MergeQueue {
         var summary: String {
             let count = items.count
             if cadence == .train {
-                let lands = "land \(count) pull request\(count == 1 ? "" : "s") into \(settings.baseBranch) in one train: one run "
+                let train = joinsRunningTrain ? "the train after the one running" : "one train"
+                let lands = "land \(count) pull request\(count == 1 ? "" : "s") into \(settings.baseBranch) in \(train): one run "
                     + "of the required checks" + (settings.postMergeWorkflow.map { ", then \($0) once" } ?? "")
                 return isDryRun ? "A real queue would \(lands). This dry run changes nothing on GitHub." : "The queue will \(lands)."
             }
@@ -250,7 +260,8 @@ extension MergeQueue {
             let base = settings.baseBranch
             let checks = "\(settings.requiredChecks.joined(separator: ", ")) (up to \(settings.checksTimeoutMinutes) minutes)"
             return [
-                "In one train:",
+                joinsRunningTrain ? "In the train after the one running, on \(base)’s tip once it has landed (the one running isn’t changed):"
+                    : "In one train:",
                 "• Check each pull request: open, at the head shown here, none of its checks red. Its required checks aren’t "
                     + "awaited: the train runs them.",
                 "• On this Mac, merge each head with git on the tip of \(base), in a repository of Nirux’s own: no checkout, "

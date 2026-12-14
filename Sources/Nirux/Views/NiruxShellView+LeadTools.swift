@@ -1038,6 +1038,27 @@ extension NiruxShellView {
         }
         let controller = mergeQueue(projectID: space.id, repository: chosen.gitHub)
         controller.refreshSavedForLead()
+        let automatic = controller.client.allowsLeadStart && enabled
+        if controller.takesAdditions, cadence == .train, let engine = controller.engine {
+            // What rides or landed is the queue's own. One that waits for a later train, or left one, is read again:
+            // it rides at the head it has now.
+            let fresh = numbers.filter { !engine.holds($0) }
+            guard !fresh.isEmpty else {
+                return answer(numbers.map { "#\($0)" }.joined(separator: ", ") + " already in \(chosen.name)'s running queue.", false)
+            }
+            if automatic {
+                return readLeadQueueAddition(controller, board: board, section: chosen.section, settings: settings,
+                                             numbers: fresh, parent: parent, answer: answer)
+            }
+            fresh.forEach { controller.addToSelection($0, repository: chosen.gitHub) }
+            requestMergeQueueStart(board: board, section: chosen.section.id, leadAsks: fresh)
+            guard mergeQueueConfirmation != nil else {
+                return answer("Nirux couldn't open the sheet that adds to \(chosen.name)'s running train: tell the user.", true)
+            }
+            return answer("The sheet that adds to \(chosen.name)'s running train is open with "
+                + (controller.additions + fresh.filter { !controller.additions.contains($0) }).map { "#\($0)" }.joined(separator: ", ")
+                + ". They ride the train after the one running once the user confirms.", false)
+        }
         guard !controller.isRunning, !controller.runsElsewhere, !controller.isRepositoryBusy(chosen.gitHub) else {
             return answer("\(chosen.name)'s merge queue is running: propose these once it ends.", true)
         }
@@ -1045,7 +1066,6 @@ extension NiruxShellView {
         // The user's own list stays theirs; a Lead's earlier one is its own.
         let current = controller.selection(for: chosen.gitHub)
         let proposalKey = space.id + " " + chosen.gitHub.ownerAndName
-        let automatic = controller.client.allowsLeadStart && enabled
         guard replace || current.isEmpty || (!automatic && (current == numbers || current == leadQueueProposals[proposalKey])) else {
             return answer("The user is preparing \(chosen.name)'s queue (" + current.map { "#\($0)" }.joined(separator: ", ")
                 + "): suggest yours to them in this conversation instead.", true)
@@ -1088,18 +1108,11 @@ extension NiruxShellView {
         let folders = controller.local.folders()
         controller.readConfirmation(settings: settings, numbers: numbers) { [self] reading in
             defer { pendingLeadQueueStarts.remove(key) }
+            if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
+                                                  folders: folders, parent: parent) {
+                return answer(problem, true)
+            }
             let spaceDefaults = SpaceDefaultsStore.defaults(forSpace: key.projectID)
-            guard isSpaceLead(parent, spaceID: key.projectID), spaceDefaults.leadCanStartMergeQueue else {
-                return answer("The Lead no longer has permission to start this queue.", true)
-            }
-            guard projectBoardLocation(projectID: key.projectID)?.board === board,
-                  board.section(id: section.id)?.slot == section.slot,
-                  BoardConfigStore(spaceID: key.projectID)?.load().view(for: section.slot).queueSettings == settings else {
-                return answer("The Board or its queue settings changed during preflight. Review the queue on the Board.", true)
-            }
-            guard Set(controller.local.folders()) == Set(folders) else {
-                return answer("The space’s worktrees changed during preflight. Review the queue on the Board.", true)
-            }
             controller.refreshSavedForLead()
             guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.selection == previousSelection,
                   !controller.isRepositoryBusy(key.repository),
@@ -1121,6 +1134,67 @@ extension NiruxShellView {
             mergeQueueDidChange(projectID: key.projectID)
             answer("Started the " + cadence.title + " merge queue for " + settings.repository + " with "
                 + numbers.map { "#\($0)" }.joined(separator: ", ") + ". Stop is available on the Board and status bar.", false)
+        }
+    }
+}
+
+// MARK: - queue_merge while a train runs
+
+extension NiruxShellView {
+    /// Why what a Lead's preflight read no longer stands: its permission,
+    /// the Board, its queue settings or the space's worktrees changed.
+    fileprivate func leadPreflightProblem(
+        _ controller: MergeQueueController, board: ProjectBoardController, section: BoardSections.Section,
+        settings: BoardConfig.QueueSettings, folders: [String], parent: NewTask.MissionParent
+    ) -> String? {
+        let key = controller.key
+        guard isSpaceLead(parent, spaceID: key.projectID),
+              SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueue else {
+            return "The Lead no longer has permission to start this queue."
+        }
+        guard projectBoardLocation(projectID: key.projectID)?.board === board,
+              board.section(id: section.id)?.slot == section.slot,
+              BoardConfigStore(spaceID: key.projectID)?.load().view(for: section.slot).queueSettings == settings else {
+            return "The Board or its queue settings changed during preflight. Review the queue on the Board."
+        }
+        guard Set(controller.local.folders()) == Set(folders) else {
+            return "The space’s worktrees changed during preflight. Review the queue on the Board."
+        }
+        return nil
+    }
+
+    /// The reads and checks of a Lead's Start, then the pull requests wait
+    /// in the running queue for the train after the one running.
+    fileprivate func readLeadQueueAddition(
+        _ controller: MergeQueueController, board: ProjectBoardController, section: BoardSections.Section,
+        settings: BoardConfig.QueueSettings, numbers: [Int], parent: NewTask.MissionParent, answer: @escaping LeadAnswer
+    ) {
+        let key = controller.key
+        guard pendingLeadQueueStarts.insert(key).inserted else {
+            return answer("The Lead already has a merge queue preflight in progress for this repository.", true)
+        }
+        let driver = controller.driver
+        let folders = controller.local.folders()
+        controller.readConfirmation(settings: settings, numbers: numbers) { [self] reading in
+            defer { pendingLeadQueueStarts.remove(key) }
+            if let problem = leadPreflightProblem(controller, board: board, section: section, settings: settings,
+                                                  folders: folders, parent: parent) {
+                return answer(problem, true)
+            }
+            guard mergeQueueQuit == nil, mergeQueueConfirmation == nil, controller.driver === driver else {
+                return answer("The queue changed during preflight. Review it on the Board.", true)
+            }
+            if let refusal = controller.addFromLead(
+                reading, numbers: numbers,
+                allowWithoutLocalReview: SpaceDefaultsStore.defaults(forSpace: key.projectID).leadCanStartMergeQueueWithoutLocalReview
+            ) {
+                return answer("The Lead couldn’t add to the running train. " + refusal.message, true)
+            }
+            mergeQueueDidChange(projectID: key.projectID)
+            forecastNextTrain(controller)
+            answer(settings.repository + "'s running queue has " + numbers.map { "#\($0)" }.joined(separator: ", ")
+                + " for the train after the one running, composed on " + settings.baseBranch
+                + "’s tip once it has landed. The running train isn’t changed.", false)
         }
     }
 }
