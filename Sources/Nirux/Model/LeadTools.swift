@@ -86,7 +86,7 @@ enum LeadTools {
     static var replyProperties: [String: Any] {
         [
         "question": ["type": "string", "description": "The question's id."],
-        "message": ["type": "string", "description": "Your answer, at most \(MissionEventCLI.maxInstructionLength) characters."],
+        "message": ["type": "string", "description": "Your answer, at most \(MissionEventCLI.maxMessageLength) characters."],
         "accept": [
             "type": "boolean",
             "description": "true, in place of message: send the task's recommended answer as yours (not for an access question)."
@@ -227,7 +227,7 @@ enum LeadTools {
                     """,
                 properties: [
                     "task": ["type": "string", "description": taskDescription],
-                    "message": ["type": "string", "description": "At most \(MissionEventCLI.maxInstructionLength) characters."],
+                    "message": ["type": "string", "description": "At most \(MissionEventCLI.maxMessageLength) characters."],
                     "after": ["type": "string", "description": afterDescription]
                 ],
                 required: ["task", "message"]
@@ -720,7 +720,7 @@ enum LeadTools {
     /// What's wrong with a call's arguments before it reaches the app, or nil.
     /// `subtask`: a task's agent calls, for a sub-task.
     static func problem(tool: String, arguments: [String: Any], subtask: Bool = false) -> String? {
-        let messageLimit = MissionEventCLI.maxInstructionLength
+        let messageLimit = MissionEventCLI.maxMessageLength
         if [startTask, setTaskAfter].contains(tool), arguments["after"] != nil, string(arguments, "after") == nil {
             return "after must name a task of this space."
         }
