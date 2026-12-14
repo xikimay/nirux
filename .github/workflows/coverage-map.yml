@@ -61,14 +61,14 @@ jobs:
           bin="$(swift build --show-bin-path)"
           export BUNDLE="$bin/NiruxPackageTests.xctest/Contents/MacOS/NiruxPackageTests" APP="$bin/Nirux"
           swift test list --skip-build | cut -d/ -f1 | sort -u > "$RUNNER_TEMP/index-classes"
-          mkdir "$RUNNER_TEMP/index-parts"
+          mkdir "$RUNNER_TEMP/index-parts" "$RUNNER_TEMP/counts"
           xargs -P 3 -n 1 bash -c '
               set -euo pipefail
               class="$1"
               xcrun llvm-profdata merge -sparse "$NIRUX_TESTS_PROFILES/$class".*.profraw -o "$RUNNER_TEMP/$class.profdata"
               xcrun llvm-cov export -format=lcov -skip-functions -instr-profile "$RUNNER_TEMP/$class.profdata" "$BUNDLE" -object "$APP" \
                 -ignore-filename-regex "/\.build/|/Tests/" |
-                awk -v class="$class" -F"[:,]" "/^SF:/ { f = \$2; sub(/.*\/Sources\//, \"Sources/\", f) } /^DA:/ && \$3 > 0 && !seen[f]++ { print f, class }" > "$RUNNER_TEMP/index-parts/$class"
+                awk -v class="$class" -v counts="$RUNNER_TEMP/counts/$class" -f scripts/coverage-index.awk > "$RUNNER_TEMP/index-parts/$class"
             ' _ < "$RUNNER_TEMP/index-classes"
           sort -u "$RUNNER_TEMP"/index-parts/* > .build/coverage-index.txt
           test -s .build/coverage-index.txt
@@ -78,3 +78,6 @@ jobs:
         with:
           path: .build/coverage-index.txt
           key: coverage-index-v2-${{ github.sha }}
+
+      - name: Show the most frequently executed source lines across the test suite
+        run: python3 scripts/performance_report.py --counts "$RUNNER_TEMP/counts" >> "$GITHUB_STEP_SUMMARY"

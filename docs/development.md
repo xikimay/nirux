@@ -40,6 +40,19 @@ gh workflow run flake-gate.yml --ref <branch> -f classes="NiruxTests.FooTests" -
 
 One job builds the branch and runs each class 10 times, each run in its own process, beside the six heaviest classes. It ends with a line like `NiruxTests.FooTests: 10 of 10 runs passed`. After a local build, `scripts/run-tests.sh --repeat 10 NiruxTests.FooTests` does the same.
 
+## Looking for performance improvements
+
+The **Coverage map** summary lists the most frequently executed Swift lines in the daily test suite, with the class that drove each peak. Reproduce the workload and measure it before optimizing. A loop can run often and cost very little.
+
+The **Performance** workflow checks main daily at 04:41 UTC and skips revisions already measured on the same CPU model, macOS and Swift version. Run it manually to repeat a measurement. Its summary ranks synthetic workloads by median time, shows p95, and highlights increases of at least 20% and 0.5 ms since the last cached run. Each workload runs once to warm up and 21 times for timing. The iPhone workload exercises the model on macOS. Timings exclude UI rendering.
+
+```sh
+NIRUX_HISTORY_BENCH=1 NIRUX_PERF_BENCH=1 swift test -c release \
+  --filter 'HistorySearchBenchmarkTests|PerformanceBenchmarkTests|PhoneTaskListTests/testBenchmarkTaskGroups'
+```
+
+Give a changed workload a new name to keep comparisons meaningful.
+
 ## NiruxCore
 
 Put policy that only needs core types in `NiruxCore/Sources/NiruxCore` and its Swift Testing cases in `NiruxCore/Tests/NiruxCoreTests`. AppKit and Ghostty adapters stay in the app. Policies that still depend on app models can live in `Sources/Nirux/Model` and use the core API through the app’s re-export.
