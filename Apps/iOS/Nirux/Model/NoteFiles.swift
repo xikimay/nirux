@@ -6,11 +6,13 @@ import Observation
 @MainActor @Observable
 final class NoteFiles {
     let directory: URL
+    let writeOptions: Data.WritingOptions
     private let defaults: UserDefaults
     private let key = "retiredTaskNotes"
     private(set) var needsCleanup = false
 
-    init(root: URL, defaults: UserDefaults) {
+    init(root: URL, defaults: UserDefaults, protection: Data.WritingOptions = .completeFileProtection) {
+        writeOptions = protection.union(.atomic)
         directory = root.appending(path: "TaskNotes", directoryHint: .isDirectory)
         self.defaults = defaults
         retry()
