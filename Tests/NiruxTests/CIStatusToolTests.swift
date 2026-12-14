@@ -26,6 +26,8 @@ final class CIStatusToolTests: XCTestCase {
         var checkout: GitContext? = CIStatusToolTests.checkout(head: CIStatusToolTests.head)
         /// Commits the checkout's HEAD holds besides itself.
         var ancestors: Set<String> = []
+        /// Commits the checkout has that its HEAD doesn't hold.
+        var others: Set<String> = []
         /// What the branch was last pushed as.
         var pushed: String?
     }
@@ -92,8 +94,10 @@ final class CIStatusToolTests: XCTestCase {
                 ))
             },
             checkout: { _ in world.checkout },
-            holds: { _, commit in commit == world.checkout?.identity.head || world.ancestors.contains(commit) },
-            pushed: { _ in world.pushed },
+            holds: { _, commit in
+                commit == world.checkout?.identity.head || world.ancestors.contains(commit) ? true : world.others.contains(commit) ? false : nil
+            },
+            pushed: { _, _ in world.pushed },
             sleep: { calls.sleep($0) }, now: { calls.now }
         )
         let context = NiruxMCPServer.Context(
@@ -278,18 +282,20 @@ final class CIStatusToolTests: XCTestCase {
 
     /// Just after a push, GitHub may still show the last head's checks, then
     /// none: the wait gives it a minute, not longer. A force push too. A HEAD
-    /// not pushed isn't waited for.
+    /// not pushed, or a head GitHub moved on, isn't waited for.
     func testAWaitGivesAPushAMinuteToShow() {
         var world = World(pullRequests: [Self.passing, Self.pullRequest([], head: Self.pushed), Self.pullRequest(
             [Self.check("lint", run: 10, conclusion: "SUCCESS")], head: Self.pushed
         )])
         world.checkout = Self.checkout(head: Self.pushed)
+        world.ancestors = [Self.head]
         world.pushed = Self.pushed
         let calls = Calls()
         XCTAssertEqual(call(["wait": 600], world, calls).text, "PR #52 (open) at bbbbbbb: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
 
         world.pullRequests = [Self.passing]
+        (world.ancestors, world.others) = ([], [Self.head])
         let notShown = Calls()
         XCTAssertEqual(call(["wait": 600], world, notShown).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
@@ -298,8 +304,7 @@ final class CIStatusToolTests: XCTestCase {
             """)
         XCTAssertEqual(notShown.sleeps, [30, 30])
 
-        world.pushed = Self.head
-        world.ancestors = [Self.head]
+        (world.pushed, world.ancestors, world.others) = (Self.head, [Self.head], [])
         let unpushed = Calls()
         XCTAssertEqual(call(["wait": 600], world, unpushed).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
@@ -308,7 +313,7 @@ final class CIStatusToolTests: XCTestCase {
             """)
         XCTAssertEqual(unpushed.sleeps, [])
 
-        world.ancestors = []
+        (world.pushed, world.ancestors) = (Self.pushed, [])
         let behind = Calls()
         XCTAssertEqual(call(["wait": 600], world, behind).text, """
             PR #52 (open) at aaaaaaa: 1 passed.

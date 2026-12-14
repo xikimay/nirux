@@ -29,20 +29,45 @@ enum CIStatusTool {
         var gh: GitHub.CLI.Runner
         /// A folder's checkout: its branch, HEAD and the repository it pushes to.
         var checkout: @Sendable (String) -> GitContext?
-        /// Whether a commit is a folder's HEAD or one of its ancestors.
-        var holds: @Sendable (_ folder: String, _ commit: String) -> Bool
-        /// The commit a folder's branch was last pushed as (its `@{push}`).
-        var pushed: @Sendable (String) -> String?
+        /// Whether a commit is a folder's HEAD or one of its ancestors; nil
+        /// when git doesn't have it.
+        var holds: @Sendable (_ folder: String, _ commit: String) -> Bool?
+        /// The commit a branch was last pushed as.
+        var pushed: @Sendable (_ folder: String, _ branch: String) -> String?
         var sleep: @Sendable (TimeInterval) -> Void
         var now: @Sendable () -> TimeInterval
 
         static let live = Effects(
             gh: GitHub.CLI.installed, checkout: { GitDetect.context(at: $0) },
-            holds: { GitCommand.output(["merge-base", "--is-ancestor", $1, "HEAD"], cwd: $0, timeout: 10) != nil },
-            pushed: { GitCommand.output(["rev-parse", "--verify", "--quiet", "@{push}"], cwd: $0, timeout: 10)?
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() },
+            holds: { folder, commit in
+                switch git(["merge-base", "--is-ancestor", commit, "HEAD"], in: folder)?.terminationStatus {
+                case 0?: true
+                case 1?: false
+                default: nil
+                }
+            },
+            pushed: { lastPush(in: $0, of: $1) },
             sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime }
         )
+    }
+
+    private static func git(_ arguments: [String], in folder: String) -> BoundedProcessResult? {
+        BoundedProcess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/git"), arguments: arguments,
+            currentDirectoryURL: URL(fileURLWithPath: folder), environment: GitDetect.readOnlyEnvironment, timeout: 10
+        )
+    }
+
+    /// The branch's remote-tracking ref on the remote it pushes to: a push
+    /// updates it, with -u or without (`@{push}` needs an upstream).
+    private static func lastPush(in folder: String, of branch: String) -> String? {
+        func output(_ arguments: [String]) -> String? {
+            git(arguments, in: folder).flatMap { $0.terminationStatus == 0 ? $0 : nil }
+                .map { String(decoding: $0.standardOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+        guard let remote = output(["for-each-ref", "--format=%(push:remotename)", "refs/heads/" + branch]),
+              !remote.isEmpty, remote != "." else { return nil }
+        return output(["rev-parse", "--verify", "--quiet", "refs/remotes/\(remote)/\(branch)^{commit}"])?.lowercased()
     }
 
     static var definition: [String: Any] {
@@ -106,7 +131,7 @@ enum CIStatusTool {
         // Only the checkout's own pull request waits on its pushes.
         let localHead = first.isCheckouts ? checkout?.identity.head?.lowercased() : nil
         let gap = { (pullRequest: PRInfo) in
-            headGap(localHead, pullRequest, pushed: { effects.pushed(folder) }, holds: { effects.holds(folder, $0) })
+            headGap(localHead, pullRequest, pushed: { checkout?.branchName.flatMap { effects.pushed(folder, $0) } }, holds: { effects.holds(folder, $0) })
         }
         var readAt: TimeInterval = 0
         var failure: String?
@@ -188,11 +213,14 @@ enum CIStatusTool {
     }
 
     static func headGap(
-        _ localHead: String?, _ pullRequest: PRInfo, pushed: () -> String?, holds: (String) -> Bool
+        _ localHead: String?, _ pullRequest: PRInfo, pushed: () -> String?, holds: (String) -> Bool?
     ) -> HeadGap? {
         guard let localHead, let pullRequestHead = pullRequest.headRefOid?.lowercased(), localHead != pullRequestHead else { return nil }
-        if pushed() == localHead { return .pushed(localHead) }
-        return CITriage.isCommitName(pullRequestHead) && holds(pullRequestHead) ? .unpushed(localHead) : .apart(localHead)
+        let held = CITriage.isCommitName(pullRequestHead) ? holds(pullRequestHead) : nil
+        // GitHub lags behind a push when its head is one the checkout has; a
+        // head it doesn't have is GitHub's own move.
+        if held != nil, pushed() == localHead { return .pushed(localHead) }
+        return held == true ? .unpushed(localHead) : .apart(localHead)
     }
 
     /// Whether a wait goes on: a check runs or waits for a runner, or, while
