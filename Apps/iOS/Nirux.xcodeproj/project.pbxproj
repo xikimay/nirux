@@ -39,12 +39,14 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXBuildFile section */
+		A1C0DE000000000000000032 /* AgentCharacterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE000000000000000031 /* AgentCharacterView.swift */; };
 		A1C0DE000000000000000001 /* NiruxCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000002 /* NiruxCore */; };
 		A1C0DE000000000000000013 /* NiruxRing.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1C0DE000000000000000014 /* NiruxRing.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1C0DE000000000000000015 /* NiruxCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE000000000000000016 /* NiruxCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A1C0DE000000000000000031 /* AgentCharacterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../Sources/Nirux/Views/AgentCharacterView.swift; sourceTree = SOURCE_ROOT; };
 		A1C0DE000000000000000003 /* Nirux.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nirux.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1C0DE000000000000000014 /* NiruxRing.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NiruxRing.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -90,6 +92,7 @@
 		A1C0DE000000000000000006 = {
 			isa = PBXGroup;
 			children = (
+				A1C0DE000000000000000031 /* AgentCharacterView.swift */,
 				A1C0DE000000000000000004 /* Nirux */,
 				A1C0DE00000000000000001A /* NiruxRing */,
 				A1C0DE00000000000000001B /* Shared */,
@@ -222,6 +225,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1C0DE000000000000000032 /* AgentCharacterView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

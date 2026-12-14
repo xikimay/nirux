@@ -29,8 +29,8 @@ extension TaskList {
         waits(task).map { TaskRequest(task: task, wait: $0) }
     }
 
-    func page(in groups: [Group], selected: Asked?) -> RequestPage? {
-        let requests = groups.flatMap { $0.agents + $0.tasks }.flatMap { self.requests($0) }
+    func page(in home: Home, selected: Asked?) -> RequestPage? {
+        let requests = home.ordered.flatMap { self.requests($0) }
         return RequestPage(requests, selected: selected) { isAnswered($0.wait, in: $0.task) }
     }
 }

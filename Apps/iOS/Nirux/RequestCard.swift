@@ -16,13 +16,17 @@ struct RequestCard: View {
             HStack(spacing: 8) {
                 Button { open(task.id) } label: {
                     HStack(spacing: 8) {
-                        if let role = task.role {
-                            AgentBadge(role: role)
+                        if task.role?.kind == .agent {
+                            AgentBadge(character: task.role?.character, state: list.activity(task).pose, side: 32)
+                                .padding(3)
+                                .background { AgentPane(character: task.role?.character).clipShape(.circle) }
                         } else {
                             Image(systemName: "bubble.left").foregroundStyle(.tint)
                         }
-                        Text(task.title).font(.subheadline.weight(.semibold))
-                        Text(task.agentName).font(.footnote).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(task.title).font(.subheadline.weight(.semibold))
+                            Text(task.space?.name ?? task.agentName).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -30,6 +34,20 @@ struct RequestCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Open the task")
+                if let next = page.next {
+                    Button { selected = next.id } label: {
+                        HStack(spacing: 5) {
+                            Text("\(page.number) of \(page.total)").monospacedDigit()
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Next request, \(next.task.title)")
+                    .accessibilityValue("\(page.number) of \(page.total)")
+                }
                 Button { folded.toggle() } label: {
                     Image(systemName: folded ? "chevron.up" : "chevron.down")
                         .frame(width: 44, height: 44)
@@ -41,21 +59,6 @@ struct RequestCard: View {
             if !folded {
                 RequestBody(request: page.request, list: list, review: review, reply: reply)
                     .id(page.request.id)
-                if let next = page.next {
-                    Divider()
-                    Button { selected = next.id } label: {
-                        HStack {
-                            Text("\(page.number) of \(page.total)").monospacedDigit()
-                            Spacer()
-                            Text("Next · \(next.task.title)").lineLimit(1)
-                            Image(systemName: "chevron.right")
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
-                    }
-                    .accessibilityHint("Show the next request")
-                }
             }
         }
         .padding(.horizontal, 18)
@@ -79,7 +82,7 @@ struct RequestBody: View {
     var body: some View {
         let task = request.task
         let wait = request.wait
-        let compact = vertical == .compact || typeSize.isAccessibilitySize
+        let lines: Int? = typeSize.isAccessibilitySize ? nil : vertical == .compact ? 1 : 3
         VStack(alignment: .leading, spacing: 10) {
             if list.isAnswered(wait, in: task) {
                 Label("Answer received. Waiting for the agent to read it.", systemImage: "checkmark.circle")
@@ -92,13 +95,14 @@ struct RequestBody: View {
                     Button { review(request) } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Label("Asks to use \(tool)", systemImage: "hand.raised").font(.subheadline.weight(.semibold))
-                            Text(summary).font(.caption.monospaced()).lineLimit(compact ? 1 : 3).foregroundStyle(.secondary)
+                            Text(summary).font(.caption.monospaced()).lineLimit(lines).foregroundStyle(.secondary)
                         }
                         .multilineTextAlignment(.leading)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Review the full request")
-                    HStack(spacing: 12) {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
                         Button(role: .destructive) { decide(false) } label: { Text("Deny").frame(maxWidth: .infinity) }
                             .buttonStyle(.glass)
                         Button {
@@ -110,7 +114,7 @@ struct RequestBody: View {
                         .buttonStyle(.glassProminent)
                     }
                 case .reply(let said):
-                    Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(compact ? 1 : 3)
+                    Text(said ?? "The agent is waiting for your reply.").font(.headline).lineLimit(lines)
                     let draft = list.notes.value.text(task.id, wait: wait.id)
                     Button { reply(request) } label: {
                         Label(draft.isEmpty ? "Reply" : "Resume Draft", systemImage: "arrowshape.turn.up.left")
