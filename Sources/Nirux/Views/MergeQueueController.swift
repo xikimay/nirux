@@ -174,7 +174,8 @@ final class MergeQueueController {
     /// "Add to Queue": by number, oldest first, until the user reorders.
     /// Another repository's pull request is refused.
     func addToSelection(_ number: Int, repository: GitHubRepository) {
-        guard !isRunning, !runsElsewhere, repository == queueRepository, !selection.contains(number) else { return }
+        guard !isRunning || takesAdditions, !runsElsewhere, repository == queueRepository, !selection.contains(number),
+              number != engine?.train?.number else { return }
         selection.append(number)
         if !isSelectionReordered { selection.sort() }
         onChange?()
@@ -202,11 +203,85 @@ final class MergeQueueController {
     }
 
     private func removeSelected(where shouldRemove: (Int) -> Bool) {
-        guard !isRunning, !runsElsewhere else { return }
-        let remaining = selection.filter { !shouldRemove($0) }
+        guard !isRunning || takesAdditions, !runsElsewhere else { return }
+        // A running queue's own pull requests stay: only what waits to be added leaves the list.
+        let held = Set(isRunning ? engine?.entries.map(\.number) ?? [] : [])
+        let remaining = selection.filter { held.contains($0) || !shouldRemove($0) }
         guard remaining.count != selection.count else { return }
         setSelection(remaining)
         onChange?()
+    }
+
+    // MARK: Pull requests for the train after the one running
+
+    /// A train running here takes pull requests for the train after it.
+    var takesAdditions: Bool {
+        guard let engine, engine.cadence == .train else { return false }
+        return engine.phase == .running || engine.phase.isPaused
+    }
+
+    /// The list's pull requests the running train's queue doesn't hold yet.
+    var additions: [Int] {
+        guard takesAdditions, let engine else { return [] }
+        return selection.filter { number in !engine.entries.contains { $0.number == number } }
+    }
+
+    /// Adds a confirmed list to the running train's queue, which rides
+    /// them in the train after it. Returns why not, if it can't.
+    @discardableResult
+    func add(_ confirmation: MergeQueue.Confirmation, byLead: Bool = false) -> StartRefusal? {
+        guard confirmation.canStart else { return .invalidSettings(confirmation.refusals) }
+        if let reason = confirmation.refusal(for: .train) { return .invalidSettings([reason]) }
+        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: byLead)
+    }
+
+    /// As `startFromLead`, for a train that runs: the same checks.
+    func addFromLead(
+        _ reading: MergeQueue.ConfirmationReading, numbers: [Int], allowWithoutLocalReview: Bool = false
+    ) -> StartRefusal? {
+        guard client.allowsLeadStart else { return .invalidSettings(["This build requires manual confirmation."]) }
+        let confirmation = MergeQueue.confirmation(reading)
+        if let reason = reading.leadStartRefusal(
+            confirmation: confirmation, numbers: numbers, cadence: .train, allowWithoutLocalReview: allowWithoutLocalReview
+        ) {
+            return .invalidSettings([reason])
+        }
+        return add(settings: confirmation.settings, entries: confirmation.entries, byLead: true)
+    }
+
+    func add(settings: BoardConfig.QueueSettings, entries: [MergeQueue.ConfirmedEntry], byLead: Bool = false) -> StartRefusal? {
+        guard let driver, isRunning else {
+            return .invalidEntry("The train ended before these were added: Cancel, then start a queue with them.")
+        }
+        guard settings == driver.engine.settings else {
+            return .invalidSettings(["Board Settings changed since this queue started: add these once it ends."])
+        }
+        if let problem = driver.engine.problem(adding: entries) { return .invalidEntry(problem) }
+        // New ones go after the queue's own, in the order confirmed; one confirmed again keeps its place.
+        let fresh = entries.map(\.number).filter { number in !driver.engine.entries.contains { $0.number == number } }
+        setSelection(selection.filter { !fresh.contains($0) } + fresh)
+        driver.send(.add(entries, byLead: byLead))
+        return nil
+    }
+
+    /// git's trial of the added batch on the commit of the train that runs:
+    /// on this Mac, nothing pushed, noted in the journal. `completion` gets
+    /// it when a pull request doesn't merge there. A trial that ends once
+    /// its batch or the running train is another says nothing.
+    func forecast(then completion: @escaping @MainActor @Sendable (MergeQueue.Forecast?) -> Void) {
+        guard let driver, let request = driver.engine.forecastRequest else { return completion(nil) }
+        let client = self.client
+        let folders = local.folders()
+        let settings = driver.engine.settings
+        MergeQueueDriver.runOffMain({ client.compose(request, folders: folders, settings: settings) }, then: { [weak self] answer in
+            guard let self, self.driver === driver, self.isRunning, driver.engine.forecastRequest == request else {
+                return completion(nil)
+            }
+            let forecast = MergeQueue.Forecast(answer)
+            let note = MergeQueue.Note(number: nil, step: "forecast", message: forecast.text)
+            self.write(lines: [MergeQueue.Journal.line(note, at: self.clock.date())], saved: nil)
+            completion(forecast.left.isEmpty ? nil : forecast)
+        })
     }
 
     /// A new list (`isNewOrder`: its order is the user's if it isn't by

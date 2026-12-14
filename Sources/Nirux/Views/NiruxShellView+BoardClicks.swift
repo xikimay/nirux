@@ -33,6 +33,9 @@ extension NiruxShellView {
                 guard blocked == nil, self.mergeQueueSelectionBusy == nil,
                       let queue = self.boardQueue(board, section: section), queue.queueRepository == repository else { return }
                 queue.clearSelection()
+            case .addToTrain(_, let blocked):
+                guard blocked == nil else { return }
+                self.requestMergeQueueStart(board: board, section: section)
             case .boardSettings:
                 self.showBoardSettings(of: board, repository: section)
             case .openMainCheckout(let path):

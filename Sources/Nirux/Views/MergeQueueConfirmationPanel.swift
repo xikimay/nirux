@@ -17,6 +17,8 @@ final class MergeQueueConfirmationPanel: NSObject {
     let repository: GitHubRepository
     private(set) var confirmation: MergeQueue.Confirmation?
     private(set) var isDryRun: Bool
+    /// The sheet adds to the queue of a train that runs.
+    private let joinsRunningTrain: Bool
     private var readingText: String
     private var error: String?
 
@@ -46,12 +48,20 @@ final class MergeQueueConfirmationPanel: NSObject {
 
     /// Why this build is a dry run, under the banner, when it is known.
     let dryRunReason: String?
+    /// The Lead asked for these additions (`queue_merge` with auto-start
+    /// off): confirmed, the queue is its own too.
+    let isLeadsAddition: Bool
 
-    init(projectID: String, repository: GitHubRepository, isDryRun: Bool, numbers: [Int], dryRunReason: String? = nil) {
+    init(
+        projectID: String, repository: GitHubRepository, isDryRun: Bool, numbers: [Int], dryRunReason: String? = nil,
+        joinsRunningTrain: Bool = false, isLeadsAddition: Bool = false
+    ) {
         self.projectID = projectID
         self.repository = repository
         self.isDryRun = isDryRun
         self.dryRunReason = dryRunReason
+        self.joinsRunningTrain = joinsRunningTrain
+        self.isLeadsAddition = isLeadsAddition
         readingText = "Reading " + numbers.map { "#\($0)" }.joined(separator: ", ") + " on GitHub…"
     }
 
@@ -251,7 +261,7 @@ final class MergeQueueConfirmationPanel: NSObject {
         documentView.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(scroll.contentSize.height, y + 12)))
         let canStart = confirmation?.canStart == true
         startButton?.isEnabled = canStart
-        startButton?.title = isDryRun ? "Start Dry Run" : "Start Queue"
+        startButton?.title = joinsRunningTrain ? "Add to Next Train" : isDryRun ? "Start Dry Run" : "Start Queue"
         statusLabel?.stringValue = error ?? ""
         statusLabel?.toolTip = error
     }
@@ -283,7 +293,8 @@ final class MergeQueueConfirmationPanel: NSObject {
         panel.backgroundColor = Theme.Color.base
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
-        let heading = NSTextField(labelWithString: isDryRun ? "Dry Run of the Merge Queue" : "Start the Merge Queue")
+        let heading = NSTextField(labelWithString: joinsRunningTrain ? "Add to the Next Train"
+            : isDryRun ? "Dry Run of the Merge Queue" : "Start the Merge Queue")
         heading.font = Theme.Font.display
         heading.textColor = NSColor.white.withAlphaComponent(0.94)
         heading.frame = NSRect(x: 24, y: size.height - 46, width: size.width - 48, height: 22)

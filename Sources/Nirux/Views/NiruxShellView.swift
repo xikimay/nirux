@@ -424,8 +424,9 @@ final class NiruxShellView: NSView {
     /// Each project's merge queues, one per repository (see
     /// `mergeQueue(projectID:repository:)`).
     var mergeQueues: [MergeQueueKey: MergeQueueController] = [:]
-    /// Each queue's phase at its last change (`noticeLeadOfEndedQueues`).
-    var mergeQueuePhases: [ObjectIdentifier: MergeQueue.Phase] = [:]
+    /// What the space's Lead last heard of each queue (`noticeLeadOfQueues`):
+    /// its phase, and the pull requests that had left a train.
+    var mergeQueuesHeard: [ObjectIdentifier: (phase: MergeQueue.Phase, left: Set<Int>)] = [:]
     /// Where live queues lock their repository. Tests use their own.
     var mergeQueueLockFolder = MergeQueueLock.defaultFolder
     /// The merge queue's confirmation sheet: one at a time.

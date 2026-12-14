@@ -293,7 +293,12 @@ extension ProjectBoardController {
             targets.mainCheckouts[path] = Self.focus(main.agent, workspaces: main.workspaces.map(\.id))
                 ?? .open(path: path, title: main.branch ?? (path as NSString).lastPathComponent)
         }
-        if let state = inputs.queues[section.id], !state.isLocked, !state.selection.isEmpty, let repository = reads?.gitHub {
+        if let state = inputs.queues[section.id], !state.additions.isEmpty {
+            shown.menu.append(.addToTrain(count: state.additions.count, blocked: state.selectionBusyReason))
+        }
+        // While a train runs, the list is what waits to be added: the queue's own pull requests stay.
+        if let state = inputs.queues[section.id], state.isLocked ? !state.additions.isEmpty : !state.selection.isEmpty,
+           let repository = reads?.gitHub {
             shown.menu.append(.clearQueue(repository: repository, blocked: state.selectionBusyReason))
         }
         return shown

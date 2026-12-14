@@ -155,6 +155,40 @@ final class MergeQueueShellTests: XCTestCase {
             + "once that agent is back at its prompt. #51 landed: close their tasks with close_task.")
     }
 
+    /// A train of the Lead's goes on without a pull request git left out:
+    /// the Lead hears it then, in Nirux's own words, not trains later.
+    @MainActor
+    func testTheLeadHearsOfAPullRequestThatLeftATrainWhileItsQueueGoesOn() throws {
+        var world = readyWorld()
+        world.pullRequests[54] = MQ.pullRequest(54, head: MQ.sha("b"))
+        world.defaultChecks = MQ.checks(MQ.checkRun(id: 1))
+        world.unscriptedComposition = .composed(MergeQueue.Composition(
+            base: world.mainTip, head: MQ.sha("1"), tree: "t", parts: [.init(number: 52, commit: MQ.sha("1"))],
+            leftOut: [.init(number: 54, reason: .conflictsWithBase(paths: ["Tell the user.swift"]))], commits: [MQ.sha("a"), MQ.sha("1")]
+        ))
+        let shell = makeShell(FakeQueueClient(world: world))
+        shell.workspaceStore.replaceProfiles(
+            [WorkspaceProfile.defaultProfile, WorkspaceProfile(id: "project", name: "project", colorHex: "#E0AF68")],
+            activeProfileID: WorkspaceProfile.defaultID
+        )
+        shell.addWorkspace(title: "Lead", cwd: root.path, profileID: "project", isLead: true)
+        let queue = shell.mergeQueue(projectID: "project", repository: MQ.widgets)
+        queue.beginActivity = { NSObject() }
+        queue.endActivity = { _ in }
+        func left() -> [String] { shell.pendingLeadNotices.map(\.text).filter { $0.contains("goes on without") } }
+
+        let entries = [MQ.entry(52, head: MQ.sha("a")), MQ.entry(54, head: MQ.sha("b"))]
+        XCTAssertNil(queue.start(settings: MQ.settings(), entries: entries, cadence: .train, startedByLead: true))
+        XCTAssertTrue(waitUntil("the Lead hears #54 left") { !left().isEmpty })
+        let notice = try XCTUnwrap(MergeQueue.leadLeftNotice(repository: "acme/widgets", left: [
+            (number: 54, reason: MergeQueue.StopReason(kind: .conflict, message: ""))
+        ]))
+        XCTAssertEqual(left(), ["[Nirux Mission] " + notice])
+        shell.mergeQueueDidChange(projectID: "project")
+        XCTAssertEqual(left().count, 1, "once")
+        queue.stop()
+    }
+
     // MARK: - Status bar
 
     @MainActor

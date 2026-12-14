@@ -286,7 +286,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
         static func installed(dryRun: Bool) -> Git {
             Git(
                 compose: { request, folders, settings in
-                    MergeQueue.Composer.installed(folders: folders, settings: settings, dryRun: dryRun).compose(request)
+                    MergeQueue.Composer.installed(folders: folders, settings: settings, dryRun: dryRun, forecast: request.isForecast)
+                        .compose(request)
                 },
                 publish: { branch, commit, settings in
                     MergeQueue.Composer.installed(folders: [], settings: settings, dryRun: dryRun).publish(branch: branch, commit: commit)
