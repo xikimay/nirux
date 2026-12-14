@@ -454,7 +454,7 @@ extension HistorySearch {
 
         static func contains(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
             guard !needle.isEmpty else { return true }
-            return haystack.withUnsafeBytes { TranscriptSearch.contains($0, needle) }
+            return haystack.withUnsafeBytes { $0.containsBytes(needle) }
         }
     }
 }

@@ -218,7 +218,7 @@ extension HistorySearch {
             transcriptAt: path, budget: &budget, isCancelled: { found != nil }, maxBytes: maxHeadBytes,
             chunkSize: 64 * 1024, fromStart: true,
             line: { bytes in
-                guard found == nil, TranscriptSearch.contains(bytes, marker), let object = TranscriptSearch.object(bytes),
+                guard found == nil, bytes.containsBytes(marker), let object = TranscriptSearch.object(bytes),
                       let cwd = object["cwd"] as? String, cwd.hasPrefix("/") else { return }
                 found = (cwd, object["gitBranch"] as? String)
             }

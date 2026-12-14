@@ -137,11 +137,11 @@ final class TranscriptSearchTests: XCTestCase {
             for offset in 0...65 {
                 var line = [UInt8](repeating: 0, count: offset) + marker
                 let context = "size \(size), offset \(offset)"
-                XCTAssertTrue(line.withUnsafeBytes { TranscriptSearch.contains($0, marker) }, context)
+                XCTAssertTrue(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
                 line += [UInt8](repeating: 0, count: 64)
-                XCTAssertTrue(line.withUnsafeBytes { TranscriptSearch.contains($0, marker) }, context)
+                XCTAssertTrue(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
                 line[offset + size / 3] = 0
-                XCTAssertFalse(line.withUnsafeBytes { TranscriptSearch.contains($0, marker) }, context)
+                XCTAssertFalse(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
             }
         }
     }

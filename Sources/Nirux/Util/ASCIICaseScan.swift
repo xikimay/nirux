@@ -36,14 +36,19 @@ enum ASCIICaseScan {
                 }
                 return
             }
-            // A letter in either case: 16 bytes at a time, the case bit set.
+            // The first byte is a letter. The last may be punctuation or
+            // UTF-8, so matches(at:) still checks it with the original bits.
             let target = SIMD16<UInt8>(repeating: first)
             let caseBit = SIMD16<UInt8>(repeating: 0x20)
+            let end = pattern.count - 1
+            let last = SIMD16<UInt8>(repeating: pattern[end] | 0x20)
             var position = 0
             while position + 16 <= lastStart + 1 {
-                let equal = (UnsafeRawPointer(base + position).loadUnaligned(as: SIMD16<UInt8>.self) | caseBit) .== target
-                if any(equal) {
-                    for lane in 0..<16 where equal[lane] && matches(at: position + lane) {
+                let block = UnsafeRawPointer(base + position)
+                let candidates = ((block.loadUnaligned(as: SIMD16<UInt8>.self) | caseBit) .== target)
+                    .& (((block + end).loadUnaligned(as: SIMD16<UInt8>.self) | caseBit) .== last)
+                if any(candidates) {
+                    for lane in 0..<16 where candidates[lane] && matches(at: position + lane) {
                         if !visit(position + lane) { return }
                     }
                 }

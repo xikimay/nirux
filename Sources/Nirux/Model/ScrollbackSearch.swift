@@ -152,9 +152,7 @@ enum ScrollbackSearch {
             guard let base = raw.baseAddress, !raw.isEmpty else { return body(raw) }
             let count = raw.count
             let needsTrim = raw[count - 1] == space
-                || spaceNewline.withUnsafeBytes { needle in
-                    memmem(base, count, needle.baseAddress, 2) != nil
-                }
+                || UnsafeRawBufferPointer(raw).containsBytes(spaceNewline)
             if !needsTrim {
                 return body(raw)
             }

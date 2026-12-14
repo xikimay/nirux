@@ -21,6 +21,17 @@ final class ScrollbackSearchTests: XCTestCase {
         XCTAssertEqual(search("CAFÉ", "café\nCAFÉ\nCafÉ").matches.map(\.line), [3, 2])
     }
 
+    func testFirstAndLastByteFilterChecksTheWholeMatchAcrossBlocks() {
+        for offset in 0...32 {
+            let prefix = String(repeating: ".", count: offset)
+            let text = prefix + "Ab{ ax[ ab[ cÀ Cà " + String(repeating: ".", count: 32)
+            XCTAssertEqual(search("AB[", text).matches.map(\.highlight.location), [offset + 8])
+            XCTAssertEqual(search("cà", text).matches.map { ($0.excerpt as NSString).substring(with: $0.highlight) }, ["Cà"])
+            XCTAssertEqual(search("aa", prefix + "AaA" + prefix).total, 2)
+            XCTAssertEqual(search("A\nB", prefix + "A \nB" + prefix).total, 1)
+        }
+    }
+
     func testTheLimitKeepsTheNewestMatchesAndTheTotalCountsThemAll() {
         let text = (1...10).map { "hit \($0)" }.joined(separator: "\n")
         let result = search("hit", text, limit: 3)

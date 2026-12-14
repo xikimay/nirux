@@ -210,7 +210,8 @@ enum TranscriptSearch {
             if titles.read(bytes) { return }
             // Most lines can't match, and tool output is most of the bytes:
             // skip their JSON.
-            guard TranscriptSearch.containsIgnoringASCIICase(bytes, pattern), !TranscriptSearch.isToolResult(bytes),
+            guard !TranscriptSearch.isToolResult(bytes), TranscriptSearch.containsIgnoringASCIICase(bytes, pattern),
+                  TranscriptSearch.mayContainMessage(bytes),
                   let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object)
             else { return }
             let found = ScrollbackSearch.search(needle, in: message.text, limit: limit)
@@ -235,7 +236,7 @@ enum TranscriptSearch {
 
         /// True when `bytes` is a title line, now read.
         mutating func read(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            guard TranscriptSearch.contains(bytes, Self.marker), let object = TranscriptSearch.object(bytes) else {
+            guard bytes.containsBytes(Self.marker), let object = TranscriptSearch.object(bytes) else {
                 return false
             }
             switch object["type"] as? String {
@@ -279,7 +280,7 @@ enum TranscriptSearch {
     /// A line holding tool output (`tool_result`), most of a transcript's
     /// bytes: never a message, so never worth parsing.
     static func isToolResult(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        contains(bytes, toolResultMarker)
+        bytes.containsBytes(toolResultMarker)
     }
 
     private static let textKey = Array(#""text""#.utf8)
@@ -290,35 +291,9 @@ enum TranscriptSearch {
     /// Without a text part or a queued prompt, only a string at
     /// message.content can match. Leave escaped keys and UTF-16/32 to the parser.
     static func mayContainMessage(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        if contains(bytes, textKey) || contains(bytes, promptKey) || contains(bytes, escapedScalar)
+        if bytes.containsBytes(textKey) || bytes.containsBytes(promptKey) || bytes.containsBytes(escapedScalar)
             || bytes.prefix(4).contains(0) { return true }
-        return contains(bytes, messageKey) && !ClaudeTranscript.hasContentArray(bytes)
-    }
-
-    /// Check 32 possible starts together. Only blocks with a matching first,
-    /// middle and last byte need a full comparison. Bound the overlap for long needles.
-    static func contains(_ bytes: UnsafeRawBufferPointer, _ marker: [UInt8]) -> Bool {
-        typealias Block = SIMD32<UInt8>
-        guard let base = bytes.baseAddress, bytes.count >= marker.count else { return false }
-        return marker.withUnsafeBytes { needle in
-            var start = 0
-            if (2...Block.scalarCount).contains(needle.count) {
-                let span = Block.scalarCount - 1 + needle.count
-                let middle = needle.count / 2
-                let first = Block(repeating: needle[0])
-                let mid = Block(repeating: needle[middle])
-                let last = Block(repeating: needle[needle.count - 1])
-                while start + span <= bytes.count {
-                    let block = base + start
-                    let candidates = (block.loadUnaligned(as: Block.self) .== first)
-                        .& ((block + middle).loadUnaligned(as: Block.self) .== mid)
-                        .& ((block + needle.count - 1).loadUnaligned(as: Block.self) .== last)
-                    if any(candidates), memmem(block, span, needle.baseAddress, needle.count) != nil { return true }
-                    start += Block.scalarCount
-                }
-            }
-            return memmem(base + start, bytes.count - start, needle.baseAddress, needle.count) != nil
-        }
+        return bytes.containsBytes(messageKey) && !ClaudeTranscript.hasContentArray(bytes)
     }
 
     private static let progressPrefix = Array(#"{"type":"progress","#.utf8)
