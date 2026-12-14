@@ -1582,6 +1582,62 @@ final class MergeQueueTrainTests: XCTestCase {
     }
 
     /// Jobs of two workflows: no one run holds them all to be run again, and nothing failed.
+    /// #1174's train (run 49372096544): GitHub gave `test` no runner while `core`, of the same run, still ran and then
+    /// passed; `package`, of another run, got none either, and neither did the second `test`.
+    func testAJobWithoutARunnerRunsAgainOnceItsRunEndedAndNothingElseDoes() {
+        let head = TrainGitHub.commit(2)
+        let package = MQ.checkRun(id: 7, name: "package", workflow: "Package", runID: 901, conclusion: "CANCELLED")
+        func checks(test: Int, _ conclusion: String, core: Int, running: Bool = false) -> MergeQueue.CommitChecks {
+            MQ.checks(MQ.checkRun(id: test, conclusion: conclusion),
+                      MQ.checkRun(id: core, name: "core", status: running ? "IN_PROGRESS" : "COMPLETED", conclusion: running ? nil : "SUCCESS"),
+                      package)
+        }
+        for required in [["test"], ["test", "core"]] {
+            var world = world()
+            world.checks[head] = checks(test: 9, "CANCELLED", core: 8, running: true)
+            world.jobs = [7: Self.starved, 9: Self.starved, 19: Self.starved]
+            var github = TrainGitHub(world: world)
+            // GitHub's second attempt gives the jobs it keeps a new id, their result unchanged.
+            github.reruns = [checks(test: 19, "CANCELLED", core: 18), checks(test: 29, "SUCCESS", core: 28)]
+            var queue = MQ.Harness(entries: [], cadence: .train)
+            queue.engine = MergeQueue.Engine(settings: MQ.settings(requiredChecks: required),
+                                             entries: [MQ.entry(12, head: a), MQ.entry(14, head: b)], cadence: .train, triagesFlakes: false)
+            queue.start()
+            var asked: [[Int]] = []
+            func advance(to state: String, _ isThere: () -> Bool) {
+                for _ in 0..<500 {
+                    if isThere() { return }
+                    guard queue.engine.request != nil else { return XCTFail("the queue ended before \(state)") }
+                    asked += (queue.pendingReads ?? []).compactMap { if case .jobs(let ids) = $0 { ids } else { nil } }
+                    queue.step(&github)
+                }
+                XCTFail("never got to \(state)")
+            }
+
+            advance(to: "the wait for core") { queue.engine.train?.step == .waitingForRunner(retry: 1, minutes: 0) }
+            var polls = 0
+            advance(to: "three more looks") {
+                polls += 1
+                return polls > 3
+            }
+            XCTAssertEqual(reruns(queue), 0, "GitHub runs nothing again of a run still running")
+            XCTAssertEqual(queue.engine.train?.step, .waitingForRunner(retry: 1, minutes: 0))
+
+            let ended = checks(test: 9, "CANCELLED", core: 8)
+            github.world.checks[head] = ended
+            XCTAssertEqual(MergeQueue.runsReplaced(byRerunOf: 900, in: ended, required: required), [9], "core's success stays")
+            advance(to: "the wait before the second rerun") { queue.engine.train?.step == .waitingForRunner(retry: 2, minutes: 2) }
+            XCTAssertEqual(reruns(queue), 1)
+            advance(to: "the end") { queue.engine.request == nil }
+
+            XCTAssertEqual(queue.phase, .finished, "\(required): \(String(describing: queue.stopReason))")
+            XCTAssertEqual(queue.mutations.compactMap { if case .rerun(let runID) = $0 { runID } else { nil } }, [900, 900],
+                           "the run of the required check, never the other one")
+            XCTAssertEqual(asked, [[9], [19]], "only the required check's job is asked about, once each")
+            XCTAssertEqual(github.world.pullRequests[900]?.state, .merged)
+        }
+    }
+
     func testJobsWithoutARunnerInSeveralRunsPauseTheTrainWithoutARerun() {
         var world = world()
         world.checks[TrainGitHub.commit(2)] = MQ.checks(

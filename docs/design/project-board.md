@@ -1063,9 +1063,9 @@ landed.
 
 ### 3.11 A train without a runner, and renamed files
 
-Two causes made the queue stop or ask where nothing was wrong: #1172 and #1173
-closed trains no test had failed on, and #1167 was refused a Lead start for
-two moved files.
+Two causes made the queue stop or ask where nothing was wrong: #1172, #1173
+and #1174 closed trains no test had failed on, and #1167 was refused a Lead
+start for two moved files.
 
 - **No runner is not a failure.** A job of the train counts as given no
   runner only when all four hold: it ended `cancelled`, it ran no step, no
