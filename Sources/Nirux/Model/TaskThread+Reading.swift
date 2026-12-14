@@ -111,6 +111,17 @@ extension TaskThread {
         }
         if events.isEmpty && lines.count == 1 { lines.append("No recorded events.") }
         let text = lines.joined(separator: "\n")
-        return text.count <= LeadTools.maxReadLength ? text : String(text.prefix(LeadTools.maxReadLength - 1)) + "…"
+        let compact = text.count <= LeadTools.maxReadLength ? text : String(text.prefix(LeadTools.maxReadLength - 1)) + "…"
+        return ([compact] + wholeMessages(events)).joined(separator: "\n")
+    }
+
+    /// The open question and the result the summary cut, whole: where
+    /// list_tasks and a typed message that gave way send the reader.
+    static func wholeMessages(_ events: [Event]) -> [String] {
+        let open = questions(in: events).last(where: \.isOpen)?.asked.text
+        let result = events.last { $0.kind == .result }?.text
+        return [("Open question, whole", open, 200), ("Result, whole", result, 280)].compactMap { label, text, shown in
+            text.map(MissionPromptText.quoted).flatMap { $0.count > shown ? label + " · " + $0 : nil }
+        }
     }
 }

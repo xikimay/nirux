@@ -671,6 +671,7 @@ final class MissionDeliveryTests: XCTestCase {
         let sent = try XCTUnwrap(TypedPromptSanitizer.sanitize(typed))
         XCTAssertTrue(sent.hasSuffix("--event \(question.event.id) --message \"<answer>\"."), String(sent.suffix(200)))
         XCTAssertTrue(sent.contains("question \(question.event.id)"))
+        XCTAssertTrue(sent.contains(MissionPromptText.cutNote), "the cut says so")
         XCTAssertTrue(sent.contains("Recommended (reply's accept: true sends it): \(recommendation)"), "the recommendation whole")
     }
 
@@ -704,7 +705,7 @@ final class MissionDeliveryTests: XCTestCase {
         let result = try XCTUnwrap(store.accept(childEvent(.completed, heavy, at: 30), enabled: true))
         let typed = try XCTUnwrap(MissionPromptText.text(for: result, childTitle: String(repeating: "t", count: 300), parentTitle: nil))
         XCTAssertLessThanOrEqual(typed.unicodeScalars.count, TypedPromptSanitizer.maxCharacters)
-        XCTAssertTrue(typed.hasSuffix("…"), String(typed.suffix(40)))
+        XCTAssertTrue(typed.hasSuffix(MissionPromptText.cutNote), String(typed.suffix(40)))
     }
 
     /// A list repeats a long question or result cut, and says so.
@@ -712,7 +713,7 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertEqual(MissionPromptText.listed("Done.", limit: 10), "Done.")
         XCTAssertEqual(
             MissionPromptText.listed("Merged #12 and #13.", limit: 10),
-            "Merged #1… (10 more characters, typed whole when it came)"
+            "Merged #1… (10 more characters; read_thread has it whole)"
         )
     }
 

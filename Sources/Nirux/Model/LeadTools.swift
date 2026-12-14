@@ -489,7 +489,7 @@ enum LeadTools {
             ),
             definition(
                 readThread, title: "Read a task’s thread",
-                description: "Read a task’s request, decisions, open questions, latest status, PRs and next step in up to 6,000 characters. Use after restarting the Lead.",
+                description: "Read a task’s request, decisions, open questions, latest status, PRs and next step in up to 6,000 characters, then the open question or the result it cut, whole. Use after restarting the Lead.",
                 properties: ["task": ["type": "string", "description": taskDescription + " A retained thread also accepts its workspace ID."]],
                 required: ["task"], readOnly: true
             ),

@@ -56,7 +56,7 @@ enum MissionPromptText {
             let head = "\(prefix) \(child) completed: "
             let note = neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
             let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - note.unicodeScalars.count
-            return head + fitted(quoted(event.message), scalars: room) + note
+            return head + fitted(quoted(event.message), scalars: room, ending: cutNote) + note
         case .didNotStart:
             return "\(prefix) In \(child), \(quoted(event.message)). Its terminal says why; Start again is on its row."
         case .acknowledged:
@@ -95,21 +95,24 @@ enum MissionPromptText {
         let head = "\(prefix) Question from \(child):\n"
         let tail = "\n" + blockLines(of: event, accept: accept) + trailer
         let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - tail.unicodeScalars.count
-        return head + fitted(quoted(event.message), scalars: room) + tail
+        return head + fitted(quoted(event.message), scalars: room, ending: cutNote) + tail
     }
 
     /// A waiting question or a result as a list repeats it, past `limit`
-    /// cut and saying so: the whole went to its recipient once.
+    /// cut and saying where it is whole.
     static func listed(_ message: String, limit: Int) -> String {
         let line = quoted(message)
         guard line.count > limit else { return line }
-        return String(line.prefix(limit - 1)) + "… (\(line.count - limit + 1) more characters, typed whole when it came)"
+        return String(line.prefix(limit - 1)) + "… (\(line.count - limit + 1) more characters; read_thread has it whole)"
     }
 
-    /// `text` within `limit` scalars, ending on "…" when cut.
-    static func fitted(_ text: String, scalars limit: Int) -> String {
+    /// How a question or a result Nirux had to cut ends.
+    static let cutNote = "… (cut; read_thread has it whole)"
+
+    /// `text` within `limit` scalars, ending on `ending` when cut.
+    static func fitted(_ text: String, scalars limit: Int, ending: String = "…") -> String {
         guard text.unicodeScalars.count > limit else { return text }
-        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(max(0, limit - 1)))) + "…"
+        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(max(0, limit - ending.unicodeScalars.count)))) + ending
     }
 
     static let toolAccept = "reply's accept: true sends it"

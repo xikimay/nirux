@@ -142,8 +142,13 @@ sessions that used them; each agent shortened it and ran the command again.
 - Every Mission message holds 4,000 characters
   (`MissionEventCLI.maxMessageLength`) and is typed as a `tell` is. A
   refusal names the message's length.
-- `list_tasks` repeats a waiting question and a result whole, and the reply
-  popover scrolls a question taller than `maxQuestionHeight`.
+- `list_tasks` repeats a waiting question or a result up to 500 characters
+  and says how many it left out; `read_thread` adds the open question and
+  the result whole when its summary cut them (`TaskThread.wholeMessages`).
+- Typed, a question's or a result's words give way only past the scalars
+  Nirux types, ending on `MissionPromptText.cutNote`; a question keeps the
+  line that names it. The reply popover scrolls a question taller than
+  `maxQuestionHeight`.
 - A turn's last line sent on as its question stays at 500
   (`TurnEndText.parentQuestionLength`): a row's question, not a report.
 
