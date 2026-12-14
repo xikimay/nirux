@@ -165,6 +165,17 @@ final class HistorySearchTests: XCTestCase {
         }
     }
 
+    func testASCIIRunsEndAtTheFirstHighBitAcrossUnalignedWords() {
+        for offset in 0...48 {
+            var line = [UInt8](repeating: 0x7F, count: 53)
+            line[3 + offset] = 0x80
+            line.withUnsafeBytes { bytes in
+                XCTAssertEqual(bytes.endOfASCII(from: 3), 3 + offset)
+                XCTAssertEqual(bytes.endOfASCII(from: 4 + offset), bytes.count)
+            }
+        }
+    }
+
     // MARK: - Order and bounds
 
     /// A line of ASCII alone skips the folding: what it finds is what the

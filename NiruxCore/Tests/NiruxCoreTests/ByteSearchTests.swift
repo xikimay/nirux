@@ -1,6 +1,6 @@
 import Foundation
-import NiruxCore
 import Testing
+@testable import NiruxCore
 
 struct ByteSearchTests {
     @Test func byteSearchMatchesMemmemForSlicesAndMarkersAcrossBlocks() {
@@ -25,5 +25,7 @@ struct ByteSearchTests {
         }
         #expect(slice.contains(needle) == expected)
         #expect(slice.withUnsafeBytes { $0.containsBytes(marker) } == expected)
+        let vector = slice.withUnsafeBytes { bytes in needle.withUnsafeBytes(bytes.vectorContainsBytes) }
+        #expect(vector == expected)
     }
 }

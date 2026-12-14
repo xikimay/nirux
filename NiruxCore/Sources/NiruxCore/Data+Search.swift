@@ -5,9 +5,18 @@ extension UnsafeRawBufferPointer {
         marker.withUnsafeBytes(containsBytes)
     }
 
+    fileprivate func containsBytes(_ needle: UnsafeRawBufferPointer) -> Bool {
+        #if DEBUG
+        // Without optimization Swift evaluates SIMD comparisons lane by lane.
+        return memmem(baseAddress, count, needle.baseAddress, needle.count) != nil
+        #else
+        return vectorContainsBytes(needle)
+        #endif
+    }
+
     /// Check 32 possible starts together. Only blocks with a matching first,
     /// middle and last byte need a full comparison. Bound the overlap for long needles.
-    fileprivate func containsBytes(_ needle: UnsafeRawBufferPointer) -> Bool {
+    func vectorContainsBytes(_ needle: UnsafeRawBufferPointer) -> Bool {
         typealias Block = SIMD32<UInt8>
         guard let base = baseAddress, count >= needle.count else { return false }
         var start = 0

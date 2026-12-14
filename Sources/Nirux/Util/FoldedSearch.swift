@@ -5,10 +5,10 @@ extension UnsafeRawBufferPointer {
 
     func endOfASCII(from start: Int) -> Int {
         var index = start
-        let high = SIMD16<UInt8>(repeating: 0x80)
         while index + 16 <= count {
-            let block = loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self)
-            if any(block .>= high) { break }
+            let first = loadUnaligned(fromByteOffset: index, as: UInt64.self)
+            let second = loadUnaligned(fromByteOffset: index + 8, as: UInt64.self)
+            if (first | second) & 0x8080_8080_8080_8080 != 0 { break }
             index += 16
         }
         while index < count, self[index] < 0x80 { index += 1 }
