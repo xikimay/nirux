@@ -491,11 +491,11 @@ extension NiruxShellView {
     private func taskListOpenLine(_ mission: Mission, of task: WorkspaceState, store: MissionStore) -> String {
         if let question = store.waitingQuestion(childWorkspaceID: task.id, childAgentUUID: mission.childAgentUUID)?.event {
             let holder = question.handedToUserBecause == nil ? "asks you" : "asks the user (you handed it over)"
-            return "\n  \(holder), question \(question.id): \(MissionPromptText.quoted(question.message))"
+            return "\n  \(holder), question \(question.id): \(MissionPromptText.listed(question.message, limit: Self.listedMessageLength))"
                 + (MissionPromptText.blockLine(of: question, accept: nil).map { "\n  " + $0 } ?? "")
         }
         if mission.status == .completed, let result = mission.events.last(where: { $0.kind == .completed }) {
-            return "\n  completed: \(MissionPromptText.quoted(result.message))"
+            return "\n  completed: \(MissionPromptText.listed(result.message, limit: Self.listedMessageLength))"
         }
         return ""
     }
@@ -503,6 +503,8 @@ extension NiruxShellView {
     /// A task's answered questions list_tasks shows, and how long each side.
     static let listedAnswers = 3
     static let listedAnswerLength = 120
+    /// A waiting question or a result, each time list_tasks lists its task.
+    static let listedMessageLength = 500
 
     /// Where a task stands, as its row says it: a model's reading of its
     /// last turn's message, or the user's own summary; "" for neither.

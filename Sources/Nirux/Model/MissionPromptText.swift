@@ -14,7 +14,8 @@ enum MissionPromptText {
 
     /// What Nirux types around a long message at most, in scalars: an
     /// answer's prefix and the parent's title, cut at `maxNameScalars`, or
-    /// a one-way tell's header. Questions and results are short.
+    /// a one-way tell's header. A question's or a result's words give way to
+    /// what is typed around them (`fitted`).
     static let maxNameScalars = 200
     static let headerScalars = max(
         "\(prefix) Answer from \"\": ".unicodeScalars.count + maxNameScalars, oneWayHeader.unicodeScalars.count + 1
@@ -52,8 +53,10 @@ enum MissionPromptText {
                 + (event.acceptedRecommendation == true ? "\n" + acceptedNote : "")
                 + (retired.map { "\n" + lateNote(to: $0) } ?? "")
         case .completed:
-            return "\(prefix) \(child) completed: \(quoted(event.message))"
-                + neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+            let head = "\(prefix) \(child) completed: "
+            let note = neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+            let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - note.unicodeScalars.count
+            return head + fitted(quoted(event.message), scalars: room) + note
         case .didNotStart:
             return "\(prefix) In \(child), \(quoted(event.message)). Its terminal says why; Start again is on its row."
         case .acknowledged:
@@ -93,6 +96,14 @@ enum MissionPromptText {
         let tail = "\n" + blockLines(of: event, accept: accept) + trailer
         let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - tail.unicodeScalars.count
         return head + fitted(quoted(event.message), scalars: room) + tail
+    }
+
+    /// A waiting question or a result as a list repeats it, past `limit`
+    /// cut and saying so: the whole went to its recipient once.
+    static func listed(_ message: String, limit: Int) -> String {
+        let line = quoted(message)
+        guard line.count > limit else { return line }
+        return String(line.prefix(limit - 1)) + "… (\(line.count - limit + 1) more characters, typed whole when it came)"
     }
 
     /// `text` within `limit` scalars, ending on "…" when cut.

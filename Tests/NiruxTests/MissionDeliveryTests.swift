@@ -695,6 +695,27 @@ final class MissionDeliveryTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(TypedPromptSanitizer.sanitize(reported)).contains("completed: " + long), "the result whole")
     }
 
+    /// A result as heavy in scalars as a message may be, from a task with a
+    /// long name, gives way to its header: what Nirux types stays whole.
+    func testAHeavyResultGivesWayToItsHeader() throws {
+        let store = makeStore()
+        let heavy = String(repeating: "e\u{301}", count: MissionEventCLI.maxScalars / 2)
+        XCTAssertNil(MissionEventCLI.problem(with: heavy, limit: MissionEventCLI.maxMessageLength))
+        let result = try XCTUnwrap(store.accept(childEvent(.completed, heavy, at: 30), enabled: true))
+        let typed = try XCTUnwrap(MissionPromptText.text(for: result, childTitle: String(repeating: "t", count: 300), parentTitle: nil))
+        XCTAssertLessThanOrEqual(typed.unicodeScalars.count, TypedPromptSanitizer.maxCharacters)
+        XCTAssertTrue(typed.hasSuffix("…"), String(typed.suffix(40)))
+    }
+
+    /// A list repeats a long question or result cut, and says so.
+    func testAListSaysWhatItCutOfALongMessage() {
+        XCTAssertEqual(MissionPromptText.listed("Done.", limit: 10), "Done.")
+        XCTAssertEqual(
+            MissionPromptText.listed("Merged #12 and #13.", limit: 10),
+            "Merged #1… (10 more characters, typed whole when it came)"
+        )
+    }
+
     /// An accepted answer is the question's recommendation, word for word,
     /// and never an access question's. A recommendation is one line, and one
     /// too long is left out.
