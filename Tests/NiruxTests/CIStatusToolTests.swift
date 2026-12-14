@@ -9,16 +9,30 @@ final class CIStatusToolTests: XCTestCase {
     private static let head = String(repeating: "a", count: 40)
     private static let pushed = String(repeating: "b", count: 40)
     private static let repository = "https://github.com/acme/widgets"
+    private static let branch = "feature/gears"
 
-    /// What gh answers.
+    /// What gh and git answer.
     private struct World: Sendable {
-        /// `gh pr view`'s answers in turn; the last one repeats.
-        var pullRequests: [String]
+        /// The pull request as gh gives it in turn, `gh pr list`'s first;
+        /// the last one repeats; nil: gh fails.
+        var pullRequests: [String?]
+        /// What else `gh pr list --head` finds: a fork's branch of the same name.
+        var forks: [String] = []
         var runViews: [Int: String] = [:]
         var logs: [Int: String] = [:]
         var annotations = ""
-        /// The checkout's HEAD.
-        var head: String? = CIStatusToolTests.head
+        /// Seconds each read of a run takes.
+        var runReadTime: TimeInterval = 0
+        var checkout: GitContext? = CIStatusToolTests.checkout(head: CIStatusToolTests.head)
+        /// Commits the checkout's HEAD holds besides itself.
+        var ancestors: Set<String> = []
+    }
+
+    private static func checkout(head: String) -> GitContext {
+        GitContext(
+            branch: branch, identity: GitIdentity(repositoryRoot: "/nonexistent/repo", head: head),
+            upstreamRepository: GitHubRepository(owner: "acme", name: "widgets")
+        )
     }
 
     /// What was asked of gh, the waits, and the clock they move.
@@ -32,10 +46,11 @@ final class CIStatusToolTests: XCTestCase {
         private let state = OSAllocatedUnfairLock(initialState: State())
 
         /// How many times the pull request has been read, this one included.
-        func ask(_ arguments: [String]) -> Int {
+        func ask(_ arguments: [String], taking seconds: TimeInterval) -> Int {
             state.withLock { state in
                 state.gh.append(arguments)
-                return state.gh.filter { $0.starts(with: ["pr", "view"]) }.count
+                state.clock += seconds
+                return state.gh.filter { $0.first == "pr" }.count
             }
         }
 
@@ -55,11 +70,13 @@ final class CIStatusToolTests: XCTestCase {
         let effects = CIStatusTool.Effects(
             gh: { call in
                 let arguments = call.arguments
-                let reads = calls.ask(arguments)
+                let isPullRequest = arguments.first == "pr"
+                let reads = calls.ask(arguments, taking: isPullRequest ? 0 : world.runReadTime)
                 let run = arguments.count > 2 ? Int(arguments[2]) : nil
                 let answer: String?
-                if arguments.starts(with: ["pr", "view"]) {
-                    answer = world.pullRequests.isEmpty ? nil : world.pullRequests[min(reads, world.pullRequests.count) - 1]
+                if isPullRequest {
+                    let pullRequest: String? = world.pullRequests.isEmpty ? nil : world.pullRequests[min(reads, world.pullRequests.count) - 1]
+                    answer = arguments[1] == "list" ? pullRequest.map { "[" + (world.forks + [$0]).joined(separator: ",") + "]" } : pullRequest
                 } else if arguments.first == "api" {
                     answer = world.annotations
                 } else if arguments.contains("--log-failed") {
@@ -72,7 +89,9 @@ final class CIStatusToolTests: XCTestCase {
                     standardError: Data((answer == nil ? "HTTP 404: Not Found" : "").utf8)
                 ))
             },
-            head: { _ in world.head }, sleep: { calls.sleep($0) }, now: { calls.now }
+            checkout: { _ in world.checkout },
+            holds: { _, commit in commit == world.checkout?.identity.head || world.ancestors.contains(commit) },
+            sleep: { calls.sleep($0) }, now: { calls.now }
         )
         let context = NiruxMCPServer.Context(
             workingDirectory: "/nonexistent/repo", environment: [:], stateDirectory: URL(fileURLWithPath: "/nonexistent/state"),
@@ -99,12 +118,19 @@ final class CIStatusToolTests: XCTestCase {
         return check
     }
 
-    private static func pullRequest(_ checks: [[String: Any]], head: String = CIStatusToolTests.head) -> String {
-        json(["number": 52, "state": "OPEN", "isDraft": false, "headRefOid": head, "url": "\(repository)/pull/52", "statusCheckRollup": checks])
+    private static func pullRequest(
+        _ checks: [[String: Any]], number: Int = 52, head: String = CIStatusToolTests.head, owner: String = "acme",
+        branch: String = CIStatusToolTests.branch
+    ) -> String {
+        json([
+            "number": number, "state": "OPEN", "isDraft": false, "headRefOid": head, "headRefName": branch,
+            "headRepositoryOwner": ["login": owner], "headRepository": ["name": "widgets"],
+            "url": "\(repository)/pull/\(number)", "statusCheckRollup": checks
+        ])
     }
 
-    /// A run's current attempt, each job with the step it failed, or none
-    /// run at all.
+    /// A run's current attempt, each job with the step it stopped at, or
+    /// none run at all.
     private static func runView(attempt: Int = 1, head: String = CIStatusToolTests.head, _ jobs: [(name: String, conclusion: String, failedStep: String?)]) -> String {
         json(["attempt": attempt, "headSha": head, "jobs": jobs.enumerated().map { index, job in
             [
@@ -124,8 +150,9 @@ final class CIStatusToolTests: XCTestCase {
     // MARK: - Reading
 
     /// Each check by where it stands, and for each failed run of the
-    /// repository that is over, its current attempt's errors or why a job
-    /// ran no step. A run still going and another repository's run aren't read.
+    /// repository that is over, its current attempt's errors, or why a job
+    /// ran no step or was stopped. A run still going and another
+    /// repository's run aren't read.
     func testEachCheckSaysWhereItStandsAndAFailedRunWhatItsLogSays() {
         let world = World(
             pullRequests: [Self.pullRequest([
@@ -133,6 +160,7 @@ final class CIStatusToolTests: XCTestCase {
                 Self.check("ui", run: 9, conclusion: "FAILURE"),
                 Self.check("external", run: 11, conclusion: "FAILURE", repository: "https://github.com/evil/other"),
                 Self.check("package", run: 8, conclusion: "CANCELLED", workflow: "Package"),
+                Self.check("deploy", run: 8, conclusion: "CANCELLED", workflow: "Package"),
                 Self.check("core", run: 9, status: "IN_PROGRESS"),
                 Self.check("riders", run: 9, status: "QUEUED"),
                 Self.check("lint", run: 10, conclusion: "SUCCESS"),
@@ -140,7 +168,7 @@ final class CIStatusToolTests: XCTestCase {
             ])],
             runViews: [
                 7: Self.runView(attempt: 2, [("test", "failure", "Run tests")]),
-                8: Self.runView([("package", "cancelled", nil)])
+                8: Self.runView([("package", "cancelled", nil), ("deploy", "cancelled", "Deploy")])
             ],
             logs: [7: Self.log([
                 "Test Case '-[WidgetTests.GearTests testStops]' started.",
@@ -148,13 +176,16 @@ final class CIStatusToolTests: XCTestCase {
                 "Test Case '-[WidgetTests.GearTests testStops]' failed (0.250 seconds).",
                 "/Users/runner/work/widgets/widgets/Sources/Widgets/Gear.swift:3:5: error: cannot find 'spin' in scope"
             ])],
-            annotations: "The job was not acquired by Runner of type hosted even after multiple attempts"
+            annotations: """
+                The job was not acquired by Runner of type hosted even after multiple attempts
+                The job running on runner GitHub Actions 7 has exceeded the maximum execution time of 30 minutes.
+                """
         )
         let calls = Calls()
         let result = call([:], world, calls)
         XCTAssertFalse(result.isError)
         XCTAssertEqual(result.text, """
-            PR #52 (open) at aaaaaaa: 3 failed, 1 cancelled, 1 running, 1 queued, 1 passed, 1 skipped.
+            PR #52 (open) at aaaaaaa: 3 failed, 2 cancelled, 1 running, 1 queued, 1 passed, 1 skipped.
             Failed:
             - Tests / test: run 7, attempt 2
                 Failed step: Run tests
@@ -165,6 +196,8 @@ final class CIStatusToolTests: XCTestCase {
             Cancelled (no verdict):
             - Package / package: run 8, attempt 1
                 No runner took the job: no step ran.
+            - Package / deploy: run 8, attempt 1
+                It went past its time limit (timeout-minutes): a hang, or a slow runner.
             Running: Tests / core
             Queued (no runner yet): Tests / riders
             Passed: Tests / lint
@@ -172,11 +205,12 @@ final class CIStatusToolTests: XCTestCase {
             Pass wait (seconds) to wait for them.
             """)
         XCTAssertEqual(calls.gh, [
-            CIStatusTool.pullRequestArguments(nil),
+            ["pr", "list", "--head", Self.branch, "--state", "open", "--json", CIStatusTool.fields, "--limit", "100"],
             ["run", "view", "7", "--repo", "github.com/acme/widgets", "--json", "attempt,headSha,jobs"],
             ["run", "view", "7", "--repo", "github.com/acme/widgets", "--attempt", "2", "--log-failed"],
             ["run", "view", "8", "--repo", "github.com/acme/widgets", "--json", "attempt,headSha,jobs"],
-            ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/100/annotations", "--jq", ".[].message"]
+            ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/100/annotations", "--jq", ".[].message"],
+            ["api", "--hostname", "github.com", "repos/acme/widgets/check-runs/101/annotations", "--jq", ".[].message"]
         ])
         XCTAssertEqual(calls.sleeps, [], "no wait asked")
     }
@@ -199,32 +233,51 @@ final class CIStatusToolTests: XCTestCase {
 
     // MARK: - Waiting
 
+    private static let running = pullRequest([check("lint", run: 10, status: "IN_PROGRESS")])
+
+    /// A wait ends once no check runs or waits for a runner: one waiting for
+    /// a person's approval isn't waited for.
     func testAWaitEndsOnceNoCheckIsPending() {
-        let running = Self.pullRequest([Self.check("lint", run: 10, status: "IN_PROGRESS")])
         let calls = Calls()
-        let result = call(["wait": 600], World(pullRequests: [running, running, Self.passing]), calls)
+        let result = call(["wait": 600], World(pullRequests: [Self.running, Self.running, Self.passing]), calls)
         XCTAssertEqual(result.text, "PR #52 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
+
+        let approval = Calls()
+        let waiting = call(["wait": 600], World(pullRequests: [Self.pullRequest([Self.check("deploy", run: 10, status: "WAITING")])]), approval)
+        XCTAssertEqual(waiting.text, "PR #52 (open) at aaaaaaa: 1 awaiting approval.\nWaiting for an approval: Tests / deploy")
+        XCTAssertEqual(approval.sleeps, [])
     }
 
+    /// What is still pending, and when GitHub couldn't be read again, how
+    /// old the last reading is.
     func testAWaitThatRunsOutSaysWhatIsStillPending() {
         let calls = Calls()
-        let result = call(["wait": 45], World(pullRequests: [Self.pullRequest([Self.check("lint", run: 10, status: "IN_PROGRESS")])]), calls)
+        let result = call(["wait": 45], World(pullRequests: [Self.running]), calls)
         XCTAssertEqual(result.text, """
             PR #52 (open) at aaaaaaa: 1 running.
             Running: Tests / lint
             Still pending after 45 s: call ci_status again with wait to keep waiting.
             """)
         XCTAssertEqual(calls.sleeps, [30, 15])
+
+        XCTAssertEqual(call(["wait": 45], World(pullRequests: [Self.running, nil])).text, """
+            PR #52 (open) at aaaaaaa: 1 running.
+            Reading GitHub again failed (gh: Not Found (HTTP 404)): this is what it said 45 s ago.
+            Running: Tests / lint
+            Still pending after 45 s: call ci_status again with wait to keep waiting.
+            """)
     }
 
     /// Just after a push, GitHub may still show the last head's checks, then
     /// none: the wait gives it a minute, not longer, as a push may never come.
+    /// A checkout behind GitHub's head has nothing to push.
     func testAWaitGivesAPushAMinuteToShow() {
         var world = World(pullRequests: [Self.passing, Self.pullRequest([], head: Self.pushed), Self.pullRequest(
             [Self.check("lint", run: 10, conclusion: "SUCCESS")], head: Self.pushed
         )])
-        world.head = Self.pushed
+        world.checkout = Self.checkout(head: Self.pushed)
+        world.ancestors = [Self.head]
         let calls = Calls()
         XCTAssertEqual(call(["wait": 600], world, calls).text, "PR #52 (open) at bbbbbbb: 1 passed.\nPassed: Tests / lint")
         XCTAssertEqual(calls.sleeps, [30, 30])
@@ -233,21 +286,71 @@ final class CIStatusToolTests: XCTestCase {
         let unpushed = Calls()
         XCTAssertEqual(call(["wait": 600], world, unpushed).text, """
             PR #52 (open) at aaaaaaa: 1 passed.
-            Your checkout's HEAD is bbbbbbb, not the pull request's head: push it, or call again once GitHub has it.
+            Your checkout's HEAD bbbbbbb is past the pull request's head: push it, or call again once GitHub has it.
             Passed: Tests / lint
             """)
         XCTAssertEqual(unpushed.sleeps, [30, 30])
+
+        world.ancestors = []
+        let behind = Calls()
+        XCTAssertEqual(call(["wait": 600], world, behind).text, """
+            PR #52 (open) at aaaaaaa: 1 passed.
+            Your checkout's HEAD is bbbbbbb, not the pull request's head: these checks don't test it.
+            Passed: Tests / lint
+            """)
+        XCTAssertEqual(behind.sleeps, [])
+    }
+
+    /// Reads of failed runs start within `readTime` of the wait's end, so a
+    /// call ends within Codex's timeout.
+    func testReadsAfterTheWaitStopInTime() {
+        var world = World(
+            pullRequests: [Self.pullRequest([Self.check("test", run: 7, conclusion: "FAILURE"), Self.check("other", run: 8, conclusion: "FAILURE")])],
+            runViews: [7: Self.runView([("test", "failure", "Run tests")]), 8: Self.runView([("other", "failure", "Run tests")])]
+        )
+        world.runReadTime = 100
+        let calls = Calls()
+        XCTAssertEqual(call([:], world, calls).text, """
+            PR #52 (open) at aaaaaaa: 2 failed.
+            Failed:
+            - Tests / test: run 7, attempt 1
+                Its log wasn't read: no time was left in this call.
+            - Tests / other: run 8, not read: a call reads 3 runs, in 90 s at most.
+            """)
+        XCTAssertEqual(calls.gh.count, 2, "the pull request, then run 7's jobs")
     }
 
     // MARK: - Arguments and refusals
 
+    /// Your branch's pull request is the open one from your repository, not
+    /// a fork's branch of the same name.
+    func testYourBranchsPullRequestIsTheOneFromYourRepository() {
+        let fork = Self.pullRequest([Self.check("lint", run: 10, conclusion: "FAILURE")], number: 60, owner: "fork")
+        XCTAssertEqual(call([:], World(pullRequests: [Self.passing], forks: [fork])).text, "PR #52 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint")
+
+        let onlyFork = call([:], World(pullRequests: [fork]))
+        XCTAssertEqual(onlyFork.text, "No open pull request for feature/gears in acme/widgets: open one, or pass pull_request.")
+        XCTAssertTrue(onlyFork.isError)
+        var detached = World(pullRequests: [Self.passing])
+        detached.checkout = nil
+        XCTAssertEqual(call([:], detached).text, "Your folder isn't on a branch: pass pull_request.")
+    }
+
+    /// Named, your own pull request still says when GitHub doesn't have your
+    /// HEAD yet; another one's head isn't your checkout's.
     func testANamedPullRequestIsReadByItsNumberAndBadArgumentsAreRefused() {
-        var world = World(pullRequests: [Self.passing])
-        world.head = Self.pushed
+        var world = World(pullRequests: [Self.pullRequest([Self.check("lint", run: 10, conclusion: "SUCCESS")], number: 53, branch: "feature/other")])
+        world.checkout = Self.checkout(head: Self.pushed)
+        world.ancestors = [Self.head]
         let calls = Calls()
-        XCTAssertEqual(call(["pull_request": 52], world, calls).text, "PR #52 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint",
-                       "another pull request's head isn't the checkout's")
-        XCTAssertEqual(calls.gh.first, ["pr", "view", "52", "--json", PRDetect.pullRequestFields])
+        XCTAssertEqual(call(["pull_request": 53], world, calls).text, "PR #53 (open) at aaaaaaa: 1 passed.\nPassed: Tests / lint")
+        XCTAssertEqual(calls.gh.first, ["pr", "view", "53", "--json", CIStatusTool.fields])
+        world.pullRequests = [Self.passing]
+        XCTAssertEqual(call(["pull_request": 52], world).text, """
+            PR #52 (open) at aaaaaaa: 1 passed.
+            Your checkout's HEAD bbbbbbb is past the pull request's head: push it, or call again once GitHub has it.
+            Passed: Tests / lint
+            """)
         for arguments: [String: Any] in [["wait": 601], ["wait": -1], ["wait": true], ["wait": 1.5], ["pull_request": 0], ["pull_request": "52"], ["since": 1]] {
             let refused = call(arguments, world)
             XCTAssertTrue(refused.isError, "\(arguments)")

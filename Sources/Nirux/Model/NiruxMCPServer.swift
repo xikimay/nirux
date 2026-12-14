@@ -112,7 +112,8 @@ enum NiruxMCPServer {
     }
 
     /// Seconds Codex gives each call to this server: its own default, 60 s,
-    /// would cut start_task (up to 315 s) and ci_status's wait (600 s).
+    /// would cut start_task (up to 315 s) and ci_status (a 600 s wait, then
+    /// up to 180 s of reads).
     static let codexToolTimeout = 900
 
     /// Codex forwards only named environment variables to stdio servers.

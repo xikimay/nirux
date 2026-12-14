@@ -196,7 +196,7 @@ enum PRDetect {
         )
     }
 
-    private static func repository(for candidate: [String: Any]) -> GitHubRepository? {
+    static func repository(for candidate: [String: Any]) -> GitHubRepository? {
         guard let owner = candidate["headRepositoryOwner"] as? [String: Any],
               let login = owner["login"] as? String,
               let repository = candidate["headRepository"] as? [String: Any],

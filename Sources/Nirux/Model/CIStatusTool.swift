@@ -8,13 +8,17 @@ import Foundation
 /// code points.
 enum CIStatusTool {
     static let name = "ci_status"
-    /// Seconds: Claude Code's own cap on a shell command. Codex is given
-    /// longer (`NiruxMCPServer.codexToolTimeout`).
+    /// Seconds: Claude Code's own cap on a shell command. With the reads
+    /// after it (`readTime`), a call ends within Codex's
+    /// `NiruxMCPServer.codexToolTimeout`.
     static let maxWait = 600
     static let pollInterval: TimeInterval = 30
     /// How long a wait gives GitHub to show a push: checks that haven't
     /// appeared, or a head that isn't the checkout's yet, may never come.
     static let settleTime: TimeInterval = 60
+    /// Seconds after the wait in which a failed run's reads may start: one
+    /// started then ends within its own timeout (90 s for a log).
+    static let readTime: TimeInterval = 90
     /// Failed runs whose log one call reads.
     static let maxRuns = 3
     static let maxLinesPerJob = 12
@@ -23,13 +27,16 @@ enum CIStatusTool {
 
     struct Effects: Sendable {
         var gh: GitHub.CLI.Runner
-        /// The checkout's HEAD commit in a folder.
-        var head: @Sendable (String) -> String?
+        /// A folder's checkout: its branch, HEAD and the repository it pushes to.
+        var checkout: @Sendable (String) -> GitContext?
+        /// Whether a commit is a folder's HEAD or one of its ancestors.
+        var holds: @Sendable (_ folder: String, _ commit: String) -> Bool
         var sleep: @Sendable (TimeInterval) -> Void
         var now: @Sendable () -> TimeInterval
 
         static let live = Effects(
-            gh: GitHub.CLI.installed, head: { GitDetect.head(at: $0, timeout: 10) },
+            gh: GitHub.CLI.installed, checkout: { GitDetect.context(at: $0) },
+            holds: { GitCommand.output(["merge-base", "--is-ancestor", $1, "HEAD"], cwd: $0, timeout: 10) != nil },
             sleep: { Thread.sleep(forTimeInterval: $0) }, now: { ProcessInfo.processInfo.systemUptime }
         )
     }
@@ -82,37 +89,80 @@ enum CIStatusTool {
         let wait = values["wait"] ?? 0
         guard (0...maxWait).contains(wait) else { return refused("wait must be from 0 to \(maxWait) seconds.") }
 
-        let folder = context.workingDirectory
-        let read = { pullRequest(number, in: folder, gh: effects.gh) }
-        var pullRequest: PRInfo
-        switch read() {
-        case .success(let found): pullRequest = found
-        case .failure(let refusal): return refused(refusal.text)
-        }
-        // Your own branch's: GitHub may not have the push yet.
-        let head = number == nil ? effects.head(folder) : nil
         let start = effects.now()
         var elapsed: TimeInterval { effects.now() - start }
-        while elapsed < TimeInterval(wait), isAwaited(pullRequest, head: head, settling: elapsed < settleTime) {
-            effects.sleep(min(pollInterval, TimeInterval(wait) - elapsed))
-            // A read that fails while waiting keeps the last one.
-            if case .success(let next) = read() { pullRequest = next }
+        let folder = context.workingDirectory
+        let checkout = effects.checkout(folder)
+        let first: Found
+        switch number.map({ view($0, checkout: checkout, in: folder, gh: effects.gh) }) ?? own(checkout, in: folder, gh: effects.gh) {
+        case .success(let found): first = found
+        case .failure(let refusal): return refused(refusal.text)
         }
-        let text = report(pullRequest, head: head, waited: wait > 0 ? Int(elapsed.rounded()) : nil, gh: effects.gh)
+        var pullRequest = first.pullRequest
+        // Only the checkout's own pull request waits on its pushes.
+        let localHead = first.isCheckouts ? checkout?.identity.head?.lowercased() : nil
+        let gap = { (pullRequest: PRInfo) in headGap(localHead, pullRequest) { effects.holds(folder, $0) } }
+        var readAt: TimeInterval = 0
+        var failure: String?
+        while elapsed < TimeInterval(wait), isAwaited(pullRequest, settling: elapsed < settleTime, gap: gap) {
+            effects.sleep(min(pollInterval, TimeInterval(wait) - elapsed))
+            switch view(pullRequest.number, checkout: checkout, in: folder, gh: effects.gh) {
+            case .success(let next):
+                (pullRequest, readAt, failure) = (next.pullRequest, elapsed, nil)
+            case .failure(let refusal):
+                failure = refusal.text
+            }
+        }
+        let text = report(
+            pullRequest, gap: gap(pullRequest), waited: wait > 0 ? Int(elapsed.rounded()) : nil,
+            stale: failure.map { (age: Int((elapsed - readAt).rounded()), failure: $0) }, effects: effects
+        )
         return .init(text: text.count > maxLength ? String(text.prefix(maxLength)) + "\n… (cut)" : text, isError: false)
     }
 
-    static func pullRequestArguments(_ number: Int?) -> [String] {
-        ["pr", "view"] + (number.map { [String($0)] } ?? []) + ["--json", PRDetect.pullRequestFields]
+    /// A pull request, and whether it is the checkout's branch's.
+    private typealias Found = (pullRequest: PRInfo, isCheckouts: Bool)
+
+    static let fields = PRDetect.pullRequestFields + ",headRefName"
+
+    /// The checkout's branch's open pull request, from its repository (as
+    /// `PRDetect` finds it): a fork's branch may have the same name.
+    private static func own(_ checkout: GitContext?, in folder: String, gh: GitHub.CLI.Runner) -> Result<Found, Refusal> {
+        guard let checkout, let branch = checkout.branchName else {
+            return .failure(Refusal(text: "Your folder isn't on a branch: pass pull_request."))
+        }
+        guard let repository = checkout.upstreamRepository else {
+            return .failure(Refusal(text: "Your branch \(visible(branch)) pushes to no GitHub repository yet: push it with git push -u, or pass pull_request."))
+        }
+        let arguments = ["pr", "list", "--head", branch, "--state", "open", "--json", fields, "--limit", "100"]
+        return json(arguments, in: folder, gh: gh).flatMap { json in
+            guard let candidates = json as? [[String: Any]] else { return .failure(unreadable) }
+            let found = candidates.filter { isOf(checkout, $0) }.compactMap(PRDetect.pullRequestInfo(from:))
+                .filter { $0.state == .open }.max { $0.number < $1.number }
+            return found.map { .success(($0, true)) } ?? .failure(Refusal(
+                text: "No open pull request for \(visible(branch)) in \(repository.owner)/\(repository.name): open one, or pass pull_request."
+            ))
+        }
     }
 
-    private static func pullRequest(_ number: Int?, in folder: String, gh: GitHub.CLI.Runner) -> Result<PRInfo, Refusal> {
-        switch gh(.init(pullRequestArguments(number), in: URL(fileURLWithPath: folder))).flatMap(\.result) {
+    private static func view(_ number: Int, checkout: GitContext?, in folder: String, gh: GitHub.CLI.Runner) -> Result<Found, Refusal> {
+        json(["pr", "view", String(number), "--json", fields], in: folder, gh: gh).flatMap { json in
+            guard let candidate = json as? [String: Any], let info = PRDetect.pullRequestInfo(from: candidate) else { return .failure(unreadable) }
+            return .success((info, isOf(checkout, candidate)))
+        }
+    }
+
+    private static func isOf(_ checkout: GitContext?, _ candidate: [String: Any]) -> Bool {
+        guard let branch = checkout?.branchName, let repository = checkout?.upstreamRepository else { return false }
+        return candidate["headRefName"] as? String == branch && PRDetect.repository(for: candidate) == repository
+    }
+
+    private static let unreadable = Refusal(text: "gh's answer can't be read.")
+
+    private static func json(_ arguments: [String], in folder: String, gh: GitHub.CLI.Runner) -> Result<Any, Refusal> {
+        switch gh(.init(arguments, in: URL(fileURLWithPath: folder))).flatMap(\.result) {
         case .success(let data):
-            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let info = PRDetect.pullRequestInfo(from: json)
-            else { return .failure(Refusal(text: visible(GitHub.CLI.Failure.unreadable(output: data).message))) }
-            return .success(info)
+            return (try? JSONSerialization.jsonObject(with: data)).map { .success($0) } ?? .failure(unreadable)
         case .failure(.ghMissing):
             return .failure(Refusal(text: "\(GitHub.CLI.missing): Nirux can't read the checks."))
         case .failure(let failure):
@@ -120,18 +170,38 @@ enum CIStatusTool {
         }
     }
 
-    /// Whether a wait goes on: a check is pending, or, while it settles,
-    /// GitHub shows no check or another head than the checkout's.
-    static func isAwaited(_ pullRequest: PRInfo, head: String?, settling: Bool) -> Bool {
+    /// The checkout's HEAD where it isn't the pull request's head.
+    enum HeadGap: Equatable {
+        /// Past it: a push GitHub doesn't show yet, or none made.
+        case unpushed(String)
+        /// Behind it or apart: GitHub's head moved on (Update branch), or the
+        /// branch was rewritten.
+        case apart(String)
+    }
+
+    static func headGap(_ localHead: String?, _ pullRequest: PRInfo, holds: (String) -> Bool) -> HeadGap? {
+        guard let localHead, let pullRequestHead = pullRequest.headRefOid?.lowercased(), localHead != pullRequestHead else { return nil }
+        return CITriage.isCommitName(pullRequestHead) && holds(pullRequestHead) ? .unpushed(localHead) : .apart(localHead)
+    }
+
+    /// Whether a wait goes on: a check runs or waits for a runner, or, while
+    /// it settles, GitHub shows no check yet or a head the checkout is past.
+    static func isAwaited(_ pullRequest: PRInfo, settling: Bool, gap: (PRInfo) -> HeadGap?) -> Bool {
         guard pullRequest.state == .open else { return false }
-        if pullRequest.checks.contains(where: { $0.result == .pending }) { return true }
-        return settling && (pullRequest.checks.isEmpty || (head != nil && pullRequest.headRefOid != head))
+        if pullRequest.checks.contains(where: { Standing.awaited.contains(standing(of: $0)) }) { return true }
+        guard settling else { return false }
+        if pullRequest.checks.isEmpty { return true }
+        if case .unpushed = gap(pullRequest) { return true }
+        return false
     }
 
     // MARK: - Where each check stands
 
     enum Standing: CaseIterable {
         case failed, cancelled, running, queued, waiting, pending, passed, skipped
+
+        /// What a wait waits for: an approval may take hours.
+        static let awaited: Set<Standing> = [.running, .queued, .pending]
 
         var title: String {
             switch self {
@@ -180,7 +250,9 @@ enum CIStatusTool {
 
     // MARK: - The report
 
-    static func report(_ pullRequest: PRInfo, head: String?, waited: Int?, gh: GitHub.CLI.Runner) -> String {
+    static func report(
+        _ pullRequest: PRInfo, gap: HeadGap?, waited: Int?, stale: (age: Int, failure: String)?, effects: Effects
+    ) -> String {
         let standings = pullRequest.checks.map { (check: $0, standing: standing(of: $0)) }
         let counts = Standing.allCases.compactMap { standing in
             let count = standings.filter { $0.standing == standing }.count
@@ -189,24 +261,35 @@ enum CIStatusTool {
         let draft = pullRequest.isDraft ? ", draft" : ""
         var lines = ["PR #\(pullRequest.number) (\(pullRequest.state.word)\(draft)) at \(short(pullRequest.headRefOid)): "
             + (counts.isEmpty ? "no checks yet." : counts.joined(separator: ", ") + ".")]
-        if let head, let pullRequestHead = pullRequest.headRefOid, head != pullRequestHead {
-            lines.append("Your checkout's HEAD is \(short(head)), not the pull request's head: push it, or call again once GitHub has it.")
+        if let stale {
+            lines.append("Reading GitHub again failed (\(stale.failure)): this is what it said \(stale.age) s ago.")
         }
-        let runs = failedRuns(pullRequest)
-        let readings = Dictionary(uniqueKeysWithValues: runs.map { ($0, read($0, headSHA: pullRequest.headRefOid, gh: gh)) })
+        switch gap {
+        case .unpushed(let head)?:
+            lines.append("Your checkout's HEAD \(short(head)) is past the pull request's head: push it, or call again once GitHub has it.")
+        case .apart(let head)?:
+            lines.append("Your checkout's HEAD is \(short(head)), not the pull request's head: these checks don't test it.")
+        case nil: break
+        }
+        let readsEnd = effects.now() + readTime
+        let hasTime = { effects.now() < readsEnd }
+        var readings: [CIFailure.Run: Result<RunReading, Refusal>] = [:]
+        for run in failedRuns(pullRequest) where hasTime() {
+            readings[run] = read(run, headSHA: pullRequest.headRefOid, gh: effects.gh, hasTime: hasTime)
+        }
         for standing in [Standing.failed, .cancelled] {
             let checks = standings.filter { $0.standing == standing }.map(\.check)
             guard !checks.isEmpty else { continue }
             lines.append(standing.title + ":")
             for check in checks {
-                lines.append("- " + displayName(check) + detail(of: check, standing: standing, in: pullRequest, runs: runs, readings: readings))
+                lines.append("- " + displayName(check) + detail(of: check, standing: standing, in: pullRequest, readings: readings))
             }
         }
         for standing in Standing.allCases where ![Standing.failed, .cancelled].contains(standing) {
             let names = standings.filter { $0.standing == standing }.map { displayName($0.check) }
             if !names.isEmpty { lines.append(standing.title + ": " + names.joined(separator: ", ")) }
         }
-        if standings.contains(where: { [Standing.running, .queued, .waiting, .pending].contains($0.standing) }) {
+        if standings.contains(where: { Standing.awaited.contains($0.standing) }) {
             lines.append(waited.map { "Still pending after \($0) s: call ci_status again with wait to keep waiting." }
                 ?? "Pass wait (seconds) to wait for them.")
         }
@@ -218,12 +301,12 @@ enum CIStatusTool {
     /// still going has no log to read.
     static func failedRuns(_ pullRequest: PRInfo) -> [CIFailure.Run] {
         let going = Set(pullRequest.checks.filter { $0.result == .pending }.compactMap(run(of:)))
-        let failed = pullRequest.checks.filter { [Standing.failed, .cancelled].contains(standing(of: $0)) }
-        return Array(CIFailure.runs(of: failed, in: pullRequest).filter { !going.contains($0) }.prefix(maxRuns))
+        let red = [Standing.failed, .cancelled].flatMap { standing in pullRequest.checks.filter { self.standing(of: $0) == standing } }
+        return Array(CIFailure.runs(of: red, in: pullRequest).filter { !going.contains($0) }.prefix(maxRuns))
     }
 
     private static func detail(
-        of check: GitHub.Check, standing: Standing, in pullRequest: PRInfo, runs: [CIFailure.Run],
+        of check: GitHub.Check, standing: Standing, in pullRequest: PRInfo,
         readings: [CIFailure.Run: Result<RunReading, Refusal>]
     ) -> String {
         guard let run = run(of: check), CIFailure.runs(of: [check], in: pullRequest) == [run] else {
@@ -232,7 +315,7 @@ enum CIStatusTool {
         guard let reading = readings[run] else {
             let going = pullRequest.checks.contains { $0.result == .pending && self.run(of: $0) == run }
             return going ? ": its run \(run.id) is still going; its log is read once the run is over."
-                : ": run \(run.id), not read (\(maxRuns) runs a call)."
+                : ": run \(run.id), not read: a call reads \(maxRuns) runs, in \(Int(readTime)) s at most."
         }
         switch reading {
         case .failure(let refusal):
@@ -254,7 +337,9 @@ enum CIStatusTool {
         var jobs: [String: [String]] = [:]
     }
 
-    private static func read(_ run: CIFailure.Run, headSHA: String?, gh: GitHub.CLI.Runner) -> Result<RunReading, Refusal> {
+    private static func read(
+        _ run: CIFailure.Run, headSHA: String?, gh: GitHub.CLI.Runner, hasTime: () -> Bool
+    ) -> Result<RunReading, Refusal> {
         func read(_ arguments: [String], timeout: TimeInterval, maxBytes: Int) -> Result<Data, Refusal> {
             gh(.init(arguments, timeout: timeout, maxStandardOutputBytes: maxBytes)).flatMap(\.result)
                 .mapError { Refusal(text: visible($0.message)) }
@@ -268,14 +353,21 @@ enum CIStatusTool {
         }
         let tested = facts.headSHA.lowercased()
         var reading = RunReading(attempt: facts.attempt, note: headSHA.flatMap { $0 == tested ? nil : "it tested \(short(tested)), not the head" })
-        for job in facts.redJobs where job.stepCount == 0 {
-            let annotations = CITriageInvestigation.annotationsArguments(run, job: job)
+        // A job that never ran, or was stopped, says why in its annotations.
+        for job in facts.redJobs where job.stepCount == 0 || job.conclusion == "cancelled" {
+            let annotations = (hasTime() ? CITriageInvestigation.annotationsArguments(run, job: job) : nil)
                 .flatMap { try? read($0, timeout: 30, maxBytes: 1 << 20).get() }
-                .map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) }
-            reading.jobs[job.name] = [annotations.flatMap(CITriage.neverRanReason(annotations:)) ?? "It ran no step."]
+                .map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) } ?? []
+            reading.jobs[job.name] = [job.stepCount == 0
+                ? CITriage.neverRanReason(annotations: annotations) ?? "It ran no step."
+                : stopReason(annotations: annotations) ?? "It was stopped before it ended."]
         }
         let failed = facts.redJobs.filter { $0.stepCount > 0 && $0.conclusion != "cancelled" }
         guard !failed.isEmpty else { return .success(reading) }
+        guard hasTime() else {
+            for job in failed { reading.jobs[job.name] = ["Its log wasn't read: no time was left in this call."] }
+            return .success(reading)
+        }
         let logCommand = "gh run view \(run.id) --repo \(run.repository) --log-failed"
         switch read(CITriageInvestigation.failedLogArguments(run, attempt: facts.attempt), timeout: 90, maxBytes: CITriageInvestigation.maxLogBytes) {
         case .failure(let refusal):
@@ -289,6 +381,18 @@ enum CIStatusTool {
             }
         }
         return .success(reading)
+    }
+
+    /// Why a job that had started was cancelled, as its annotations say.
+    /// `gh run view --log-failed` leaves a cancelled job's log out.
+    static func stopReason(annotations: [String]) -> String? {
+        if annotations.contains(where: { $0.contains("exceeded the maximum execution time") }) {
+            return "It went past its time limit (timeout-minutes): a hang, or a slow runner."
+        }
+        if annotations.contains(where: { $0.contains("higher priority waiting request") }) {
+            return "A newer run of its concurrency group took its place."
+        }
+        return nil
     }
 
     /// The findings of one job's log, at most `maxLinesPerJob` lines.
