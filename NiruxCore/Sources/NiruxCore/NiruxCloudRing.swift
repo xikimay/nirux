@@ -105,7 +105,7 @@ extension NiruxCloud.EntryData {
     func answers(_ wait: String) -> Bool {
         switch self {
         case .permissionAnswered(let answered, _): answered == wait
-        case .message(_, _, let answers): answers == wait
+        case .message(_, _, let answers, _): answers == wait
         default: false
         }
     }

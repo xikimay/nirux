@@ -13,13 +13,13 @@ extension NiruxCloud {
             let open = Set(openWaits(journal))
             let answered = Set(journal.compactMap { entry -> String? in
                 switch entry.data {
-                case .permissionAnswered(let wait, _), .message(.user, _, let wait?): wait
+                case .permissionAnswered(let wait, _), .message(.user, _, let wait?, _): wait
                 default: nil
                 }
             })
             let read = journal.reduce(into: (said: String?.none, waits: [Wait](), steps: [Step]())) { read, entry in
                 switch entry.data {
-                case .message(let by, let text, _):
+                case .message(let by, let text, _, _):
                     read.said = by == .agent ? text : nil
                     read.steps = []
                 case .waitOpened(let wait):
@@ -38,7 +38,7 @@ extension NiruxCloud {
 
     /// A moment of a task's journal, as its timeline shows it.
     public enum Moment: Equatable, Sendable, Identifiable {
-        case said(seq: Int, by: Author, text: String)
+        case said(seq: Int, by: Author, text: String, images: [UUID] = [])
         /// Steps in a row, as many entries as they took, and how many were
         /// never sent.
         case run(seq: Int, steps: [Step], skipped: Int)
@@ -48,7 +48,7 @@ extension NiruxCloud {
         /// The number of its first entry.
         public var id: Int {
             switch self {
-            case .said(let seq, _, _), .run(let seq, _, _), .asked(let seq, _, _, _, _): seq
+            case .said(let seq, _, _, _), .run(let seq, _, _), .asked(let seq, _, _, _, _): seq
             }
         }
 
@@ -63,7 +63,7 @@ extension NiruxCloud {
             }) { first, _ in first }
             return journal.reduce(into: []) { moments, entry in
                 switch entry.data {
-                case .message(let by, let text, _): moments.append(.said(seq: entry.seq, by: by, text: text))
+                case .message(let by, let text, _, let images): moments.append(.said(seq: entry.seq, by: by, text: text, images: images))
                 case .steps(let steps, let skipped):
                     if case .run(let seq, let before, let skippedBefore)? = moments.last {
                         moments[moments.count - 1] = .run(seq: seq, steps: before + steps, skipped: skippedBefore + skipped)
@@ -129,7 +129,7 @@ extension NiruxCloud {
     /// What a phone asks of a task (packages/protocol's Command).
     public enum Command: Equatable, Sendable {
         /// `answers`: the wait it replies to.
-        case message(String, answers: String?)
+        case message(String, answers: String?, images: [UUID] = [])
         case permission(wait: String, allow: Bool)
         case stop
     }
@@ -149,22 +149,24 @@ extension NiruxCloud.EntryData {
     public func answer(otherThan command: NiruxCloud.Command) -> String? {
         switch self {
         case .permissionAnswered(let wait, let allow) where command != .permission(wait: wait, allow: allow): allow ? "Allow" : "Deny"
-        case .message(_, let text, let answers) where command != .message(text, answers: answers): "“\(text)”"
+        case .message(_, let text, let answers, let images) where command != .message(text, answers: answers, images: images):
+            images.isEmpty ? "“\(text)”" : text.isEmpty ? "a reply with images" : "“\(text)” with images"
         default: nil
         }
     }
 }
 
 extension NiruxCloud.Command: Encodable {
-    private enum CodingKeys: String, CodingKey { case type, text, answers, requestId, allow }
+    private enum CodingKeys: String, CodingKey { case type, text, answers, images, requestId, allow }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .message(let text, let answers):
+        case .message(let text, let answers, let images):
             try container.encode("message", forKey: .type)
             try container.encode(text, forKey: .text)
             try container.encodeIfPresent(answers, forKey: .answers)
+            if !images.isEmpty { try container.encode(images.map { $0.uuidString.lowercased() }, forKey: .images) }
         case .permission(let wait, let allow):
             try container.encode("permission.answer", forKey: .type)
             try container.encode(wait, forKey: .requestId)
