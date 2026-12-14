@@ -335,7 +335,7 @@ extension HistorySearch {
     /// as it is, any other folded first, into `folded`. An empty pattern, a
     /// term that folds away, holds nothing back.
     static func mayHold(_ bytes: UnsafeRawBufferPointer, _ patterns: [[UInt8]], folded: inout [UInt8]) -> Bool {
-        if Folding.isPureASCII(bytes) {
+        if bytes.isASCII {
             return patterns.allSatisfy { $0.isEmpty || TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
         }
         Folding.fold(bytes, into: &folded)
@@ -364,22 +364,6 @@ extension HistorySearch {
             }
             pageCache.withLock { $0[pageIndex] = built }
             return built
-        }
-
-        static func isPureASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            endOfASCII(in: bytes, from: 0) == bytes.count
-        }
-
-        private static func endOfASCII(in bytes: UnsafeRawBufferPointer, from start: Int) -> Int {
-            var index = start
-            let high = SIMD16<UInt8>(repeating: 0x80)
-            while index + 16 <= bytes.count {
-                let block = bytes.loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self)
-                if any(block .>= high) { break }
-                index += 16
-            }
-            while index < bytes.count, bytes[index] < 0x80 { index += 1 }
-            return index
         }
 
         private static func fold(_ scalar: Unicode.Scalar) -> [UInt8]? {
@@ -416,7 +400,7 @@ extension HistorySearch {
             while index < count {
                 let lead = bytes[index]
                 if lead < 0x80 {
-                    let end = endOfASCII(in: bytes, from: index)
+                    let end = bytes.endOfASCII(from: index)
                     out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<end]))
                     index = end
                     continue
