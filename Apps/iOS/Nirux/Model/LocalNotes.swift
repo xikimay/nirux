@@ -13,11 +13,11 @@ final class LocalNotes {
     private(set) var failure: String?
     var value = PhoneNotes() {
         didSet {
-            guard case .writable(_, let url) = file, value != oldValue else { return }
-            saves.async { [weak self, value] in
+            guard case .writable(let files, let url) = file, value != oldValue else { return }
+            saves.async { [weak self, value, options = files.writeOptions] in
                 let saved: Bool
                 do {
-                    try JSONEncoder().encode(value).write(to: url, options: [.atomic, .completeFileProtection])
+                    try JSONEncoder().encode(value).write(to: url, options: options)
                     saved = true
                 } catch {
                     saved = false
