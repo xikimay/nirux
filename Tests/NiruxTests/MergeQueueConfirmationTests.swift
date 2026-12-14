@@ -254,6 +254,38 @@ final class MergeQueueConfirmationTests: XCTestCase {
         XCTAssertFalse(sheet.lines.contains { $0.contains(warning) }, "\(sheet.lines)")
     }
 
+    /// Only a train's cadence joins a train that runs, in its own words.
+    @MainActor
+    func testJoiningARunningTrainOffersItsCadenceAloneAndSaysWhenTheyRide() {
+        let read = reading([candidate(12, head: a), candidate(14, head: b)], baseRuns: [MQ.run(1, head: c)])
+        var joining = MergeQueue.confirmation(read)
+        XCTAssertFalse(joining.joinsRunningTrain)
+        joining.joinRunningTrain()
+        XCTAssertEqual(joining.cadence, .train)
+        XCTAssertEqual(joining.offeredCadences, [.train])
+        XCTAssertTrue(joining.canStart)
+        XCTAssertEqual(joining.summary, "The queue will land 2 pull requests into main in the train after the one running: one run of "
+            + "the required checks, then nightly.yml once.")
+        XCTAssertEqual(joining.plan.first, "In the train after the one running, on main’s tip once it has landed (the one running "
+            + "isn’t changed):")
+
+        let sheet = MergeQueueConfirmationPanel(projectID: "space", repository: MQ.widgets, isDryRun: false, numbers: [12, 14],
+                                                joinsRunningTrain: true)
+        sheet.show(attachedTo: nil, repository: "acme/widgets", baseBranch: "main")
+        defer { sheet.dismiss() }
+        sheet.update(joining)
+        XCTAssertEqual(sheet.startButton?.title, "Add to Next Train")
+        XCTAssertEqual(sheet.cadencePicker?.itemTitles, ["Train"])
+
+        // A squash can't ride a train: nothing to confirm, where a Start would offer its other cadences.
+        var squashed = MergeQueue.confirmation(reading([candidate(12, head: a)], settings: MQ.settings(mergeMethod: .squash),
+                                                       baseRuns: [MQ.run(1, head: c)]))
+        XCTAssertTrue(squashed.canStart)
+        squashed.joinRunningTrain()
+        XCTAssertFalse(squashed.canStart)
+        XCTAssertEqual(squashed.unavailableNotes.count, 1)
+    }
+
     // MARK: - Who joins
 
     func testEveryReadyPullRequestJoinsInTheProposedOrderWithItsHeadAndChecks() {

@@ -131,6 +131,8 @@ enum MQ {
         var viewer = MergeQueue.Identity(name: "Queue Tester", email: "7+tester@users.noreply.github.com")
         /// git's trains, by what they were composed from.
         var compositions: [MergeQueue.CompositionRequest: MergeQueue.CompositionAnswer] = [:]
+        /// git's answer to any other request.
+        var unscriptedComposition = MergeQueue.CompositionAnswer.failed("unscripted composition")
 
         func answer(_ read: MergeQueue.Read) -> MergeQueue.ReadResult? {
             switch read {
@@ -323,7 +325,7 @@ final class FakeQueueClient: MergeQueueGitHub, @unchecked Sendable {
     func compose(
         _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
     ) -> MergeQueue.CompositionAnswer {
-        lock.withLock { world.compositions[request] ?? .failed("unscripted composition") }
+        lock.withLock { world.compositions[request] ?? world.unscriptedComposition }
     }
 
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult {

@@ -307,7 +307,9 @@ extension MergeQueue.Engine {
     /// Each pull request must be open on the base, at its confirmed head,
     /// its agents idle and none of its checks red. Its required checks
     /// aren't awaited: the train runs them on its code. Conflicts are git's
-    /// to find when it composes the train.
+    /// to find when it composes the train. A Start stops on a pull request
+    /// that fails this, which it was just shown; a train later, that one
+    /// leaves its train and the others ride.
     private mutating func trainPreflightRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult], now: TimeInterval) {
         var locals: [(index: Int, local: MergeQueue.LocalState)] = []
         for index in riders {
@@ -315,19 +317,27 @@ extension MergeQueue.Engine {
             guard let pullRequest = answers.pullRequest(entry.number), let checks = answers.checks(entry.confirmedHead),
                   let local = answers.local(branch: entry.branch, head: entry.confirmedHead)
             else { return missingAnswer() }
-            if let problem = problem(with: pullRequest) { return stop(problem, on: index) }
-            guard pullRequest.headOid == entry.confirmedHead else {
-                return stop(changed(index: index, head: pullRequest.headOid), on: index)
-            }
             let verdict = MergeQueue.candidateVerdict(checks, settings: settings, cadence: cadence)
-            if let refusal = trainRefusal(verdict, entry: entry, url: pullRequest.url) { return stop(refusal, on: index) }
-            locals.append((index: index, local: local))
+            let refusal = problem(with: pullRequest)
+                ?? (pullRequest.headOid == entry.confirmedHead ? nil : changed(index: index, head: pullRequest.headOid))
+                ?? trainRefusal(verdict, entry: entry, url: pullRequest.url)
+            guard let refusal else {
+                locals.append((index: index, local: local))
+                continue
+            }
+            guard isUnderway else { return stop(refusal, on: index) }
+            drop(index, refusal)
         }
         guard !locals.isEmpty else { return batchLeft(now: now) }
         let isHeld = holdForLocal(locals, now: now) { engine in engine.trainPreflight(after: MergeQueue.Limits.pollInterval) }
         guard !isHeld else { return }
         for index in riders { entries[index].step = .inTrain }
         read([.branch(settings.baseBranch), .openHeads, .viewer], for: .train(.base))
+    }
+
+    /// Past the Start's first look: a train was made, or a pull request left.
+    private var isUnderway: Bool {
+        !pastTrains.isEmpty || entries.contains { if case .stopped = $0.step { true } else { false } }
     }
 
     /// Why a pull request's own checks keep it out of a train.
@@ -339,9 +349,15 @@ extension MergeQueue.Engine {
 
     // MARK: Compose: git merges the batch on the base's tip, one push publishes it
 
+    /// The order a train of `batch` is composed in: those that already left
+    /// one for a conflict with its riders come first, `waited` of them.
+    private func waitedFirst(_ batch: [Int]) -> (order: [Int], waited: Int) {
+        let first = waited.compactMap { number in batch.first { entries[$0].number == number } }
+        return (first + batch.filter { !first.contains($0) }, first.count)
+    }
+
     /// The base's tip, every open pull request's head and gh's account:
-    /// what git composes the train from. Those that already left a train
-    /// for a conflict with its riders come first.
+    /// what git composes the train from.
     private mutating func trainBaseRead(_ answers: [MergeQueue.Read: MergeQueue.ReadResult]) {
         guard case .branch(let tip)? = answers[.branch(settings.baseBranch)], let open = answers.openHeads,
               case .viewer(let identity)? = answers[.viewer]
@@ -355,15 +371,9 @@ extension MergeQueue.Engine {
                 + "list that may miss others."))
         }
         waited.removeAll { open[$0] == nil }
-        let first = waited.compactMap { number in riders.first { entries[$0].number == number } }
-        let order = first + riders.filter { !first.contains($0) }
-        let owner = settings.repository.prefix { $0 != "/" }
+        let (order, first) = waitedFirst(riders)
         let request = MergeQueue.CompositionRequest(
-            base: tip,
-            riders: order.map { entries[$0] }.map { entry in
-                .init(number: entry.number, head: entry.confirmedHead, message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
-            },
-            waited: first.count, open: open, identity: identity
+            base: tip, riders: order.map { rider(entries[$0]) }, waited: first, open: open, identity: identity
         )
         note("Composing a train of \(Self.numbers(order.map { entries[$0].number })) on \(settings.baseBranch) at \(Self.short(tip))")
         read([.composition(request)], for: .train(.compose(request)))
@@ -776,9 +786,10 @@ extension MergeQueue.Engine {
 
     /// A red train of several pull requests splits in two, its first half
     /// riding first; a pull request alone leaves the train, and the batches
-    /// after it still ride. A Start's batch of one stops the queue.
+    /// after it still ride. A Start's batch of one stops the queue, unless
+    /// others were added for the next train.
     private mutating func redTrain(_ red: MergeQueue.StopReason) {
-        guard let train, (groups.first?.count ?? 0) > 1 || !pastTrains.isEmpty else { return stop(red) }
+        guard let train, (groups.first?.count ?? 0) > 1 || !pastTrains.isEmpty || !nextBatch.isEmpty else { return stop(red) }
         if let tree = train.tree, redTrees[tree] == nil { redTrees[tree] = red }
         guard let number = train.number else { return mutate(.deleteBranch(name: train.branch), for: .train(.leave(red: red))) }
         note("Closing \(train.name): \(red.message)")
@@ -811,7 +822,7 @@ extension MergeQueue.Engine {
     /// A batch all of whose pull requests left: the next batch rides, or the
     /// queue stops on those that left.
     private mutating func batchLeft(now: TimeInterval) {
-        guard groups.count > 1 else { return stopOnLeftOut() }
+        guard groups.count > 1 || !nextBatch.isEmpty else { return stopOnLeftOut() }
         guard let train else {
             groups.removeFirst()
             return nextTrain(now: now)
@@ -822,6 +833,10 @@ extension MergeQueue.Engine {
     /// The next batch's train, on the base's tip as it is now; or the end:
     /// the queue stops on a pull request that left a train.
     private mutating func nextTrain(now: TimeInterval) {
+        if groups.isEmpty, !nextBatch.isEmpty {
+            groups = [nextBatch]
+            nextBatch = []
+        }
         guard !groups.isEmpty else {
             guard entries.allSatisfy({ $0.step == .done }) else { return stopOnLeftOut() }
             current = nil
@@ -832,6 +847,106 @@ extension MergeQueue.Engine {
         train = nil
         clocks.resetForEntry()
         trainStart(now: now)
+    }
+
+    // MARK: Pull requests confirmed while a train runs
+
+    /// The entry of a pull request the queue takes again while it runs: it
+    /// waits for a train after this one, or it left one.
+    private func again(_ number: Int) -> Int? {
+        entries.indices.first { index in
+            guard entries[index].number == number else { return false }
+            if case .stopped = entries[index].step { return true }
+            return entries[index].step == .waiting && groups.first?.contains(index) != true
+        }
+    }
+
+    /// It rides the train that runs, or it landed: not to confirm again.
+    func holds(_ number: Int) -> Bool {
+        again(number) == nil && entries.contains { $0.number == number }
+    }
+
+    /// Those that waited for a train after the one the queue ended at, and
+    /// never rode.
+    var notRidden: [Int] {
+        (groups.dropFirst().joined() + nextBatch).filter { entries[$0].step == .waiting }.map { entries[$0].number }
+    }
+
+    /// Why these can't join the queue as it runs, if they can't.
+    func problem(adding confirmed: [MergeQueue.ConfirmedEntry]) -> String? {
+        guard cadence == .train else { return "Only a train takes pull requests while it runs." }
+        guard phase == .running || phase.isPaused, !groups.isEmpty else {
+            return "The train ended before these were added: Cancel, then start a queue with them."
+        }
+        guard !confirmed.isEmpty else { return "No pull request to add." }
+        if let own = confirmed.first(where: { $0.branch.hasPrefix(MergeTrain.branchPrefix) }) {
+            return "#\(own.number) is a train’s own pull request."
+        }
+        let held = confirmed.map(\.number).filter(holds)
+        guard held.isEmpty else { return "\(Self.numbers(held)) \(held.count == 1 ? "is" : "are") already in this queue." }
+        // A conflict or a red run of its own comes back with the same head; a busy agent doesn't.
+        let unfixed = confirmed.filter { entry in
+            guard let index = again(entry.number), case .stopped(let reason) = entries[index].step else { return false }
+            return entries[index].confirmedHead == entry.head && [.conflict, .checks].contains(reason.kind)
+        }
+        guard unfixed.isEmpty else {
+            return "\(Self.numbers(unfixed.map(\.number))) left a train at \(unfixed.count == 1 ? "this head" : "these heads"): "
+                + "push a fix, then queue \(unfixed.count == 1 ? "it" : "them") again."
+        }
+        return MergeQueue.ConfirmedEntry.problem(in: confirmed)
+    }
+
+    /// They ride after every batch still to ride, as one batch, on the
+    /// base's tip as it is then. One that waits already takes the head just
+    /// confirmed; one that left a train rides again. The train and its batch
+    /// stay as they are.
+    mutating func add(_ confirmed: [MergeQueue.ConfirmedEntry], byLead: Bool) {
+        guard problem(adding: confirmed) == nil else { return }
+        var added: [Int] = []
+        var moved: [Int] = []
+        for entry in confirmed {
+            guard let index = again(entry.number) else {
+                nextBatch.append(entries.count)
+                entries.append(MergeQueue.Entry(entry))
+                added.append(entry.number)
+                continue
+            }
+            let left = if case .stopped = entries[index].step { true } else { false }
+            guard left || entries[index].confirmedHead != entry.head else { continue }
+            if left {
+                groups = groups.map { $0.filter { $0 != index } }
+                nextBatch.append(index)
+                added.append(entry.number)
+            } else {
+                moved.append(entry.number)
+            }
+            entries[index] = MergeQueue.Entry(entry)
+        }
+        addedByLead = addedByLead || (byLead && !(added.isEmpty && moved.isEmpty))
+        let who = byLead ? ", by Lead" : ""
+        if !added.isEmpty { note("Added \(Self.numbers(added)) for the train after this one\(who)") }
+        if !moved.isEmpty { note("Confirmed \(Self.numbers(moved)) again at \(moved.count == 1 ? "its" : "their") new head\(who)") }
+    }
+
+    /// A pull request to merge, under the message GitHub gives its merge.
+    private func rider(_ entry: MergeQueue.Entry) -> MergeQueue.CompositionRequest.Rider {
+        let owner = settings.repository.prefix { $0 != "/" }
+        return .init(number: entry.number, head: entry.confirmedHead,
+                     message: "Merge pull request #\(entry.number) from \(owner)/\(entry.branch)")
+    }
+
+    /// A trial of the added batch on the commit of the train that runs, in
+    /// the order its train is composed in: none before that train is
+    /// published, or with nothing added.
+    var forecastRequest: MergeQueue.CompositionRequest? {
+        guard let head = train?.parts.last?.commit, !nextBatch.isEmpty else { return nil }
+        let (order, first) = waitedFirst(nextBatch)
+        let next = order.map { entries[$0] }
+        return MergeQueue.CompositionRequest(
+            base: head, riders: next.map(rider), waited: first,
+            open: Dictionary(next.map { ($0.number, $0.confirmedHead) }, uniquingKeysWith: { first, _ in first }),
+            identity: MergeQueue.Identity(name: "Nirux forecast", email: "forecast@nirux.invalid"), isForecast: true
+        )
     }
 
     // MARK: Answers
