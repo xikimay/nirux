@@ -29,9 +29,17 @@ extension ProductRegisterView {
     }
 
     func delegate(_ item: Item) {
-        guard item.delivery == nil, let shell, shell.activeProfileID == space.id,
-              let panel = shell.showNewPanel(spaceID: space.id, productID: item.id) else { return }
-        panel.prefill(product: item, line: shell.planLine(item.dayID, inSpace: space.id))
+        guard let shell, shell.activeProfileID == space.id else { return }
+        if let line = shell.planLine(item.dayID, inSpace: space.id), line.canBecomeTask, !line.isChecked {
+            if let reason = shell.startTask(fromPlanLine: line.id, inSpace: space.id) {
+                shell.showToast(reason, tone: .error)
+            }
+            return
+        }
+        do {
+            let product = try shell.productDelegation(for: item.id, inSpace: space.id, from: nil)
+            shell.showNewPanel(spaceID: space.id)?.prefill(product.current, planLine: nil, product: product)
+        } catch { shell.showToast(error.localizedDescription, tone: .error) }
     }
 
     func edit(_ item: Item?, link: Bool = false) {
@@ -110,6 +118,9 @@ extension ProductRegisterView {
     }
 
     private func ready(_ item: Item) throws {
+        if shell?.startingPlanLines.contains(.init(spaceID: space.id, id: item.dayID)) == true {
+            throw ProductRegister.Problem("A session is starting for this task. Wait for it to open.")
+        }
         if waiting(item) { throw ProductRegister.Problem("Reply to the open question before verification.") }
         if let first = register.outstanding(for: item).first { throw ProductRegister.Problem("Deliver \(first.reference) first.") }
     }
@@ -206,7 +217,7 @@ extension ProductRegisterView {
     }
 }
 
-private final class ProductForm: NSView {
+final class ProductForm: NSView {
     override var isFlipped: Bool { true }
     private let width: CGFloat = 365
 

@@ -19,6 +19,8 @@ Open **Product** in the sidebar, choose **Space → Product** (⌃⌘P), or run 
 
 **Today** appends a single line to the plan. Starting from that line keeps its position and links the session. Sorting Product leaves the plan in its manual order.
 
+If the plan text differs from the current brief, choose which to use in New Task. Both include the open steps in plan order. If either changes while the sheet is open, you can keep your draft or use the updated text. Review the result and press **Start** again. A delivered brief can’t start another session from its line.
+
 **Delegate** uses the space’s usual repository and agent choices. A task may have several sessions. **Link** adds an existing session from this space. The inspector lists pull requests from live workspaces and the space’s session history. A closed session keeps its title and can show its [saved thread](task-thread.md) when available.
 
 The preview follows the selected task. **Pin** keeps a particular terminal in view while browsing. Drafts belong to individual terminals. Send uses the same agent prompt checks as Address PR Feedback. Use the full terminal for shell commands and ⌃⌘P to return. Selection, search, pins and drafts stay in memory for the current app session.

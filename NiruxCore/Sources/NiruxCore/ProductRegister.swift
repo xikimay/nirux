@@ -132,6 +132,26 @@ public struct ProductRegister: Codable, Equatable, Sendable {
 
     public func item(_ id: UUID) -> Item? { items.first { $0.id == id } }
 
+    public struct Delegation: Equatable, Sendable {
+        public let id: UUID
+        public let reference: String
+        public let current: String
+        public let planned: String?
+    }
+
+    /// The plan may carry the original brief or the user's own wording. Keep both choices with the same open steps.
+    public func delegation(for id: UUID, from line: Plan.Line? = nil) throws -> Delegation {
+        let item = try items[editableIndex(id)]
+        guard var line else {
+            return Delegation(id: id, reference: item.reference, current: item.delegation, planned: nil)
+        }
+        guard line.id == item.dayID else { throw Problem("This line belongs to another task.") }
+        let planned = line.taskDescription
+        line.title = item.brief.title
+        line.detail = item.delegationDetail
+        return Delegation(id: id, reference: item.reference, current: line.taskDescription, planned: planned)
+    }
+
     private func unique(_ brief: Brief, except id: UUID) throws -> Brief {
         let clean = try brief.validated()
         if let key = clean.linearKey, let other = items.first(where: { $0.id != id && $0.brief.linearKey == key }) {

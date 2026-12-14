@@ -7,6 +7,29 @@ struct ProductRegisterTests {
     let now = Date(timeIntervalSince1970: 100)
     typealias Problem = ProductRegister.Problem
 
+    @Test func delegationReadsTheCurrentBriefAndKeepsOnlyOpenStepsInBothChoices() throws {
+        var register = ProductRegister()
+        try register.add(.init(title: "A", detail: "Before"), id: id)
+        let item = try #require(register.item(id))
+        var plan = Plan()
+        try plan.add(.init(id: item.dayID, kind: .todo, title: item.brief.title, by: .user, at: 1, detail: item.delegationDetail), to: .top)
+        for title in ["First", "Done", "Last"] {
+            try plan.add(.init(id: title, kind: .step, title: title, by: .user, at: 2), to: .under(item.dayID))
+        }
+        try plan.check("Done", by: .user, at: 3)
+        let line = try #require(plan.line(item.dayID))
+        try register.edit(id, brief: .init(title: "B", criterion: "Both reply"))
+        try register.verify(id, passed: false, note: "One missing", at: now)
+        let choice = try register.delegation(for: id, from: line)
+        #expect(choice.current == "B\n\nDelivery criterion\nBoth reply\n\nFailed verification\nOne missing\n\n- First\n- Last")
+        #expect(choice.planned == "A\n\nBefore\n\n- First\n- Last")
+        #expect(choice.planned == line.taskDescription)
+        #expect(throws: Problem.self) { try register.delegation(for: UUID(), from: line) }
+        try register.verify(id, passed: true, note: "Both replied", at: now)
+        try register.deliver(id, version: "1.0", at: now)
+        #expect(throws: Problem("This task has already been delivered.")) { try register.delegation(for: id, from: line) }
+    }
+
     @Test func aBriefCanStartBeforeItsCriterionAndNeedsFreshEvidenceToShip() throws {
         var register = ProductRegister()
         var brief = ProductRegister.Brief(title: "Pair two Macs")

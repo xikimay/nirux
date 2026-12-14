@@ -14,27 +14,38 @@ extension NiruxShellView {
     /// it while it holds nothing. Why it can't, nil once the sheet shows it.
     @discardableResult
     func startTask(fromPlanLine lineID: String, inSpace spaceID: String) -> String? {
-        if let panel = newTaskPanel, !panel.isHidden, panel.space.id == spaceID, panel.planLine == lineID {
-            panel.focus()
-            return nil
-        }
         guard let store = planStore(ofSpace: spaceID) else { return Self.dayPlanIsOff }
         let loaded = store.load()
         guard let line = loaded.plan.line(lineID), line.canBecomeTask else {
             return loaded.readOnlyReason ?? "That line has its task already, or left the day plan."
         }
         if line.isChecked { return "“\(line.title)” is checked: uncheck it to make it a task." }
-        if heldPlanLines(inSpace: spaceID).contains(lineID) { return "“\(line.title)” is starting already." }
-        guard let panel = newTaskPanel, !panel.isHidden else {
-            guard let sheet = showNewPanel(spaceID: spaceID) else { return "The New sheet can't open in this space." }
-            sheet.prefill(from: line)
+        let product: ProductRegister.Delegation?
+        do {
+            product = try ProductRegister.Item.productID(forDayID: lineID).map {
+                try productDelegation(for: $0, inSpace: spaceID, from: line)
+            }
+        } catch { return error.localizedDescription }
+        let panel = newTaskPanel.flatMap { $0.isHidden ? nil : $0 }
+        if let panel, panel.space.id == spaceID, panel.planLine == lineID {
+            panel.focus()
             return nil
         }
-        panel.focus()
-        guard panel.space.id == spaceID, panel.planLine == nil,
-              panel.descriptionView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return "Start or close the New sheet first." }
-        panel.prefill(from: line)
+        if heldPlanLines(inSpace: spaceID).contains(lineID) { return "“\(line.title)” is starting already." }
+        if let panel {
+            panel.focus()
+            guard panel.space.id == spaceID, panel.planLine == nil, panel.product == nil, panel.taskText.isEmpty
+            else { return "Start or close the New sheet first." }
+        }
+        let text: String
+        if let product {
+            guard let choice = chooseProductText(product) else { return nil }
+            text = choice
+        } else {
+            text = line.taskDescription
+        }
+        guard let sheet = panel ?? showNewPanel(spaceID: spaceID) else { return "The New sheet can't open in this space." }
+        sheet.prefill(text, planLine: lineID, product: product)
         return nil
     }
 
