@@ -215,7 +215,7 @@ struct NiruxCloudRunnerTests {
 
         static func sent(_ entry: Entry) -> (wait: String, reply: Runner.Reply)? {
             switch entry.data {
-            case .message(.user, let text, let wait?): (wait, .text(text))
+            case .message(.user, let text, let wait?, let images): (wait, .text(text, images: images))
             case .permissionAnswered(let wait, let allow): (wait, .permission(allow: allow))
             default: nil
             }
