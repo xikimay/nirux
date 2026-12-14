@@ -134,20 +134,23 @@ enum PRDetect {
         )
     }
 
+    /// What `gh pr list` and `gh pr view` are asked for: what
+    /// `pullRequestInfo(from:)` and `repository(for:)` read.
+    static let pullRequestFields = [
+        "number", "state", "headRefOid", "headRepositoryOwner",
+        "headRepository", "isDraft", "statusCheckRollup",
+        "reviewDecision", "mergeable", "mergeStateStatus", "url", "additions",
+        "deletions", "changedFiles", "baseRefName", "autoMergeRequest", "createdAt", "mergedAt"
+    ].joined(separator: ",")
+
     private static func candidates(
         branch: String,
         state: String,
         limit: Int,
         cliContext: GitHubCLIContext
     ) -> [[String: Any]]? {
-        let fields = [
-            "number", "state", "headRefOid", "headRepositoryOwner",
-            "headRepository", "isDraft", "statusCheckRollup",
-            "reviewDecision", "mergeable", "mergeStateStatus", "url", "additions",
-            "deletions", "changedFiles", "baseRefName", "autoMergeRequest", "createdAt", "mergedAt"
-        ].joined(separator: ",")
         let call = GitHub.CLI.Call(
-            ["pr", "list", "--head", branch, "--state", state, "--json", fields, "--limit", String(limit)],
+            ["pr", "list", "--head", branch, "--state", state, "--json", pullRequestFields, "--limit", String(limit)],
             in: URL(fileURLWithPath: cliContext.repositoryRoot), timeout: cliContext.timeout
         )
         let output = try? GitHub.CLI.run(call, gh: cliContext.executablePath).flatMap(\.result).get()

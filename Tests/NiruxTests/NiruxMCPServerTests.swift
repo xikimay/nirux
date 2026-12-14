@@ -139,7 +139,7 @@ final class NiruxMCPServerTests: XCTestCase {
         try Data(#"{"team": false, \#(everything)}"#.utf8).write(to: store.fileURL)
         XCTAssertEqual(result(try send(initialize, context: task))?["instructions"] as? String, NiruxMCPServer.instructions)
         let tools = try XCTUnwrap(result(try send(list, context: task))?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.map { $0["name"] as? String }, [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name])
+        XCTAssertEqual(tools.map { $0["name"] as? String }, [HistorySearchTool.name, MemorySearchTool.name, FlagKnowledgeTool.name, CIStatusTool.name])
         func answer(_ name: String, _ arguments: [String: Any] = [:]) -> String? {
             let call: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": name, "arguments": arguments]]
             return ((try? result(send(call, context: task)))?["content"] as? [[String: String]])?.first?["text"]
@@ -198,7 +198,7 @@ final class NiruxMCPServerTests: XCTestCase {
         let call = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": ResidentTools.wakeMe, "arguments": [:]]
         ])
-        XCTAssertTrue(NiruxMCPServer.isAppToolCall(call, context: task), "the app takes it")
+        XCTAssertTrue(NiruxMCPServer.isSlowCall(call, context: task), "the app takes it")
         let capabilities = result(try send(initialize, context: task))?["capabilities"] as? [String: [String: Bool]]
         XCTAssertEqual(capabilities?["tools"]?["listChanged"], true)
 
@@ -266,7 +266,8 @@ final class NiruxMCPServerTests: XCTestCase {
         XCTAssertEqual(result(try send(["jsonrpc": "2.0", "id": 2, "method": "ping"]))?.count, 0)
 
         let tools = try XCTUnwrap(result(try send(["jsonrpc": "2.0", "id": 3, "method": "tools/list"]))?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.map { $0["name"] as? String }, ["history_search", "memory_search"])
+        XCTAssertEqual(tools.map { $0["name"] as? String }, ["history_search", "memory_search", "ci_status"])
+        XCTAssertEqual((tools[2]["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)
         XCTAssertEqual((tools[0]["inputSchema"] as? [String: Any])?["required"] as? [String], ["query"])
         XCTAssertEqual((tools[0]["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)
         let memory = try XCTUnwrap(tools.first { $0["name"] as? String == "memory_search" })
@@ -439,6 +440,7 @@ final class NiruxMCPServerTests: XCTestCase {
         let config = try XCTUnwrap(words.dropLast().last)
         XCTAssertTrue(config.contains("mcp_servers.nirux={command=\"\(executable)\""))
         XCTAssertTrue(config.contains(#"args=["--hook","claude","--mcp"]"#))
+        XCTAssertTrue(config.hasSuffix(",tool_timeout_sec=\(NiruxMCPServer.codexToolTimeout)}"), "Codex's own 60 s would cut a ci_status wait")
         for key in ["NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR", "NIRUX_LAUNCH_ID", "NIRUX_LEAD"] {
             XCTAssertTrue(config.contains("\"\(key)\""), key)
         }

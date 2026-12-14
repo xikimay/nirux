@@ -32,12 +32,12 @@ enum NiruxMCPServer {
         results arrive as [Nirux Mission] messages, typed into your prompt once your turn is over or brought in \
         by Nirux's hook: after \
         starting sub-tasks, go on with your own work or end your turn; don't poll or sleep. Report your own \
-        result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. Where \
-        start_task answers that the workspace isn't a task, use the nirux-worktree skill. When you ask the agent \
+        result only once the sub-tasks you need are done. A sub-task can't start sub-tasks of its own. When you ask the agent \
         that started you with --mission ask, add --kind (decision, access or spec-mismatch) and --recommend: the \
         answer you'd pick, or for access exactly what is needed and where. When Nirux's merge queue lands your pull \
         request, merge the base branch into yours only when it conflicts, the queue left it out of a red train, or you \
-        build on what just landed: the queue lands it up to date.
+        build on what just landed: the queue lands it up to date. ci_status reads your pull request's CI and why it \
+        failed, and can wait for it: no gh polling.
         """
 
     /// Added for a task whose space lets its tasks manage spaces.
@@ -111,19 +111,23 @@ enum NiruxMCPServer {
         }
     }
 
+    /// Seconds Codex gives each call to this server: its own default, 60 s,
+    /// would cut start_task (up to 315 s) and ci_status's wait (600 s).
+    static let codexToolTimeout = 900
+
     /// Codex forwards only named environment variables to stdio servers.
     static func codexArguments(executable: String) -> [String] {
         let context = ["NIRUX_WORKSPACE_ID", "NIRUX_AGENT_UUID", "NIRUX_PROFILE_ID", "NIRUX_STATE_DIR",
                        LeadChannel.environmentKey, NiruxLaunchAuthorization.environmentKey, "CLAUDE_CONFIG_DIR"]
         let variables = context.map(SpaceBrief.tomlBasicString).joined(separator: ",")
         let config = "\(codexServerKey)={command=\(SpaceBrief.tomlBasicString(executable)),"
-            + #"args=["--hook","claude","--mcp"],env_vars=["# + variables + "]}"
+            + #"args=["--hook","claude","--mcp"],env_vars=["# + variables + "],tool_timeout_sec=\(codexToolTimeout)}"
         return ["-c", config]
     }
 
     private static let searchToolNames = [HistorySearchTool.name, MemorySearchTool.name]
     /// Answered by the server itself, for an agent Nirux started.
-    private static let localToolNames = searchToolNames + [FlagKnowledgeTool.name]
+    private static let localToolNames = searchToolNames + [FlagKnowledgeTool.name, CIStatusTool.name]
 
     /// Every tool, pre-allowed for every Claude Nirux launches; the Lead's
     /// are listed to a Lead only, a task's (the same names) to the agent of
@@ -247,12 +251,13 @@ enum NiruxMCPServer {
         // Claude Code lists them again at its next turn.
         let residence = context.isWorkspaceAgent && !context.isLead ? watchListing(context) { _ in output.write(toolsChanged) } : nil
         defer { residence?.cancel() }
-        // An app tool's call can wait minutes for the app: it answers on its
-        // own, so pings and other calls are read and answered meanwhile.
+        // An app tool's call can wait minutes for the app, ci_status for
+        // GitHub: each answers on its own, so pings and other calls are read
+        // and answered meanwhile.
         let slowCalls = DispatchQueue(label: "nirux.mcp.lead-calls", attributes: .concurrent)
         while let line = readLine(strippingNewline: true), !output.isClosed {
             let data = Data(line.utf8)
-            if isAppToolCall(data, context: context) {
+            if isSlowCall(data, context: context) {
                 slowCalls.async { output.write(reply(to: data, context: context)) }
             } else {
                 output.write(reply(to: data, context: context))
@@ -261,14 +266,15 @@ enum NiruxMCPServer {
         return 0
     }
 
-    /// A `tools/call` of one of the tools the app answers for this agent.
-    static func isAppToolCall(_ line: Data, context: Context) -> Bool {
-        guard !context.appToolNames.isEmpty, line.count <= maxLineBytes,
+    /// A `tools/call` of one of the tools the app answers for this agent,
+    /// or of ci_status.
+    static func isSlowCall(_ line: Data, context: Context) -> Bool {
+        guard line.count <= maxLineBytes,
               let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               object["method"] as? String == "tools/call",
               let name = (object["params"] as? [String: Any])?["name"] as? String
         else { return false }
-        return context.appToolNames.contains(name)
+        return name == CIStatusTool.name || context.appToolNames.contains(name)
     }
 
     /// The answer to one message, without its newline; nil for a
@@ -300,7 +306,8 @@ enum NiruxMCPServer {
             return response(id: id, result: [:])
         case "tools/list":
             let flag = context.isLead || context.isWorkspaceAgent ? [FlagKnowledgeTool.definition] : []
-            return response(id: id, result: ["tools": [HistorySearchTool.definition, MemorySearchTool.definition] + flag + context.appToolDefinitions])
+            let local = [HistorySearchTool.definition, MemorySearchTool.definition] + flag + [CIStatusTool.definition]
+            return response(id: id, result: ["tools": local + context.appToolDefinitions])
         case "tools/call":
             let name = params["name"] as? String
             guard let name, localToolNames.contains(name) || context.appToolNames.contains(name) else {
@@ -313,6 +320,7 @@ enum NiruxMCPServer {
             case HistorySearchTool.name: HistorySearchTool.call(arguments, context: context)
             case MemorySearchTool.name: MemorySearchTool.call(arguments, context: context)
             case FlagKnowledgeTool.name: FlagKnowledgeTool.call(arguments, context: context)
+            case CIStatusTool.name: CIStatusTool.call(arguments, context: context)
             default: callAppTool(name, arguments: arguments, context: context, callerThreadID: (params["_meta"] as? [String: Any])?["threadId"] as? String)
             }
             return response(id: id, result: [
