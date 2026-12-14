@@ -1,12 +1,13 @@
 import Foundation
 
-// A person writes the promise and signs its proofs; the Lead proposes; an agent only notes what its session
-// learned; Nirux records what it reads, and nothing else says a task is built or delivered. A refused change
-// leaves the task as it was.
+// A person writes the promise and signs its proofs; the Lead proposes a brief until the user takes it; an agent only
+// says what its session learned; Nirux records what it reads, and nothing else says a task is built or delivered. A
+// refused change leaves the task as it was.
 extension ProductTask {
     public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         case exists(String)
         case noTask(String)
+        case newer
         case noCriterion(String)
         case takenCriterion(String)
         case noText
@@ -14,27 +15,33 @@ extension ProductTask {
         case readByNirux(String)
         case notASession(String)
         case afterItself
+        /// The Lead's change, to a brief the user took.
+        case taken
+        case nothingToAskAgain
         case notAllowed(Change)
 
         public var description: String {
             switch self {
             case .exists(let id): "The feature \(id) already has its product task."
             case .noTask(let id): "The feature \(id) has no product task."
+            case .newer: "A newer Nirux keeps this product task: update Nirux to change it."
             case .noCriterion(let id): "No criterion \(id)."
             case .takenCriterion(let id): "The task already has a criterion \(id)."
             case .noText: "A criterion says what proves the task."
             case .readByNirux(let id): "Nirux reads \(id) itself."
             case .notASession(let workspaceID): "Workspace \(workspaceID) isn't one of the task's sessions."
             case .afterItself: "A product task can't come after itself."
+            case .taken: "The user took this brief: the Lead says the rest in a note."
+            case .nothingToAskAgain: "Reopening asks the attestations again, and none is signed: add a criterion that says what is missing."
             case .notAllowed(.created), .notAllowed(.brief), .notAllowed(.criterion): "An agent proposes through the Lead."
             case .notAllowed(.taken): "Only a person takes a brief."
             case .notAllowed(.attested), .notAllowed(.refuted): "Only a person attests a proof."
             case .notAllowed(.reopened): "Only a person reopens a product task."
             case .notAllowed(.dropped): "Only a person drops a product task."
             case .notAllowed(.after): "Only the user says what a product task comes after."
-            case .notAllowed(.note): "An agent notes what its own session learned, nothing else."
-            case .notAllowed(.session), .notAllowed(.pullRequest), .notAllowed(.fact), .notAllowed(.again), .notAllowed(.delivered):
-                "Nirux records what it reads itself."
+            case .notAllowed(.note): "An agent says what its session learned, nothing else."
+            case .notAllowed(.learned): "Only a session's agent says what it learned."
+            case .notAllowed: "Nirux records what it reads itself."
             }
         }
     }
@@ -49,16 +56,23 @@ extension ProductTask {
     public mutating func record(_ change: Change, by author: Author, at time: TimeInterval) throws {
         guard Self.may(author, change) else { throw Refusal.notAllowed(change) }
         guard events.isEmpty == (change == .created) else { throw events.isEmpty ? Refusal.noTask(id) : Refusal.exists(id) }
+        guard !isNewer else { throw Refusal.newer }
         switch change {
+        case .brief where author == .lead && isTaken: throw Refusal.taken
         case .criterion(let criterion, let text, _):
+            guard author == .user || !isTaken else { throw Refusal.taken }
             guard !criteria.contains(where: { $0.id == criterion }) else { throw Refusal.takenCriterion(criterion) }
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Refusal.noText }
         case .attested(let criterion, _), .refuted(let criterion, _):
             guard let asked = criteria.first(where: { $0.id == criterion }) else { throw Refusal.noCriterion(criterion) }
             guard asked.means == .attestation else { throw Refusal.readByNirux(criterion) }
+        case .reopened:
+            guard isDropped || criteria.contains(where: { $0.means == .attestation && $0.proof != nil }) else {
+                throw Refusal.nothingToAskAgain
+            }
         case .after(let task):
             guard task != id else { throw Refusal.afterItself }
-        case .note(_, let workspaceID?):
+        case .learned(let workspaceID, _):
             guard sessions.contains(workspaceID) else { throw Refusal.notASession(workspaceID) }
         default: break
         }
@@ -69,32 +83,32 @@ extension ProductTask {
         switch change {
         case .created, .brief, .criterion: author == .user || author == .lead
         case .taken, .attested, .refuted, .reopened, .dropped, .after: author == .user
-        case .note(_, let workspaceID): workspaceID == nil ? author == .user || author == .lead || author == .nirux : author == .agent
-        case .session, .pullRequest, .fact, .again, .delivered: false
+        case .note: author == .user || author == .lead || author == .nirux
+        case .learned: author == .agent
+        case .session, .pullRequest, .fact, .again, .delivered, .unread: false
         }
     }
 
-    /// Records what `evidence` changes: a session or a pull request seen for the first time, a pull request's end, a
-    /// fact that turned, a proof older than the code a nightly carries, the delivery once every criterion holds.
+    /// Records what `evidence` changes: a session or a pull request seen for the first time, a pull request's new
+    /// standing, then, when it says of each session whether it is open or closed, a fact that turned, an attestation
+    /// older than the code, the delivery once the task is proven.
     public mutating func settle(_ evidence: Evidence, at time: TimeInterval) {
-        guard !events.isEmpty else { return }
+        guard !events.isEmpty, !isNewer else { return }
         for session in evidence.sessions where !sessions.contains(session.workspaceID) {
             note(.session(workspaceID: session.workspaceID, title: session.title), at: time)
         }
-        for read in evidence.pullRequests {
-            let known = pullRequests.first { $0.number == read.number }
-            guard known == nil || known?.mergedAt == nil && known?.outcome != read.state.outcome else { continue }
-            note(.pullRequest(number: read.number, url: read.url, outcome: read.state.outcome), at: time)
+        for read in evidence.pullRequests where pullRequests.first(where: { $0.url == read.url })?.takes(read.state.standing) ?? true {
+            note(.pullRequest(number: read.number, url: read.url, standing: read.state.standing), at: time)
         }
-        let isBuilt = isBuilt(evidence), isCarried = isCarried(evidence)
-        for criterion in criteria {
-            switch criterion.means {
-            case .merged where isBuilt != criterion.holds: note(.fact(criterion: criterion.id, holds: isBuilt), at: time)
-            case .nightly where isCarried != criterion.holds: note(.fact(criterion: criterion.id, holds: isCarried), at: time)
-            case .attestation:
-                guard isCarried, let proof = criterion.proof, let merge = lastMerge, merge > proof.time else { continue }
+        guard evidence.covers(sessions) else { return }
+        let isBuilt = isBuilt(evidence)
+        for criterion in criteria where criterion.means != .attestation {
+            let holds = isBuilt && (criterion.means == .merged ? lastMerge != nil : isCarried)
+            if holds != criterion.holds { note(.fact(criterion: criterion.id, holds: holds), at: time) }
+        }
+        if let lastMerge, criteria.allSatisfy({ $0.means == .attestation || $0.holds }) {
+            for criterion in criteria where criterion.means == .attestation && criterion.proof.map({ $0.time < lastMerge }) == true {
                 note(.again(criterion: criterion.id), at: time)
-            default: continue
             }
         }
         if isProven, deliveredAt == nil, !isDropped { note(.delivered, at: time) }

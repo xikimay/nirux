@@ -19,10 +19,12 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     /// False for a brief the Lead proposed, until the user takes it.
     public internal(set) var isTaken = false
     public internal(set) var isDropped = false
-    /// Set only while every criterion holds.
+    /// Set only while the task has its brief and every criterion holds.
     public internal(set) var deliveredAt: TimeInterval?
     /// The product task it comes after.
     public internal(set) var after: String?
+    /// Its journal holds a change a later build wrote: this build leaves the task alone.
+    public internal(set) var isNewer = false
 
     /// The task as its journal tells it.
     public init(id: String, events: [Event] = []) {
@@ -46,34 +48,33 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         case criterion(id: String, text: String, means: Criterion.Means)
         case taken
         case session(workspaceID: String, title: String)
-        /// Seen for the first time, or ended.
-        case pullRequest(number: Int, url: String, outcome: PullRequest.Outcome?)
+        /// Seen for the first time, or its standing changed.
+        case pullRequest(number: Int, url: String, standing: PullRequest.Standing)
         case fact(criterion: String, holds: Bool)
         case attested(criterion: String, witness: Witness)
         case refuted(criterion: String, witness: Witness)
-        /// A nightly carries code merged after the proof: it is asked again.
+        /// Code merged after the attestation: it is asked again.
         case again(criterion: String)
         case delivered
-        /// Every attestation is asked again.
+        /// Dropped no more, and every attestation asked again.
         case reopened(why: String)
         case dropped(why: String)
         case after(task: String?)
-        /// What a session learned, with its workspace, or a word from the user, the Lead or Nirux.
-        case note(text: String, workspaceID: String?)
+        case note(text: String)
+        /// What the session of `workspaceID` learned, from its agent.
+        case learned(workspaceID: String, text: String)
+        /// A change a later build wrote.
+        case unread
     }
 
     public struct Criterion: Hashable, Sendable, Identifiable {
-        /// How it is proven. Open: a means a later build adds is kept, and never holds here.
-        public struct Means: RawRepresentable, Codable, Hashable, Sendable {
-            public let rawValue: String
-            public init(rawValue: String) { self.rawValue = rawValue }
-
+        public enum Means: String, Codable, Sendable {
             /// A person says what they saw.
-            public static let attestation = Means(rawValue: "attestation")
-            /// Nirux reads it: the task's sessions are over and their pull requests on main.
-            public static let merged = Means(rawValue: "merged")
-            /// Nirux reads it: a nightly carries them.
-            public static let nightly = Means(rawValue: "nightly")
+            case attestation
+            /// Nirux reads it: the task's sessions are over and a pull request of theirs is on main.
+            case merged
+            /// Nirux reads it: a nightly carries all they merged.
+            case nightly
         }
 
         public let id: String
@@ -115,38 +116,50 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     }
 
     public struct PullRequest: Hashable, Sendable {
-        public enum Outcome: Codable, Hashable, Sendable {
-            case merged(at: TimeInterval)
-            /// Closed without a merge: it counts no more.
-            case closed
+        public enum Standing: String, Codable, Sendable {
+            case open, closed, merged
+            /// A nightly carries it.
+            case carried
         }
 
         public let number: Int
+        /// What tells it from the others: a space has several repositories.
         public let url: String
-        public internal(set) var outcome: Outcome?
+        public internal(set) var standing: Standing
+        /// When Nirux saw it merged, on this Mac's clock like the proofs.
+        public internal(set) var mergedAt: TimeInterval?
 
-        public var mergedAt: TimeInterval? {
-            if case .merged(let time) = outcome { time } else { nil }
+        /// A merge is final: nothing but a nightly follows it.
+        func takes(_ next: Standing) -> Bool {
+            switch standing {
+            case .open, .closed: next != standing
+            case .merged: next == .carried
+            case .carried: false
+            }
         }
     }
 
-    var isProven: Bool { !criteria.isEmpty && criteria.allSatisfy(\.holds) }
+    /// It says what is promised and what proves it, and the user took it.
+    public var hasBrief: Bool { isTaken && !brief.isEmpty && !criteria.isEmpty }
+
+    var isProven: Bool { hasBrief && criteria.allSatisfy(\.holds) }
 
     mutating func apply(_ event: Event) {
         events.append(event)
         switch event.change {
         case .created: isTaken = event.by == .user
         case .brief(let text): brief = text
-        case .criterion(let id, let text, let means): criteria.append(Criterion(id: id, text: text, means: means))
+        case .criterion(let id, let text, let means):
+            if !criteria.contains(where: { $0.id == id }) { criteria.append(Criterion(id: id, text: text, means: means)) }
         case .taken: isTaken = true
         case .session(let workspaceID, _):
             if !sessions.contains(workspaceID) { sessions.append(workspaceID) }
-        case .pullRequest(let number, let url, let outcome):
-            if let index = pullRequests.firstIndex(where: { $0.number == number }) {
-                pullRequests[index].outcome = outcome
-            } else {
-                pullRequests.append(PullRequest(number: number, url: url, outcome: outcome))
-            }
+        case .pullRequest(let number, let url, let standing):
+            let index = pullRequests.firstIndex { $0.url == url } ?? pullRequests.endIndex
+            if index == pullRequests.endIndex { pullRequests.append(PullRequest(number: number, url: url, standing: .open)) }
+            guard pullRequests[index].takes(standing) else { break }
+            pullRequests[index].standing = standing
+            if standing == .merged || standing == .carried { pullRequests[index].mergedAt = pullRequests[index].mergedAt ?? event.time }
         case .fact(let id, let holds): prove(id, holds ? .read(at: event.time) : nil)
         case .attested(let id, let witness): prove(id, .attested(witness, at: event.time))
         case .refuted(let id, let witness): prove(id, .refuted(witness, at: event.time))
@@ -157,7 +170,8 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
             for index in criteria.indices where criteria[index].means == .attestation { criteria[index].proof = nil }
         case .dropped: isDropped = true
         case .after(let task): after = task
-        case .note: break
+        case .note, .learned: break
+        case .unread: isNewer = true
         }
         if !isProven { deliveredAt = nil }
     }
@@ -165,5 +179,14 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     private mutating func prove(_ id: String, _ proof: Proof?) {
         guard let index = criteria.firstIndex(where: { $0.id == id }) else { return }
         criteria[index].proof = proof
+    }
+}
+
+extension ProductTask.Event {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        time = try container.decode(TimeInterval.self, forKey: .time)
+        by = try container.decode(ProductTask.Author.self, forKey: .by)
+        change = (try? container.decode(ProductTask.Change.self, forKey: .change)) ?? .unread
     }
 }
