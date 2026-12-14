@@ -96,6 +96,52 @@ final class HistorySearchTests: XCTestCase {
         XCTAssertEqual(try search("essayee", in: [found]).total, 1)
     }
 
+    func testOnlyVisibleMessagesSurviveTheByteFilters() throws {
+        let lines = [
+            #"{"type":"user","message":{"content":"Été écrit"}}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"content":"été outil"}}]}}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"été privé"}]}}"#,
+            #"{"type":"user","message":{"content":[{"type":"tool_result","content":"été sortie"}]}}"#,
+            #"{"type":"user","message":{"content":"été masqué"},"isMeta":true}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"text","text":"été parallèle"}]},"isSidechain":true}"#,
+            #"{"type":"user","message":{"content":"<system-reminder>été rappel"}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"ÉTÉ en attente"}}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"tool_use"},{"type":"text","text":"été réponse"}]}}"#,
+            #"{"type":"user","message":{"content":"été TOKEN=abcdefghijk"}}"#,
+            #"{"type":"custom-title","customTitle":"Été","metadata":{"type":"tool_result"}}"#
+        ]
+        let session = try transcript("mixed", lines)
+        let query = try HistorySearch.Query("ete")
+        let result = try search("ete", in: [session])
+        XCTAssertEqual(result.hits.map(\.line), [10, 9, 8, 1])
+        XCTAssertEqual(result.titles[0]?.custom, "Été")
+        let rendered = HistorySearch.render(result, of: query, transcripts: [session], currentSession: nil)
+        XCTAssertTrue(rendered.contains("excerpt withheld"))
+        XCTAssertFalse(rendered.contains("abcdefghijk"))
+    }
+
+    func testTheMessageFilterAcceptsUnusualKeysAndNestedContent() throws {
+        let session = try transcript("shapes", [
+            #"{"type":"user","metadata":{"message":{"content":[]}},"message":{"content":"target 1"}}"#,
+            #"{"type":"assistant","message":{"input":{"content":[]},"content" : "target 2"}}"#,
+            #"{"type":"assistant","message":{"content":[{"type":"t\u0065xt","t\u0065xt":"target 3"}]}}"#,
+            #"{"type":"user","mess\u0061ge":{"content":"target 4"}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","pr\u006fmpt":"target 5"}}"#,
+            #"{"type":"user","message":{"content":"target 6","content":[]}}"#
+        ])
+        XCTAssertEqual(try search("target", in: [session]).hits.map(\.line), [6, 5, 4, 3, 2, 1])
+    }
+
+    func testMixedTextFoldsAcrossBlockBoundaries() {
+        let suffix = "ÉCOLE e\u{301}té Straße 📎 Σ"
+        let foldedSuffix = HistorySearch.Folding.folded(suffix)
+        for offset in 0...65 {
+            let prefix = String(repeating: "A", count: offset)
+            let expected = Array(prefix.lowercased().utf8) + foldedSuffix + Array(prefix.lowercased().utf8)
+            XCTAssertEqual(HistorySearch.Folding.folded(prefix + suffix + prefix), expected, "offset \(offset)")
+        }
+    }
+
     /// Lines are kept for parsing by their folded bytes: that must never
     /// drop a message the final check (`firstMatch`) accepts.
     func testFoldedBytesNeverRejectWhatTheMessageMatches() throws {

@@ -1077,12 +1077,13 @@ Validated by the user on 2026-10-05.
   file until a rewrite), and in the default space, where workspaces land
   unless moved, its sessions only count inside the repository. git runs
   without the server's `GIT_*` variables.
-- **Matching:** what Search Everywhere reads (above), every term in the same
-  message, case and accents ignored; "double quotes" make a phrase one term.
-  Lines are folded byte by byte before being parsed (each character of the
-  Basic Multilingual Plane decomposed, marks dropped, case folded). Same
-  bounds as Search Everywhere; the newest 1,000 transcripts in scope. On 74
-  transcripts (344 MB) a call takes about a second in a release build.
+- **Matching** uses the messages Search Everywhere reads (above). Every term
+  must appear in one message, ignoring case and accents. Double quotes make
+  a phrase one term. The search reads titles first, skips tool results and
+  checks the remaining lines for the terms before decoding candidate messages.
+  It applies Search Everywhere’s limits to the newest 1,000 transcripts in scope.
+  Run `NIRUX_HISTORY_BENCH=1 swift test -c release --filter HistorySearchBenchmarkTests`
+  to measure median and p95 search times on synthetic conversations.
 - **Answer:** at most 20 messages (8 by default), newest first; `before`
   pages to older ones, and the answer says how many it would find. Each
   shows its date, who wrote it, its branch, folder, pull request and session,

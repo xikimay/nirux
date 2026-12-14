@@ -282,9 +282,43 @@ enum TranscriptSearch {
         contains(bytes, toolResultMarker)
     }
 
+    private static let textKey = Array(#""text""#.utf8)
+    private static let promptKey = Array(#""prompt""#.utf8)
+    private static let messageKey = Array(#""message""#.utf8)
+    private static let escapedScalar = Array(#"\u"#.utf8)
+
+    /// Without a text part or a queued prompt, only a string at
+    /// message.content can match. Leave escaped keys and UTF-16/32 to the parser.
+    static func mayContainMessage(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        if contains(bytes, textKey) || contains(bytes, promptKey) || contains(bytes, escapedScalar)
+            || bytes.prefix(4).contains(0) { return true }
+        return contains(bytes, messageKey) && !ClaudeTranscript.hasContentArray(bytes)
+    }
+
+    /// Check 32 possible starts together. Only blocks with a matching first,
+    /// middle and last byte need a full comparison. Bound the overlap for long needles.
     static func contains(_ bytes: UnsafeRawBufferPointer, _ marker: [UInt8]) -> Bool {
-        guard let base = bytes.baseAddress else { return false }
-        return marker.withUnsafeBytes { memmem(base, bytes.count, $0.baseAddress, marker.count) != nil }
+        typealias Block = SIMD32<UInt8>
+        guard let base = bytes.baseAddress, bytes.count >= marker.count else { return false }
+        return marker.withUnsafeBytes { needle in
+            var start = 0
+            if (2...Block.scalarCount).contains(needle.count) {
+                let span = Block.scalarCount - 1 + needle.count
+                let middle = needle.count / 2
+                let first = Block(repeating: needle[0])
+                let mid = Block(repeating: needle[middle])
+                let last = Block(repeating: needle[needle.count - 1])
+                while start + span <= bytes.count {
+                    let block = base + start
+                    let candidates = (block.loadUnaligned(as: Block.self) .== first)
+                        .& ((block + middle).loadUnaligned(as: Block.self) .== mid)
+                        .& ((block + needle.count - 1).loadUnaligned(as: Block.self) .== last)
+                    if any(candidates), memmem(block, span, needle.baseAddress, needle.count) != nil { return true }
+                    start += Block.scalarCount
+                }
+            }
+            return memmem(base + start, bytes.count - start, needle.baseAddress, needle.count) != nil
+        }
     }
 
     private static let progressPrefix = Array(#"{"type":"progress","#.utf8)

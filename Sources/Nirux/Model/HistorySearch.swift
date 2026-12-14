@@ -134,8 +134,8 @@ enum HistorySearch {
                 lineNumber += 1
                 guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
                 if titles.read(bytes) { return }
-                guard mayHold(bytes, patterns, folded: &folded),
-                      !TranscriptSearch.isToolResult(bytes),
+                guard !TranscriptSearch.isToolResult(bytes), mayHold(bytes, patterns, folded: &folded),
+                      TranscriptSearch.mayContainMessage(bytes),
                       let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object),
                       query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true,
                       query.terms.allSatisfy({ firstMatch(of: $0, in: message.text) != nil })
@@ -371,23 +371,19 @@ extension HistorySearch {
         }
 
         static func isPureASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            guard let rawBase = bytes.baseAddress else { return true }
-            let base = rawBase.assumingMemoryBound(to: UInt8.self)
-            let count = bytes.count
-            var i = 0
-            let hiBit = SIMD16<UInt8>(repeating: 0x80)
-            let zero = SIMD16<UInt8>(repeating: 0)
-            while i + 16 <= count {
-                var chunk = SIMD16<UInt8>()
-                withUnsafeMutableBytes(of: &chunk) { _ = memcpy($0.baseAddress!, base + i, 16) }
-                if any((chunk & hiBit) .!= zero) { return false }
-                i += 16
+            endOfASCII(in: bytes, from: 0) == bytes.count
+        }
+
+        private static func endOfASCII(in bytes: UnsafeRawBufferPointer, from start: Int) -> Int {
+            var index = start
+            let high = SIMD16<UInt8>(repeating: 0x80)
+            while index + 16 <= bytes.count {
+                let block = bytes.loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self)
+                if any(block .>= high) { break }
+                index += 16
             }
-            while i < count {
-                if base[i] >= 0x80 { return false }
-                i += 1
-            }
-            return true
+            while index < bytes.count, bytes[index] < 0x80 { index += 1 }
+            return index
         }
 
         private static func fold(_ scalar: Unicode.Scalar) -> [UInt8]? {
@@ -423,8 +419,9 @@ extension HistorySearch {
             while index < count {
                 let lead = bytes[index]
                 if lead < 0x80 {
-                    out.append(lead &- 0x41 < 26 ? lead | 0x20 : lead)
-                    index += 1
+                    let end = endOfASCII(in: bytes, from: index)
+                    out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<end]))
+                    index = end
                     continue
                 }
                 var value: UInt32 = 0
@@ -449,13 +446,15 @@ extension HistorySearch {
                 }
                 index += length
             }
+            // A separate pass lets the optimizer lowercase whole runs at once.
+            out.withUnsafeMutableBufferPointer { buffer in
+                for i in buffer.indices { buffer[i] = ASCIICaseScan.lowercased(buffer[i]) }
+            }
         }
 
         static func contains(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
             guard !needle.isEmpty else { return true }
-            return haystack.withUnsafeBytes { hay in
-                needle.withUnsafeBytes { memmem(hay.baseAddress, hay.count, $0.baseAddress, needle.count) != nil }
-            }
+            return haystack.withUnsafeBytes { TranscriptSearch.contains($0, needle) }
         }
     }
 }
