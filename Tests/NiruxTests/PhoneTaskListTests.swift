@@ -1,0 +1,187 @@
+import CryptoKit
+import NiruxCore
+import XCTest
+@testable import NiruxPhoneModel
+
+@MainActor
+final class PhoneTaskListTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    private let server = TaskServer()
+
+    private func files() -> NoteFiles {
+        NoteFiles(root: root, defaults: UserDefaults(suiteName: root.lastPathComponent)!)
+    }
+
+    private func list(device: String = "one", storage: NoteFiles? = nil, gone: @escaping (String?) -> Void = { _ in }) throws -> TaskList {
+        let phone = NiruxCloud.PairedPhone(.init(
+            server: URL(string: "https://example.invalid")!, device: device, secret: "unused",
+            token: .init(clientID: "test", clientSecret: "test")
+        ))
+        let token = try JSONDecoder().decode(NiruxCloud.DeviceToken.self, from: Data(#"{"token":"test","expiresAt":"2099-12-10T11:00:00.000Z"}"#.utf8))
+        let link = PhoneLink(phone, key: P256.Signing.PrivateKey(), token: token, transport: { [server] in try await server.answer($0) })
+        let list = TaskList(link: link, gone: gone)
+        list.notes.restore(phone, in: storage ?? files())
+        return list
+    }
+
+    func testAnUnreadableTaskKeepsBothDraftsAndItsFollowAcrossRelaunchUntilACompleteListDropsIt() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        await first.load()
+        first.toggleFollow(try XCTUnwrap(first.tasks.first))
+        first.notes.value.edit("composer", in: "a")
+        first.notes.value.edit("sheet", in: "a", wait: "w")
+        let saved = first.notes.value
+        await server.list(.unknownOwner)
+        await first.load()
+        XCTAssertEqual(first.tasks.map(\.id), ["b"])
+        first.notes.finishSaving()
+        let next = try list()
+        XCTAssertEqual(next.notes.value, saved)
+        await server.list(.all)
+        await next.load()
+        XCTAssertEqual(next.notes.value, saved)
+        await server.list(.removed)
+        await next.load()
+        next.notes.finishSaving()
+        XCTAssertEqual(try list().notes.value, PhoneNotes())
+    }
+
+    func testTheFirstSuccessfulReadOfAStoppedTaskSetsItsStartingPosition() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        await server.stop()
+        await first.load()
+        let task = try XCTUnwrap(first.tasks.first)
+        first.toggleFollow(task)
+        await server.history(nil)
+        await first.load()
+        XCTAssertNotNil(first.failure)
+        first.notes.finishSaving()
+        let next = try list()
+        await server.history(2)
+        await next.load()
+        XCTAssertEqual(next.journal(of: task).count, 2)
+        XCTAssertFalse(next.hasNews(task))
+        await server.history(3)
+        await next.load()
+        XCTAssertTrue(next.hasNews(task))
+    }
+
+    func testAFollowBeforeTheTaskStopsKeepsItsLastMessageUnread() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try list()
+        await first.load()
+        let task = try XCTUnwrap(first.tasks.first)
+        first.toggleFollow(task)
+        await server.stop()
+        await server.history(3)
+        await first.load()
+        XCTAssertTrue(first.hasNews(task))
+    }
+
+    func testAnUnpairRetriesOnlyItsOwnFileAfterLosingTheListAndRelaunching() async throws {
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: root.lastPathComponent)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let other = try list(device: "two")
+        other.notes.value.edit("preserve", in: "b")
+        other.notes.finishSaving()
+        for remote in [false, true] {
+            let storage = files()
+            var removed = false
+            var paired: TaskList? = try list(storage: storage) { _ in removed = true }
+            weak var old = paired
+            let file = storage.file(for: try XCTUnwrap(paired?.link.phone))
+            paired?.notes.value.edit("private", in: "a")
+            paired?.notes.finishSaving()
+            let directory = storage.directory.path
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory) }
+            if remote {
+                await server.list(.revoked)
+                await paired?.load()
+                XCTAssertTrue(removed)
+            } else {
+                paired?.notes.erase()
+            }
+            paired = nil
+            XCTAssertNil(old)
+            XCTAssertTrue(storage.needsCleanup)
+            let restarted = files()
+            XCTAssertTrue(restarted.needsCleanup)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory)
+            if remote { restarted.retry() }
+            XCTAssertFalse(files().needsCleanup)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertEqual(try list(device: "two").notes.value.text("b"), "preserve")
+        }
+    }
+
+    func testAnUnreadableFileIsNeverOverwrittenAndEitherUnpairRemovesOnlyThatPairing() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let other = try list(device: "two")
+        other.notes.value.edit("keep", in: "a")
+        other.notes.finishSaving()
+        for remote in [false, true] {
+            let first = try list()
+            first.notes.value.edit("private", in: "a")
+            first.notes.finishSaving()
+            let folder = root.appending(path: "TaskNotes")
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            let file = try XCTUnwrap(files.first { (try? String(contentsOf: $0, encoding: .utf8))?.contains("private") == true })
+            let broken = Data(#"{"positions":"unknown","drafts":{"a":{"":"private"}}}"#.utf8)
+            try broken.write(to: file)
+            var removed = false
+            let again = try list { _ in removed = true }
+            XCTAssertNotNil(again.notes.failure)
+            again.notes.value.edit("new", in: "a")
+            again.notes.finishSaving()
+            XCTAssertEqual(try Data(contentsOf: file), broken)
+            if remote {
+                await server.list(.revoked)
+                await again.load()
+                XCTAssertTrue(removed)
+            } else {
+                again.notes.erase()
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            XCTAssertEqual(try list(device: "two").notes.value.text("a"), "keep")
+        }
+    }
+}
+
+private actor TaskServer {
+    enum Listing { case all, unknownOwner, removed, revoked }
+    private var listing = Listing.all
+    private var stopped = false
+    private var count: Int? = 2
+
+    func list(_ listing: Listing) { self.listing = listing }
+    func stop() { stopped = true }
+    func history(_ count: Int?) { self.count = count }
+
+    func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        let url = try XCTUnwrap(request.url)
+        func response(_ text: String, _ status: Int = 200) -> (Data, URLResponse) {
+            (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        switch url.lastPathComponent {
+        case "tasks":
+            if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
+            let owner = listing == .unknownOwner ? "future" : "mac"
+            let status = stopped ? "stopped" : "working"
+            let a = #"{"id":"a","title":"A","owner":"\#(owner)","wanted":"mac","status":"\#(status)"}"#
+            let b = #"{"id":"b","title":"B","owner":"cloud","wanted":"cloud","status":"working"}"#
+            return response(listing == .removed ? "[\(b)]" : "[\(a),\(b)]")
+        case "journal":
+            guard url.path.contains("/a/") else { return response("[]") }
+            guard let count else { throw URLError(.notConnectedToInternet) }
+            let messages = (1...count).map { #"{"seq":\#($0),"type":"message","data":{"from":"agent","text":"Hello"}}"# }
+            return response("[" + messages.joined(separator: ",") + "]")
+        default: throw URLError(.badURL)
+        }
+    }
+}
