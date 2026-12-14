@@ -21,6 +21,7 @@ public enum NiruxCloud {
         public let status: String?
         public var agent: String?
         public var space: Space?
+        public var role: Role?
 
         /// "An agent" when the record names none this knows.
         public var agentName: String { agent.flatMap(Agent.init(rawValue:))?.name ?? "An agent" }
@@ -28,8 +29,28 @@ public enum NiruxCloud {
         /// Whether each word of `query` is in the task's title, space, agent
         /// or place, whatever their case and accents.
         public func matches(_ query: String) -> Bool {
-            let said = [title, space?.name ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud"]
+            let said = [title, space?.name ?? "", role?.kind.rawValue ?? "", agentName, owner == .mac ? "on your Mac" : "online Cloud"]
             return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in said.contains { $0.localizedStandardContains(word) } }
+        }
+    }
+
+    public struct Role: Codable, Equatable, Sendable {
+        public static let firstProtocol = 7
+        public enum Kind: String, Codable, Sendable { case lead, agent }
+
+        public let kind: Kind
+        public let character: AgentCharacter?
+
+        public init(_ kind: Kind, character: AgentCharacter? = nil) {
+            self.kind = kind
+            self.character = character
+        }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try fields.decode(Kind.self, forKey: .kind)
+            // A newer shape or light must not hide a task from an older phone.
+            character = try? fields.decode(AgentCharacter.self, forKey: .character)
         }
     }
 
@@ -175,7 +196,8 @@ extension NiruxCloud.TaskSummary {
             id: try container.decode(String.self, forKey: .id), title: try container.decode(String.self, forKey: .title),
             owner: try container.decode(NiruxCloud.Side.self, forKey: .owner), wanted: try container.decode(NiruxCloud.Side.self, forKey: .wanted),
             status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
-            space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space)
+            space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
+            role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role)
         )
     }
 }

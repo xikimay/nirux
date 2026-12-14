@@ -7,7 +7,7 @@ extension NiruxCloud {
     /// them. The caller keeps the line with its workspace, performs `step`
     /// and tells the line what came of it; a step that fails is performed
     /// again unless `Event(failing:with:)` says otherwise. While it can't
-    /// write, it keeps its newest status and space, its messages, its
+    /// write, it keeps its newest status, role and space, its messages, its
     /// newest steps and the waits still open.
     public struct Line: Equatable, Sendable {
         /// An entry kept to write, under the key that writes it once.
@@ -132,19 +132,21 @@ extension NiruxCloud {
         }
 
         /// `kept` behind its first entry, which may be on its way: its
-        /// newest status and space only, its newest `maxKeptMessages` messages,
+        /// newest status, role and space only, its newest `maxKeptMessages` messages,
         /// no wait both opened and closed unanswered there, and its newest
         /// `maxKeptSteps` steps, as few entries as carry them.
         static func trimmed(_ kept: [Kept]) -> [Kept] {
             guard let first = kept.first else { return [] }
             let rest = Array(kept.dropFirst())
             let newestStatus = rest.lastIndex { $0.data.isStatus }
+            let newestRole = rest.lastIndex { $0.data.isRole }
             let newestSpace = rest.lastIndex { $0.data.isSpace }
             let oldMessages = Set(rest.indices.filter { rest[$0].data.isMessage }.dropLast(maxKeptMessages))
             let unseenWaits = Set(rest.compactMap(\.data.opensWait)).intersection(rest.compactMap(\.data.closesUnanswered))
             let filtered = rest.indices.filter { index in
                 let data = rest[index].data
                 if data.isStatus { return index == newestStatus }
+                if data.isRole { return index == newestRole }
                 if data.isSpace { return index == newestSpace }
                 if let wait = data.opensWait ?? data.closesUnanswered { return !unseenWaits.contains(wait) }
                 return !oldMessages.contains(index)
@@ -198,6 +200,10 @@ extension NiruxCloud {
 private extension NiruxCloud.EntryData {
     var isStatus: Bool {
         if case .status = self { true } else { false }
+    }
+
+    var isRole: Bool {
+        if case .role = self { true } else { false }
     }
 
     var isSpace: Bool {

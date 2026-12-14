@@ -53,18 +53,7 @@ enum Theme {
         static let characterLids = NSColor.white.withAlphaComponent(0.5)
         /// The light inside an agent's character.
         static func characterLight(_ light: AgentCharacter.Light) -> NSColor {
-            switch light {
-            case .coral: NSColor(hex: 0xF28B7D)
-            case .sky: NSColor(hex: 0x82B8F5)
-            case .lime: NSColor(hex: 0xBBD46E)
-            case .cyan: NSColor(hex: 0x5EC6D0)
-            case .sand: NSColor(hex: 0xE6BC7E)
-            case .pink: NSColor(hex: 0xF191BE)
-            case .periwinkle: NSColor(hex: 0x9EA0F6)
-            case .cream: NSColor(hex: 0xEAE4D6)
-            case .mint: NSColor(hex: 0x72D4B2)
-            case .lilac: NSColor(hex: 0xC89CF0)
-            }
+            NSColor(hex: light.rgb)
         }
 
         static let textPrimary = NSColor(hex: 0xECECF1)
