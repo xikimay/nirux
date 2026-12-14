@@ -1,4 +1,5 @@
 import Foundation
+import NiruxCore
 
 // MARK: - The confirmation sheet (docs/design/project-board.md, section 4)
 
@@ -249,14 +250,21 @@ extension MergeQueue {
             let base = settings.baseBranch
             let checks = "\(settings.requiredChecks.joined(separator: ", ")) (up to \(settings.checksTimeoutMinutes) minutes)"
             return [
-                "In one train, in this order:",
+                "In one train:",
                 "• Check each pull request: open, at the head shown here, none of its checks red. Its required checks aren’t "
                     + "awaited: the train runs them.",
-                "• On GitHub, start a branch nirux-train/… at the tip of \(base) and merge each head into it. The heads stay as "
-                    + "shown: no branch update, rebase or force push.",
-                "• Open a pull request of the train into \(base) and wait for its required checks: \(checks).",
+                "• On this Mac, merge each head with git on the tip of \(base), in a repository of Nirux’s own: no checkout, "
+                    + "branch or setting of yours changes, and the heads stay as shown (no branch update, rebase or force push). "
+                    + "They merge in this order, those a train left for a conflict with its riders first, and one built on "
+                    + "another after it. The merge commits are by gh’s GitHub account, unsigned.",
+                "• On a conflict, as many pull requests as merge together ride (past \(MergeTrain.searchLimit), those that "
+                    + "merge in that order). The others leave the train, named with the files; git never picks a side. So does "
+                    + "one that holds the commits of an open pull request outside the train.",
+                "• Push the train to GitHub as a new branch nirux-train/… (never over a branch already there), open its pull "
+                    + "request into \(base) and wait for its required checks: \(checks).",
                 "• Merge it with a merge commit, pinned to its head (gh pr merge --merge --match-head-commit), if \(base) hasn’t "
-                    + "moved and each pull request is still at its head. Each pull request then reads merged; the queue checks it.",
+                    + "moved, each pull request is still at its head and no other open pull request sits at one of its commits. "
+                    + "Each pull request then reads merged; the queue checks it, and that \(base) holds the files the checks ran on.",
                 "• A red train closes, and its pull requests ride again in two halves, one train at a time. A pull request alone "
                     + "on a red train leaves it; the others still ride.",
                 settings.postMergeWorkflow.map { "• Then wait up to \(settings.postMergeTimeoutMinutes) minutes for \($0), after each train that lands." }

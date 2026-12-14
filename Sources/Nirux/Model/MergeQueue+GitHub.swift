@@ -14,6 +14,11 @@ protocol MergeQueueGitHub: Sendable {
     var allowsLeadStart: Bool { get }
     /// One GitHub read. `.local` isn't one: the driver reads it.
     func read(_ read: MergeQueue.Read, settings: BoardConfig.QueueSettings) -> Result<MergeQueue.ReadResult, GitHub.CLI.Failure>
+    /// git's train for `request` (section 3.9), borrowing the objects of
+    /// the clones in `folders`.
+    func compose(
+        _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
+    ) -> MergeQueue.CompositionAnswer
     /// Sent once: the engine never sends a mutation again.
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult
     /// What a mutation runs, for the journal.
@@ -22,6 +27,12 @@ protocol MergeQueueGitHub: Sendable {
 
 extension MergeQueueGitHub {
     var allowsLeadStart: Bool { false }
+
+    func compose(
+        _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
+    ) -> MergeQueue.CompositionAnswer {
+        .failed(GitHubCLIQueueClient.noGit)
+    }
 }
 
 extension MergeQueue {
@@ -219,12 +230,12 @@ extension MergeQueue {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         bundleURL: URL = Bundle.main.bundleURL,
         signature: @autoclosure () -> ReleaseSignature = currentSignature(),
-        live: @autoclosure () -> GitHubCLIQueueClient = GitHubCLIQueueClient.installed
+        live: (_ dryRun: Bool) -> GitHubCLIQueueClient = GitHubCLIQueueClient.installed(dryRun:)
     ) -> any MergeQueueGitHub {
-        var client = live()
         let decision = liveDecision(environment: environment, bundleURL: bundleURL, signature: signature)
         NSLog("[MergeQueue] %@: %@", decision.isLive ? "live" : "dry run", decision.reason)
-        if case .dryRun(let reason) = decision { return DryRunQueueClient(wrapped: client, reason: reason) }
+        if case .dryRun(let reason) = decision { return DryRunQueueClient(wrapped: live(true), reason: reason) }
+        var client = live(false)
         client.allowsLeadStart = decision == .release
         return client
     }
@@ -242,6 +253,13 @@ struct DryRunQueueClient: MergeQueueGitHub {
         wrapped.read(read, settings: settings)
     }
 
+    /// Composed for real: only the push isn't sent.
+    func compose(
+        _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
+    ) -> MergeQueue.CompositionAnswer {
+        wrapped.compose(request, folders: folders, settings: settings)
+    }
+
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult {
         .dryRun(command: wrapped.commandLine(mutation, settings: settings), reason: reason)
     }
@@ -255,19 +273,53 @@ struct DryRunQueueClient: MergeQueueGitHub {
 /// (`--repo github.com/…`, `--hostname github.com`): a terminal's
 /// `GH_HOST` would otherwise send it to another server.
 struct GitHubCLIQueueClient: MergeQueueGitHub {
+    /// git for a train (section 3.9): composed on this Mac, pushed signed
+    /// in as gh is.
+    struct Git: Sendable {
+        var compose: @Sendable (
+            _ request: MergeQueue.CompositionRequest, _ folders: [String], _ settings: BoardConfig.QueueSettings
+        ) -> MergeQueue.CompositionAnswer
+        var publish: @Sendable (_ branch: String, _ commit: String, _ settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult
+
+        /// A dry run composes in a repository of its own: another Nirux's
+        /// live queue may be between its composition and its push.
+        static func installed(dryRun: Bool) -> Git {
+            Git(
+                compose: { request, folders, settings in
+                    MergeQueue.Composer.installed(folders: folders, settings: settings, dryRun: dryRun).compose(request)
+                },
+                publish: { branch, commit, settings in
+                    MergeQueue.Composer.installed(folders: [], settings: settings, dryRun: dryRun).publish(branch: branch, commit: commit)
+                }
+            )
+        }
+    }
+
     let gh: GitHub.CLI.Runner
+    /// None unless given: with a test's `gh` alone, no call reaches the network.
+    var git: Git?
     fileprivate(set) var allowsLeadStart = false
 
-    init(gh: @escaping GitHub.CLI.Runner) {
+    init(gh: @escaping GitHub.CLI.Runner, git: Git? = nil) {
         self.gh = gh
+        self.git = git
     }
 
     var isDryRun: Bool { false }
 
     static let readTimeout: TimeInterval = 60
     static let mutationTimeout: TimeInterval = 120
+    static let noGit = "this queue was given no git to compose a train with"
 
-    static var installed: GitHubCLIQueueClient { GitHubCLIQueueClient(gh: GitHub.CLI.installed) }
+    static func installed(dryRun: Bool) -> GitHubCLIQueueClient {
+        GitHubCLIQueueClient(gh: GitHub.CLI.installed, git: .installed(dryRun: dryRun))
+    }
+
+    func compose(
+        _ request: MergeQueue.CompositionRequest, folders: [String], settings: BoardConfig.QueueSettings
+    ) -> MergeQueue.CompositionAnswer {
+        git?.compose(request, folders, settings) ?? .failed(Self.noGit)
+    }
 
     // MARK: Reads
 
@@ -328,6 +380,12 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
             return .failure(.unreadable("the local worktrees aren’t a GitHub read"))
         case .triage:
             return .failure(.unreadable("the CI triage isn’t a GitHub read"))
+        case .composition:
+            return .failure(.unreadable("a train is composed on this Mac, not read from GitHub"))
+        case .openHeads:
+            return parse(call(Self.openHeadsArguments(repository: repository)), MergeQueue.parseOpenHeads).map { .openHeads($0) }
+        case .viewer:
+            return parse(call(Self.viewerArguments), MergeQueue.parseViewer).map { .viewer($0) }
         case .branch(let name):
             return parse(call(Self.branchArguments(repository: repository, branch: name)), MergeQueue.parseBranchTip)
                 .map { .branch($0) }
@@ -340,6 +398,9 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     // MARK: Mutations
 
     func mutate(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> MergeQueue.MutationResult {
+        if case .publishTrain(let branch, let commit) = mutation {
+            return git?.publish(branch, commit, settings) ?? .refused(status: nil, message: Self.noGit)
+        }
         switch gh(.init(Self.mutationArguments(mutation, repository: settings.repository), timeout: Self.mutationTimeout))
             .flatMap(\.result) {
         case .success: return .sent
@@ -348,7 +409,8 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
     }
 
     func commandLine(_ mutation: MergeQueue.Mutation, settings: BoardConfig.QueueSettings) -> String {
-        (["gh"] + Self.mutationArguments(mutation, repository: settings.repository)).map(Self.shellQuoted).joined(separator: " ")
+        let program = if case .publishTrain = mutation { "git" } else { "gh" }
+        return ([program] + Self.mutationArguments(mutation, repository: settings.repository)).map(Self.shellQuoted).joined(separator: " ")
     }
 
     static func mutationResult(_ error: GitHub.CLI.Failure) -> MergeQueue.MutationResult {
@@ -451,6 +513,14 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
          "--jq", "{sha, committer: .committer.login, parents: [.parents[].sha], tree: .commit.tree.sha}"]
     }
 
+    /// REST, every page: drafts and pull requests into other branches too.
+    static func openHeadsArguments(repository: String) -> [String] {
+        ["api", "--hostname", GitHub.host, "--paginate", "repos/\(repository)/pulls?state=open&per_page=100",
+         "--jq", #".[] | "\(.number) \(.head.sha)""#]
+    }
+
+    static let viewerArguments = ["api", "--hostname", GitHub.host, "user", "--jq", "{id, login, name}"]
+
     /// The runs on the base whatever their event (a manual dispatch shares
     /// the nightly's concurrency group), or the push runs of a merge commit.
     static func runArguments(repository: String, workflow: String, branch: String, pushCommit: String?) -> [String] {
@@ -477,12 +547,9 @@ struct GitHubCLIQueueClient: MergeQueueGitHub {
                     "--match-head-commit", head]
         case .disarmAutoMerge(let number):
             return ["pr", "merge", "\(number)", "--repo", "\(GitHub.host)/\(repository)", "--disable-auto"]
-        case .createBranch(let name, let commit):
-            return ["api", "--hostname", GitHub.host, "--method", "POST", "repos/\(repository)/git/refs",
-                    "-f", "ref=refs/heads/\(name)", "-f", "sha=\(commit)"]
-        case .mergeIntoBranch(let branch, let head, let message):
-            return ["api", "--hostname", GitHub.host, "--method", "POST", "repos/\(repository)/merges",
-                    "-f", "base=\(branch)", "-f", "head=\(head)", "-f", "commit_message=\(message)"]
+        case .publishTrain(let branch, let commit):
+            // git's arguments, the only ones here that aren't gh's.
+            return MergeQueue.Composer.publishArguments(branch: branch, commit: commit, remote: MergeQueue.Composer.remote(repository))
         case .openPullRequest(let base, let head, let title, let body):
             return ["api", "--hostname", GitHub.host, "--method", "POST", "repos/\(repository)/pulls",
                     "-f", "base=\(base)", "-f", "head=\(head)", "-f", "title=\(title)", "-f", "body=\(body)"]

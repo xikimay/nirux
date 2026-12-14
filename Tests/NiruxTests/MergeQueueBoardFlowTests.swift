@@ -104,7 +104,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
     func testDeveloperLiveOverrideStillNeedsManualConfirmation() throws {
         let world = MergeQueueFlowTests.GitHubWorld(pullRequests: [14: Self.b])
         let override = MergeQueue.client(environment: ["NIRUX_MERGE_QUEUE_LIVE": "1"], bundleURL: Bundle.main.bundleURL,
-                                         signature: .notRelease(errSecCSReqFailed), live: GitHubCLIQueueClient(gh: world.run))
+                                         signature: .notRelease(errSecCSReqFailed), live: { _ in GitHubCLIQueueClient(gh: world.run) })
         try withBoard(queueClient: override) { shell, board in
             shell.changeSpaceDefaults(spaceID: board.projectID) { $0.leadStartsMergeQueue = true }
             let result = try callQueueTool(#"{"prs":[14]}"#, shell: shell)
@@ -585,7 +585,9 @@ final class MergeQueueBoardFlowTests: XCTestCase {
                 waitUntil("the dry run stops") { !queue.isRunning }
                 guard case .stopped(let reason)? = queue.engine?.phase else { return XCTFail("queue did not stop") }
                 XCTAssertEqual(reason.kind, .dryRun)
-                if cadence == .train { XCTAssertTrue(reason.message.contains("repos/acme/widgets/git/refs"), reason.message) }
+                if cadence == .train {
+                    XCTAssertTrue(reason.message.contains("git push --porcelain --force-with-lease=refs/heads/nirux-train/"), reason.message)
+                }
                 XCTAssertEqual(queue.saved?.effectiveCadence, cadence)
                 XCTAssertEqual(world.mergedNumbers, [])
                 waitUntil("Start is ready again") { header.startButton.isEnabled && !header.startButton.isHidden }
@@ -957,7 +959,7 @@ final class MergeQueueBoardFlowTests: XCTestCase {
         shell.projectBoardClient = boardClient ?? ProjectBoardFlowTests.FakeGitHub(
             openPullRequests: Self.boardPullRequests, runs: ProjectBoardGitHubTests.postMergeRuns
         )
-        let queueClient = GitHubCLIQueueClient(gh: world.run)
+        let queueClient = GitHubCLIQueueClient(gh: world.run, git: MQ.git)
         shell.mergeQueueClient = injectedClient ?? (isDryRun ? DryRunQueueClient(wrapped: queueClient, reason: "NIRUX_STATE_DIR is set") : queueClient)
         shell.mergeQueueLockFolder = URL(fileURLWithPath: root + "/locks")
         let window = NSWindow(

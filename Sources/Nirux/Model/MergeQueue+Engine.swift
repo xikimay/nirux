@@ -79,6 +79,10 @@ extension MergeQueue {
         var groups: [[Int]]
         /// Why a train failed, by the tree it ran on: the same files fail the same way.
         var redTrees: [String: StopReason] = [:]
+        /// The open pull requests a train left for a conflict with its
+        /// riders, oldest first, this Start's and earlier ones': the next
+        /// train they are queued for takes them before any other.
+        var waited: [Int]
         /// The request whose answer the engine waits for. An answer to any
         /// other is ignored: it comes from before a Stop.
         private(set) var request: Request?
@@ -98,8 +102,9 @@ extension MergeQueue {
 
         init(
             settings: BoardConfig.QueueSettings, entries: [ConfirmedEntry], cadence: Cadence = .standard, startedByLead: Bool = false,
-            trainBranch: String = "nirux-train/queue", triagesFlakes: Bool = false
+            trainBranch: String = "nirux-train/queue", triagesFlakes: Bool = false, waited: [Int] = []
         ) {
+            self.waited = waited
             self.startedByLead = startedByLead
             self.cadence = cadence
             firstTrainBranch = trainBranch
@@ -201,6 +206,11 @@ extension MergeQueue {
                         stop(StopReason(kind: .user, message: message))
                     case .train(.land(let head, let baseTip)):
                         self.purpose = .train(.landConfirm(head: head, baseTip: baseTip, result: result))
+                        stop(StopReason(kind: .user, message: message))
+                    case .train(.publish(let composition)):
+                        // Created: the train's, deleted as before any pull request. Unclear: nothing says whose it is.
+                        if result == .sent { train = Train(composition, branch: trainBranch) }
+                        if result.isUncertain { message += " \(trainBranch) may be on GitHub: Nirux deletes only a branch it saw created." }
                         stop(StopReason(kind: .user, message: message))
                     default:
                         stop(StopReason(kind: .user, message: message))
@@ -1266,8 +1276,7 @@ extension MergeQueue {
             case .rerun(let runID): return "rerun of run \(runID)"
             case .merge(let number, let head, let method): return "\(method.rawValue) of #\(number) at \(short(head))"
             case .disarmAutoMerge(let number): return "auto-merge call-off of #\(number)"
-            case .createBranch(let name, let commit): return "creation of branch \(name) at \(short(commit))"
-            case .mergeIntoBranch(let branch, let head, _): return "merge of \(short(head)) into \(branch)"
+            case .publishTrain(let branch, let commit): return "push of the new branch \(branch) at \(short(commit))"
             case .openPullRequest(let base, let head, _, _): return "pull request of \(head) into \(base)"
             case .closePullRequest(let number): return "close of #\(number)"
             case .deleteBranch(let name): return "deletion of branch \(name)"
@@ -1292,6 +1301,11 @@ extension MergeQueue {
 extension Dictionary where Key == MergeQueue.Read, Value == MergeQueue.ReadResult {
     func pullRequest(_ number: Int) -> MergeQueue.PullRequestSnapshot? {
         if case .pullRequest(let value)? = self[.pullRequest(number)] { return value }
+        return nil
+    }
+
+    var openHeads: [Int: String]? {
+        if case .openHeads(let value)? = self[.openHeads] { return value }
         return nil
     }
 
