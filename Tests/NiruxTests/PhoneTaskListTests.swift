@@ -25,6 +25,20 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
+    func testBenchmarkTaskGroups() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        await server.list(.many)
+        await list.load()
+        for space in [nil, "space3"] as [String?] {
+            list.space = space
+            benchmark("iPhone · 500 tasks · \(space ?? "all")", expected: space == nil ? 500 : 63) {
+                list.groups(.all, matching: "").reduce(0) { $0 + $1.tasks.count }
+            }
+        }
+    }
+
     func testSpaceSelectionFallsBackToAllAndSearchSpansSpaces() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let list = try list()
@@ -275,7 +289,7 @@ final class PhoneTaskListTests: XCTestCase {
 }
 
 private actor TaskServer {
-    enum Listing { case all, unknownOwner, removed, revoked, spaces }
+    enum Listing { case all, unknownOwner, removed, revoked, spaces, many }
     private var listing = Listing.all
     private var stopped = false
     private var count: Int? = 2
@@ -307,6 +321,12 @@ private actor TaskServer {
             let result = try XCTUnwrap(recorded)
             return response(result.text, result.status)
         case "tasks":
+            if listing == .many {
+                let tasks = (0..<500).map { i in
+                    #"{"id":"\#(i)","owner":"mac","wanted":"mac","title":"My task \#(i)","status":"stopped","space":{"id":"space\#(i % 8)","order":\#(i % 8),"name":"Name \#(i % 8)"}}"#
+                }
+                return response("[" + tasks.joined(separator: ",") + "]")
+            }
             if listing == .spaces {
                 return response("""
                     [{"id":"a","owner":"mac","wanted":"mac","title":"A","space":{"id":"s","name":"Old","order":1}},

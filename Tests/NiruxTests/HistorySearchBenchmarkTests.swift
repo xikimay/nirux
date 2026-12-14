@@ -16,20 +16,15 @@ final class HistorySearchBenchmarkTests: XCTestCase {
 
     private func measureQueries(in transcripts: [HistorySearch.Transcript], label: String) throws {
         for (text, expected) in [("10x", 0), ("workspace", 192), ("\"décision finale\"", 192), ("merge queue", 96)] {
-            var samples: [Double] = []
-            for _ in 0..<20 {
-                let start = ProcessInfo.processInfo.systemUptime
-                var budget = TranscriptSearch.Budget.standard(now: start)
+            try benchmark("History · \(label) · \(text)", expected: expected) {
+                var budget = TranscriptSearch.Budget.standard(now: ProcessInfo.processInfo.systemUptime)
                 let query = try HistorySearch.Query(text)
                 let result = HistorySearch.search(query, in: transcripts, budget: &budget)
                 let answer = HistorySearch.render(result, of: query, transcripts: transcripts, currentSession: nil)
-                samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
                 XCTAssertFalse(answer.isEmpty)
                 XCTAssertFalse(result.isCut)
-                XCTAssertEqual(result.total, expected)
+                return result.total
             }
-            samples.sort()
-            print("history_search \(label) \(text) median \((samples[9] + samples[10]) / 2) ms, p95 \(samples[18]) ms")
         }
     }
 
