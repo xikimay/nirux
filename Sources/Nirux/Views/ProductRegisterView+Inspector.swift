@@ -1,0 +1,196 @@
+import AppKit
+
+extension ProductRegisterView {
+    func drawInspector(_ item: Item, x: CGFloat, width: CGFloat, bottom: CGFloat) {
+        content.fill(NSRect(x: x, y: 52, width: width, height: bottom - 52), Theme.Color.base)
+        content.fill(NSRect(x: x, y: 52, width: 1, height: bottom - 52), Theme.Color.line)
+        let foot = drawCriterion(item, x: x, width: width, bottom: bottom)
+        let w = inspector.prepare(NSRect(x: x + 1, y: 52, width: width - 1, height: max(1, foot - 52)))
+        let page = inspector.page
+        let body = w - 42
+        let editable = item.delivery == nil
+        page.label(item.reference, NSRect(x: 20, y: 24, width: 50, height: 17), font: Theme.Font.mono, color: Theme.Color.textSecondary)
+        page.button(item.brief.priority.rawValue.capitalized + (editable ? " ↕" : ""), NSRect(x: 68, y: 18, width: 84, height: 24)) {
+            [weak self] in self?.cyclePriority(item)
+        }.isEnabled = editable
+        if let key = item.brief.linearKey, let link = URL(string: item.brief.linearURL) {
+            page.button("↗  \(key)", NSRect(x: w - 134, y: 18, width: 116, height: 24)) { [weak self] in
+                self?.shell?.sideEffects.openURL(link)
+            }.toolTip = item.brief.linearURL
+        } else if editable {
+            page.button("Link Linear…", NSRect(x: w - 126, y: 18, width: 110, height: 24)) { [weak self] in self?.edit(item, link: true) }
+        }
+        var y: CGFloat = 58
+        func paragraph(_ text: String, font: NSFont = Theme.Font.body, color: NSColor = Theme.Color.textSecondary) {
+            let field = page.label(text, NSRect(x: 20, y: y, width: body, height: 2000), font: font, color: color, wrap: true)
+            y = field.frame.maxY + 10
+        }
+        paragraph(item.brief.title, font: Theme.Font.display, color: Theme.Color.textPrimary)
+        if !item.brief.detail.isEmpty { paragraph(item.brief.detail) }
+        page.label(item.stage.rawValue.capitalized, NSRect(x: 20, y: y + 5, width: body - 83, height: 18),
+                   font: Theme.Font.bodyEmphasized, color: editable ? Theme.Color.accent : Theme.Color.success)
+        if editable {
+            page.button("Edit…", NSRect(x: w - 84, y: y, width: 68, height: 24)) { [weak self] in self?.edit(item) }
+        }
+        y += 40
+        if let delivery = item.delivery {
+            paragraph("\(delivery.version)  ·  \(delivery.date.formatted())", font: Theme.Font.bodyEmphasized, color: Theme.Color.success)
+        }
+        if let check = item.check {
+            paragraph((check.passed ? "Passed" : "Failed") + "  ·  " + check.date.formatted(), font: Theme.Font.captionEmphasized,
+                      color: check.passed ? Theme.Color.success : Theme.Color.error)
+            paragraph(check.note, color: Theme.Color.textPrimary)
+        }
+        if !item.checks.isEmpty && editable {
+            page.button("Proof history  ·  \(item.checks.count)", NSRect(x: 14, y: y, width: 132, height: 24)) { [weak self] in self?.history(item) }
+            y += 37
+        }
+        let waitingOn = register.outstanding(for: item)
+        let following = register.items.filter { $0.prerequisites.contains(item.id) }
+        if editable {
+            page.button("Prerequisites  ·  \(item.prerequisites.count)", NSRect(x: 14, y: y, width: 140, height: 22), small: true) {
+                [weak self] in self?.prerequisites(item)
+            }
+            if item.sessions.isEmpty && item.check == nil && !item.brief.criterion.isEmpty {
+                page.button("Verify myself…", NSRect(x: w - 134, y: y, width: 120, height: 22), small: true) {
+                    [weak self] in self?.verify(item)
+                }
+            }
+            y += 30
+        }
+        for other in waitingOn + following {
+            let prefix = item.prerequisites.contains(other.id) ? "After" : "Unlocks"
+            let button = page.button("\(prefix)  \(other.reference)  ·  \(other.brief.title)",
+                                     NSRect(x: 20, y: y, width: body, height: 24), kind: .secondary) { [weak self] in
+                guard let self else { return }
+                show(register, selecting: other.id)
+                inspector.page.scroll(.zero)
+            }
+            button.lineBreakMode = .byTruncatingTail
+            button.toolTip = other.brief.title
+            y += 30
+        }
+        for linked in item.sessions {
+            guard let session = sessions[linked.id] else { continue }
+            if let question = session.question {
+                paragraph("\(session.title) needs your answer", font: Theme.Font.bodyEmphasized, color: Theme.Color.accent)
+                paragraph(question.text, color: Theme.Color.textPrimary)
+                page.button("Reply…", NSRect(x: 20, y: y, width: 92, height: 24), kind: .primary) {
+                    [weak self] in self?.reply(question, in: linked.id)
+                }
+                y += 40
+            } else if let blocker = session.blocker, !blocker.isEmpty {
+                paragraph("\(session.title)  ·  \(blocker)", color: Theme.Color.textPrimary)
+            }
+        }
+        page.fill(NSRect(x: 20, y: y, width: body, height: 1), Theme.Color.line)
+        y += 16
+        page.label("Sessions   \(item.sessions.count)", NSRect(x: 20, y: y + 4, width: body - 150, height: 18), font: Theme.Font.bodyEmphasized)
+        if editable {
+            page.button("Link…", NSRect(x: w - 162, y: y, width: 58, height: 22), small: true) { [weak self] in self?.linkSession(item) }
+            page.button("+ Delegate", NSRect(x: w - 101, y: y, width: 86, height: 22), small: true) { [weak self] in self?.delegate(item) }
+        }
+        y += 34
+        if item.sessions.isEmpty {
+            paragraph("Link an existing session or start one with this brief.")
+        }
+        for link in item.sessions.reversed() {
+            let task = sessions[link.id]
+            let title = task?.title ?? link.title
+            let pin = item.sessions.count > 1 ? task?.terminal : nil
+            page.label(title, NSRect(x: 20, y: y + 5, width: body - (pin == nil ? 94 : 144), height: 19), font: Theme.Font.bodyMedium)
+            if let pin {
+                let pinned = selection.pinned == pin
+                page.button(pinned ? "Unpin" : "Pin", NSRect(x: w - 152, y: y + 2, width: 52, height: 20), small: true) { [weak self] in
+                    self?.selection.pinned = pinned ? nil : pin
+                    self?.render()
+                }
+            }
+            if let task {
+                page.button(task.question == nil ? "Open" : "Waiting", NSRect(x: w - 98, y: y, width: 80, height: 24), kind: .secondary) {
+                    [weak self] in
+                    guard let self, sessions[link.id] != nil else { return }
+                    if let target = task.terminal { openTerminal(target) } else { shell?.focusWorkspace(id: link.id) }
+                }
+            } else {
+                page.button("Closed  ›", NSRect(x: w - 98, y: y, width: 80, height: 24)) { [weak self] in self?.thread(link) }
+                    .toolTip = "Read the archived session"
+            }
+            y += 31
+        }
+        y += 7
+        for pull in pullRequests(item) {
+            guard let url = URL(string: pull.url), url.scheme == "https" else { continue }
+            let button = page.button("↗  PR #\(pull.number)  ·  \(pull.state.capitalized)",
+                                     NSRect(x: 20, y: y, width: body, height: 24), kind: .secondary) { [weak self] in
+                self?.shell?.sideEffects.openURL(url)
+            }
+            button.toolTip = pull.url
+            y += 30
+        }
+        if shell?.showsBoard(inSpace: space.id) == true {
+            page.button("GitHub Board  ›", NSRect(x: w - 144, y: y, width: 128, height: 24)) { [weak self] in self?.shell?.openProjectBoard() }
+            y += 30
+        }
+        inspector.finish(height: y + 18)
+    }
+
+    private func pullRequests(_ item: Item) -> [AgentSessionRecord.PullRequest] {
+        guard let shell, !item.sessions.isEmpty else { return [] }
+        let ids = Set(item.sessions.map(\.id))
+        var pulls: [String: AgentSessionRecord.PullRequest] = [:]
+        for record in shell.sessionLedger.sessions(inSpace: space.id, matching: .init(pullRequest: .with, includesUnprompted: true)) {
+            guard let id = record.workspaceID, ids.contains(id), let pull = record.pullRequest, pulls[pull.url] == nil else { continue }
+            pulls[pull.url] = pull
+        }
+        for id in ids {
+            if let pull = sessions[id]?.pullRequest {
+                pulls[pull.url] = .init(number: pull.number, url: pull.url, state: pull.state.word)
+            }
+        }
+        return pulls.values.sorted { $0.url < $1.url }
+    }
+
+    private func drawCriterion(_ item: Item, x: CGFloat, width: CGFloat, bottom: CGFloat) -> CGFloat {
+        let missing = item.brief.criterion.isEmpty
+        let foot = bottom - (bounds.height < 500 ? 104 : 135)
+        let inner = width - 40
+        content.fill(NSRect(x: x, y: foot, width: width, height: bottom - foot), Theme.Color.surface)
+        content.fill(NSRect(x: x, y: foot, width: width, height: 1), Theme.Color.lineStrong)
+        content.label("Delivery criterion", NSRect(x: x + 20, y: foot + 13, width: inner - 100, height: 17), font: Theme.Font.bodyEmphasized)
+        let verdict = item.check.map { $0.passed ? "Verified" : "Failed" } ?? "Unverified"
+        content.label(verdict, NSRect(x: x + width - 110, y: foot + 13, width: 90, height: 17), font: Theme.Font.caption,
+                      color: item.check.map { $0.passed ? Theme.Color.success : Theme.Color.error } ?? Theme.Color.textSecondary, alignment: .right)
+        content.label(missing ? "Add a criterion before delivery." : item.brief.criterion,
+                      NSRect(x: x + 20, y: foot + 36, width: inner, height: bottom - foot - 82),
+                      color: missing ? Theme.Color.textSecondary : Theme.Color.textPrimary, wrap: true)
+        let planned = day?.line(item.dayID) != nil
+        let showToday = day != nil && item.delivery == nil
+        let half = floor((inner - 8) / 2)
+        if showToday {
+            let button = content.button(planned ? "✓  Today" : "Today", NSRect(x: x + 20, y: bottom - 39, width: half, height: 25),
+                                        kind: .secondary) { [weak self] in self?.today(item) }
+            button.isEnabled = !planned
+        }
+        let blocked = waiting(item) || !register.outstanding(for: item).isEmpty
+        let action: String
+        if item.delivery != nil { action = "View proof" }
+        else if blocked { action = waiting(item) ? "Decision needed" : "Prerequisites" }
+        else if item.check?.passed == true { action = "Deliver…" }
+        else if item.check?.passed == false { action = "Retry…" }
+        else if item.sessions.isEmpty { action = "Delegate…" }
+        else { action = missing ? "Add criterion…" : "Verify…" }
+        let rect = NSRect(x: x + 20 + (showToday ? half + 8 : 0), y: bottom - 39, width: showToday ? inner - half - 8 : inner, height: 25)
+        content.button(action, rect, kind: blocked ? .secondary : .primary) { [weak self] in
+            if blocked {
+                self?.verify(item)
+                return
+            }
+            if item.delivery != nil { self?.history(item) }
+            else if item.check?.passed == true { self?.deliver(item) }
+            else if item.sessions.isEmpty && item.check == nil { self?.delegate(item) }
+            else { self?.verify(item) }
+        }
+        return foot
+    }
+}

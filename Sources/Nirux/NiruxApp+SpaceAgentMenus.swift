@@ -24,6 +24,11 @@ extension NiruxApp {
         shell.showSpaceSettings(profileID: shell.activeProfileID)
     }
 
+    @objc func toggleProduct(_ sender: Any?) {
+        guard let shell, shell.window?.attachedSheet == nil else { return }
+        if shell.productRegister == nil { shell.showProductRegister() } else { shell.dismissProduct() }
+    }
+
     @objc func openBoard(_ sender: Any?) {
         shell?.openProjectBoard()
     }
@@ -135,6 +140,7 @@ extension NiruxApp {
         menu.addItem(withTitle: SidebarView.newSpaceTitle, action: #selector(newSpace(_:)), keyEquivalent: "")
         menu.addItem(withTitle: SidebarView.spaceSettingsTitle, action: #selector(showActiveSpaceSettings(_:)), keyEquivalent: "")
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Product", action: #selector(toggleProduct(_:)), shortcut: .product)
         menu.optionalItems = [
             menu.addItem(withTitle: "Board", action: #selector(openBoard(_:)), shortcut: .board),
             menu.addItem(withTitle: Self.leadItemTitle, action: #selector(focusLead(_:)), shortcut: .lead),

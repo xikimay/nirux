@@ -348,6 +348,7 @@ extension NiruxShellView {
     func switchToWorkspace(_ index: Int, column: Int? = nil, editorTakesKeyboard: Bool = true) {
         let space = activeProfileID
         guard workspaceStore.selectWorkspace(at: index) else { return }
+        dismissProduct(restoreFocus: false)
         if let column, let workspace = activeWorkspace, workspace.columns.indices.contains(column) {
             workspace.focusedIndex = column
         }
@@ -374,7 +375,7 @@ extension NiruxShellView {
     func resolveAgentColumn(uuid: String) -> AgentHookCenter.Resolution? {
         for (wsIndex, workspace) in workspaces.enumerated() {
             guard let colIndex = workspace.columns.firstIndex(where: { $0.agentUUID == uuid }) else { continue }
-            let isUserFocused = NSApp.isActive
+            let isUserFocused = NSApp.isActive && productRegister == nil
                 && colIndex == workspace.focusedIndex
                 && wsIndex == activeWSIndex
             return AgentHookCenter.Resolution(

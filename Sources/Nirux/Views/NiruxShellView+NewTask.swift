@@ -13,7 +13,7 @@ extension NiruxShellView {
     @discardableResult
     func showNewPanel(
         spaceID requestedSpaceID: String? = nil, selectedKey: String? = nil, withoutRepository: Bool = false,
-        parentTask: NewTaskPanel.ParentTask? = nil
+        parentTask: NewTaskPanel.ParentTask? = nil, productID: UUID? = nil
     ) -> NewTaskPanel? {
         guard let window else { return nil }
         // Another sheet is up (an alert, Board Settings): a second one would
@@ -74,6 +74,10 @@ extension NiruxShellView {
                 // task's row.
                 if case .opened = outcome, let panel { self?.takeTaskSheetPicture(of: panel) }
                 panel?.finishStarting(outcome)
+            } opened: { [weak self] id, _ in
+                if let productID, request.planLine.flatMap(ProductRegister.Item.productID(forDayID:)) != productID {
+                    self?.attachProductSession(id, to: productID, in: spaceID)
+                }
             }
         }
         // No Repository: the home folder, as the sheet says, not the

@@ -1,0 +1,252 @@
+import AppKit
+
+extension ProductRegisterView {
+    func change(_ item: Item, _ apply: (inout ProductRegister) throws -> Void) throws {
+        let saved = try store.update { register in
+            guard register.item(item.id) == item else {
+                throw ProductRegister.Problem("This task changed. Reopen Product and review the current brief.")
+            }
+            try apply(&register)
+        }
+        show(saved, selecting: item.id)
+    }
+
+    func cyclePriority(_ item: Item) {
+        guard item.delivery == nil else { return }
+        var brief = item.brief
+        brief.priority = brief.priority.next
+        do {
+            try change(item) { try $0.edit(item.id, brief: brief) }
+        } catch { shell?.showToast(error.localizedDescription, tone: .error) }
+    }
+
+    func today(_ item: Item) {
+        guard day != nil, item.delivery == nil, day?.line(item.dayID) == nil else { return }
+        do {
+            try shell?.planProduct(item, in: space.id, at: Date())
+            refreshSessions(force: true)
+        } catch { shell?.showToast(error.localizedDescription, tone: .error) }
+    }
+
+    func delegate(_ item: Item) {
+        guard item.delivery == nil, let shell, shell.activeProfileID == space.id,
+              let panel = shell.showNewPanel(spaceID: space.id, productID: item.id) else { return }
+        panel.prefill(product: item, line: shell.planLine(item.dayID, inSpace: space.id))
+    }
+
+    func edit(_ item: Item?, link: Bool = false) {
+        guard item?.delivery == nil else { return }
+        let brief = item?.brief ?? .init(title: "")
+        let form = ProductForm()
+        let title = form.field("Title", brief.title)
+        let detail = form.text("Brief", brief.detail)
+        let criterion = form.text("Delivery criterion", brief.criterion)
+        let priorities = ProductRegister.Priority.allCases
+        let priority = form.popup("Priority", priorities.map { $0.rawValue.capitalized })
+        priority.selectItem(at: priorities.firstIndex(of: brief.priority) ?? 1)
+        let linear = form.field("Linear issue link  ·  optional, stored locally", brief.linearURL)
+        present(form, title: item == nil ? "New product task" : "Edit \(item?.reference ?? "")",
+                action: item == nil ? "Create" : "Save", focus: link ? linear : title) { [weak self] in
+            guard let self else { return }
+            let updated = ProductRegister.Brief(
+                title: title.stringValue, detail: detail.string, criterion: criterion.string,
+                priority: priorities[priority.indexOfSelectedItem], linearURL: linear.stringValue
+            )
+            if let item {
+                try change(item) { try $0.edit(item.id, brief: updated) }
+            } else {
+                let id = UUID()
+                let saved = try store.update { try $0.add(updated, id: id) }
+                show(saved, selecting: id)
+            }
+        }
+    }
+
+    func linkSession(_ item: Item) {
+        guard let shell, item.delivery == nil else { return }
+        let linked = Set(item.sessions.map(\.id))
+        let candidates = shell.projectWorkspaces(of: space.id).filter { !$0.isLead && !$0.isWaitingTask && !linked.contains($0.id) }
+        guard !candidates.isEmpty else { return shell.showToast("No other session to link in this space.") }
+        let form = ProductForm()
+        let popup = form.popup("Session", candidates.enumerated().map { "\($0.offset + 1)   \($0.element.title)" })
+        let ids = candidates.map(\.id)
+        present(form, title: "Link a session to \(item.reference)", action: "Link", focus: popup) { [weak self] in
+            guard let self else { return }
+            shell.attachProductSession(ids[popup.indexOfSelectedItem], to: item.id, in: space.id)
+        }
+    }
+
+    func reply(_ question: SidebarMissionQuestion, in id: String) {
+        let form = ProductForm()
+        let reply = form.text("Your answer", "")
+        present(form, title: "Reply to \(sessions[id]?.title ?? "session")", message: question.text, action: "Send", focus: reply) {
+            [weak self] in
+            guard let self, let shell, shell.workspaces.contains(where: { $0.id == id && $0.profileID == space.id && !$0.isClosing })
+            else { return }
+            switch shell.replyToThreadQuestion(question.questionID, in: id, text: reply.string) {
+            case .noLongerOpen: shell.showToast("This question is no longer open.")
+            case .retry: throw ProductRegister.Problem("The answer couldn’t be sent. Check the message and try again.")
+            case .sent: shell.updateSidebar()
+            }
+        }
+    }
+
+    func prerequisites(_ item: Item) {
+        let form = ProductForm()
+        let candidates = register.items.filter { $0.id != item.id }
+        guard !candidates.isEmpty else {
+            shell?.showToast("Create another task in this space first.")
+            return
+        }
+        let choices = candidates.map {
+            (item.prerequisites.contains($0.id) ? "Remove " : "Add ") + "\($0.reference)  ·  \($0.brief.title)"
+        }
+        let menu = form.popup("Task to deliver first", choices)
+        present(form, title: "Prerequisites for \(item.reference)", action: "Apply", focus: menu) { [weak self] in
+            let id = candidates[menu.indexOfSelectedItem].id
+            let ids = item.prerequisites.contains(id) ? item.prerequisites.filter { $0 != id } : item.prerequisites + [id]
+            try self?.change(item) { try $0.setPrerequisites(ids, for: item.id) }
+        }
+    }
+
+    private func ready(_ item: Item) throws {
+        if waiting(item) { throw ProductRegister.Problem("Reply to the open question before verification.") }
+        if let first = register.outstanding(for: item).first { throw ProductRegister.Problem("Deliver \(first.reference) first.") }
+    }
+
+    func verify(_ item: Item) {
+        guard item.delivery == nil else { return history(item) }
+        if let link = item.sessions.first(where: { sessions[$0.id]?.question != nil }), let question = sessions[link.id]?.question {
+            return reply(question, in: link.id)
+        }
+        if let first = register.outstanding(for: item).first {
+            return show(register, selecting: first.id)
+        }
+        if item.check?.passed == true { return deliver(item) }
+        if item.brief.criterion.isEmpty { return edit(item) }
+        let form = ProductForm()
+        let outcome = form.popup("Result", ["Choose a result", "Passed", "Failed"])
+        let note = form.text("What did you observe?", "")
+        present(form, title: "Verify \(item.reference)", message: item.brief.criterion, action: "Record", focus: outcome) { [weak self] in
+            try self?.ready(item)
+            guard outcome.indexOfSelectedItem > 0 else { throw ProductRegister.Problem("Choose Passed or Failed.") }
+            try self?.change(item) {
+                try $0.verify(item.id, passed: outcome.indexOfSelectedItem == 1, note: note.string, at: Date())
+            }
+        }
+    }
+
+    func deliver(_ item: Item) {
+        guard let check = item.check, check.passed, item.delivery == nil else { return }
+        let form = ProductForm()
+        let release = form.field("Release or destination", "")
+        let message = "\(check.criterion)\n\n\(check.note)\n\nConfirm this has shipped. This closes the brief and keeps its proof."
+        present(form, title: "Deliver \(item.reference)", message: message, action: "Mark delivered", focus: release) { [weak self] in
+            try self?.ready(item)
+            try self?.change(item) { try $0.deliver(item.id, version: release.stringValue, at: Date()) }
+        }
+    }
+
+    func thread(_ session: ProductRegister.Session) {
+        shell?.readTaskThread(workspaceID: session.id, spaceID: space.id, render: { events, context in
+            TaskThread.summary(events, title: session.title, context: context)
+        }) { [weak self] summary in
+            guard let self, shell?.productRegister === self, let window, window.attachedSheet == nil else { return }
+            guard let summary else {
+                shell?.showToast("No saved thread for this session.")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = session.title
+            let form = ProductForm()
+            form.text("Session history", summary, height: 270).isEditable = false
+            alert.accessoryView = form
+            alert.addButton(withTitle: "Done")
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    func history(_ item: Item) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "\(item.reference)  ·  Proof"
+        alert.informativeText = item.delivery.map { "\($0.version)  ·  \($0.date.formatted())" } ?? item.brief.title
+        let checks = item.checks.reversed().map { check in
+            "\(check.passed ? "Passed" : "Failed")  ·  \(check.date.formatted())\n\(check.criterion)\n\(check.note)"
+        }
+        let form = ProductForm()
+        form.text("Verification history", checks.joined(separator: "\n\n"), height: 224).isEditable = false
+        alert.accessoryView = form
+        alert.addButton(withTitle: "Done")
+        alert.beginSheetModal(for: window)
+    }
+
+    private func present(
+        _ form: ProductForm, title: String, message: String = "", action: String, focus: NSView,
+        error: String? = nil, submit: @escaping () throws -> Void
+    ) {
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = [message, error].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        alert.accessoryView = form
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = focus
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self, shell?.productRegister === self else { return }
+            guard result == .alertFirstButtonReturn else { return takeFocus() }
+            do {
+                try submit()
+                takeFocus()
+            } catch {
+                present(form, title: title, message: message, action: action, focus: focus, error: error.localizedDescription, submit: submit)
+            }
+        }
+    }
+}
+
+private final class ProductForm: NSView {
+    override var isFlipped: Bool { true }
+    private let width: CGFloat = 365
+
+    private func add(_ input: NSView, title: String, height: CGFloat) {
+        let y = bounds.height
+        let label = NSTextField(labelWithString: title)
+        label.font = Theme.Font.bodyMedium
+        label.textColor = Theme.Color.textSecondary
+        label.frame = NSRect(x: 0, y: y, width: width, height: 17)
+        input.frame = NSRect(x: 0, y: y + 20, width: width, height: height)
+        input.setAccessibilityLabel(title)
+        setFrameSize(NSSize(width: width, height: input.frame.maxY + 10))
+        addSubview(label)
+        addSubview(input)
+    }
+
+    func field(_ title: String, _ value: String) -> NSTextField {
+        let field = NSTextField(string: value)
+        add(field, title: title, height: 24)
+        return field
+    }
+
+    func text(_ title: String, _ value: String, height: CGFloat = 65) -> NSTextView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        add(scroll, title: title, height: height)
+        let text = scroll.documentView as! NSTextView
+        text.setAccessibilityLabel(title)
+        text.isRichText = false
+        text.font = Theme.Font.body
+        text.textContainerInset = NSSize(width: 4, height: 5)
+        text.string = value
+        return text
+    }
+
+    func popup(_ title: String, _ choices: [String]) -> NSPopUpButton {
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: choices)
+        add(popup, title: title, height: 24)
+        return popup
+    }
+}

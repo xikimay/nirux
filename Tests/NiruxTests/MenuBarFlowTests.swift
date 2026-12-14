@@ -7,6 +7,21 @@ import XCTest
 /// (see UIFlowHarness): each must reach the command its title names.
 @MainActor
 final class MenuBarFlowTests: XCTestCase {
+    func testProductTogglesOverAnEmptySpace() throws {
+        try UIFlowHarness.run { harness in
+            let shell = harness.shell
+            let bar = MenuBar(shell: shell)
+            shell.createSpace(NewSpacePanel.Draft(name: "New", colorHex: WorkspaceProfile.palette[1].hex, anchors: []))
+            XCTAssertNil(shell.activeWorkspace)
+            bar.run(["Space", "Product"])
+            XCTAssertEqual(shell.productRegister?.space.id, shell.activeProfileID)
+            XCTAssertTrue(shell.sidebar.navigation.productShown)
+            bar.run(["Space", "Product"])
+            XCTAssertNil(shell.productRegister)
+            XCTAssertFalse(shell.sidebar.navigation.productShown)
+        }
+    }
+
     /// Space Settings… opens the window of the space in front.
     func testSpaceMenu() throws {
         try UIFlowHarness.run { harness in

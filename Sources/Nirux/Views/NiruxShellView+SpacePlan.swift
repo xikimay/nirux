@@ -11,7 +11,7 @@ extension NiruxShellView {
     /// elsewhere (the sidebar, the status bar), which the pinch doesn't reach.
     @discardableResult
     func pinched(by magnification: CGFloat, phase: NSEvent.Phase, at point: NSPoint) -> Bool {
-        guard viewport.frame.contains(point) else { return false }
+        guard productRegister == nil, viewport.frame.contains(point) else { return false }
         if pinch.moved(by: magnification, phase: phase, past: -Self.pinchThreshold), spacePlan?.isDiving ?? true, planDrawing.isEmpty {
             toggleSpacePlan()
         }
@@ -23,6 +23,7 @@ extension NiruxShellView {
     /// while the interface may move. Asked again meanwhile, it doesn't;
     /// showing, it goes back.
     func toggleSpacePlan() {
+        dismissProduct()
         // A pinch under way is done: the plan came or went.
         pinch.end()
         if let plan = spacePlan {
@@ -54,7 +55,7 @@ extension NiruxShellView {
     }
 
     private func showSpacePlan() {
-        guard let onScreen = activeWorkspace else { return }
+        guard productRegister == nil, let onScreen = activeWorkspace else { return }
         // What the work shows, at rest and at its size: the opening starts
         // sharp.
         endUnderBar()

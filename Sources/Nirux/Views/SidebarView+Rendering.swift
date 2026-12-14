@@ -108,6 +108,9 @@ extension SidebarView {
             yOffset = buildSpacePicker(activeProfile, top: yOffset)
             yOffset -= SidebarExpandedMetrics.pickerBottomGap
         }
+        if onOpenProduct != nil, activeProfile != nil {
+            yOffset = buildProductRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap
+        }
         if navigation.hasBoard { yOffset = buildBoardRow(top: yOffset) - SidebarExpandedMetrics.pickerBottomGap }
         if !leadInfos.isEmpty || !residentInfos.isEmpty || !sleepers.isEmpty {
             let viewsBefore = expandedViews.count
@@ -302,7 +305,7 @@ extension SidebarView {
             if sleeperCount > 0 { height += Self.sleepersHeight(count: sleeperCount, width: width) + Metrics.workspaceGap }
         }
         if hasPicker { height += Metrics.pickerHeight + Metrics.pickerBottomGap }
-        // The Board row under the header, History at the bottom.
+        if onOpenProduct != nil, hasPicker { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         if navigation.hasBoard { height += Metrics.navigatorRowHeight + Metrics.pickerBottomGap }
         height += historyRowSpace
         if !doneYesterday.isEmpty {
@@ -354,6 +357,7 @@ extension SidebarView {
         finishedRowHoverView = nil
         finishedDisclosure = nil
         finishedCloseButton = nil
+        productRowHoverView = nil
         boardRowHoverView = nil
         historyRowHoverView = nil
         // The new rows' Archived count, if they have one.
@@ -759,6 +763,19 @@ extension SidebarView {
     static let archivedTitle = "Archived"
 
     // MARK: - Navigator rows
+
+    private func buildProductRow(top: CGFloat) -> CGFloat {
+        typealias Metrics = SidebarExpandedMetrics
+        let inset = Metrics.workspaceInsetX
+        let frame = NSRect(x: inset, y: top - Metrics.navigatorRowHeight, width: listWidth - inset * 2, height: Metrics.navigatorRowHeight)
+        productRowHoverView = buildNavigatorRow(
+            title: "Product", symbol: "square.stack.3d.up", frame: frame, region: .product,
+            color: navigation.productShown ? Theme.Color.accent : Theme.Color.textSecondary,
+            label: navigation.productShown ? "Product, open" : "Product", tip: "Product (\(NiruxShortcuts.product.chord.display))",
+            press: { [weak self] in self?.onOpenProduct?() }
+        ).hover
+        return frame.minY
+    }
 
     /// The Board row, under the space's header: it opens the Board or brings
     /// it up, and can't be pressed while no task is open. While the space's

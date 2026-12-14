@@ -557,6 +557,15 @@ final class NewTaskPanel: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
         refresh()
     }
 
+    func prefill(product: ProductRegister.Item, line: Plan.Line?) {
+        guard panel != nil else { return }
+        if let line, line.canBecomeTask, !line.isChecked { planLine = line.id }
+        planFeature = nil
+        descriptionView.string = product.delegation
+        hideError()
+        refresh()
+    }
+
     /// A proposal (`start_task` with "Starts tasks without asking" off),
     /// from the Lead or a task's agent: its description, and its template,
     /// picked once the repository's templates are read.

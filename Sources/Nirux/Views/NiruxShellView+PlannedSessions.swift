@@ -96,6 +96,9 @@ extension NiruxShellView {
         guard let store = planStore(ofSpace: spaceID) else { return }
         do {
             try store.update { try $0.link(lineID, toWorkspace: workspaceID, by: .nirux) }
+            if let product = ProductRegister.Item.productID(forDayID: lineID) {
+                attachProductSession(workspaceID, to: product, in: spaceID)
+            }
         } catch {
             NSLog("[Plan] \(lineID) didn't take its task: \(error)")
             showTransientHint("“\(title)” started, but its line in the day plan didn't take it: \(error)")

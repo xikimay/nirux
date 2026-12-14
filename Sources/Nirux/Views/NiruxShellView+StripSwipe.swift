@@ -10,7 +10,7 @@ extension NiruxShellView {
     /// The window's scroll events, before the view under the pointer: true
     /// when the strip takes this one.
     func scrolled(_ event: NSEvent) -> Bool {
-        guard event.window === window, let superview else {
+        guard productRegister == nil, event.window === window, let superview else {
             // Fingers down over another window: a swipe whose end never came lets go.
             if !event.phase.isDisjoint(with: [.mayBegin, .began]) { letGoOfStrip() }
             return false
