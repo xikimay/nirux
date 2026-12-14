@@ -31,11 +31,13 @@ struct PairedView: View {
                 }
             }
             .task {
+                list.notes.restore(list.link.phone, in: phone.noteFiles)
                 while !Task.isCancelled {
                     await list.load()
                     try? await Task.sleep(for: .seconds(10))
                 }
             }
+            .onChange(of: phase) { if phase == .background { list.notes.finishSaving() } }
             .onChange(of: ringer.opened, initial: true) { _, ring in
                 guard let ring else { return }
                 opened = ring
