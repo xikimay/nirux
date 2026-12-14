@@ -120,6 +120,7 @@ extension NiruxShellView {
         // A process table that couldn't be read would read as Claude gone.
         guard speaks, let server, let client, !snapshot.isEmpty else { return }
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
+        let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
         for workspace in shown {
             guard let agent = cloudAgent(in: workspace, snapshot: snapshot) else { continue }
@@ -161,6 +162,7 @@ extension NiruxShellView {
             case .returned, .away:
                 if line.runner?.waits.isEmpty == false { waitsSince = owner?.turnEndedAt }
             }
+            if takesRoles { line = line.after(.agent(.role(Self.cloudRole(of: workspace)))) }
             if takesSpaces, let space = cloudSpace(of: workspace) { line = line.after(.agent(.space(space))) }
             if let end = waitsSince, let answer = line.runner?.toGive.first(where: { $0.stop == Self.cloudTurnStop(end) }) {
                 if case .text(let text, let images) = answer.reply, !images.isEmpty, !NiruxCloud.Picture.captionFits(text) {
@@ -401,10 +403,15 @@ extension NiruxShellView {
     }
 
     /// `task`'s space as the server's page groups it, in the sidebar's order.
-    private func cloudSpace(of task: WorkspaceState) -> NiruxCloud.Space? {
+    func cloudSpace(of task: WorkspaceState) -> NiruxCloud.Space? {
         profiles.firstIndex { $0.id == task.profileID }.map {
             NiruxCloud.Space(id: profiles[$0].id, name: NiruxCloud.fitted(profiles[$0].name), order: $0)
         }
+    }
+
+    static func cloudRole(of task: WorkspaceState) -> NiruxCloud.Role? {
+        if task.isLead { return .init(.lead) }
+        return task.isResident ? .init(.agent, character: task.character) : nil
     }
 
     /// The stop of the turn end at `endedAt`.
@@ -611,7 +618,7 @@ extension NiruxShellView {
     /// Whether `server` keeps tasks a Mac runs, once it said: asked once
     /// per launch, again a minute after it couldn't answer, and every ten
     /// minutes while it speaks less than `cloudProtocol`.
-    private func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
+    func speaksMacTasks(_ server: URL, client: NiruxCloudClient, now: Date) -> Bool {
         let center = cloudJournalCenter
         let id = server.absoluteString
         let isDue = center.protocolRequests[server] == nil && center.retryAt[id].map { $0 <= now } ?? true

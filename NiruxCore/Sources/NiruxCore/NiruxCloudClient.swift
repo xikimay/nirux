@@ -29,8 +29,14 @@ public struct NiruxCloudClient: Sendable {
 
     /// The tasks this Nirux can read; one it can't (a newer server's) is left out.
     public func tasks() async throws -> [NiruxCloud.TaskSummary] {
+        try await taskListing().tasks
+    }
+
+    /// Missing tasks can be forgotten only when every row was understood.
+    public func taskListing() async throws -> (tasks: [NiruxCloud.TaskSummary], complete: Bool) {
         let listed: [Readable<NiruxCloud.TaskSummary>] = try await send("GET", "tasks", timeout: 15)
-        return listed.compactMap(\.value)
+        let tasks = listed.compactMap(\.value)
+        return (tasks, tasks.count == listed.count)
     }
 
     /// Ownership checks need a complete list, including tasks Settings could skip.

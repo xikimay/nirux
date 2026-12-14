@@ -7,23 +7,29 @@ struct TaskView: View {
     let task: NiruxCloud.TaskSummary
     let list: TaskList
     @State private var live: LiveTask
-    @State private var draft = ""
+    @Binding private var draft: String
     /// One key per message: sent again after a failure, it is written once.
     @State private var key = UUID()
     @State private var sending = false
     @State private var photos = ReplyPhotos()
     @State private var refusal: String?
     @State private var confirmingStop = false
+    @State private var showingDrafts = false
     @State private var reviewing: NiruxCloud.Wait?
     /// The ring tapped, whose wait shows once the journal has it: the task on screen takes it.
     @Binding var opening: Ringer.Opened?
     /// Whether this is the task on screen: a task twice in the stack opens a ring's wait once.
     @State private var visible = false
+    @Environment(\.scenePhase) private var phase
 
     init(task: NiruxCloud.TaskSummary, list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) {
         self.task = task
         self.list = list
         _live = State(initialValue: LiveTask(id: task.id, journal: list.journal(of: task)))
+        _draft = Binding(
+            get: { list.notes.value.text(task.id) },
+            set: { list.notes.value.edit($0, in: task.id) }
+        )
         _opening = opening
     }
 
@@ -47,6 +53,10 @@ struct TaskView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(TaskTitle.line(task, status: live.status ?? TaskList.status(task)))
         .toolbar {
+            if !list.notes.value.draftReplies(task.id).isEmpty {
+                Button("Draft Replies", systemImage: "square.and.pencil") { showingDrafts = true }
+            }
+            FollowButton(list: list, task: task)
             if task.owner == .cloud, (live.status ?? TaskList.status(task)) == .working {
                 Button("Stop", systemImage: "stop.fill") { confirmingStop = true }
             }
@@ -59,7 +69,31 @@ struct TaskView: View {
         .onChange(of: live.digest, initial: true) { review() }
         .onChange(of: opening) { review() }
         .onChange(of: visible) { review() }
-        .onAppear { visible = true }
+        .onAppear {
+            visible = true
+            markRead()
+        }
+        .onChange(of: live.journal.last?.seq) { markRead() }
+        .onChange(of: phase) { markRead() }
+        .onChange(of: list.notes.value.follows(task.id)) { markRead() }
+        .sheet(isPresented: $showingDrafts, onDismiss: review) {
+            NavigationStack {
+                List {
+                    ForEach(list.notes.value.draftReplies(task.id), id: \.self) { wait in
+                        Text(list.notes.value.text(task.id, wait: wait))
+                            .textSelection(.enabled)
+                            .swipeActions {
+                                Button("Delete Draft", role: .destructive) {
+                                    list.notes.value.edit("", in: task.id, wait: wait)
+                                    if list.notes.value.draftReplies(task.id).isEmpty { showingDrafts = false }
+                                }
+                            }
+                    }
+                }
+                .navigationTitle("Draft Replies")
+                .toolbar { Button("Done") { showingDrafts = false } }
+            }
+        }
         .sheet(item: $reviewing) { PermissionSheet(task: task, wait: $0, list: list, waits: live.digest.waits) }
         .onChange(of: live.moments.last) { _, last in
             // A message whose answer got lost shows up in the journal.
@@ -71,7 +105,7 @@ struct TaskView: View {
             }
         }
         // Why: a task pushed over this one (a ring tapped) shows, not this one's sheet.
-        .onDisappear { (reviewing, confirmingStop, visible) = (nil, false, false) }
+        .onDisappear { (reviewing, confirmingStop, showingDrafts, visible) = (nil, false, false, false) }
         .confirmationDialog("Stop this task?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop", role: .destructive) { Task { refusal = await list.send(.stop, to: task, key: UUID()) } }
         } message: {
@@ -79,9 +113,15 @@ struct TaskView: View {
         }
     }
 
+    private func markRead() {
+        guard visible, phase == .active, let seq = live.journal.last?.seq else { return }
+        list.notes.value.read(task.id, through: seq)
+    }
+
     /// Takes a ring of this task once the journal has its wait, showing the wait while it waits.
     private func review() {
         guard visible, let ring = opening, ring.task == task.id else { return }
+        if showingDrafts { return showingDrafts = false }
         guard let wait = ring.review else { return opening = nil }
         guard let found = live.digest.waits.first(where: { $0.id == wait }) else { return }
         opening = nil

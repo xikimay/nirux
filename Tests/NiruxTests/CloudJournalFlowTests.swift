@@ -39,6 +39,29 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testAnAgentPublishesItsCharacterAndReleaseOnceOnProtocolSeven() throws {
+        try withClaudeTask { harness, task, cloud, _ in
+            try show(task, true)
+            task.isResident = true
+            task.character = .init(shape: .shield, light: .coral)
+            cloud.version = 6
+            sync(harness, until: "the space is visible on the older server") { cloud.entries.contains { $0.type == "task.space" } }
+            @MainActor func roles() -> [Any] { cloud.entries.filter { $0.type == "task.role" }.compactMap { $0.fields["role"] } }
+            XCTAssertTrue(roles().isEmpty)
+            cloud.version = 7
+            harness.shell.cloudJournalCenter.recheck(Self.server)
+            sync(harness, until: "the server knows the agent") { !roles().isEmpty }
+            let role = try XCTUnwrap(roles().first as? [String: Any])
+            XCTAssertEqual(role["kind"] as? String, "agent")
+            XCTAssertEqual(role["character"] as? [String: String], ["shape": "shield", "light": "coral"])
+            task.character = .init(shape: .round, light: .mint)
+            sync(harness, until: "its new character") { roles().count == 2 }
+            task.isResident = false
+            sync(harness, until: "the agent is a regular task again") { roles().last is NSNull }
+            XCTAssertEqual(roles().count, 3)
+        }
+    }
+
     func testATaskShowsItsRepositoryAndSpaceToAServerThatTakesThem() throws {
         try withClaudeTask { harness, task, cloud, _ in
             for arguments in [

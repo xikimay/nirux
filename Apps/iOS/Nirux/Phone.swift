@@ -19,10 +19,12 @@ final class Phone {
     }
 
     private(set) var stage: Stage
+    let noteFiles: NoteFiles
     private let store: PhoneStore
     private var pairing: Task<Void, Never>?
 
-    init(store: PhoneStore) {
+    init(store: PhoneStore, noteFiles: NoteFiles) {
+        self.noteFiles = noteFiles
         self.store = store
         stage = Self.read(store)
         #if DEBUG && targetEnvironment(simulator)
@@ -35,6 +37,7 @@ final class Phone {
     }
 
     func reread() {
+        noteFiles.retry()
         guard case .unread = stage else { return }
         stage = Self.read(store)
     }
@@ -82,8 +85,9 @@ final class Phone {
 
     /// Tells the server, then forgets here; when the server can't be told,
     /// says to remove the phone on the Mac.
-    func unpair() async {
+    func unpair(notes: LocalNotes) async {
         guard case .paired(let link) = stage else { return }
+        notes.erase()
         stage = .unpairing
         var note: String?
         do {
