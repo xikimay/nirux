@@ -1,5 +1,37 @@
 import Foundation
 
+extension UnsafeRawBufferPointer {
+    public func containsBytes(_ marker: [UInt8]) -> Bool {
+        marker.withUnsafeBytes(containsBytes)
+    }
+
+    /// Check 32 possible starts together. Only blocks with a matching first,
+    /// middle and last byte need a full comparison. Bound the overlap for long needles.
+    fileprivate func containsBytes(_ needle: UnsafeRawBufferPointer) -> Bool {
+        typealias Block = SIMD32<UInt8>
+        guard let base = baseAddress, count >= needle.count else { return false }
+        var start = 0
+        if (2...Block.scalarCount).contains(needle.count) {
+            let span = Block.scalarCount - 1 + needle.count
+            let middle = needle.count / 2
+            let first = Block(repeating: needle[0])
+            let mid = Block(repeating: needle[middle])
+            let last = Block(repeating: needle[needle.count - 1])
+            while start + span <= count {
+                let block = base + start
+                let heads = block.loadUnaligned(as: Block.self) .== first
+                let centers = (block + middle).loadUnaligned(as: Block.self) .== mid
+                let pairs = heads .& centers
+                let tails = (block + needle.count - 1).loadUnaligned(as: Block.self) .== last
+                let candidates = pairs .& tails
+                if any(candidates), memmem(block, span, needle.baseAddress, needle.count) != nil { return true }
+                start += Block.scalarCount
+            }
+        }
+        return memmem(base + start, count - start, needle.baseAddress, needle.count) != nil
+    }
+}
+
 extension Data {
     /// memchr(3): Collection's `firstIndex(of:)` walks Data a byte at a time.
     public func firstIndex(of byte: UInt8, from start: Index) -> Index? {
@@ -11,13 +43,8 @@ extension Data {
         }
     }
 
-    /// memmem(3), for the same reason.
     public func contains(_ other: Data) -> Bool {
-        withUnsafeBytes { buffer in
-            other.withUnsafeBytes { needle in
-                memmem(buffer.baseAddress, buffer.count, needle.baseAddress, needle.count) != nil
-            }
-        }
+        withUnsafeBytes { buffer in other.withUnsafeBytes(buffer.containsBytes) }
     }
 
     public func forEachLine(omittingEmpty: Bool = true, _ body: (Data) -> Void) {

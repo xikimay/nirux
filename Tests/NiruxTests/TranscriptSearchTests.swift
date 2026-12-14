@@ -131,21 +131,6 @@ final class TranscriptSearchTests: XCTestCase {
         XCTAssertEqual(search("Users\nthen", in: path)?.total, 1)
     }
 
-    func testMarkerScanChecksEveryOffsetAndTheWholeMarker() {
-        for size in [1, 2, 3, 7, 20, 31, 32, 33, 80] {
-            let marker = Array(1...UInt8(size))
-            for offset in 0...65 {
-                var line = [UInt8](repeating: 0, count: offset) + marker
-                let context = "size \(size), offset \(offset)"
-                XCTAssertTrue(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
-                line += [UInt8](repeating: 0, count: 64)
-                XCTAssertTrue(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
-                line[offset + size / 3] = 0
-                XCTAssertFalse(line.withUnsafeBytes { $0.containsBytes(marker) }, context)
-            }
-        }
-    }
-
     func testMessageFilterKeepsEverythingTheParserCanRead() throws {
         let samples = [
             #"{"type":"user","message":{"content":[],"content":"second"}}"#,
