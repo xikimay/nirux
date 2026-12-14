@@ -143,6 +143,10 @@ final class MergeQueueFlowTests: XCTestCase {
                 if joined.contains("/compare/") {
                     return ok(#"{"status":"ahead","ahead_by":1,"behind_by":0,"base_commit":"\#(mainTip)"}"#)
                 }
+                if joined.contains("pulls?state=open") {
+                    return ok(pullRequests.filter { $0.value.state == "OPEN" }.map { "\($0.key) \($0.value.head)\n" }.sorted().joined())
+                }
+                if arguments.contains("user") { return ok(#"{"id":7,"login":"octo","name":"Octo Cat"}"#) }
                 return .success(.init(status: 1, standardOutput: Data(), standardError: Data("gh: Not Found (HTTP 404)\n".utf8)))
             default:
                 return .failure(.noAnswer("unscripted \(joined)"))
@@ -334,7 +338,7 @@ final class MergeQueueFlowTests: XCTestCase {
         let world = GitHubWorld(pullRequests: [52: a])
         let dryRun = MergeQueue.client(environment: [:], bundleURL: URL(fileURLWithPath: "/Applications/Nirux.app"),
                                        signature: .notRelease(errSecCSReqFailed),
-                                       live: GitHubCLIQueueClient(gh: world.run))
+                                       live: { _ in GitHubCLIQueueClient(gh: world.run) })
         let queue = controller(dryRun, clock: VirtualClock())
         queue.beginActivity = { NSObject() }
         queue.endActivity = { _ in }

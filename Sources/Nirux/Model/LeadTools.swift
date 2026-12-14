@@ -281,7 +281,7 @@ enum LeadTools {
                             in common, merged without updating.
                             """
                     ],
-                    "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order."],
+                    "prs": ["type": "array", "items": ["type": "integer", "minimum": 1], "minItems": 1, "description": "Pull request numbers, in merge order. A train merges one built on another after it, and first those a train left for a conflict with its riders."],
                     "replace": ["type": "boolean", "default": false, "description": "Replace the idle Board selection only when the user asks. Requires Lead auto-start."],
                     "repo": queueRepoArgument
                 ],

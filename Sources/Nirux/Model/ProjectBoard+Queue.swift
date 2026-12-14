@@ -96,6 +96,7 @@ extension ProjectBoard {
         case .notMergeable: return "can’t merge"
         case .changed: return "changed"
         case .conflict: return "conflict"
+        case .dependency: return "needs another"
         case .agentBusy: return "agent busy"
         case .local: return "local changes"
         case .update: return "update failed"
