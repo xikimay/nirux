@@ -94,7 +94,7 @@ struct NiruxCloudLineTests {
         let rest = line.kept.dropFirst()
         #expect(rest.filter { if case .status = $0.data { true } else { false } }.map(\.data) == [.status("idle")], "the newest status wins")
         #expect(rest.filter { if case .space = $0.data { true } else { false } }.map(\.data) == [.space(.init(id: "sp1", name: "Space 29", order: 29))])
-        #expect(rest.compactMap { if case .message(_, let text, _) = $0.data { text } else { nil } } == (10..<30).map { "turn \($0)" })
+        #expect(rest.compactMap { if case .message(_, let text, _, _) = $0.data { text } else { nil } } == (10..<30).map { "turn \($0)" })
         #expect(rest.filter { if case .waitOpened = $0.data { true } else if case .waitClosed = $0.data { true } else { false } }
             .map(\.data) == [.waitOpened("w29")], "a wait opened and closed unseen never shows")
     }

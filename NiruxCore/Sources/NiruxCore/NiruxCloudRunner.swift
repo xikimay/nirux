@@ -11,7 +11,7 @@ extension NiruxCloud {
     /// `resuming` name.
     public struct Runner: Equatable, Sendable {
         public enum Reply: Equatable, Sendable {
-            case text(String)
+            case text(String, images: [UUID] = [])
             case permission(allow: Bool)
         }
 
@@ -81,6 +81,7 @@ extension NiruxCloud {
             case session(String)
             case role(Role?)
             case space(Space)
+            case speaks(Int)
             /// The agent did `steps`, in order.
             case did([Step])
         }
@@ -97,8 +98,8 @@ extension NiruxCloud {
                 var read = self
                 read.answers += entries.compactMap { entry in
                     switch entry.data {
-                    case .message(.user, let text, name?) where !asksPermission:
-                        Answer(seq: entry.seq, stop: name, reply: .text(text))
+                    case .message(.user, let text, name?, let images) where !asksPermission:
+                        Answer(seq: entry.seq, stop: name, reply: .text(text, images: images))
                     case .permissionAnswered(name, let allow) where asksPermission:
                         Answer(seq: entry.seq, stop: name, reply: .permission(allow: allow))
                     default: nil
@@ -120,6 +121,7 @@ extension NiruxCloud {
         private var role: Role?
         private var session: String?
         private var space: Space?
+        private var announced: Int?
 
         public init() {}
 
@@ -215,6 +217,10 @@ extension NiruxCloud {
                 guard id != session else { return (self, []) }
                 next.session = id
                 return (next, [.session(id)])
+            case .speaks(let version):
+                guard version != announced else { return (self, []) }
+                next.announced = version
+                return (next, [.speaks(.mac, version: version)])
             case .space(let space):
                 guard space != self.space else { return (self, []) }
                 next.space = space
