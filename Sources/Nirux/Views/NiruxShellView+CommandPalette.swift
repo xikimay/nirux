@@ -60,6 +60,12 @@ extension NiruxShellView {
             }
         ] + [openInYourEditorAction()].compactMap { $0 } + openBoard + [
             PaletteAction(
+                icon: .symbol("square.stack.3d.up"), title: "Open Product",
+                subtitle: "Briefs, sessions and delivery evidence in this space", shortcut: .product
+            ) { [weak self] in
+                self?.showProductRegister()
+            },
+            PaletteAction(
                 icon: .symbol(Theme.Symbol.branchReview), title: "Review Branch",
                 subtitle: "Read the current workspace’s branch on one page", shortcut: nil
             ) { [weak self] in
