@@ -78,4 +78,3 @@ export function heading(selector, face, title, detail, ...buttons) {
   text.append(node('strong', title), node('small', detail))
   $(selector).replaceChildren(...(face ? [avatar(face)] : []), text, ...buttons)
 }
-

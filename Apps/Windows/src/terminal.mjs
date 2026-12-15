@@ -65,6 +65,19 @@ export function matchesTurn(task, event) {
   return inputs?.length === 1 && inputs[0] === task.prompt
 }
 
+// Terminal activity only informs the sidebar. It cannot authorize a reply.
+export function codexActivity(run, data) {
+  const stream = (run.partial || '') + data
+  const prefix = '\x1b]7501;'
+  const start = stream.lastIndexOf(prefix)
+  const tail = stream.slice(start < 0 ? -prefix.length : start)
+  run.partial = tail.length <= 512 && !/\x07|\x1b\\/.test(tail) ? tail : ''
+  for (const match of stream.matchAll(/\x1b\]7501;state=(\w+):app=codex(?:[:][^\x07\x1b]*)?(?:\x07|\x1b\\)/g)) {
+    if (match[1] === 'blocked') run.attention = true
+    if (match[1] === 'working' || match[1] === 'idle' || match[1] === 'done') run.attention = false
+  }
+}
+
 export class Terminals {
   runs = new Map()
   starting = new Set()
@@ -111,7 +124,13 @@ export class Terminals {
         name: 'xterm-256color', env: { ...process.env, TERM: 'xterm-256color' } })
       this.runs.set(key, run)
       run.pty.onData(data => {
-        if (this.runs.get(key) === run) this.output(key, run.id, data)
+        if (this.runs.get(key) !== run) return
+        if (!shell && task.agent === 'codex') {
+          const previous = run.attention
+          codexActivity(run, data)
+          if (previous !== run.attention) this.changed()
+        }
+        this.output(key, run.id, data)
       })
       run.pty.onExit(({ exitCode }) => {
         if (this.runs.get(key) !== run) return
@@ -144,6 +163,10 @@ export class Terminals {
     const run = this.runs.get(key)
     if (!run || run.id !== id || typeof data !== 'string') return
     run.pty.write(data)
+    if (run.attention && data.includes('\r')) {
+      run.attention = false
+      this.changed()
+    }
     if (data.includes('\r') && run.status === 'needs-you') {
       run.status = 'working'
       this.changed()
@@ -173,4 +196,3 @@ export class Terminals {
     }
   }
 }
-

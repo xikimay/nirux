@@ -228,4 +228,3 @@ export function destination(connection, task, entries, caps) {
   return JSON.stringify({ connection, id: task.id, created: task.createdAt, owner: task.owner,
     profile: task.binding, space: task.space?.id, agent: task.agent, wait, permission })
 }
-

@@ -77,4 +77,3 @@ async function checkCodex() {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 }
-

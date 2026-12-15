@@ -22,4 +22,8 @@ for (const path of ['dist', 'package.json', ...['lib', 'package.json', 'LICENSE'
   await cp(path, root + path, { recursive: true, filter: file => !file.endsWith('.pdb') })
 }
 await cp('../../LICENSE', root + 'LICENSE')
+for (const file of ['@xterm/xterm/LICENSE', '@xterm/addon-fit/LICENSE', 'qrcode/license',
+  'qrcode/node_modules/pngjs/LICENSE', 'dijkstrajs/LICENSE.md']) {
+  await cp('node_modules/' + file, root + 'notices/' + file.replaceAll('/', '-'))
+}
 console.log(dir + '/Nirux.exe')

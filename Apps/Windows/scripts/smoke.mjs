@@ -44,7 +44,7 @@ process.stdin.on('data', chunk => console.log('Received ' + String(chunk).trim()
 `, { mode: 0o755 })
 
 let app
-const cloud = windows ? await cloudCheck(state) : undefined
+const cloud = await cloudCheck(state)
 const errors = []
 async function launch() {
   const env = { ...process.env, NIRUX_STATE_DIR: state, CODEX_HOME: join(root, 'codex') }
@@ -69,7 +69,7 @@ try {
   await page.getByText('Create and start').click()
   await page.locator('.row', { hasText: 'Needs you' }).waitFor()
   await page.getByText('Promote agent').click()
-  await page.locator('.row .avatar').waitFor()
+  await page.locator('.row.active .avatar').waitFor()
   await page.locator('.xterm-helper-textarea').focus()
   await page.keyboard.type('Canal')
   await page.keyboard.press('Enter')
@@ -80,15 +80,22 @@ try {
   await page.locator('#diff', { hasText: 'routes.md' }).waitFor()
   const before = await page.evaluate(async () => (await window.nirux.call('snapshot')).value.tasks[0])
   assert.ok(before.thread)
-  await cloud?.connect(page)
+  if (!windows) {
+    await app.evaluate(({ safeStorage }) => {
+      safeStorage.isEncryptionAvailable = () => true
+      safeStorage.encryptString = () => Buffer.from('mock vault')
+    })
+  }
+  await cloud.connect(page)
+  if (!windows) await cloud.disconnect(page)
   await app.close()
   app = undefined
   page = await launch()
-  await page.locator('.row .avatar').waitFor()
+  await page.locator('.row.active .avatar').waitFor()
   await page.getByText('Resume Codex', { exact: true }).click()
   await page.locator('.xterm-rows', { hasText: 'Resumed ' + before.thread }).waitFor()
   await page.screenshot({ path: 'out/screens/resumed.png' })
-  await cloud?.disconnect(page)
+  if (windows) await cloud.disconnect(page)
   assert.deepEqual(errors, [])
   console.log('Git, PTY input, Codex notification fixture, diff, avatar and restart passed on', process.platform)
 } catch (error) {
@@ -99,8 +106,7 @@ try {
   }
   throw error
 } finally {
-  cloud?.close()
+  cloud.close()
   await app?.close()
   rmSync(root, { force: true, recursive: true, maxRetries: 5 })
 }
-

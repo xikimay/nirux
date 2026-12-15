@@ -155,4 +155,3 @@ test('disconnect clears the vault, restarts preserve the alias, stale clients lo
   assert.equal(next.snapshot().alias, first.alias)
   assert.deepEqual(next.snapshot().sharing, {})
 })
-

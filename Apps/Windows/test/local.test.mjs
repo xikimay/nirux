@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { Workspace } from '../src/workspace.mjs'
-import { matchesTurn, Terminals } from '../src/terminal.mjs'
+import { codexActivity, matchesTurn, Terminals } from '../src/terminal.mjs'
 import { character } from '../src/character.mjs'
 
 test('a repository with spaces, two tasks and a restart keep separate worktrees and the original base', async t => {
@@ -68,3 +68,13 @@ test('bind only the first matching turn and queue against the live process and e
   assert.equal(await manager.queue(task, run, message, () => true), 'refused')
 })
 
+
+test('split Codex trust signals only change the attention indicator', () => {
+  const run = { verified: false }
+  codexActivity(run, 'line\x1b]750')
+  codexActivity(run, '1;state=blocked:app=codex:kind=permission:id=startup/trust\x1b\\')
+  assert.equal(run.attention, true)
+  assert.equal(run.verified, false)
+  codexActivity(run, '\x1b]7501;state=working:app=codex\x07')
+  assert.equal(run.attention, false)
+})

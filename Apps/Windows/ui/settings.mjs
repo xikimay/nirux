@@ -134,4 +134,3 @@ export function settings(state) {
   }
   return { update, share }
 }
-

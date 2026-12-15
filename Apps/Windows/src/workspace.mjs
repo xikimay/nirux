@@ -100,4 +100,3 @@ export class Workspace {
     return [status, changes].filter(Boolean).join('\n\n') || 'No changes yet.'
   }
 }
-

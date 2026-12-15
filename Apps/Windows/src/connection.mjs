@@ -158,4 +158,3 @@ export class Connection {
       rows: rows.map(row => ({ ...row, here: own.some(line => line.id === row.id) })) }
   }
 }
-

@@ -89,4 +89,3 @@ label input:not([type=checkbox]), select, textarea { width: 100%; margin-top: 6p
 #offer img { width: min(100%, 320px); display: block; margin: 10px auto }
 #offer strong { font-size: 26px; letter-spacing: 3px; display: block }
 #notice { position: fixed; inset: auto 20px 24px auto; margin: 0; padding: 14px 18px; border: 1px solid #ffffff24; border-radius: 10px; max-width: 530px; overflow-wrap: anywhere; background: #373947; color: white; box-shadow: 0 8px 25px #0006 }
-

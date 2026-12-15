@@ -236,4 +236,3 @@ call('snapshot').then(initial => {
   update(initial)
   api.onState(update)
 })
-

@@ -48,7 +48,7 @@ function desktopWindow(dir) {
       spaces: workspace.data.spaces, selected: workspace.data.selected,
       tasks: workspace.data.tasks.map(({ prompt, ...task }) => task),
       runs: Object.fromEntries([...terminals.runs].map(([key, run]) =>
-        [key, { id: run.id, status: run.status, ambiguous: run.ambiguous }])),
+        [key, { id: run.id, status: run.attention ? 'needs-you' : run.status, ambiguous: run.ambiguous }])),
       cloud: cloud.snapshot()
     }
   }
@@ -115,10 +115,9 @@ function desktopWindow(dir) {
   const poll = setInterval(() => cloud.refresh(), 4000)
   win.on('closed', () => {
     clearInterval(poll)
-    cloud.current?.client.close()
     for (const key of terminals.runs.keys()) terminals.stop(key)
+    cloud.current?.client.close()
     app.quit()
   })
   win.loadFile(page)
 }
-

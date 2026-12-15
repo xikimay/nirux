@@ -7,4 +7,3 @@ contextBridge.exposeInMainWorld('nirux', {
   onState: fn => ipcRenderer.on('state', (_, data) => fn(data)),
   onData: fn => ipcRenderer.on('data', (_, ...args) => fn(...args))
 })
-

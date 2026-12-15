@@ -86,4 +86,3 @@ test('Cloud #40 with PGlite · one Mac, two PCs, phone, same names, restart and 
     assert.ok(!(await a.list(caps)).some(t => t.profile?.id === one.task.id))
     assert.equal((await a.call('tasks')).find(t => t.id === first.id).status, 'stopped')
   })
-

@@ -8,9 +8,7 @@ const published = (alias, name) => fitted(alias + ' · ' + name)
 const sourceId = secret => createHash('sha256').update(secret).digest('hex')
 
 function write(line, type, data) {
-  const item = { key: randomUUID(), event: { type, data } }
-  line.pending.push(item)
-  return item
+  line.pending.push({ key: randomUUID(), event: { type, data } })
 }
 
 function closeWait(line, by) {
@@ -27,13 +25,14 @@ function describe(line, type, data) {
 }
 
 export function newSharing() {
-  return { secret: randomUUID(), revision: 0, spaces: {}, lines: [], released: [] }
+  return { secret: randomUUID(), revision: 0, spaces: {}, lines: [], managed: [] }
 }
 
 export class Sharing {
   constructor(client, state, alias, workspace, terminals, persist, images) {
     Object.assign(this, { client, state, alias, workspace, terminals, persist, images })
     this.confirmed = new Set()
+    this.published = null
     for (const line of state.lines) {
       if (line.wait?.inFlight) closeWait(line)
     }
@@ -192,8 +191,10 @@ export class Sharing {
       line.after = entries.at(-1)?.seq ?? line.after
     }
     if (!caps.direct || !valid()) return
-    line.addressed = true
-    this.persist()
+    if (!line.addressed) {
+      line.addressed = true
+      this.persist()
+    }
     const { head } = await direct({ type: 'poll', capability: { target: line.target, mode: 'send' } })
     if (!head || !valid() || head.mode !== 'send' || head.target !== line.target) return
     const text = await this.prompt(line, head)
@@ -207,17 +208,17 @@ export class Sharing {
   async profiles() {
     const { state, workspace, terminals } = this
     const agents = []
-    const journalOnly = [...state.released]
+    const journalOnly = []
     const ordinary = []
     for (const task of workspace.data.tasks) {
       if (!eligible(task) || !state.spaces[task.spaceId]) continue
       const line = state.lines.find(l => l.local === task.id && this.current(l))
       if (!state.spaces[task.spaceId].profiles) {
-        if (line) journalOnly.push(line.key)
+        if (line && state.managed.includes(line.key)) journalOnly.push(line.key)
         continue
       }
       if (!task.character) {
-        if (line) ordinary.push(line.key)
+        if (line && state.managed.includes(line.key)) ordinary.push(line.key)
         continue
       }
       const run = terminals.runs.get(task.id)
@@ -225,26 +226,30 @@ export class Sharing {
         character: task.character, cli: task.agent, status: run?.status || 'stopped',
         ...(line && { journal: line.key, thread: !!run?.verified && !!line.id && line.thread === task.thread }) })
     }
-    if (!agents.length && !state.revision) return
+    const content = JSON.stringify({ agents, ordinary, journalOnly })
+    if (!agents.length && !ordinary.length && !state.presencePending) return
+    if (this.published?.content === content && (!agents.length || Date.now() < this.published.renew)) return
     const revision = ++state.revision
+    state.managed = [...agents.flatMap(agent => agent.journal ?? []), ...ordinary, ...journalOnly]
+    state.presencePending = true
     this.persist()
     const result = await this.client.call('agents/' + sourceId(state.secret), 'PUT',
       { secret: state.secret, revision, agents, ordinary, journalOnly })
     check(result.revision === revision)
-    state.released = state.released.filter(key => !journalOnly.includes(key))
-    this.persist()
+    this.published = { content, renew: Date.now() + 45000 }
+    if (!agents.length && !ordinary.length) {
+      state.presencePending = false
+      state.managed = []
+      this.persist()
+    }
   }
 
   async sync(caps) {
     if (caps.version < 3) return
     this.reconcile()
     for (const line of [...this.state.lines]) {
-      if (!line.retired || line.attempted) {
-        if (!line.attempted) {
-          line.attempted = true
-          this.persist()
-        }
-        await this.confirm(line)
+      if (!line.retired || line.id) {
+        if (!line.retired) await this.confirm(line)
         if (!line.retired) {
           const task = this.task(line)
           const status = this.terminals.runs.get(line.local)?.status ?? 'stopped'
@@ -259,8 +264,7 @@ export class Sharing {
         if (line.retired || await this.owns(line)) await this.deliver(line, caps)
         await this.flush(line)
       }
-      if (line.retired && !line.pending.length) {
-        if (this.state.revision) this.state.released.push(line.key)
+      if (line.retired && (!line.id || !line.pending.length)) {
         this.state.lines.splice(this.state.lines.indexOf(line), 1)
         this.persist()
       }
@@ -268,4 +272,3 @@ export class Sharing {
     if (caps.presence) await this.profiles()
   }
 }
-
