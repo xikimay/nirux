@@ -7,6 +7,10 @@ const eligible = task => task && task.private === false && !task.lead && !task.r
 const published = (alias, name) => fitted(alias + ' · ' + name)
 const sourceId = secret => createHash('sha256').update(secret).digest('hex')
 
+function verified(line, task, run) {
+  return run?.verified && run.status !== 'stopped' && !!line.thread && task.thread === line.thread
+}
+
 function write(line, type, data) {
   line.pending.push({ key: randomUUID(), event: { type, data } })
 }
@@ -55,6 +59,12 @@ export class Sharing {
 
   reconcile() {
     const { lines, spaces } = this.state
+    for (const task of this.workspace.data.tasks) {
+      if (!eligible(task) || task.agent !== 'codex' || !spaces[task.spaceId] ||
+          lines.some(l => l.local === task.id && l.spaceId === task.spaceId && !l.retired)) continue
+      lines.push({ local: task.id, spaceId: task.spaceId, key: randomUUID(),
+        title: published(this.alias, task.title), thread: task.thread, pending: [], sent: {}, after: 0 })
+    }
     for (const line of lines) {
       if (line.retired) continue
       const task = this.task(line)
@@ -66,15 +76,20 @@ export class Sharing {
         write(line, 'task.status', { status: 'stopped' })
         continue
       }
-      if (line.wait && !line.wait.inFlight && (!run?.verified || run.id !== line.wait.worker || run.status !== 'needs-you'))
-        closeWait(line)
       if (run?.verified && task.thread && !line.thread) line.thread = task.thread
-    }
-    for (const task of this.workspace.data.tasks) {
-      if (!eligible(task) || task.agent !== 'codex' || !spaces[task.spaceId] ||
-          lines.some(l => l.local === task.id && !l.retired)) continue
-      lines.push({ local: task.id, spaceId: task.spaceId, key: randomUUID(), target: randomUUID(),
-        title: published(this.alias, task.title), thread: task.thread, pending: [], sent: {}, after: 0 })
+      const worker = verified(line, task, run) ? run.id : undefined
+      if (line.wait && !line.wait.inFlight && (worker !== line.wait.worker || run?.status !== 'needs-you'))
+        closeWait(line)
+      // The journal survives a restart. Its send address belongs to one verified process only.
+      if (line.target && (!worker || worker !== line.worker)) {
+        if (line.addressed) describe(line, 'task.status', { status: 'stopped' })
+        delete line.worker
+        delete line.target
+      }
+      if (worker && !line.target) {
+        line.worker = worker
+        line.target = randomUUID()
+      }
     }
     this.persist()
   }
@@ -83,7 +98,7 @@ export class Sharing {
     this.reconcile()
     const line = this.state.lines.find(l => l.local === task.id && this.current(l))
     const worker = this.terminals.runs.get(task.id)
-    if (!line || !worker?.verified || !task.thread || line.thread !== task.thread) return
+    if (!line || !verified(line, task, worker)) return
     closeWait(line)
     if (typeof message === 'string' && message.trim()) {
       const text = fitted(message.replace(/^.*nirux-reply-.*$/gm, '[attached image]'), 3000)
@@ -151,8 +166,9 @@ export class Sharing {
   async deliver(line, caps) {
     const task = this.task(line)
     const run = this.terminals.runs.get(line.local)
-    const valid = () => this.current(line) && this.confirmed.has(line.key) && run?.verified &&
-      run === this.terminals.runs.get(task.id) && !!line.thread && task.thread === line.thread &&
+    const target = line.target
+    const valid = () => this.current(line) && this.confirmed.has(line.key) && verified(line, task, run) &&
+      run === this.terminals.runs.get(task.id) && line.worker === run.id && !!target && line.target === target &&
       this.workspace.data.tasks.filter(t => t.thread === line.thread).length === 1
     const direct = body => this.client.call('tasks/' + line.id + '/direct/mac', 'POST', { line: line.key, ...body })
     if (!valid()) {
@@ -195,11 +211,11 @@ export class Sharing {
       line.addressed = true
       this.persist()
     }
-    const { head } = await direct({ type: 'poll', capability: { target: line.target, mode: 'send' } })
-    if (!head || !valid() || head.mode !== 'send' || head.target !== line.target) return
+    const { head } = await direct({ type: 'poll', capability: { target, mode: 'send' } })
+    if (!head || !valid() || head.mode !== 'send' || head.target !== target) return
     const text = await this.prompt(line, head)
     if (!valid() || !(await this.client.protocol()).direct || !valid()) return
-    const { granted, receipt } = await direct({ type: 'take', id: head.id, target: line.target })
+    const { granted, receipt } = await direct({ type: 'take', id: head.id, target })
     if (granted !== true || receipt?.state !== 'claimed' || receipt.id !== head.id) return
     const state = text && valid() ? await this.terminals.queue(task, run, text, valid) : 'refused'
     await direct({ type: 'finish', id: head.id, state })
@@ -224,7 +240,7 @@ export class Sharing {
       const run = terminals.runs.get(task.id)
       agents.push({ id: task.id, title: published(this.alias, task.title), space: this.space(task),
         character: task.character, cli: task.agent, status: run?.status || 'stopped',
-        ...(line && { journal: line.key, thread: !!run?.verified && !!line.id && line.thread === task.thread }) })
+        ...(line && { journal: line.key, thread: !!line.id && !!verified(line, task, run) }) })
     }
     const content = JSON.stringify({ agents, ordinary, journalOnly })
     if (!agents.length && !ordinary.length && !state.presencePending) return

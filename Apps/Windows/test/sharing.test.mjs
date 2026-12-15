@@ -44,6 +44,53 @@ test('withdrawal before a lost creation retry cannot create a private task on re
   assert.deepEqual(state.lines, [])
 })
 
+test('a send address survives a network outage but never a stop, replacement or legacy restore', async () => {
+  for (const change of ['stop', 'replace', 'legacy']) {
+    const { task, sharing, line, client, received, terminals, run, saved } = fixture()
+    const { target, key } = line
+    assert.ok(target && target !== run.id)
+    client.journal = async () => []
+    await assert.rejects(sharing.deliver(line, caps), /Unexpected request/)
+    sharing.reconcile()
+    assert.equal(line.target, target)
+    const replacement = { ...run, id: randomUUID() }
+    if (change === 'stop') {
+      terminals.runs.delete(task.id)
+      sharing.reconcile()
+      assert.equal(saved.at(-1).lines[0].target, undefined)
+      terminals.runs.set(task.id, { ...replacement, verified: false })
+      sharing.reconcile()
+      assert.equal(line.target, undefined)
+    }
+    if (change === 'legacy') delete line.worker
+    terminals.runs.set(task.id, replacement)
+    const state = structuredClone(sharing.state)
+    const restored = new Sharing(client, state, sharing.alias, sharing.workspace, terminals, () => {})
+    restored.confirmed.add(key)
+    restored.reconcile()
+    const [current] = state.lines
+    assert.equal(current.key, key)
+    assert.ok(current.target && current.target !== target && current.target !== replacement.id)
+    client.call = async (_path, _method, action) => {
+      assert.equal(action.type, 'poll')
+      assert.equal(action.capability.target, current.target)
+      return { head: { target, mode: 'send', text: 'Old send', id: randomUUID() } }
+    }
+    await restored.deliver(current, caps)
+    assert.deepEqual(received, [])
+  }
+})
+
+test('replacing a process between reconciliation and polling cannot publish its previous address', async () => {
+  const { task, sharing, line, client, terminals, run } = fixture()
+  terminals.runs.set(task.id, { ...run, id: randomUUID() })
+  line.addressed = true
+  const calls = []
+  client.call = async (_path, _method, body) => calls.push(body)
+  await sharing.deliver(line, caps)
+  assert.deepEqual(calls, [{ type: 'poll', line: line.key, capability: null }])
+})
+
 test('direct replies require a current grant and cannot cross a worker replacement or withdrawal', async () => {
   for (const change of ['worker', 'withdraw', 'thread', 'capability', 'grant', 'target', 'command']) {
     const { task, sharing, line, client, received, terminals, run } = fixture()
@@ -98,6 +145,20 @@ test('a lost queue result survives restart without a second attempt or a false r
   const restored = state.lines[0]
   assert.equal(restored.wait, undefined)
   assert.deepEqual(restored.pending.at(-1).event, { type: 'wait.closed', data: { wait: id } })
+})
+
+test('an uncertain CLI exit closes the wait without a delivery receipt or another injection', async () => {
+  const { client, sharing, task, terminals, line } = fixture()
+  const { id } = line.wait
+  client.journal = async () => [{ type: 'message', seq: 4, data: { from: 'user', text: 'Hi', answers: id } }]
+  client.call = async () => [{ id: line.id, agent: 'codex', title: line.title, space: { id: task.spaceId },
+    owner: desktop, wanted: desktop }]
+  let attempts = 0
+  terminals.queue = () => { attempts++; return 'uncertain' }
+  await sharing.deliver(line, { ...caps, direct: false })
+  await sharing.deliver(line, { ...caps, direct: false })
+  assert.equal(attempts, 1)
+  assert.deepEqual(line.pending.at(-1).event, { type: 'wait.closed', data: { wait: id } })
 })
 
 test('identical profile snapshots wait for renewal and withdrawal only releases opted-out journals', async () => {

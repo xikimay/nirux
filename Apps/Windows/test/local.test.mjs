@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -68,6 +68,25 @@ test('bind only the first matching turn and queue against the live process and e
   assert.equal(await manager.queue(task, run, message, () => true), 'refused')
 })
 
+test('only a failed launch proves refusal, and a pending queue cannot follow a restart', async t => {
+  const path = mkdtempSync(join(tmpdir(), 'nirux-exit-'))
+  t.after(() => rmSync(path, { force: true, recursive: true }))
+  const manager = new Terminals({}, [], () => {}, () => {}, () => {})
+  const task = { id: randomUUID(), thread: randomUUID(), path }
+  const run = { verified: true, status: 'needs-you', command: [join(path, 'missing.exe')] }
+  manager.runs.set(task.id, run)
+  const queue = () => manager.queue(task, run, 'Hello', () => true)
+  assert.equal(await queue(), 'refused')
+  run.command = [process.execPath, '-e', 'require("fs").appendFileSync("attempts", "1"); process.exit(1)']
+  assert.equal(await queue(), 'uncertain')
+  assert.equal(readFileSync(join(path, 'attempts'), 'utf8'), '1')
+  assert.equal(run.status, 'needs-you')
+  run.command = [process.execPath, '-e', 'process.exit(0)']
+  const pending = queue()
+  manager.finish(task.id, run)
+  await assert.rejects(manager.start(task), /pending Codex command/)
+  assert.equal(await pending, 'uncertain')
+})
 
 test('split Codex trust signals only change the attention indicator', () => {
   const run = { verified: false }

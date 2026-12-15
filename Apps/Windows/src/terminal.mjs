@@ -10,6 +10,7 @@ import { samePath } from './workspace.mjs'
 
 const windows = process.platform === 'win32'
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
+const execute = promisify(execFile)
 
 export function command(name, path = process.env.PATH) {
   const dirs = path.split(delimiter).map(dir => dir.replace(/^"|"$/g, '')).filter(isAbsolute)
@@ -81,6 +82,7 @@ export function codexActivity(run, data) {
 export class Terminals {
   runs = new Map()
   starting = new Set()
+  queueing = new Set()
 
   constructor(workspace, notify, output, changed, turn, resolve = command) {
     Object.assign(this, { workspace, notify, output, changed, turn, resolve })
@@ -89,6 +91,7 @@ export class Terminals {
   async start(task, shell = false) {
     const key = task.id + (shell ? ':shell' : '')
     if (this.runs.has(key) || this.starting.has(key)) return
+    if (this.queueing.has(key)) throw new Error('Wait for the pending Codex command to finish before resuming.')
     this.starting.add(key)
     const run = { id: randomUUID(), status: 'working', verified: false }
     try {
@@ -180,19 +183,28 @@ export class Terminals {
   }
 
   async queue(task, run, text, valid) {
-    const lastTurn = run.lastTurn
+    const { id, thread } = task
+    const current = () => run.verified && this.runs.get(id) === run && task.thread === thread && valid()
+    if (!uuid.test(thread) || !current() || this.queueing.has(id)) return 'refused'
     const [file, ...args] = run.command
-    if (!run.verified || !uuid.test(task.thread) || this.runs.get(task.id) !== run || !valid()) return 'refused'
+    const lastTurn = run.lastTurn
+    this.queueing.add(id)
+    let attempt
     try {
-      await promisify(execFile)(file, [...args, 'queue', '--thread=' + task.thread, '--message=' + text],
+      attempt = execute(file, [...args, 'queue', '--thread=' + thread, '--message=' + text],
         { cwd: task.path, windowsHide: true, timeout: 30000 })
-      if (this.runs.get(task.id) === run && run.status === 'needs-you' && run.lastTurn === lastTurn) {
-        run.status = 'working'
-        this.changed()
-      }
-      return 'delivered'
-    } catch (error) {
-      return error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'uncertain' : 'refused'
+      await attempt
+    } catch {
+      // Once the CLI started, even a nonzero exit can follow a successful enqueue.
+      return attempt?.child.pid ? 'uncertain' : 'refused'
+    } finally {
+      this.queueing.delete(id)
     }
+    if (!current()) return 'uncertain'
+    if (run.status === 'needs-you' && run.lastTurn === lastTurn) {
+      run.status = 'working'
+      this.changed()
+    }
+    return 'delivered'
   }
 }

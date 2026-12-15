@@ -6,9 +6,18 @@ import { PNG } from 'pngjs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Cloud, desktop } from '../src/cloud.mjs'
+import { Connection } from '../src/connection.mjs'
 import { Sharing, newSharing } from '../src/sharing.mjs'
 
 const source = process.env.NIRUX_CLOUD_FIXTURE
+const contract = { skip: !source && 'Set NIRUX_CLOUD_FIXTURE to the combined Cloud #39/#40 checkout' }
+
+async function server(t) {
+  const { fixture } = await import(pathToFileURL(resolve(source, 'apps/api/src/edge/direct-fixture.ts')))
+  const f = await fixture()
+  t.after(() => f.close())
+  return f
+}
 
 async function pair(api, owner) {
   const { id, qr } = await owner.offer({ id: 'phones', secret: 'phone-secret' })
@@ -62,11 +71,9 @@ function pc(server, alias, previous) {
   return { state, task, space, received, sharing }
 }
 
-test('Cloud #40 with PGlite · one Mac, two PCs, phone, same names, restart and revocation',
-  { skip: !source && 'Set NIRUX_CLOUD_FIXTURE to the Cloud #40 checkout' }, async t => {
-    const { fixture } = await import(pathToFileURL(resolve(source, 'apps/api/src/edge/direct-fixture.ts')))
-    const f = await fixture()
-    t.after(() => f.close())
+test('Cloud #39/#40 with PGlite · one Mac, two PCs, phone, same names, restart and revocation',
+  contract, async t => {
+    const f = await server(t)
     const transport = (url, init) => f.api.fetch(new Request(url, init))
     const connect = () => new Cloud('https://fixture.invalid', { id: 'owner', secret: 'token' }, transport)
     const a = connect()
@@ -109,7 +116,8 @@ test('Cloud #40 with PGlite · one Mac, two PCs, phone, same names, restart and 
     assert.equal((await phone.request('/tasks')).status, 200)
     const direct = (line, text) => phone.request('/tasks/' + line.id + '/direct', { type: 'send',
       message: { id: randomUUID(), target: line.target, mode: 'send', text, images: [] } })
-    assert.equal((await direct(first, 'From phone')).status, 200)
+    assert.equal((await direct(first, 'Old address')).status, 409)
+    assert.equal((await direct(again.state.lines[0], 'From phone')).status, 200)
     await again.sharing.sync(caps)
     assert.deepEqual(again.received, [[one.task.thread, 'From phone']])
     assert.equal((await direct(second, 'Revoked')).status, 200)
@@ -117,9 +125,160 @@ test('Cloud #40 with PGlite · one Mac, two PCs, phone, same names, restart and 
     assert.equal((await phone.request('/tasks')).status, 401)
     await two.sharing.sync(caps)
     assert.deepEqual(two.received, [])
-    assert.ok((await b.journal(second.id)).some(e => e.type === 'direct.receipt' && e.data.state === 'refused'))
+    assert.deepEqual((await b.journal(second.id)).filter(e => e.type === 'direct.receipt')
+      .map(e => e.data.state), ['refused'])
     delete again.state.spaces[again.space.id]
     await again.sharing.sync(caps)
     assert.ok(!(await a.list(caps)).some(t => t.profile?.id === one.task.id))
     assert.equal((await a.call('tasks')).find(t => t.id === first.id).status, 'stopped')
   })
+
+async function connectedPC(t) {
+  const f = await server(t)
+  const space = { id: randomUUID(), name: 'Atlas' }
+  const task = { id: randomUUID(), spaceId: space.id, title: 'Routes', private: false,
+    agent: 'codex', thread: randomUUID() }
+  const workspace = { data: { aliases: {}, tasks: [task], spaces: [space] }, space: () => space, save() {} }
+  let saved
+  const store = {
+    save(record) { saved = structuredClone(record) },
+    load() { return structuredClone(saved) },
+    clear() { saved = undefined }
+  }
+  const attempts = []
+  const terminals = { runs: new Map(), outcome: 'delivered', queue(t, worker, text, valid) {
+    assert.ok(valid())
+    assert.equal(worker, terminals.runs.get(t.id))
+    attempts.push([t.thread, text])
+    return this.outcome
+  } }
+  const start = () => terminals.runs.set(task.id, { id: randomUUID(), verified: true, status: 'working' })
+  const network = { offline: false, lose: null }
+  const transport = async (url, init) => {
+    if (network.offline) throw new Error('Offline')
+    const response = await f.api.fetch(new Request(url, init))
+    if (network.lose && url.endsWith('/direct/mac') && JSON.parse(init.body).type === network.lose) {
+      assert.ok(response.ok)
+      network.lose = null
+      throw new Error('Response lost')
+    }
+    return response
+  }
+  const open = () => new Connection(store, '.', workspace, terminals, () => {}, transport)
+  const pc = open()
+  start()
+  await pc.connect('https://fixture.invalid', 'owner', 'token')
+  pc.share(pc.snapshot().id, space.id, true, false)
+  const sync = async connection => {
+    await connection.refresh()
+    assert.equal(connection.snapshot().error, '')
+  }
+  await sync(pc)
+  const id = pc.current.sharing.state.lines[0].id
+  const target = async () => (await pc.current.client.call('tasks')).find(t => t.id === id).directMessagesV1?.target
+  const receipts = async key => (await pc.current.client.journal(id))
+    .filter(e => e.type === 'direct.receipt' && e.data.id === key).map(e => e.data.state)
+  const send = (target, text, key = randomUUID()) => f.post('/tasks/' + id + '/direct', { type: 'send',
+    message: { id: key, target, mode: 'send', text, images: [] } }, true)
+  const enqueue = async (target, text) => {
+    const key = randomUUID()
+    assert.deepEqual(await (await send(target, text, key)).json(), { id: key, state: 'queued' })
+    return key
+  }
+  return { pc, open, sync, network, attempts, terminals, task, start, id, target, send, enqueue, receipts }
+}
+
+test('Cloud #39/#40 · only the same process can drain a queue after an outage', contract, async t => {
+  const { pc, open, sync, network, attempts, terminals, task, start, id, target, send, enqueue, receipts } =
+    await connectedPC(t)
+  const original = await target()
+  network.offline = true
+  const live = await enqueue(original, 'Same worker')
+  pc.current.sharing.reconcile()
+  await pc.refresh()
+  assert.match(pc.snapshot().error, /Refresh failed/)
+  network.offline = false
+  await sync(pc)
+  assert.equal(await target(), original)
+  assert.deepEqual(await (await send(original, 'Same worker', live)).json(), { id: live, state: 'delivered' })
+  await sync(pc)
+  assert.deepEqual(await receipts(live), ['claimed', 'delivered'])
+  assert.deepEqual(attempts, [[task.thread, 'Same worker']])
+
+  const old = await enqueue(original, 'Before stop')
+  network.offline = true
+  terminals.runs.delete(task.id)
+  pc.current.sharing.reconcile()
+  start()
+  const restored = open()
+  restored.restore()
+  network.offline = false
+  await sync(restored)
+  assert.equal(restored.current.sharing.state.lines[0].id, id)
+  const fresh = await target()
+  assert.ok(fresh && fresh !== original)
+  assert.deepEqual(await receipts(old), ['refused'])
+  assert.equal((await send(original, 'Stale draft')).status, 409)
+  assert.equal((await send(fresh, 'Before stop', old)).status, 409)
+  assert.deepEqual(attempts, [[task.thread, 'Same worker']])
+  const next = await enqueue(fresh, 'Fresh gesture')
+  await sync(restored)
+  await sync(restored)
+  assert.deepEqual(await receipts(next), ['claimed', 'delivered'])
+  assert.deepEqual(attempts, [[task.thread, 'Same worker'], [task.thread, 'Fresh gesture']])
+
+  const replaced = await enqueue(fresh, 'No stop observed')
+  start()
+  await sync(restored)
+  assert.notEqual(await target(), fresh)
+  assert.deepEqual(await receipts(replaced), ['refused'])
+  assert.equal(attempts.length, 2)
+  await restored.disconnect(restored.snapshot().id)
+  assert.equal(await target(), undefined)
+  await restored.connect('https://fixture.invalid', 'owner', 'token')
+  assert.deepEqual(restored.snapshot().sharing, {})
+})
+
+test('Cloud #39/#40 · lost grants, lost acknowledgements and CLI errors never replay', contract, async t => {
+  const { pc, sync, network, attempts, terminals, task, target, enqueue, receipts } = await connectedPC(t)
+  const address = await target()
+  for (const action of ['take', 'finish']) {
+    const id = await enqueue(address, action)
+    network.lose = action
+    await pc.refresh()
+    assert.equal(network.lose, null)
+    assert.match(pc.snapshot().error, /Refresh failed/)
+    await sync(pc)
+    await sync(pc)
+    assert.deepEqual(await receipts(id), ['claimed', action === 'take' ? 'uncertain' : 'delivered'])
+  }
+  terminals.outcome = 'uncertain'
+  const id = await enqueue(address, 'CLI error')
+  await sync(pc)
+  await sync(pc)
+  assert.deepEqual(await receipts(id), ['claimed', 'uncertain'])
+  assert.deepEqual(attempts, [[task.thread, 'finish'], [task.thread, 'CLI error']])
+})
+
+test('Cloud #39/#40 · restart after injection but before finish leaves only an uncertain receipt', contract, async t => {
+  const { pc, open, sync, network, attempts, terminals, task, start, target, enqueue, receipts } =
+    await connectedPC(t)
+  const id = await enqueue(await target(), 'Interrupted')
+  const queue = terminals.queue.bind(terminals)
+  terminals.queue = (...args) => {
+    const result = queue(...args)
+    network.offline = true
+    return result
+  }
+  await pc.refresh()
+  assert.match(pc.snapshot().error, /Refresh failed/)
+  network.offline = false
+  assert.deepEqual(await receipts(id), ['claimed'])
+  start()
+  const restored = open()
+  restored.restore()
+  await sync(restored)
+  await sync(restored)
+  assert.deepEqual(await receipts(id), ['claimed', 'uncertain'])
+  assert.deepEqual(attempts, [[task.thread, 'Interrupted']])
+})
