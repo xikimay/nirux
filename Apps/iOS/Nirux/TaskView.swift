@@ -11,6 +11,7 @@ struct TaskView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var photos: [String?: ReplyPhotos] = [:]
     @State private var key = UUID()
+    @State private var selection: ThreadState.Input?
     @State private var sending = false
     @State private var refusal: String?
     @State private var failed: ThreadSubmission?
@@ -32,7 +33,10 @@ struct TaskView: View {
     }
 
     private var state: ThreadState {
-        ThreadState(owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.waits) {
+        ThreadState(
+            owner: task.owner, status: live.status ?? TaskList.status(task), waits: live.digest.waits,
+            target: list.destination(task.id), selection: selection
+        ) {
             list.isAnswered($0, in: task)
         }
     }
@@ -40,7 +44,7 @@ struct TaskView: View {
     private var drafts: [String?] {
         let saved = list.notes.value
         var waits = Set<String?>(saved.draftReplies(task.id))
-        if !saved.text(task.id).isEmpty { waits.insert(nil) }
+        if !saved.text(task.id).isEmpty || !saved.pictures(task.id).isEmpty { waits.insert(nil) }
         for (wait, attached) in photos where !attached.pictures.isEmpty { waits.insert(wait) }
         if state.input != .readOnly { waits.remove(state.reply?.id) }
         return waits.sorted { ($0 ?? "") < ($1 ?? "") }
@@ -91,9 +95,11 @@ struct TaskView: View {
                 visible = true
                 markRead()
             }
+            .onChange(of: list.journal(of: task).last?.seq) { live.take(list.journal(of: task)) }
             .onChange(of: live.journal.last?.seq) {
                 markRead()
                 reconcile()
+                list.notes.value.reconcile(task.id, journal: live.journal)
             }
             .onChange(of: phase) { markRead() }
             .onChange(of: list.notes.value.follows(task.id)) { markRead() }
@@ -124,7 +130,7 @@ struct TaskView: View {
                     .swipeActions {
                         Button("Delete Draft", role: .destructive) {
                             list.notes.value.edit("", in: task.id, wait: wait)
-                            photos[wait] = nil
+                            attachments(wait).wrappedValue = ReplyPhotos()
                             if drafts.isEmpty { showingDrafts = false }
                         }
                     }
@@ -151,7 +157,12 @@ struct TaskView: View {
     }
 
     private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
-        Binding(get: { photos[wait] ?? ReplyPhotos() }, set: { photos[wait] = $0 })
+        Binding(get: {
+            photos[wait] ?? ReplyPhotos(pictures: list.notes.pictures(list.notes.value.pictures(task.id, wait: wait)))
+        }, set: { updated in
+            photos[wait] = updated
+            list.notes.attach(updated.pictures, in: task.id, wait: wait)
+        })
     }
 
     private var composer: some View {
@@ -163,15 +174,24 @@ struct TaskView: View {
         )
         let pictures = attachments(wait)
         let question = wait.flatMap { live.history.questions[$0] }
+        let submit = { send(state.input, draft: draft, photos: pictures) }
+        let action: ThreadComposerAction
+        if sending { action = .sending }
+        else if case .direct(let address) = state.input, address.mode == .resume { action = .resumeAndSend(submit) }
+        else { action = .send(submit) }
         return ThreadComposer(
-            state: state, reading: reading, note: refusal ?? live.trouble.map { "Not live: \($0)" },
+            state: state, reading: reading, note: refusal ?? list.notes.failure ?? live.trouble.map { "Not live: \($0)" },
             draft: draft, photos: pictures,
-            viewQuestion: question.map { seq in { position.scrollTo(id: seq, anchor: .top) } },
+            choose: {
+                selection = $0
+                refusal = nil
+            },
+            viewQuestion: question.map { seq in { position.scrollTo(id: ThreadHistory.Line.ID.journal(seq), anchor: .top) } },
             latest: {
                 reading = .latest
                 position.scrollTo(edge: .bottom)
             },
-            action: sending ? .sending : .send { send(state.input, draft: draft, photos: pictures) }
+            action: action
         ) {
             ReplyPhotoPicker(photos: pictures, link: list.link)
         }
@@ -180,12 +200,22 @@ struct TaskView: View {
     }
 
     private func send(_ input: ThreadState.Input, draft: Binding<String>, photos: Binding<ReplyPhotos>) {
-        guard !sending, input == state.input else { return }
+        guard !sending, state.available, input == state.input else { return }
         let target: TaskList.ReplyTarget
         switch input {
         case .reply(let wait): target = .wait(wait)
         case .message:
             target = .message(key)
+        case .direct(let address):
+            let message = NiruxCloud.DirectMessage(
+                id: key, to: address, text: draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                images: photos.wrappedValue.pictures.map(\.id)
+            )
+            refusal = list.enqueue(message, in: task.id)
+            guard refusal == nil else { return }
+            key = UUID()
+            photos.wrappedValue = ReplyPhotos()
+            return
         case .readOnly: return
         }
         let typed = draft.wrappedValue
@@ -200,7 +230,8 @@ struct TaskView: View {
                 if draft.wrappedValue.hasPrefix(typed) { draft.wrappedValue.removeFirst(typed.count) }
                 photos.wrappedValue = ReplyPhotos()
                 key = UUID()
-                position.scrollTo(edge: .bottom)
+                if selection == input { selection = nil }
+                if reading == .latest { position.scrollTo(edge: .bottom) }
             } else {
                 failed = submission
                 reconcile()
@@ -216,7 +247,7 @@ struct TaskView: View {
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == failed.text,
            (photos[wait]?.pictures.map(\.id) ?? []) == failed.images {
             list.notes.value.edit("", in: task.id, wait: wait)
-            photos[wait] = nil
+            attachments(wait).wrappedValue = ReplyPhotos()
         }
         self.failed = nil
         refusal = nil

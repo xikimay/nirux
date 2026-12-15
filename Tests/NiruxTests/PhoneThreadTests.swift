@@ -12,6 +12,64 @@ final class PhoneThreadTests: XCTestCase {
         ThreadState(owner: owner, status: status, waits: waits) { $0.answered || sent.contains($0.id) }
     }
 
+    func testPinnedMessageAndReplyNeverSwitchWhenQuestionsArriveOrClose() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let active = ThreadState(owner: .mac, status: .working, waits: [permission, question], target: target) { $0.answered }
+        XCTAssertEqual(active.input, .direct(target))
+        XCTAssertEqual(active.question, question)
+        XCTAssertNil(active.reply)
+        let closed = ThreadState(owner: .mac, status: .idle, waits: [], target: target, selection: .reply(question)) { $0.answered }
+        XCTAssertEqual(closed.input, .reply(question))
+        XCTAssertFalse(closed.available)
+        XCTAssertEqual(closed.free, .direct(target))
+        let moved = ThreadState(owner: .cloud, status: .idle, waits: [question], selection: active.input) { $0.answered }
+        XCTAssertFalse(moved.available)
+        XCTAssertEqual(moved.input, .direct(target))
+        let changed = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let other = ThreadState(owner: .mac, status: .idle, waits: [], target: changed, selection: active.input) { $0.answered }
+        XCTAssertFalse(other.available)
+        XCTAssertEqual(other.input, active.input)
+    }
+
+    func testStoppedMacNeedsExplicitResumeOnTheProvenConversation() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let stale = ThreadState(owner: .mac, status: .stopped, waits: [question], target: target) { $0.answered }
+        XCTAssertEqual(stale.input, .readOnly)
+        let resume = NiruxCloud.DirectTarget(target: target.target, mode: .resume)
+        let ready = ThreadState(owner: .mac, status: .stopped, waits: [], target: resume, selection: .direct(target)) { $0.answered }
+        XCTAssertEqual(ready.input, .direct(resume))
+        XCTAssertTrue(ready.available)
+    }
+
+    func testEqualMessagesKeepTheirTwoRowIDsWhenReceiptsAndJournalArriveOutOfOrder() {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let messages = [UUID(), UUID()].map { NiruxCloud.DirectMessage(id: $0, to: target, text: "Encore", images: []) }
+        var notes = PhoneNotes()
+        for message in messages {
+            notes.edit(message.text, in: "book")
+            XCTAssertTrue(notes.stage(message, in: "book"))
+        }
+        var journal: [NiruxCloud.Entry] = []
+        func lines() -> [ThreadHistory.Line] {
+            ThreadHistory(journal).lines(NiruxCloud.Moment.timeline(journal), including: notes.letters)
+        }
+        let ids = messages.map { ThreadHistory.Line.ID.direct($0.id) }
+        XCTAssertEqual(lines().map(\.id), ids)
+        notes.received(.init(messages[0].id, .queued), in: "book")
+        notes.cancel(messages[0].id)
+        journal.append(.init(seq: 1, data: .direct(messages[0])))
+        XCTAssertEqual(lines().first?.phase, .cancelling)
+        notes.received(.init(messages[0].id, .cancelled), in: "book")
+        XCTAssertEqual(lines().first?.phase, .recorded(.cancelled))
+        journal.append(.init(seq: 2, data: .direct(messages[1])))
+        journal.append(.init(seq: 3, data: .receipt(.init(messages[0].id, .cancelled))))
+        journal.append(.init(seq: 4, data: .receipt(.init(messages[1].id, .active))))
+        notes.reconcile("book", journal: journal)
+        XCTAssertTrue(notes.letters.isEmpty)
+        XCTAssertEqual(lines().map(\.id), ids)
+        XCTAssertEqual(lines().map(\.phase), [.recorded(.cancelled), .recorded(.active)])
+    }
+
     func testMacRequiresAnOpenReplyAndNeverTreatsPermissionAsOne() {
         for status: NiruxCloud.Status? in [.working, .idle, .needsYou, .stopped, nil] {
             XCTAssertEqual(state(status).input, .readOnly)

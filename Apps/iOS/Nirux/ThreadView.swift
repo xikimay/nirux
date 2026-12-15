@@ -48,10 +48,12 @@ struct ThreadView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let letters = list.notes.value.letters.filter { $0.task == task.id }
+        let lines = live.history.lines(live.moments, including: letters)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                ForEach(live.moments) { moment in
-                    row(moment).padding(.horizontal, 20).id(moment.id)
+                ForEach(lines) { line in
+                    row(line).padding(.horizontal, 20)
                 }
             }
             .scrollTargetLayout()
@@ -64,7 +66,7 @@ struct ThreadView: View {
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY < 28
         } action: { _, atEnd in
-            guard atEnd || position.isPositionedByUser || position.viewID(type: Int.self) != nil else { return }
+            guard atEnd || position.isPositionedByUser || position.viewID(type: ThreadHistory.Line.ID.self) != nil else { return }
             if atEnd {
                 reading = .latest
             } else if reading == .latest {
@@ -74,8 +76,11 @@ struct ThreadView: View {
         .onChange(of: live.moments.last) {
             if reading == .latest { position.scrollTo(edge: .bottom) } else { reading = .newActivity }
         }
+        .onChange(of: lines.last?.id) {
+            if reading == .latest { position.scrollTo(edge: .bottom) }
+        }
         .overlay {
-            if live.moments.isEmpty {
+            if lines.isEmpty {
                 ContentUnavailableView(
                     "Nothing Yet", systemImage: "text.bubble",
                     description: Text("What the agent says and does shows here as it happens.")
@@ -85,16 +90,43 @@ struct ThreadView: View {
         .background(scheme == .dark ? HomeBackground.night : Color(uiColor: .systemBackground))
     }
 
-    @ViewBuilder private func row(_ moment: NiruxCloud.Moment) -> some View {
-        switch moment {
-        case .said(let seq, .user, let text, let images):
-            ThreadReply(text: text, delivery: live.history.receipts[seq].map(ThreadDelivery.reply)) {
+    private var waitingForMac: Bool {
+        guard let seen = list.destination(task.id)?.seenAt,
+              let at = try? Date(seen, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) else { return true }
+        return (list.readAt ?? .now).timeIntervalSince(at) > 30
+    }
+
+    private func delivery(_ line: ThreadHistory.Line) -> ThreadDelivery? {
+        guard let id = line.message, let phase = line.phase else {
+            return live.history.receipts[line.moment.id].map(ThreadDelivery.reply)
+        }
+        let cancel: (() -> Void)? = line.mine ? { list.cancelDirect(id) } : nil
+        switch phase {
+        case .local:
+            if let failure = list.notes.failure { return .failed(reason: failure, retry: { list.flushOutbox() }) }
+            return .pending(cancel: cancel)
+        case .cancelling: return .cancelling
+        case .failed(let reason): return .failed(reason: reason, retry: { list.retryDirect(id) })
+        case .recorded(.queued): return waitingForMac ? .deferred(cancel: cancel) : .queued(cancel: cancel)
+        case .recorded(.claimed): return .claimed
+        case .recorded(.delivered): return .delivered
+        case .recorded(.active): return .active
+        case .recorded(.cancelled): return .cancelled
+        case .recorded(.refused): return .refused
+        case .recorded(.uncertain): return .uncertain
+        }
+    }
+
+    @ViewBuilder private func row(_ line: ThreadHistory.Line) -> some View {
+        switch line.moment {
+        case .said(_, .user, let text, let images):
+            ThreadReply(text: text, delivery: delivery(line)) {
                 ForEach(images, id: \.self) { ReplyPhoto(id: $0, task: task.id, list: list) }
             }
         case .said(let seq, .agent, let text, _):
             ThreadMessage(
                 author: task.role?.kind == .agent ? task.title : task.agentName, text: text,
-                question: state.reply.flatMap { live.history.questions[$0.id] } == seq,
+                question: state.question.flatMap { live.history.questions[$0.id] } == seq,
                 latest: seq == live.moments.last?.id
             )
         case .run(_, let steps, let skipped):

@@ -59,7 +59,7 @@ final class LiveTask {
         }
     }
 
-    private func take(_ entries: [NiruxCloud.Entry]) {
+    func take(_ entries: [NiruxCloud.Entry]) {
         let new = entries.drop { $0.seq <= journal.last?.seq ?? 0 }
         guard !new.isEmpty else { return }
         journal += new

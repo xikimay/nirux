@@ -5,31 +5,46 @@ struct ThreadState: Equatable {
     enum Input: Equatable {
         case reply(NiruxCloud.Wait)
         case message
+        case direct(NiruxCloud.DirectTarget)
         case readOnly
     }
 
     let activity: TaskList.Activity
     let input: Input
 
-    init(owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait], answered: (NiruxCloud.Wait) -> Bool) {
+    let question: NiruxCloud.Wait?
+    let free: Input?
+    let available: Bool
+
+    init(
+        owner: NiruxCloud.Side, status: NiruxCloud.Status?, waits: [NiruxCloud.Wait],
+        target: NiruxCloud.DirectTarget? = nil, selection: Input? = nil, answered: (NiruxCloud.Wait) -> Bool
+    ) {
         let open = waits.filter { !answered($0) }
-        if owner == .mac, status == .stopped {
-            activity = .stopped
-            input = .readOnly
-            return
-        }
-        if !open.isEmpty {
-            activity = .asking
-        } else if !waits.isEmpty {
-            activity = .received
+        let stopped = owner == .mac && status == .stopped
+        if stopped { activity = .stopped }
+        else if !open.isEmpty { activity = .asking }
+        else if !waits.isEmpty { activity = .received }
+        else { activity = TaskList.Activity(status: status) }
+        question = stopped ? nil : open.first { if case .reply = $0.ask { true } else { false } }
+        if owner == .cloud {
+            free = .message
+        } else if let target, !stopped || target.mode == .resume {
+            free = .direct(.init(target: target.target, mode: target.mode))
         } else {
-            activity = TaskList.Activity(status: status)
+            free = nil
         }
-        if let reply = open.first(where: { if case .reply = $0.ask { true } else { false } }) {
-            input = .reply(reply)
+        let reply = question.map(Input.reply)
+        if let selection {
+            if case .direct(let old) = selection, case .direct(let current) = free, old.target == current.target {
+                input = .direct(current)
+            } else {
+                input = selection
+            }
         } else {
-            input = owner == .cloud ? .message : .readOnly
+            input = (owner == .mac ? free ?? reply : reply ?? free) ?? .readOnly
         }
+        available = input != .readOnly && (input == free || input == reply)
     }
 
     var reply: NiruxCloud.Wait? {
@@ -43,6 +58,8 @@ struct ThreadHistory {
     enum Receipt { case sent, delivered, missed }
 
     private(set) var receipts: [Int: Receipt] = [:]
+    private(set) var direct: [Int: UUID] = [:]
+    private(set) var deliveries: [UUID: NiruxCloud.DirectReceipt.State] = [:]
     private(set) var questions: [String: Int] = [:]
 
     init(_ journal: [NiruxCloud.Entry]) {
@@ -50,6 +67,11 @@ struct ThreadHistory {
         var replies: [String: [Int]] = [:]
         for entry in journal {
             switch entry.data {
+            case .direct(let message):
+                direct[entry.seq] = message.id
+                deliveries[message.id] = .queued
+            case .receipt(let receipt):
+                deliveries[receipt.id] = receipt.state
             case .message(.agent, _, _, _):
                 lastMessage = entry.seq
             case .message(.user, _, let wait, _):
@@ -83,5 +105,41 @@ struct ThreadSubmission {
         journal.reversed().prefix { $0.seq > after }.contains {
             $0.data == .message(from: .user, text: text, answers: wait, images: images)
         }
+    }
+}
+
+extension ThreadHistory {
+    struct Line: Identifiable {
+        enum ID: Hashable { case journal(Int), direct(UUID) }
+
+        let moment: NiruxCloud.Moment
+        let message: UUID?
+        let phase: PhoneNotes.Letter.Phase?
+        let mine: Bool
+
+        var id: ID { message.map(ID.direct) ?? .journal(moment.id) }
+    }
+
+    func lines(_ moments: [NiruxCloud.Moment], including letters: [PhoneNotes.Letter]) -> [Line] {
+        let local = Dictionary(uniqueKeysWithValues: letters.map { ($0.id, $0.phase) })
+        let recorded = moments.map { moment in
+            let id = direct[moment.id]
+            let own = id.flatMap { local[$0] }
+            let state = id.flatMap { deliveries[$0] }
+            let phase: PhoneNotes.Letter.Phase?
+            switch (state, own) {
+            case (.queued, .cancelling), (.queued, .recorded), (.claimed, .recorded(.uncertain)), (.claimed, .recorded(.refused)):
+                phase = own
+            default:
+                phase = state.map(PhoneNotes.Letter.Phase.recorded)
+            }
+            return Line(moment: moment, message: id, phase: phase, mine: own != nil)
+        }
+        let pending = letters.compactMap { letter -> Line? in
+            guard deliveries[letter.id] == nil else { return nil }
+            let moment = NiruxCloud.Moment.said(seq: 0, by: .user, text: letter.message.text, images: letter.message.images)
+            return Line(moment: moment, message: letter.id, phase: letter.phase, mine: true)
+        }
+        return recorded + pending
     }
 }

@@ -12,6 +12,7 @@ struct ThreadComposer<Picker: View>: View {
     let note: String?
     @Binding var draft: String
     @Binding var photos: ReplyPhotos
+    let choose: (ThreadState.Input) -> Void
     let viewQuestion: (() -> Void)?
     let latest: () -> Void
     let action: ThreadComposerAction
@@ -42,10 +43,21 @@ struct ThreadComposer<Picker: View>: View {
                 }
                 .padding(.vertical, 4)
             } else {
-                if state.activity == .received, !typing {
+                if !state.available {
+                    Label("This destination is no longer available. Your draft is saved.", systemImage: "exclamationmark.circle").font(.footnote)
+                } else if state.activity == .received, !typing, state.free == nil {
                     availability
                 }
                 HStack {
+                    if let question = state.question, state.reply?.id != question.id {
+                        Button("Reply to question", systemImage: "arrowshape.turn.up.left") { choose(.reply(question)) }
+                            .font(.subheadline.weight(.medium))
+                            .disabled(sending)
+                    } else if let free = state.free, state.input != free {
+                        Button("New message", systemImage: "square.and.pencil") { choose(free) }
+                            .font(.subheadline.weight(.medium))
+                            .disabled(sending)
+                    }
                     if let viewQuestion {
                         Button(action: viewQuestion) {
                             ViewThatFits(in: .horizontal) {
@@ -73,7 +85,7 @@ struct ThreadComposer<Picker: View>: View {
         .padding(.vertical, 8)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .overlay(alignment: .top) { Divider() }
-        .onChange(of: state.input) { typing = false }
+        .onChange(of: typing) { if typing && state.available { choose(state.input) } }
     }
 
     @ViewBuilder private var jumpToLatest: some View {
@@ -106,7 +118,7 @@ struct ThreadComposer<Picker: View>: View {
                 default:
                     notice(
                         state.activity == .working ? "Working on your Mac" : "No open question",
-                        detail: "You can reply here when the agent asks.", compact: "No open question"
+                        detail: "Reply when asked, or update your Mac and server for direct messages.", compact: "No open question"
                     )
                 }
             }
@@ -129,7 +141,7 @@ struct ThreadComposer<Picker: View>: View {
         VStack(spacing: 6) {
             ReplyPhotoPreviews(photos: $photos).disabled(sending)
             HStack(alignment: .bottom, spacing: 8) {
-                picker().disabled(sending)
+                picker().id(state.reply?.id).disabled(sending)
                 TextField(state.reply == nil ? "New message" : "Reply", text: $draft, axis: .vertical)
                     .focused($typing)
                     .lineLimit(1...(size.isAccessibilitySize ? 2 : 4))
@@ -150,7 +162,7 @@ struct ThreadComposer<Picker: View>: View {
                     .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
-                    .disabled(sending || !photos.canSend(draft))
+                    .disabled(!state.available || sending || !photos.canSend(draft))
                 }
             }
             if case .resumeAndSend(let resume) = action {
@@ -160,9 +172,8 @@ struct ThreadComposer<Picker: View>: View {
                 }
                 .buttonStyle(.glassProminent)
                 .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                .disabled(!photos.canSend(draft))
+                .disabled(!state.available || !photos.canSend(draft))
             }
         }
-        .id(state.reply?.id)
     }
 }

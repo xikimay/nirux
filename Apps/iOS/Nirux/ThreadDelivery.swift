@@ -30,18 +30,18 @@ enum ThreadDelivery: View {
         switch self {
         case .reply: EmptyView()
         case .pending(let cancel):
-            status("Saved on iPhone", symbol: "iphone", button: "Cancel", action: cancel)
+            status("On iPhone · waiting for Cloud", symbol: "iphone", button: "Cancel", action: cancel)
         case .queued(let cancel):
             status("Queued in Cloud", symbol: "clock", button: "Cancel", action: cancel)
         case .deferred(let cancel):
-            status("Waiting for Mac to reconnect", symbol: "wifi.slash", button: "Cancel", action: cancel)
+            status("In Cloud · waiting for Mac to reconnect", symbol: "wifi.slash", button: "Cancel", action: cancel)
         case .cancelling: Label("Cancelling", systemImage: "clock")
         case .cancelled: Label("Cancelled", systemImage: "xmark.circle")
         case .claimed: Label("Received by Mac", systemImage: "laptopcomputer")
         case .delivered: Label("Delivered to agent", systemImage: "checkmark.circle")
         case .active: Label("Agent resumed work", systemImage: "play.circle")
         case .refused: Label("Message declined", systemImage: "exclamationmark.circle")
-        case .uncertain: Label("Delivery unconfirmed", systemImage: "questionmark.circle")
+        case .uncertain: Label("Delivery unconfirmed · check on Mac before resending", systemImage: "questionmark.circle")
         case .failed(let reason, let retry):
             status(reason, symbol: "exclamationmark.circle", button: "Retry", action: retry)
         }
