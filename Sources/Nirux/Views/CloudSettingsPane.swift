@@ -315,8 +315,8 @@ final class CloudSettingsPane: NSObject {
             [
                 allSpacesBox,
                 SettingsForm.hint(
-                    "Each Claude task of every space shows on this server, as Space Settings › Defaults › Show tasks in "
-                        + "Nirux Cloud shows one space’s. Off, each space’s own switch decides. Needs a server and its token above.",
+                    "Share Claude and Codex tasks and every promoted agent’s profile across all spaces. Leads stay private. "
+                        + "Off, each space’s own switch decides. Needs a server and its token above.",
                     under: allSpacesBox
                 )
             ],

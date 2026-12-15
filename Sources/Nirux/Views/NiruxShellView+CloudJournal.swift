@@ -25,6 +25,7 @@ final class CloudJournalCenter {
     var turnedDown: [URL: (token: NiruxCloud.ServiceToken, until: Date)] = [:]
     /// The protocol each server speaks; tasks a Mac runs need 2.
     var protocols: [URL: Int] = [:]
+    var presence: [URL: CloudPresence] = [:]
     var protocolRequests: [URL: UUID] = [:]
     /// The next sync while Nirux is in the background, and the activity
     /// that keeps App Nap from putting off one due soon.
@@ -59,6 +60,7 @@ final class CloudJournalCenter {
         turnedDown[server] = nil
         protocolRequests[server] = nil
         protocols[server] = nil
+        presence[server]?.supported = false
         retryAt[server.absoluteString] = nil
     }
 }
@@ -90,7 +92,7 @@ extension NiruxShellView {
     /// Whether `workspace` shows in Nirux Cloud: nil while its space's
     /// switch can't be read.
     private func showsInCloud(_ workspace: WorkspaceState) -> Bool? {
-        if workspace.isClosing || cloudHolds(workspace) { return false }
+        if workspace.isLead || workspace.isClosing || cloudHolds(workspace) { return false }
         return cloudJournalCenter.showsAllSpaces ? true : showsTasksInCloud(inSpace: workspace.profileID)
     }
 
@@ -100,7 +102,10 @@ extension NiruxShellView {
         let now = Date()
         let shown = workspaces.filter { showsInCloud($0) == true }
         // Unknown while the state can't be read: nothing moves.
-        guard let server = shown.isEmpty ? .some(nil) : cloudJournalServer(now: now) else { return }
+        let needsPresence = cloudJournalCenter.presence.values.contains(where: \.pending)
+            || workspaces.contains { $0.isResident && !$0.isLead && !$0.isClosing && cloudHolds($0)
+                && (cloudJournalCenter.showsAllSpaces || showsTasksInCloud(inSpace: $0.profileID) == true) }
+        guard let server = shown.isEmpty && !needsPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
         // that can't be read leaves it as it is.
         for workspace in workspaces {
@@ -114,11 +119,13 @@ extension NiruxShellView {
         settleRetiringCloudJournals(now: now)
         let client = server.flatMap { cloudJournalClient(for: $0, now: now) }
         let speaks = server.flatMap { server in client.map { speaksMacTasks(server, client: $0, now: now) } } ?? false
-        journalFinalMessages(server.map {
+        journalFinalMessages(!shown.isEmpty && (server.map {
             cloudJournalCenter.turnedDown[$0] == nil && cloudJournalCenter.protocols[$0].map { $0 >= 2 } ?? true
-        } ?? false)
+        } ?? false))
         // A process table that couldn't be read would read as Claude gone.
-        guard speaks, let server, let client, !snapshot.isEmpty else { return }
+        guard speaks, let server, let client else { return }
+        defer { syncCloudPresence(server: server, client: client, snapshot: snapshot, now: now) }
+        guard !snapshot.isEmpty else { return }
         let takesSpaces = cloudJournalCenter.protocols[server].map { $0 >= 3 } ?? false
         let takesRoles = (cloudJournalCenter.protocols[server] ?? 0) >= NiruxCloud.Role.firstProtocol
         let takesSteps = takesCloudSteps(server)
@@ -531,6 +538,9 @@ extension NiruxShellView {
     func restoreCloudJournals(from persisted: PersistedState?) {
         cloudJournalCenter.retiring = persisted?.retiringCloudJournals?.elements.map(\.relaunched) ?? []
         cloudJournalCenter.showsAllSpaces = persisted?.settings?.showsAllSpacesInCloud ?? false
+        if let server = persisted?.settings?.cloudServer.flatMap(NiruxCloud.serverURL) {
+            cloudJournalCenter.presence[server] = try? CloudPresence(server: server)
+        }
     }
 
     /// A state that can't be read keeps the server last read: nil without
@@ -573,7 +583,7 @@ extension NiruxShellView {
 
     /// Whether `error` says Access turned `token` down, kept as the one
     /// it turned down.
-    private func noteTurnedDown(_ error: Error, sentWith token: NiruxCloud.ServiceToken, to server: URL) -> Bool {
+    func noteTurnedDown(_ error: Error, sentWith token: NiruxCloud.ServiceToken, to server: URL) -> Bool {
         switch error as? NiruxCloudClient.Failure {
         case .refused?, .signInAsked?:
             cloudJournalCenter.turnedDown[server] = (token, Date().addingTimeInterval(600))
@@ -628,12 +638,15 @@ extension NiruxShellView {
         let request = UUID()
         center.protocolRequests[server] = request
         Task {
-            let reply: Result<Int, Error>
-            do { reply = .success(try await client.protocolVersion()) } catch { reply = .failure(error) }
+            let reply: Result<NiruxCloudClient.Capabilities, Error>
+            do { reply = .success(try await client.capabilities()) } catch { reply = .failure(error) }
             guard center.protocolRequests[server] == request else { return }
             center.protocolRequests[server] = nil
             switch reply {
-            case .success(let version):
+            case .success(let capabilities):
+                let version = capabilities.version
+                if center.presence[server] == nil { center.presence[server] = try? CloudPresence(server: server) }
+                center.presence[server]?.supported = capabilities.agentPresence == 1
                 center.protocols[server] = version
                 if version < 2 { Self.cloudJournalLogger.notice("server speaks protocol \(version, privacy: .public): no task shown") }
                 if version < Self.cloudProtocol { center.retryAt[id] = Date().addingTimeInterval(600) }

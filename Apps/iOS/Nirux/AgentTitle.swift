@@ -36,7 +36,7 @@ struct AgentPane: View {
 }
 
 struct AgentTitle: View {
-    let task: NiruxCloud.TaskSummary
+    let agent: AgentRow
     let activity: TaskList.Activity
     let step: NiruxCloud.Step?
     let animates: Bool
@@ -47,19 +47,19 @@ struct AgentTitle: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
         layout {
             AgentBadge(
-                character: task.role?.character, state: activity.pose, side: 60,
+                character: agent.character, state: activity.pose, side: 60,
                 moves: animates && visible && activity != .unknown && activity != .stopped
             )
             VStack(alignment: .leading, spacing: 4) {
-                Text(task.title)
+                Text(agent.title)
                     .font(.title3.bold())
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 HStack(spacing: 5) {
                     Image(systemName: "square.stack.3d.up").accessibilityHidden(true)
-                    Text("\(task.space?.name ?? "No Space") · \(task.agentName)")
+                    Text("\(agent.space?.name ?? "No Space") · \(agent.agentName)")
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                    Image(systemName: task.owner == .mac ? "laptopcomputer" : "cloud")
-                        .accessibilityLabel(task.owner == .mac ? "on your Mac" : "online")
+                    Image(systemName: agent.task?.owner != .cloud ? "laptopcomputer" : "cloud")
+                        .accessibilityLabel(agent.task?.owner != .cloud ? "on your Mac" : "online")
                 }
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.76))

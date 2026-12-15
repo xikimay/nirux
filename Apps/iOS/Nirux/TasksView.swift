@@ -124,6 +124,10 @@ struct TasksView: View {
             .onChange(of: path) {
                 if let task = opening?.task, !path.contains(task) { opening = nil }
             }
+            .onChange(of: list.tasks.map(\.id)) { _, ids in
+                if let replying, !ids.contains(replying.task.id) { self.replying = nil }
+                if let reviewing, !ids.contains(reviewing.task.id) { self.reviewing = nil }
+            }
             .sheet(item: $replying) { replying in
                 ReplySheet(replying: replying, refusal: list.refusal(replying.wait, in: replying.task), link: list.link) { text, pictures in
                     await list.reply(text, pictures: pictures, to: replying.task, target: .wait(replying.wait)) { list.waits(replying.task) }
@@ -136,6 +140,7 @@ struct TasksView: View {
             }
             .confirmationDialog("Unpair this iPhone?", isPresented: $confirmingUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) {
+                    list.forget()
                     Task { await phone.unpair(notes: list.notes) }
                 }
             } message: {
@@ -164,10 +169,10 @@ struct TasksView: View {
                 .listRowInsets(EdgeInsets())
             if !home.agents.isEmpty {
                 Section {
-                    ForEach(home.agents, id: \.id) { task in
-                        row(task)
+                    ForEach(home.agents) { agent in
+                        agentRow(agent)
                             .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-                            .listRowBackground(AgentPane(character: task.role?.character))
+                            .listRowBackground(AgentPane(character: agent.character))
                             .listRowSeparatorTint(.white.opacity(0.14))
                             .environment(\.colorScheme, .dark)
                     }
@@ -230,7 +235,7 @@ struct TasksView: View {
     private var filters: some View {
         let found = list.found(query)
         let news = found.count(where: list.hasNews)
-        let needing = found.count(where: list.needsYou)
+        let needing = found.count(where: list.needsYou) + list.foundCards(query).count { list.activity(.card($0)) == .asking }
         return Picker("Show", selection: $filter) {
             Text("All").tag(TaskList.Filter.all)
             Text(news == 0 ? "Following" : "Following · \(news)").tag(TaskList.Filter.followed)
@@ -247,11 +252,22 @@ struct TasksView: View {
         replying = Replying(task: request.task, wait: request.wait, notes: list.notes)
     }
 
-    private func row(_ task: NiruxCloud.TaskSummary) -> some View {
+    @ViewBuilder
+    private func agentRow(_ agent: AgentRow) -> some View {
+        switch agent {
+        case .journal(_, let task): row(task, agent: agent)
+        case .card:
+            NavigationLink(value: agent.id) {
+                AgentTitle(agent: agent, activity: list.activity(agent), step: nil, animates: moves)
+            }
+        }
+    }
+
+    private func row(_ task: NiruxCloud.TaskSummary, agent: AgentRow? = nil) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: task.id) {
-                if task.role?.kind == .agent {
-                    AgentTitle(task: task, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
+                if let agent {
+                    AgentTitle(agent: agent, activity: list.activity(task), step: list.digests[task.id]?.steps.last, animates: moves)
                 } else {
                     TaskTitle(task: task, activity: list.activity(task))
                 }
@@ -315,7 +331,12 @@ private struct TaskDestination: View {
     @State private var asked: Int?
 
     var body: some View {
-        if let task = list.tasks.first(where: { $0.id == id }) {
+        if let card = list.cards.first(where: { $0.id == id }) {
+            AgentCard(card: card, activity: list.activity(.card(card)))
+        } else if id.hasPrefix("agent:"), list.loaded {
+            ContentUnavailableView("Agent Unavailable", systemImage: "person.crop.circle.badge.questionmark",
+                                   description: Text("Return to Sessions to see the agents currently shared by your Mac."))
+        } else if let task = list.tasks.first(where: { $0.id == id }) {
             TaskView(task: task, list: list, opening: $opening)
         } else if let asked, list.listed > asked {
             ContentUnavailableView("No Such Task", systemImage: "questionmark.circle", description: Text("It may have been removed."))

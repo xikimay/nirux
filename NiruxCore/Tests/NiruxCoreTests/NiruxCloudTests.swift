@@ -136,6 +136,31 @@ struct NiruxCloudTests {
         }
     }
 
+    @Test func presenceDoesNotUpgradeVersionSevenOrChangeTheHandoffList() async throws {
+        for presence in [false, true] {
+            let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in
+                let url = try #require(request.url)
+                let value: String
+                if url.path == "/protocol" {
+                    value = presence ? #"{"version":7,"agentPresence":1,"directMessagesV1":true}"# : #"{"version":7}"#
+                } else if url.query == "presence=1", presence {
+                    value = #"{"tasks":[{"owner":"new"}],"agents":[{"source":"mac","id":"a","title":"A","space":{"id":"s","name":"S","order":0}}]}"#
+                } else {
+                    value = "[]"
+                }
+                return (Data(value.utf8), Self.answer(200, url))
+            }
+            let capabilities = try await client.capabilities()
+            #expect(capabilities.version == 7)
+            #expect((capabilities.agentPresence == 1) == presence)
+            let listing = try await client.phoneListing()
+            #expect(listing.complete == !presence)
+            #expect(listing.agents.count == (presence ? 1 : 0))
+            #expect(try await client.handoffTasks().isEmpty)
+            #expect(try await client.taskListing().complete)
+        }
+    }
+
     @Test func theWholeJournalIsReadPageAfterPage() async throws {
         let sent = Seen()
         let client = NiruxCloudClient(server: Self.server, token: Self.token) { request in

@@ -7,6 +7,9 @@ import Observation
 @MainActor @Observable
 final class TaskList {
     private(set) var tasks: [NiruxCloud.TaskSummary] = []
+    private(set) var cards: [NiruxCloud.AgentPresence] = []
+    private var identities: [String: String] = [:]
+    private var unpaired = false
     private(set) var digests: [String: NiruxCloud.Digest] = [:]
     /// Nil until the first load ends.
     private(set) var failure: String?
@@ -49,14 +52,14 @@ final class TaskList {
 
     /// The tasks' spaces, in the sidebar's order.
     var spaces: [NiruxCloud.Space] {
-        Dictionary(tasks.compactMap(\.space).map { ($0.id, $0) }) { _, last in last }.values
+        Dictionary((tasks.compactMap(\.space) + cards.map(\.space)).map { ($0.id, $0) }) { _, last in last }.values
             .sorted { ($0.order, $0.name, $0.id) < ($1.order, $1.name, $1.id) }
     }
 
     /// The space shown: the one picked while it still has tasks.
     var shownSpace: NiruxCloud.Space? {
         guard let space else { return nil }
-        return tasks.last { $0.space?.id == space }?.space
+        return spaces.first { $0.id == space }
     }
 
     enum Filter: Hashable { case all, followed, needsYou }
@@ -71,10 +74,10 @@ final class TaskList {
     }
 
     struct Home {
-        let agents: [NiruxCloud.TaskSummary]
+        let agents: [AgentRow]
         let groups: [Group]
         var isEmpty: Bool { agents.isEmpty && groups.isEmpty }
-        var ordered: [NiruxCloud.TaskSummary] { agents + groups.flatMap(\.tasks) }
+        var ordered: [NiruxCloud.TaskSummary] { agents.compactMap(\.task) + groups.flatMap(\.tasks) }
     }
 
     struct Group: Identifiable {
@@ -90,6 +93,12 @@ final class TaskList {
         return tasks.filter { $0.space?.id == shownSpace.id }
     }
 
+    func foundCards(_ query: String) -> [NiruxCloud.AgentPresence] {
+        if query.contains(where: { !$0.isWhitespace }) { return cards.filter { $0.matches(query) } }
+        guard let shownSpace else { return cards }
+        return cards.filter { $0.space.id == shownSpace.id }
+    }
+
     func home(_ filter: Filter, matching query: String) -> Home {
         let kept = found(query).filter { task in
             switch filter {
@@ -99,11 +108,20 @@ final class TaskList {
             }
         }
         let bySpace = Dictionary(grouping: kept, by: { $0.space?.id })
-        var agents: [NiruxCloud.TaskSummary] = []
+        let visible = foundCards(query).filter { card in
+            switch filter {
+            case .all: true
+            case .followed: false
+            case .needsYou: activity(.card(card)) == .asking
+            }
+        }
+        let cardsBySpace = Dictionary(grouping: visible, by: { $0.space.id })
+        var agents: [AgentRow] = []
         var groups: [Group] = []
         for space in spaces.map(Optional.some) + [nil] {
-            guard let rows = bySpace[space?.id] else { continue }
-            agents += rows.filter { $0.role?.kind == .agent }
+            let rows = bySpace[space?.id] ?? []
+            agents += rows.filter { $0.role?.kind == .agent }.map { .journal(identities[$0.id] ?? $0.id, $0) }
+            if let space { agents += (cardsBySpace[space.id] ?? []).map(AgentRow.card) }
             let ordinary = rows.filter { $0.role == nil }
             if !ordinary.isEmpty {
                 groups.append(Group(space: space, tasks: ordinary.sorted { activity($0).priority < activity($1).priority }))
@@ -121,6 +139,20 @@ final class TaskList {
             case .received: 1
             case .working: 2
             case .idle, .stopped, .unknown: 3
+            }
+        }
+    }
+
+    func activity(_ agent: AgentRow) -> Activity {
+        switch agent {
+        case .journal(_, let task): return activity(task)
+        case .card(let card):
+            return switch card.status.flatMap(NiruxCloud.Status.init(rawValue:)) {
+            case .working: .working
+            case .idle: .idle
+            case .needsYou: .asking
+            case .stopped: .stopped
+            case nil: .unknown
             }
         }
     }
@@ -168,17 +200,33 @@ final class TaskList {
         return Self.status(task) == .needsYou && (waits.isEmpty || unread.contains(task.id))
     }
 
+    func forget() {
+        unpaired = true
+        loads += 1
+        cards = []
+        identities = [:]
+        tasks = []
+        journals = [:]
+        digests = [:]
+        permissionConflicts = []
+        notes.erase()
+    }
+
     func load() async {
+        guard !unpaired else { return }
         loads += 1
         let load = loads
         do {
-            let (listed, complete) = try await link.call { try await $0.taskListing() }
+            let listing = try await link.call { try await $0.phoneListing() }
             guard !Task.isCancelled, load == loads else { return }
-            var ids: Set<String> = []
-            tasks = listed.filter { $0.role?.kind != .lead && ids.insert($0.id).inserted }
-            if complete { notes.value.keep(ids) }
+            let sessions = PhoneSessions(listing)
+            (tasks, cards, identities) = (sessions.tasks, sessions.cards, sessions.identities)
+            if listing.complete { notes.value.keep(Set(listing.tasks.filter { $0.role?.kind != .lead }.map(\.id))) }
             (landed, self.listed, readAt) = (load, load, .now)
             let followed = tasks.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
+            let kept = Set(followed.map(\.0))
+            journals = journals.filter { kept.contains($0.key) }
+            digests = digests.filter { kept.contains($0.key) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
             var trouble: (any Error)?
             await withTaskGroup(of: (id: String, journal: [NiruxCloud.Entry], error: (any Error)?).self) { [link] group in
@@ -192,6 +240,11 @@ final class TaskList {
                     }
                 }
                 for await read in group where load == loads {
+                    if let failure = read.error as? NiruxCloudClient.Failure, failure.saysThePhoneIsGone {
+                        group.cancelAll()
+                        self.failure = reading(failure)
+                        return
+                    }
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
                     if read.error == nil {
@@ -204,9 +257,6 @@ final class TaskList {
                 }
             }
             guard !Task.isCancelled, load == loads else { return }
-            let kept = Set(followed.map(\.0))
-            journals = journals.filter { kept.contains($0.key) }
-            digests = digests.filter { kept.contains($0.key) }
             let open = Set(digests.flatMap { task, digest in digest.waits.map { Asked(task: task, wait: $0.id) } })
             sent.formIntersection(open)
             refusals = refusals.filter { open.contains($0.key) }
@@ -214,6 +264,13 @@ final class TaskList {
             failure = trouble.map(reading)
         } catch {
             guard !Task.isCancelled, load == loads else { return }
+            cards = []
+            tasks.removeAll { identities[$0.id] != nil }
+            for id in identities.keys {
+                journals[id] = nil
+                digests[id] = nil
+            }
+            identities = [:]
             failure = reading(error)
             landed = load
         }
@@ -314,7 +371,7 @@ final class TaskList {
     /// What `error` means; one saying the Mac removed this iPhone unpairs it.
     func reading(_ error: Error) -> String {
         if let refusal = error as? NiruxCloudClient.Failure, refusal.saysThePhoneIsGone {
-            notes.erase()
+            forget()
             gone("Your Mac removed this iPhone. Pair it again from Settings › Nirux Cloud › Devices.")
             return "Your Mac removed this iPhone."
         }

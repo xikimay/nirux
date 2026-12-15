@@ -15,7 +15,7 @@ public enum NiruxCloud {
     /// or one a newer server has) and the space it is in when the server says.
     public struct TaskSummary: Codable, Equatable, Sendable {
         public let id: String
-        public let title: String
+        public var title: String
         public let owner: Side
         public let wanted: Side
         public let status: String?

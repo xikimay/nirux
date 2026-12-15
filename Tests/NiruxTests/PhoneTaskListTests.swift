@@ -33,6 +33,119 @@ final class PhoneTaskListTests: XCTestCase {
         """#
     }
 
+    func testFourJournalsAndAntigravityListFivePromotedSessionsWithoutInventingATask() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let rows = (1...4).map { index in
+            row("t\(index)", space: "s", order: 0, role: #"{"kind":"agent"}"#).replacingOccurrences(of: "codex", with: "claude")
+        }
+        let agents = (1...4).map { card("w\($0)", cli: "claude", task: "t\($0)") }
+        await server.list(.rows(rows))
+        await list.load()
+        XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
+        await server.list(.presence(rows, agents + [card("w5", cli: "agy", status: "needs-you")]))
+        await list.load()
+        let home = list.home(.all, matching: "")
+        XCTAssertEqual(home.agents.count, 5)
+        XCTAssertTrue(home.groups.isEmpty)
+        XCTAssertEqual(home.ordered.map(\.id), ["t1", "t2", "t3", "t4"])
+        XCTAssertEqual(home.ordered.map(\.title), ["w1", "w2", "w3", "w4"])
+        let iris = try XCTUnwrap(home.agents.first)
+        XCTAssertEqual(iris.agentName, "Antigravity")
+        XCTAssertEqual(iris.character, .init(shape: .shield, light: .coral))
+        XCTAssertEqual(list.activity(iris), .asking)
+        XCTAssertNil(list.page(in: home, selected: nil))
+        XCTAssertEqual(list.home(.needsYou, matching: "antigravity").agents.map(\.id), [iris.id])
+        let read = await server.read
+        XCTAssertEqual(read, Set(home.ordered.map(\.id)))
+        await server.list(.presence([], [card("w5", cli: "grok", title: "Renamed", status: "stopped", shape: "drop")]))
+        await list.load()
+        let changed = try XCTUnwrap(list.home(.all, matching: "renamed grok").agents.first)
+        XCTAssertEqual(changed.id, iris.id)
+        XCTAssertEqual(changed.character?.shape, .drop)
+        XCTAssertEqual(list.activity(changed), .stopped)
+        XCTAssertEqual(list.spaces.map(\.id), ["s"])
+        XCTAssertTrue(list.digests.isEmpty)
+    }
+
+    func testPresenceIsScopedToItsSourceAndNeverGuessesAJournal() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let task = row("one", space: "s", order: 0)
+        let lead = row("secret", space: "s", order: 0, role: #"{"kind":"lead"}"#)
+        let first = card("w", cli: "codex", task: "one")
+        let second = card("w", cli: "future", source: "other")
+        await server.list(.presence([task, lead], [first, second, card("lead", cli: "codex", task: "secret")]))
+        await list.load()
+        let agents = list.home(.all, matching: "").agents
+        XCTAssertEqual(Set(agents.map(\.id)).count, 2)
+        XCTAssertEqual(agents.compactMap(\.task).map(\.id), ["one"])
+        XCTAssertEqual(list.cards.first?.agentName, "Unknown CLI")
+        let read = await server.read
+        XCTAssertEqual(read, ["one"])
+        list.notes.value.edit("draft", in: "one")
+        await server.list(.presence([task], [first, card("two", cli: "codex", task: "one")]))
+        await list.load()
+        XCTAssertEqual(list.notes.value.text("one"), "draft")
+        XCTAssertEqual(list.cards.count, 2)
+        XCTAssertTrue(list.tasks.isEmpty)
+        await server.list(.presence([task], [card("w", cli: "claude", task: "one")]))
+        await list.load()
+        XCTAssertEqual(list.cards.count, 1)
+        XCTAssertTrue(list.tasks.isEmpty)
+        await server.list(.presence([task], [card("w", cli: "codex", task: "missing")]))
+        await list.load()
+        XCTAssertEqual(list.cards.count, 1)
+        XCTAssertEqual(list.home(.all, matching: "").groups.first?.tasks.first?.id, "one")
+    }
+
+    func testAListCutAndEitherUnpairCannotLeaveOrRestoreCachedAgents() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for remote in [false, true] {
+            let list = try list()
+            let task = row("one", space: "s", order: 0)
+            let shown = TaskServer.Listing.presence([task], [card("w", cli: "codex", task: "one"), card("two", cli: "agy")])
+            await server.list(shown)
+            await list.load()
+            list.notes.value.edit("draft", in: "one")
+            await server.list(.offline)
+            await list.load()
+            XCTAssertNotNil(list.failure)
+            XCTAssertTrue(list.home(.all, matching: "").isEmpty)
+            XCTAssertTrue(list.digests.isEmpty)
+            await server.list(.partial)
+            await list.load()
+            XCTAssertEqual(list.notes.value.text("one"), "draft")
+            await server.list(.presence([#"{"id":"one","owner":"future"}"#], []))
+            await list.load()
+            XCTAssertEqual(list.notes.value.text("one"), "draft")
+            await server.list(shown)
+            await list.load()
+            XCTAssertEqual(list.home(.all, matching: "").agents.count, 2)
+            if remote {
+                await server.list(.revoked)
+                await list.load()
+            } else {
+                list.forget()
+            }
+            await server.list(shown)
+            await list.load()
+            XCTAssertTrue(list.home(.all, matching: "").isEmpty)
+            XCTAssertTrue(list.digests.isEmpty)
+            XCTAssertEqual(list.notes.value.text("one"), "")
+        }
+    }
+
+    private func card(
+        _ id: String, cli: String, task: String? = nil, source: String = "mac", title: String? = nil, status: String = "idle", shape: String = "shield"
+    ) -> String {
+        let link = task.map { #","taskId":"\#($0)""# } ?? ""
+        return #"""
+        {"source":"\#(source)","id":"\#(id)","title":"\#(title ?? id)","cli":"\#(cli)","status":"\#(status)",
+        "space":{"id":"s","name":"Studio","order":0},"character":{"shape":"\#(shape)","light":"coral"}\#(link)}
+        """#
+    }
+
     func testBenchmarkTaskGroups() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -93,7 +206,7 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(home.agents.map(\.id), ["Milo", "Reading", "Quiet"])
         XCTAssertEqual(home.agents.map(\.space?.name), ["Last", "Middle", "First"])
         XCTAssertEqual(home.ordered.map(\.id), ["Milo", "Reading", "Quiet", "Agent", "Work"])
-        let milo = try XCTUnwrap(home.agents.first)
+        let milo = try XCTUnwrap(home.agents.first?.task)
         XCTAssertEqual(list.activity(milo), .asking, "an unanswered wait wins over a working status")
         XCTAssertEqual(milo.role?.character, AgentCharacter(shape: .drop, light: .sky))
         let page = try XCTUnwrap(list.page(in: home, selected: nil))
@@ -140,7 +253,7 @@ final class PhoneTaskListTests: XCTestCase {
         await list.load()
         let promoted = list.home(.all, matching: "")
         XCTAssertEqual(promoted.agents.map(\.id), ["Second"])
-        XCTAssertNil(promoted.agents.first?.role?.character)
+        XCTAssertNil(promoted.agents.first?.character)
         XCTAssertEqual(list.page(in: promoted, selected: selected)?.number, 1)
         XCTAssertEqual(list.home(.followed, matching: "").agents.map(\.id), ["Second"])
 
@@ -416,7 +529,7 @@ final class PhoneTaskListTests: XCTestCase {
 }
 
 private actor TaskServer {
-    enum Listing: Equatable { case all, unknownOwner, removed, revoked, rows([String]) }
+    enum Listing: Equatable { case all, unknownOwner, removed, revoked, offline, partial, rows([String]), presence([String], [String]) }
     private(set) var read: Set<String> = []
     private var listing = Listing.all
     private var stopped = false
@@ -449,6 +562,12 @@ private actor TaskServer {
             let result = try XCTUnwrap(recorded)
             return response(result.text, result.status)
         case "tasks":
+            if listing == .partial { return response(#"{"tasks":[],"agents":[],"complete":false}"#) }
+            if listing == .offline { throw URLError(.notConnectedToInternet) }
+            if case .presence(let tasks, let agents) = listing {
+                XCTAssertEqual(url.query, "presence=1")
+                return response(#"{"tasks":[\#(tasks.joined(separator: ","))],"agents":[\#(agents.joined(separator: ","))]}"#)
+            }
             if case .rows(let rows) = listing { return response("[" + rows.joined(separator: ",") + "]") }
             if listing == .revoked { return response(#"{"error":"device not found"}"#, 404) }
             let owner = listing == .unknownOwner ? "future" : "mac"
