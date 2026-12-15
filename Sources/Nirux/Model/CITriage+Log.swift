@@ -90,23 +90,42 @@ extension CITriage {
     /// read.
     static let maxLineLength = 16_384
 
+    private static let testMarker = "Test Case '"
+    private static let errorMarkers = ["error", "signal code", "Precondition failed", "Assertion failed"]
+    private static let testBytes = Array(testMarker.utf8)
+    private static let errorBytes = errorMarkers.map { Array($0.utf8) }
+
     /// Reads `gh run view --log-failed` (`job<TAB>step<TAB>timestamp
     /// line`) job by job, in the order the jobs appear. A job's raw log
     /// (`timestamp line`, no columns) reads as one job named "".
     static func findings(inFailedLog log: Data) -> [(job: String, findings: LogFindings)] {
         var readers: [String: JobLogReader] = [:]
         var order: [String] = []
-        for rawLine in String(decoding: log, as: UTF8.self).split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
-            // Cheap filter first: a log is mostly passing tests.
-            guard rawLine.contains("error") || rawLine.contains("Test Case '") || rawLine.contains("signal code")
-                || rawLine.contains("Fatal error") || rawLine.contains("Precondition failed") || rawLine.contains("Assertion failed")
-                || rawLine.contains("\u{2718}") else { continue }
+        func read(_ rawLine: Substring, testOnly: Bool) {
             let (job, line) = jobAndContent(of: bounded(rawLine))
             if readers[job] == nil {
                 readers[job] = JobLogReader()
                 order.append(job)
             }
-            readers[job]?.read(line)
+            readers[job]?.read(line, testOnly: testOnly)
+        }
+        log.forEachLine { data in
+            let line = data.last == 13 ? data.dropLast() : data
+            line.withUnsafeBytes { bytes in
+                // Keep Swift's newline and Unicode matching rules on unusual lines.
+                guard bytes.isASCII, !bytes.contains(where: { (11...13).contains($0) }) else {
+                    for part in String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline) {
+                        if part.contains(testMarker) || part.contains("\u{2718}") || errorMarkers.contains(where: part.contains) {
+                            read(part, testOnly: false)
+                        }
+                    }
+                    return
+                }
+                let hasError = errorBytes.contains(where: bytes.containsBytes)
+                guard hasError || bytes.containsBytes(testBytes) else { return }
+                // Removing terminal escapes can expose another diagnostic on a test line.
+                read(Substring(String(decoding: bytes, as: UTF8.self)), testOnly: !hasError && !bytes.contains(0x1B))
+            }
         }
         return order.map { ($0, readers[$0]?.findings ?? LogFindings()) }
     }
@@ -125,8 +144,9 @@ extension CITriage {
             return findings
         }
 
-        mutating func read(_ line: String) {
+        mutating func read(_ line: String, testOnly: Bool) {
             noteTestCases(in: line)
+            guard !testOnly else { return }
             if let (name, failure) = CITriage.testFailure(in: line) {
                 guard seen.insert("t\u{0}\(name)\u{0}\(failure.file)\u{0}\(failure.line)\u{0}\(failure.message)").inserted else { return }
                 add(name, failure)

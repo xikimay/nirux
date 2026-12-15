@@ -110,7 +110,7 @@ enum TranscriptLastMessage {
         for line in lines(of: data, startsMidLine: startsMidLine).reversed() {
             // As JSON writes the interrupt: tool output quoting its words
             // escapes their quotes.
-            if line.withUnsafeBytes({ bytes in interruptParts.contains { TranscriptSearch.contains(bytes, $0) } }) { return AwaitedReply.none }
+            if line.withUnsafeBytes({ bytes in interruptParts.contains { bytes.containsBytes($0) } }) { return AwaitedReply.none }
             // Tool output, never parsed.
             if line.withUnsafeBytes(TranscriptSearch.isToolResult) { return .toolResult }
             guard let object = line.withUnsafeBytes({ $0.isEmpty ? nil : TranscriptSearch.object($0) }),
@@ -136,7 +136,7 @@ enum TranscriptLastMessage {
         // Claude stamps milliseconds, cut.
         let sentAt = Date(timeIntervalSince1970: (date.timeIntervalSince1970 * 1_000).rounded(.down) / 1_000)
         return lines(of: tail.data, startsMidLine: tail.startsMidLine).reversed().contains { line in
-            guard line.withUnsafeBytes({ TranscriptSearch.contains($0, interruptMarker) }),
+            guard line.withUnsafeBytes({ $0.containsBytes(interruptMarker) }),
                   let object = line.withUnsafeBytes(TranscriptSearch.object), object["type"] as? String == "user",
                   let time = (object["timestamp"] as? String).flatMap(TranscriptSearch.date), time >= sentAt
             else { return false }

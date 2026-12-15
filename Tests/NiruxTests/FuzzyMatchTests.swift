@@ -2,6 +2,16 @@ import XCTest
 @testable import Nirux
 
 final class FuzzyMatchTests: XCTestCase {
+    func testFileFilterKeepsOrderAndOriginalNamesAcrossScripts() {
+        let paths = ["Test/SomeFile.swift", "SOMEFILE.txt", "Répertoire/e\u{301}tage", "project/ß.txt",
+                     "İstanbul/文件", "one file.txt", "a\r\nb", "🔎.swift"]
+        let files = WorkspaceFileScanner.Files(paths)
+        for query in ["", "file", "Test/Some", "one file", "E", "É", "İ", "文", "ss", "🔎", "\r", "\n"] {
+            let expected = paths.filter { query.isEmpty || $0.lowercased().contains(query.lowercased()) }
+            XCTAssertEqual(files.matching(query), expected, query)
+        }
+    }
+
     /// CR LF is one character, as Swift counts them.
     func testALineBreakWrittenCRLFIsOneCharacter() {
         XCTAssertEqual(FuzzyMatch.score(query: "x", candidate: "a\r\nx"), FuzzyMatch.score(query: "x", candidate: "abx"))

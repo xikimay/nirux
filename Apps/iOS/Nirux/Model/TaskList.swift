@@ -54,7 +54,10 @@ final class TaskList {
     }
 
     /// The space shown: the one picked while it still has tasks.
-    var shownSpace: NiruxCloud.Space? { spaces.first { $0.id == space } }
+    var shownSpace: NiruxCloud.Space? {
+        guard let space else { return nil }
+        return tasks.last { $0.space?.id == space }?.space
+    }
 
     enum Filter: Hashable { case all, followed, needsYou }
 

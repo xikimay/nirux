@@ -25,12 +25,54 @@ final class PhoneTaskListTests: XCTestCase {
         return list
     }
 
-    private func row(_ id: String, space: String, order: Int, status: String = "working", role: String? = nil) -> String {
+    private func row(_ id: String, space: String, order: Int, name: String? = nil, status: String = "working", role: String? = nil) -> String {
         let field = role.map { #","role":\#($0)"# } ?? ""
         return #"""
         {"id":"\#(id)","title":"\#(id)","owner":"mac","wanted":"mac","agent":"codex","status":"\#(status)",
-        "space":{"id":"\#(space)","name":"\#(space)","order":\#(order)}\#(field)}
+        "space":{"id":"\#(space)","name":"\#(name ?? space)","order":\#(order)}\#(field)}
         """#
+    }
+
+    func testBenchmarkTaskGroups() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let rows = (0..<500).map { i in
+            row("Task \(i)", space: "space\(i % 8)", order: i % 8, status: "stopped",
+                role: i.isMultiple(of: 5) ? #"{"kind":"agent"}"# : nil)
+        }
+        await server.list(.rows(rows))
+        await list.load()
+        for (space, total, agents) in [(nil as String?, 500, 100), ("space3", 63, 12)] {
+            list.space = space
+            XCTAssertEqual(list.home(.all, matching: "").agents.count, agents)
+            benchmark("iPhone · Home · 500 tasks · \(space ?? "all")", expected: total) {
+                let home = list.home(.all, matching: "")
+                return home.groups.reduce(home.agents.count) { $0 + $1.tasks.count }
+            }
+        }
+    }
+
+    func testSpaceSelectionFallsBackToAllAndSearchSpansSpaces() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let list = try list()
+        let agent = #"{"kind":"agent"}"#
+        let outside = row("Outside", space: "other", order: 1, role: agent)
+        await server.list(.rows([
+            row("Work", space: "s", order: 0, name: "Old"), outside,
+            row("Quiet", space: "s", order: 0, name: "Renamed", status: "idle", role: agent)
+        ]))
+        await list.load()
+        list.space = "s"
+        XCTAssertEqual(list.shownSpace?.name, "Renamed")
+        XCTAssertEqual(list.home(.all, matching: "  ").ordered.map(\.id), ["Quiet", "Work"])
+        XCTAssertEqual(list.home(.all, matching: "outside").agents.map(\.id), ["Outside"])
+        XCTAssertEqual(list.space, "s")
+
+        await server.list(.rows([row("New", space: "other", order: 1), outside]))
+        await list.load()
+        XCTAssertNil(list.shownSpace)
+        XCTAssertEqual(list.home(.all, matching: "").ordered.map(\.id), ["Outside", "New"])
     }
 
     func testAgentsAcrossSpacesComeBeforeEvenAnOrdinaryQuestionAndPageInListOrder() async throws {

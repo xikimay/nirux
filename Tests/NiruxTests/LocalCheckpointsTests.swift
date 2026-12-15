@@ -206,6 +206,23 @@ final class LocalCheckpointsTests: BranchReviewRepositoryTestCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: export.path), [])
     }
 
+    func testCompleteRewritesAndAnIslandOfUnchangedLinesAtTheDiffLimit() throws {
+        let old = (0..<600).map { "old \($0)\n" }
+        var new = (0..<600).map { "new \($0)\n" }
+        func changes() throws -> [BranchReview.FileDiff.Hunk] {
+            let before = Data(("start\n" + old.joined() + "end").utf8)
+            let after = Data(("start\n" + new.joined() + "end").utf8)
+            return try XCTUnwrap(LocalCheckpoints.fileDiff(path: "a", before: before, after: after)).hunks
+        }
+        let whole = try changes()
+        XCTAssertEqual(whole.count, 1)
+        let lines = try XCTUnwrap(whole.first).lines
+        XCTAssertEqual(lines.filter { $0.kind == "removed" }.map(\.text), old.map { String($0.dropLast()) })
+        XCTAssertEqual(lines.filter { $0.kind == "added" }.map(\.text), new.map { String($0.dropLast()) })
+        new[290..<310] = old[290..<310]
+        XCTAssertEqual(try changes().map(\.oldStart), [1, 309])
+    }
+
     func testFileDiffPreservesLineEndingsAndSeparatesDistantEdits() throws {
         let middle = (1...10).map { "line \($0)\n" }.joined()
         let old = Data(("first\r\n" + middle + "last").utf8)

@@ -4,6 +4,22 @@ import Foundation
 /// generated directories (node_modules, .build, .git, …) so the scan stays
 /// fast even on chunky monorepos.
 enum WorkspaceFileScanner {
+    struct Files: Sendable {
+        private let paths: [String]
+        private let lowercased: [String]
+
+        init(_ paths: [String]) {
+            self.paths = paths
+            lowercased = paths.map { $0.lowercased() }
+        }
+
+        func matching(_ query: String) -> [String] {
+            guard !query.isEmpty else { return paths }
+            let search = FoldedSearch([query.lowercased()])
+            return paths.indices.compactMap { search.matches(lowercased[$0]) ? paths[$0] : nil }
+        }
+    }
+
 
     /// Directory names to never descend into.
     static let skipDirs: Set<String> = [

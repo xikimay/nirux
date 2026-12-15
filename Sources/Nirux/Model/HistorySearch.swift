@@ -134,8 +134,8 @@ enum HistorySearch {
                 lineNumber += 1
                 guard !TranscriptSearch.isSkippablePrefix(bytes) else { return }
                 if titles.read(bytes) { return }
-                guard mayHold(bytes, patterns, folded: &folded),
-                      !TranscriptSearch.isToolResult(bytes),
+                guard !TranscriptSearch.isToolResult(bytes), mayHold(bytes, patterns, folded: &folded),
+                      TranscriptSearch.mayContainMessage(bytes),
                       let object = TranscriptSearch.object(bytes), let message = TranscriptSearch.message(in: object),
                       query.before.map({ (message.timestamp ?? .distantPast) < $0 }) ?? true,
                       query.terms.allSatisfy({ firstMatch(of: $0, in: message.text) != nil })
@@ -335,7 +335,7 @@ extension HistorySearch {
     /// as it is, any other folded first, into `folded`. An empty pattern, a
     /// term that folds away, holds nothing back.
     static func mayHold(_ bytes: UnsafeRawBufferPointer, _ patterns: [[UInt8]], folded: inout [UInt8]) -> Bool {
-        if Folding.isPureASCII(bytes) {
+        if bytes.isASCII {
             return patterns.allSatisfy { $0.isEmpty || TranscriptSearch.containsIgnoringASCIICase(bytes, $0) }
         }
         Folding.fold(bytes, into: &folded)
@@ -356,38 +356,14 @@ extension HistorySearch {
         /// Lazily built 256-scalar pages of the BMP so cold ASCII searches build 0 pages.
         private static let pageCache = OSAllocatedUnfairLock(initialState: [Int: [[UInt8]?]]())
 
-        private static func foldedBMP(_ value: UInt32) -> [UInt8]? {
-            let pageIndex = Int(value >> 8)
-            let slot = Int(value & 0xFF)
-            if let page = pageCache.withLock({ $0[pageIndex] }) {
-                return page[slot]
-            }
+        private static func foldedPage(_ pageIndex: Int) -> [[UInt8]?] {
+            if let page = pageCache.withLock({ $0[pageIndex] }) { return page }
             let base = UInt32(pageIndex << 8)
             let built: [[UInt8]?] = (0..<UInt32(256)).map { offset in
                 Unicode.Scalar(base + offset).flatMap(fold)
             }
             pageCache.withLock { $0[pageIndex] = built }
-            return built[slot]
-        }
-
-        static func isPureASCII(_ bytes: UnsafeRawBufferPointer) -> Bool {
-            guard let rawBase = bytes.baseAddress else { return true }
-            let base = rawBase.assumingMemoryBound(to: UInt8.self)
-            let count = bytes.count
-            var i = 0
-            let hiBit = SIMD16<UInt8>(repeating: 0x80)
-            let zero = SIMD16<UInt8>(repeating: 0)
-            while i + 16 <= count {
-                var chunk = SIMD16<UInt8>()
-                withUnsafeMutableBytes(of: &chunk) { _ = memcpy($0.baseAddress!, base + i, 16) }
-                if any((chunk & hiBit) .!= zero) { return false }
-                i += 16
-            }
-            while i < count {
-                if base[i] >= 0x80 { return false }
-                i += 1
-            }
-            return true
+            return built
         }
 
         private static func fold(_ scalar: Unicode.Scalar) -> [UInt8]? {
@@ -418,13 +394,15 @@ extension HistorySearch {
         static func fold(_ bytes: UnsafeRawBufferPointer, into out: inout [UInt8]) {
             out.removeAll(keepingCapacity: true)
             out.reserveCapacity(bytes.count)
+            var page: (index: Int, entries: [[UInt8]?])?
             var index = 0
             let count = bytes.count
             while index < count {
                 let lead = bytes[index]
                 if lead < 0x80 {
-                    out.append(lead &- 0x41 < 26 ? lead | 0x20 : lead)
-                    index += 1
+                    let end = bytes.endOfASCII(from: index)
+                    out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<end]))
+                    index = end
                     continue
                 }
                 var value: UInt32 = 0
@@ -442,20 +420,24 @@ extension HistorySearch {
                     index += 1
                     continue
                 }
-                if let folded = foldedBMP(value) {
+                let pageIndex = Int(value >> 8)
+                if page?.index != pageIndex { page = (pageIndex, foldedPage(pageIndex)) }
+                if let folded = page?.entries[Int(value & 0xFF)] {
                     out.append(contentsOf: folded)
                 } else {
                     out.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[index..<index + length]))
                 }
                 index += length
             }
+            // A separate pass lets the optimizer lowercase whole runs at once.
+            out.withUnsafeMutableBufferPointer { buffer in
+                for i in buffer.indices { buffer[i] = ASCIICaseScan.lowercased(buffer[i]) }
+            }
         }
 
         static func contains(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
             guard !needle.isEmpty else { return true }
-            return haystack.withUnsafeBytes { hay in
-                needle.withUnsafeBytes { memmem(hay.baseAddress, hay.count, $0.baseAddress, needle.count) != nil }
-            }
+            return haystack.withUnsafeBytes { $0.containsBytes(needle) }
         }
     }
 }

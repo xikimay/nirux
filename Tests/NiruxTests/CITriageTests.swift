@@ -21,6 +21,22 @@ final class CITriageTests: XCTestCase {
 
     private let runnerPath = "/Users/runner/work/widgets/widgets/Tests/WidgetTests"
 
+    func testByteFilterKeepsUnicodeNewlinesAndAdjacentDiagnostics() {
+        let failed = line("Test Case '-[Example.FooTests testOne]' failed.")
+        let warning = line("✘ Échec")
+        let compiler = line("Source.swift:42:1: error: invalid value")
+        for separator in ["\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let result = findings([[failed, warning, compiler].joined(separator: separator)])
+            XCTAssertEqual(result.failingTestNames, ["FooTests.testOne"])
+            XCTAssertEqual(result.otherErrors, ["Échec"])
+            XCTAssertEqual(result.compileErrors.map(\.line), [42])
+        }
+        let passed = line("Test Case '-[Example.FooTests testTwo]' passed.")
+        for marker in ["error", "er\u{1B}[0mror"] {
+            XCTAssertEqual(findings([passed + " more: \(marker): broken"]).otherErrors.count, 1)
+        }
+    }
+
     func testLogYieldsTheFailingTestsWithTheirMessages() {
         let found = findings([
             line("Test Case '-[WidgetTests.GearTests testTurns]' started."),

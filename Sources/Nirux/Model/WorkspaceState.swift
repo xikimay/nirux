@@ -371,7 +371,7 @@ final class WorkspaceState {
     var onLaunchFailure: ((ColumnState) -> Void)?
     /// The user typed a prompt to a column's agent (`ColumnState.onUserPrompt`).
     var onUserPrompt: ((ColumnState, TimeInterval) -> Void)?
-    /// A column's terminal title changed (fires before onMetadataChanged).
+    /// The header follows the terminal title. The sidebar doesn't display it.
     var onColumnTitleChanged: ((ColumnState) -> Void)?
     var onFocusedColumnChanged: (() -> Void)?
     /// The columns were laid out (`layoutAndScroll`), or a drag panned them
@@ -927,9 +927,8 @@ extension WorkspaceState {
 
     private func setupTitleTracking(for col: ColumnState) {
         col.onTitleChanged = { [weak self, weak col] in
-            guard let self else { return }
-            if let col { self.onColumnTitleChanged?(col) }
-            self.onMetadataChanged?()
+            guard let col else { return }
+            self?.onColumnTitleChanged?(col)
         }
     }
 

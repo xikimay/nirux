@@ -327,11 +327,11 @@ extension ProjectMemory {
     /// rules apply always, so `.always` lists them too), as indexes into
     /// `entries`. Every word must match, in any case and accent.
     static func entries(in knowledge: Knowledge, text: String, scope: Scope?) -> [Int] {
-        let words = text.split(whereSeparator: \.isWhitespace).map { folded(String($0)) }
+        let search = FoldedSearch(text.split(whereSeparator: \.isWhitespace).map { folded(String($0)) })
         return knowledge.entries.indices.filter { index in
             let entry = knowledge.entries[index]
             let inScope = scope == nil || (!entry.isFlag && (entry.scope == scope || (scope == .always && entry.scope == .team)))
-            return inScope && words.allSatisfy(entry.searchText.contains)
+            return inScope && search.matches(entry.searchText)
         }
     }
 

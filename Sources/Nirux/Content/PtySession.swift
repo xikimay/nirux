@@ -1633,12 +1633,12 @@ private final class PtyState: @unchecked Sendable {
             session.receive(data)
             // Plain output holds no OSC: its first two bytes are looked for
             // before the chunk is decoded.
-            if TranscriptSearch.contains(bytes, Self.oscStart), let str = String(bytes: data, encoding: .utf8) {
+            if bytes.containsBytes(Self.oscStart), let str = String(bytes: data, encoding: .utf8) {
                 parseOscSequences(str)
             }
             // Only a chunk with the sequence, or one that may end in its start;
             // its payload is ASCII: a chunk that cuts a character keeps it.
-            if programStatusScanner.isWaiting || TranscriptSearch.contains(bytes, Self.programStatusPrefix)
+            if programStatusScanner.isWaiting || bytes.containsBytes(Self.programStatusPrefix)
                 || bytes.suffix(Self.programStatusPrefix.count).contains(0x1b) {
                 let statuses = programStatusScanner.statuses(in: String(decoding: bytes, as: UTF8.self))
                 if !statuses.isEmpty, let callback = onProgramStatus {
