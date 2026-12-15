@@ -205,6 +205,7 @@ extension NiruxShellView {
             case .claude?:
                 guard let paste = TypedPromptSanitizer.bracketedPaste(for: words) else { return done.resume(returning: .refused) }
                 let pty = prompt.pty
+                let turn = pty.agentLastTurnEndedAt
                 sideEffects.pasteCloudAnswer(pty, paste, process) { [self] result, typedAt in
                     guard result.written > 0 else { return done.resume(returning: .refused) }
                     let snapshot = readsProcesses()
@@ -212,7 +213,9 @@ extension NiruxShellView {
                           directAllowed(task, journal: journal), taskWorker(task, snapshot: snapshot) === prompt.column,
                           case .foreground(_, let current, let front)? = cloudAgent(in: task, snapshot: snapshot),
                           current === pty, front == prompt.foreground, let binding = task.cloudJournal?.conversation,
-                          conversation(of: prompt.column, foreground: front) == binding.session,
+                          binding.worker == prompt.column.agentUUID, conversation(of: prompt.column, foreground: front) == binding.session,
+                          !task.isClosing, pty.agentVisibleDialog(foreground: front) == nil,
+                          turn == 0 ? pty.agentLastTurnEndedAt == 0 : pty.acceptsCloudAnswer(to: turn, foreground: front, clicked: true),
                           !sideEffects.sharesTerminalInput(snapshot, process), !PtySession.sessionRecord(of: process).showsWait(of: process),
                           pty.lastDraftInputAt <= typedAt, pty.mayPressEnter(after: typedAt, for: process, snapshot: snapshot),
                           pty.submitPastedPrompt(keepingInFront: process) else { return done.resume(returning: .uncertain) }
