@@ -77,6 +77,23 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertTrue(sent.recorded(in: journal))
     }
 
+    func testLateEchoOfIdenticalFreeMessageDoesNotConfirmTheNextOne() {
+        let second = ThreadSubmission(after: 10, wait: nil, text: "OK", images: [])
+        let first = NiruxCloud.Entry(seq: 11, data: .message(from: .user, text: "OK", answers: nil))
+        XCTAssertFalse(second.recorded(in: [first]))
+    }
+
+    func testRecoveredReplyOnlyClearsTheOriginalDraftIncludingWhitespaceAndPhotoOrder() {
+        let photos = [UUID(), UUID()]
+        let reply = ThreadSubmission(after: 2, wait: "paper", text: " Mat ", images: photos)
+        let echo = NiruxCloud.Entry(seq: 3, data: .message(from: .user, text: "Mat", answers: "paper", images: photos))
+        XCTAssertTrue(reply.recorded(in: [echo]))
+        XCTAssertTrue(reply.matches(draft: " Mat ", images: photos))
+        XCTAssertFalse(reply.matches(draft: "Mat", images: photos))
+        XCTAssertFalse(reply.matches(draft: " Mat et blanc", images: photos))
+        XCTAssertFalse(reply.matches(draft: " Mat ", images: photos.reversed()))
+    }
+
     func testFormattingKeepsNumberingContinuationPathsLinksAndCode() throws {
         let blocks = ThreadBlock.parse("""
         ## Carnet

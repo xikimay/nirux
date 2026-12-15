@@ -72,16 +72,24 @@ struct ThreadHistory {
     }
 }
 
-/// The server may have recorded the message even if its response was lost.
 struct ThreadSubmission {
     let after: Int
     let wait: String?
     let text: String
     let images: [UUID]
 
+    var message: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func matches(draft: String, images: [UUID]) -> Bool {
+        text == draft && self.images == images
+    }
+
     func recorded(in journal: [NiruxCloud.Entry]) -> Bool {
-        journal.reversed().prefix { $0.seq > after }.contains {
-            $0.data == .message(from: .user, text: text, answers: wait, images: images)
+        // A free message has no identity in the journal. An earlier identical one can arrive late.
+        guard let wait else { return false }
+        let reply = NiruxCloud.EntryData.message(from: .user, text: message, answers: wait, images: images)
+        return journal.reversed().prefix { $0.seq > after }.contains {
+            $0.data == reply
         }
     }
 }

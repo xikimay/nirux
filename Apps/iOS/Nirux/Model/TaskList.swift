@@ -24,6 +24,8 @@ final class TaskList {
     private var answering: Set<Asked> = []
     /// Why a wait's answer didn't go, until it goes.
     private var refusals: [Asked: String] = [:]
+    /// A question can temporarily replace the free draft in the composer.
+    private var messageAttempts: [String: (command: NiruxCloud.Command, key: UUID)] = [:]
     private(set) var permissionConflicts: [PermissionConflict] = []
 
     func acknowledge(_ conflict: PermissionConflict) {
@@ -180,7 +182,10 @@ final class TaskList {
             guard !Task.isCancelled, load == loads else { return }
             var ids: Set<String> = []
             tasks = listed.filter { $0.role?.kind != .lead && ids.insert($0.id).inserted }
-            if complete { notes.value.keep(ids) }
+            if complete {
+                notes.value.keep(ids)
+                messageAttempts = messageAttempts.filter { ids.contains($0.key) }
+            }
             (landed, self.listed, readAt) = (load, load, .now)
             let followed = tasks.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
@@ -225,7 +230,7 @@ final class TaskList {
 
     enum ReplyTarget {
         case wait(NiruxCloud.Wait)
-        case message(UUID)
+        case message
     }
 
     func reply(
@@ -246,8 +251,14 @@ final class TaskList {
         }
         let ids = pictures.map(\.id)
         switch target {
-        case .message(let key):
-            return await send(.message(text, answers: nil, images: ids), to: task, key: key)
+        case .message:
+            let command = NiruxCloud.Command.message(text, answers: nil, images: ids)
+            let prior = messageAttempts[task.id]
+            let key = prior.flatMap { $0.command == command ? $0.key : nil } ?? UUID()
+            messageAttempts[task.id] = (command, key)
+            let failure = await send(command, to: task, key: key)
+            if failure == nil, messageAttempts[task.id]?.key == key { messageAttempts[task.id] = nil }
+            return failure
         case .wait(let wait):
             let message = NiruxCloud.Command.message(text, answers: wait.id, images: ids)
             if await answer(task, message, wait: wait, among: waits()) { return nil }
