@@ -71,17 +71,20 @@ extension NiruxCloud {
 
 extension NiruxCloudClient {
     public func publish(
-        _ agents: [NiruxCloud.SharedAgent], ordinary: [String], source: String, secret: String, revision: Int
+        _ agents: [NiruxCloud.SharedAgent], ordinary: [String], journalOnly: [String] = [], source: String, secret: String, revision: Int
     ) async throws {
         struct Snapshot: Encodable {
             let secret: String
             let revision: Int
             let agents: [NiruxCloud.SharedAgent]
             let ordinary: [String]
+            let journalOnly: [String]?
         }
         struct Receipt: Decodable { let revision: Int }
         let receipt: Receipt = try await send(
-            "PUT", "agents/\(source)", body: Snapshot(secret: secret, revision: revision, agents: agents, ordinary: ordinary), timeout: 15
+            "PUT", "agents/\(source)", body: Snapshot(
+                secret: secret, revision: revision, agents: agents, ordinary: ordinary, journalOnly: journalOnly.isEmpty ? nil : journalOnly
+            ), timeout: 15
         )
         guard receipt.revision == revision else { throw Failure.unreadable("Wrong presence revision") }
     }

@@ -45,15 +45,15 @@ For each task, the server gets its title, its repository's origin address (a Git
 
 ### Promoted agents on iPhone
 
-With **Show tasks in Nirux Cloud** enabled for a space, or **Show all my spaces** enabled, a paired iPhone lists its promoted agents above the tasks. The Lead stays private. Promotion alone never switches sharing on. On a server advertising `agentPresence: 1`, the Mac shares the workspace ID, current name, space, character, recognized CLI and known status. A rename, a new face or a different terminal updates the same profile. The profile belongs to that Mac on that server.
+In a space already sharing tasks, open **Space Settings › Defaults** and turn on **Include read-only agent profiles on iPhone**. This choice is saved for that space. It starts off even when **Show all my spaces** is on. Until you opt in, your paired phone sees the existing shared journals and the Mac sends no profiles. The Lead stays private.
 
-A confirmed Claude or Codex journal opens the existing task. Without a compatible journal, tapping the agent opens a read-only profile with a reason. No terminal output, history, commands, messages or questions travel through profiles. An older client or server continues to list only agents with a journal.
+On a server advertising `agentPresence: 1`, the Mac shares the workspace ID, current name, space, character, recognized CLI and known status of each promoted agent. A rename, a new face or a different terminal updates the same profile. A confirmed Claude or Codex journal opens the existing task. Without a compatible journal, tapping the agent opens a read-only profile with a reason. Profiles carry no messages or terminal history and allow no commands. [Older clients](images/iphone-agents-legacy.png) and older servers keep the journal list.
 
-Demoting an agent removes its profile. A shared task can still appear under Tasks. Closing the workspace or withdrawing sharing removes its profile on the next successful update. If the Mac cannot reach the server, profiles expire after two minutes without a fresh update. The phone drops these profiles when a list request fails or the pairing ends. Existing v7 journals retain their own history as described above.
+Turn off the profile switch to remove the profiles and keep sharing the same journals. Turning off sharing for the space also removes its profiles. Demotion or closing the workspace removes the profile on the next successful update. If the Mac cannot reach the server, profiles expire after two minutes without a fresh update. The phone drops these profiles when a list request fails or the pairing ends.
 
-| Four Claude journals on v7 | The same space with Antigravity | Read-only profile |
-| --- | --- | --- |
-| ![Four agents on the previous iPhone client](images/iphone-agents-legacy.png) | ![All five promoted agents](images/iphone-agents-five.png) | ![Antigravity profile and conversation availability](images/iphone-agents-card.png) |
+| Before consent | After consent | Read-only profile | After revocation |
+| --- | --- | --- | --- |
+| ![Four shared Claude journals](images/iphone-agents-before-consent.png) | ![Five promoted agents](images/iphone-agents-five.png) | ![Antigravity profile](images/iphone-agents-card.png) | ![The open profile disappears](images/iphone-agents-revoked.png) |
 
 ### Limits on answer delivery
 

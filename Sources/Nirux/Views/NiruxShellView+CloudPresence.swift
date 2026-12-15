@@ -6,6 +6,7 @@ final class CloudPresence {
     struct Snapshot: Equatable, Sendable {
         var agents: [NiruxCloud.SharedAgent] = []
         var ordinary: [String] = []
+        var journalOnly: [String] = []
         var empty: Bool { agents.isEmpty && ordinary.isEmpty }
     }
 
@@ -47,7 +48,7 @@ final class CloudPresence {
         writing = true
         source.revision += 1
         source.pending = true
-        source.journals = Set(snapshot.agents.compactMap(\.journal) + snapshot.ordinary)
+        source.journals = Set(snapshot.agents.compactMap(\.journal) + snapshot.ordinary + snapshot.journalOnly)
         let reserved = source
         Task {
             defer { writing = false }
@@ -55,12 +56,14 @@ final class CloudPresence {
                 // A restart after a lost response must supersede even a request still on its way.
                 try await save(reserved)
                 try await client.publish(
-                    snapshot.agents, ordinary: snapshot.ordinary, source: CloudTask.digest(reserved.secret),
+                    snapshot.agents, ordinary: snapshot.ordinary, journalOnly: snapshot.journalOnly,
+                    source: CloudTask.digest(reserved.secret),
                     secret: reserved.secret, revision: reserved.revision
                 )
                 if snapshot.empty {
                     var cleared = reserved
                     cleared.pending = false
+                    cleared.journals = []
                     try await save(cleared)
                     source = cleared
                 }
@@ -84,11 +87,16 @@ extension NiruxShellView {
         guard let presence = center.presence[server], presence.supported else { return }
         var shown = CloudPresence.Snapshot()
         for task in workspaces where !task.isLead && !task.isClosing {
-            guard center.showsAllSpaces || showsTasksInCloud(inSpace: task.profileID) == true else { continue }
+            let sharing = cloudSharing(inSpace: task.profileID)
+            guard center.showsAllSpaces || sharing.tasks == true else { continue }
             if let online = task.cloudTask, online.server != server { continue }
             let online = task.cloudTask?.id
             let line = task.cloudJournal.flatMap { $0.server == server ? $0.line : nil }
             let journal = online ?? line?.key.uuidString.lowercased()
+            guard sharing.profiles else {
+                if let journal, presence.journals.contains(journal) { shown.journalOnly.append(journal) }
+                continue
+            }
             guard task.isResident else {
                 if let journal, presence.journals.contains(journal) { shown.ordinary.append(journal) }
                 continue

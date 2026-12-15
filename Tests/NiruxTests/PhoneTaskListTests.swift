@@ -43,6 +43,10 @@ final class PhoneTaskListTests: XCTestCase {
         await server.list(.rows(rows))
         await list.load()
         XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
+        await server.list(.presence(rows, []))
+        await list.load()
+        XCTAssertTrue(list.cards.isEmpty)
+        XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
         await server.list(.presence(rows, agents + [card("w5", cli: "agy", status: "needs-you")]))
         await list.load()
         let home = list.home(.all, matching: "")
@@ -66,6 +70,11 @@ final class PhoneTaskListTests: XCTestCase {
         XCTAssertEqual(list.activity(changed), .stopped)
         XCTAssertEqual(list.spaces.map(\.id), ["s"])
         XCTAssertTrue(list.digests.isEmpty)
+        await server.list(.presence(rows, []))
+        await list.load()
+        XCTAssertTrue(list.cards.isEmpty)
+        XCTAssertTrue(list.home(.all, matching: "Renamed").isEmpty)
+        XCTAssertEqual(list.home(.all, matching: "").agents.count, 4)
     }
 
     func testPresenceIsScopedToItsSourceAndNeverGuessesAJournal() async throws {

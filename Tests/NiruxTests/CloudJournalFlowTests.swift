@@ -79,6 +79,18 @@ final class CloudJournalFlowTests: XCTestCase {
                 shell.syncCloudJournals(snapshot: harness.shownReading())
                 XCTAssertTrue(shell.cloudJournalCenter.tokens.isEmpty)
                 try show(task, true)
+                sync(harness, until: "the server supports profiles") { shell.cloudJournalCenter.presence[Self.server]?.supported == true }
+                shell.syncCloudJournals(snapshot: harness.shownReading())
+                XCTAssertFalse(try XCTUnwrap(shell.cloudJournalCenter.presence[Self.server]).pending)
+                XCTAssertTrue(cloud.snapshots.isEmpty)
+                shell.showSpaceSettings(profileID: task.profileID, tab: .defaults)
+                let toggle = try XCTUnwrap(shell.spaceSettings).defaults.profilesSwitch
+                XCTAssertTrue(toggle.isEnabled && toggle.state == .off)
+                toggle.state = .on
+                toggle.sendAction(toggle.action, to: toggle.target)
+                let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
+                XCTAssertEqual(store.load().defaults.cloudAgentProfiles, true)
+                shell.cloudJournalCenter.settings.removeAll()
                 sync(harness, until: "the promoted agent is visible") { !cloud.snapshots.isEmpty }
                 let first = try XCTUnwrap(cloud.snapshots.first)
                 let row = try XCTUnwrap(first.first)
@@ -97,6 +109,14 @@ final class CloudJournalFlowTests: XCTestCase {
                 sync(harness, until: "demoted") { cloud.snapshots.last?.isEmpty == true }
                 task.isResident = true
                 sync(harness, until: "promoted again") { cloud.snapshots.last?.count == 1 }
+                toggle.state = .off
+                toggle.sendAction(toggle.action, to: toggle.target)
+                XCTAssertNil(store.load().defaults.cloudAgentProfiles)
+                XCTAssertTrue(store.load().defaults.showsTasksInCloud)
+                sync(harness, until: "profile consent revoked") { cloud.snapshots.last?.isEmpty == true }
+                toggle.state = .on
+                toggle.sendAction(toggle.action, to: toggle.target)
+                sync(harness, until: "profile consent renewed") { cloud.snapshots.last?.count == 1 }
                 try show(task, false)
                 sync(harness, until: "last space hidden") { cloud.snapshots.last?.isEmpty == true }
                 XCTAssertTrue(cloud.started.isEmpty && cloud.entries.isEmpty)
@@ -115,6 +135,7 @@ final class CloudJournalFlowTests: XCTestCase {
             sync(harness, until: "the v7 server has its journal") { cloud.entries.contains { $0.type == "task.space" } }
             XCTAssertTrue(cloud.snapshots.isEmpty)
             cloud.supportsPresence = true
+            try allowProfiles(task)
             center.recheck(Self.server)
             sync(harness, until: "the same Codex journal is linked") { cloud.snapshots.last?.first?["thread"] as? Bool == true }
             let key = try XCTUnwrap(task.cloudJournal?.line.key.uuidString.lowercased())
@@ -177,6 +198,7 @@ final class CloudJournalFlowTests: XCTestCase {
             task.isResident = true
             cloud.version = 7
             cloud.supportsPresence = true
+            try allowProfiles(task)
             let wait = try question(in: task, harness, cloud)
             let column = try XCTUnwrap(task.columns.first)
             let claude = try XCTUnwrap(column.lastForegroundAgent)
@@ -190,6 +212,16 @@ final class CloudJournalFlowTests: XCTestCase {
             XCTAssertEqual(cloud.snapshots.last?.first?["thread"] as? Bool, true)
             XCTAssertNil(cloud.snapshots.last?.first?["status"])
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            let owner = task.cloudJournal?.questionOwner
+            let key = try XCTUnwrap(task.cloudJournal?.line.key.uuidString.lowercased())
+            try allowProfiles(task, false)
+            harness.waitUntil("revocation leaves the original task alone") {
+                harness.shell.syncCloudJournals(snapshot: away)
+                return cloud.snapshots.last?.isEmpty == true && cloud.journalOnly == [key]
+            }
+            XCTAssertEqual(task.cloudJournal?.questionOwner, owner)
+            XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
+            XCTAssertEqual(cloud.started.count, 1)
         }
     }
 
@@ -202,6 +234,11 @@ final class CloudJournalFlowTests: XCTestCase {
             let lead = try XCTUnwrap(harness.shell.workspaces.first(where: \.isLead))
             lead.isResident = true
             task.isResident = true
+            sync(harness, until: "all spaces still require consent") { center.presence[Self.server]?.supported == true }
+            harness.shell.syncCloudJournals(snapshot: harness.shownReading())
+            XCTAssertFalse(try XCTUnwrap(center.presence[Self.server]).pending)
+            XCTAssertTrue(cloud.snapshots.isEmpty)
+            try allowProfiles(task)
             sync(harness, until: "only the resident is visible") { !cloud.snapshots.isEmpty }
             XCTAssertEqual(cloud.snapshots.last?.compactMap { $0["id"] as? String }, [task.id])
             cloud.isDown = true
@@ -1420,7 +1457,12 @@ final class CloudJournalFlowTests: XCTestCase {
     func testAnotherForegroundClaudeCannotTakeTheSuspendedWorkersQuestion() throws {
         try withClaudeTask { harness, task, cloud, worker in
             task.beginTask(at: task.cwd, mission: nil)
+            task.isResident = true
+            cloud.version = 7
+            cloud.supportsPresence = true
+            try allowProfiles(task)
             let wait = try question(in: task, harness, cloud)
+            let owner = try XCTUnwrap(task.cloudJournal?.questionOwner)
             let first = try XCTUnwrap(task.columns.first)
             let claude = try XCTUnwrap(first.lastForegroundAgent)
             let shellPID = try XCTUnwrap(first.pty?.shellPID)
@@ -1436,7 +1478,13 @@ final class CloudJournalFlowTests: XCTestCase {
             let away = ProcessSnapshot(entries: terminal(shellPID, claude: claude, front: shellPID)
                 + terminal(otherShell, claude: otherClaude, front: otherClaude.instance.pid))
             XCTAssertTrue(harness.shell.taskWorker(task, snapshot: away) === other)
-            harness.shell.syncCloudJournals(snapshot: away)
+            task.title = "Original Claude suspended"
+            harness.waitUntil("the second column can only be shown as a profile") {
+                harness.shell.syncCloudJournals(snapshot: away)
+                return cloud.snapshots.last?.first?["title"] as? String == task.title
+            }
+            XCTAssertNil(cloud.snapshots.last?.first?["thread"])
+            XCTAssertEqual(task.cloudJournal?.questionOwner, owner)
             XCTAssertEqual(task.cloudJournal?.line.runner?.waits, [wait])
             let answer = cloud.answer("Renew it", to: wait)
             sync(harness, until: "the original worker receives its answer") { worker.input.contains("Renew it") }
@@ -2069,6 +2117,13 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    private func allowProfiles(_ task: WorkspaceState, _ on: Bool = true) throws {
+        let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
+        var defaults = store.load().defaults
+        defaults.cloudAgentProfiles = on ? true : nil
+        _ = try store.save(defaults).get()
+    }
+
     /// Space Settings › Defaults, "Show tasks in Nirux Cloud", for `task`'s space.
     private func show(_ task: WorkspaceState, _ on: Bool) throws {
         let store = try XCTUnwrap(SpaceDefaultsStore(spaceID: task.profileID))
@@ -2217,6 +2272,7 @@ private final class JournalCloud {
     var version = 2
     var supportsPresence = false
     private(set) var snapshots: [[NSDictionary]] = []
+    private(set) var journalOnly: [String] = []
     private(set) var sources: [String] = []
     private(set) var revisions: [Int] = []
     var pictures: [String: Data] = [:]
@@ -2270,6 +2326,7 @@ private final class JournalCloud {
             let secret = try XCTUnwrap(body?["secret"] as? String)
             let source = try XCTUnwrap(parts.last)
             XCTAssertEqual(source, CloudTask.digest(secret))
+            journalOnly = body?["journalOnly"] as? [String] ?? []
             sources.append(source)
             revisions.append(try XCTUnwrap(body?["revision"] as? Int))
             snapshots.append(try XCTUnwrap(body?["agents"] as? [NSDictionary]))

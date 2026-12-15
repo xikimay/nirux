@@ -315,8 +315,8 @@ final class CloudSettingsPane: NSObject {
             [
                 allSpacesBox,
                 SettingsForm.hint(
-                    "Share Claude and Codex tasks and every promoted agent’s profile across all spaces. Leads stay private. "
-                        + "Off, each space’s own switch decides. Needs a server and its token above.",
+                    "Share Claude and Codex tasks across all spaces. Leads stay private. Off, each space’s own switch decides. "
+                        + "To include read-only agent profiles, turn them on in Space Settings › Defaults for each space.",
                     under: allSpacesBox
                 )
             ],

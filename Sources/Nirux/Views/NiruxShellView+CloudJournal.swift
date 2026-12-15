@@ -8,8 +8,11 @@ import os
 /// Cloud.
 @MainActor
 final class CloudJournalCenter {
-    /// Space Settings › Defaults, "Show tasks in Nirux Cloud", per space.
-    var settings: [String: FileBackedValue<Bool?>] = [:]
+    struct Sharing: Equatable {
+        let tasks: Bool?
+        let profiles: Bool
+    }
+    var settings: [String: FileBackedValue<Sharing>] = [:]
     /// Settings › Nirux Cloud's server, read again each minute: it is in
     /// the state file.
     var server: (url: URL?, readAt: Date)?
@@ -73,17 +76,22 @@ final class CloudJournalCenter {
 extension NiruxShellView {
     static let cloudJournalLogger = Logger(subsystem: "com.xikimay.nirux", category: "cloudJournal")
 
-    /// Space Settings › Defaults, "Show tasks in Nirux Cloud": nil while
-    /// its file can't be read.
     func showsTasksInCloud(inSpace spaceID: String) -> Bool? {
+        cloudSharing(inSpace: spaceID).tasks
+    }
+
+    func cloudSharing(inSpace spaceID: String) -> CloudJournalCenter.Sharing {
         if let setting = cloudJournalCenter.settings[spaceID] { return setting.value }
-        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return SpaceDefaults().showsTasksInCloud }
-        let setting = FileBackedValue<Bool?>(url: store.fileURL, read: { _ in
+        guard let store = SpaceDefaultsStore(spaceID: spaceID) else { return .init(tasks: false, profiles: false) }
+        let setting = FileBackedValue<CloudJournalCenter.Sharing>(url: store.fileURL, read: { _ in
             let loaded = store.load()
             let hasUnknownValue = if case .readOnly(.unknownSettings(let names)) = loaded.status {
                 names.contains(SpaceDefaults.CodingKeys.cloudJournal.rawValue)
             } else { false }
-            return loaded.isRead && !hasUnknownValue ? loaded.defaults.showsTasksInCloud : nil
+            return .init(
+                tasks: loaded.isRead && !hasUnknownValue ? loaded.defaults.showsTasksInCloud : nil,
+                profiles: loaded.isRead && loaded.defaults.cloudAgentProfiles == true
+            )
         }, write: { _, _ in })
         cloudJournalCenter.settings[spaceID] = setting
         return setting.value
@@ -104,6 +112,7 @@ extension NiruxShellView {
         // Unknown while the state can't be read: nothing moves.
         let needsPresence = cloudJournalCenter.presence.values.contains(where: \.pending)
             || workspaces.contains { $0.isResident && !$0.isLead && !$0.isClosing && cloudHolds($0)
+                && cloudSharing(inSpace: $0.profileID).profiles
                 && (cloudJournalCenter.showsAllSpaces || showsTasksInCloud(inSpace: $0.profileID) == true) }
         guard let server = shown.isEmpty && !needsPresence ? .some(nil) : cloudJournalServer(now: now) else { return }
         // Another server set, or none: the task starts over there. A switch
