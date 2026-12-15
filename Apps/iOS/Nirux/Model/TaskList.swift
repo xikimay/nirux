@@ -417,12 +417,24 @@ final class TaskList {
         return refusals[asked] == nil
     }
 
-    /// Sends `command` to `task`, once per `key`; why it didn’t go.
+    private static func deliveryUnconfirmed(_ error: Error) -> Bool {
+        switch error as? NiruxCloudClient.Failure {
+        case .answered(let status, _): status == 408 || status >= 500
+        case .signInAsked, .refused, .keyTaken: false
+        case .unreadable, .notHTTP, nil: true
+        }
+    }
+
     func send(_ command: NiruxCloud.Command, to task: NiruxCloud.TaskSummary, key: UUID) async -> String? {
         do {
             _ = try await write { try await $0.send(command, to: task.id, key: key) }
         } catch {
-            return "It didn’t go. " + reading(error)
+            let why = reading(error)
+            if case .message(_, nil, _) = command {
+                if unpaired { return why }
+                if Self.deliveryUnconfirmed(error) { return "Delivery unconfirmed. " + why }
+            }
+            return "It didn’t go. " + why
         }
         Task { await load() }
         return nil

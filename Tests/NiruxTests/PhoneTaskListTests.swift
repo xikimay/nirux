@@ -617,9 +617,10 @@ final class PhoneTaskListTests: XCTestCase {
             await list.load()
             let task = try XCTUnwrap(list.tasks.first { $0.id == "b" })
             list.notes.value.edit(text, in: task.id)
+            list.notes.attach(pictures, in: task.id, wait: nil)
             let before = await server.messageKeys.count
             let lost = await list.reply(text, pictures: pictures, to: task, target: .message) { [] }
-            XCTAssertNotNil(lost)
+            XCTAssertEqual(lost, "Delivery unconfirmed. " + list.reading(URLError(.networkConnectionLost)))
 
             await server.list(.partial)
             await list.load()
@@ -633,6 +634,7 @@ final class PhoneTaskListTests: XCTestCase {
             await list.load()
             XCTAssertTrue(list.waits(task).isEmpty)
             XCTAssertEqual(list.notes.value.text(task.id), text)
+            XCTAssertEqual(list.notes.draftPhotos(task.id, wait: nil).pictures, pictures)
             let attempts = await server.messageKeys.count
             XCTAssertEqual(attempts, before + 1)
 
@@ -646,6 +648,36 @@ final class PhoneTaskListTests: XCTestCase {
             XCTAssertNotEqual(keys[0], NiruxCloud.answerKey(task: task.id, wait: question.id))
             XCTAssertNotEqual(keys[1], keys[2])
         }
+    }
+
+    func testCloudMessageDistinguishesAMissingReceiptFromRefusalAndUnpairing() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        var removed = false
+        let list = try list { _ in removed = true }
+        await list.load()
+        let task = try XCTUnwrap(list.tasks.first { $0.id == "b" })
+        list.notes.value.edit("Plan", in: task.id)
+        func send() async -> String? {
+            await list.reply("Plan", pictures: [], to: task, target: .message) { [] }
+        }
+        for status in [200, 504] {
+            await server.record("", status: status, then: "[]")
+            let missing = await send()
+            XCTAssertTrue(try XCTUnwrap(missing).hasPrefix("Delivery unconfirmed. "))
+        }
+        let stop = await list.send(.stop, to: task, key: UUID())
+        XCTAssertTrue(try XCTUnwrap(stop).hasPrefix("It didn’t go. "))
+        await server.record(#"{"error":"task stopped"}"#, status: 409, then: "[]")
+        let refused = await send()
+        XCTAssertEqual(refused, "It didn’t go. " + list.reading(NiruxCloudClient.Failure.answered(status: 409, reason: "task stopped")))
+        XCTAssertEqual(list.notes.value.text(task.id), "Plan")
+        XCTAssertFalse(removed)
+        await server.record(#"{"error":"device not found"}"#, status: 404, then: "[]")
+        let unpaired = await send()
+        XCTAssertEqual(unpaired, "Your Mac removed this iPhone.")
+        XCTAssertTrue(removed)
+        XCTAssertTrue(list.tasks.isEmpty)
+        XCTAssertFalse(list.notes.value.hasDraft(task.id))
     }
 
     func testCloudEditsAndCompleteRemovalChangeTheRetryKey() async throws {
