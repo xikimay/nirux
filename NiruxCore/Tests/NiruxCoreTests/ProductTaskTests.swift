@@ -345,7 +345,7 @@ struct ProductTaskTests {
         try task.record(attested, by: .user, at: 9)
         #expect(task.settle(mac(.carried), at: 9).state == .dropped)
         try task.record(.reopened(why: "Back in scope"), by: .user, at: 10)
-        #expect(task.criteria.last?.holds == true, "it comes back as it was")
+        #expect(task.criteria.last?.holds == true, "it comes back with its proofs")
         let back = task.settle(mac(.carried), at: 10)
         #expect(back.state == .delivered && back.since == 10, "a dropped task wasn't delivered")
 

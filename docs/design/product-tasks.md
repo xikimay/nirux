@@ -60,9 +60,9 @@ Evidence is what the app reads when it looks, and it can be partial:
   changes nothing.
 - A pull request is told from the others by its URL: a space has several
   repositories. Merged and carried by a nightly are final; a read that says
-  otherwise changes nothing. The app reads each one the journal holds until
-  a nightly carries it; one of a repository that ships no nightly counts as
-  carried once merged.
+  otherwise changes nothing. The app reads each one a session or the journal
+  names until a nightly carries it; one of a repository that ships no
+  nightly counts as carried once merged.
 - Times are this Mac's clock: a merge counts from when Nirux saw it. An
   attestation signed before that is asked again.
 
@@ -79,9 +79,10 @@ Sessions, pull requests, facts and the delivery are Nirux's alone: `record`
 refuses them from anyone. A refused change throws a `ProductTask.Refusal` with
 its sentence and leaves the task as it was, like `Plan.Refusal`. The user
 takes the Lead's brief by saying so or by writing in it. Reopening brings a
-dropped task back as it was, and asks a delivered one's attestations again;
-it is refused on a task still in progress, and on a delivered one no person
-tried, since what is missing there is a criterion.
+dropped task back with its proofs (its facts kept following the code while
+it was dropped), and asks a delivered one's attestations again; it is
+refused on a task still in progress, and on a delivered one no person tried,
+since what is missing there is a criterion.
 
 A journal line this build wouldn't have written (a later build's change,
 means of proof, author or time, or a change that isn't its author's) freezes
@@ -111,6 +112,11 @@ has its brief.
 
 ## Not yet
 
+- The file and its version: a later build that changes what a known line
+  means has to say so, as the plan's `schemaVersion` does. The model only
+  catches a line it can't read.
+- The store settles before it records: an agent's note names a session the
+  journal already holds.
 - A session moved out of the feature after its pull request was noted still
   counts through that pull request.
 - Questions and answers stay in each session's thread (`TaskThread`); the

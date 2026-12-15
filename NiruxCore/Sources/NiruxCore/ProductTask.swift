@@ -61,7 +61,7 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         case delivered
         /// Work started again on a delivered task.
         case resumed
-        /// A dropped task comes back as it was; a delivered one has every attestation asked again.
+        /// A dropped task comes back with its proofs; a delivered one has every attestation asked again.
         case reopened(why: String)
         case dropped(why: String)
         case after(task: String?)

@@ -68,7 +68,7 @@ extension ProductTask {
         public let closed: Set<String>
         /// The titles of the sessions planned in its feature.
         public let planned: [String]
-        /// Its sessions' pull requests and those its journal holds, as last read, each once: the app reads one until a
+        /// The pull requests its sessions and its journal name, as last read, each once: the app reads one until a
         /// nightly carries it.
         public let pullRequests: [PullRequest]
         /// Where the Lead read the brief it proposed.
