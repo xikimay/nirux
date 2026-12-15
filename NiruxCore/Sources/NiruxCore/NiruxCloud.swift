@@ -22,6 +22,7 @@ public enum NiruxCloud {
         public var agent: String?
         public var space: Space?
         public var role: Role?
+        public var directMessagesV1: DirectTarget?
 
         /// "An agent" when the record names none this knows.
         public var agentName: String { agent.flatMap(Agent.init(rawValue:))?.name ?? "An agent" }
@@ -197,7 +198,8 @@ extension NiruxCloud.TaskSummary {
             owner: try container.decode(NiruxCloud.Side.self, forKey: .owner), wanted: try container.decode(NiruxCloud.Side.self, forKey: .wanted),
             status: try container.decodeIfPresent(String.self, forKey: .status), agent: try container.decodeIfPresent(String.self, forKey: .agent),
             space: try? container.decodeIfPresent(NiruxCloud.Space.self, forKey: .space),
-            role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role)
+            role: try? container.decodeIfPresent(NiruxCloud.Role.self, forKey: .role),
+            directMessagesV1: try? container.decodeIfPresent(NiruxCloud.DirectTarget.self, forKey: .directMessagesV1)
         )
     }
 }

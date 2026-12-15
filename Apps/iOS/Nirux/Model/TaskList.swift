@@ -34,6 +34,8 @@ final class TaskList {
     var space: String?
 
     let notes = LocalNotes()
+    var sendingDirect: Set<String> = []
+    var localFailures: [UUID: String] = [:]
     let link: PhoneLink
     private let gone: (String?) -> Void
     private var journals: [String: [NiruxCloud.Entry]] = [:]
@@ -177,6 +179,7 @@ final class TaskList {
             var ids: Set<String> = []
             tasks = listed.filter { $0.role?.kind != .lead && ids.insert($0.id).inserted }
             if complete { notes.value.keep(ids) }
+            flushOutbox()
             (landed, self.listed, readAt) = (load, load, .now)
             let followed = tasks.filter { Self.status($0) != .stopped || notes.value.follows($0.id) }.map { ($0.id, journals[$0.id] ?? []) }
             // Why: each journal shows as it comes; one that can't be read keeps what was known of it.
@@ -192,6 +195,7 @@ final class TaskList {
                     }
                 }
                 for await read in group where load == loads {
+                    reconcileDirect(read.id, journal: read.journal)
                     journals[read.id] = read.journal
                     digests[read.id] = NiruxCloud.Digest(read.journal)
                     if read.error == nil {
