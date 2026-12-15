@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Nirux</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="icon.png" alt="">Nirux</div>
+    <input id="search" type="search" placeholder="Find a task or agent                              Ctrl + P" aria-label="Find a task or agent">
+    <button id="waiting"></button>
+    <button id="cloud">Nirux Cloud</button>
+  </header>
+  <div id="layout">
+    <aside>
+      <button class="primary" id="new">＋　New task <kbd>Ctrl N</kbd></button>
+      <nav></nav>
+      <button id="open">＋　Open repository <kbd>Ctrl O</kbd></button>
+    </aside>
+    <main>
+      <section id="welcome">
+        <img src="icon.png" alt="">
+        <h1>Your workspaces</h1>
+        <p>Open a trusted Git repository to create a space.<br>Each task gets a separate worktree on this PC.</p>
+        <button class="primary" id="first">Open repository</button>
+        <button id="firstCloud">Connect to Nirux Cloud</button>
+      </section>
+      <section id="work" hidden>
+        <div class="heading" id="localHead"></div>
+        <div id="tabs"></div>
+        <div id="terminals"></div>
+        <pre id="diff" hidden></pre>
+        <div id="folder"></div>
+      </section>
+      <section id="remote" hidden>
+        <div class="heading" id="remoteHead"></div>
+        <article></article>
+        <div id="answer"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="compose">
+    <form>
+      <h2>New task</h2>
+      <label>Space<select name="space"></select></label>
+      <label>Agent<select name="agent"><option value="codex">Codex</option><option value="claude">Claude Code · local terminal</option></select></label>
+      <label>Task title<input name="title" maxlength="200" required autofocus placeholder="Refine the onboarding flow"></label>
+      <label>First prompt<textarea name="prompt" rows="5" required maxlength="12000" placeholder="Describe the work for the agent…"></textarea></label>
+      <label><input name="private" type="checkbox"> Keep this task private on this PC</label>
+      <p id="consent"></p>
+      <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Create and start</button></div>
+    </form>
+  </dialog>
+  <dialog id="settings">
+    <h2>Nirux Cloud</h2>
+    <form autocomplete="off" id="login">
+      <label>Server<input name="address" placeholder="https://cloud.example.com" required></label>
+      <label>Client ID<input name="id" type="password" required></label>
+      <label>Client secret<input name="secret" type="password" required></label>
+      <p>Use a Cloudflare Access service token. Nirux stores both fields with Windows account encryption.</p>
+      <button class="primary">Connect</button>
+    </form>
+    <section id="connected" hidden>
+      <p id="account"></p>
+      <button id="refresh">Test connection</button>
+      <button id="disconnect">Disconnect</button>
+      <div id="phones" hidden>
+        <h3>Paired iPhones</h3>
+        <p>Pairing grants access to the shared spaces on this server, across computers. Older clients may call this PC a Mac.</p>
+        <div id="devices"></div>
+        <form autocomplete="off" id="pair">
+          <label>Phones’ Client ID<input name="id" type="password"></label>
+          <label>Phones’ Client secret<input name="secret" type="password"></label>
+          <p id="phoneTip"></p>
+          <button>Pair an iPhone</button>
+        </form>
+        <div id="offer"></div>
+      </div>
+    </section>
+    <div class="actions"><button class="cancel">Done</button></div>
+  </dialog>
+  <dialog id="space">
+    <form>
+      <h2>Share this space</h2>
+      <p id="shareName"></p>
+      <label><input name="share" type="checkbox"> Show Codex tasks in Nirux Cloud</label>
+      <p>Shares current and future task titles, space, status, promoted avatars and future final replies. Other screens can answer Codex. Private tasks stay on this PC. Turning this off stops updates. Existing history stays on the server.</p>
+      <label><input name="profiles" type="checkbox"> Include read-only agent profiles on iPhone</label>
+      <p>Includes promoted agents without a shared thread. Requires agent presence on the server.</p>
+      <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+  <div id="notice" role="alert" popover="manual"></div>
+  <script src="app.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,92 @@
+@import '@xterm/xterm/css/xterm.css';
+
+:root {
+  color-scheme: dark;
+  --line: #ffffff13;
+  --subtle: #a4a9b9;
+  --panel: #20232b;
+  --blue: #a7c7ff;
+  --accent: #2867cc;
+  --amber: #f7c471;
+  color: #eef0f6;
+  font: 14px/1.45 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  background: #14161c;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3 { margin: 0 }
+body { display: flex; flex-direction: column; height: 100vh; overflow: hidden }
+button, input, select, textarea { font: inherit; color: inherit; border-radius: 8px; border: 1px solid var(--line); background: #ffffff08; padding: 8px 12px }
+button { cursor: pointer; font-weight: 500; white-space: nowrap }
+button:hover { background-color: #ffffff13 }
+button:disabled { opacity: .5; cursor: default }
+button:focus-visible, input:focus, select:focus, textarea:focus { outline: 2px solid #78a7ff; outline-offset: 1px }
+.primary { background: var(--accent); color: white; border-color: #ffffff26; box-shadow: inset 0 1px #ffffff15 }
+.primary:hover { background-color: #3478eb }
+small, p, kbd, #folder { color: var(--subtle); font-size: 13px; font-weight: 400 }
+kbd { font-family: inherit; float: right; opacity: .8; color: inherit }
+header, .brand, .heading, #tabs, .actions, .section, .row, .device { display: flex; align-items: center; gap: 10px }
+header { padding: 11px 18px; border-bottom: 1px solid var(--line); background: #20232a }
+.brand { font-weight: 650; font-size: 18px; width: 242px }
+.brand img { width: 32px }
+#search { margin: auto; width: min(33%, 430px); background: #1012188c; text-align: center }
+#waiting { color: var(--amber); border: none; background: transparent }
+#cloud.online { color: #98e3c2 }
+#cloud.offline { color: var(--amber) }
+#layout { display: grid; grid-template-columns: 278px 1fr; flex: 1; min-height: 0 }
+aside { display: flex; flex-direction: column; padding: 14px 12px; min-height: 0; gap: 12px; background: linear-gradient(160deg, #242937, #1d2027 60%); border-right: 1px solid var(--line) }
+aside > button { text-align: left }
+nav, main, #work, #remote { min-height: 0; min-width: 0; overflow: hidden }
+nav { overflow-y: auto; flex: 1; scrollbar-width: thin }
+.section { margin: 16px 6px 6px; font-size: 13px; color: #bec4d0; font-weight: 600 }
+.section span, .row > span, .heading > div { flex: 1; min-width: 0 }
+.section button { padding: 2px 6px; background: transparent; color: var(--subtle); font-size: 12px }
+.group { padding: 9px 8px 5px; font-weight: 600; color: #858da0; letter-spacing: 1.2px; font-size: 11px; text-transform: uppercase }
+.row { width: 100%; background: transparent; border-color: transparent; padding: 8px; text-align: left; gap: 9px }
+.row.active { background: #6296ff28; border-color: #90b4ff29 }
+.row small, .row b, .section span, .heading strong, .heading small, #folder { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.row b { font-weight: 500 }
+.row small { margin-top: 2px; font-size: 12px }
+.avatar { flex: none; width: 34px; height: 34px; filter: drop-shadow(0 3px 4px #0005) }
+.dot { height: 8px; width: 8px; background: #737b89; border-radius: 50%; flex: none }
+.working { background: #77b5ff; box-shadow: 0 0 10px #63b2ff77 }
+.needs-you { background: var(--amber); box-shadow: 0 0 10px #ffae4566 }
+.idle { background: #7ddab1 }
+main, #work, #remote { display: flex; flex-direction: column; flex: 1 }
+#welcome { margin: auto; text-align: center; max-width: 460px }
+#welcome img { width: 84px }
+h1 { font-size: 26px; letter-spacing: -.5px; font-weight: 600; margin-top: 16px }
+#welcome p { font-size: 15px; line-height: 1.7; margin: 12px 0 25px }
+.heading { border-bottom: 1px solid var(--line); padding: 17px 22px; background: #1a1d24 }
+.heading strong { font-size: 17px; font-weight: 600 }
+.heading button, #tabs button { font-size: 13px }
+#tabs { gap: 5px; padding: 9px 16px }
+#tabs button { padding: 6px 12px; border-color: transparent; color: var(--subtle); background: transparent }
+#tabs button.active { background: #ffffff10; color: #fff }
+#tabs button:last-child { margin-left: auto; border-color: var(--line) }
+#terminals, #diff, article { flex: 1; min-height: 0; min-width: 0; padding: 12px 20px; overflow: auto }
+#terminals { overflow: hidden }
+.terminal-host { width: 100%; height: 100% }
+.xterm { height: 100% }
+#folder { padding: 9px 20px; border-top: 1px solid var(--line); font: 12px Consolas, monospace }
+article, #answer { width: min(100%, 840px); margin: 0 auto; padding: 24px 36px }
+article section { margin: 0 0 24px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6 }
+article b { display: block; font-size: 13px; color: var(--blue); margin-bottom: 6px }
+article .user { margin-left: auto; width: fit-content; max-width: 85%; border-radius: 14px; padding: 12px 16px; background: #28374e }
+details { color: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 12px }
+summary { cursor: pointer }
+#answer { border-top: 1px solid var(--line); display: flex; gap: 12px; align-items: center }
+#answer textarea { flex: 1 }
+dialog { background: var(--panel); width: 490px; max-height: 90vh; color: inherit; border: 1px solid #ffffff24; border-radius: 16px; box-shadow: 0 20px 70px #0009; padding: 26px }
+dialog::backdrop { background: #090b12a6 }
+h2 { font-size: 20px; font-weight: 600; margin-bottom: 16px }
+h3 { margin-top: 22px; font-size: 16px }
+label { display: block; margin: 14px 0; font-size: 13px; font-weight: 500 }
+label input:not([type=checkbox]), select, textarea { width: 100%; margin-top: 6px; padding: 10px; font-size: 14px; background: #14161c; resize: vertical }
+.actions { justify-content: flex-end; margin-top: 18px }
+.device { justify-content: space-between; margin: 10px 0 }
+#offer { text-align: center }
+#offer img { width: min(100%, 320px); display: block; margin: 10px auto }
+#offer strong { font-size: 26px; letter-spacing: 3px; display: block }
+#notice { position: fixed; inset: auto 20px 24px auto; margin: 0; padding: 14px 18px; border: 1px solid #ffffff24; border-radius: 10px; max-width: 530px; overflow-wrap: anywhere; background: #373947; color: white; box-shadow: 0 8px 25px #0006 }
+

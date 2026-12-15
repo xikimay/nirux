@@ -1,0 +1,50 @@
+name: Windows desktop
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Apps/Windows/**
+      - Resources/AppIcon.png
+      - .github/workflows/windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: Apps/Windows
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.13.0
+          cache: npm
+          cache-dependency-path: Apps/Windows/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run package
+      - name: Exercise the packaged app with an isolated repository and CLI
+        run: node scripts/smoke.mjs --packaged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: Apps/Windows/out/screens
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nirux-win32-x64
+          path: Apps/Windows/out/Nirux-win32-x64
+          if-no-files-found: error
+          retention-days: 7

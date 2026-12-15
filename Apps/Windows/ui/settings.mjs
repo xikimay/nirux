@@ -1,0 +1,137 @@
+import { $, node, button, call, form, notice } from './components.mjs'
+
+export function settings(state) {
+  const panel = $('#settings')
+  let pending
+  let timer
+  function reset() {
+    pending = null
+    clearTimeout(timer)
+    $('#offer').replaceChildren()
+    $('#pair').hidden = false
+  }
+  async function devices() {
+    const { cloud } = state()
+    if (!cloud.caps?.phones) return
+    const list = await call('devices', cloud.id)
+    if (!panel.open || cloud.id !== state().cloud.id) return
+    const rows = list.filter(d => d.state === 'approved').map(d => {
+      const row = node('div', undefined, 'device')
+      row.append(node('span', d.name || d.id), button('Revoke', async () => {
+        if (!confirm('Remove this iPhone’s access to the whole server?')) return
+        await call('device', cloud.id, d.id, 'remove')
+        await devices()
+      }))
+      return row
+    })
+    $('#devices').replaceChildren(...rows)
+  }
+  function update() {
+    const { cloud } = state()
+    $('#cloud').className = cloud.error ? 'offline' : cloud.id ? 'online' : ''
+    $('#cloud').textContent = cloud.error ? 'Cloud · Retry' : cloud.id ? 'Cloud · ' + cloud.rows.length : 'Nirux Cloud'
+    $('#login').hidden = !!cloud.id
+    $('#connected').hidden = !cloud.id
+    $('#account').textContent = [cloud.alias, cloud.server, cloud.error || (cloud.rows?.length + ' sessions')].join(' · ')
+    $('#phones').hidden = !cloud.caps?.phones
+    $('#phoneTip').textContent = cloud.phonesSaved ? 'Leave both empty to use the saved phone token.' :
+      'Use a separate service token for phones. Compare the six digits on both screens before allowing access.'
+  }
+  $('#cloud').onclick = $('#firstCloud').onclick = () => {
+    panel.showModal()
+    update()
+    devices()
+  }
+  form('#login', async ({ address, id, secret }) => {
+    $('#login').reset()
+    await call('connect', address, id, secret)
+    await devices()
+  })
+  $('#refresh').onclick = async () => { await call('refresh'); await devices() }
+  $('#disconnect').onclick = async () => {
+    if (!confirm('Forget both tokens and stop sharing from this PC? Paired phones keep access until revoked.')) return
+    const id = state().cloud.id
+    await cancel()
+    await call('disconnect', id)
+  }
+  async function cancel() {
+    const offer = pending
+    reset()
+    if (offer) await call('device', offer.connection, offer.id, 'remove')
+  }
+  panel.onclose = () => {
+    $('#login').reset()
+    $('#pair').reset()
+    cancel()
+  }
+
+  async function poll(offer) {
+    if (pending !== offer) return
+    if (Date.parse(offer.expiresAt) <= Date.now()) {
+      reset()
+      notice('Pairing expired.')
+      return
+    }
+    try {
+      const device = await call('device', offer.connection, offer.id, 'read')
+      if (pending !== offer) return
+      if (device.state === 'claimed') {
+        const decide = async action => {
+          if (offer !== pending) return
+          await call('device', offer.connection, offer.id, action, device.code)
+          reset()
+          await devices()
+        }
+        $('#offer').replaceChildren(node('p', 'Compare with ' + (device.name || 'your iPhone')),
+          node('strong', device.code), button('Deny', () => decide('deny')),
+          button('Codes match · Allow', () => decide('approve'), 'primary'))
+        return
+      }
+      if (device.state !== 'offered') {
+        reset()
+        await devices()
+        return
+      }
+    } catch { if (pending === offer) notice('Pairing interrupted. Reconnecting…') }
+    if (pending === offer) timer = setTimeout(() => poll(offer), 1500)
+  }
+
+  form('#pair', async ({ id, secret }) => {
+    const connection = state().cloud.id
+    $('#pair').reset()
+    const result = await call('offer', connection, id, secret)
+    if (!panel.open || state().cloud.id !== connection) {
+      await call('device', connection, result.id, 'remove')
+      return
+    }
+    const qr = node('img')
+    qr.src = result.qr
+    qr.alt = 'Scan this single-use code in Nirux on your iPhone'
+    $('#pair').hidden = true
+    $('#offer').replaceChildren(node('p', qr.alt), qr, button('Cancel pairing', cancel))
+    qr.scrollIntoView()
+    pending = { id: result.id, expiresAt: result.expiresAt, connection }
+    poll(pending)
+  })
+
+  const space = $('#space form')
+  form('#space form', async ({ share, profiles }) => {
+    await call('share', space.dataset.connection, space.dataset.space, !!share, !!profiles)
+    $('#space').close()
+    await call('refresh')
+  })
+  function share(s) {
+    const cloud = state().cloud
+    if (!cloud.id) return $('#cloud').click()
+    space.dataset.connection = cloud.id
+    space.dataset.space = s.id
+    $('#shareName').textContent = s.name + ' · ' + cloud.server
+    const current = cloud.sharing[s.id]
+    space.elements.share.checked = !!current
+    space.elements.profiles.checked = !!current?.profiles
+    space.elements.profiles.disabled = !cloud.caps?.presence
+    $('#space').showModal()
+  }
+  return { update, share }
+}
+
