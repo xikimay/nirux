@@ -115,6 +115,15 @@ final class TaskList {
     enum Activity {
         case asking, received, working, idle, stopped, unknown
 
+        init(status: NiruxCloud.Status?) {
+            self = switch status {
+            case .working: .working
+            case .idle: .idle
+            case .stopped: .stopped
+            case .needsYou, nil: .unknown
+            }
+        }
+
         var priority: Int {
             switch self {
             case .asking: 0
@@ -128,12 +137,7 @@ final class TaskList {
     func activity(_ task: NiruxCloud.TaskSummary) -> Activity {
         if needsYou(task) { return .asking }
         if !waits(task).isEmpty { return .received }
-        return switch Self.status(task) {
-        case .working: .working
-        case .idle: .idle
-        case .stopped: .stopped
-        case .needsYou, nil: .unknown
-        }
+        return Activity(status: Self.status(task))
     }
 
     func waits(_ task: NiruxCloud.TaskSummary) -> [NiruxCloud.Wait] { digests[task.id]?.waits ?? [] }
