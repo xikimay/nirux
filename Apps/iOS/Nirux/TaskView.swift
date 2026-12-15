@@ -52,7 +52,7 @@ struct TaskView: View {
     private var conversation: some View {
         VStack(spacing: 0) {
             ThreadView(task: task, list: list, live: live, state: state, reading: $reading, position: $position) { reviewing = $0 }
-            composer
+            composer.layoutPriority(1)
         }
         .tint(scheme == .dark ? Color(uiColor: Theme.Color.accent) : Color(red: 0.06, green: 0.31, blue: 0.66))
         .navigationTitle(task.title)
