@@ -45,6 +45,34 @@ final class CloudJournalFlowTests: XCTestCase {
         }
     }
 
+    func testDirectClaudeDeliversOnlyAfterARealGrantAndObservesTheNextTurn() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            _ = try question(in: task, harness, cloud)
+            cloud.directText = "Check my notebook"
+            sync(harness, until: "the prompt was submitted") { cloud.outcomes == ["delivered"] && worker.input.contains("Check my notebook") }
+            let column = try XCTUnwrap(task.columns.first)
+            try hook(.userPromptSubmit, of: column, in: harness.shell)
+            sync(harness, until: "the agent started") { cloud.outcomes.last == "active" }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertEqual(worker.input.components(separatedBy: "Check my notebook").count, 2)
+        }
+    }
+
+    func testDirectRevokingSharingDuringTheClaimPreventsThePaste() throws {
+        try withClaudeTask { harness, task, cloud, worker in
+            cloud.version = 7
+            cloud.direct = true
+            _ = try question(in: task, harness, cloud)
+            cloud.onTake = { try self.show(task, false) }
+            cloud.directText = "Stay private"
+            sync(harness, until: "the claim was refused and retired") { cloud.outcomes == ["refused"] && cloud.offered == nil }
+            XCTAssertEqual(cloud.takes, 1)
+            XCTAssertFalse(worker.input.contains("Stay private"))
+        }
+    }
+
     func testDirectCodexUsesOnlyTheProvenQueueAndWaitsForActivity() throws {
         try withCodexTask(prompt: "Review") { harness, task, cloud, worker in
             cloud.version = 7
@@ -2143,6 +2171,7 @@ private final class JournalCloud {
     var offered: String?
     var directText: String?
     var polls = 0
+    var onTake: (() throws -> Void)?
     var takes = 0
     var outcomes: [String] = []
     private let directID = UUID().uuidString
@@ -2200,6 +2229,7 @@ private final class JournalCloud {
                 return try reply(["head": message])
             case "take":
                 takes += 1
+                try onTake?()
                 directText = nil
                 return try reply(["granted": true, "receipt": ["id": directID, "state": "claimed"]])
             case "finish":
