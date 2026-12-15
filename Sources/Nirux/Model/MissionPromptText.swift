@@ -14,7 +14,8 @@ enum MissionPromptText {
 
     /// What Nirux types around a long message at most, in scalars: an
     /// answer's prefix and the parent's title, cut at `maxNameScalars`, or
-    /// a one-way tell's header. Questions and results are short.
+    /// a one-way tell's header. A question's or a result's words give way to
+    /// what is typed around them (`fitted`).
     static let maxNameScalars = 200
     static let headerScalars = max(
         "\(prefix) Answer from \"\": ".unicodeScalars.count + maxNameScalars, oneWayHeader.unicodeScalars.count + 1
@@ -39,10 +40,11 @@ enum MissionPromptText {
         case .question where delivery.mission.reportsToLead == true || delivery.mission.reportsToTask == true:
             return question(event, from: child, accept: toolAccept, trailer: "Answer with the reply tool, question \(event.id). "
                 + "If you need the user’s decision, use ask_user. If the tools are unavailable, ask the user directly if needed "
-                + "and reply with \"$NIRUX_CLI_PATH\" --mission reply --event \(event.id) --message \"<answer>\".")
+                + "and reply with \"$NIRUX_CLI_PATH\" --mission reply --event \(event.id) --message \"<answer>\".",
+                cut: delivery.mission.reportsToLead == true ? cutNote : cutMark)
         case .question:
             return question(event, from: child, accept: cliAccept, trailer: "Reply with: \"$NIRUX_CLI_PATH\" --mission reply "
-                + "--event \(event.id) --message \"<answer>\" (if you can't tell, don't guess: ask the user)")
+                + "--event \(event.id) --message \"<answer>\" (if you can't tell, don't guess: ask the user)", cut: cutMark)
         case .response:
             let from = event.answeredByUser == true ? "the user"
                 : parentTitle.map { "\"\(String(String.UnicodeScalarView(quoted($0).unicodeScalars.prefix(maxNameScalars))))\"" }
@@ -52,8 +54,10 @@ enum MissionPromptText {
                 + (event.acceptedRecommendation == true ? "\n" + acceptedNote : "")
                 + (retired.map { "\n" + lateNote(to: $0) } ?? "")
         case .completed:
-            return "\(prefix) \(child) completed: \(quoted(event.message))"
-                + neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+            let head = "\(prefix) \(child) completed: "
+            let note = neverTypedNote(questionsNeverTyped(retiredBy: event, in: delivery.mission))
+            let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - note.unicodeScalars.count
+            return head + fitted(quoted(event.message), scalars: room, ending: delivery.mission.reportsToLead == true ? cutNote : cutMark) + note
         case .didNotStart:
             return "\(prefix) In \(child), \(quoted(event.message)). Its terminal says why; Start again is on its row."
         case .acknowledged:
@@ -88,17 +92,30 @@ enum MissionPromptText {
     /// A question as Nirux types it: who asks, its words, its kind and
     /// recommendation, then how to answer, which names the question and
     /// always fits what Nirux types: a message too long in scalars gives way.
-    private static func question(_ event: MissionEvent, from child: String, accept: String, trailer: String) -> String {
+    private static func question(_ event: MissionEvent, from child: String, accept: String, trailer: String, cut: String) -> String {
         let head = "\(prefix) Question from \(child):\n"
         let tail = "\n" + blockLines(of: event, accept: accept) + trailer
         let room = TypedPromptSanitizer.maxCharacters - head.unicodeScalars.count - tail.unicodeScalars.count
-        return head + fitted(quoted(event.message), scalars: room) + tail
+        return head + fitted(quoted(event.message), scalars: room, ending: cut) + tail
     }
 
-    /// `text` within `limit` scalars, ending on "…" when cut.
-    static func fitted(_ text: String, scalars limit: Int) -> String {
+    /// A waiting question or a result as a list repeats it, past `limit`
+    /// cut and saying where it is whole.
+    static func listed(_ message: String, limit: Int) -> String {
+        let line = quoted(message)
+        guard line.count > limit else { return line }
+        return String(line.prefix(limit - 1)) + "… (\(line.count - limit + 1) more characters cut; the Lead's read_thread has it whole)"
+    }
+
+    /// How a question or a result Nirux had to cut ends: for the Lead, which
+    /// can read it whole, and for any other parent.
+    static let cutNote = "… (cut; read_thread has it whole)"
+    static let cutMark = "… (cut)"
+
+    /// `text` within `limit` scalars, ending on `ending` when cut.
+    static func fitted(_ text: String, scalars limit: Int, ending: String = "…") -> String {
         guard text.unicodeScalars.count > limit else { return text }
-        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(max(0, limit - 1)))) + "…"
+        return String(String.UnicodeScalarView(text.unicodeScalars.prefix(max(0, limit - ending.unicodeScalars.count)))) + ending
     }
 
     static let toolAccept = "reply's accept: true sends it"

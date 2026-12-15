@@ -64,7 +64,7 @@ enum TaskTools {
                     """,
                 properties: [
                     "task": ["type": "string", "description": subtaskDescription],
-                    "message": ["type": "string", "description": "At most \(MissionEventCLI.maxInstructionLength) characters."]
+                    "message": ["type": "string", "description": "At most \(MissionEventCLI.maxMessageLength) characters."]
                 ],
                 required: ["task", "message"]
             ),

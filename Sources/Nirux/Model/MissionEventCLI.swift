@@ -16,7 +16,9 @@ import Foundation
 /// 4 stop (handoffs off, Mission over, not this terminal's to answer, or
 /// nothing to accept).
 enum MissionEventCLI {
-    static let maxMessageLength = 500
+    /// Any Mission message: a question, a result, a `tell`, an answer. Nirux
+    /// types it into its recipient's prompt as the agent reads it.
+    static let maxMessageLength = 4_000
     /// A question's `--recommend`, on one line, in characters and in
     /// scalars: the question's id typed after it must fit what Nirux types.
     static let maxRecommendationLength = 300
@@ -28,15 +30,6 @@ enum MissionEventCLI {
     static let askGuide = "Kinds: decision (a choice the task leaves open), access (something only a person can give: "
         + "a login, a secret, a permission), spec-mismatch (the task contradicts the code or itself). For a decision or a "
         + "spec mismatch, recommend the answer you'd pick; for access, say exactly what is needed and where."
-    /// A parent's message to its child (`tell`, `reply`): typed into the
-    /// child's prompt as the agent reads it, so it may be longer.
-    static let maxInstructionLength = 4_000
-
-    /// The longest message of an event of `kind`.
-    static func maxLength(of kind: MissionEvent.Kind) -> Int {
-        [.instruction, .response].contains(kind) ? maxInstructionLength : maxMessageLength
-    }
-
     /// The most of a message Nirux types whole, in scalars: what it types
     /// holds `TypedPromptSanitizer.maxCharacters`, a header included.
     /// Emoji and combining marks take several.
@@ -45,7 +38,8 @@ enum MissionEventCLI {
     /// Why `message`, trimmed, can't be sent within `limit` characters; nil
     /// when it can.
     static func problem(with message: String, limit: Int) -> String? {
-        guard !message.isEmpty, message.count <= limit else { return "message must hold 1 to \(limit) characters." }
+        guard !message.isEmpty else { return "message must hold 1 to \(limit) characters." }
+        guard message.count <= limit else { return "message holds \(message.count) characters, past the \(limit) it may take: shorten it." }
         let scalars = message.unicodeScalars.count
         guard scalars <= maxScalars else {
             return "message holds \(scalars) Unicode scalars, past the \(maxScalars) Nirux types whole "
@@ -522,14 +516,14 @@ enum MissionEventCLI {
         guard let context = parentContext(environment) else { return notAMissionTerminal(child: false) }
         let options = parseOptions(arguments, allowed: ["--event", "--message"], flags: ["--accept"])
         let accepts = options?["--accept"] != nil
-        let written = options.flatMap { validMessage($0["--message"], limit: maxInstructionLength) }
+        let written = options.flatMap { validMessage($0["--message"]) }
         guard let options,
               let eventID = options["--event"],
               UUID(uuidString: eventID) != nil,
               accepts ? options["--message"] == nil : written != nil
         else {
             return usage(
-                "reply --event <question-event-id> (\(messageUsage(options?["--message"], limit: maxInstructionLength)) | --accept)"
+                "reply --event <question-event-id> (\(messageUsage(options?["--message"])) | --accept)"
             )
         }
         var ledger = MissionLedgerReader(url: missionsURL)
@@ -666,16 +660,16 @@ enum MissionEventCLI {
     }
 
     /// A usage line's `--message`, saying why `raw` failed when its scalars did.
-    private static func messageUsage(_ raw: String?, limit: Int = maxMessageLength) -> String {
+    private static func messageUsage(_ raw: String?) -> String {
         let message = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let failed = !message.isEmpty && message.count <= limit ? problem(with: message, limit: limit) : nil
-        return "--message <1-\(limit) characters>" + (failed.map { " (\($0))" } ?? "")
+        let failed = !message.isEmpty ? problem(with: message, limit: maxMessageLength) : nil
+        return "--message <1-\(maxMessageLength) characters>" + (failed.map { " (\($0))" } ?? "")
     }
 
-    private static func validMessage(_ raw: String?, limit: Int = maxMessageLength) -> String? {
+    private static func validMessage(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return fits(message, limit: limit) ? message : nil
+        return fits(message, limit: maxMessageLength) ? message : nil
     }
 
     /// `--timeout` can shorten a wait but never extend it past the default:
@@ -780,11 +774,11 @@ extension MissionEventCLI {
         let options = parseOptions(arguments, allowed: ["--branch", "--message", "--timeout"])
         guard let options,
               let branch = options["--branch"],
-              let message = validMessage(options["--message"], limit: maxInstructionLength),
+              let message = validMessage(options["--message"]),
               let timeout = validTimeout(options["--timeout"])
         else {
             return usage(
-                "tell --branch <child-branch> \(messageUsage(options?["--message"], limit: maxInstructionLength)) [--timeout <seconds>]"
+                "tell --branch <child-branch> \(messageUsage(options?["--message"])) [--timeout <seconds>]"
             )
         }
         var ledger = MissionLedgerReader(url: missionsURL)

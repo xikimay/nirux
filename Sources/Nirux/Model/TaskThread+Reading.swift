@@ -111,6 +111,18 @@ extension TaskThread {
         }
         if events.isEmpty && lines.count == 1 { lines.append("No recorded events.") }
         let text = lines.joined(separator: "\n")
-        return text.count <= LeadTools.maxReadLength ? text : String(text.prefix(LeadTools.maxReadLength - 1)) + "…"
+        let compact = text.count <= LeadTools.maxReadLength ? text : String(text.prefix(LeadTools.maxReadLength - 1)) + "…"
+        return ([compact] + wholeMessages(events)).joined(separator: "\n")
+    }
+
+    /// The open question and the result the summary cut, whole: where
+    /// list_tasks and a typed message that gave way send the reader.
+    static func wholeMessages(_ events: [Event]) -> [String] {
+        let open = questions(in: events).filter(\.isOpen).suffix(3).map { ("Open question \($0.asked.ref ?? ""), whole", $0.asked.text, 200) }
+        let result = events.last { $0.kind == .result }.map { ("Result, whole", $0.text, 280) }
+        return (open + [result].compactMap { $0 }).compactMap { label, text, shown in
+            guard let text, MissionPromptText.quoted(text).count > shown else { return nil }
+            return label + " · " + DailyPass.quote(text, maxLength: MissionEventCLI.maxMessageLength)
+        }
     }
 }

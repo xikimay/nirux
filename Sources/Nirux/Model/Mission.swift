@@ -531,7 +531,7 @@ final class MissionStore {
         }
 
         let message = incoming.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard MissionEventCLI.fits(message, limit: MissionEventCLI.maxLength(of: incoming.kind)) else {
+        guard MissionEventCLI.fits(message, limit: MissionEventCLI.maxMessageLength) else {
             return .rejected
         }
         // A recommendation this build can't carry (a later CLI's) stays out;
