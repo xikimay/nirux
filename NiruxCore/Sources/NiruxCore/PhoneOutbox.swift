@@ -18,10 +18,37 @@ extension PhoneNotes {
             }
         }
 
-        public var id: UUID { message.id }
-        public let message: NiruxCloud.DirectMessage
+        public let id: UUID
+        public private(set) var message: NiruxCloud.DirectMessage?
         public let task: String
         public fileprivate(set) var phase: Phase
+
+        fileprivate init(_ message: NiruxCloud.DirectMessage, task: String) {
+            id = message.id
+            self.message = message
+            self.task = task
+            phase = .local
+        }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            task = try fields.decode(String.self, forKey: .task)
+            phase = try fields.decode(Phase.self, forKey: .phase)
+            let content = try fields.decodeIfPresent(NiruxCloud.DirectMessage.self, forKey: .message)
+            let key = try fields.decodeIfPresent(UUID.self, forKey: .id)
+            guard let uuid = key ?? content?.id, content == nil || content?.id == uuid,
+                  content != nil || phase == .recorded(.cancelled) else {
+                throw DecodingError.dataCorruptedError(forKey: .message, in: fields, debugDescription: "Invalid outbox identity")
+            }
+            id = uuid
+            message = phase == .recorded(.cancelled) ? nil : content
+        }
+
+        fileprivate mutating func record(_ state: NiruxCloud.DirectReceipt.State) {
+            phase = phase.recording(state)
+            // A cancellation can reach Cloud before the send, leaving no journal entry.
+            if phase == .recorded(.cancelled) { message = nil }
+        }
     }
 
     public var letters: [Letter] { pending ?? [] }
@@ -32,7 +59,7 @@ extension PhoneNotes {
 
     public var imageIDs: Set<UUID> {
         let drafts = attachments?.values.flatMap { $0.values.flatMap { $0 } } ?? []
-        return Set(drafts + letters.flatMap { $0.message.images })
+        return Set(drafts + letters.flatMap { $0.message?.images ?? [] })
     }
 
     public mutating func attach(_ ids: [UUID], in task: String, wait: String? = nil) {
@@ -47,15 +74,15 @@ extension PhoneNotes {
         guard message.valid, !letters.contains(where: { $0.id == message.id }),
               text(task).trimmingCharacters(in: .whitespacesAndNewlines) == message.text,
               pictures(task) == message.images else { return false }
-        pending = letters + [Letter(message: message, task: task, phase: .local)]
+        pending = letters + [Letter(message, task: task)]
         edit("", in: task)
         attach([], in: task)
         return true
     }
 
-    public func nextLetter(_ task: String) -> Letter? {
+    public func nextLetter(_ task: String, accepting: (Letter) -> Bool = { _ in true }) -> Letter? {
         letters.first { $0.task == task && $0.phase == .cancelling } ??
-            letters.first { $0.task == task && $0.phase == .local }
+            letters.first { $0.task == task && $0.phase == .local && accepting($0) }
     }
 
     public mutating func cancel(_ id: UUID) {
@@ -67,7 +94,7 @@ extension PhoneNotes {
     }
 
     public mutating func failed(_ letter: Letter, reason: String) {
-        guard let index = letters.firstIndex(of: letter) else { return }
+        guard letter.phase == .local, let index = letters.firstIndex(of: letter) else { return }
         pending?[index].phase = .failed(reason)
     }
 
@@ -78,8 +105,7 @@ extension PhoneNotes {
 
     public mutating func received(_ receipt: NiruxCloud.DirectReceipt, in task: String) {
         guard let index = letters.firstIndex(where: { $0.id == receipt.id && $0.task == task }) else { return }
-        let current = letters[index].phase
-        pending?[index].phase = current.recording(receipt.state)
+        pending?[index].record(receipt.state)
     }
 
     public mutating func reconcile(_ task: String, journal: [NiruxCloud.Entry]) {
@@ -94,10 +120,11 @@ extension PhoneNotes {
             }
         }
         pending = letters.compactMap { letter in
-            guard letter.task == task, seen[letter.id] == letter.message else { return letter }
+            guard letter.task == task, let message = seen[letter.id],
+                  letter.message == nil || letter.message == message else { return letter }
             let state = receipts[letter.id] ?? .queued
             var updated = letter
-            updated.phase = letter.phase.recording(state)
+            updated.record(state)
             if state != .queued, state != .claimed, updated.phase == .recorded(state) { return nil }
             return updated
         }

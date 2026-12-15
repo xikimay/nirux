@@ -41,6 +41,41 @@ struct DirectMessageTests {
         #expect(NiruxCloud.Moment.timeline(journal).map(\.id) == [2, 3])
     }
 
+    @Test func cancellationWithoutAJournalKeepsOnlyTheKeyAndSharedPictures() throws {
+        var notes = PhoneNotes()
+        let photos = [UUID(), UUID()]
+        let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "private contents", images: photos)
+        notes.edit(message.text, in: task)
+        notes.attach(photos, in: task)
+        notes.attach([photos[0]], in: "other")
+        let staged = notes.stage(message, in: task)
+        #expect(staged)
+        notes.cancel(message.id)
+        notes.received(.init(message.id, .cancelled), in: "other")
+        notes.received(.init(message.id, .queued), in: task)
+        #expect(notes.nextLetter(task)?.message == message)
+        notes.received(.init(message.id, .cancelled), in: task)
+        notes.reconcile(task, journal: [])
+        let saved = try JSONEncoder().encode(notes)
+        #expect(!String(decoding: saved, as: UTF8.self).contains(message.text))
+        notes = try JSONDecoder().decode(PhoneNotes.self, from: saved)
+        #expect(notes.letters.first?.phase == .recorded(.cancelled))
+        #expect(notes.letters.first?.message == nil)
+        #expect(notes.imageIDs == [photos[0]])
+        notes.retry(message.id)
+        notes.received(.init(message.id, .queued), in: task)
+        #expect(notes.nextLetter(task) == nil)
+        notes.edit(message.text, in: task)
+        notes.attach(photos, in: task)
+        let replayed = notes.stage(message, in: task)
+        #expect(!replayed)
+        notes.reconcile(task, journal: [
+            .init(seq: 1, data: .direct(message)),
+            .init(seq: 2, data: .receipt(.init(message.id, .cancelled)))
+        ])
+        #expect(notes.letters.isEmpty)
+    }
+
     @Test func modesAndAttachmentsStayWithTheirDraft() throws {
         let photo = UUID()
         let resume = NiruxCloud.DirectTarget(target: target.target, mode: .resume)
@@ -59,7 +94,7 @@ struct DirectMessageTests {
         #expect(ready)
         #expect(notes.pictures(task).isEmpty)
         #expect(notes.pictures(task, wait: "asked") == [photo])
-        #expect(notes.nextLetter(task)?.message.images == [photo])
+        #expect(notes.nextLetter(task)?.message?.images == [photo])
         #expect(notes.nextLetter("other") == nil)
     }
 

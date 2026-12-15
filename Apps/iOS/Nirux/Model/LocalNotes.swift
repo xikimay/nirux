@@ -15,18 +15,23 @@ final class LocalNotes {
     var value = PhoneNotes() {
         didSet {
             guard case .writable = file, value != oldValue else { return }
-            if value.imageIDs != oldValue.imageIDs { images = images.filter { value.imageIDs.contains($0.key) } }
+            let kept = value.imageIDs
+            if kept != oldValue.imageIDs { images = images.filter { kept.contains($0.key) } }
             save()
         }
     }
 
-    func attach(_ pictures: [NiruxCloud.Picture], in task: String, wait: String?) {
+    func attach(_ pictures: [NiruxCloud.Picture], in task: String, wait: String?, missing: [UUID] = []) {
         for picture in pictures { images[picture.id] = picture }
-        value.attach(pictures.map(\.id), in: task, wait: wait)
+        value.attach(pictures.map(\.id) + missing, in: task, wait: wait)
     }
 
     func pictures(_ ids: [UUID]) -> [NiruxCloud.Picture] {
         ids.compactMap { images[$0] }
+    }
+
+    func missing(_ ids: [UUID]) -> [UUID] {
+        ids.filter { images[$0] == nil }
     }
 
     private func save(done: (@MainActor @Sendable (Bool) -> Void)? = nil) {
@@ -45,8 +50,9 @@ final class LocalNotes {
                     if !manager.fileExists(atPath: path.path) { try JSONEncoder().encode(picture).write(to: path, options: options) }
                 }
                 try JSONEncoder().encode(value).write(to: url, options: options)
+                let referenced = value.imageIDs
                 for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] {
-                    if let id = UUID(uuidString: name), images[id] == nil { try? manager.removeItem(at: folder.appending(path: name)) }
+                    if let id = UUID(uuidString: name), !referenced.contains(id) { try? manager.removeItem(at: folder.appending(path: name)) }
                 }
                 saved = true
             } catch {
@@ -82,12 +88,13 @@ final class LocalNotes {
             } catch CocoaError.fileReadNoSuchFile {}
             for id in value.imageIDs {
                 let path = url.appendingPathExtension("images").appending(path: id.uuidString)
-                let picture = try JSONDecoder().decode(NiruxCloud.Picture.self, from: Data(contentsOf: path))
-                guard picture.id == id else { throw CocoaError(.fileReadCorruptFile) }
-                images[id] = picture
+                guard let picture = try? JSONDecoder().decode(NiruxCloud.Picture.self, from: Data(contentsOf: path)),
+                      picture.id == id else { continue }
+                images[id] = NiruxCloud.Picture(id: id, format: picture.format, bytes: picture.bytes)
             }
             file = .writable(files, url)
             failure = nil
+            if value.letters.contains(where: { $0.phase == .recorded(.cancelled) }) { save() }
         } catch {
             failure = "Couldn’t open follows and drafts on this iPhone."
         }

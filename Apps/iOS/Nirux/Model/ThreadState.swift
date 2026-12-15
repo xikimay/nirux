@@ -139,7 +139,7 @@ extension ThreadHistory {
         }
         let pending = letters.compactMap { letter -> Line? in
             guard deliveries[letter.id] == nil else { return nil }
-            let moment = NiruxCloud.Moment.said(seq: 0, by: .user, text: letter.message.text, images: letter.message.images)
+            let moment = NiruxCloud.Moment.said(seq: 0, by: .user, text: letter.message?.text ?? "", images: letter.message?.images ?? [])
             return Line(moment: moment, message: letter.id, phase: letter.phase, mine: true)
         }
         return recorded + pending
