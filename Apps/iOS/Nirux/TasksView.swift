@@ -323,15 +323,7 @@ extension View {
     /// ring `opening` over it.
     func taskDestinations(_ list: TaskList, opening: Binding<Ringer.Opened?> = .constant(nil)) -> some View {
         navigationDestination(for: SessionRoute.self) { route in
-            if let binding = route.binding {
-                if let task = list.task(for: binding), task.id == route.id {
-                    TaskView(task: task, list: list, opening: opening)
-                } else {
-                    AgentUnavailable()
-                }
-            } else {
-                TaskDestination(id: route.id, list: list, opening: opening)
-            }
+            TaskDestination(route: route, list: list, opening: opening)
         }
     }
 }
@@ -344,14 +336,21 @@ private struct AgentUnavailable: View {
 }
 
 private struct TaskDestination: View {
-    let id: String
+    let route: SessionRoute
+    private var id: String { route.id }
     let list: TaskList
     @Binding var opening: Ringer.Opened?
     /// The loads started when this asked the list again.
     @State private var asked: Int?
 
     var body: some View {
-        if let card = list.cards.first(where: { $0.id == id }) {
+        if let binding = route.binding {
+            if let task = list.task(for: binding), task.id == id {
+                TaskView(task: task, list: list, opening: $opening)
+            } else {
+                AgentUnavailable()
+            }
+        } else if let card = list.cards.first(where: { $0.id == id }) {
             AgentCard(card: card, activity: list.activity(.card(card)))
         } else if id.hasPrefix("agent:"), list.loaded {
             AgentUnavailable()
