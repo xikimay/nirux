@@ -29,8 +29,8 @@ status.
   next session starts from it, and the criterion is asked again once the fix
   is where the task's facts want it.
 - **A proof speaks for the code it saw.** An attestation older than a merge is
-  asked again once the facts hold. New work on a delivered task reads as work
-  at once, and takes the delivery back when it lands.
+  asked again once the facts hold. A new session or a new pull request takes a
+  delivery back at once; a session that only talks again doesn't.
 - **A brief without criteria** may start a session and is never delivered. Nor
   is a brief the Lead proposed and the user didn't take.
 - **"Yours" is not amber.** Amber keeps one meaning: an agent is stopped.
@@ -40,19 +40,27 @@ status.
 `ProductTask` is its journal: `ProductTask.Event`s, added at the end, each
 with its time and author (`TaskThread.Author`). Its brief, criteria, sessions,
 pull requests and delivery are read from the events in order; no field is set
-apart from them. `record` adds a person's, the Lead's or an agent's change.
-`settle` adds what Nirux reads in `ProductTask.Evidence`: a session or a pull
-request seen for the first time, a pull request's new standing, a fact that
-turned, an attestation the code outran, the delivery once the task is proven.
+apart from them, and a journal starts with the task's creation. `record` adds
+a person's, the Lead's or an agent's change. `settle` adds what Nirux reads in
+`ProductTask.Evidence` and answers how the task reads then, so a row never
+asks the user for something the journal doesn't hold yet: a session, its pull
+request, a pull request's new standing, a fact that turned, an attestation the
+code outran, new work on a delivered task, the delivery once the task is
+proven and its work stopped.
 
 Evidence is what the app reads when it looks, and it can be partial:
 
 - A session is open (listed with its state) or closed (named in `closed`). One
-  the evidence names neither way is unknown, and nothing is concluded.
+  the evidence names neither way is unknown, and nothing is concluded: the
+  app names closed every session of the task that is open no more.
+- A session's work is over once its pull request is read and no longer open
+  or, with none, once it closed or sent its result. Its pull request stays in
+  the journal: a later read that misses it changes nothing.
 - A pull request is told from the others by its URL: a space has several
   repositories. Merged and carried by a nightly are final; a read that says
   otherwise changes nothing.
-- Times are this Mac's clock: a merge counts from when Nirux saw it.
+- Times are this Mac's clock: a merge counts from when Nirux saw it. An
+  attestation signed before that is asked again.
 
 Who may change what:
 
@@ -65,18 +73,21 @@ Who may change what:
 
 Sessions, pull requests, facts and the delivery are Nirux's alone: `record`
 refuses them from anyone. A refused change throws a `ProductTask.Refusal` with
-its sentence and leaves the task as it was, like `Plan.Refusal`. Reopening
-undoes a drop and asks every attestation again; with none signed it is
-refused, since what is missing is then a criterion to add.
+its sentence and leaves the task as it was, like `Plan.Refusal`. The user
+takes the Lead's brief by saying so or by writing in it. Reopening brings a
+dropped task back as it was, and asks a delivered one's attestations again;
+it is refused on a task still in progress, and on a delivered one no person
+tried, since what is missing there is a criterion.
 
-A journal line this build can't read (a later build's change, or a means of
-proof it doesn't know) freezes the task here: no change, no `settle`, and its
-row says a newer Nirux keeps it.
+A journal line this build can't read (a later build's change, means of proof,
+author or time) freezes the task here: no change, no `settle`, and its row
+says a newer Nirux keeps it. The file is only ever added to, so that line
+stays as written.
 
 ## The reading
 
-`reading` gives a task's station, state, phrase and clock from one ladder:
-the first rung that fits wins, so the four can't disagree.
+A task's station, state, phrase and clock come from one ladder: the first
+rung that fits wins, so the four can't disagree.
 
 1. Kept by a newer Nirux; dropped.
 2. Needs you: one of its agents asks.
@@ -89,6 +100,9 @@ the first rung that fits wins, so the four can't disagree.
 9. Built: waiting for the nightly, then yours to attest.
 10. Waiting after another product task; yours to start a planned session;
     ready; no one on it.
+
+Rungs 5, 8 and 9 are at Proof; the others at Build, or at Brief until the task
+has its brief.
 
 ## Not yet
 

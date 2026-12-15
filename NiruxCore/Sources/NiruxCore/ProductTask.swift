@@ -14,20 +14,21 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     public internal(set) var brief = ""
     public internal(set) var criteria: [Criterion] = []
     /// The tasks that worked on it, first seen first; a closed one stays.
-    public internal(set) var sessions: [String] = []
+    public internal(set) var sessions: [Session] = []
     public internal(set) var pullRequests: [PullRequest] = []
-    /// False for a brief the Lead proposed, until the user takes it.
+    /// False for a brief the Lead proposed, until the user takes it or writes in it.
     public internal(set) var isTaken = false
     public internal(set) var isDropped = false
     /// Set only while the task has its brief and every criterion holds.
-    public internal(set) var deliveredAt: TimeInterval?
+    var deliveredAt: TimeInterval?
     /// The product task it comes after.
     public internal(set) var after: String?
     /// Its journal holds a change a later build wrote: this build leaves the task alone.
     public internal(set) var isNewer = false
 
-    /// The task as its journal tells it.
-    public init(id: String, events: [Event] = []) {
+    /// The task as its journal tells it; nil for a journal that doesn't start with its creation.
+    public init?(id: String, events: [Event]) {
+        guard events.first?.change == .created else { return nil }
         self.id = id
         for event in events { apply(event) }
     }
@@ -47,7 +48,8 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         case brief(text: String)
         case criterion(id: String, text: String, means: Criterion.Means)
         case taken
-        case session(workspaceID: String, title: String)
+        /// Seen for the first time, or its pull request is.
+        case session(workspaceID: String, title: String, pullRequest: String?)
         /// Seen for the first time, or its standing changed.
         case pullRequest(number: Int, url: String, standing: PullRequest.Standing)
         case fact(criterion: String, holds: Bool)
@@ -56,7 +58,9 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         /// Code merged after the attestation: it is asked again.
         case again(criterion: String)
         case delivered
-        /// Dropped no more, and every attestation asked again.
+        /// Work started again on a delivered task.
+        case resumed
+        /// A dropped task comes back as it was; a delivered one has every attestation asked again.
         case reopened(why: String)
         case dropped(why: String)
         case after(task: String?)
@@ -65,6 +69,12 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         case learned(workspaceID: String, text: String)
         /// A change a later build wrote.
         case unread
+    }
+
+    public struct Session: Hashable, Sendable {
+        public let workspaceID: String
+        /// Its pull request's URL, kept once read.
+        public internal(set) var pullRequest: String?
     }
 
     public struct Criterion: Hashable, Sendable, Identifiable {
@@ -147,13 +157,14 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     mutating func apply(_ event: Event) {
         events.append(event)
         switch event.change {
-        case .created: isTaken = event.by == .user
-        case .brief(let text): brief = text
+        case .created, .taken: break
+        case .brief(let text): brief = text.trimmingCharacters(in: .whitespacesAndNewlines)
         case .criterion(let id, let text, let means):
             if !criteria.contains(where: { $0.id == id }) { criteria.append(Criterion(id: id, text: text, means: means)) }
-        case .taken: isTaken = true
-        case .session(let workspaceID, _):
-            if !sessions.contains(workspaceID) { sessions.append(workspaceID) }
+        case .session(let workspaceID, _, let pullRequest):
+            let index = sessions.firstIndex { $0.workspaceID == workspaceID } ?? sessions.endIndex
+            if index == sessions.endIndex { sessions.append(Session(workspaceID: workspaceID)) }
+            sessions[index].pullRequest = pullRequest
         case .pullRequest(let number, let url, let standing):
             let index = pullRequests.firstIndex { $0.url == url } ?? pullRequests.endIndex
             if index == pullRequests.endIndex { pullRequests.append(PullRequest(number: number, url: url, standing: .open)) }
@@ -165,14 +176,18 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
         case .refuted(let id, let witness): prove(id, .refuted(witness, at: event.time))
         case .again(let id): prove(id, nil)
         case .delivered: deliveredAt = event.time
+        case .resumed: deliveredAt = nil
         case .reopened:
+            if !isDropped {
+                for index in criteria.indices where criteria[index].means == .attestation { criteria[index].proof = nil }
+            }
             isDropped = false
-            for index in criteria.indices where criteria[index].means == .attestation { criteria[index].proof = nil }
         case .dropped: isDropped = true
         case .after(let task): after = task
         case .note, .learned: break
         case .unread: isNewer = true
         }
+        if event.by == .user, event.change.writesBrief { isTaken = true }
         if !isProven { deliveredAt = nil }
     }
 
@@ -182,11 +197,24 @@ public struct ProductTask: Hashable, Sendable, Identifiable {
     }
 }
 
+extension ProductTask.Change {
+    /// The user's own makes the brief theirs.
+    var writesBrief: Bool {
+        switch self {
+        case .created, .taken, .brief, .criterion: true
+        default: false
+        }
+    }
+}
+
 extension ProductTask.Event {
+    /// Any line that is an object: what this build can't read of it makes it `unread`, so a later build's line is
+    /// never skipped like one a crash cut.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        time = try container.decode(TimeInterval.self, forKey: .time)
-        by = try container.decode(ProductTask.Author.self, forKey: .by)
-        change = (try? container.decode(ProductTask.Change.self, forKey: .change)) ?? .unread
+        let time = try? container.decode(TimeInterval.self, forKey: .time)
+        let author = try? container.decode(ProductTask.Author.self, forKey: .by)
+        let change = try? container.decode(ProductTask.Change.self, forKey: .change)
+        self.init(time: time ?? 0, by: author ?? .nirux, change: time == nil || author == nil ? .unread : change ?? .unread)
     }
 }

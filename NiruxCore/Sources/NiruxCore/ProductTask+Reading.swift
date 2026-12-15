@@ -1,8 +1,9 @@
 import Foundation
 
 extension ProductTask {
-    /// What Nirux reads around a task when it looks: the tasks in its feature, their pull requests, its place in the
-    /// plan. Nobody types any of it. A session it names neither open nor closed is unknown: nothing is concluded.
+    /// What Nirux reads around a task when it looks: its sessions, their pull requests, its place in the plan. Nobody
+    /// types any of it. A session it names neither open nor closed is unknown, and nothing is concluded: the app
+    /// names closed each of the task's sessions that is open no more.
     public struct Evidence: Hashable, Sendable {
         public struct Session: Hashable, Sendable {
             public enum State: Hashable, Sendable {
@@ -61,7 +62,7 @@ extension ProductTask {
             }
         }
 
-        /// The open tasks in its feature, each once.
+        /// The open tasks in its feature and those of its sessions still open elsewhere, each once.
         public let sessions: [Session]
         /// Its sessions whose task closed.
         public let closed: Set<String>
@@ -87,8 +88,10 @@ extension ProductTask {
             self.awaited = awaited
         }
 
-        func covers(_ sessions: [String]) -> Bool {
-            sessions.allSatisfy { id in closed.contains(id) || self.sessions.contains { $0.workspaceID == id } }
+        func covers(_ sessions: [ProductTask.Session]) -> Bool {
+            sessions.allSatisfy { session in
+                closed.contains(session.workspaceID) || self.sessions.contains { $0.workspaceID == session.workspaceID }
+            }
         }
     }
 
@@ -101,7 +104,7 @@ extension ProductTask {
             case dropped, needsUser, failed, working, delivered, yours, waiting, ready, unattended
         }
 
-        /// The station it is at: the ones before are done, and so is this one once delivered.
+        /// The station its phrase is about: the ones before are done, and so is this one once delivered.
         public let station: Station
         public let state: State
         public let phrase: String
@@ -109,12 +112,13 @@ extension ProductTask {
         public let since: TimeInterval?
     }
 
-    /// Its work stopped: no pull request is open, and each session closed, or is idle with its pull request ended
-    /// or, with none, its result sent. True only of a task settled with `evidence`.
+    /// Its work stopped: no pull request is open, each session's own is read, and a session without one closed or
+    /// sent its result.
     func isBuilt(_ evidence: Evidence) -> Bool {
         !sessions.isEmpty && evidence.covers(sessions) && !pullRequests.contains { $0.standing == .open }
-            && evidence.sessions.allSatisfy { session in
-                session.state == .idle && (session.pullRequest.map { url in pullRequests.contains { $0.url == url } } ?? session.hasReported)
+            && sessions.allSatisfy { session in
+                if let url = session.pullRequest { return pullRequests.contains { $0.url == url } }
+                return evidence.sessions.first { $0.workspaceID == session.workspaceID }?.hasReported ?? true
             }
     }
 
@@ -123,20 +127,16 @@ extension ProductTask {
 
     var lastMerge: TimeInterval? { pullRequests.compactMap(\.mergedAt).max() }
 
-    /// How the task reads once settled with `evidence`. One ladder: the first rung that fits gives the state, its
-    /// phrase and its clock, so they can't disagree. What stops an agent comes first, then what failed, then work in
-    /// progress; what is the user's comes before what only waits.
-    public func reading(_ evidence: Evidence, at time: TimeInterval) -> Reading {
-        var task = self
-        task.settle(evidence, at: time)
-        return task.rung(evidence)
-    }
-
-    private func rung(_ evidence: Evidence) -> Reading {
+    /// How a task settled with `evidence` reads. One ladder: the first rung that fits gives the station, the state,
+    /// the phrase and the clock, so they can't disagree. What stops an agent comes first, then what failed, then
+    /// work in progress; what is the user's comes before what only waits.
+    func reading(_ evidence: Evidence) -> Reading {
         let isBuilt = isBuilt(evidence)
         let reads = { (state: Reading.State, phrase: String, since: TimeInterval?) in
-            let station: Reading.Station = state == .delivered || hasBrief && isBuilt ? .proof : hasBrief ? .build : .brief
-            return Reading(station: station, state: state, phrase: phrase, since: since)
+            Reading(station: hasBrief ? .build : .brief, state: state, phrase: phrase, since: since)
+        }
+        let proves = { (state: Reading.State, phrase: String, since: TimeInterval?) in
+            Reading(station: .proof, state: state, phrase: phrase, since: since)
         }
         if isNewer { return reads(.waiting, "Kept by a newer Nirux", nil) }
         if isDropped { return reads(.dropped, "Dropped", nil) }
@@ -160,7 +160,7 @@ extension ProductTask {
             return reads(.working, phrase, working.map(\.since).min())
         }
         for criterion in criteria {
-            if case .refuted(let witness, let time) = criterion.proof { return reads(.failed, "Doesn’t work · \(witness.note)", time) }
+            if case .refuted(let witness, let time) = criterion.proof { return proves(.failed, "Doesn’t work · \(witness.note)", time) }
         }
         if !isTaken { return reads(.yours, "Yours · a brief from \(evidence.source ?? "the Lead") to take", nil) }
         if !hasBrief { return reads(.yours, brief.isEmpty ? "Yours · write the brief" : "Yours · say what proves it", nil) }
@@ -172,14 +172,14 @@ extension ProductTask {
             }
             return reads(.waiting, "\(words) · #\(waiting.number)", waiting.since)
         }
-        if let deliveredAt { return reads(.delivered, "Delivered", deliveredAt) }
+        if let deliveredAt { return proves(.delivered, "Delivered", deliveredAt) }
         if isBuilt {
             let asked = criteria.filter { $0.proof == nil }
             if lastMerge != nil, !isCarried, asked.contains(where: { $0.means == .nightly }) {
-                return reads(.waiting, "Waiting for the nightly", lastMerge)
+                return proves(.waiting, "Waiting for the nightly", lastMerge)
             }
             if let mine = asked.first, asked.allSatisfy({ $0.means == .attestation }) {
-                return reads(.yours, "Yours · attest “\(mine.text)”", lastMerge)
+                return proves(.yours, "Yours · attest “\(mine.text)”", lastMerge)
             }
         }
         if let awaited = evidence.awaited { return reads(.waiting, "After “\(awaited)”", nil) }
