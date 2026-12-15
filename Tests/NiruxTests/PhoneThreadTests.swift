@@ -70,6 +70,36 @@ final class PhoneThreadTests: XCTestCase {
         XCTAssertEqual(lines().map(\.phase), [.recorded(.cancelled), .recorded(.active)])
     }
 
+    func testDelayedJournalCannotUndoTheReceiptThatWonACancellationRace() throws {
+        let target = NiruxCloud.DirectTarget(target: UUID(), mode: .send)
+        let outcomes: [NiruxCloud.DirectReceipt.State] = [.claimed, .delivered, .active, .uncertain, .refused]
+        for outcome in outcomes {
+            var notes = PhoneNotes()
+            let message = NiruxCloud.DirectMessage(id: UUID(), to: target, text: "OK", images: [])
+            notes.edit(message.text, in: "book")
+            XCTAssertTrue(notes.stage(message, in: "book"))
+            notes.received(.init(message.id, .queued), in: "book")
+            notes.cancel(message.id)
+            notes.received(.init(message.id, outcome), in: "book")
+            var journal = [NiruxCloud.Entry(seq: 1, data: .direct(message))]
+            var states: [NiruxCloud.DirectReceipt.State] = [.claimed]
+            if outcome == .active { states.append(.delivered) }
+            if outcome != .claimed { states.append(outcome) }
+            for state in states {
+                journal.append(.init(seq: journal.count + 1, data: .receipt(.init(message.id, state))))
+                notes.reconcile("book", journal: journal)
+                notes = try JSONDecoder().decode(PhoneNotes.self, from: JSONEncoder().encode(notes))
+                notes.cancel(message.id)
+                notes.retry(message.id)
+                XCTAssertNil(notes.nextLetter("book"))
+                let lines = ThreadHistory(journal).lines(NiruxCloud.Moment.timeline(journal), including: notes.letters)
+                XCTAssertEqual(lines.map(\.id), [.direct(message.id)])
+                XCTAssertEqual(lines.map(\.phase), [.recorded(outcome)], "Journal only through \(state)")
+            }
+            XCTAssertEqual(notes.letters.isEmpty, outcome != .claimed)
+        }
+    }
+
     func testMacRequiresAnOpenReplyAndNeverTreatsPermissionAsOne() {
         for status: NiruxCloud.Status? in [.working, .idle, .needsYou, .stopped, nil] {
             XCTAssertEqual(state(status).input, .readOnly)

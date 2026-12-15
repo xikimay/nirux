@@ -5,6 +5,17 @@ extension PhoneNotes {
         public enum Phase: Codable, Equatable, Sendable {
             case local, cancelling, failed(String)
             case recorded(NiruxCloud.DirectReceipt.State)
+
+            /// The response to a send or cancellation can arrive ahead of the journal.
+            public func recording(_ state: NiruxCloud.DirectReceipt.State) -> Self {
+                switch self {
+                case .local, .failed, .recorded(.queued): .recorded(state)
+                case .cancelling: state == .queued ? self : .recorded(state)
+                case .recorded(.claimed): state == .queued || state == .cancelled ? self : .recorded(state)
+                case .recorded(.delivered): state == .active ? .recorded(.active) : self
+                case .recorded: self
+                }
+            }
         }
 
         public var id: UUID { message.id }
@@ -68,9 +79,7 @@ extension PhoneNotes {
     public mutating func received(_ receipt: NiruxCloud.DirectReceipt, in task: String) {
         guard let index = letters.firstIndex(where: { $0.id == receipt.id && $0.task == task }) else { return }
         let current = letters[index].phase
-        if receipt.state == .queued, current != .local { return }
-        if case .recorded(let state) = current, state != .queued && state != .claimed && !(state == .delivered && receipt.state == .active) { return }
-        pending?[index].phase = .recorded(receipt.state)
+        pending?[index].phase = current.recording(receipt.state)
     }
 
     public mutating func reconcile(_ task: String, journal: [NiruxCloud.Entry]) {
@@ -84,13 +93,13 @@ extension PhoneNotes {
             default: break
             }
         }
-        pending = letters.filter { letter in
-            guard letter.task == task, seen[letter.id] == letter.message else { return true }
-            guard let state = receipts[letter.id] else { return true }
-            return state == .queued || state == .claimed
-        }
-        for letter in letters where letter.task == task && seen[letter.id] == letter.message {
-            received(.init(letter.id, receipts[letter.id] ?? .queued), in: task)
+        pending = letters.compactMap { letter in
+            guard letter.task == task, seen[letter.id] == letter.message else { return letter }
+            let state = receipts[letter.id] ?? .queued
+            var updated = letter
+            updated.phase = letter.phase.recording(state)
+            if state != .queued, state != .claimed, updated.phase == .recorded(state) { return nil }
+            return updated
         }
     }
 }
