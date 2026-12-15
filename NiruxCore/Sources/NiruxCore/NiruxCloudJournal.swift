@@ -61,6 +61,8 @@ extension NiruxCloud {
         case steps([Step], skipped: Int)
         /// `answers`: the wait a user's message answers, when it names one.
         case message(from: Author, text: String, answers: String?, images: [UUID] = [])
+        case direct(DirectMessage)
+        case receipt(DirectReceipt)
         case speaks(Side, version: Int)
         /// Opens the wait `wait`: the agent asks to use `tool`.
         case permissionRequested(wait: String, tool: String, summary: String)
@@ -175,6 +177,14 @@ extension NiruxCloud.EntryData: Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let type = try container.decode(String.self, forKey: .type)
+        if type == "direct.message", let message = try? container.decode(NiruxCloud.DirectMessage.self, forKey: .data) {
+            self = .direct(message)
+            return
+        }
+        if type == "direct.receipt", let receipt = try? container.decode(NiruxCloud.DirectReceipt.self, forKey: .data) {
+            self = .receipt(receipt)
+            return
+        }
         let fields = (try? container.decode(Fields.self, forKey: .data)) ?? Fields()
         self = Self.read(type, fields) ?? .unread(type)
     }
@@ -229,6 +239,8 @@ extension NiruxCloud.EntryData: Codable {
         case .permissionAnswered(let wait, let allow): ("permission.answered", Fields(requestId: wait, allow: allow))
         case .waitOpened(let wait): ("wait.opened", Fields(wait: wait))
         case .waitClosed(let wait, let by): ("wait.closed", Fields(wait: wait, by: by))
+        case .direct: ("direct.message", nil)
+        case .receipt: ("direct.receipt", nil)
         case .unread(let type): (type, nil)
         }
     }

@@ -22,6 +22,7 @@ public enum NiruxCloud {
         public var agent: String?
         public var space: Space?
         public var role: Role?
+        public var directMessagesV1: DirectTarget?
 
         /// "An agent" when the record names none this knows.
         public var agentName: String { agent.flatMap(Agent.init(rawValue:))?.name ?? "An agent" }

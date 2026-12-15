@@ -27,6 +27,13 @@ struct CloudJournal: Codable, Equatable {
     /// Its task's folder, read when the server starts it.
     var cwd: String?
 
+    struct Conversation: Codable, Equatable {
+        let worker: String
+        let session: String
+        let target: UUID
+    }
+    var conversation: Conversation?
+
     /// When its task left the server's page.
     var retiredAt: Date?
 
@@ -59,6 +66,7 @@ extension CloudJournal {
         questionOwner = try saved.decodeIfPresent(QuestionOwner.self, forKey: .questionOwner)
         pendingPaste = try saved.decodeIfPresent(Int.self, forKey: .pendingPaste)
         cwd = try saved.decodeIfPresent(String.self, forKey: .cwd)
+        conversation = try saved.decodeIfPresent(Conversation.self, forKey: .conversation)
         retiredAt = try saved.decodeIfPresent(Date.self, forKey: .retiredAt)
     }
 }

@@ -33,6 +33,42 @@ final class PhoneTaskListTests: XCTestCase {
         """#
     }
 
+    func testDirectRetryAfterLosingTheReceiptKeepsTheOrderAndTheSameKeysAcrossRelaunch() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = UUID()
+        let row = #"{"id":"a","title":"A","owner":"mac","wanted":"mac","agent":"codex","directMessagesV1":{"target":"\#(target)","mode":"send"}}"#
+        await server.list(.rows([row]))
+        let first = try list()
+        await first.load()
+        let address = try XCTUnwrap(first.destination("a"))
+        let photo = try XCTUnwrap(NiruxCloud.Picture(id: UUID(), format: .jpeg, bytes: Data([1])))
+        first.notes.attach([photo], in: "a", wait: "waiting")
+        let letters = [UUID(), UUID()]
+        for id in letters {
+            first.notes.value.edit("Same message", in: "a")
+            let message = NiruxCloud.DirectMessage(id: id, to: address, text: "Same message", images: [])
+            XCTAssertNil(first.enqueue(message, in: "a"))
+            XCTAssertNotNil(first.enqueue(message, in: "a"))
+        }
+        try await waitUntil("lost receipt") { first.sendingDirect.isEmpty }
+        first.notes.finishSaving()
+        let other = try list(device: "another")
+        XCTAssertTrue(other.notes.value.letters.isEmpty)
+        let second = try list()
+        XCTAssertEqual(second.notes.pictures(second.notes.value.pictures("a", wait: "waiting")), [photo])
+        XCTAssertEqual(second.notes.value.letters.map(\.id), letters)
+        await second.load()
+        try await waitUntil("resent with one stable key") { second.sendingDirect.isEmpty }
+        let requests = await server.directRequests
+        XCTAssertEqual(requests, [letters[0]] + letters)
+        XCTAssertEqual(second.notes.value.letters.map(\.phase), [.recorded(.queued), .recorded(.queued)])
+        second.cancelDirect(letters[0])
+        try await waitUntil("cancellation confirmed") { second.sendingDirect.isEmpty }
+        XCTAssertEqual(second.notes.value.letters.first?.phase, .recorded(.cancelled))
+        second.notes.erase()
+        XCTAssertTrue(try list().notes.value.imageIDs.isEmpty)
+    }
+
     func testBenchmarkTaskGroups() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["NIRUX_PERF_BENCH"] == "1")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -425,6 +461,7 @@ private actor TaskServer {
 
     private var recorded: (text: String, status: Int)?
     private(set) var commands = 0
+    private(set) var directRequests: [UUID] = []
 
     func record(_ answer: String, status: Int, then journal: String) {
         recorded = (answer, status)
@@ -444,6 +481,16 @@ private actor TaskServer {
             (Data(text.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         switch url.lastPathComponent {
+        case "direct":
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let message = body["message"] as? [String: Any]
+            let id = try XCTUnwrap((message ?? body)["id"] as? String)
+            if message != nil {
+                directRequests.append(try XCTUnwrap(UUID(uuidString: id)))
+                if directRequests.count == 1 { throw URLError(.networkConnectionLost) }
+            }
+            let state = message == nil ? "cancelled" : "queued"
+            return response(#"{"id":"\#(id)","state":"\#(state)"}"#)
         case "commands":
             commands += 1
             let result = try XCTUnwrap(recorded)
