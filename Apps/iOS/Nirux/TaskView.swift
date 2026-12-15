@@ -98,7 +98,7 @@ struct TaskView: View {
             .onChange(of: live.journal.last?.seq) {
                 markRead()
                 reconcile()
-                list.notes.value.reconcile(task.id, journal: live.journal)
+                list.reconcileDirect(task.id, journal: live.journal)
             }
             .onChange(of: phase) { markRead() }
             .onChange(of: list.notes.value.follows(task.id)) { markRead() }
@@ -157,10 +157,12 @@ struct TaskView: View {
 
     private func attachments(_ wait: String?) -> Binding<ReplyPhotos> {
         Binding(get: {
-            photos[wait] ?? ReplyPhotos(pictures: list.notes.pictures(list.notes.value.pictures(task.id, wait: wait)))
+            if let cached = photos[wait] { return cached }
+            let ids = list.notes.value.pictures(task.id, wait: wait)
+            return ReplyPhotos(pictures: list.notes.pictures(ids), missing: list.notes.missing(ids))
         }, set: { updated in
             photos[wait] = updated
-            list.notes.attach(updated.pictures, in: task.id, wait: wait)
+            list.notes.attach(updated.pictures, in: task.id, wait: wait, missing: updated.missing)
         })
     }
 
